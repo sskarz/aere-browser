@@ -1355,10 +1355,10 @@ final class AgentPaneController {
             AgentPaneRecentChats.load().first { $0.sessionID == resume.id && $0.kind == kind }
         } : nil
         if let saved { chat.savedKey = saved.wireKey }
-        // (#2415) A project's chat has its project's profile, one that goes on from another (`profileID`) that one's, and a saved one its
-        // own, whatever Space the window shows by now: its agent would get the logins of the wrong profile.
-        chat.profileID = project.flatMap { AereProjects.project($0.spaceID)?.profileID } ?? profileID ?? saved?.profileID
-            ?? browser?.currentSpace.profileID
+        // (#2415) A project's chat has its project's profile, one opened again its own, and one that goes on from another (`profileID`)
+        // that one's, whatever Space the window shows by now: its agent would get the logins of the wrong profile.
+        chat.profileID = project.flatMap { AereProjects.project($0.spaceID)?.profileID } ?? saved?.profileID
+            ?? resume.flatMap { AgentChatProfiles.profile(of: $0.id, kind: kind) } ?? profileID ?? browser?.currentSpace.profileID
         // (2026-12-22) A closed chat opened again has what was typed in it and not sent.
         // So has one left again while it waited for the agents (`chatOnItsWay`).
         if let resume {
@@ -4081,7 +4081,7 @@ final class AgentPaneController {
             browser?.rootView.pageNotice.show("That chat is open in another window.", kind: .problem)
             return
         }
-        startChat(chat.choice, resume: AgentPaneResume(id: session.id, cwd: session.cwd, title: session.title))
+        startChat(chat.choice, resume: AgentPaneResume(id: session.id, cwd: session.cwd, title: session.title), profileID: chat.profileID)
     }
 }
 

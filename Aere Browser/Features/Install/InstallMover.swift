@@ -3,7 +3,7 @@
 //  Aere Browser
 //
 //  (Install 2026-12-16) "Move to Applications": copies the running app from the disk image into /Applications (an
-//  older copy there goes to the Trash first), then hands over to the copy: a small shell waits for this process to
+//  older copy there goes to the Trash last), then hands over to the copy: a small shell waits for this process to
 //  quit, ejects the disk image and opens the copy with `--installed-from-disk-image`, which shows "Aere is in
 //  Applications" once. Nothing needs sudo: /Applications is writable by an admin account; when it isn't, the copy
 //  fails and the person is shown the disk image window to drag it themselves.

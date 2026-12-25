@@ -6647,7 +6647,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Symptom:** A regular expression in a filter list, met by the wrong address, kept the main thread busy for minutes (EX-5 of the security audit).
 - **Root Cause:** `NSRegularExpression` tries every way to match and has no time limit of its own.
 - **Files / Symbols:** `FilterRegexCache.matches(_:_:limit:)`, `FilterLists`, `ScriptletCatalog`, `RemoveParamEngine`.
-- **Fix / Mitigation:** A match gets 20 ms (`reportProgress`), a pattern 2,000 characters. One that took too long isn't tried again until Aere restarts, and counts as no match.
+- **Fix / Mitigation:** A match gets 20 ms (`reportProgress`), a pattern 2,000 characters. One that took too long isn't tried again until Aere restarts, and counts as no match (a scriptlet's path pattern as a match, like a broken one).
 - **Verification:** `FilterRegexCacheUnitTests`.
 - **Lesson:** A pattern from outside needs a limit where it runs, not where it is read.
 
@@ -6655,7 +6655,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Area:** Agent pane, profiles
 - **Symptom:** A thread woken, or a chat reopened, forked, given to another agent or started again, while the window showed a Space of another profile: its agent browsed with that profile's logins.
 - **Root Cause:** A chat took its profile from what the window showed at that moment. The first fix covered project chats and saved chats only; the review found the three other ways a chat goes on from another.
-- **Files / Symbols:** `AgentPaneController.startChat(profileID:)`, `AgentSessionManager.openSession(for:homeWindow:profileID:)`.
-- **Fix / Mitigation:** The profile belongs to the chat: its project's, that of the chat it goes on from, or the one it was saved with. Only a new chat takes the window's. When the profile is gone, the agent gets no logins.
+- **Files / Symbols:** `AgentPaneController.startChat(profileID:)`, `AgentChatProfiles`, `AgentSessionManager.openSession(for:homeWindow:profileID:)`.
+- **Fix / Mitigation:** The profile belongs to the chat: its project's, the one kept for it (`AgentChatProfiles`), or that of the chat it goes on from. Only a new chat takes the window's. When the profile is gone, the agent gets no logins.
 - **Verification:** `testAChatsSessionUsesItsOwnProfileWhateverTheWindowShows`, `testSwitchingAgentMidChatStartsANewChatWithASummary`, `testCodexForkOpensTheCopyAsAChatOfItsOwn`, `testTryAgainKeepsTheChatsOwnSettings`.
 - **Lesson:** What decides whose data is used is passed along from the start, never looked up from what happens to be on screen. After such a fix, list every caller.

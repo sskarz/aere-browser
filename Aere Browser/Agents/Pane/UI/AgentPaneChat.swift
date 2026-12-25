@@ -566,7 +566,7 @@ final class AgentPaneChat {
         guard let planDeclinedAt else { return false }
         return !entries.contains { entry in
             guard entry.id >= planDeclinedAt.row, case .activity(let activity) = entry.kind else { return false }
-            return activity.tools.count > (entry.id == planDeclinedAt.row ? planDeclinedAt.steps : 0)
+            return activity.tools.count + activity.droppedTools > (entry.id == planDeclinedAt.row ? planDeclinedAt.steps : 0)
         }
     }
     /// (PR agent commands) The turn that runs is one of the agent's own slash commands the person typed ("/compact"):
@@ -2035,6 +2035,7 @@ final class AgentPaneChat {
             keepKey(of: id)
             keepName()
             sessionOnDisk = reopened
+            if reopened { AgentChatProfiles.set(profileID, of: id, kind: choice.kind) }
             // (2026-12-16) A closed chat opened again is one of the sidebar's Chats again.
             if reopened { AgentPaneClosedChats.remove(id) }
             sessionCwd = await client.sessionWorkingDirectory() ?? (reopened ? resume?.cwd : workplace.workingFolder?.path)
@@ -2515,6 +2516,7 @@ final class AgentPaneChat {
                 }
                 chat.sessionOnDisk = true
                 chat.keepMode()
+                if let id = chat.agentSessionID { AgentChatProfiles.set(chat.profileID, of: id, kind: chat.choice.kind) }
                 let reason = try await client.prompt(chat.withoutTakenBackAnswer(content))
                 await self?.drainEvents(expectTurnEnd: true, turnEndsBefore: turnEndsBefore)
                 // (Smooth reveal) The answer's last line types out before the turn ends (at most `revealMaxDelay`);
@@ -2704,7 +2706,7 @@ final class AgentPaneChat {
         if case .selected(let optionID) = answer { kind = request.options.first { $0.id == optionID }?.kind }
         if request.toolCall.plan != nil {
             var steps = 0
-            if case .activity(let activity)? = entries.last?.kind { steps = activity.tools.count }
+            if case .activity(let activity)? = entries.last?.kind { steps = activity.tools.count + activity.droppedTools }
             planDeclinedAt = kind?.hasPrefix("reject") == true ? (entries.last?.id ?? 0, steps) : nil
         }
         if let question = request.question {

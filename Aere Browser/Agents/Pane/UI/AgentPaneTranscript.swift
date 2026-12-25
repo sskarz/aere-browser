@@ -1740,18 +1740,18 @@ final class AgentPaneTranscriptView: NSScrollView {
         /// The first character of the line at the top, and how far that line is cut off.
         var character = 0
         var cut: CGFloat = 0
-        /// Where this place was scrolled to, and how high everything was then.
+        /// Where this place was scrolled to, and where its row began then.
         var y: CGFloat
-        var height: CGFloat = 0
+        var rowY: CGFloat = 0
     }
     private var heldPlace: ReadingPlace?
 
-    /// The place held since the last change of width, unless the person scrolled or something grew since: a drag of the divider changes the
-    /// width many times, and finding the line anew each time would creep up line by line.
+    /// The place held since the last change of width, unless the person scrolled or a row above grew since: a drag of the divider changes
+    /// the width many times, and finding the line anew each time would creep up line by line.
     private func readingPlace() -> ReadingPlace? {
         let top = contentView.bounds.minY
-        if let heldPlace, heldPlace.row?.superview === document, abs(heldPlace.y - top) < 0.5,
-           abs(heldPlace.height - document.frame.height) < 0.5 { return heldPlace }
+        if let heldPlace, let row = heldPlace.row, row.superview === document, abs(heldPlace.y - top) < 0.5,
+           abs(heldPlace.rowY - row.frame.minY) < 0.5 { return heldPlace }
         guard top > 0.5, let row = rows.filter({ $0.frame.height > 0 && $0.frame.maxY > top }).min(by: { $0.frame.minY < $1.frame.minY }) else { return nil }
         var place = ReadingPlace(row: row, share: (top - row.frame.minY) / row.frame.height, y: top)
         if let text = textBlock(at: top, in: row), let layout = text.layoutManager, let container = text.textContainer, layout.numberOfGlyphs > 0 {
@@ -1789,7 +1789,7 @@ final class AgentPaneTranscriptView: NSScrollView {
         reflectScrolledClipView(contentView)
         heldPlace = place
         heldPlace?.y = contentView.bounds.minY
-        heldPlace?.height = document.frame.height
+        heldPlace?.rowY = row.frame.minY
     }
 
     /// Shows the working mark with `phrase` (nil hides it).
