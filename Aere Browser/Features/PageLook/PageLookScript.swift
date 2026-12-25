@@ -558,6 +558,7 @@ nonisolated enum PageLookScript {
       /// ground stays hard to read (#22e: 2.5 to 1), while a darker blue is turned into a lighter one (#00a: 4.7 to 1). So
       /// such a link is written in that. "check" lets its own colour be read, without a fade.
       const LIFT = '@media screen{a[' + MARK + '=ink]:link:not(:hover){color:#00a!important}a[' + MARK + ']{transition:none!important}' +
+        '[' + MARK + '=shade]{background-color:rgba(0,0,0,.5)!important}' +
         '[' + MARK + '=invert]{filter:invert(1) hue-rotate(180deg)!important}}';
       const help = (why) => {
         if (declares() || pageFits()) { clear(); mode = 'native'; return; }
@@ -589,6 +590,7 @@ nonisolated enum PageLookScript {
           if (!el.isConnected) { continue; }
           if (el.matches(HELPED)) { links.add(el); }
           for (const link of el.querySelectorAll(HELPED)) { links.add(link); }
+          for (const shade of [el, ...[...el.children].slice(-40)]) { if (shadeMark(shade)) { links.add(shade); } }
         }
         queue.clear();
         const known = new Map();
@@ -601,16 +603,28 @@ nonisolated enum PageLookScript {
             // Under the pointer it has another colour for the moment.
             if (el.isConnected && !(el.getAttribute(MARK) === 'ink' && el.matches(':hover'))) { some.push(el); }
           }
-          for (const el of some) { if (el.getAttribute(MARK) === 'ink') { el.setAttribute(MARK, 'check'); } }
+          for (const el of some) { if (/ink|shade/.test(el.getAttribute(MARK))) { el.setAttribute(MARK, 'check'); } }
           for (const el of some) {
             if (el.localName === 'a') { mark(el, isWeakLink(el) && isOnPage(el.parentElement, known) ? 'ink' : null); }
             // (Some pages have thousands of empty blocks.)
             else if (++icons > 16 && performance.now() > until) { links.add(el); }
-            else { mark(el, isDarkIcon(el) ? 'invert' : null); }
+            else { mark(el, isDarkIcon(el) ? 'invert' : shadeMark(el)); }
           }
           writeMarks();
         } while (links.size && performance.now() < until);
         if (links.size) { plan(); }
+      };
+      /// The shade behind a dialog or an opened photo: WebKit turns a see-through black into a see-through white, a fog, but
+      /// only below half (measured on macOS 27.3: 0.495 gets lighter, 0.5 stays). One without anything in it is turned back;
+      /// one that holds the dialog gets the half, unless its own colour fades (that would start over each time).
+      const shadeMark = (el) => {
+        const style = getComputedStyle(el);
+        if (style.position !== 'fixed' || style.backgroundImage !== 'none') { return null; }
+        const c = parse(style.backgroundColor), own = markOf(el);
+        if (!c || c.a < 0.05 || (c.a >= 0.5 && own !== 'shade') || lightness(c) > 0.35 || (style.filter !== 'none' && own !== 'invert')) { return null; }
+        if (el.offsetWidth < innerWidth * 0.95 || el.offsetHeight < innerHeight * 0.95) { return null; }
+        if (el.matches(ICONS)) { return 'invert'; }
+        return /all|background/.test(style.transitionProperty) && /[1-9]/.test(style.transitionDuration) ? null : 'shade';
       };
       /// A dark icon on a ground that WebKit turns dark (not on a dark or a strongly coloured one).
       const isDarkIcon = (el) => {

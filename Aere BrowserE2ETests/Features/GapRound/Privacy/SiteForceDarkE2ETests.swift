@@ -273,6 +273,16 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         _ = try await js("document.getElementById('tab').className = 'active'; 0", in: tab)
         let left = await waitUntilAsync(timeout: 5) { (try? await self.js(ids, in: tab) as? String) == "link,icon" }
         XCTAssertTrue(left, "A tab that is selected keeps the page's own white on blue")
+        // The shade behind a dialog: on its own, then with the dialog in it.
+        for (id, inside) in [("back", ""), ("holder", "<b>Dialog</b>")] {
+            _ = try await js("document.body.insertAdjacentHTML('beforeend', '<div id=\"\(id)\" style=\"position:fixed;inset:0;background:rgba(0,0,0,.4)\">\(inside)</div>'); 0", in: tab)
+            let darker = await waitUntilAsync(timeout: 5) {
+                guard let shade = try? await self.pixel(of: "#\(id)", in: tab) else { return false }
+                return self.luminance(shade) < 0.1
+            }
+            XCTAssertTrue(darker, "\(id): a shade makes the dark page darker, not lighter")
+            _ = try await js("document.getElementById('\(id)').remove(); 0", in: tab)
+        }
         try forceDark(false, for: url, profile: tab.profile)
         let clean = await waitUntilAsync(timeout: 5) { (try? await self.js("document.querySelectorAll('[data-aere-look]').length", in: tab) as? Int) == 0 }
         XCTAssertTrue(clean)
