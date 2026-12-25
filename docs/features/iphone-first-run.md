@@ -26,7 +26,7 @@ Its name, then the Spaces found in iCloud, then the tabs or the search, with one
 
 ## Aere Agents
 
-Its name, then the Mac shows up by itself, the same number stands on both, and the person presses Allow on the Mac. Then alerts, if this Mac can send them, and the projects with one tip at New Message. The same pages, from the second on, add another Mac later.
+Its name, then the Mac shows up by itself, the same number stands on both, and the person presses Allow on the Mac. Then alerts, if this Mac can send them (not in a released app yet, [why](iphone-app.md#alerts)), and the projects with one tip at New Message. The same pages, from the second on, add another Mac later.
 
 - `PhoneMacFinder` looks for `_aere-direct._tcp`, the service two Macs find each other with. It needs `NSBonjourServices` and `NSLocalNetworkUsageDescription` in the app's Info.
 - No API tells whether Local Network is allowed. After a No the browser still says "ready" first and "waiting: PolicyDenied" a moment later, so a refusal counts only once it has stood for 0.8 seconds.

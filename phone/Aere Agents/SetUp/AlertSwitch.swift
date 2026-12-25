@@ -20,7 +20,7 @@ struct AlertSwitch: View {
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
-        if !Alerts.areOut {
+        if !Alerts.areOut, !link.hasAlerts {
             Text("Alerts aren\u{2019}t in this test version yet. Open the app to see what needs you.").font(.subheadline).soft()
         } else if link.canAlert == false {
             Text("Alerts travel through your own iCloud, and this version of Aere on \(link.name) can\u{2019}t use it yet. A later one will.").font(.subheadline).soft()

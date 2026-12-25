@@ -9,11 +9,16 @@
 # Needs: the App IDs and the App Store Connect records of both apps (docs/features/iphone-app.md, "TestFlight"), and an App Store
 # Connect key: ASC_KEY_PATH, ASC_KEY_ID and ASC_ISSUER_ID. Without the three, the account signed in to Xcode is used.
 #
-# The build number is `git rev-list --count HEAD`, so a build is one commit; a second upload of one commit takes AERE_PHONE_BUILD.
-# Everything goes to $AERE_PHONE_OUT (default: dist/phone), logs too.
+# The build number is the time (UTC, 20261225.0042 as 20261225.42), since Apple only takes numbers that go up and a branch counts other
+# commits than main. AERE_PHONE_BUILD sets another. Everything goes to $AERE_PHONE_OUT (default: dist/phone), logs too; builds.txt
+# there says which commit a build is.
 set -euo pipefail
 
 ROOT="${0:A:h:h}"
+# Paths are from where the script was called.
+[[ -z "${ASC_KEY_PATH:-}" ]] || ASC_KEY_PATH="${ASC_KEY_PATH:A}"
+OUT="${AERE_PHONE_OUT:-$ROOT/dist/phone}"
+OUT="${OUT:A}"
 cd "$ROOT"
 
 DRY=0
@@ -28,9 +33,10 @@ done
 (( ${#APPS} )) || APPS=(browser agents)
 
 [[ -z "$(git status --porcelain --untracked-files=no)" ]] || { echo "error: uncommitted changes: a build has to be one commit" >&2; exit 1; }
-BUILD="${AERE_PHONE_BUILD:-$(git rev-list --count HEAD)}"
+# The projects take whole folders, so a file that git doesn't know would be in the app.
+[[ -z "$(git ls-files --others --exclude-standard -- phone "Aere AgentKit" "Aere Browser")" ]] || { echo "error: new files that aren't committed: a build has to be one commit" >&2; exit 1; }
+BUILD="${AERE_PHONE_BUILD:-$(date -u +%Y%m%d).$((10#$(date -u +%H%M)))}"
 [[ "$BUILD" =~ '^[0-9]+(\.[0-9]+){0,2}$' ]] || { echo "error: '$BUILD' is no build number" >&2; exit 1; }
-OUT="${AERE_PHONE_OUT:-$ROOT/dist/phone}"
 mkdir -p "$OUT"
 
 AUTH=()
@@ -75,11 +81,11 @@ check() {
   app=("$box"/Payload/*.app)
   found="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app[1]/Info.plist")"
   [[ "$found" == "$id" ]] || { echo "error: $ipa is $found, not $id" >&2; exit 1; }
-  codesign --verify --deep --strict "$app[1]"
+  codesign --verify --deep --strict "$app[1]" || { echo "error: the signature of $id doesn't hold" >&2; exit 1; }
   # The extension fetches from iCloud too, so it has to be on the same side as the app.
   for part in "$app[1]" "$app[1]"/PlugIns/*.appex(N); do
     found="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$part/Info.plist")"
-    codesign -d --entitlements "$box/entitlements.plist" --xml "$part" 2>/dev/null
+    codesign -d --entitlements "$box/entitlements.plist" --xml "$part" 2>/dev/null || { echo "error: $found: no entitlements to read" >&2; exit 1; }
     [[ "$(value com.apple.developer.icloud-container-environment)" == Production ]] || { echo "error: $found isn't on iCloud's Production side" >&2; exit 1; }
     [[ "$(value get-task-allow)" != true ]] || { echo "error: $found lets a debugger in" >&2; exit 1; }
     # Pushes come to the app only.
@@ -113,5 +119,6 @@ for name in $APPS; do
   plutil -replace destination -string upload "$upload"
   run "$OUT/$name-upload.log" xcodebuild -exportArchive -archivePath "$archive" -exportPath "$export-upload" \
     -exportOptionsPlist "$upload" -allowProvisioningUpdates $AUTH
+  echo "$BUILD $name $(git rev-parse HEAD)" >> "$OUT/builds.txt"
   echo "    uploaded. Apple takes some minutes to go through it."
 done

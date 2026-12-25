@@ -146,9 +146,9 @@ Before a release:
 4. Deploy the schema. It can't be taken back. This is a deploy of its own after Sync's first one, which doesn't wait for alerts: each deploy
    adds what is new in Development. Until step 3 is settled `AereAlert` stays out of Production.
 
-Until step 4 is done a released app doesn't offer alerts (`Alerts.areOut`): turning them on would fail each time. Debug builds do. The switch goes with step 4.
+Until step 4 is done a released app doesn't offer alerts (`Alerts.areOut`): turning them on would fail each time. Debug builds do. A phone that already had them from a Debug build can still turn them off. `areOut` goes with step 4.
 
-Development and Production share nothing: a TestFlight phone gets alerts only from a released Aere, one built from Xcode only from a Dev one.
+Development and Production share nothing: from step 4 on, a TestFlight phone gets alerts only from a released Aere, one built from Xcode only from a Dev one.
 Apple promises neither that a push arrives nor when, and iOS 26.4.0 is reported to lose this kind. If that is too poor in use, a small
 relay can carry the same sealed bytes: only `RemoteAlertCarrier` and the way in on the phone change.
 
@@ -164,6 +164,9 @@ Once, by the owner:
 2. In each app, TestFlight ▸ Internal Testing ▸ +, with automatic distribution on and oneself as the tester. Such a build needs no review by Apple.
 3. Answer what Apple asks about encryption, for Aere Agents only: Aere Browser's Info says it (Sanskar, 2026-12-24). It is the owner's statement. The facts: Aere Browser uses only what is in iOS. Aere Agents uses Apple's CryptoKit for
    every algorithm, but brings an SSH library of its own (swift-nio-ssh), and the direct connection (`RemoteSecureLine`) is a protocol of Aere's.
+
+On the Mac, Aere's own code for a phone (*Connect an iPhone…* under Your Machines) is hidden until the app is out. A phone on the same Wi-Fi finds the Mac without it. For a tester whose
+Wi-Fi keeps devices apart: `defaults write com.sanskarthapa.Aere-Browser aere.machines.offersPhone -bool YES`, then start Aere again.
 
 `PrivacyInfo.xcprivacy` in each app says why it uses the two kinds of iOS call that Apple wants a reason for: its own settings, and in Aere Browser the dates of its own downloads.
 
