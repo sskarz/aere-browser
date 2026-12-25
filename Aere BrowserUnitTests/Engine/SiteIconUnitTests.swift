@@ -21,5 +21,8 @@ final class SiteIconUnitTests: AereUnitTestCase {
         }
         XCTAssertNil(SiteIconFetch.decode(try picture(0)) as (Data, Data)?)
         XCTAssertNotNil(SiteIconFetch.decode(try picture(3)) as (Data, Data)?)
+        // One that was kept before.
+        XCTAssertNil(SiteIconFetch.decode(try picture(0)) as CGImage?)
+        XCTAssertNotNil(SiteIconFetch.decode(try picture(3)) as CGImage?)
     }
 }

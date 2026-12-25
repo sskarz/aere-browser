@@ -227,7 +227,7 @@ public final class PhoneIcons {
     private func entry(_ key: Key) -> Entry? {
         if let entry = known[key] { return entry }
         let entry = file(key).flatMap { file -> Entry? in
-            guard let png = try? Data(contentsOf: file), let date = try? FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date else { return nil }
+            guard let png = try? Data(contentsOf: file), let date = try? FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date, !Self.isBlank(png) else { return nil }
             return Entry(icon: Icon(png: png), date: date)
         }
         known[key] = .some(entry)
@@ -389,10 +389,14 @@ public final class PhoneIcons {
 
     #if os(Linux)
     private nonisolated static func fileName(_ site: String) -> String { site.map { $0.isLetter || $0.isNumber ? String($0) : "-" }.joined() }
+    private nonisolated static func isBlank(_ png: Data) -> Bool { false }
     private nonisolated static let askServer: Fetch = { _ in .none }
     private nonisolated static let askSite: Read = { _ in nil }
     #else
     private nonisolated static func fileName(_ site: String) -> String { SiteIconFetch.fileStem(for: site) + ".png" }
+
+    /// (Pictures with nothing in them were kept until 2026-12-25.)
+    private nonisolated static func isBlank(_ png: Data) -> Bool { SiteIconFetch.isBlank(png) }
 
     private nonisolated static let askServer: Fetch = { icons in
         let outcome = await SiteIconFetch.fetchFirst(icons, userAgent: PhoneBrowser.userAgent, redirects: StaysPublic())

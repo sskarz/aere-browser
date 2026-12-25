@@ -43,13 +43,30 @@ nonisolated enum SiteIconFetch {
         let date: Date
     }
 
-    /// Decodes a PNG we wrote ourselves (already checked when it was fetched) into a bitmap now, not at first draw.
-    static func decode(_ png: Data) -> CGImage? {
+    /// Decodes a PNG we wrote ourselves (already checked when it was fetched) into a bitmap now, not at first draw. Nil for one with nothing to
+    /// see in it: they were kept until 2026-12-25.
+    static func decode(_ png: Data) -> CGImage? { bitmap(png).flatMap { isBlank($0) ? nil : $0 } }
+
+    /// A picture with nothing to see in it.
+    static func isBlank(_ png: Data) -> Bool { bitmap(png).map(isBlank) ?? false }
+
+    private static func bitmap(_ png: Data) -> CGImage? {
         guard let source = CGImageSourceCreateWithData(png as CFData, nil),
               let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
               let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int,
               width > 0, height > 0, width <= 256, height <= 256 else { return nil }
         return CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+    }
+
+    /// Some sites have an empty picture, so that nobody asks again: the letter is better than nothing at all.
+    private static func isBlank(_ image: CGImage) -> Bool {
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        guard let drawn = context.data else { return false }
+        let bytes = UnsafeRawBufferPointer(start: drawn, count: context.bytesPerRow * image.height)
+        return !stride(from: 3, to: bytes.count, by: 4).contains { bytes[$0] > 12 }
     }
 
     struct IconFiles: Sendable {
@@ -179,11 +196,8 @@ nonisolated enum SiteIconFetch {
         let size = CGSize(width: CGFloat(image.width) * scale, height: CGFloat(image.height) * scale)
         context.draw(image, in: CGRect(x: (CGFloat(pixels) - size.width) / 2, y: (CGFloat(pixels) - size.height) / 2,
                                        width: size.width, height: size.height))
-        // Some sites have an empty picture, so that nobody asks again: the letter is better than nothing at all.
-        guard let drawn = context.data else { return nil }
-        let bytes = UnsafeRawBufferPointer(start: drawn, count: context.bytesPerRow * pixels)
-        guard stride(from: 3, to: bytes.count, by: 4).contains(where: { bytes[$0] > 12 }) else { return nil }
-        return context.makeImage().flatMap(png)
+        guard let square = context.makeImage(), !isBlank(square) else { return nil }
+        return png(square)
     }
 
     static func readDisk(_ files: IconFiles) -> (png32: Data, png64: Data, date: Date)? {
