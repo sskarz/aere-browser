@@ -640,7 +640,11 @@ final class AgentPaneController {
     /// (Flip side) The Agents side was left (the Tabs side, another Space): a chat shown there goes away (it keeps
     /// working; its thread's row brings it back). A chat the person placed as a tab keeps its row.
     func leaveDesk() {
-        guard isDesk else { return noteOwnChat() }
+        guard isDesk else {
+            noteOwnChat()
+            openedBeside = nil  // (noted above; back here later, the same chat may only come along)
+            return
+        }
         if let space = browser?.currentSpaceID, chat?.projectSpaceID == nil { deskChats[space] = DeskChat(chat: chat) }
         threadBoxRequested = false  // (2026-12-16, review) + was for the page being left
         chatOnItsWay = nil
