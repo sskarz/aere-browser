@@ -1716,6 +1716,38 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(AgentPaneLastAgent.load(), .claude)
     }
 
+    /// (iPhone, 2026-12-25) OpenCode starts with the keys saved in Aere, and reading one asks for Touch ID on this Mac. A look from a phone
+    /// doesn't start it then; a message does.
+    func testALookFromThePhoneNeverAsksForTouchID() async throws {
+        let (rig, controller, _, _, _, _) = try await machinesRig()
+        let panes = controller.agentPaneController, profile = controller.currentSpace.profileID
+        rig.launcher.historyByKind[.opencode] = [AgentChatSessionSummary(id: "old", title: "", cwd: nil, updatedAt: nil)]
+        rig.launcher.replay["old"] = [("Water the ferns", "Done")]
+        rig.launcher.choiceList = rig.launcher.choiceList.filter { $0.kind != .opencode }
+            + [AgentPaneAgentChoice(kind: .opencode, displayName: "OpenCode", isAvailable: true, unavailableReason: nil, models: [])]
+        panes.forgetChoicesForTests()
+        _ = await panes.findAgents(within: 5)
+        AgentCredentials.shared.resetForTests()
+        addTeardownBlock { @MainActor in AgentCredentials.shared.resetForTests() }
+        let isSaved = await AgentCredentials.shared.store.save(AgentCredential(secret: "sk-test-1234567890abcd"), provider: .openai, account: "default", profileID: profile)
+        XCTAssertTrue(isSaved)
+        var old = AgentPaneLastChat(kind: .opencode, sessionID: "old", cwd: nil, title: "Ferns")
+        old.profileID = profile
+        old.savedAt = Date(timeIntervalSinceNow: -86_400)
+        AgentPaneRecentChats.record(old)
+        let key = old.wireKey, phone = try await allowedPhone(), before = rig.launcher.clients.count
+
+        phone.ask(.watch(chat: key, have: nil, most: 10))
+        _ = await waitUntil(timeout: 8) { phone.chatNow?.entries.first?.text.contains("Touch ID") == true }
+        XCTAssertEqual(phone.chatNow?.entries.first?.text.contains("Touch ID"), true, phone.chatNow?.entries.first?.text ?? "nothing")
+        XCTAssertEqual(rig.launcher.clients.count, before, "its agent wasn't started")
+
+        phone.ask(.send(id: "go", project: RemoteWire.noProject, chat: key, text: "And the roses"))
+        _ = await waitUntil(timeout: 8) { phone.chatNow?.entries.contains { $0.text.contains("You said: And the roses") } == true }
+        XCTAssertEqual(phone.answer(to: "go"), .some(nil))
+        XCTAssertEqual(rig.launcher.clients.count, before + 1)
+    }
+
     /// (iPhone, 2026-12-25) Model, mode, thinking and folder are picked on the phone: the agent's own lists, and never the mode that asks nobody.
     func testThePhonePicksHowAChatWorks() async throws {
         let (rig, controller, _, _, _, _) = try await machinesRig()

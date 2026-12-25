@@ -107,6 +107,7 @@ And in the app:
   open on the Mac has its messages with its agent: looking at it opens it there, as a press on its row would, with nothing coming forward
   (`RemoteHostProjects.open`): only in a window that is there, two at a time, and one that can't be opened says why and leaves no chat behind.
   A look isn't a use: it never starts a new session and doesn't change which agent a new chat starts with (`AgentPaneChat.isOnlyRead`).
+  Nor does it start OpenCode where Aere has a key saved for it: reading that asks for Touch ID on the Mac. The chat says so, and a message opens it.
   A new chat gets its id from the phone and is in the list at once (`startChat`). If its first message doesn't arrive, it stays there as "Not sent"
   (also while the message is changed, `PhoneMac.unstarted`), and the next message to it starts it. The chat in the Mac's list means that the first
   message did arrive: it isn't sent again.
