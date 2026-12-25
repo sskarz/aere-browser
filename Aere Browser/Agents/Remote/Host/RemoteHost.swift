@@ -593,7 +593,9 @@ final class RemoteHost {
                 let on = note.userInfo?["enabled"] as? Bool ?? false
                 MainActor.assumeIsolated { if !on { RemoteHost.shared.endAll(.agentsOff) } }
             },
-        ]
+        ] + [AgentPaneSignInMemory.didChange, AgentPaneSignInMemory.didOfferAgain].map { name in
+            center.addObserver(forName: name, object: nil, queue: .main) { _ in MainActor.assumeIsolated { RemoteHostOptions.signInsChanged() } }
+        }
     }
 
     func resetForTests() {

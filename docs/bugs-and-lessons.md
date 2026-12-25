@@ -6827,6 +6827,6 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Symptom:** On a Mac that was just set up, the phone listed all four agents and nothing to pick for any of them.
 - **Root Cause:** Aere knows an agent's models and modes only from the last chat with it (`AgentPaneOptionsMemory`). At the Mac nobody notices, because a new chat there starts its agent at once. A phone starts it with the first message, so it got empty lists.
 - **Files / Symbols:** `RemoteHostOptions.askAgents`, `RemoteOptions.isComing`, `PhoneLink.looksForOptions`.
-- **Fix / Mitigation:** When a phone connects, the Mac starts each agent it has no list of once, out of sight, and closes it again.
+- **Fix / Mitigation:** When a phone connects, the Mac starts each agent it has no list of models of, out of sight, and closes it again. The review added: a phone waits for a look at the agents that runs already, no window is needed, an agent found signed out stays in the lists, and nothing is started that would ask for Touch ID.
 - **Verification:** `testAPhoneHasWhatAnAgentOffersBeforeItsFirstChatHere`, `testWhatAnAgentOffersMayStillBeComing`.
 - **Lesson:** Try a feature on a Mac where nobody has used it yet. Every Mac it was tried on before had a chat behind it.
