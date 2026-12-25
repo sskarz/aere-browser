@@ -1,6 +1,7 @@
 @testable import Aere_Browser
 import AppKit
 import Foundation
+import QuartzCore
 import XCTest
 
 /// M2: custom logo, app icon, Scribble theme, Space tinting and motion rules — verified in the real app
@@ -161,13 +162,13 @@ extension DesignSystemE2ETests {
 
         let isAppActive = AereBrowserMarkView.isAppActive
         defer { AereBrowserMarkView.isAppActive = isAppActive }
-        // A fresh round opens on the finished drawing, so it rests at once instead of up to a round later.
-        mark.mode = .still
-        mark.mode = .hero
-        XCTAssertTrue(mark.hasDisplayLink)
         AereBrowserMarkView.isAppActive = { false }
+        // The cursor is on its way home, 0.6 s before the drawing stands finished.
+        mark.startTime = CACurrentMediaTime() - 7.8
         NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
-        let rests = await waitUntil(timeout: 12) { mark.isResting && !mark.hasDisplayLink }
+        XCTAssertFalse(mark.isResting)
+        XCTAssertTrue(mark.hasDisplayLink, "It finishes the drawing first")
+        let rests = await waitUntil { mark.isResting && !mark.hasDisplayLink }
         XCTAssertTrue(rests, "It rests")
         let first = try XCTUnwrap(driver.captureBitmap(for: mark))
         try await Task.sleep(for: .milliseconds(900))
@@ -178,7 +179,8 @@ extension DesignSystemE2ETests {
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
         XCTAssertFalse(mark.isResting)
         XCTAssertTrue(mark.hasDisplayLink, "It goes on at once")
-        // From the finished drawing: the fade starts 0.6 s later, so the mark doesn't jump.
+        let resumed = try XCTUnwrap(driver.captureBitmap(for: mark))
+        XCTAssertEqual(driver.pixelDiffRatio(between: second, and: resumed), 0, "From the finished drawing, without a jump")
         let moves = await waitUntil { self.driver.captureBitmap(for: mark).map { self.driver.pixelDiffRatio(between: second, and: $0) > 0.005 } ?? false }
         XCTAssertTrue(moves)
     }

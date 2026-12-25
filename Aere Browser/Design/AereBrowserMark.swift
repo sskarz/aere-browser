@@ -52,7 +52,8 @@ final class AereBrowserMarkView: ScribbleDrawnView {
         }
     }
 
-    private var startTime = CACurrentMediaTime()
+    /// When the mode started. Tests move it.
+    var startTime = CACurrentMediaTime()
     private var displayLink: CADisplayLink?
     private var observers: [NSObjectProtocol] = []
     /// Behind another app: the moment of the loop, in seconds since `startTime`, where the hero stops.
@@ -136,8 +137,9 @@ final class AereBrowserMarkView: ScribbleDrawnView {
     private func updateRest() {
         if mode == .hero, isAnimating, !Self.isAppActive() {
             if restTime == nil { restTime = Self.heroRest(after: elapsed) }
-        } else if let rest = restTime {
-            if elapsed > rest { startTime = CACurrentMediaTime() - rest }
+        } else if restTime != nil {
+            // From the finished drawing, cursor lit, as in a new window.
+            if isResting { startTime = CACurrentMediaTime() }
             restTime = nil
         }
     }
@@ -160,7 +162,7 @@ final class AereBrowserMarkView: ScribbleDrawnView {
             displayLink = nil
         }
         // A window covered halfway through the drawing comes back on the finished one.
-        if isResting { needsDisplay = true }
+        if mode == .hero, !shouldRun { needsDisplay = true }
         setAccessibilityLabel(mode == .working ? "Loading" : "Aere Browser")
     }
 
