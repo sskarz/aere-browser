@@ -10,9 +10,9 @@ import Foundation
 public nonisolated enum PhoneQuoteScript {
     /// Arguments: `quote` (empty: only the old line goes), `calm`. Answers whether the words are there.
     public static let source = #"""
-    const name = "aere-quote", id = "aere-quote-style";
+    const name = "aere-quote";
     CSS.highlights?.delete(name);
-    document.getElementById(id)?.remove();
+    if (window.aereQuoteSheet) { document.adoptedStyleSheets = document.adoptedStyleSheets.filter(one => one !== window.aereQuoteSheet); }
     // (Spaces don't count: a line break between two paragraphs is one for the reader only.)
     const plain = text => text.toLowerCase().replace(/[\u2018\u2019\u201B]/g, "'").replace(/[\u201C\u201D\u201F]/g, '"').replace(/[\u2013\u2014\u2212]/g, "-");
     const isBlank = letter => /[\s\u00A0\u00AD\u200B-\u200F\u2028-\u202F\u2060-\u2069\uFEFF]/.test(letter);
@@ -37,10 +37,10 @@ public nonisolated enum PhoneQuoteScript {
       // (A hidden copy of it for another screen width.)
       if (!isShown(range)) { continue; }
       if (CSS.highlights) {
-        const style = document.createElement("style");
-        style.id = id;
-        style.textContent = "::highlight(" + name + ") { text-decoration: underline 3px #C92A2A; background-color: rgba(201, 42, 42, .1); }";
-        (document.head ?? document.documentElement).append(style);
+        // (Not a <style>: a strict page allows only its own.)
+        const sheet = window.aereQuoteSheet ??= new CSSStyleSheet();
+        sheet.replaceSync("::highlight(" + name + ") { text-decoration: underline 3px #C92A2A; background-color: rgba(201, 42, 42, .1); }");
+        document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
         CSS.highlights.set(name, new Highlight(range));
       }
       // What scrolls inside the page goes to them first, then the page itself: not to the middle of a long paragraph.

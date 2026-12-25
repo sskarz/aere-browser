@@ -72,16 +72,17 @@ public nonisolated struct PhoneParts: Codable, Equatable, Sendable {
       const say = part => window.webkit?.messageHandlers?.aereParts?.postMessage(part);
       const isHere = part => !part.path || part.path === location.pathname;
       const css = () => parts.filter(isHere).map(part => part.selector + " { display: none !important; }" + (part.frees ? "\nhtml, body { overflow: auto !important; position: static !important; }" : ""));
+      // (Not a <style>: a strict page, github.com for one, allows only its own.)
       const draw = () => {
-        const rules = css();
-        if (!rules.length) { sheet?.remove(); sheet = null; return; }
-        if (!sheet?.isConnected) {
-          sheet = document.createElement("style");
-          (document.head || document.documentElement).appendChild(sheet);
-        }
+        const rules = css(), all = document.adoptedStyleSheets, isIn = all.includes(sheet);
+        if (!rules.length) { if (isIn) { document.adoptedStyleSheets = all.filter(one => one !== sheet); } return; }
+        sheet ??= new CSSStyleSheet();
         // (Each by itself: one that can't be read doesn't take the others with it.)
-        sheet.textContent = rules.join("\n");
+        sheet.replaceSync(rules.join("\n"));
+        if (!isIn) { document.adoptedStyleSheets = [...all, sheet]; }
       };
+      // A page that sets up its own meanwhile may have put ours out.
+      for (const kind of ["DOMContentLoaded", "load"]) { window.addEventListener(kind, () => draw()); }
       const write = list => { parts = list; draw(); };
 
       // ---- which part is meant
