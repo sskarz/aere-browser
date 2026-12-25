@@ -876,7 +876,7 @@ final class BrowserModel {
         await PhoneSiteData.clear(cookies: cookies, files: files, since: since, of: profile.website)
         siteDataChanges += 1
         if since == nil { browser.icons.forget(profile: profile.id) }
-        if since == nil { textSizes.forget() }
+        if since == nil, cookies { textSizes.forget() }
         guard cookies else { return }
         // (All of it: then what was typed into a page goes too. A tab of last week isn't part of the last hour.)
         if since == nil { forgetPlaces(of: profile.website) }
