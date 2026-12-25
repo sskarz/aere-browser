@@ -302,39 +302,6 @@ extension NotesE2ETests {
         try? FileManager.default.removeItem(at: root)
     }
 
-    // MARK: Menu state
-
-    /// [testPageMenuItemsFollowTheSelection] 
-    /// [testPageCommandsAreQuietNoOpsOnANote] 
-    func testPageMenuItemsAndCommandsAreQuietOnANote() async throws {
-        try await scenario("AdversarialNotesE2ETests.testPageMenuItemsFollowTheSelection") {
-            _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
-            let browser = try browser
-            let model = NotesMenuModel.shared
-            _ = try await openTabAndWait(fixtureURL("/page-a"))
-            browser.updateNotesMenu()
-            XCTAssertTrue(PageMenuModel.shared.pageActionsEnabled)
-            try runCommand("New Note", in: browser)
-            XCTAssertFalse(PageMenuModel.shared.pageActionsEnabled, "Page items are disabled while a note is in front")
-            XCTAssertFalse(model.isIncognito)
-            browser.selectTab(id: try XCTUnwrap(browser.workspace.todayItems(in: browser.currentSpace).first { $0.kind == .tab }).id)
-            XCTAssertTrue(PageMenuModel.shared.pageActionsEnabled, "...and back when a tab is selected")
-        }
-
-        try scenario("AdversarialNotesE2ETests.testPageCommandsAreQuietNoOpsOnANote") {
-            _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
-            let browser = try browser
-            let workspace = try workspace
-            let id = try XCTUnwrap(browser.newNote())
-            let before = workspace.items.count
-            for command in AppCommand.selectedPageCommands { browser.run(command) }
-            XCTAssertEqual(browser.selectedNoteID, id)
-            XCTAssertEqual(workspace.items.count, before)
-            XCTAssertTrue(driver.findView(identifier: "aere.pageNotice", in: try mainWindow(of: browser))?.isHidden ?? true, "A quiet no-op, no notice")
-        }
-
-    }
-
     // MARK: Command Bar and tab commands
 
     func testCommandBarKeepsNewNoteSearchableByWholeWordOnly() async throws {

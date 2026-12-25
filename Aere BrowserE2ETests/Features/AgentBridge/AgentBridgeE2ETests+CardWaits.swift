@@ -151,7 +151,8 @@ extension AgentBridgeE2ETests {
 
     // MARK: Card time doesn't count toward a script's limit
 
-    /// `aere script --timeout 5` whose navigate waits 8 s on a card isn't stopped; time without a card still is.
+    /// `aere script --timeout 5` whose navigate waits 8 s on a card isn't stopped (without a card it is:
+    /// testCommandLineScript).
     func testCommandLineScriptTimeoutLeavesOutCardTime() async throws {
         try await cardWaitRig()
         useAgentKey(name: "Aere Browser Dev (aere command line)", always: true, via: "cli")
@@ -168,11 +169,6 @@ extension AgentBridgeE2ETests {
         XCTAssertTrue(ran.stdout.contains("landed"), ran.stdout)
         XCTAssertFalse(ran.stdout.contains("not landed"), ran.stdout)
         XCTAssertFalse(ran.stderr.contains("Script stopped"), ran.stderr)
-
-        // Without a card the limit is as before.
-        let looping = try await runCLI(["script", "--timeout", "1", "-e", #"print("looping"); while (true) {}"#], timeout: 15)
-        XCTAssertEqual(looping.code, 1)
-        XCTAssertTrue(looping.stderr.hasPrefix("Script stopped after 1 s"), looping.stderr)
     }
 
     /// `browser_script` with a 5 s limit whose navigate waits 8 s on a card finishes (Aere's own backstop waits too).

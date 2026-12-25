@@ -501,12 +501,14 @@ extension SidebarCollapseE2ETests {
         return (root, window)
     }
 
-    /// Reveals at the edge (lands), then leaves onto the page and waits for the controller's hide timer to start the hide.
+    /// Reveals at the edge (lands; a short slide, the reveal itself is `scenarioRevealIsSeenArriving`'s), then leaves onto
+    /// the page and waits for the controller's hide timer to start the hide, which takes `duration`.
     func revealThenStartHide(_ root: BrowserRootView, duration: TimeInterval) async throws {
-        BrowserRootView.sidebarAnimationOverride = duration
+        BrowserRootView.sidebarAnimationOverride = 0.15
         movePointer(to: edgePoint(root), in: root)
         let landed = await waitUntil(timeout: duration + 2) { root.slidesInFlight == 0 && root.isSidebarRevealed }
         XCTAssertTrue(landed, "revealed")
+        BrowserRootView.sidebarAnimationOverride = duration
         movePointer(to: pagePoint(root), in: root)
         let fired = await waitUntil(timeout: FloatingSidebarController.hideDelay + 2, pollIntervalMilliseconds: 5) { !root.isSidebarRevealed }
         XCTAssertTrue(fired, "the hide timer fires")

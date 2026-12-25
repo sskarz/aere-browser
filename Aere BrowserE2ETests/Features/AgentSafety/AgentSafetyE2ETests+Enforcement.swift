@@ -52,6 +52,16 @@ extension AgentSafetyE2ETests {
         XCTAssertTrue(awaited8)
         let allowed = await gateRows(session, containing: "gate redirect \(originA)/safety/a-other")
         XCTAssertTrue(allowed.contains { $0.decision == "allowed" }, "\(allowed)")
+
+        // Calls and gate decisions share the log; a call's own decision text is kept, bounded to one line.
+        var read = AgentStep(tool: .read)
+        read.mode = .text
+        safety.audit(read, on: rig.tab, session: session, decision: "allowed\nsecond line", authorization: nil)
+        let log = await auditRows(session: session)
+        XCTAssertTrue(log.contains { $0.action.hasPrefix("gate navigation \(originA)/safety/redirect-to-b") && $0.decision == "allowed" }, "\(log.map(\.action))")
+        let call = try XCTUnwrap(log.first { $0.action == "read text" })
+        XCTAssertFalse(call.decision.contains("\n"))
+        XCTAssertEqual(call.origin, originA)
     }
 
     /// Without any agent control the same redirect is untouched.

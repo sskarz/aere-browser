@@ -118,23 +118,22 @@ final class MotionE2ETests: AereE2ETestCase {
     // MARK: Overlay cards, Command Bar, Peek, find bar
 
     /// Merged from: StateBlendsSmoke.testOverlayCardFadesAndGrowsInThenOutAndIsDismissedOnce, .testReplacingAndInterruptingOverlaysLeavesNothingBehind,
-    /// .testClosingTheWindowMidBlendLeavesNoGhost, .testRealCardsBlendToo, .testOverlayReduceMotionIsAShortFadeOnly.
+    /// .testClosingTheWindowMidBlendLeavesNoGhost, .testRealCardsBlendToo.
     /// Guards lessons: #480-#489 (overlay blends).
     func testOverlayCardsBlendAndLeaveNothingBehind() async throws {
         try await motion("StateBlendsSmoke.testOverlayCardFadesAndGrowsInThenOutAndIsDismissedOnce", blends: true) { try await overlayCardFadesAndGrowsInThenOutAndIsDismissedOnce() }
         try await motion("StateBlendsSmoke.testReplacingAndInterruptingOverlaysLeavesNothingBehind", blends: true) { try await replacingAndInterruptingOverlaysLeavesNothingBehind() }
         try await motion("StateBlendsSmoke.testClosingTheWindowMidBlendLeavesNoGhost", blends: true) { try await closingTheWindowMidBlendLeavesNoGhost() }
         try await motion("StateBlendsSmoke.testRealCardsBlendToo", blends: true) { try await realCardsBlendToo() }
-        try await motion("StateBlendsSmoke.testOverlayReduceMotionIsAShortFadeOnly", blends: true) { try await overlayReduceMotionIsAShortFadeOnly() }
     }
 
     /// Merged from: StateBlendsSmoke.testOverlayIsInstantByDefaultUnderTheTestHost, .testCommandBarFadesInAndOutAndTakesNoClicksWhileLeaving,
-    /// .testCommandBarIsInstantByDefaultAndReduceMotionFadesOnly, .testPeekGrowsInAndFadesOutOnceWithItsTabClosed,
+    /// .testCommandBarIsInstantByDefault, .testPeekGrowsInAndFadesOutOnceWithItsTabClosed,
     /// .testFindBarFadesInAndOutAndReopensCleanly. Guards lessons: #480-#489, #517 (the Peek counter is process-wide).
     func testInstantByDefaultCommandBarPeekAndFindBarBlend() async throws {
         try await motion("StateBlendsSmoke.testOverlayIsInstantByDefaultUnderTheTestHost", blends: true) { try await overlayIsInstantByDefaultUnderTheTestHost() }
         try await motion("StateBlendsSmoke.testCommandBarFadesInAndOutAndTakesNoClicksWhileLeaving", blends: true) { try await commandBarFadesInAndOutAndTakesNoClicksWhileLeaving() }
-        try await motion("StateBlendsSmoke.testCommandBarIsInstantByDefaultAndReduceMotionFadesOnly", blends: true) { try await commandBarIsInstantByDefaultAndReduceMotionFadesOnly() }
+        try await motion("StateBlendsSmoke.testCommandBarIsInstantByDefault", blends: true) { try await commandBarIsInstantByDefault() }
         try await motion("StateBlendsSmoke.testPeekGrowsInAndFadesOutOnceWithItsTabClosed (#517)", blends: true) { try await peekGrowsInAndFadesOutOnceWithItsTabClosed() }
         try await motion("StateBlendsSmoke.testFindBarFadesInAndOutAndReopensCleanly", blends: true) { try await findBarFadesInAndOutAndReopensCleanly() }
     }

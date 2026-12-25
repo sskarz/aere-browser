@@ -81,23 +81,6 @@ extension SidebarCollapseE2ETests {
         assertFills(web, browser, "docked after reversing")
     }
 
-    func scenarioResizingTheWindowMidwayLandsTheChange() async throws {
-        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
-        let browser = try browser
-        let root = browser.rootView
-        window.setContentSize(NSSize(width: 1200, height: 800))
-        let tab = try await greenPage()
-        let web = try webView(of: tab)
-        await startWithShortcut(window, root)
-        root.advanceTransition(toFraction: 0.5)
-        window.setContentSize(NSSize(width: 1000, height: 700))
-        XCTAssertFalse(root.isTransitioning, "a resize lands the change")
-        XCTAssertTrue(root.isSidebarCollapsed)
-        let gone = await waitUntil(timeout: 3) { root.container.backdropCount == 0 }
-        XCTAssertTrue(gone)
-        assertFills(web, browser, "collapsed after a resize mid-change")
-    }
-
     func scenarioSplitViewPanesFollowTheCardEveryStep() async throws {
         let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         let browser = try browser
@@ -214,20 +197,6 @@ extension SidebarCollapseE2ETests {
         XCTAssertTrue(root.header.isHidden)
         XCTAssertTrue(root.floatingShadow.isHidden)
         XCTAssertFalse(root.hasFloatingSlideClock)
-    }
-
-    func scenarioReduceMotionChangesAtOnce() async throws {
-        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light", "--reduce-motion"])
-        let browser = try browser
-        let root = browser.rootView
-        window.setContentSize(NSSize(width: 1200, height: 800))
-        XCTAssertTrue(AereTheme.reduceMotion)
-        browser.toggleSidebar()
-        XCTAssertTrue(root.isSidebarCollapsed)
-        XCTAssertFalse(root.isTransitioning)
-        XCTAssertEqual(root.transitionsStarted, 0)
-        root.setSidebarRevealed(true)
-        XCTAssertEqual(root.slidesInFlight, 0, "no slide under Reduce Motion")
     }
 
     /// Share of the card's pixels (the page area, window coordinates) near `color`.

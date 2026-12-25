@@ -106,13 +106,30 @@ extension AgentDriverE2ETests {
     func testPageWorldCannotSeeTheAgentWorld() async throws {
         let tab = try await openAgentTab(AgentDriverFixtures.forms)
         let webView = try XCTUnwrap(tab.webView)
-        _ = try await agentDriver.read(id(tab), mode: .overview, ref: nil)
+        let read = try await agentDriver.read(id(tab), mode: .overview, ref: nil)
+        XCTAssertFalse(refs(in: read.text).isEmpty)
         let probe = try await evaluateJavaScript("""
             [typeof window.__aereAgent, typeof globalThis.__aereAgentSeq,
              String(!!(window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.aereAgent)),
              String(Array.from(document.querySelectorAll('*')).some(e => e.getAttributeNames().some(n => /aere|ref/i.test(n))))].join(',')
             """, in: webView) as? String
         XCTAssertEqual(probe, "undefined,undefined,false,false")
+        // Nor by any other route: own properties and symbols of elements, for-in, the window's and the document's keys.
+        let anywhere = try await evaluateJavaScript("""
+            (() => {
+              const out = [];
+              for (const el of document.querySelectorAll('*')) {
+                const own = Object.getOwnPropertyNames(el).filter(k => !/^\\d+$/.test(k)).concat(Object.getOwnPropertySymbols(el).map(String));
+                if (own.length) out.push(el.localName + ':' + own.join('|'));
+                for (const k in el) { if (/^__?aere|^aereAgent|^__aere/i.test(k)) out.push('forin:' + k); }
+              }
+              for (const k of Object.getOwnPropertyNames(window)) { if (/^__?aere|^aereAgent/i.test(k)) out.push('win:' + k); }
+              for (const k of Reflect.ownKeys(document)) { if (/aere/i.test(String(k))) out.push('doc:' + String(k)); }
+              out.push('wk:' + String(typeof (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.aereAgent)));
+              return out.join(';');
+            })()
+            """, in: webView) as? String
+        XCTAssertEqual(anywhere, "wk:undefined", "the page sees nothing of the agent world")
         let inside = try await agentWorld("return typeof globalThis.__aereAgent", in: tab) as? String
         XCTAssertEqual(inside, "object", "the agent world has it")
         // A forged hello from the page world can't reach the handler; shapes are checked natively too.

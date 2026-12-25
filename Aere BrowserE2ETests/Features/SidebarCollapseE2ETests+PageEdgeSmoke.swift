@@ -38,57 +38,6 @@ extension SidebarCollapseE2ETests {
         XCTAssertFalse(root.hasTransitionClock)
     }
 
-    func scenarioSplitViewPanesKeepTheirOuterEdgesOnTheCard() async throws {
-        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
-        let browser = try browser
-        let root = browser.rootView
-        window.setContentSize(NSSize(width: 1200, height: 800))
-        let tab = try await openGutterPage()
-        let other = try await openTabAndWait(fixtureURL("/split/pane-b"))
-        browser.selectTab(id: tab.id)
-        XCTAssertTrue(browser.addToSplit(other.id))
-        await settle(0.1)
-        let webA = try webView(of: tab), webB = try webView(of: other)
-        browser.toggleSidebar()
-        XCTAssertTrue(root.transitionIsRunning)
-        var minXs: [CGFloat] = []
-        for fraction in [0.0, 0.3, 0.6, 0.9] {
-            root.advanceTransition(toFraction: CGFloat(fraction))
-            root.layoutSubtreeIfNeeded()
-            let card = cardRect(browser)
-            XCTAssertEqual(webRect(webA).minX, card.minX, accuracy: 0.6)
-            XCTAssertEqual(webRect(webB).maxX, card.maxX, accuracy: 0.6)
-            minXs.append(webRect(webA).minX)
-        }
-        XCTAssertEqual(minXs.sorted(by: >), minXs, "left pane's edge keeps moving left")
-        root.advanceTransition(toFraction: 1)
-        await settle(0.05)
-        XCTAssertEqual(webRect(webA).minX, cardRect(browser).minX, accuracy: 0.6)
-    }
-
-    func scenarioTabSwitchDuringTheMoveGivesTheNewPageTheCardToo() async throws {
-        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
-        let browser = try browser
-        let root = browser.rootView
-        window.setContentSize(NSSize(width: 1200, height: 800))
-        let first = try await openGutterPage()
-        let second = try await openTabAndWait(fixtureURL("/page-b"))
-        browser.selectTab(id: first.id)
-        await settle(0.05)
-        browser.toggleSidebar()
-        XCTAssertTrue(root.transitionIsRunning)
-        root.advanceTransition(toFraction: 0.4)
-        browser.selectTab(id: second.id)
-        root.advanceTransition(toFraction: 0.7)
-        root.layoutSubtreeIfNeeded()
-        let web = try webView(of: second)
-        assertSame(webRect(web), cardRect(browser), "the page switched to mid-move follows the card")
-        root.advanceTransition(toFraction: 1)
-        assertSame(webRect(web), cardRect(browser))
-        let done = await waitUntil(timeout: 3) { root.container.backdropCount == 0 }
-        XCTAssertTrue(done)
-    }
-
     func scenarioNavigationAndWindowResizeDuringTheMove() async throws {
         let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         let browser = try browser
@@ -107,20 +56,6 @@ extension SidebarCollapseE2ETests {
         assertSame(webRect(web), cardRect(browser))
         let done = await waitUntil(timeout: 3) { root.container.backdropCount == 0 }
         XCTAssertTrue(done)
-    }
-
-    func scenarioReduceMotionStillChangesAtOnceWithoutBackdrop() async throws {
-        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light", "--reduce-motion"])
-        let browser = try browser
-        let root = browser.rootView
-        window.setContentSize(NSSize(width: 1200, height: 800))
-        let tab = try await openGutterPage()
-        let web = try webView(of: tab)
-        browser.toggleSidebar()
-        XCTAssertFalse(root.isTransitioning)
-        XCTAssertEqual(root.container.backdropCount, 0)
-        root.layoutSubtreeIfNeeded()
-        assertSame(webRect(web), cardRect(browser))
     }
 
     /// A page with a coloured left gutter (a fixed bar at x = 0) and a coloured body.

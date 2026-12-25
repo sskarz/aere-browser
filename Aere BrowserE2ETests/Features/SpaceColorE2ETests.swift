@@ -57,11 +57,10 @@ final class SpaceColorE2ETests: AereE2ETestCase {
         try await colourPart("SpaceColorSwitchSmoke.testStartPagePaperReachesTheCardEdges (#420)") { try await startPagePaperReachesTheCardEdges() }
     }
 
-    /// Merged from: SpaceColorSwitchSmoke.testPresetThenCustomSwitchesPaintEveryLayerWithTheCurrentSpace, .testCustomColourModesAutoAndDark,
+    /// Merged from: SpaceColorSwitchSmoke.testCustomColourModesAutoAndDark (its light mode is the former preset-then-custom case),
     /// .testPresetToPresetAndCustomToCustom, AdversarialM15aE2ETests.testFadesInterruptedByASwitchOrAClosedWindowLeaveNoTimer.
     /// Guards lessons: #422 (every layer shows the current Space's look after a switch), #309 (an interrupted fade leaves no timer).
     func testSwitchesPaintEveryLayerWithTheCurrentSpaceLook() async throws {
-        try await colourPart("SpaceColorSwitchSmoke.testPresetThenCustomSwitchesPaintEveryLayerWithTheCurrentSpace (#422)") { try await presetThenCustomSwitchesPaintEveryLayerWithTheCurrentSpace() }
         try await colourPart("SpaceColorSwitchSmoke.testCustomColourModesAutoAndDark (#422)") { try await customColourModesAutoAndDark() }
         try await colourPart("SpaceColorSwitchSmoke.testPresetToPresetAndCustomToCustom (#422)") { try await presetToPresetAndCustomToCustom() }
         try await scenario("AdversarialM15aE2ETests.testFadesInterruptedByASwitchOrAClosedWindowLeaveNoTimer (#309)") {

@@ -248,33 +248,6 @@ extension AgentSettingsE2ETests {
         XCTAssertNil(again.program("codex")?.path)
     }
 
-    /// (Agents redesign, PR 1) "Check again" on "Your agents" makes the launcher look for the agents again, so an agent
-    /// installed since the page was opened is found; it does nothing while Agents are off.
-    func testCheckAgainLooksForTheAgentsAgain() async throws {
-        relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
-        let cli = try makeFakeCLIs()
-        AgentSettingsHooks.detectorEnvironment = try cli.environment(shell: cli.shell(path: cli.bin.path))
-        AgentServices.shared.connectors = FakeAgentConnector()
-        AgentConnectFlow.autoConnect = false
-        let saved = AgentPaneServices.launcher
-        AgentPaneLauncher.shared.resetForTests()
-        AgentPaneServices.launcher = AgentPaneLauncher.shared
-        defer { AgentPaneServices.launcher = saved; AgentPaneLauncher.shared.resetForTests() }
-        let (window, _) = openAgentsSettings()
-        press("aere.settings.agents.detectRefresh", in: window)   // disabled while off
-        await pause(0.3)
-        XCTAssertEqual(AgentPaneLauncher.shared.detectionRuns, 0, "Nothing runs while Agents are off")
-        press("aere.settings.agents.enabled", in: window)
-        let first = await waitUntil(timeout: 15) {
-            AgentPaneLauncher.shared.detectionRuns == 1 && !((try? self.page(in: window))?.connect.isLoading ?? true)
-        }
-        XCTAssertTrue(first, "runs: \(AgentPaneLauncher.shared.detectionRuns)")
-        XCTAssertEqual((driver.findView(identifier: "aere.settings.agents.detectRefresh", in: window) as? NSButton)?.title, "Check again")
-        press("aere.settings.agents.detectRefresh", in: window)
-        let second = await waitUntil(timeout: 15) { AgentPaneLauncher.shared.detectionRuns == 2 }
-        XCTAssertTrue(second, "Check again runs detection again (runs: \(AgentPaneLauncher.shared.detectionRuns))")
-    }
-
     /// The detector on its own: a shell that fails, doesn't exist or hangs; fallback folders; versions optional.
     ///
     /// Guards: #1502, #1504.

@@ -72,7 +72,7 @@ extension AgentMonitorE2ETests {
         XCTAssertNil(try recording.badge)
     }
 
-    /// The card goes away without an answer: take over, session close, tab closed and Agents off each clear the need,
+    /// The card goes away without an answer: take over, session close, Agents off and Stop each clear the need,
     /// the dot, the badge and the notification; nothing times out later.
     func testACardDismissedWithoutAnAnswerClearsEverything() async throws {
         for how in ["takeOver", "close", "agentsOff", "stop"] {
@@ -88,7 +88,9 @@ extension AgentMonitorE2ETests {
             case "takeOver": session.takeOver(tab.id)
             case "close": AgentSessionManager.shared.closeSession(session.id)
             case "agentsOff": AereSettings.shared.setAgentsEnabled(false)
-            default: session.stop()
+            default:
+                session.stop()
+                XCTAssertNil(entry(session), "gone at once")
             }
             _ = try? await task.value
             let cleared = await waitUntil(timeout: 4) { (try? self.recording.badge) == nil && ((try? self.recording.current.isEmpty) ?? false) }
@@ -193,7 +195,8 @@ extension AgentMonitorE2ETests {
         AgentAttentionModel.doneRemovalDelay = 0.8
         let session = try await openAttentionSession()
         _ = try await attentionTab(session)
-        _ = await waitUntil(timeout: 3) { self.entry(session)?.state == .done }
+        let done = await waitUntil(timeout: 3) { self.entry(session)?.state == .done }
+        XCTAssertTrue(done, "a quiet task is done")
         AgentAttentionModel.idleDoneDelay = 90
         _ = try await session.perform(step(.read))
         XCTAssertEqual(entry(session)?.state, .working)
@@ -322,8 +325,11 @@ extension AgentMonitorE2ETests {
         attentionRig()
         let session = try await openAttentionSession()
         _ = try await attentionTab(session)
+        XCTAssertNotNil(entry(session))
         AereSettings.shared.setAgentsEnabled(false)
-        _ = await waitUntil(timeout: 3) { !AgentMonitorCenter.shared.hasEntries }
+        let gone = await waitUntil(timeout: 3) { !AgentMonitorCenter.shared.hasEntries }
+        XCTAssertTrue(gone, "switching Agents off ends every entry")
+        XCTAssertEqual(AgentAttentionModel.shared.timerCount, 0)
         XCTAssertNil(AgentAttentionModel.shared.needsYou(session.id, AgentNeedsYou(kind: .handoff, note: "x")))
         XCTAssertFalse(AgentMonitorCenter.shared.hasEntries)
         XCTAssertNil(try recording.badge)

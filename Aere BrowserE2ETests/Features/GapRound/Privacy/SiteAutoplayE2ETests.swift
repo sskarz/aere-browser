@@ -183,7 +183,14 @@ final class SiteAutoplayE2ETests: AereE2ETestCase {
         <!doctype html><html><body>
         <video id="audible" src="/media/sample.mp4" autoplay loop playsinline width="120" height="90"></video>
         <video id="muted" src="/media/sample.mp4" autoplay muted loop playsinline width="120" height="90"></video>
-        <script>setTimeout(function () { parent.postMessage(JSON.stringify([...document.querySelectorAll('video')].map(function (v) { return v.paused; })), '*'); }, 2000);</script>
+        <script>
+        // Counted from when both videos have loaded, as `pausedStates` does: on a busy Mac that can take over 2 s.
+        (function report() {
+          var videos = [...document.querySelectorAll('video')];
+          if (!videos.every(function (v) { return v.readyState >= 2; })) { setTimeout(report, 50); return; }
+          setTimeout(function () { parent.postMessage(JSON.stringify(videos.map(function (v) { return v.paused; })), '*'); }, 2000);
+        })();
+        </script>
         </body></html>
         """
         fixtureServer.registerRoute("/sm/frame-inner") { _ in .html(frame) }

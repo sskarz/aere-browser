@@ -25,7 +25,8 @@ extension ContentBlockingE2ETests {
 
         // Point the cache at shards that were never compiled.
         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: cacheFile)) as? [String: Any])
-        json["hashes"] = ((json["hashes"] as? [String]) ?? []).map { _ in "deadbeef0000cafe00000000" }
+        let stale = "deadbeef0000cafe00000000"
+        json["hashes"] = ((json["hashes"] as? [String]) ?? []).map { _ in stale }
         try JSONSerialization.data(withJSONObject: json).write(to: cacheFile)
 
         _ = relaunchSession(storageID: storageID, arguments: args)
@@ -38,7 +39,11 @@ extension ContentBlockingE2ETests {
         let active = await waitForActiveLists(services)
         XCTAssertTrue(active, "The full conversion replaces the bad cache (phase \(services.filterLists.phase))")
         XCTAssertEqual(services.filterLists.cachedPlansInstalled, 1)
-        XCTAssertEqual(services.filterLists.cachedPlansRejected, 1)
+        // Not `cachedPlansRejected`: on a busy Mac the conversion can be done before WebKit has answered for the cached
+        // shards. That compile is then superseded, so nobody rejects the cache; it is replaced all the same.
+        let hashes = try XCTUnwrap(services.filterLists.plan?.hashes)
+        XCTAssertFalse(hashes.isEmpty)
+        XCTAssertFalse(hashes.contains(stale), "The plan in force is the converted one (cache rejected \(services.filterLists.cachedPlansRejected) times)")
         XCTAssertFalse(services.filterLists.planIsCachePlaceholder)
         let (_, report) = try await rpLoad(fixtureURL("/rp/page?rp_utm=1&keep=1"), in: browser, thirdParty: .secondary)
         assertRPBlocked(report, "after the stale cache fell back")

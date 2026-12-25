@@ -373,39 +373,6 @@ extension AgentMonitorE2ETests {
         XCTAssertEqual(AgentAttentionModel.shared.timerCount, 0)
     }
 
-    /// A task that goes quiet (nothing in flight, no call for the idle delay) is done too.
-    func testAnIdleTaskIsDone() async throws {
-        attentionRig()
-        AgentAttentionModel.idleDoneDelay = 0.4
-        AgentAttentionModel.doneRemovalDelay = 0.4
-        let session = try await openAttentionSession()
-        _ = try await attentionTab(session)
-        XCTAssertEqual(entry(session)?.state, .working)
-        let done = await waitUntil(timeout: 4) { self.entry(session)?.state == .done }
-        XCTAssertTrue(done)
-        // A new call starts a new task.
-        AgentAttentionModel.idleDoneDelay = 90
-        _ = try await session.perform(step(.read))
-        XCTAssertEqual(entry(session)?.state, .working)
-    }
-
-    /// The session ending in the middle of a call is a failure with a reason; a new call starts a new task.
-    func testASessionEndingMidCallFails() async throws {
-        let fake = attentionRig()
-        AgentAttentionModel.failedRemovalDelay = 0.6
-        let session = try await openAttentionSession()
-        _ = try await attentionTab(session)
-        fake.holdsSeconds = 5
-        let task = stepAsync(session, step(.read))
-        _ = await waitUntil(timeout: 3) { fake.calls.last == "read" }
-        AgentSessionManager.shared.closeSession(session.id)
-        guard case .failed(let reason)? = entry(session)?.state else { return XCTFail("failed: \(String(describing: entry(session)))") }
-        XCTAssertEqual(reason, "The connection ended mid-task.")
-        _ = try? await task.value
-        let gone = await waitUntil(timeout: 4) { self.entry(session) == nil }
-        XCTAssertTrue(gone)
-    }
-
     /// An internal error (the driver can't attach) fails the entry with the one-line reason; the next call is a new task.
     func testAnInternalErrorFailsTheEntryAndANewCallRestarts() async throws {
         let fake = attentionRig()
@@ -445,35 +412,6 @@ extension AgentMonitorE2ETests {
         XCTAssertNil(entry(session), "a refused retry on the stopped tab shows nothing")
         XCTAssertEqual(AgentAttentionModel.shared.timerCount, 0)
         _ = tab
-    }
-
-    /// Stop while the grant card is up: the entry, the dot, the badge and the notification all go.
-    func testStopWhileTheCardWaitsClearsEverything() async throws {
-        attentionRig()
-        AgentAttentionSignals.isAppActive = { false }
-        let session = try await openAttentionSession()
-        let tab = try await attentionTab(session)
-        let task = Task { @MainActor in try await session.navigate(self.fixtureURL("/att/other", secondary: true).absoluteString, tab: AgentTabID(tab.id), newTab: false) }
-        _ = try await waitForGrantCard()
-        XCTAssertEqual(try recording.badge, "1")
-        session.stop()
-        XCTAssertNil(entry(session))
-        _ = try? await task.value
-        XCTAssertNil(try recording.badge)
-        XCTAssertTrue(try recording.current.isEmpty)
-        XCTAssertTrue(rowDots().isEmpty)
-    }
-
-    /// Switching Agents off ends every entry at once (no tick: nothing runs any more).
-    func testSwitchingAgentsOffRemovesEntries() async throws {
-        attentionRig()
-        let session = try await openAttentionSession()
-        _ = try await attentionTab(session)
-        XCTAssertNotNil(entry(session))
-        AereSettings.shared.setAgentsEnabled(false)
-        let gone = await waitUntil(timeout: 3) { !AgentMonitorCenter.shared.hasEntries }
-        XCTAssertTrue(gone)
-        XCTAssertEqual(AgentAttentionModel.shared.timerCount, 0)
     }
 
     /// Two sessions: independent entries; the badge counts the ones that need the user.

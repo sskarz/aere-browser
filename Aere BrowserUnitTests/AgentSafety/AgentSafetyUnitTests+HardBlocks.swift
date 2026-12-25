@@ -181,17 +181,6 @@ extension AgentSafetyUnitTests {
         }
     }
 
-    func testKeyClassification() {
-        XCTAssertTrue(AgentSafety.isPrintableKey("a"))
-        XCTAssertTrue(AgentSafety.isPrintableKey("Shift+a"))
-        XCTAssertTrue(AgentSafety.isPrintableKey("5"))
-        XCTAssertFalse(AgentSafety.isPrintableKey("Enter"))
-        XCTAssertFalse(AgentSafety.isPrintableKey("Escape"))
-        XCTAssertFalse(AgentSafety.isPrintableKey("Meta+A"))
-        XCTAssertFalse(AgentSafety.isPrintableKey("Control+c"))
-        XCTAssertFalse(AgentSafety.isPrintableKey("Shift+Tab"))
-    }
-
     func testStrictModeRuleList() throws {
         XCTAssertEqual(AgentStrictMode.filterPattern("http://127.0.0.1:8080"), "http://127\\.0\\.0\\.1:8080")
         XCTAssertEqual(AgentStrictMode.filterPattern("http://[::1]:80"), "http://.::1.:80")

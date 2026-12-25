@@ -303,7 +303,7 @@ extension SidebarCollapseE2ETests {
             window.setContentSize(size)
             window.setContentSize(NSSize(width: size.width + 37, height: size.height + 21))
             XCTAssertFalse(root.isTransitioning, "a resize lands the change (\(index))")
-            await assertSettled(web, browser, "resize \(index)")
+            await assertSettled(web, browser, "resize \(index)", collapsed: index == 0 ? true : nil)
         }
         // A resize while the picture is still being taken.
         browser.toggleSidebar()
@@ -408,6 +408,8 @@ extension SidebarCollapseE2ETests {
         root.advanceTransition(toFraction: 0.5)
         browser.selectTab(id: second.id)
         root.advanceTransition(toFraction: 0.7)
+        root.layoutSubtreeIfNeeded()
+        assertSame(webRect(webSecond), cardRect(browser), "the page switched to mid-change follows the card")
         root.advanceTransition(toFraction: 1)
         await assertSettled(webSecond, browser, "tab switched mid-change", collapsed: true)
         XCTAssertEqual(webFirst.superview == nil || webFirst.window == nil, true, "the old page is not left in the window")
@@ -539,8 +541,10 @@ extension SidebarCollapseE2ETests {
         let root = browser.rootView
         let tab = try await greenPage()
         let web = try webView(of: tab)
-        for _ in 0..<4 {
+        XCTAssertTrue(AereTheme.reduceMotion)
+        for index in 0..<4 {
             press(window)
+            XCTAssertEqual(root.isSidebarCollapsed, index % 2 == 0, "each press changes it at once")
             XCTAssertFalse(root.isTransitioning)
             XCTAssertFalse(root.container.isTransitioning)
         }

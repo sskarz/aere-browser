@@ -45,8 +45,8 @@ All use `AereMotion.durationOverride = 0.4` and the held clock and read layers' 
 - `testReplacingAndInterruptingOverlaysLeavesNothingBehind`: new card mid-in (old fades from where it is), dismissal mid-in, third card; `finishAll` leaves one overlay at opacity 1, scale 1; each card told once.
 - `testClosingTheWindowMidBlendLeavesNoGhost`: root removed from the window lands every run.
 - `testRealCardsBlendToo`: the History card.
-- `testOverlayReduceMotionIsAShortFadeOnly` (duration <= 0.1, no transform animation), `testOverlayIsInstantByDefaultUnderTheTestHost`.
-- `testCommandBarFadesInAndOutAndTakesNoClicksWhileLeaving` (isVisible / ignoresMouseEvents / one fade for two dismissals / reopen while leaving / reset to opacity 1), `testCommandBarIsInstantByDefaultAndReduceMotionFadesOnly`.
+- `testOverlayIsInstantByDefaultUnderTheTestHost`; Reduce Motion for every blend is in `testRealClockCostAndReduceMotionForEveryBlend`.
+- `testCommandBarFadesInAndOutAndTakesNoClicksWhileLeaving` (isVisible / ignoresMouseEvents / one fade for two dismissals / reopen while leaving / reset to opacity 1), `testCommandBarIsInstantByDefault`.
 - `testPeekGrowsInAndFadesOutOnceWithItsTabClosed`: Peek kinds counted, scale 0.94 start, session told at once.
 - `testTabSwitchCrossfadesFromTheOldPageWithoutReloading`: ghost is the old web view, still in the window; new web view in the window; pane opacity 0 -> mid -> 1; driver lookup returns the new page; composed frames at 0 / 50 / 99 % are never white; after: ghost web view out of the window, no tokens or fixture request counts changed.
 - `testRapidSwitchingNeverPilesUpGhosts`: ten switches, at most one run and one ghost at any time, background pages out of the window afterwards.
@@ -59,7 +59,7 @@ All use `AereMotion.durationOverride = 0.4` and the held clock and read layers' 
 
 ## Performance
 
-`M17-METRIC state-blends tab-switch` (Debug, 12 loaded tabs, `selectTab` + layout + display, median of 30): instant 4.0-6.3 ms, blended 6.9-7.6 ms (max 9.3 ms), rapid repeat 7.0-7.8 ms. The extra ~1-3 ms is the layer backing, the ghost reparent and the animation setup; `PerformanceBudgetE2ETests.testTabSwitchLatency` (the default instant path, 20 tabs, 40 switches) printed a median of 1.97-2.12 ms (max 8-10 ms) with this change; the instant path only adds a plan lookup and an early-out, and no pre-change run was made for a side-by-side number. The budget (median < 250 ms) is far away. Per-frame work is zero on the main thread (Core Animation runs the fades); nothing runs when idle (`activeCount` 0, no link, no timer beyond the 0.12 s safety timers of a live run).
+`M17-METRIC state-blends tab-switch` (Debug, 12 loaded tabs, `selectTab` + layout + display, median of 30): instant 4.0-6.3 ms, blended 6.9-7.6 ms (max 9.3 ms). The extra ~1-3 ms is the layer backing, the ghost reparent and the animation setup; `PerformanceBudgetE2ETests.testTabSwitchLatency` (the default instant path, 20 tabs, 40 switches) printed a median of 1.97-2.12 ms (max 8-10 ms) with this change; the instant path only adds a plan lookup and an early-out, and no pre-change run was made for a side-by-side number. The budget (median < 250 ms) is far away. Per-frame work is zero on the main thread (Core Animation runs the fades); nothing runs when idle (`activeCount` 0, no link, no timer beyond the 0.12 s safety timers of a live run).
 
 ## Untested / limits
 

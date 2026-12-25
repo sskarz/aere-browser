@@ -10,7 +10,7 @@ extension AgentSafetyUnitTests {
         for key in ["a", "Shift+a", "5", "Alt+a", "Option+h", "Shift+Alt+x", "+", "Shift++", "Alt++"] {
             XCTAssertTrue(AgentSafety.isPrintableKey(key), key)
         }
-        for key in ["Enter", "Space", "Meta+A", "Control+c", "Ctrl+Alt+a", "Meta++", "Shift+Tab", "Meta+", "F5"] {
+        for key in ["Enter", "Escape", "Space", "Meta+A", "Control+c", "Ctrl+Alt+a", "Meta++", "Shift+Tab", "Meta+", "F5"] {
             XCTAssertFalse(AgentSafety.isPrintableKey(key), key)
         }
     }
