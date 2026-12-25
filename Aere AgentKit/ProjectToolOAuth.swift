@@ -175,7 +175,7 @@ nonisolated public enum ProjectToolOAuth {
         case .denied(let code): code == "access_denied" ? .cancelled : .failed("The sign-in page said no (\(code)).")
         case .couldNotListen: .failed("Aere couldn’t wait for the sign-in page’s answer. Try again.")
         case .badResponse(let why): .failed(why)
-        case .refreshRejected, .noRefreshToken, .secretInArguments: .failed("The sign-in didn’t finish. Try again.")
+        case .secretInArguments: .failed("The sign-in didn’t finish. Try again.")
         }
     }
 

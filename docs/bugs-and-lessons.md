@@ -4605,7 +4605,7 @@ Details in `docs/features/m18-agent-driver.md`, `m18-agent-safety.md`, `m18-agen
 - **#1510** Two-press buttons keep their armed state in the accessibility value, so tests assert "armed" without reading titles.
 - **#1511** `ClosureMenuItem` already exists (BrowserWindowController.swift); a second class of the same name in the module fails the build.
 - **#1512** A loopback OAuth receiver must not end its wait on a bad request: a wrong state or path gets 400 / 404 and the wait goes on (otherwise any local process can cancel a sign-in); only the first valid callback is consumed and the listener is cancelled in the same turn.
-- **#1513** Rotating refresh tokens need the whole read-check-refresh-save inside one task per account (`AgentOAuthRefresher`). Checking "is a refresh running" before an `await store.read` let a caller holding the old token start a second refresh after the first finished.
+- **#1513** Rotating refresh tokens need the whole read-check-refresh-save inside one task per account. Checking "is a refresh running" before an `await store.read` let a caller holding the old token start a second refresh after the first finished.
 - **#1514** OpenRouter's callback carries only `?code=`, so there is no `state` to compare; a random single-use callback path takes its place.
 - **#1515** An agent child gets `FileHandle.nullDevice` as standard input unless Aere pipes a secret into it, or it inherits (and may block on) the host's.
 - **#1516** An `NSTextField` reports its text as its accessibility value and ignores `setAccessibilityValue`: status rows use `AgentsValueLabel` (`accessibilityValue() -> String?`, set with `expose(value:)`).

@@ -2,26 +2,18 @@
 //  AgentOAuth.swift
 //  AereAgentKit
 //
-//  (M18 Phase 4) Browser sign-ins:
-//    • "Sign in with ChatGPT": authorization code + PKCE (S256) with a 127.0.0.1 redirect, as OpenAI's open-source
-//      track describes; rotating refresh tokens (`AgentOAuthRefresher` refreshes one at a time per account).
-//    • "Connect OpenRouter": PKCE that mints an API key.
-//  Every endpoint, the client id and the port are configurable, so tests point them at a fixture server. Opening the
-//  authorization URL is a closure (the app opens the user's browser; tests follow the URL themselves).
+//  (M18 Phase 4) "Connect OpenRouter": PKCE that mints an API key; and what every browser sign-in shares (PKCE, a token
+//  endpoint's answers), which the projects' tools use too (`ProjectToolOAuth`). Every endpoint and the port are
+//  configurable, so tests point them at a fixture server. Opening the authorization URL is a closure (the app opens the
+//  user's browser; tests follow the URL themselves). "ChatGPT plan" is Codex's own sign-in (`CodexAccount`).
 //
-//  (2026-12-13) The app no longer uses the ChatGPT part: Settings' "ChatGPT plan" line runs Codex's own sign-in
-//  (`CodexAccount`), because OpenAI refuses this hand-built address (`invalid_authorize_request`). The ChatGPT types stay
-//  only for the tests of the shared loopback / token / refresh code; remove them with those tests.
-//
-//  UNVERIFIED against the live providers (owner's rule: no real accounts in development): the ChatGPT client id
-//  `dynamic_agent_client` (from the 2026-12-10 plan), its authorize / token endpoints and the redirect port (1455 is the port
-//  OpenAI's own CLI uses), and whether OpenRouter's consent page honours `limit` / `expires_at` on its URL (its docs
-//  show them on the code-creation call; if ignored the user sets them on OpenRouter's page).
+//  UNVERIFIED against the live provider (owner's rule: no real accounts in development): whether OpenRouter's consent page
+//  honours `limit` / `expires_at` on its URL (its docs show them on the code-creation call; if ignored the user sets them
+//  on OpenRouter's page).
 //
 
 import CryptoKit
 import Foundation
-import os
 import Security
 
 // MARK: - PKCE
@@ -158,8 +150,6 @@ nonisolated struct AgentTokenResponse: Sendable {
     var accessToken: String
     var refreshToken: String?
     var expiresIn: TimeInterval?
-    var scopes: [String]
-    var email: String?
 
     init(data: Data) throws {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -172,185 +162,7 @@ nonisolated struct AgentTokenResponse: Sendable {
         else if let seconds = object["expires_in"] as? Int { expiresIn = TimeInterval(seconds) }
         else if let text = object["expires_in"] as? String, let seconds = Double(text) { expiresIn = seconds }
         if let seconds = expiresIn { expiresIn = seconds.isFinite ? min(seconds, 315_360_000) : nil }
-        scopes = ((object["scope"] as? String) ?? "").split(separator: " ").map(String.init)
-        email = (object["id_token"] as? String).flatMap(Self.email(inIDToken:))
     }
-
-    /// The (unverified, display-only) e-mail claim of an id token.
-    private static func email(inIDToken token: String) -> String? {
-        let parts = token.split(separator: ".")
-        guard parts.count >= 2 else { return nil }
-        var payload = String(parts[1]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
-        while payload.count % 4 != 0 { payload += "=" }
-        guard let data = Data(base64Encoded: payload),
-              let claims = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let email = claims["email"] as? String, email.count <= 200 else { return nil }
-        return email
-    }
-
-    func credential(now: Date, previous: AgentCredential? = nil) -> AgentCredential {
-        var metadata = previous?.metadata ?? [:]
-        if let email { metadata["email"] = email }
-        return AgentCredential(secret: accessToken, refreshToken: refreshToken ?? previous?.refreshToken,
-                               expiresAt: expiresIn.map { now.addingTimeInterval($0) } ?? previous?.expiresAt,
-                               scopes: scopes.isEmpty ? (previous?.scopes ?? []) : scopes, metadata: metadata)
-    }
-}
-
-// MARK: - Sign in with ChatGPT
-
-nonisolated public struct AgentChatGPTConfig: Sendable {
-    public var authorizeURL: URL
-    public var tokenURL: URL
-    public var clientID: String
-    /// 0 = any free port (tests); the real flow uses the port the provider's client registration names.
-    public var callbackPort: UInt16
-    public var callbackPath: String
-    public var scopes: [String]
-    public var timeout: TimeInterval
-    public var extraAuthorizeParameters: [String: String]
-
-    public init(authorizeURL: URL, tokenURL: URL, clientID: String, callbackPort: UInt16, callbackPath: String,
-                scopes: [String], timeout: TimeInterval, extraAuthorizeParameters: [String: String] = [:]) {
-        self.authorizeURL = authorizeURL
-        self.tokenURL = tokenURL
-        self.clientID = clientID
-        self.callbackPort = callbackPort
-        self.callbackPath = callbackPath
-        self.scopes = scopes
-        self.timeout = timeout
-        self.extraAuthorizeParameters = extraAuthorizeParameters
-    }
-
-    /// The live service (unverified, see the file header).
-    public static var live: AgentChatGPTConfig {
-        AgentChatGPTConfig(authorizeURL: URL(string: "https://auth.openai.com/oauth/authorize")!,
-                           tokenURL: URL(string: "https://auth.openai.com/oauth/token")!,
-                           clientID: "dynamic_agent_client", callbackPort: 1455, callbackPath: "/auth/callback",
-                           scopes: ["openid", "profile", "email", "offline_access"], timeout: 300,
-                           extraAuthorizeParameters: ["id_token_add_organizations": "true"])
-    }
-}
-
-nonisolated public enum AgentChatGPTSignIn {
-    /// Runs the whole sign-in: listener → `openURL` (the browser) → callback → token exchange. Nothing is stored.
-    public static func signIn(config: AgentChatGPTConfig, openURL: @Sendable (URL) async -> Void,
-                              session: URLSession? = nil, now: @Sendable () -> Date = { Date() }) async throws -> AgentCredential {
-        let session = session ?? AgentOAuthHTTP.makeSession()
-        let pkce = AgentPKCE()
-        let state = AgentPKCE.randomToken(bytes: 24)
-        let receiver = AgentLoopbackReceiver(path: config.callbackPath, expectedState: state, port: config.callbackPort,
-                                             timeout: config.timeout)
-        let port = try await receiver.start()
-        defer { receiver.cancel() }
-        let redirect = "http://127.0.0.1:\(port)\(receiver.path)"
-
-        var components = URLComponents(url: config.authorizeURL, resolvingAgainstBaseURL: false)!
-        var items = components.queryItems ?? []
-        items += [
-            URLQueryItem(name: "response_type", value: "code"),
-            URLQueryItem(name: "client_id", value: config.clientID),
-            URLQueryItem(name: "redirect_uri", value: redirect),
-            URLQueryItem(name: "scope", value: config.scopes.joined(separator: " ")),
-            URLQueryItem(name: "code_challenge", value: pkce.challenge),
-            URLQueryItem(name: "code_challenge_method", value: "S256"),
-            URLQueryItem(name: "state", value: state),
-        ]
-        for (name, value) in config.extraAuthorizeParameters.sorted(by: { $0.key < $1.key }) {
-            items.append(URLQueryItem(name: name, value: value))
-        }
-        components.queryItems = items
-        guard let authorizeURL = components.url else { throw AgentSignInError.badResponse("Bad sign-in address.") }
-
-        // A cancel that arrived while the listener started must not open a browser tab.
-        if Task.isCancelled { throw AgentSignInError.cancelled }
-        await openURL(authorizeURL)
-        let code = try await receiver.waitForCode()
-
-        let body = AgentOAuthHTTP.formBody([
-            ("grant_type", "authorization_code"), ("code", code), ("redirect_uri", redirect),
-            ("client_id", config.clientID), ("code_verifier", pkce.verifier),
-        ])
-        let (data, status) = try await AgentOAuthHTTP.post(config.tokenURL, contentType: "application/x-www-form-urlencoded",
-                                                           body: body, session: session)
-        guard (200..<300).contains(status) else { throw AgentSignInError.badResponse(AgentOAuthHTTP.errorText(data, status: status)) }
-        return try AgentTokenResponse(data: data).credential(now: now())
-    }
-}
-
-// MARK: - Refresh (one at a time per account)
-
-/// Keeps ChatGPT access tokens fresh. The provider rotates the refresh token on every use, so two refreshes at once
-/// would make the second fail and could lose the sign-in: calls for the same account share one in-flight request, and
-/// the rotated token is saved before any caller gets its answer.
-public actor AgentOAuthRefresher {
-    private struct Key: Hashable { var profileID: UUID; var account: String }
-
-    private let store: any AgentCredentialStore
-    private let config: @Sendable () -> AgentChatGPTConfig
-    private let session: URLSession
-    private let now: @Sendable () -> Date
-    private var inFlight: [Key: Task<(credential: AgentCredential, refreshed: Bool), Error>] = [:]
-    private nonisolated let requestCounter = OSAllocatedUnfairLock<Int>(initialState: 0)
-
-    public init(store: any AgentCredentialStore, config: @escaping @Sendable () -> AgentChatGPTConfig,
-                session: URLSession? = nil, now: @escaping @Sendable () -> Date = { Date() }) {
-        self.store = store
-        self.config = config
-        self.session = session ?? AgentOAuthHTTP.makeSession()
-        self.now = now
-    }
-
-    /// A usable access token: the stored one while it has more than `skew` seconds left, else a refreshed one. The whole
-    /// read-check-refresh-save runs inside one task per account, so callers that arrive meanwhile join it, and a caller
-    /// that arrives after it re-reads the store and finds the rotated, valid token.
-    public func accessToken(account: String = AgentAccountCatalog.defaultAccount, profileID: UUID, skew: TimeInterval = 60,
-                            forceRefresh: Bool = false) async throws -> String {
-        let key = Key(profileID: profileID, account: account)
-        while let running = inFlight[key] {
-            let result = try await running.value
-            // A caller that asked for a forced refresh (its token was refused) can't be satisfied by a task that only
-            // handed back the stored token: wait for it, then start a refresh of its own.
-            if !forceRefresh || result.refreshed { return result.credential.secret }
-            if inFlight[key] == nil { break }
-            await Task.yield()
-        }
-        let config = config()
-        let session = session, store = store, now = now, counter = requestCounter
-        let task = Task<(credential: AgentCredential, refreshed: Bool), Error> {
-            guard let stored = await store.credential(provider: .chatgpt, account: account, profileID: profileID) else {
-                throw AgentSignInError.noRefreshToken
-            }
-            if !forceRefresh {
-                guard let expiresAt = stored.expiresAt else { return (stored, false) }
-                if expiresAt.timeIntervalSince(now()) > skew { return (stored, false) }
-            }
-            guard let refreshToken = stored.refreshToken else { throw AgentSignInError.noRefreshToken }
-            counter.withLock { $0 += 1 }
-            let body = AgentOAuthHTTP.formBody([
-                ("grant_type", "refresh_token"), ("refresh_token", refreshToken), ("client_id", config.clientID),
-                ("scope", config.scopes.joined(separator: " ")),
-            ])
-            let (data, status) = try await AgentOAuthHTTP.post(config.tokenURL, contentType: "application/x-www-form-urlencoded",
-                                                               body: body, session: session)
-            guard (200..<300).contains(status) else {
-                if status == 400 || status == 401 { throw AgentSignInError.refreshRejected }
-                throw AgentSignInError.badResponse(AgentOAuthHTTP.errorText(data, status: status))
-            }
-            let fresh = try AgentTokenResponse(data: data).credential(now: now(), previous: stored)
-            // The rotated refresh token must be on disk before anyone proceeds.
-            guard await store.save(fresh, provider: .chatgpt, account: account, profileID: profileID) else {
-                throw AgentSignInError.badResponse("The new sign-in could not be saved.")
-            }
-            return (fresh, true)
-        }
-        inFlight[key] = task
-        defer { if inFlight[key] == task { inFlight[key] = nil } }
-        return try await task.value.credential.secret
-    }
-
-    /// How many refresh requests were sent (tests).
-    public nonisolated var refreshRequestCount: Int { requestCounter.withLock { $0 } }
 }
 
 // MARK: - Connect OpenRouter

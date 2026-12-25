@@ -203,8 +203,6 @@ final class AgentCredentials {
         case .denied: "The sign-in was declined in the browser."
         case .couldNotListen: "Aere could not open its local sign-in listener. Is another sign-in running?"
         case .badResponse(let text): "The sign-in service answered with a problem: \(text)"
-        case .refreshRejected: "The sign-in expired. Sign in again."
-        case .noRefreshToken: "There is no sign-in to refresh."
         case .secretInArguments: "A credential cannot be passed on the command line."
         }
     }
