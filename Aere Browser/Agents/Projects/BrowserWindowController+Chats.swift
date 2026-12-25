@@ -18,6 +18,7 @@ extension BrowserWindowController {
             agentPaneController.openForNewChat(animated: true)
             return
         }
+        MachineFolds.unfold(MachineFolds.thisMac)
         openProjectPage(nil)
     }
 
