@@ -15,15 +15,25 @@ enum RemoteHostProjects {
 
     /// The agents that are ready here, as last looked. Nil: not looked yet.
     private(set) static var agents: [RemoteAgent]?
-    private static var isLooking = false
+    /// The same, as a chat here starts with them.
+    private(set) static var ready: [AgentPaneAgentChoice] = []
+    private static var looking: Task<Void, Never>?
 
-    /// Looks which agents are ready, and says so to every device when that changed.
+    /// Looks which agents are ready, and says so to every device when that changed. While a look runs, waits for that one.
     static func lookForAgents() async {
-        guard !isLooking else { return }
-        isLooking = true
-        defer { isLooking = false }
+        if let looking { return await looking.value }
+        let look = Task {
+            defer { looking = nil }
+            await self.look()
+        }
+        looking = look
+        await look.value
+    }
+
+    private static func look() async {
         let list = if let override = AgentPaneServices.testChoicesOverride { override } else { await AgentPaneServices.launcher?.choices() ?? [] }
-        let now = AgentPaneAgentPicking.ready(list, signedOut: AgentPaneSignInMemory.load()).map { RemoteAgent(kind: $0.kind.rawValue, name: $0.displayName) }
+        ready = AgentPaneAgentPicking.ready(list, signedOut: AgentPaneSignInMemory.load())
+        let now = ready.map { RemoteAgent(kind: $0.kind.rawValue, name: $0.displayName, isSignedOut: AgentPaneSignInMemory.signedOutInSettings.contains($0.kind) ? true : nil) }
         guard now != agents else { return }
         agents = now
         RemoteHost.shared.projectsChanged()
@@ -90,17 +100,22 @@ enum RemoteHostProjects {
             return await offMain { RemoteFolderLook.make(path, home: home) }
         case .lookForAgents:
             await lookForAgents()
+            Task { await RemoteHostOptions.askAgents() }
             return nil
         }
+    }
+
+    /// Where a project here is made: the profile of the window the person used last.
+    static var profile: UUID? {
+        let app = AereAppController.shared
+        let browser = app.currentBrowser.flatMap { $0.isIncognito ? nil : $0 } ?? app.browserControllers.first { !$0.isIncognito }
+        return browser?.currentSpace.profileID ?? app.workspace?.profiles.first?.id
     }
 
     private static func add(_ folder: String, name: String?, agent: String?, icon: String?) async -> String? {
         var folders: [AereProject.Folder] = []
         let typed = folder.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Where a project here is made: the profile of the window the person used last.
-        let app = AereAppController.shared
-        guard let profile = (app.currentBrowser?.currentSpace ?? app.browserControllers.first { !$0.isIncognito }?.currentSpace)?.profileID
-                ?? app.workspace?.profiles.first?.id else { return "Aere has no window open on that Mac." }
+        guard let profile else { return "Aere has no window open on that Mac." }
         if !typed.isEmpty {
             let path = RemoteFolderLook.whole(typed, home: home), url = URL(fileURLWithPath: path, isDirectory: true)
             guard path != "/" else { return "A whole disk can\u{2019}t be a project." }
@@ -134,8 +149,12 @@ enum RemoteHostProjects {
         guard let pane = RemoteHostActions.pane(for: nil) else { return RemoteHostActions.noWindow }
         guard await pane.findAgents(within: 15) else { return "That Mac is still looking for its agents. Try again in a moment." }
         let ready = pane.readyChoices
-        guard let choice = ready.first(where: { $0.kind.rawValue == agent }) ?? AgentPaneAgentPicking.defaultChoice(ready, last: AgentPaneLastAgent.load())
-        else { return "No agent is ready on that Mac. Set one up there first." }
+        guard let first = AgentPaneAgentPicking.defaultChoice(ready, last: AgentPaneLastAgent.load()) else { return "No agent is ready on that Mac. Set one up there first." }
+        // Never another one than the person picked.
+        guard let choice = agent == nil ? first : ready.first(where: { $0.kind.rawValue == agent }) else {
+            let kind = agent.flatMap(AgentPaneAgentKind.init(rawValue:)), name = kind.map { AereAgent(kind: $0).displayName } ?? "That agent"
+            return kind.map { AgentPaneSignInMemory.load().contains($0) } == true ? "\(name) isn\u{2019}t signed in on that Mac. Sign in there first." : "\(name) isn\u{2019}t set up on that Mac any more."
+        }
         let picks = setup?.picks ?? [:], offered = RemoteHostOptions.wire(AgentPaneOptionsMemory.predicted(for: choice.kind), of: choice.kind)
         if let problem = RemoteHostOptions.problem(with: picks, in: offered, agent: choice.displayName) { return problem }
         var place = AgentChatWorkplace.none
@@ -229,6 +248,7 @@ enum RemoteHostProjects {
 
     static func resetForTests() {
         agents = nil
+        ready = []
         openings = [:]
         opening = 0
         homeOverride = nil

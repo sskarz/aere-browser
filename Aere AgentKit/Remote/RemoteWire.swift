@@ -158,10 +158,13 @@ nonisolated public struct RemoteAgent: Codable, Equatable, Sendable, Identifiabl
     /// As `RemoteThread.agent`.
     public var kind: String
     public var name: String
+    /// It said last that it isn't signed in there. Only a hint: somebody may have signed in since, so a chat with it can still be tried.
+    public var isSignedOut: Bool?
     public var id: String { kind }
-    public init(kind: String, name: String) {
+    public init(kind: String, name: String, isSignedOut: Bool? = nil) {
         self.kind = kind
         self.name = name
+        self.isSignedOut = isSignedOut
     }
 }
 
@@ -227,10 +230,13 @@ nonisolated public struct RemoteOptions: Codable, Equatable, Sendable {
     /// Nil: for the next chat with that agent.
     public var chat: UUID?
     public var options: [RemoteOption]
-    public init(agent: String, chat: UUID? = nil, options: [RemoteOption]) {
+    /// That Mac doesn't know yet and is asking the agent: the list comes, or this again without it.
+    public var isComing: Bool?
+    public init(agent: String, chat: UUID? = nil, options: [RemoteOption], isComing: Bool? = nil) {
         self.agent = agent
         self.chat = chat
         self.options = options
+        self.isComing = isComing
     }
 }
 

@@ -6821,3 +6821,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** On a page the person used, Aere sends it an empty script first. The page takes that up after its handlers, so when it answers it has asked or never will. A hung page still goes after 3 s.
 - **Verification:** `testDeleteAsksEachPageOnce` (its first four scenarios).
 - **Lesson:** A callback that says "yes" may also mean "no answer". Look up what the engine does when its own time runs out.
+
+### 2447. No model or mode to pick on the iPhone, for any agent (2026-12-25)
+- **Area:** Aere Agents, picking what a new chat starts with
+- **Symptom:** On a Mac that was just set up, the phone listed all four agents and nothing to pick for any of them.
+- **Root Cause:** Aere knows an agent's models and modes only from the last chat with it (`AgentPaneOptionsMemory`). At the Mac nobody notices, because a new chat there starts its agent at once. A phone starts it with the first message, so it got empty lists.
+- **Files / Symbols:** `RemoteHostOptions.askAgents`, `RemoteOptions.isComing`, `PhoneLink.looksForOptions`.
+- **Fix / Mitigation:** When a phone connects, the Mac starts each agent it has no list of models of, out of sight, and closes it again. The review added: a phone waits for a look at the agents that runs already, no window is needed, an agent found signed out stays in the lists, and nothing is started that would ask for Touch ID.
+- **Verification:** `testAPhoneHasWhatAnAgentOffersBeforeItsFirstChatHere`, `testWhatAnAgentOffersMayStillBeComing`.
+- **Lesson:** Try a feature on a Mac where nobody has used it yet. Every Mac it was tried on before had a chat behind it.
