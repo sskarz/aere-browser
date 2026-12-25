@@ -147,6 +147,8 @@ private final class WebRoom: UIView {
     /// The page as it was, over the page that WebKit still lays out for another width. `cover` has all of the room: scaled down, the picture ends above its bottom.
     private var cover: UIView?
     private var picture: UIView?
+    /// Its last line, drawn down to the bottom.
+    private var foot: UIView?
     private var pictured = CGSize.zero
     private var turn = 0
     private var began = Date.distantPast
@@ -174,8 +176,10 @@ private final class WebRoom: UIView {
                 cover.backgroundColor = web.underPageBackgroundColor
                 cover.isUserInteractionEnabled = false
                 cover.accessibilityElementsHidden = true
+                let foot = web.resizableSnapshotView(from: CGRect(x: 0, y: old.height - 2, width: old.width, height: 2), afterScreenUpdates: false, withCapInsets: .zero)
+                if let foot { cover.addSubview(foot) }
                 cover.addSubview(picture)
-                (self.cover, self.picture, pictured) = (cover, picture, old)
+                (self.cover, self.picture, self.foot, pictured) = (cover, picture, foot, old)
             }
             // (Back again halfway: it is that page once more, in its own size.)
             // (With less motion it stays as it is, unless that left a part of the card empty.)
@@ -184,6 +188,7 @@ private final class WebRoom: UIView {
             cover?.alpha = 1
             cover?.frame = bounds
             picture.frame = CGRect(x: 0, y: 0, width: pictured.width * scale, height: pictured.height * scale)
+            foot?.frame = CGRect(x: 0, y: picture.frame.maxY - 1, width: picture.frame.width, height: max(0, bounds.height - picture.frame.maxY + 1))
             if let cover { addSubview(cover) }
         }
         return turn
@@ -202,7 +207,7 @@ private final class WebRoom: UIView {
     private func forgetPicture() {
         turn += 1
         cover?.removeFromSuperview()
-        (cover, picture) = (nil, nil)
+        (cover, picture, foot) = (nil, nil, nil)
     }
 
     override func layoutSubviews() {

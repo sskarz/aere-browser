@@ -298,13 +298,15 @@ private struct StageParts: View {
                     .accessibilityHidden(!hasTabs || isCovered)
                     .transition(.opacity)
             }
-            if isBeside {
-                SpacesRow(width: layout.sideBar.width)
-                    .frame(width: layout.sideBar.width, height: layout.sideBar.height)
-                    .offset(x: layout.sideBar.minX, y: layout.sideBar.minY)
-                    // iOS's box for Find in Page is there then.
-                    .opacity(model.isFinding ? 0 : 1)
-                    .allowsHitTesting(!model.isFinding)
+            if room > 0 {
+                // iOS's box for Find in Page is there then.
+                let bar = place.sideBar, isThere = isBeside && !model.isFinding
+                SpacesRow(width: bar.width)
+                    .frame(width: bar.width, height: bar.height)
+                    .offset(x: bar.minX + aside, y: bar.minY)
+                    .opacity(isThere ? 1 : 0)
+                    .allowsHitTesting(isThere)
+                    .accessibilityHidden(!isThere)
                     .transition(.opacity)
             }
             PageCard(layout: layout, corner: camera, frame: card, lift: lift, isBeside: isBeside, hasTabsBeside: room > 0, drag: pull)
