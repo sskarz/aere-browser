@@ -29,7 +29,7 @@ final class AISettingsPageView: SettingsFormView {
         var groups: [(title: String, features: [AIFeature])] = [
             ("When you ask", [.tidyTabs, .tidyTitles, .summarise, .askPage, .linkPreview, .askTabsHistory]),
             ("History", [.historySearch, .historyPageText]),
-            ("Automatically", [.awaySummary, .tidyTitlesAutomatic, .tidyDownloads, .spaceSuggest]),
+            ("Automatically", [.chatTitles, .awaySummary, .tidyTitlesAutomatic, .tidyDownloads, .spaceSuggest]),
             ("Experimental", [.voiceControl]),
         ]
         let placed = Set(groups.flatMap(\.features))
@@ -108,7 +108,7 @@ final class AISettingsPageView: SettingsFormView {
         case .linkPreview: .linkPreviews
         case .askTabsHistory: .findTabs
         case .historySearch: .searchByMeaning
-        case .historyPageText, .awaySummary: nil
+        case .historyPageText, .awaySummary, .chatTitles: nil
         case .tidyDownloads: .nameDownloads
         case .spaceSuggest: .suggestSpace
         case .voiceControl: .voiceControl
@@ -132,6 +132,7 @@ final class AISettingsPageView: SettingsFormView {
         case .spaceSuggest: ("Suggest a Space", "Offers to move a new tab to a Space it fits better.")
         case .voiceControl: ("Cue voice control", "Hold ⌃⌥ and say a command: “new tab”, “switch to Work”, “open github.com”. Speech stays on this Mac.")
         case .awaySummary: ("Sum up threads while you’re away", "Says in a few words what a project’s threads worked on while you were away.")
+        case .chatTitles: ("Name agent chats", "Gives a chat a short title when its agent doesn’t.")
         }
     }
 

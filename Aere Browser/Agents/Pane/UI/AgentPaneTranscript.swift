@@ -1257,6 +1257,7 @@ final class AgentPaneWorkingView: FlippedView {
         wantsLayer = true
         layer?.addSublayer(mark)
         layOutMark()  // (laid out before the first layout pass, so it can start as soon as it's shown)
+        label.lineBreakMode = .byTruncatingTail
         [label, elapsed].forEach(addSubview)
         ScribbleLabels.identify(self, "aere.agentPane.working", label: "Working")
         setAccessibilityElement(true)
@@ -1353,10 +1354,10 @@ final class AgentPaneWorkingView: FlippedView {
         let room = bounds.width - label.frame.maxX - 4
         elapsed.stringValue = fullDetail
         if ceil(elapsed.attributedStringValue.size().width) + 6 > room { elapsed.stringValue = timeOnly }
-        // (Play-test) Never half of them ("14" for "14 s"): the header has the clock too.
-        if ceil(elapsed.attributedStringValue.size().width) + 6 > room { elapsed.stringValue = "" }
-        let detailWidth = ceil(elapsed.attributedStringValue.size().width) + 6
-        elapsed.frame = NSRect(x: label.frame.maxX + 4, y: 8, width: max(0, min(detailWidth, room)), height: 14)
+        // (Play-test) Never half of them ("14" for "14 s"): the phrase is cut then. Nothing else says how long it has been.
+        let detailWidth = elapsed.stringValue.isEmpty ? 0 : ceil(elapsed.attributedStringValue.size().width) + 6
+        label.frame.size.width = min(labelWidth, max(40, bounds.width - label.frame.minX - detailWidth - 8))
+        elapsed.frame = NSRect(x: label.frame.maxX + 4, y: 8, width: detailWidth, height: 14)
         updateAnimations()
     }
 

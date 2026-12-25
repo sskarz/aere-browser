@@ -146,6 +146,9 @@ final class ProjectSectionView: FlippedView {
         // The rows on screen are still the old model's: known by what they stood for in it.
         let before = moves && rebuildsRows ? places : []
         let earlier = before.isEmpty ? [] : self.model.map { Self.placeIDs($0) } ?? []
+        // The chats whose new names write themselves in.
+        let was = Dictionary((self.model?.chats ?? []).map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        renamed = Set((model?.chats ?? []).filter { chat in was[chat.key].map { $0.isNaming != chat.isNaming || $0.title != chat.title } ?? false }.map(\.key))
         self.model = model
         isHidden = model == nil
         guard let model else {
@@ -170,6 +173,8 @@ final class ProjectSectionView: FlippedView {
     }
 
     private var motion: InkSettle?
+    /// (Rows are made when they come in view, so it holds until the next change.)
+    private var renamed: Set<String> = []
 
     /// What the Agents side lists, by what it stands for.
     private var places: [(id: AnyHashable, view: NSView)] {
@@ -349,6 +354,8 @@ final class ProjectSectionView: FlippedView {
         let row = AgentsSideRowView(leading: .agent(chat.kind), title: chat.title, detail: AgentsSideRowView.ago(chat.at),
                                     badge: chat.needsYou ? 1 : 0, isSelected: chat.isSelected,
                                     identifier: "aere.agents.chat.\(index)")
+        row.isNaming = chat.isNaming
+        row.writesTitle = renamed.contains(key) && !chat.isNaming
         row.onSelect = { [weak self] in self?.onOpenChat?(chat) }
         row.menuProvider = { [weak self, weak row] in
             guard let row else { return nil }

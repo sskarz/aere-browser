@@ -38,6 +38,20 @@ final class AgentsSideRowView: FlippedDrawnView, InlineRenamableRow {
     private let titleLabel: NSTextField
     private let detailLabel = ScribbleLabels.body("", size: 11, swatch: .inkSecondary)
     private let iconView = ProjectIconView()
+    /// (2026-12-25) A chat whose name is on its way: a pen instead of it.
+    private var pen: AgentNamingPen?
+    var isNaming = false {
+        didSet {
+            guard isNaming != oldValue else { return }
+            titleLabel.isHidden = isNaming
+            pen?.removeFromSuperview()
+            pen = isNaming ? AgentNamingPen(frame: .zero) : nil
+            if let pen { addSubview(pen) }
+            needsLayout = true
+        }
+    }
+    /// The name came just now: it writes itself in once the row is there.
+    var writesTitle = false
     let badge: Int
     let isSelected: Bool
     let faded: Bool
@@ -120,7 +134,7 @@ final class AgentsSideRowView: FlippedDrawnView, InlineRenamableRow {
         let point = convert(event.locationInWindow, from: nil)
         guard !rename.isActive, bounds.contains(point) else { return }
         // The first click of a double-click has opened it already.
-        if titleLabel.frame.contains(point), keysProvider?().handleDoubleClick(event) == true { return }
+        if titleLabel.frame.contains(point), !isNaming, keysProvider?().handleDoubleClick(event) == true { return }
         onSelect?()
     }
     override func accessibilityPerformPress() -> Bool {
@@ -152,6 +166,12 @@ final class AgentsSideRowView: FlippedDrawnView, InlineRenamableRow {
         detailLabel.frame = NSRect(x: right - detailWidth, y: (bounds.height - 15) / 2, width: detailWidth, height: 15)
         if detailWidth > 0 { right -= detailWidth + 6 }
         titleLabel.frame = NSRect(x: 34, y: (bounds.height - 17) / 2, width: max(0, right - 34), height: 17)
+        pen?.frame = NSRect(x: 34, y: (bounds.height - 16) / 2, width: min(60, max(0, right - 34)), height: 16)
+        if writesTitle, titleLabel.frame.width > 0, let run = InkSettle(in: self) {
+            writesTitle = false
+            titleLabel.writeIn(with: run)
+            run.start()
+        }
         let box: CGFloat = 26
         rename.box?.frame = NSRect(x: 26, y: (bounds.height - box) / 2, width: max(60, bounds.width - 32), height: box)
         iconView.frame = NSRect(x: 6, y: (bounds.height - 22) / 2, width: 22, height: 22)

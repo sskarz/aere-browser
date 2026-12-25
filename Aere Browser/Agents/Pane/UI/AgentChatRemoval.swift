@@ -265,6 +265,19 @@ enum AgentChatRemoval {
         guard let entry = pending.removeValue(forKey: key) else { return }
         entry.timer?.cancel()
         let ids = entry.sessionIDs
+        let closing = entry.aside.map(\.chat)
+        let folders = Set([entry.saved?.cwd].compactMap { $0 } + closing.compactMap { $0.sessionWorkingFolder ?? $0.resume?.cwd })
+        // (2026-12-25) Its folder of its own goes with it, once nothing writes there any more.
+        defer {
+            if isQuitting || closing.isEmpty {
+                AgentChatFolders.deleted(folders)
+            } else {
+                Task { @MainActor in
+                    for chat in closing { await chat.waitForAgentToEnd(within: AgentChatProcess.terminateGraceSeconds + 1) }
+                    AgentChatFolders.deleted(folders)
+                }
+            }
+        }
         for (chat, controller) in entry.aside {
             chat.leavesSessionToDelete = true  // (`forget`, below)
             controller.endSetAside(chat)

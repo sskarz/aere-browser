@@ -140,7 +140,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(chat.phase, .waiting)
         XCTAssertEqual(chat.queuePosition, 1)
         XCTAssertTrue(waiter.prompts.isEmpty, "nothing went to the agent yet")
-        XCTAssertEqual(pane.statusLabel.stringValue, "waiting for a free slot")
+        XCTAssertEqual(pane.status, "waiting for a free slot")
         XCTAssertEqual(paneWorkingPhrase(pane), "waiting for a free slot")
         window.layoutIfNeeded()
         XCTAssertFalse(pane.stopButton.isHidden, "Stop takes a waiting message back")
@@ -182,7 +182,7 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 2) { panes.chat === chat }
         try await paneSend("when there's room", controller: controller, window: window)
         XCTAssertEqual(chat.phase, .waiting)
-        XCTAssertEqual(pane.statusLabel.stringValue, "waiting for memory")
+        XCTAssertEqual(pane.status, "waiting for memory")
         XCTAssertEqual(paneWorkingPhrase(pane), "waiting for memory to free up")
         XCTAssertTrue(AgentPaneChatStatus.of(chat, needsYou: false).line.hasPrefix("Waiting for memory to free up"))
         slots.setPressure(false)
@@ -254,7 +254,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(rig.keys.revoked.contains(sessionID), "its MCP key went with it")
         XCTAssertNotNil(AgentSessionManager.shared.sessions[sessionID], "its browser session (and tabs) stay")
         let pane = try paneView(controller)
-        XCTAssertEqual(pane.statusLabel.stringValue, "resting")
+        XCTAssertEqual(pane.status, "resting")
         XCTAssertTrue(pane.sendButton.isEnabled, "a resting chat takes a message")
         await paneSnapshot(window, "agent-pane-resting-light")
 
@@ -309,15 +309,18 @@ extension AgentPaneE2ETests {
         XCTAssertNil(driver.findView(identifier: "aere.agentPane.copyChip", in: window))
         XCTAssertEqual(pane.composerCard.subviews.compactMap { ($0 as? AgentPanePillButton)?.identifier?.rawValue },
                        ["aere.agentPane.agentChip", "aere.agentPane.modelChip", "aere.agentPane.permissions", "aere.agentPane.options"])
-        XCTAssertNil(pane.workplaceLine, "no folder until one is picked")
-
-        // (Agents redesign PR 2) + ▸ Folder ▸ Choose a folder…: the new chat starts again in it.
+        // (2026-12-25) No folder until the person picks one: the line under the box asks for it, in two words.
+        XCTAssertEqual(pane.folderContent, .init())
+        XCTAssertEqual(pane.workplaceButton.title, "Add folder")
+        XCTAssertGreaterThanOrEqual(pane.folderLine.frame.minY, pane.composerCard.frame.maxY, "under the message box")
         let add = try paneOpenMenu("add", in: window)
-        XCTAssertNotNil(add.row("aere.agentPane.add.folder"))
-        paneClick(try paneFind("aere.agentPane.add.folder", in: window), in: window)
-        window.layoutIfNeeded()
-        let workIn = try XCTUnwrap(driver.findView(identifier: "aere.agentPane.menu", in: window) as? AgentPaneMenuView)
-        XCTAssertEqual(workIn.name, "workIn")
+        XCTAssertNil(add.row("aere.agentPane.add.folder"), "one place for it")
+        pane.closeMenu()
+
+        // The line ▸ Open a Folder…: the new chat starts again in it.
+        let workIn = try paneOpenMenu("workIn", in: window)
+        XCTAssertEqual(workIn.row("aere.agentPane.workIn.none")?.item.isOn, true)
+        XCTAssertNil(workIn.row("aere.agentPane.workIn.recent.0"))
         paneClick(try paneFind("aere.agentPane.workIn.choose", in: window), in: window)
         let moved = await waitUntil(timeout: 5) {
             panes.chat?.phase == .ready && panes.chat?.workplace.folder?.standardizedFileURL == folder.standardizedFileURL
@@ -325,47 +328,100 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(moved, "\(String(describing: panes.chat?.workplace))")
         XCTAssertEqual(panes.nextWorkplace, .sameFolder(folder))
         window.layoutIfNeeded()
-        // The header line is where a chat outside a project shows its folder now.
-        XCTAssertEqual(pane.workplaceLine, "Notes Folder · in this folder")
-        XCTAssertFalse(try paneFind("aere.agentPane.workplace", in: window).isHiddenOrHasHiddenAncestor)
+        XCTAssertEqual(pane.workplaceButton.title, "Notes Folder")
+        XCTAssertTrue(pane.folderLine.modeButton.isHidden, "not a git project: nothing to choose")
         XCTAssertFalse(pane.composerCard.agentButton.isHidden)
         XCTAssertFalse(pane.composerCard.modelButton.isHidden)
         await paneSnapshot(window, "agent-pane-work-in-folder-light")
 
         XCTAssertEqual(rig.launcher.folders.last, .some(folder.standardizedFileURL), "the agent works in the folder")
-        XCTAssertEqual(pane.workplaceLine, "Notes Folder · in this folder")
-        XCTAssertFalse(pane.workplaceButton.isHidden)
-        AgentPaneController.testRevealsInFinder = false
-        paneClick(pane.workplaceButton, in: window)
-        XCTAssertEqual(panes.revealedFolders, 1)
-        // (2026-12-16) Under the chat's name: the folder icon and the folder's name, then the state; the tooltip has the
-        // whole line.
-        XCTAssertEqual(pane.workplaceButton.title, "Notes Folder")
-        XCTAssertEqual(pane.workplaceButton.glyph, .folder)
-        XCTAssertEqual(pane.workplaceButton.toolTip, "Open in Finder\nNotes Folder · in this folder")
-        XCTAssertGreaterThan(pane.workplaceButton.frame.minY, pane.titleLabel.frame.maxY, "under the name")
-        XCTAssertFalse(pane.statusDot.isHidden)
-        XCTAssertGreaterThan(pane.statusLabel.frame.minX, pane.workplaceButton.frame.maxX, "the state after the folder")
-        await paneSnapshot(window, "agent-pane-header-folder-dark")
 
-        // Remembered for the next chat, and listed as a recent folder.
-        XCTAssertEqual(AgentWorkplaceMemory.folder?.standardizedFileURL, folder.standardizedFileURL)
+        // The next new chat has no folder again: the folder is only listed as a recent one.
         XCTAssertEqual(AgentWorkplaceMemory.recentFolders.map(\.standardizedFileURL), [folder.standardizedFileURL])
-
-        // + ▸ Folder ▸ No folder: an empty folder of its own, as before (the empty chat starts again there).
         let menu = try paneOpenMenu("workIn", in: window)
-        XCTAssertNotNil(menu.row("aere.agentPane.workIn.recent.0"))
-        XCTAssertNil(menu.row("aere.agentPane.workIn.ownCopy"), "not a git project: no copy offered")
+        XCTAssertEqual(menu.row("aere.agentPane.workIn.recent.0")?.item.isOn, true)
+        XCTAssertNil(menu.row("aere.agentPane.workIn.ownCopy"), "how the agent works there has its own menu")
+        // No folder: an empty folder of its own (the empty chat starts again there).
         paneClick(try paneFind("aere.agentPane.workIn.none", in: window), in: window)
         XCTAssertEqual(panes.nextWorkplace, .none)
         _ = await waitUntil(timeout: 5) { rig.launcher.folders.last == .some(nil) && panes.chat?.phase == .ready }
         XCTAssertEqual(rig.launcher.folders.last, .some(nil))
         XCTAssertEqual(panes.chats.count, 1, "the folder chat had no message: it gave way")
-        XCTAssertNil(pane.workplaceLine)
+        XCTAssertEqual(pane.workplaceButton.title, "Add folder")
+
+        // Picked from the recent ones, then the first message: the folder stays the chat's.
+        _ = try paneOpenMenu("workIn", in: window)
+        paneClick(try paneFind("aere.agentPane.workIn.recent.0", in: window), in: window)
+        _ = await waitUntil(timeout: 5) { panes.chat?.phase == .ready && panes.chat?.workplace.folder != nil }
+        try await paneSend("hello", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        window.layoutIfNeeded()
+        let started = try XCTUnwrap(panes.chat)
+        XCTAssertEqual(pane.workplaceButton.title, "Notes Folder")
+        XCTAssertGreaterThanOrEqual(pane.folderLine.frame.minY, pane.composerCard.frame.maxY, "still under the box, not in the header")
+        XCTAssertLessThanOrEqual(pane.folderLine.frame.maxY, pane.bounds.height)
+        await paneSnapshot(window, "agent-pane-folder-line-dark")
+        let folderMenu = try paneOpenMenu("folder", in: window)
+        XCTAssertEqual(folderMenu.rows.map(\.item.title), ["Show in Finder", "New Chat in Another Folder"], "it can't be moved, and says so")
+        AgentPaneController.testRevealsInFinder = false
+        paneClick(try paneFind("aere.agentPane.folder.show", in: window), in: window)
+        XCTAssertEqual(panes.revealedFolders, 1)
+
+        // New Chat in Another Folder: a new chat without one, its folder menu open.
+        _ = try paneOpenMenu("folder", in: window)
+        paneClick(try paneFind("aere.agentPane.folder.another", in: window), in: window)
+        let asked = await waitUntil(timeout: 5) { panes.chat !== started && panes.openMenuName == "workIn" }
+        XCTAssertTrue(asked)
+        XCTAssertEqual(panes.nextWorkplace, .none, "no folder is ever picked for the person")
+        pane.closeMenu()
+        XCTAssertEqual(started.workplace.folder?.standardizedFileURL, folder.standardizedFileURL)
+
+        // The search finds folders that aren't listed.
+        let docs = try makePlainFolder("Docs Site")
+        AgentFolderFinder.testFolders = { "Docs Site".localizedCaseInsensitiveContains($0) ? [docs] : [] }
+        addTeardownBlock { MainActor.assumeIsolated { AgentFolderFinder.testFolders = nil } }
+        let search = try paneOpenMenu("workIn", in: window)
+        let box = try XCTUnwrap(search.searchBox)
+        box.field.stringValue = "docs"
+        search.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: box))
+        let found = await waitUntil(timeout: 3) { self.driver.findView(identifier: "aere.agentPane.workIn.found.0", in: window) != nil }
+        XCTAssertTrue(found)
+        XCTAssertNil(driver.findView(identifier: "aere.agentPane.workIn.recent.0", in: window), "Notes Folder doesn't match")
+        paneClick(try paneFind("aere.agentPane.workIn.found.0", in: window), in: window)
+        _ = await waitUntil(timeout: 5) { panes.chat?.workplace.folder?.lastPathComponent == "Docs Site" }
+        XCTAssertEqual(panes.nextWorkplace, .sameFolder(docs))
 
         // A folder that's gone isn't offered again.
         try FileManager.default.removeItem(at: folder)
-        XCTAssertTrue(AgentWorkplaceMemory.recentFolders.isEmpty)
+        XCTAssertEqual(AgentWorkplaceMemory.recentFolders.map(\.lastPathComponent), ["Docs Site"])
+    }
+
+    /// (2026-12-25) A new chat has no name in the header; its first words name it, and the agent's own title takes over, there and in
+    /// the sidebar. The header never says what the agent does: the working line in the chat does.
+    func testTheAgentsTitleNamesTheChat() async throws {
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        let panes = controller.agentPaneController
+        XCTAssertTrue(panePressShortcut(in: window))
+        let pane = try paneView(controller)
+        try await panePickAgent(.claude, window: window)
+        window.layoutIfNeeded()
+        XCTAssertTrue(pane.nameView.isHidden, "nothing to name yet")
+        XCTAssertTrue(pane.headerLogo.isHidden)
+        try await paneSend("please have a look at the export button, it does nothing", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        window.layoutIfNeeded()
+        XCTAssertFalse(pane.nameView.isHidden)
+        let chat = try XCTUnwrap(panes.chat), first = try XCTUnwrap(chat.title)
+        XCTAssertEqual(pane.titleLabel.stringValue, first)
+        XCTAssertFalse(first.lowercased().hasPrefix("please"), first)
+        try XCTUnwrap(rig.launcher.clients.last).emitForTests(.title("Export button does nothing"))
+        let named = await waitUntil(timeout: 3) { pane.titleLabel.stringValue == "Export button does nothing" }
+        XCTAssertTrue(named, pane.titleLabel.stringValue)
+        XCTAssertFalse(pane.titleLabel.isHidden)
+        let listed = await waitUntil(timeout: 3) { ProjectSpaces.chatRow(of: chat).title == "Export button does nothing" }
+        XCTAssertTrue(listed)
+        await paneSnapshot(window, "agent-pane-agents-title-light")
     }
 
     func testOwnCopyIsAGitWorktreeThatGoesAwayWhenNothingChanged() async throws {
@@ -398,10 +454,10 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(FileManager.default.fileExists(atPath: copy.appendingPathComponent("README.md").path))
         XCTAssertEqual(rig.launcher.folders.last, .some(copy))
         XCTAssertTrue(try git(["worktree", "list"], in: project).contains(copy.path))
-        XCTAssertEqual(pane.workplaceLine, "site · own copy · \(branch)")
         window.layoutIfNeeded()
-        // (2026-12-16) + ▸ Folder lists the own-copy choice for a git project (no chip for it any more).
-        let workIn = try paneOpenMenu("workIn", in: window)
+        XCTAssertEqual(pane.folderContent, .init(folder: "site", detail: "site · own copy · \(branch)", mode: "Own copy"))
+        // The own copy has its own choice beside the folder, only for a git project.
+        let workIn = try paneOpenMenu("workMode", in: window)
         XCTAssertEqual(workIn.row("aere.agentPane.workIn.ownCopy")?.item.isOn, true, "a git project offers its own copy")
         XCTAssertEqual(workIn.row("aere.agentPane.workIn.sameFolder")?.item.isOn, false)
         await paneSnapshot(window, "agent-pane-work-in-own-copy-menu-light")
@@ -424,7 +480,9 @@ extension AgentPaneE2ETests {
         // A copy with uncommitted changes is kept when the person says so.
         XCTAssertTrue(panePressShortcut(in: window))
         try await panePickAgent(.claude, window: window)
-        _ = await waitUntil(timeout: 20) { panes.chat?.phase == .ready }
+        XCTAssertNil(panes.nextWorkplace.folder, "a new chat has no folder")
+        panes.chooseFolder()
+        _ = await waitUntil(timeout: 20) { panes.chat?.phase == .ready && panes.chat?.workplace.copy != nil }
         let second = try XCTUnwrap(panes.chat)
         let copy2 = try XCTUnwrap(second.workplace.copy)
         try "draft".write(to: copy2.appendingPathComponent("draft.txt"), atomically: true, encoding: .utf8)
@@ -468,8 +526,8 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { !panes.workplacePickerIsChecking && panes.nextWorkplace.folder != nil }
         XCTAssertEqual(panes.nextWorkplace.mode, .sameFolder, "without git the chat works in the folder itself")
         _ = await waitUntil(timeout: 5) { panes.chat?.workplace.folder != nil && panes.chat?.phase == .ready }
-        // (Agents redesign PR 2) + ▸ Folder ▸ "Its own copy" is off, with Apple's installer offered.
-        let menu = try paneOpenMenu("workIn", in: window)
+        // "Own copy" is off, with Apple's installer offered.
+        let menu = try paneOpenMenu("workMode", in: window)
         XCTAssertEqual(menu.row("aere.agentPane.workIn.ownCopy")?.item.isEnabled, false)
         let install = try paneFind("aere.agentPane.workIn.installTools", in: window)
         XCTAssertFalse(install.isHiddenOrHasHiddenAncestor)

@@ -152,7 +152,7 @@ final class ProjectSheetController: NSObject {
         open.canCreateDirectories = true
         open.prompt = "Add"
         open.message = "Pick the folders agents may work in."
-        open.directoryURL = AgentWorkplaceMemory.folder
+        open.directoryURL = AgentWorkplaceMemory.recentFolders.first
         open.beginSheetModal(for: window) { [weak self] response in
             guard response == .OK else { return }
             let urls = open.urls

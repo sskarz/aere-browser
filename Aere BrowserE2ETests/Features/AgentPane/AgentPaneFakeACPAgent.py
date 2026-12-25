@@ -37,6 +37,7 @@
 #   changeplan   (ACP) the same plan changed by two edits, as agy 1.6.1 does after the person's word; with "broken" the turn then fails
 #   writeplan    (ACP) a plan as agy 1.6.1 writes it: a file of its own, which the answer links to
 #   finalplan    (codex) the plan item of Codex's Plan mode
+#   nametitle    (ACP) names the session as claude-agent-acp does
 #   plan    a plan                        permission  request_permission, reports the outcome in a message
 #   cancel  waits for cancel, then ends   fsread:<path> / fswrite:<path>  ask the client for a file, report the answer
 #   mcp:<tool> {json}              the same with arguments, told as a tool call first and after (like Claude Code)
@@ -621,6 +622,12 @@ def acp_answer(msg, text, blocks):
         acp_message("leaving")
         sys.stdout.flush()
         os._exit(3)
+    elif "nametitle" in text:
+        # As claude-agent-acp does a few seconds into the first turn; a session's other facts come the same way.
+        acp_update({"sessionUpdate": "session_info_update", "updatedAt": "2026-12-25T06:00:00Z"})
+        acp_update({"sessionUpdate": "session_info_update", "title": "Fix the\n export  button"})
+        acp_update({"sessionUpdate": "session_info_update", "title": "  "})
+        acp_message("named")
     elif "inkwell" in text:
         acp_update({"sessionUpdate": "usage_update", "used": 84000, "size": 200000, "cost": {"amount": 3.12, "currency": "USD"}})
         if USAGE:

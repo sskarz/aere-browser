@@ -322,8 +322,7 @@ extension AgentPaneUnitTests {
         pane.mode = .chat
         pane.offersHistory = true
         pane.title = name
-        pane.workplaceLine = "aere-site · in this folder"
-        pane.workplaceName = "aere-site"
+        pane.folderContent = .init(folder: "aere-site", detail: "aere-site · in this folder")
         pane.status = status
         var usage = AgentChatUsage()
         usage.contextUsed = 84_000
@@ -333,30 +332,52 @@ extension AgentPaneUnitTests {
         return pane
     }
 
-    func testTheHeaderInATabIsOneRowAndALongNameGivesWay() {
-        for (width, name) in [(CGFloat(1_300), "Fix the export button"), (640, String(repeating: "A very long name ", count: 8))] {
-            let pane = headerPane(width: width, inTab: true, name: name, status: "working · 1:24")
-            let row: [NSView] = [pane.titleLabel, pane.workplaceButton, pane.statusDot, pane.statusLabel, pane.usageButton, pane.historyButton,
-                                 pane.placementButton, pane.newChatButton, pane.closeButton]
-            for (a, b) in zip(row, row.dropFirst()) { XCTAssertLessThanOrEqual(a.frame.maxX, b.frame.minX, "\(width): \(a.frame) then \(b.frame)") }
-            XCTAssertTrue(row.allSatisfy { !$0.isHidden && abs($0.frame.midY - 28) <= 1 }, "\(row.map(\.frame))")
+    /// (2026-12-25) One row everywhere: the chat's name, the ring and the buttons. No folder and no state.
+    func testTheHeaderIsOneRowAndALongNameGivesWay() {
+        let long = String(repeating: "A very long name ", count: 8)
+        for (inTab, width, name) in [(true, CGFloat(1_300), "Fix the export button"), (true, 640, long), (true, 480, long), (false, 440, long), (false, 340, long)] {
+            let pane = headerPane(width: width, inTab: inTab, name: name, status: "working · 1:24")
+            let title = pane.titleLabel.convert(pane.titleLabel.bounds, to: pane)
+            let buttons: [NSView] = [pane.usageButton, pane.historyButton, pane.placementButton, pane.newChatButton, pane.closeButton]
+            let row = [title] + buttons.map(\.frame), middle: CGFloat = inTab ? 28 : 25
+            for (a, b) in zip(row, row.dropFirst()) { XCTAssertLessThanOrEqual(a.maxX, b.minX, "\(width): \(a) then \(b)") }
+            XCTAssertTrue(buttons.allSatisfy { !$0.isHidden && abs($0.frame.midY - middle) <= 1 }, "\(row)")
             XCTAssertLessThanOrEqual(pane.closeButton.frame.maxX, width)
-            XCTAssertGreaterThanOrEqual(pane.statusLabel.frame.width + 2, ceil(pane.statusLabel.attributedStringValue.size().width), "the state is whole")
-            XCTAssertFalse(pane.usageButton.isCompact)
-            XCTAssertEqual(pane.transcript.frame, NSRect(x: 0, y: 56, width: width, height: pane.transcript.frame.height), "as wide as the tab")
+            XCTAssertGreaterThan(title.width, 100, "\(width)")
+            XCTAssertEqual(pane.transcript.frame.minY, inTab ? 56 : 50, "the chat starts right under it")
+            XCTAssertEqual(pane.accessibilityValue() as? String, "working · 1:24", "VoiceOver says the state")
+            if inTab { XCTAssertEqual(pane.transcript.frame.width, width, "as wide as the tab") }
         }
     }
 
-    func testTheHeaderBesideAPageKeepsTheNameTheStateAndTheRing() {
-        for (inTab, width) in [(false, CGFloat(340)), (false, 440), (true, 480)] {
-            let pane = headerPane(width: width, inTab: inTab, name: "Fix the Safari export button for real this time", status: "working · 1:24")
-            XCTAssertLessThanOrEqual(pane.titleLabel.frame.maxX, pane.historyButton.frame.minX)
-            XCTAssertGreaterThan(pane.titleLabel.frame.width, 140)
-            XCTAssertGreaterThan(pane.usageButton.frame.minY, pane.titleLabel.frame.maxY, "on the second line")
-            XCTAssertLessThanOrEqual(pane.statusLabel.frame.maxX, pane.usageButton.frame.minX)
-            XCTAssertGreaterThanOrEqual(pane.statusLabel.frame.width + 2, ceil(pane.statusLabel.attributedStringValue.size().width), "the state is whole")
-            XCTAssertGreaterThanOrEqual(pane.transcript.frame.minY, pane.usageButton.frame.maxY)
+    /// The folder is under the message box: its name first, how the agent works there after it, never over the edge.
+    func testTheFolderLineIsUnderTheMessageBox() {
+        for (inTab, width) in [(true, CGFloat(1_300)), (false, 440), (false, 340)] {
+            let pane = headerPane(width: width, inTab: inTab, name: "Fix the export button", status: "")
+            let line = pane.folderLine
+            XCTAssertFalse(line.isHidden)
+            XCTAssertTrue(line.modeButton.isHidden)
+            XCTAssertGreaterThanOrEqual(line.frame.minY, pane.composerCard.frame.maxY)
+            XCTAssertLessThanOrEqual(line.frame.maxY, pane.bounds.height)
+            pane.folderContent = .init(folder: String(repeating: "a-long-folder-name-", count: 6), mode: "Own copy")
+            pane.layoutSubtreeIfNeeded()
+            line.layoutSubtreeIfNeeded()
+            XCTAssertFalse(line.modeButton.isHidden)
+            XCTAssertLessThanOrEqual(line.folderButton.frame.maxX, line.modeButton.frame.minX)
+            XCTAssertLessThanOrEqual(line.modeButton.frame.maxX, line.bounds.width + 0.5)
+            XCTAssertLessThanOrEqual(line.frame.maxX, width)
         }
+    }
+
+    /// While a name is on its way a pen stands for it.
+    func testANameOnItsWayIsAPen() {
+        let pane = headerPane(width: 440, inTab: false, name: "Claude Code", status: "")
+        let chat = NSObject()
+        pane.nameView.show("Fix the export button", isNaming: true, of: ObjectIdentifier(chat))
+        XCTAssertTrue(pane.titleLabel.isHidden)
+        pane.nameView.show("Export button fix", of: ObjectIdentifier(chat))
+        XCTAssertFalse(pane.titleLabel.isHidden)
+        XCTAssertEqual(pane.titleLabel.stringValue, "Export button fix")
     }
 
     func testTheFourChoicesSayLessBeforeTheyGoOnToASecondLine() {

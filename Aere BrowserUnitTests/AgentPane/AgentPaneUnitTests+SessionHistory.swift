@@ -27,6 +27,9 @@ extension AgentPaneUnitTests {
         XCTAssertFalse(AgentChatResumeFolder.isAereChatFolder(URL(fileURLWithPath: "/Users/x/aere-agent-chat-\(UUID().uuidString)")))
         XCTAssertTrue(AgentChatResumeFolder.isAereChatFolder(
             FileManager.default.temporaryDirectory.appendingPathComponent("aere-agent-chat-\(UUID().uuidString.lowercased())")))
+        let home = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        XCTAssertTrue(AgentChatResumeFolder.isAereChatFolder(home.appendingPathComponent(".aere/chats/aere-agent-chat-\(UUID().uuidString)")))
+        XCTAssertFalse(AgentChatResumeFolder.isAereChatFolder(home.appendingPathComponent(".aere/aere-agent-chat-\(UUID().uuidString)")))
     }
 
     func testOnlyAMissingSessionCountsAsAStaleLastChat() {

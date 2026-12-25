@@ -428,7 +428,7 @@ enum ProjectSpaces {
     /// An open chat as the lists show it.
     static func chatRow(of chat: AgentPaneChat, isSelected: Bool = false) -> ProjectSectionModel.ChatRow {
         .init(id: .open(ObjectIdentifier(chat)), kind: chat.choice.kind, title: title(of: chat), at: chat.lastUsedAt,
-              needsYou: status(of: chat).kind == .needsYou, isSelected: isSelected)
+              needsYou: status(of: chat).kind == .needsYou, isSelected: isSelected, isNaming: chat.isNaming)
     }
 
     /// What one window's sidebar shows: the Tabs | Agents switch (every Space), and on the Agents side the profile's
@@ -761,6 +761,8 @@ struct ProjectSectionModel: Equatable {
         var at: Date
         var needsYou: Bool
         var isSelected: Bool
+        /// (2026-12-25) Its name is on its way: a small pen stands for it.
+        var isNaming = false
 
         /// (Managing things) The same for the same chat while it is open and once it is a saved one.
         @MainActor var key: String {

@@ -6,7 +6,7 @@
 //  launch needs is not: a stored key lives in the Keychain behind a confirmation, and the agent's working folder is a
 //  fresh temporary one. So the launch is worked out when the chat starts (`start()`), the real client (`ACPClient` /
 //  `CodexAppServerClient`) is made then, and its events are passed on. `close()` ends the real client, then runs the
-//  cleanup (the temporary folder is removed). Nothing runs before `start()`: no process, no Keychain read.
+//  cleanup (an agent's temporary folder is removed). Nothing runs before `start()`: no process, no Keychain read.
 //
 
 import AereAgentKit
@@ -144,8 +144,8 @@ nonisolated final class AgentPaneDeferredClient: AgentChatClient, @unchecked Sen
 
     func loadSession(_ id: String, cwd: String?, options: AgentChatSessionOptions) async throws -> String {
         guard let client = current else { throw AgentChatError.notReady("The agent hasn't started yet.") }
-        // (Session history) An Aere chat's temporary folder that is gone is made again for the reopened session
-        // (`AgentChatResumeFolder`); like the chat's own temporary folder it is removed when this chat closes.
+        // (Session history) An Aere chat's own folder that is gone is made again for the reopened session
+        // (`AgentChatResumeFolder`). (2026-12-25) It goes again only when nothing is in it: what the agent makes there is the chat's.
         let remade = cwd.map { URL(fileURLWithPath: $0, isDirectory: true).standardizedFileURL }.flatMap { folder in
             AgentChatResumeFolder.isAereChatFolder(folder) && !FileManager.default.fileExists(atPath: folder.path) ? folder : nil
         }
@@ -153,7 +153,7 @@ nonisolated final class AgentPaneDeferredClient: AgentChatClient, @unchecked Sen
         do {
             loaded = try await client.loadSession(id, cwd: cwd, options: options)
         } catch {
-            if let remade { try? FileManager.default.removeItem(at: remade) }
+            if let remade { rmdir(remade.path) }
             throw error
         }
         if let remade {
@@ -161,7 +161,7 @@ nonisolated final class AgentPaneDeferredClient: AgentChatClient, @unchecked Sen
                 let earlier = cleanup
                 cleanup = {
                     earlier?()
-                    try? FileManager.default.removeItem(at: remade)
+                    rmdir(remade.path)
                 }
             }
         }

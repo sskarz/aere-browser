@@ -37,8 +37,9 @@ every chat gets it: don't add a look for one kind of chat.
   less space between them, then the model's name cut with "…", down to 64 pt. Under that they take a second line, still in short words, never a third. The box
   keeps its height when Send appears beside Stop. The whole words are in the tooltips and for VoiceOver.
 - **"Stopped."** stands right under the message it stopped, at its right edge.
-- **A plain chat's header** (`AgentPaneView`): in a tab one 56 pt row like the project's (name, folder · state, usage ring,
-  history, to the side, +, ×); beside a page, or in a tab under 620 pt, the folder, state and ring have a second line.
+- **A plain chat's header** (`AgentPaneView`): in a tab one 56 pt row like the project's (name, usage ring,
+  history, to the side, +, ×), beside a page one of 50 pt. *(2026-12-25)* No folder and no state in it: the folder is under the message
+  box ([agent-chats-and-folders.md](agent-chats-and-folders.md)), the working line and Cue say what the agent does.
 - **A new chat** in a tab: the heading, a 640 pt box and Recent, centred.
 
 The why, measured against another app's project page, is in the "roomier project page" canvas; the other chats are in
