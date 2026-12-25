@@ -37,6 +37,7 @@
 #   changeplan   (ACP) the same plan changed by two edits, as agy 1.6.1 does after the person's word; with "broken" the turn then fails
 #   writeplan    (ACP) a plan as agy 1.6.1 writes it: a file of its own, which the answer links to
 #   finalplan    (codex) the plan item of Codex's Plan mode
+#   nametitle    (ACP) names the session as claude-agent-acp does
 #   plan    a plan                        permission  request_permission, reports the outcome in a message
 #   cancel  waits for cancel, then ends   fsread:<path> / fswrite:<path>  ask the client for a file, report the answer
 #   mcp:<tool> {json}              the same with arguments, told as a tool call first and after (like Claude Code)
@@ -134,6 +135,8 @@ DELETES = HISTORY and "--no-delete" not in args
 RESTORES_BYPASS = "--restores-bypass" in args
 # --modes-late: a reopened session's first list has no modes; the whole one comes right after.
 MODES_LATE = "--modes-late" in args
+# --new-modes-late SECONDS: the same for a new session, the whole list that much later.
+NEW_MODES_LATE = float(arg_value("--new-modes-late") or 0)
 # --load-error TEXT: session/load always fails with this message (-32603), as an agent's own trouble would.
 LOAD_ERROR = arg_value("--load-error")
 # (Playtest) --strict-cwd: like Claude Code, which keeps a session under the folder it ran in, session/load of a stored
@@ -623,6 +626,12 @@ def acp_answer(msg, text, blocks):
         acp_message("leaving")
         sys.stdout.flush()
         os._exit(3)
+    elif "nametitle" in text:
+        # As claude-agent-acp does a few seconds into the first turn; a session's other facts come the same way.
+        acp_update({"sessionUpdate": "session_info_update", "updatedAt": "2026-12-25T06:00:00Z"})
+        acp_update({"sessionUpdate": "session_info_update", "title": "Fix the\n export  button"})
+        acp_update({"sessionUpdate": "session_info_update", "title": "  "})
+        acp_message("named")
     elif "inkwell" in text:
         acp_update({"sessionUpdate": "usage_update", "used": 84000, "size": 200000, "cost": {"amount": 3.12, "currency": "USD"}})
         if USAGE:
@@ -844,7 +853,9 @@ def acp_main():
                 state["session"] = new_session_id("sess")
             result = {"sessionId": state["session"]}
             if CONFIG:
-                result["configOptions"] = config_options()
+                result["configOptions"] = [o for o in config_options() if not NEW_MODES_LATE or o["id"] != "mode"]
+            if CONFIG and NEW_MODES_LATE:
+                threading.Timer(NEW_MODES_LATE, acp_update, [{"sessionUpdate": "config_option_update", "configOptions": config_options()}]).start()
             if LEGACY:
                 result["models"] = {"currentModelId": state["legacy"]["model"], "availableModels": [
                     {"modelId": "fake-small", "name": "Fake Small", "description": "Quick"},

@@ -6,6 +6,7 @@
 //  off the main thread, for at most a few seconds.
 //
 
+import Darwin
 import Foundation
 
 nonisolated enum RemoteCommand {
@@ -29,7 +30,11 @@ nonisolated enum RemoteCommand {
                 process.standardError = FileHandle.nullDevice
                 process.standardInput = FileHandle.nullDevice
                 guard (try? process.run()) != nil else { return continuation.resume(returning: nil) }
-                let late = DispatchWorkItem { process.terminate() }
+                let late = DispatchWorkItem {
+                    process.terminate()
+                    // One that hangs may not hear that.
+                    DispatchQueue.global().asyncAfter(deadline: .now() + 1) { if process.isRunning { kill(process.processIdentifier, SIGKILL) } }
+                }
                 DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: late)
                 let output = pipe.fileHandleForReading.readDataToEndOfFile()
                 process.waitUntilExit()

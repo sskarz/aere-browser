@@ -20,6 +20,8 @@ final class RemotePairing {
 
     enum State: Equatable {
         case idle
+        /// Aere doesn't answer there yet. It goes on when it does (`look`).
+        case waits(name: String)
         case reaching(name: String)
         /// `iSaidYes`: now it is the other Mac's turn.
         case asks(name: String, code: String, iSaidYes: Bool)
@@ -58,7 +60,13 @@ final class RemotePairing {
         cancel()
         target = found
         askedAgain = false
-        reach()
+        if found.isReady { reach() } else { state = .waits(name: found.name) }
+    }
+
+    /// What the page sees now: the Mac this one waits for may be there.
+    func look(among found: [RemoteNearbyFinder.Found]) {
+        guard case .waits = state, let target, let one = found.first(where: { $0.isReady && $0.isSame(as: target) }) else { return }
+        connect(one)
     }
 
     /// Where it says it is now: Tailscale may have come on there since.
@@ -68,7 +76,6 @@ final class RemotePairing {
         guard let target else { return }
         iSaidYes = false
         state = .reaching(name: target.name)
-        // An Aere that didn't say its sign can't be told from another one: the digits do that.
         let machine = RemoteMachine(name: target.name, direct: target.route, kind: target.kind.rawValue)
         let link = RemoteMachineLink(machine: machine)
         link.pairing = .init(sign: target.sign, place: target.place)

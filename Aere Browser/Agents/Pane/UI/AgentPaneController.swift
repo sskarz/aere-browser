@@ -75,6 +75,15 @@ final class AgentPaneController {
     /// (2026-12-16, review) The chat the person had beside the page (or as a tab) when the desk took the pane: it is the
     /// one there again afterwards, not the project's coordinator.
     private weak var chatBeforeDesk: AgentPaneChat?
+    /// The desk came up by itself with its Space's chat (`openAsDesk(for:)`): the chat the pane had always comes back.
+    private var deskSwappedChat = false
+    /// The Space `chatBeforeDesk` was used in, from before the desk came up by itself.
+    private var spaceBeforeDesk: UUID?
+    /// The Space the person last opened the pane in beside a page, and the chat it opened with.
+    private var openedBeside: (space: UUID, chat: DeskChat)?
+    private struct DeskChat { weak var chat: AgentPaneChat? }
+    /// The plain chat each Space showed last in this window: on its Agents side, or beside a page when the pane was closed.
+    private var deskChats: [UUID: DeskChat] = [:]
     /// (Agents redesign PR 2) What detection found last (every agent the pane knows), and the ones ready to chat.
     private(set) var knownChoices: [AgentPaneAgentChoice] = []
     /// (Tests) As after a relaunch: the agents aren't known until they are looked for again.
@@ -516,14 +525,15 @@ final class AgentPaneController {
             return true
         }
         // (2026-12-22) Beside a page the pane is the person's own chats: a project's chat left in it by the Agents side gives
-        // way to their newest plain chat, or a new one (`show` still brings a particular chat up).
+        // way to the plain chat they used last, or a new one (`show` still brings a particular chat up).
         if !asDesk, chat?.projectSpaceID != nil, currentProjectSpaceID == nil {
-            chat = chats.last { $0.projectSpaceID == nil }
+            chat = newChatBoxHasDraft ? nil : lastUsedChat { $0.projectSpaceID == nil }
         }
         let pane = view ?? makeView()
         view = pane
         AgentPaneButton.noteOpened()
         startObserving()
+        if !asDesk { openedBeside = (browser.currentSpaceID, DeskChat(chat: chat)) }
         let placedAsTab = AereSettings.shared.defaults.string(forKey: Self.placementKey) == "tab"
         if placedAsTab || asDesk {
             isInTab = true
@@ -563,6 +573,7 @@ final class AgentPaneController {
             isDesk = true
             deskWasBeside = true
             chatBeforeDesk = chat
+            deskSwappedChat = false
         }
         browser.showAgentChatTab()
     }
@@ -580,9 +591,41 @@ final class AgentPaneController {
             isDesk = true
             deskWasTab = true
             chatBeforeDesk = chat
+            deskSwappedChat = false
             browser.showAgentChatTab()
         } else if !browser.isShowingAgentChat {
             browser.showAgentChatTab()
+        }
+    }
+
+    /// `space`, on its Agents side with no project open, came on screen: the desk with the chat it had last (nil: a new one),
+    /// not the one another Space left in the pane.
+    func openAsDesk(for space: Space) {
+        let before = chat, last = deskChat(in: space), wasDesk = isDesk, home = before?.usedInSpace
+        if last !== before { select(last) }
+        last?.usedInSpace = space.id
+        openAsDesk()
+        if !wasDesk, deskWasBeside || deskWasTab {
+            chatBeforeDesk = before
+            spaceBeforeDesk = home
+            deskSwappedChat = true
+        }
+        if let chat, chat.isOnScreen(), browser?.remote.space != space.id { chat.markSeen() }
+    }
+
+    /// ⌘J to `space`'s Agents side shows that Space's own chat: the pane is closed, or its chat only came along from another
+    /// Space. A chat the person opened, picked or wrote to here goes over there instead, as do unsent words.
+    func opensOwnChat(in space: Space) -> Bool {
+        guard isOpen else { return true }
+        guard let chat, chat.usedInSpace != space.id, !(chat.isNewChat && newChatBoxHasDraft) else { return false }
+        return openedBeside?.space != space.id || openedBeside?.chat.chat !== chat
+    }
+
+    /// The plain chat `space`'s Agents side shows, or showed when it was left (nil: none, or it ended since).
+    func deskChat(in space: Space) -> AgentPaneChat? {
+        let last = isDesk && space.id == browser?.currentSpaceID ? chat : deskChats[space.id]?.chat
+        return last.flatMap { last in
+            last.projectSpaceID == nil && (last.profileID ?? space.profileID) == space.profileID && chats.contains { $0 === last } ? last : nil
         }
     }
 
@@ -590,6 +633,7 @@ final class AgentPaneController {
     /// working; its thread's row brings it back). A chat the person placed as a tab keeps its row.
     func leaveDesk() {
         guard isDesk else { return }
+        if let space = browser?.currentSpaceID, chat?.projectSpaceID == nil { deskChats[space] = DeskChat(chat: chat) }
         threadBoxRequested = false  // (2026-12-16, review) + was for the page being left
         chatOnItsWay = nil
         if deskWasTab, let browser {
@@ -614,16 +658,22 @@ final class AgentPaneController {
         root.agentPaneWidth = AereSettings.shared.agentPaneWidth
         root.setAgentPane(pane, animated: false)
         giveBackChat()
+        // (The chat can have stayed the same: the line under its box still says the project's folder then.)
+        if view != nil, pickerProjectSpaceID != nil { refreshWorkplace() }
     }
 
     /// (2026-12-16, review) The pane is the person's again after the desk: a project's chat that came on screen there gives
     /// way to the chat they had (or, if that one ended, their newest plain chat).
     private func giveBackChat() {
-        let before = chatBeforeDesk
+        let before = chatBeforeDesk, swapped = deskSwappedChat && before != nil
         chatBeforeDesk = nil
-        guard chat == nil || chat?.projectSpaceID != nil else { return }
+        deskSwappedChat = false
+        guard chat == nil || chat?.projectSpaceID != nil || swapped else { return }
+        if swapped, let box = chat, box !== before, box.isNewChat { closeChat(box, ask: false, reselect: false) }
         if let back = chats.first(where: { $0 === before }) ?? chats.last(where: { $0.projectSpaceID == nil }) {
+            let home = swapped && back === before ? spaceBeforeDesk : back.usedInSpace
             if back !== chat { select(back) }
+            back.usedInSpace = home  // (it came back by itself)
         } else if chat != nil {
             // Nothing of theirs to give back (an empty box went): no coordinator beside a web page, without its header.
             putAway(animated: false)
@@ -634,7 +684,7 @@ final class AgentPaneController {
     func settleAfterDelete() {
         guard isOpen, chat == nil, let browser, !browser.isClosingWindow else { return }
         if isDesk { return browser.showOpenProjectOnAgentsSide() }
-        if let plain = chats.last(where: { $0.projectSpaceID == nil }) { select(plain) } else { putAway(animated: false) }
+        if let plain = chats.last(where: { $0.projectSpaceID == nil }) { selectByItself(plain) } else { putAway(animated: false) }
     }
 
     /// (2026-12-16, review) The open project's coordinator is in another window: this window's page never starts an agent
@@ -666,10 +716,32 @@ final class AgentPaneController {
     /// (Project Spaces, step 1) The pane's × and ⇧⌘A: chats that were talked in stay (they keep working, and rest when
     /// idle); empty ones end. With none left this is `close`.
     func putAway(animated: Bool) {
+        // Over the chat the person had beside a page: that one comes back, with the page.
+        if isDesk, deskSwappedChat, let browser, browser.projectSide == .agents { return browser.setProjectSide(.tabs) }
+        // A plain chat that fills the window goes with its side: the sidebar lists the page that shows then.
+        let leavesSide = isDesk && browser?.projectSide == .agents && browser?.openProject == nil && browser?.isShowingRemoteProject == false
+        defer { if leavesSide { browser?.setProjectSide(.tabs) } }
+        // (Not one that only came along from another Space.)
+        if let space = browser?.currentSpace, let chat, chat.projectSpaceID == nil, !chat.isNewChat, (chat.profileID ?? space.profileID) == space.profileID,
+           isDesk || !opensOwnChat(in: space) {
+            deskChats[space.id] = DeskChat(chat: chat)
+        }
+        // (Play-test) Words that weren't sent show again when the pane opens, not the chat used before.
+        // (The box can still be without its chat: the agents are being looked for, or none is ready.)
+        let isPlainBox = chat.map { $0.isNewChat && $0.projectSpaceID == nil } ?? (draftHome(of: nil) == .box(.newChat(project: nil)))
+        let boxComesBack = isPlainBox && newChatBoxHasDraft
+        if boxComesBack, let space = browser?.currentSpaceID { deskChats[space] = nil }
         for chat in chats where chat.isDisposableWhenEmpty || chat.isNewChat { closeChat(chat, ask: false, reselect: false) }
         guard !chats.isEmpty else { return close(animated: animated) }
-        if chat == nil || !chats.contains(where: { $0 === chat }) { chat = chats.last }
+        if !boxComesBack, chat == nil || !chats.contains(where: { $0 === chat }) { chat = lastUsedChat() }
         dismissView(animated: animated)
+    }
+
+    /// The chat used last, not the one added last: the phone can have opened another one since. One that was only read
+    /// comes after those.
+    private func lastUsedChat(where fits: (AgentPaneChat) -> Bool = { _ in true }) -> AgentPaneChat? {
+        let fitting = chats.filter(fits)
+        return fitting.filter { !$0.isOnlyRead }.max { $0.lastUsedAt < $1.lastUsedAt } ?? fitting.last
     }
 
     /// Opens the pane on the agent picker for a new chat (a project's +): the saved last chat isn't reopened by itself,
@@ -817,7 +889,14 @@ final class AgentPaneController {
         pane.composer.onPasteFiles = { [weak self] board in self?.attach(from: board) ?? false }
         pane.composer.onPasteLongText = { [weak self] text in self?.attachPastedText(text) ?? false }
         pane.onDropFiles = { [weak self] board in self?.attach(from: board) ?? false }
-        pane.onMenuClosed = { [weak self] in self?.openMenuName = nil }
+        pane.onMenuClosed = { [weak self] in
+            guard let self else { return }
+            let wasSearching = self.openMenuName == "workIn"
+            self.openMenuName = nil
+            self.folderFinder.stop()
+            // What was typed next went to the menu's field: the message box has the keyboard again.
+            if wasSearching, self.browser?.window?.firstResponder is NSWindow { self.focusComposer() }
+        }
         pane.usageButton.onPress = { [weak self] view in self?.toggleUsageMenu(from: view) }
         pane.composer.delegate = composerDelegate
         composerDelegate.onChange = { [weak self, weak pane] in
@@ -833,9 +912,11 @@ final class AgentPaneController {
         let backToTheBox: () -> Void = { [weak self] in self?.focusComposer() }
         pane.recentList.keyed.onEscape = backToTheBox
         pane.recentList.keyed.onLeaveTop = backToTheBox
-        // (Project Spaces, step 1) The folder line and "Work in".
+        // The folder's line under the box, and its menus.
         pane.workplaceButton.target = self
-        pane.workplaceButton.action = #selector(workplacePressed)
+        pane.workplaceButton.action = #selector(folderPressed)
+        pane.folderLine.modeButton.target = self
+        pane.folderLine.modeButton.action = #selector(folderModePressed)
         pane.transcript.onOpenLink = { [weak self] url in self?.openLink(url) }
         // (PR 4) The coordinator chat's header and cards.
         pane.transcript.onCardAction = { [weak self] card, action in self?.cardAction(card, action) }
@@ -941,6 +1022,7 @@ final class AgentPaneController {
         if isThreadPane {
             guard let chat else { return }
             pane.mode = .chat
+            pane.transcript.mediaDesk = chat.media
             pane.transcript.setLinkContext(AgentPaneLinkContext.of(chat), updatingRows: false)
             pane.transcript.hidesRelays = !chat.isCoordinator
             pane.transcript.reload(chat.entries, chat: ObjectIdentifier(chat))
@@ -970,8 +1052,9 @@ final class AgentPaneController {
         if let chat {
             pane.mode = .chat
             openingRecord = nil
-            pane.title = chatName(of: chat)
+            pane.nameView.show(chatName(of: chat), isNaming: chat.isNaming, of: ObjectIdentifier(chat))
             pane.headerLogo.logo = AgentBrandLogo.forAgent(chat.choice.kind.rawValue)
+            pane.transcript.mediaDesk = chat.media
             pane.transcript.setLinkContext(AgentPaneLinkContext.of(chat), updatingRows: false)
             pane.transcript.hidesRelays = !chat.isCoordinator
             pane.transcript.reload(chat.entries, chat: ObjectIdentifier(chat))
@@ -1088,6 +1171,7 @@ final class AgentPaneController {
         pane.opening = openingPage
         if pane.opening == .chat {
             openingRecord = nil
+            pane.transcript.mediaDesk = nil
             pane.transcript.hidesRelays = true
             return pane.transcript.reload([])
         }
@@ -1098,6 +1182,7 @@ final class AgentPaneController {
             AgentPaneEntry(id: index, kind: AgentPaneChat.settled(item.kind), from: item.from, note: item.note)
         }
         if let why { rows.append(AgentPaneEntry(id: rows.count, kind: .notice(text: why, isProblem: true))) }
+        pane.transcript.mediaDesk = record.map { AgentPaneMediaDesk(savedChat: $0.key) }
         pane.transcript.hidesRelays = record?.role != .coordinator
         pane.transcript.reload(rows)
     }
@@ -1113,7 +1198,7 @@ final class AgentPaneController {
         wasRunning = running
         wasRunningChat = chat
         pane.isTurnRunning = chat?.isBusy ?? false
-        refreshWorkplaceLine()
+        refreshFolderLine()
         refreshTitle()
         let name = chat?.choice.displayName ?? "the agent"
         switch chat?.phase {
@@ -1154,7 +1239,6 @@ final class AgentPaneController {
             pane.composer.placeholder = newChatPlaceholder
         }
         refreshProjectPage()
-        pane.statusLabel.setAccessibilityValue(statusValue)
         pane.offersHistory = chat?.canListSessions ?? false
         pane.sendButton.isEnabled = (chat?.phase == .ready || chat?.phase == .resting || chat?.acceptsQueuedMessage == true)
             && !pane.composerCard.isArchivedOff
@@ -1225,7 +1309,7 @@ final class AgentPaneController {
         // (Review) Never a coordinator or a project's thread, or a chat with messages waiting to go. (PR 2 review) A new chat
         // box nothing was written in gives way whatever its Space.
         if shows, let current = chat, (current.isDisposableWhenEmpty && current.projectSpaceID == nil) || current.isNewChat {
-            closeChat(current, ask: false, reselect: false)
+            keepingPickedFolder { closeChat(current, ask: false, reselect: false) }
         }
         // (Project Spaces, step 2) A new chat on a project's page is a thread of the project: it works in the project's
         // folder, or (a git project, unless the picker says "In this folder") its own copy of it.
@@ -1292,14 +1376,14 @@ final class AgentPaneController {
             }
             return nil
         }
-        // (Review) The picker still shows a project's folder after a switch to an ordinary Space: go back to the
-        // remembered folder first, so a chat here never works in the project without being one of its threads.
+        // (Review) The picker still has a project's folder after a switch to an ordinary Space: it goes first, so a chat here never works in the project without being one of its threads.
         if workplace == nil, resume == nil { leaveProjectFolderOutsideProjects() }
+        if workplace == nil, resume == nil, project == nil, currentProject == nil, isNewChatBox { bringFolderBack() }
         if project == nil, currentProject == nil { threadBoxRequested = false }  // (2026-12-16, review) no project to be a thread of
         // (Review) Picked while "Work in" is still looking at its folder: wait for the answer, so a chat meant to have
         // its own copy never starts in the project itself. (The mode is remembered only when the person presses it.)
         if workplace == nil, resume == nil, workplacePickerIsChecking, let folder = nextWorkplace.folder {
-            let wanted = AgentWorkplaceMemory.mode
+            let wanted = nextMode
             pendingStarts += 1
             Task { [weak self] in
                 let kind = await AgentWorktrees.kind(of: folder)
@@ -1325,12 +1409,18 @@ final class AgentPaneController {
             carriedAttachments = nil
         }
         chat.homeWindow = browser
+        // (Git says a project's real place, also when the folder was picked through a link: /tmp is /private/tmp.)
+        if isNewChatBox, project == nil, let pickedFolder, let folder = place.folder,
+           (pickedFolder.resolvingSymlinksInPath().path + "/").hasPrefix(folder.resolvingSymlinksInPath().path + "/") {
+            chat.pickedFolder = pickedFolder
+        }
         let kind = choice.kind
         // (Your Machines, 2026-12-23) A closed chat opened again is the chat it was on the person's other machines too.
         let saved = project == nil ? resume.flatMap { resume in
             AgentPaneRecentChats.load().first { $0.sessionID == resume.id && $0.kind == kind }
         } : nil
-        if let saved { chat.savedKey = saved.wireKey }
+        // (Known before the agent replays the chat: its pictures are looked for under it.)
+        if project == nil, let resume { chat.savedKey = saved?.wireKey ?? ArtifactCards.chatKey(kind, sessionID: resume.id) }
         chat.usedBefore = saved?.savedAt
         // (#2415) A project's chat has its project's profile, one opened again its own, and one that goes on from another (`profileID`)
         // that one's, whatever Space the window shows by now: its agent would get the logins of the wrong profile.
@@ -1414,7 +1504,7 @@ final class AgentPaneController {
         focusComposer()
     }
 
-    /// A reopened session works where it ran: its folder when that is a real one (not an Aere chat's temporary folder).
+    /// A reopened session works where it ran: its folder when that is a real one (not one Aere made for the chat).
     /// (Playtest) A chat's own copy that was removed when it closed is made again at the same path (the agent keeps the
     /// session under that folder: anywhere else Claude Code answers "Resource not found").
     static func workplace(forResumedFolder cwd: String?) -> AgentChatWorkplace {
@@ -1442,6 +1532,13 @@ final class AgentPaneController {
         return .sameFolder(url)
     }
 
+    /// `select`, for a chat the person didn't pick: it stays the chat of the Space it was used in.
+    private func selectByItself(_ chat: AgentPaneChat) {
+        let home = chat.usedInSpace
+        select(chat)
+        chat.usedInSpace = home
+    }
+
     /// (Project Spaces, step 1) Shows `chat` (nil: a new chat, started with the default agent). A resting chat stays resting until
     /// a message is sent to it.
     func select(_ chat: AgentPaneChat?) {
@@ -1449,6 +1546,17 @@ final class AgentPaneController {
         let changed = chat !== self.chat || chatOnItsWay != nil
         chatOnItsWay = nil  // what was picked since goes first
         self.chat = chat
+        chat?.usedInSpace = browser?.currentSpaceID
+        if let chat, chat.isNewChat {
+            if changed {
+                // (Its words are back in the box, so the folder kept with them is too: `showFolder`.)
+                if chat.projectSpaceID == nil { kept.folder = nil }
+                showFolder(ofNew: chat)
+            }
+        } else {
+            if chat != nil { opensFolderMenu = false }
+            forgetPickedFolder()
+        }
         // One chat, one view: what comes here leaves the panel.
         if let chat, threadPane?.chat === chat { closePanelThread() }
         if changed {
@@ -1599,7 +1707,7 @@ final class AgentPaneController {
         if chat === self.chat {
             self.chat = nil
             resetHistory()
-            // (#1748) The header's clock stops with the chat: with Agents switched off mid-turn `refreshAll` returns
+            // (#1748) The clock stops with the chat: with Agents switched off mid-turn `refreshAll` returns
             // before `refreshPhase`, and the 1 s timer used to tick on in an idle pane.
             statusTimer?.invalidate()
             statusTimer = nil
@@ -1615,7 +1723,7 @@ final class AgentPaneController {
                 // empty box making room for a thread doesn't start the coordinator in that room.)
                 if chat.isNewChat, ProjectSpaces.coordinator(in: project.id) == nil { select(nil) } else { returnToCoordinator(of: project) }
             } else if reselect, let next = nextChat(after: chat, at: index) {
-                select(next)
+                selectByItself(next)
             } else if view != nil {
                 select(nil)
             }
@@ -1629,10 +1737,15 @@ final class AgentPaneController {
     }
 
     /// (2026-12-16) The chat shown once `closed` (at `index`) is gone: one of its own kind, so ending a plain chat never
-    /// brings up a project's coordinator. A project's last chat beside a page gives way to any other.
+    /// brings up a project's coordinator. A project's last chat beside a page gives way to any other. On the Agents side a
+    /// plain chat gives way only to one of the same Space.
     private func nextChat(after closed: AgentPaneChat, at index: Int) -> AgentPaneChat? {
-        let related = chats.filter { $0.projectSpaceID == closed.projectSpaceID }
-        let place = chats.prefix(index).filter { $0.projectSpaceID == closed.projectSpaceID }.count
+        let space = isDesk && closed.projectSpaceID == nil ? browser?.currentSpaceID : nil
+        func isRelated(_ chat: AgentPaneChat) -> Bool {
+            chat.projectSpaceID == closed.projectSpaceID && (space == nil || chat.usedInSpace == space)
+        }
+        let related = chats.filter(isRelated)
+        let place = chats.prefix(index).filter(isRelated).count
         if !related.isEmpty { return related[min(place, related.count - 1)] }
         return closed.projectSpaceID == nil || chats.isEmpty ? nil : chats[min(index, chats.count - 1)]
     }
@@ -1699,38 +1812,75 @@ final class AgentPaneController {
         }
     }
 
-    /// (2026-12-16) The header names the chat on screen (its first message, as in the sidebar); so does its tab row.
+    /// The header names the chat on screen, as the sidebar does (a pen while its name is on its way); so does its tab row.
     private func refreshTitle() {
         guard let pane = view, let chat else { return }
-        pane.title = chatName(of: chat)
+        pane.nameView.show(chatName(of: chat), isNaming: chat.isNaming, of: ObjectIdentifier(chat))
         pane.headerLogo.setAccessibilityLabel(chat.choice.displayName)
         browser?.agentChatTabTitleChanged()
     }
 
-    /// (2026-12-16) The line under the chat's name: a plain chat's folder ("aere-browser"; the tooltip has the whole
-    /// line). A project's chats show none: the project's settings say where its chats work.
-    private func refreshWorkplaceLine() {
+    /// (2026-12-25) The line under the message box: in a new chat the folder picked for it ("Add folder" while there is none), in
+    /// one that started the folder it works in, if any. A project's chats have none: the project's settings say where they work.
+    private func refreshFolderLine() {
         guard let pane = view else { return }
-        // (2026-12-18) A project thread reopened from history comes back as a plain chat in the project's scratch
-        // folder, whose name is only an id ("project-bf05bd2b-…"): it shows no folder either.
-        let plain = chat.flatMap { chat -> AgentPaneChat? in
-            guard chat.projectSpaceID == nil else { return nil }
-            if let folder = chat.workplace.folder, AereProjects.isScratchFolder(folder) || AereProjects.isThreadScratch(folder) { return nil }
-            return chat
+        // (A saved chat that waits for its agent has its line already: the box would jump up when it comes.)
+        if chat == nil, let saved = chatOnItsWay, saved.spaceID == nil, !isThreadPane {
+            return pane.folderContent = Self.startedFolderLine(Self.workplace(forResumedFolder: saved.cwd))
         }
-        pane.workplaceLine = plain?.workplace.line
-        pane.workplaceName = plain?.workplace.folderName
+        guard let chat, chat.projectSpaceID == nil, !isThreadPane else { return pane.folderContent = nil }
+        if isNewChatBox {
+            // (The chat that works there already knows its copy's branch.)
+            let place = chat.workplace.folder == nextWorkplace.folder && chat.workplace.mode == nextWorkplace.mode ? chat.workplace : nextWorkplace
+            var content = AgentPaneFolderLine.Content(folder: place.folderName, detail: place.line ?? "")
+            content.isChecking = workplacePickerIsChecking
+            switch nextFolderKind {
+            case .project?: content.mode = nextWorkplace.mode == .ownCopy ? Self.ownCopyWords : Self.yourFilesWords
+            case .noGit?: content.mode = Self.yourFilesWords
+            default: break
+            }
+            pane.folderContent = content
+            if opensFolderMenu, pane.showsEmpty {
+                opensFolderMenu = false
+                // (Once the box and its line have their places.)
+                DispatchQueue.main.async { [weak self] in
+                    MainActor.assumeIsolated {
+                        guard let self, self.isNewChatBox, self.openMenuName == nil else { return }
+                        self.view?.layoutSubtreeIfNeeded()
+                        self.reopenMenu("workIn")
+                    }
+                }
+            }
+            return
+        }
+        pane.folderContent = Self.startedFolderLine(chat.workplace)
     }
 
-    /// The folder line: (2026-12-16) opens the chat's folder (or its copy) in Finder, showing what's in it.
-    @objc private func workplacePressed() {
+    /// The line of a chat that started in `place`.
+    private static func startedFolderLine(_ place: AgentChatWorkplace) -> AgentPaneFolderLine.Content? {
+        // (2026-12-18) A project thread reopened from history comes back as a plain chat in the project's scratch
+        // folder, whose name is only an id ("project-bf05bd2b-…"): it shows no folder either.
+        guard let line = place.line, let name = place.folderName,
+              place.folder.map({ AereProjects.isScratchFolder($0) || AereProjects.isThreadScratch($0) }) != true else { return nil }
+        // (The files the person has open aren't the ones that change.)
+        return .init(folder: place.mode == .ownCopy ? "\(name) · own copy" : name, detail: line)
+    }
+
+    /// The new chat box, outside a project: only there the folder can still be picked.
+    private var isNewChatBox: Bool { chat.map { $0.isNewChat && $0.entries.isEmpty && $0.projectSpaceID == nil } ?? false }
+
+    @objc private func folderPressed() { toggleMenu(isNewChatBox ? "workIn" : "folder") }
+    @objc private func folderModePressed() { toggleMenu("workMode") }
+
+    /// Opens the chat's folder (or its copy) in Finder, showing what's in it.
+    private func showFolderInFinder() {
         guard let folder = chat?.workplace.workingFolder else { return }
         revealedFolders += 1
         // (Review) A Finder window showing what's in it; `open` would launch a folder macOS treats as a package (.app).
         if Self.testRevealsInFinder { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: folder.path) }
     }
 
-    /// Folders opened in Finder from the folder line (tests), and whether Finder really opens (off under tests).
+    /// Folders opened in Finder from the folder's menu (tests), and whether Finder really opens (off under tests).
     private(set) var revealedFolders = 0
     static var testRevealsInFinder = true
 
@@ -1796,13 +1946,13 @@ final class AgentPaneController {
     /// Tests: what the folder panel returns (the panel itself isn't shown).
     static var testFolderPanelResult: URL?
 
-    /// Where the next chat works: the project's folder in a project Space, else the folder picked last (when it is
-    /// still there). (2026-12-16) The header line shows it; + ▸ Folder changes it.
+    /// Where the next chat works: the project's folder in a project Space, else the folder picked for it under the message
+    /// box (2026-12-25: none until the person picks one, and for that chat only).
     private func refreshWorkplace() {
         // (Project Spaces, step 2) On a project's page new chats are its threads: they work in the project's folder (once
-        // per Space it is set for; the person can still pick another mode). Anywhere else the folder picked
-        // last comes back.
+        // per Space it is set for; the person can still pick another mode). Anywhere else there is none until one is picked.
         if let project = currentProject {
+            keepFolderWithDraft()
             // (Nightly review B10) This runs on every project change in every window: a folder the picker already shows
             // is looked at off the main thread (`ProjectFolderPresence`); only a new one, or one seen missing, is stat'ed.
             if let folder = project.singleFolder,
@@ -1832,19 +1982,11 @@ final class AgentPaneController {
                 }
                 return
             }
-        } else if pickerProjectSpaceID != nil {
-            pickerProjectSpaceID = nil
-            pickerProjectFolder = nil
-            pickerProjectMode = nil
-            setNextFolder(AgentWorkplaceMemory.folder, mode: AgentWorkplaceMemory.mode, remember: false)
-            return
+        } else if leaveProjectPicker(), let chat, chat.isNewChat {
+            showFolder(ofNew: chat)
         }
         if nextWorkplace.folder == nil || (ProjectFolderPresence.isMissing(nextWorkplace.folder?.path ?? "")
             && !AgentWorkplaceMemory.isFolder(nextWorkplace.folder?.path ?? "")) {
-            if let remembered = AgentWorkplaceMemory.folder {
-                setNextFolder(remembered, mode: AgentWorkplaceMemory.mode, remember: false)
-                return
-            }
             nextWorkplace = .none
             nextFolderKind = nil
         }
@@ -1852,30 +1994,98 @@ final class AgentPaneController {
         if restartsNewChatForWorkplace, !workplacePickerIsChecking {
             restartsNewChatForWorkplace = false
             restartNewChat()
+            if let key = sendWaitingForFolder {
+                sendWaitingForFolder = nil
+                sendFromComposer(key)
+            }
         }
     }
+
+    /// Return was pressed while the folder just picked was still being looked at: the message goes once the chat works there.
+    private var sendWaitingForFolder: AgentPaneQueueKey?
 
     /// A folder or copy the person picked waits to restart the new chat box until the folder is checked.
     private var restartsNewChatForWorkplace = false
 
-    /// (2026-12-16) The folder and own-copy choices aren't composer chips any more (the composer has exactly four: agent,
-    /// model, permissions, thinking). Outside a project they live in + → Folder (the "workIn" menu); the header line says
-    /// where the chat works. When that menu is open, it follows the folder check (a git project gains "Its own copy").
-    /// While a picked folder is checked (is it a git project?), the header line says so: there is no chip to spin.
+    /// The line under the box follows the folder check (a git project gains "Own copy"), and so does its open menu.
     private func refreshWorkplaceMenu() {
         guard !isThreadPane else { return }
-        let inNewBox = chat.map { $0.isNewChat && $0.entries.isEmpty && $0.projectSpaceID == nil } ?? false
-        if let pane = view {
-            if inNewBox, workplacePickerIsChecking, let name = nextWorkplace.folderName {
-                pane.workplaceLine = "\(name) · checking…"
-                pane.workplaceName = pane.workplaceLine
-            } else {
-                refreshWorkplaceLine()
-            }
+        refreshFolderLine()
+        guard let name = openMenuName, name == "workIn" || name == "workMode" else { return }
+        // They are the new chat box's, outside a project: they go once that stops being so (a first message, a project).
+        if isNewChatBox { reopenMenu(name) } else { view?.closeMenu() }
+    }
+
+    /// The new chat box gives way to one that starts in the picked folder: `body` closes it, and the folder stays picked.
+    private func keepingPickedFolder(_ body: () -> Void) {
+        let earlier = keepsPickedFolder
+        keepsPickedFolder = true
+        body()
+        keepsPickedFolder = earlier
+    }
+    private var keepsPickedFolder = false
+
+    /// A folder is picked for one chat: the next one has none again.
+    private func forgetPickedFolder() {
+        guard !keepsPickedFolder else { return }
+        sendWaitingForFolder = nil
+        keepFolderWithDraft()
+        guard pickerProjectSpaceID == nil, currentProject == nil, nextWorkplace.folder != nil else { return }
+        folderCheckGeneration += 1
+        restartsNewChatForWorkplace = false
+        nextWorkplace = .none
+        nextFolderKind = nil
+        pickedFolder = nil
+    }
+
+    /// What is written in the new chat box and not sent waits for the next one (`AgentPaneDrafts`): so does the folder picked for it.
+    private func keepFolderWithDraft() {
+        guard pickerProjectSpaceID == nil, nextWorkplace.folder != nil, let folder = pickedFolder else { return }
+        kept.folder = newChatBoxHasDraft ? (folder, nextFolderKind == nil ? nextMode : nextWorkplace.mode) : nil
+    }
+
+    private func bringFolderBack() {
+        guard let folder = kept.folder else { return }
+        kept.folder = nil
+        guard newChatBoxHasDraft, nextWorkplace.folder == nil, AgentWorkplaceMemory.isFolder(folder.url.path) else { return }
+        setNextFolder(folder.url, mode: folder.mode, remember: false)
+    }
+
+    private var newChatBoxHasDraft: Bool {
+        let box = AgentPaneDrafts.Box.newChat(project: nil)
+        if kept.hasDraft(in: box) || !(carriedAttachments == nil || carriedBox != box) { return true }
+        let shown = chat.flatMap { $0.phase == .closed ? nil : $0 }
+        // (The box stays on screen after its chat's first message: what is typed then is that chat's.)
+        guard (shown.map { draftHome(of: $0) } ?? draftPlace) == .box(box) else { return false }
+        if shown?.attachments.pending.isEmpty == false { return true }
+        guard !boxIsNew, let pane = view else { return false }
+        return AgentPaneDrafts.draft(pane.composer.string) != nil
+    }
+
+    /// The very folder that was picked: for an own copy `nextWorkplace` has the top folder of its project.
+    private var pickedFolder: URL?
+
+    /// A new chat that already works in a folder ("/new" in a chat with one): the line under the box says that one.
+    private func showFolder(ofNew chat: AgentPaneChat) {
+        let place = chat.workplace
+        guard chat.projectSpaceID == nil, currentProject == nil else { return }
+        // (The picker can still have the folder of the project whose page was left.)
+        leaveProjectPicker()
+        guard place.folder != nextWorkplace.folder || place.mode != nextWorkplace.mode else { return }
+        folderCheckGeneration += 1
+        restartsNewChatForWorkplace = false
+        nextFolderKind = nil
+        pickedFolder = chat.pickedFolder ?? place.folder
+        nextMode = place.mode
+        guard let folder = place.folder else { return nextWorkplace = .none }
+        nextWorkplace = place.mode == .ownCopy ? .ownCopy(of: folder) : .sameFolder(folder)
+        let generation = folderCheckGeneration
+        Task { [weak self] in
+            let kind = await AgentWorktrees.kind(of: folder)
+            guard let self, generation == self.folderCheckGeneration else { return }
+            self.nextFolderKind = kind
+            self.refreshWorkplace()
         }
-        guard openMenuName == "workIn" else { return }
-        // The menu is the new chat box's, outside a project: it goes once that stops being so (a first message, a project).
-        if inNewBox { reopenMenu("workIn") } else { view?.closeMenu() }
     }
 
     /// Picks the folder (nil: no folder) the next chat works in; finds out whether it is a git project.
@@ -1883,14 +2093,16 @@ final class AgentPaneController {
         folderCheckGeneration += 1
         // (Agents redesign PR 2) Picked by the person: the new chat box on screen starts again there once it is known.
         if remember, chat?.isNewChat == true { restartsNewChatForWorkplace = true }
+        if remember, currentProject == nil { kept.folder = nil }  // (what is picked now goes first, "No folder" too)
+        pickedFolder = folder
         guard let folder else {
             nextWorkplace = .none
             nextFolderKind = nil
-            if remember { AgentWorkplaceMemory.remember(folder: nil, mode: nil) }
             refreshWorkplace()
             return
         }
         let wanted = mode ?? AgentWorkplaceMemory.mode
+        nextMode = wanted
         nextWorkplace = .sameFolder(folder)
         nextFolderKind = nil
         if remember { AgentWorkplaceMemory.remember(folder: folder, mode: nil) }
@@ -1909,14 +2121,28 @@ final class AgentPaneController {
     }
 
     /// Whether the picker has found out what its folder is (tests).
-    /// (Review) Outside a project Space, "Work in" goes back to the remembered folder if it still shows a project's.
+    /// (Review) Outside a project Space, a project's folder isn't the next chat's.
     func leaveProjectFolderOutsideProjects() {
-        guard pickerProjectSpaceID != nil, currentProject == nil else { return }
+        if leaveProjectPicker() { refreshWorkplace() }
+    }
+
+    /// The picker still has the folder of a project whose page isn't on screen any more: it has none again.
+    @discardableResult
+    private func leaveProjectPicker() -> Bool {
+        guard pickerProjectSpaceID != nil, currentProject == nil else { return false }
         pickerProjectSpaceID = nil
         pickerProjectFolder = nil
         pickerProjectMode = nil
-        setNextFolder(AgentWorkplaceMemory.folder, mode: AgentWorkplaceMemory.mode, remember: false)
+        folderCheckGeneration += 1
+        restartsNewChatForWorkplace = false
+        nextWorkplace = .none
+        nextFolderKind = nil
+        pickedFolder = nil
+        return true
     }
+
+    /// How the agent is to work in the folder that is still being looked at.
+    private var nextMode = AgentChatWorkplace.Mode.ownCopy
 
     /// (Play-test) The window switched Space, or a Space became / stopped being / changed its project: a picker on
     /// screen follows at once (it used to keep showing the last Space's folder until the pane was reopened).
@@ -1940,7 +2166,7 @@ final class AgentPaneController {
 
     /// "Its own copy" / "In this folder".
     func setNextMode(_ mode: AgentChatWorkplace.Mode) {
-        guard case .project(let root)? = nextFolderKind, let folder = nextWorkplace.folder else { return }
+        guard case .project(let root)? = nextFolderKind, let folder = pickedFolder ?? nextWorkplace.folder else { return }
         nextWorkplace = mode == .ownCopy ? .ownCopy(of: root) : .sameFolder(folder)
         AgentWorkplaceMemory.remember(folder: folder, mode: mode)
         if chat?.isNewChat == true { restartsNewChatForWorkplace = true }
@@ -1961,35 +2187,74 @@ final class AgentPaneController {
     private(set) var installToolsPresses = 0
     static var testSkipsInstaller = false
 
-    private var recentFolderRows: [String: URL] = [:]
+    /// The folder menu's rows → their folders.
+    private var folderRows: [String: URL] = [:]
+    /// What is typed in its search field, and the folders of this Mac with that name.
+    private var folderQuery = ""
+    private var foundFolders: [URL] = []
+    private var foundNoFolder = false
+    private let folderFinder = AgentFolderFinder()
 
+    private func searchFolders(_ words: String) {
+        folderQuery = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Until the answer comes, only what still fits: Return picks the first row.
+        foundFolders.removeAll { !$0.lastPathComponent.localizedStandardContains(folderQuery) }
+        foundNoFolder = false
+        folderFinder.find(folderQuery) { [weak self] found in
+            guard let self, self.openMenuName == "workIn" else { return }
+            self.foundFolders = found
+            self.foundNoFolder = found.isEmpty && self.folderQuery.count > 1
+            self.reopenMenu("workIn")
+        }
+        reopenMenu("workIn")
+    }
+
+    /// Where a new chat works: "No folder", the folders used last (with words typed: every folder with that name), a panel.
+    /// Outside a project only: a project's folders are set in its Context tab.
     private func workInMenuItems() -> [AgentPaneMenuItem] {
-        var items: [AgentPaneMenuItem] = [.heading("Work in")]
-        recentFolderRows = [:]
-        // (2026-12-16) Only outside a project: a project's folders are set in its Context tab, not here.
-        let current = nextWorkplace.folder?.standardizedFileURL.path
-        for (index, folder) in AgentWorkplaceMemory.recentFolders.enumerated() {
-            let id = "aere.agentPane.workIn.recent.\(index)"
-            recentFolderRows[id] = folder
-            var item = AgentPaneMenuItem(kind: .choice, id: id, title: FileManager.default.displayName(atPath: folder.path),
-                                         detail: (folder.path as NSString).abbreviatingWithTildeInPath)
+        folderRows = [:]
+        let current = nextWorkplace.folder?.standardizedFileURL.path, recents = AgentWorkplaceMemory.recentFolders
+        let isSearching = !folderQuery.isEmpty
+        var folders = recents.enumerated().map { (id: "aere.agentPane.workIn.recent.\($0.offset)", url: $0.element) }
+        if isSearching {
+            folders = folders.filter { $0.url.lastPathComponent.localizedStandardContains(folderQuery) }
+            let known = Set(folders.map { $0.url.standardizedFileURL.path })
+            folders += foundFolders.filter { !known.contains($0.standardizedFileURL.path) }.enumerated()
+                .map { (id: "aere.agentPane.workIn.found.\($0.offset)", url: $0.element) }
+            // ("Open a Folder…" stays in sight under them.)
+            folders = Array(folders.prefix(AgentFolderFinder.maxFound))
+        }
+        var items: [AgentPaneMenuItem] = []
+        if !isSearching {
+            items.append(AgentPaneMenuItem(kind: .choice, id: "aere.agentPane.workIn.none", title: "No folder", isOn: current == nil))
+        }
+        if folders.isEmpty, foundNoFolder { items.append(.note("No folders found")) }
+        let names = folders.map(\.url.lastPathComponent)
+        for (id, folder) in folders {
+            folderRows[id] = folder
+            let path = (folder.path as NSString).abbreviatingWithTildeInPath
+            // (The path only tells two of the same name apart; else it is the tooltip.)
+            let name = folder.lastPathComponent, isAlone = names.filter { $0 == name }.count == 1
+            var item = AgentPaneMenuItem(kind: .choice, id: id, title: name, detail: isAlone ? nil : path)
             item.isOn = folder.standardizedFileURL.path == current
+            item.glyph = .folder
+            item.help = path
             items.append(item)
         }
-        items.append(AgentPaneMenuItem(kind: .action, id: "aere.agentPane.workIn.choose", title: "Choose a folder…",
-                                       detail: "A project or any folder on this Mac"))
-        var none = AgentPaneMenuItem(kind: .choice, id: "aere.agentPane.workIn.none", title: "No folder",
-                                     detail: "An empty folder of its own")
-        none.isOn = current == nil
-        items.append(none)
-        if workplacePickerIsChecking { items.append(.note("Checking \(nextWorkplace.folderName ?? "the folder")…")) }
-        // (2026-12-16) The own-copy choice moved here from its chip: shown for a git project (or a folder that would be one
-        // with Apple's developer tools) once the folder is checked.
-        switch nextFolderKind {
-        case .project?, .noGit?: items += copyMenuItems()
-        default: if chat?.workplace.mode == .ownCopy { items += copyMenuItems() }
-        }
+        if !items.isEmpty { items.append(.separator) }
+        items.append(AgentPaneMenuItem(kind: .action, id: "aere.agentPane.workIn.choose", title: "Open a Folder…"))
         return items
+    }
+
+    static let showInFinderID = "aere.agentPane.folder.show"
+    static let anotherFolderID = "aere.agentPane.folder.another"
+    /// "New Chat in Another Folder": the new chat box opens its folder menu once it is there.
+    private var opensFolderMenu = false
+
+    /// A chat that started keeps its folder (the agents keep a session by its folder).
+    private func startedFolderMenuItems() -> [AgentPaneMenuItem] {
+        [AgentPaneMenuItem(kind: .action, id: Self.showInFinderID, title: "Show in Finder"),
+         AgentPaneMenuItem(kind: .action, id: Self.anotherFolderID, title: "New Chat in Another Folder")]
     }
 
     /// "Choose a folder…": a folder panel (a sheet on this window).
@@ -2006,7 +2271,7 @@ final class AgentPaneController {
         panel.canCreateDirectories = true
         panel.message = "Choose the folder the agent works in"
         panel.prompt = "Work Here"
-        if let folder = nextWorkplace.folder { panel.directoryURL = folder }
+        if let folder = nextWorkplace.folder ?? AgentWorkplaceMemory.recentFolders.first { panel.directoryURL = folder }
         panel.beginSheetModal(for: window) { [weak self, weak panel] response in
             MainActor.assumeIsolated {
                 guard response == .OK, let url = panel?.url else { return }
@@ -2019,6 +2284,7 @@ final class AgentPaneController {
         guard let pane = view, let chat else { return }
         switch change {
         case .entries(let indexes):
+            pane.transcript.mediaDesk = chat.media
             pane.transcript.setLinkContext(AgentPaneLinkContext.of(chat), updatingRows: true)
             pane.transcript.hidesRelays = !chat.isCoordinator
             pane.transcript.apply(chat.entries, changed: indexes)
@@ -2026,6 +2292,7 @@ final class AgentPaneController {
             refreshEmpty()
             refreshWorking()
         case .reloaded:
+            pane.transcript.mediaDesk = chat.media
             pane.transcript.setLinkContext(AgentPaneLinkContext.of(chat), updatingRows: false)
             pane.transcript.hidesRelays = !chat.isCoordinator
             pane.transcript.reload(chat.entries, chat: ObjectIdentifier(chat))
@@ -2231,6 +2498,11 @@ final class AgentPaneController {
                                        : "waiting for a free slot", seconds: nil, waiting: true)
             return
         }
+        if let chat, chat.phase == .idle || chat.phase == .starting, chat.hasMessageWaiting, !pane.showsEmpty {
+            // A message was sent and its agent isn't there yet.
+            pane.transcript.setWorking(phrase: chat.startingNote ?? "starting…", seconds: nil)
+            return
+        }
         guard let chat, chat.isRunning else {
             pane.transcript.setWorking(phrase: nil, seconds: nil)
             return
@@ -2280,8 +2552,9 @@ final class AgentPaneController {
         pane.opening = nil
         pane.showsEmpty = chat.entries.isEmpty && chat.queuedMessages.isEmpty && !restoring
         if pane.showsEmpty { pane.empty.show(noAgent: false) }
-        // The + ▸ Folder choice and its menu are the new chat box's: they go with its first message.
+        // Picking a folder is the new chat box's: it goes with its first message.
         if wasEmpty != pane.showsEmpty { refreshChips() }
+        if wasEmpty, !pane.showsEmpty { forgetPickedFolder() }
     }
 
     /// A link in an answer opens in a new tab beside the chat (web and mail links only; the renderer drops the rest).
@@ -2311,6 +2584,10 @@ final class AgentPaneController {
         // (Agent experience PR A) An archived project's composer is off.
         guard view?.composerCard.isArchivedOff != true else { return }
         guard let pane = view, let chat, let browser, !isSending else { return }
+        if isNewChatBox, workplacePickerIsChecking || restartsNewChatForWorkplace {
+            sendWaitingForFolder = key
+            return
+        }
         var text = pane.composer.string.trimmingCharacters(in: .whitespacesAndNewlines)
         // (PR 2, agent commands) One of the agent's terminal commands that is Aere's control here runs here, whatever
         // the chat is doing (as in its terminal); it never goes to the agent.
@@ -2359,6 +2636,7 @@ final class AgentPaneController {
                 return
             }
             queuedMessages += 1
+            chat.usedInSpace = browser.currentSpaceID
             if let session = chat.openSessionID {
                 AgentPaneContext.audit(gathered, session: session, agentName: chat.choice.displayName)
             }
@@ -2395,6 +2673,7 @@ final class AgentPaneController {
             return
         }
         sentMessages += 1
+        chat.usedInSpace = browser.currentSpaceID
         if let session = chat.openSessionID {
             AgentPaneContext.audit(gathered, session: session, agentName: chat.choice.displayName)
         }
@@ -2429,7 +2708,8 @@ final class AgentPaneController {
                 escapeArmedAt = nil
             } else {
                 escapeArmedAt = Date()
-                pane.status = "esc again to stop"
+                pane.transcript.setWorking(phrase: "esc again to stop", seconds: nil, waiting: true)
+                // (The next second's look at the turn says again what it does.)
                 return true
             }
         }
@@ -2672,9 +2952,12 @@ final class AgentPaneController {
         guard let pane = view, chat != nil else { return }
         let items: [AgentPaneMenuItem]
         let anchor: NSView
+        if name == "workIn", openMenuName != name { folderQuery = ""; foundFolders = []; foundNoFolder = false }
         switch name {
         case "agent": items = agentMenuItems(); anchor = pane.composerCard.agentButton
-        case "workIn": items = workInMenuItems(); anchor = pane.composerCard.addButton
+        case "workIn": items = workInMenuItems(); anchor = pane.folderLine.folderButton
+        case "workMode": items = copyMenuItems(); anchor = pane.folderLine.modeButton
+        case "folder": items = startedFolderMenuItems(); anchor = pane.folderLine.folderButton
         case "add": items = addMenuItems(); anchor = pane.composerCard.addButton
         case "model": items = modelMenuItems(); anchor = pane.composerCard.modelButton
         case "permissions": items = permissionMenuItems(); anchor = pane.composerCard.permissionButton
@@ -2696,8 +2979,12 @@ final class AgentPaneController {
         menu.onPick = { [weak self] item in self?.menuPicked(item) }
         menu.rowMenu = { [weak self] row in self?.historyRowMenu(row) }
         nameAsThreadPane(menu)
+        if name == "workIn" {
+            menu.addSearch("aere.agentPane.workIn.search", placeholder: "Search folders") { [weak self] in self?.searchFolders($0) }
+        }
         pane.openMenu(menu, from: anchor)
         openMenuName = name
+        if let field = menu.searchBox?.field { browser?.window?.makeFirstResponder(field) }
     }
 
     /// (2026-12-12) Files and photos only: the agent looks up the page, tabs and history itself.
@@ -2705,19 +2992,11 @@ final class AgentPaneController {
         let canAdd = (chat?.attachments.pending.count ?? 0) < AgentPaneAttachmentStore.maxFiles
         let images = chat?.agentInfo?.acceptsImages ?? true
         let agent = chat?.choice.displayName ?? "This agent"
-        var items: [AgentPaneMenuItem] = [
+        let items: [AgentPaneMenuItem] = [
             .tile("aere.agentPane.add.files", "Files", glyph: .note, help: "Attach files (⌘U)", isEnabled: canAdd),
             .tile("aere.agentPane.add.photos", "Photos", glyph: .photo,
                   help: images ? "Attach photos" : "\(agent) gets the photo's path, not the picture", isEnabled: canAdd),
         ]
-        // (Agents redesign PR 2) Before the first message, outside a project: where the chat works. (2026-12-16) Always
-        // offered there (the folder chips are gone): it opens the "Work in" menu (recent folders, Choose a folder…, No
-        // folder, and for a git project its own copy or right in the folder). A project's folders are in its Context tab.
-        if let chat, chat.isNewChat, chat.entries.isEmpty, chat.projectSpaceID == nil {
-            let name = chat.workplace.mode == .none ? nil : (chat.workplace.folderName ?? nextWorkplace.folderName)
-            items.append(.tile("aere.agentPane.add.folder", "Folder", glyph: .folder,
-                               help: name.map { "Works in \($0). Change the folder" } ?? "Work in a folder on this Mac"))
-        }
         return items
     }
 
@@ -2855,7 +3134,7 @@ final class AgentPaneController {
         }
         // (PR 97 review) A project's thread box stays a thread box with the other agent (not the coordinator's page).
         let wasThreadBox = current.projectSpaceID != nil
-        closeChat(current, ask: false, reselect: false)
+        keepingPickedFolder { closeChat(current, ask: false, reselect: false) }
         if wasThreadBox { threadBoxRequested = true }
         startChat(choice, isNewChatBox: true)
     }
@@ -2875,7 +3154,7 @@ final class AgentPaneController {
     func replaceEmptyNewChat() {
         guard let current = chat, current.isNewChat,
               view?.composer.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true else { return }
-        closeChat(current, ask: false, reselect: false)
+        keepingPickedFolder { closeChat(current, ask: false, reselect: false) }
     }
 
     /// Files of a new chat box that is starting again, for the box that replaces it.
@@ -2944,6 +3223,7 @@ final class AgentPaneController {
                 // as its first message; the earlier coordinator ends.
                 let earlier = ProjectChatStore.stored(chat.entries)
                 let oldKey = chat.projectKey
+                let afar = chat.takeWaitingFromAfar()
                 self.closeChat(chat, ask: false, reselect: false)  // (its record is saved with its session)
                 let sessions = ProjectChatStore.record(oldKey)?.allSessions ?? []
                 AereProjects.edit(spaceID) { $0.coordinator = choice.kind }
@@ -2954,7 +3234,9 @@ final class AgentPaneController {
                 if let next {
                     next.restoredEntries = ProjectChatStore.kinds(earlier)
                     next.earlierSessions = sessions
+                    _ = next.takeFromAfar(afar, afterNote: true)
                     ProjectChatStore.remove(oldKey)
+                    AgentPaneMediaDesk.move(from: oldKey, to: next.projectKey)
                 }
                 return
             }
@@ -3005,6 +3287,8 @@ final class AgentPaneController {
         let words = [unsent, typed.isEmpty ? nil : typed].compactMap { $0 }.joined(separator: "\n\n")
         fillBox(nil)  // (2026-12-22) they go with this chat, and are no other's unsent words
         guard let next = startAgain(failed, words: words, shows: true) else { return refreshChips() }
+        // What was written on another device goes first, as a message of its own.
+        _ = next.takeFromAfar(failed.takeUnsentFromAfar())
         if !words.isEmpty || !next.attachments.pending.isEmpty {
             // (Pasted text chips go in as the message's words: not counted as files.)
             let realFiles = next.attachments.pending.filter { !AgentPastedText.goesInline($0) }.count
@@ -3016,9 +3300,10 @@ final class AgentPaneController {
     }
 
     /// (iPhone, 2026-12-24) A message from another device goes to a chat that failed: it starts again for it. This Mac's screen shows it
-    /// where it showed the failed one, and the keyboard stays where it is. Nil: it can't start, and stays as it was.
-    func startAgain(forRemote failed: AgentPaneChat) -> AgentPaneChat? {
-        let key = failed.projectKey, wasHere = failed === chat, wasInPanel = !isThreadPane && failed === threadPane?.chat
+    /// where it showed the failed one, and the keyboard stays where it is. What was written there before and never went goes along. Nil:
+    /// it can't start, and stays as it was.
+    func startAgain(_ failed: AgentPaneChat, forRemote text: String) -> Bool? {
+        let wasHere = failed === chat, wasInPanel = !isThreadPane && failed === threadPane?.chat
         // What the person wrote here and didn't go: queued, waiting for a start, or only typed (the panel keeps its own by the thread's key).
         let queued = failed.takeDraftToRestore()
         queued.map { failed.putBackIntoBox($0.files) }
@@ -3026,17 +3311,18 @@ final class AgentPaneController {
         keepsPanel = wasInPanel
         let next = startAgain(failed, words: "", shows: false)
         keepsPanel = false
-        if let next {
-            // The device goes on showing it under the same key.
-            if next.projectSpaceID == nil { next.keepGivenKey(key) }
-        }
         let shown = next ?? failed
-        if wasHere { select(shown) } else if wasInPanel, let next {
+        // Before it shows: an empty one would take the new chat box's words and files.
+        let unsent = next == nil ? [] : failed.takeUnsentFromAfar()
+        // (The same one again: only once.)
+        let isTaken = next?.takeFromAfar(unsent + (unsent.contains(text) ? [] : [text]))
+        shown.usedInSpace = failed.usedInSpace
+        if wasHere { selectByItself(shown) } else if wasInPanel, let next {
             setPanelThread(next)
             browser?.refreshProjectDesk()
         }
         if !words.isEmpty { giveDraft(words.joined(separator: "\n\n"), to: shown) }
-        return next
+        return isTaken
     }
     /// The thread in the panel gives way to itself, started again: the panel stays, and so does the keyboard in its box.
     private var keepsPanel = false
@@ -3049,7 +3335,9 @@ final class AgentPaneController {
         let session = failed.writtenSessionID ?? failed.resume?.id
         let resume = session.map { AgentPaneResume(id: $0, cwd: failed.sessionWorkingFolder ?? failed.resume?.cwd, title: failed.title) }
         var place: AgentChatWorkplace = .none
-        if let folder = failed.workplace.workingFolder, AgentWorkplaceMemory.isFolder(folder.path),
+        if failed.workplace.needsCopy {
+            place = failed.workplace  // (Its copy couldn't be made: that is what is tried again.)
+        } else if let folder = failed.workplace.workingFolder, AgentWorkplaceMemory.isFolder(folder.path),
            !AgentChatResumeFolder.isAereChatFolder(folder.standardizedFileURL) {
             place = failed.workplace.mode == .ownCopy ? failed.workplace.folder.map { .ownCopy(of: $0) } ?? .sameFolder(folder)
                 : .sameFolder(folder)
@@ -3066,14 +3354,15 @@ final class AgentPaneController {
         let number = failed.projectThreadNumber
         // (Review) Its own settings (model, Plan or ask-before-edits mode, thinking) go with it, not Settings' defaults.
         // (Project models) Not a project chat's model: the project (or the thread's own pick) says it, as it is now.
-        let modelID = failed.projectSpaceID == nil ? nil : failed.modelOption?.id
-        let picks = failed.shownPicks.filter { $0.key != modelID }
+        let modelID = failed.projectSpaceID == nil ? nil
+            : (failed.modelOption ?? AgentPaneOptionsMemory.last(for: failed.choice.kind).first(where: \.isModel))?.id
+        let picks = failed.shownPicks.filter { $0.key != modelID }, mode = failed.modeOfFirstMessage
         // It leaves the window but its folder stays until the next chat has it (a resumed session works on in its own
         // copy: closing first could clean that copy away under it). A project chat's record is saved with its session.
         let index = chats.firstIndex { $0 === failed } ?? chats.count
         closeChat(failed, ask: false, reselect: false, setsAside: true)
         var next: AgentPaneChat?
-        isTryingAgain = !words.isEmpty || files != nil
+        isTryingAgain = !words.isEmpty || files != nil || !failed.unsentFromAfar.isEmpty
         if let spaceID {
             if var record = ProjectChatStore.record(key) {
                 // (Review) Always from its record when there is one (no session yet: a fresh one, with the same key,
@@ -3099,6 +3388,11 @@ final class AgentPaneController {
             // after it (a resting chat woken by them drew the replay into their bubble).
             next = startChat(choice, model: failed.model, resume: resume, workplace: resume == nil ? place : nil, shows: shows,
                              profileID: failed.profileID)
+            // Another device goes on showing it under the same key. If its session can't be loaded, that may stay the key of the earlier one.
+            if resume == nil { next?.keepGivenKey(key) } else {
+                next?.savedKey = key
+                next?.keepsSavedKey = true
+            }
         }
         isTryingAgain = false
         guard let next else {
@@ -3114,6 +3408,7 @@ final class AgentPaneController {
         endSetAside(failed)
         if failed.projectSpaceID != nil { next.setPickedModel(failed.pickedModel) }
         next.carryPicks(picks)
+        if let mode { next.mustStart(in: mode) }
         if let files { next.attachments.adopt(files) }
         return next
     }
@@ -3124,31 +3419,22 @@ final class AgentPaneController {
     /// The provider line the last switch sheet showed (tests).
     private(set) static var lastSwitchPrivacyLine: String?
 
+    static let ownCopyWords = "Own copy"
+    static let yourFilesWords = "Your files"
+
+    /// How the agent works in a git project's folder.
     private func copyMenuItems() -> [AgentPaneMenuItem] {
-        var items: [AgentPaneMenuItem] = [.heading("How it works there")]
-        let ownCopy = chat?.workplace.mode == .ownCopy
-        if case .noGit? = nextFolderKind {
-            var copy = AgentPaneMenuItem(kind: .choice, id: "aere.agentPane.workIn.ownCopy", title: "Its own copy",
-                                         detail: "Needs Apple's developer tools")
-            copy.isEnabled = false
-            items.append(copy)
-            var same = AgentPaneMenuItem(kind: .choice, id: "aere.agentPane.workIn.sameFolder", title: "In this folder",
-                                         detail: "Right in the folder, as in Terminal")
-            same.isOn = true
-            items.append(same)
-            items.append(AgentPaneMenuItem(kind: .action, id: "aere.agentPane.workIn.installTools", title: "Get Apple's developer tools…",
-                                           detail: "Free, no password"))
-            return items
+        func choice(_ id: String, _ title: String, _ detail: String, isOn: Bool, isEnabled: Bool = true) -> AgentPaneMenuItem {
+            AgentPaneMenuItem(kind: .choice, id: "aere.agentPane.workIn.\(id)", title: title, detail: detail, isOn: isOn, isEnabled: isEnabled)
         }
-        var copy = AgentPaneMenuItem(kind: .choice, id: "aere.agentPane.workIn.ownCopy", title: "Its own copy",
-                                     detail: "Chats side by side don't edit the same files")
-        copy.isOn = ownCopy
-        var same = AgentPaneMenuItem(kind: .choice, id: "aere.agentPane.workIn.sameFolder", title: "In this folder",
-                                     detail: "Right in the folder, as in Terminal")
-        same.isOn = !ownCopy
-        items.append(copy)
-        items.append(same)
-        return items
+        if case .noGit? = nextFolderKind {
+            return [choice("ownCopy", Self.ownCopyWords, "Needs Apple's developer tools", isOn: false, isEnabled: false),
+                    choice("sameFolder", Self.yourFilesWords, "Changes them", isOn: true), .separator,
+                    AgentPaneMenuItem(kind: .action, id: "aere.agentPane.workIn.installTools", title: "Get Apple's Developer Tools…")]
+        }
+        let ownCopy = nextWorkplace.mode == .ownCopy
+        return [choice("ownCopy", Self.ownCopyWords, "You merge it", isOn: ownCopy),
+                choice("sameFolder", Self.yourFilesWords, "Changes them", isOn: !ownCopy)]
     }
 
     // MARK: Recent (Agents redesign PR 2)
@@ -3576,10 +3862,13 @@ final class AgentPaneController {
         case "aere.agentPane.add.photos":
             pane.closeMenu()
             chooseFiles(photosOnly: true)
-        case "aere.agentPane.add.folder":
-            // (2026-12-16) The + menu's Folder opens the "Work in" menu in its place.
+        case Self.showInFinderID:
             pane.closeMenu()
-            reopenMenu("workIn")
+            showFolderInFinder()
+        case Self.anotherFolderID:
+            pane.closeMenu()
+            opensFolderMenu = true
+            newChatPressed()
         case "aere.agentPane.workIn.choose":
             pane.closeMenu()
             chooseFolder()
@@ -3596,7 +3885,7 @@ final class AgentPaneController {
             pane.closeMenu()
             installToolsPressed()
         default:
-            if let folder = recentFolderRows[item.id] {
+            if let folder = folderRows[item.id] {
                 pane.closeMenu()
                 setNextFolder(folder)
                 return
@@ -3859,11 +4148,20 @@ final class AgentPaneController {
         let sessions = page.sessions.filter { session in kind.map { !ProjectDeletion.isHidden(session: session.id, kind: $0) } ?? true }
         if sessions.isEmpty, page.nextCursor == nil { items.append(.note("No earlier chats yet.")) }
         let current = chat?.agentSessionID
+        // (Looked up once: the list can be long, and the menu is made again with every change.)
+        let saved = kind.map { Dictionary(AgentPaneChat.savedRecords(of: $0).map { ($0.sessionID, $0) }, uniquingKeysWith: { first, _ in first }) }
+        let ofProjects = Dictionary(ProjectChatStore.records.values.compactMap { record -> (String, String)? in
+            guard record.kind == kind, let id = record.sessionID, let title = record.title else { return nil }
+            return (id, title)
+        }, uniquingKeysWith: { first, _ in first })
         for (index, session) in sessions.enumerated() {
             let id = "aere.agentPane.history.\(index)"
             historyRows[id] = session
-            let name = kind.flatMap { AgentChatNames.name(of: session.id, kind: $0) } ?? session.title
-            let title = name.isEmpty ? "Untitled chat" : AgentAttentionCaption.singleLine(name, limit: 60)
+            // (Play-test) As in the sidebar, or on its project's page: an agent that names no chats lists the whole first message.
+            let name = kind.flatMap { kind in
+                ofProjects[session.id] ?? AgentPaneChat.reopenedTitle(AgentPaneResume(session), kind: kind, agentName: agent, saved: saved)
+            }
+            let title = name.map { AgentAttentionCaption.singleLine($0, limit: 60) } ?? "Untitled chat"
             items.append(AgentPaneMenuItem(kind: .choice, id: id, title: title, detail: Self.historyDetail(session),
                                            isOn: session.id == current, isEnabled: session.id != current))
         }
@@ -3912,7 +4210,7 @@ final class AgentPaneController {
         }
     }
 
-    /// "2 h ago · ~/code/site" (the folder only when it isn't one of Aere's own temporary chat folders).
+    /// "2 h ago · ~/code/site" (the folder only when it isn't one Aere made for the chat).
     static func historyDetail(_ session: AgentChatSessionSummary) -> String? {
         var parts: [String] = []
         if let date = session.updatedAt {
@@ -4061,11 +4359,10 @@ final class AgentPaneController {
         }
         // Never a second process on a session another window's chat is using (or is starting on).
         if Self.sessionInUse(session.id, besides: self) {
-            pane.status = "open in another window"
             browser?.rootView.pageNotice.show("That chat is open in another window.", kind: .problem)
             return
         }
-        startChat(chat.choice, resume: AgentPaneResume(id: session.id, cwd: session.cwd, title: session.title), profileID: chat.profileID)
+        startChat(chat.choice, resume: AgentPaneResume(session), profileID: chat.profileID)
     }
 }
 
@@ -4091,6 +4388,11 @@ enum AgentPaneFeature {
         // folder, and a host starting late would delete another host's files mid-test.
         if !(AereLaunchOptions.current.isXCTestHost || AereLaunchOptions.current.isUITesting) {
             AgentPaneAttachmentStore.removeLeftovers()
+            let media = AgentPaneMediaDesk.rootFolder
+            Task.detached(priority: .background) {
+                AgentPaneMediaDesk.tidy(media)
+                AgentPaneMediaDesk.sweepPlayers()
+            }
         }
         // (Project Spaces, step 1 follow-up) Copies a quit or crashed run left behind, once launch has settled. Not under
         // tests (they sweep their own copies folder on purpose).

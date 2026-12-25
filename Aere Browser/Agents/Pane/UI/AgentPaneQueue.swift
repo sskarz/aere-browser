@@ -183,6 +183,8 @@ struct AgentPaneQueuedMessage: Equatable, Identifiable {
     var state: State = .held
     /// (Nightly SEC-G3) What the person typed, when pasted text joined it (`AgentPaneEntry.typed`).
     var typed: String?
+    /// Written on another device: it never goes into this Mac's box by itself.
+    var isFromAfar = false
 }
 
 /// The person's queue in one chat: pure state, kept by `AgentPaneChat` (unit tested on its own).
@@ -224,11 +226,12 @@ struct AgentPaneMessageQueue: Equatable {
     /// Adds a message; nil when the queue is full.
     @discardableResult
     mutating func add(_ text: String, files: [AgentPaneAttachment], context: [AgentChatContent] = [], contextNames: String? = nil,
-                      delivery: AgentPaneQueueDelivery, typed: String? = nil) -> AgentPaneQueuedMessage? {
+                      delivery: AgentPaneQueueDelivery, typed: String? = nil, isFromAfar: Bool = false) -> AgentPaneQueuedMessage? {
         guard items.count < Self.maxItems else { return nil }
         var item = AgentPaneQueuedMessage(id: nextID, text: text, files: files, context: context, contextNames: contextNames,
                                           delivery: delivery)
         item.typed = typed
+        item.isFromAfar = isFromAfar
         nextID += 1
         items.append(item)
         return item
@@ -244,9 +247,9 @@ struct AgentPaneMessageQueue: Equatable {
     }
 
     /// Removes and returns everything (oldest first).
-    mutating func takeAll() -> [AgentPaneQueuedMessage] {
-        defer { items = [] }
-        return items
+    mutating func takeAll(where isWanted: (AgentPaneQueuedMessage) -> Bool = { _ in true }) -> [AgentPaneQueuedMessage] {
+        defer { items.removeAll(where: isWanted) }
+        return items.filter(isWanted)
     }
 
     /// Removes and returns the held messages that go after the turn (or every held one, `all`).

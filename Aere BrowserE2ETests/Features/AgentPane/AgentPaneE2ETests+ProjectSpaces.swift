@@ -144,8 +144,8 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 2) { controller.rootView.sidebar.projectSection.model?.threads.count == 1 }
         let line = controller.rootView.sidebar.projectSection.model?.threads.first?.line ?? ""
         XCTAssertTrue(line.hasPrefix("own copy · aere/"), line)
-        // The thread doesn't change the folder ordinary Spaces remember.
-        XCTAssertNil(AgentWorkplaceMemory.folder)
+        // The project's folder isn't one the person picked for an ordinary chat.
+        XCTAssertTrue(AgentWorkplaceMemory.recentFolders.isEmpty)
         AgentPaneController.testCopyAnswer = true
         panes.closeChat(chat, ask: true)
         _ = await waitUntil(timeout: 10) { !FileManager.default.fileExists(atPath: copy.path) }
@@ -315,40 +315,37 @@ extension AgentPaneE2ETests {
     /// (2026-12-16, simpler chat header) No chat strip: the chat's name has the header's line to itself up to the
     /// buttons, and the line under it is the folder (icon and name), "·", then the state. Without a folder (a project's
     /// chats), only the state.
-    func testTheHeaderGivesTheChatsNameItsOwnLineAndTheFolderGoesUnderIt() {
+    func testTheHeaderHasOnlyTheChatsNameAndTheFolderIsUnderTheBox() {
         let pane = AgentPaneView(frame: NSRect(x: 0, y: 0, width: 340, height: 600))
         pane.mode = .chat
         pane.offersHistory = true
         pane.titleLabel.stringValue = "Fix the Safari export button for real this time"
-        pane.workplaceLine = "aere-site · own copy · aere/claude-3f2a"
-        pane.workplaceName = "aere-site"
+        pane.folderContent = .init(folder: "aere-site", detail: "aere-site · own copy · aere/claude-3f2a")
         pane.status = "working · 1:24"
         pane.layoutSubtreeIfNeeded()
         XCTAssertNil(pane.subviews.first { $0.identifier?.rawValue == "aere.agentPane.chats" }, "no chat strip")
-        let title = pane.titleLabel.frame, history = pane.historyButton.frame
+        let title = pane.titleLabel.convert(pane.titleLabel.bounds, to: pane), history = pane.historyButton.frame
         XCTAssertLessThanOrEqual(title.maxX, history.minX, "the name stops before the buttons")
         XCTAssertGreaterThan(title.width, 140, "a side pane leaves the name more than two words")
+        XCTAssertEqual(title.midY, history.midY, accuracy: 4, "one row")
+        XCTAssertLessThanOrEqual(pane.transcript.frame.minY, 52, "the chat starts right under it")
+        XCTAssertEqual(pane.accessibilityValue() as? String, "working · 1:24", "VoiceOver still says it")
+
         let folder = pane.workplaceButton
-        let folderX = folder.frame.minX
-        XCTAssertFalse(folder.isHidden)
+        XCTAssertFalse(pane.folderLine.isHidden)
         XCTAssertEqual(folder.title, "aere-site", "the folder's name only")
         XCTAssertEqual(folder.glyph, .folder)
-        XCTAssertTrue(folder.toolTip?.contains("own copy · aere/claude-3f2a") == true, folder.toolTip ?? "")
+        XCTAssertEqual(folder.toolTip, "aere-site · own copy · aere/claude-3f2a")
         XCTAssertEqual(folder.accessibilityValue() as? String, "aere-site · own copy · aere/claude-3f2a")
-        XCTAssertGreaterThan(folder.frame.minY, title.maxY, "under the name")
-        XCTAssertFalse(pane.statusDot.isHidden)
-        XCTAssertGreaterThan(pane.statusLabel.frame.minX, folder.frame.maxX, "the state follows the folder")
-        XCTAssertEqual(pane.statusLabel.frame.midY, folder.frame.midY, accuracy: 2, "on the same line")
-        XCTAssertLessThanOrEqual(pane.statusLabel.frame.maxX, pane.bounds.width)
-        XCTAssertGreaterThanOrEqual(pane.transcript.frame.minY, folder.frame.maxY, "the chat starts under the line")
+        XCTAssertGreaterThanOrEqual(pane.folderLine.frame.minY, pane.composerCard.frame.maxY, "under the message box")
+        XCTAssertLessThanOrEqual(pane.folderLine.frame.maxY, pane.bounds.height)
 
-        // No folder: only the state, where the folder would start.
-        pane.workplaceLine = nil
-        pane.workplaceName = nil
+        // No folder: nothing about one in a started chat, and the box has the room.
+        let box = pane.composerCard.frame
+        pane.folderContent = nil
         pane.layoutSubtreeIfNeeded()
-        XCTAssertTrue(pane.workplaceButton.isHidden)
-        XCTAssertTrue(pane.statusDot.isHidden)
-        XCTAssertEqual(pane.statusLabel.frame.minX, folderX, accuracy: 0.5)
+        XCTAssertTrue(pane.folderLine.isHidden)
+        XCTAssertGreaterThanOrEqual(pane.composerCard.frame.maxY, box.maxY)
     }
 
     func testAtAgentStartsAThreadWithItsTask() async throws {

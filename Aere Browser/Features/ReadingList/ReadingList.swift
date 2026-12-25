@@ -341,6 +341,7 @@ enum ReadingList {
         }
         let tab: BrowserTabHandle?
         if let match {
+            window.showTabsSide(forOwnTab: match.id)
             window.selectTab(id: match.id)
             tab = window.workspace.tab(for: match)
         } else {

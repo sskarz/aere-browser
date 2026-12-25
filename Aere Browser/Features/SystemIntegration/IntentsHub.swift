@@ -198,6 +198,7 @@ enum IntentActions {
         guard let item = window.workspace.newNote(in: window.currentSpace) else { throw AereIntentError.privateWindow }
         // The text goes in before the editor exists, so the editor opens on it.
         window.workspace.updateNote(item.id, document: NoteDocument.fromPlainText(trimmed))
+        window.showTabsSide(forOwnTab: item.id)
         window.selectTab(id: item.id)
         window.noteEditor(for: item.id).focusText()
         hub.reveal(window)
@@ -212,6 +213,7 @@ enum IntentActions {
         else { throw AereIntentError.tabNotFound }
         let window = try hub.windowOrNew()
         if window.currentSpaceID != spaceID { window.switchToSpace(spaceID) }
+        window.showTabsSide(forOwnTab: id)
         window.selectTab(id: id)
         hub.reveal(window)
         return window

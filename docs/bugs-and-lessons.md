@@ -6705,6 +6705,15 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `testTheChatListKeepsItsPlaceWhileTabsAreInFront`.
 - **Lesson:** Two lists in one scroll view need a place each.
 
+### 2427. A Space on its Agents side showed a web page (2026-12-24)
+- **Area:** Agents side, switching Spaces, reopening Aere
+- **Symptom:** With no project open, switching to a Space on its Agents side showed its web page beside the list of chats, and no chat was lit.
+- **Root Cause:** Only a Space with a project open brought its page up on arrival (`showProjectPageSoon`, 2026-12-16). Plain chats were left out, and nothing remembered which chat a Space had shown.
+- **Files / Symbols:** `BrowserWindowController.showAgentsPageSoon`, `showsAgentsPage`; `AgentPaneController.openAsDesk(for:)`, `deskChat(in:)`.
+- **Fix / Mitigation:** Each window remembers the plain chat every Space had on its Agents side and shows it on arrival, else a new chat. A chat that was beside a page comes back there afterwards. An agent's own window is left alone. Found by hand in beta 51: ⌘J with the pane closed still showed the chat of the Space before (`opensOwnChat(in:)`), a link from another app left the sidebar on Agents, a slide without a picture let the chat pop in (`fadeInContent`), ⌘W brought up another Space's chat (`nextChat`), a chat that came along beside a page took the place of the Space's own, and × left the sidebar on Agents. A chat now knows the Space it was last used in (`AgentPaneChat.usedInSpace`).
+- **Verification:** `testASpaceOnItsAgentsSideShowsItsLastChat`, `testASpaceNewToItsAgentsSideShowsANewChat`, `testAChatBesideAPageComesBackAfterAnotherSpacesAgentsSide`, `testCommandJShowsTheSpacesOwnChat`, `testClosingAChatNeverBringsAnotherSpacesChat`, `testAChatThatComesUpByItselfStaysItsOwnSpaces`, `testCommandJLeavesAChatThatCameAlongBesideThePage`, `testClosingTheChatThatFillsTheWindowShowsTheTabsSide`, `testALinkOpenedInASpaceOnItsAgentsSideShowsThePage`, `testALinkFromAnotherAppOpenedInASpaceOnItsAgentsSideShowsThePage`.
+- **Lesson:** When a page comes up by itself for projects, ask what the same place shows without one.
+
 ### 2428. Back to a dark site showed it white (2026-12-24)
 - **Area:** Light and dark pages, back and forward
 - **Symptom:** With Aere in Light, one site was set to dark. After a visit to another site, Back showed it white. The other way round, a page left dark could come back dark in Light.
@@ -6713,6 +6722,33 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** When a back or forward page commits in a tab whose switch has changed since it had a page, the switch goes to and fro once more. Other tabs are left alone, so they can't flash.
 - **Verification:** `testBackForwardAndHibernationRestoreTheLookOfEachSite`; both directions by hand in a virtual Mac.
 - **Lesson:** A setting of the web view changed during a navigation reaches the page that leaves, not the one that comes back from the cache. Apply it again once that page is there (see also 1190).
+
+### 2429. A chat was called what was typed, and worked in a folder nobody picked (2026-12-25)
+- **Area:** Agent chats: header, new chat box, sidebar
+- **Symptom:** The title was the whole prompt, cut. The header said "folder · ready", and a new chat silently used the folder picked for an earlier one, with nothing to press to change it.
+- **Root Cause:** Agents' own titles arrived (ACP's `session_info_update`) and were dropped as unknown. The last folder was applied to every new chat, and its picker was two levels down in the + menu. Without a folder the agent's files went to a temporary folder that was deleted with every close.
+- **Files / Symbols:** `ACPClient.sessionUpdate`, `AgentChatTitle`, `AgentPaneFolderLine`, `AgentPaneController.forgetPickedFolder`, `AgentChatFolders`.
+- **Fix / Mitigation:** The best name wins: the person's, the agent's, the on-device model's, the first words. The folder is under the message box, empty until one is picked. The header has only the name. Files of a chat without a folder stay until it is deleted.
+- **Verification:** `AgentChatTitleUnitTests`, `testACPAgentsNameTheirChats`, `testTheHeaderIsOneRowAndALongNameGivesWay`, `testTheFolderLineIsUnderTheMessageBox`, `testTheAgentsTitleNamesTheChat`.
+- **Lesson:** Log what a protocol sends that Aere doesn't read; something people ask for may already be there. What decides where an agent writes is never set silently: show it where the message is written, and let the person choose.
+
+### 2430. A Mac in the list that couldn't be pressed (2026-12-24)
+- **Area:** Settings ▸ Your Machines
+- **Symptom:** The Mac mini was listed "On your Tailscale" with a picture of an iMac and no button. The person asked how to connect. The same sentence stood in the row and under it.
+- **Root Cause:** Tailscale lists every Mac, and Aere there didn't answer: older than beta 48, or its page closed. The row told the person to walk over and open a page instead of doing what it could. The kind of a Mac that hasn't spoken was "unknown", drawn as an iMac.
+- **Files / Symbols:** `RemoteNearbyFinder.Found`, `RemotePairing.State.waits`, `RemotePairing.look`, `RemoteMachineKind(named:)`, `RemoteDirectCenter.wanted`, `RemoteSSH.tailscaleOwn`.
+- **Fix / Mitigation:** Every Mac in the list has Connect. Where Aere doesn't answer, one line says to open it there, and Connect goes on by itself. An Aere that is open answers the person's own machines on Tailscale without the page, and the question comes up in its window. The picture follows the name until the Mac says what it is.
+- **Verification:** `testConnectWaitsForAereToBeOpenedThere`, `testAnOwnMacOnTailscaleIsAskedAboutWithoutThePage`, `testAnOwnMacCantAskOverAndOverWithoutThePage`, `testOnlyAnOwnMacHearsTheNameWithoutThePage`, `testWhichMachinesOnTailscaleAreThePersonsOwn`, `testWhatAMachineLooksLikeByItsName`.
+- **Lesson:** What is listed can be pressed. If it isn't ready, the press says what is missing and waits for it.
+
+### 2431. Chats were missing in Aere Agents on the iPhone (2026-12-25)
+- **Area:** Aere Agents for iPhone, Your Machines
+- **Symptom:** Connected to a Mac, the app listed projects only. The chats outside projects, for many people all they have, weren't there, and nothing said so.
+- **Root Cause:** Never built: the Mac left them out of what it sends a phone, and the app ignored them. The docs said so, the app didn't. A chat not open on the Mac also came as a title without its messages, on another Mac too.
+- **Files / Symbols:** `RemoteHostConnection.show`, `RemoteProjects.leaveOutChats`, `RemoteHostChats.plain`, `RemoteHostProjects.open`, `PhoneLink.plainChats`, `PhoneLink.startChat`.
+- **Fix / Mitigation:** The Mac sends them, afterwards only what changed. A look at a sleeping chat opens it there. The phone can start one. The app knows a Mac that is too old to say (nil) from one without chats (empty).
+- **Verification:** `testThePhoneHasTheChatsOutsideProjectsAndStartsNewOnes`, `testChatsOutsideProjects`, `testAnOlderMacSaysNoChats`, `testANewChatIsThereAtOnce`, `testANewChatThatDidntStart`, `testAChatThatStartedThoughTheAnswerGotLost`, `testTheNextMessageStartsAChatThatDidntStart`, `testAPhoneHearsOnlyWhatChangedInTheChats`, `testALookFromThePhoneChangesNothingHere`.
+- **Lesson:** A part that is left out on purpose has to be said where the person looks for it, not in the docs.
 
 ### 2432. A video closed in full screen lay over every site afterwards (2026-12-24)
 - **Area:** Page card, a video's own full screen
@@ -6768,7 +6804,16 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `testSelectNeverSetsACardsEndDate`, `testStrictModeBlocksThirdPartyRequestsExceptGrantedOrigins`.
 - **Lesson:** A rule about what may be written belongs to every tool that writes. A protection that can't start must stop the work, not the protection.
 
-### 2445. A slow page was closed without "Leave this page?" (2026-12-25)
+### 2445. An agent said it can't show a photo in the chat, and it was right (2026-12-25)
+- **Area:** Agent chats
+- **Symptom:** Asked for a product's picture, Antigravity answered "I can't display product photos directly in this chat".
+- **Root Cause:** Answers were drawn as text only, on purpose (a web picture's address can carry the chat to its owner), and both chat clients read only the text of what agents hand over: pictures and sounds in answers, in tools' results and Codex's own pictures were dropped without a word.
+- **Files / Symbols:** `AgentChatMedia`, `AgentPaneMediaDesk`, `AgentPaneMediaText`, `AgentPaneMediaView`.
+- **Fix / Mitigation:** Chats show pictures, videos and sounds. What loads by itself is decided by who could learn something from it, the rest waits for a press (`docs/features/chat-media.md`).
+- **Verification:** `AgentPaneMediaUnitTests`, `testPaneShowsThePicturesAndSoundsOfAnAnswer`.
+- **Lesson:** Content a client can't show must be seen in a log or a test. Dropped silently, it looks like the agent's limit.
+
+### 2446. A slow page was closed without "Leave this page?" (2026-12-25)
 - **Area:** Closing tabs, Delete, closing a window, quitting
 - **Symptom:** A page with something typed in it could close without its question when it was slow to answer (a heavy editor, a busy Mac), and even after Stay. ⌘W closed it unasked while ⌘R was asking or the page's own alert was up. Probably also why `testDeleteAsksEachPageOnce` failed once: its folder was gone before the second page had asked.
 - **Root Cause:** WebKit waits 50 ms after `_tryClose` and then calls `webViewDidClose`, just as when the page agreed; it starts those 50 ms again when the question is answered, whatever the answer. Aere took that for the page's yes, or for the page closing itself, so its own 3 s never counted. ⌘W didn't join a question that was already up, and a page behind its own alert can't answer.

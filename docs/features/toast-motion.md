@@ -6,6 +6,9 @@ against it). Today every toast simply appears; Copied and Undo fade out (`AereMo
 vanish. Goal: every toast/notice springs in, its mark draws itself, each kind has one small flourish that says what
 happened, and it sinks away. Smooth and cheap: Core Animation only.
 
+(2026-12-25) A toast with an Undo stands 10 pt above the message boxes of a chat that fills the page card, as the notice does
+(`BrowserRootView.toastAnchor`); it lay over the box's buttons.
+
 ## Rules (all toasts)
 
 - **Core Animation only.** CASpringAnimation / CABasicAnimation / CAKeyframeAnimation on layers; no display links,

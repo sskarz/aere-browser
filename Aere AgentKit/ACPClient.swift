@@ -961,6 +961,9 @@ public actor ACPClient: AgentChatClient {
             if let text = Self.text(of: update["content"]), !text.isEmpty {
                 turnShown += 1
                 continuation.yield(.messageChunk(text))
+            } else if let media = AgentChatMedia.block(update["content"]) {
+                turnShown += 1
+                continuation.yield(.media(media))
             }
         case "user_message_chunk":
             // Only a reopened session's replay carries these (the person's own earlier messages).
@@ -1002,6 +1005,9 @@ public actor ACPClient: AgentChatClient {
             listedCommands = Set(commands.map { $0.name.lowercased() })
             continuation.yield(.commands(commands))
             if !hadUsage { askAntigravityUsage() }
+        case "session_info_update":
+            // (Agents send it for other facts of the session too: then it has no title.)
+            if let title = AgentChatSessionParsing.title(update["title"]) { continuation.yield(.title(title)) }
         case "usage_update":
             changeUsage { AgentChatUsageParsing.applyUsageUpdate(update, to: &$0) }
         case "plan":
@@ -1112,6 +1118,8 @@ public actor ACPClient: AgentChatClient {
         }
         // (Claude Code sends its plan as the call's content too.)
         if let output = Self.outputText(update), call.plan == nil || Self.plan(output)?.text != call.plan { call.output = String(output.prefix(16 * 1024)) }
+        let media = AgentChatMedia.blocks((update["content"] as? [[String: Any]] ?? []).compactMap { $0["type"] as? String == "content" ? $0["content"] : nil })
+        if !media.isEmpty { call.media = media }
         let diffs = Self.diffs(update)
         if !diffs.kept.isEmpty || diffs.isCut {
             call.diffs = diffs.kept

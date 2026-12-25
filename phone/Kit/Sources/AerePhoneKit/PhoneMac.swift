@@ -21,6 +21,11 @@ public struct PhoneMac: Codable, Equatable, Identifiable, Sendable {
     public var kind: String?
     /// As it last said, to show while it can't be reached.
     public var projects: [RemoteProject]
+    /// Its chats outside projects, the one used last first. Nil: its Aere doesn't say them to a phone yet.
+    var chats: [RemoteThread]?
+    /// Its agents, and what can be picked for a new chat with each, as it last said: the page of a new chat is whole at once.
+    var agents: [RemoteAgent]?
+    var options: [String: [RemoteOption]]?
     /// When that was last true.
     public var seen: Date?
     /// The name of the key its alerts open with (`RemoteAlertKey.name`). Nil: it sends this phone none.
@@ -29,6 +34,8 @@ public struct PhoneMac: Codable, Equatable, Identifiable, Sendable {
     var drafts: [String: String]?
     /// Messages that aren't on that Mac.
     var unsent: [PhoneLink.Outgoing]?
+    /// New chats whose first message didn't arrive and is being changed (it is in `drafts`), and how they are to start.
+    var unstarted: [String: PhoneLink.Start]?
 
     public init(id: UUID = UUID(), name: String, host: String, route: RemoteOwnKeyRoute? = nil, direct: RemoteDirectRoute? = nil, kind: RemoteMachineKind? = nil,
                 projects: [RemoteProject] = [], seen: Date? = nil) {
@@ -71,12 +78,15 @@ public struct PhoneMac: Codable, Equatable, Identifiable, Sendable {
     var keyName: String { "ssh:" + id.uuidString.lowercased() }
 }
 
-/// A thread (or a project's coordinator) that waits for the person.
+/// A thread, a project's coordinator or a chat outside projects that waits for the person.
 public struct PhoneNeed: Equatable, Identifiable, Sendable {
     public var mac: UUID
-    public var project: RemoteProject
+    /// Nil: outside projects.
+    public var project: RemoteProject?
     public var thread: RemoteThread
     public var id: UUID { thread.id }
+    /// What its chat is sent to and watched with.
+    public var projectID: UUID { project?.id ?? RemoteWire.noProject }
     /// It has a page of its own to answer on. Otherwise (it stopped with an error, or its browser waits for a site) the chat says more.
     public var isQuestion: Bool { thread.question != nil }
 }

@@ -9,6 +9,10 @@
 import Foundation
 
 extension AereStore {
+    /// (Sync) The person's other devices, with what is open on them (`SyncOpenTabs`): nothing for a backup to keep, where Clear History and
+    /// Forget This Site couldn't reach it. A restore turns sync off anyway, and it learns them anew.
+    nonisolated static let forgetDevices = "DELETE FROM sync_records WHERE name LIKE 'mac.%'"
+
     /// Writes a snapshot of the database to `destination` with `VACUUM INTO` (a single read transaction, so it is
     /// consistent with in-flight writes: it holds a point in time, never half of a batch) and reports what it holds.
     /// The counts are read on the same queue turn, so they describe the snapshot exactly. (#1213)
@@ -23,6 +27,13 @@ extension AereStore {
                     notes: try db.scalarInt("SELECT COUNT(*) FROM notes"),
                     easels: try db.scalarInt("SELECT COUNT(*) FROM easels"))
                 try db.execute("VACUUM INTO '\(path.replacingOccurrences(of: "'", with: "''"))'")
+                if try db.scalarInt("SELECT COUNT(*) FROM sync_records WHERE name LIKE 'mac.%'") > 0 {
+                    let copy = try SQLiteConnection(url: destination)
+                    defer { copy.close() }
+                    // (Overwritten, not only let go of: the words would still be in the file.)
+                    try copy.execute("PRAGMA secure_delete = ON")
+                    try copy.run(Self.forgetDevices)
+                }
                 return .success(info)
             } catch {
                 return .failure(.snapshotFailed(String(describing: error)))

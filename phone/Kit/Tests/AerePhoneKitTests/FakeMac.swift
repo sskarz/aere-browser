@@ -18,6 +18,15 @@ final class FakeMac: @unchecked Sendable {
         /// It does what it is asked but says nothing back.
         var isMute = false
         var projects: [RemoteProject] = []
+        /// Outside projects. Nil: an Aere that says none to a phone.
+        var plain: [RemoteThread]? = nil
+        var agents: [RemoteAgent]? = nil
+        /// What can be picked for a new chat, by agent. Nil: an Aere that lets a phone pick nothing.
+        var options: [String: [RemoteOption]]? = nil
+        var chatOptions: [UUID: [RemoteOption]] = [:]
+        var folders: RemoteFolders? = nil
+        /// What it says to the next press instead of doing it.
+        var refusal: String? = nil
         var chats: [UUID: RemoteChat] = [:]
         /// Nil: an Aere from before alerts.
         var offer: RemoteAlertOffer? = nil
@@ -75,15 +84,28 @@ final class FakeMac: @unchecked Sendable {
             heard.append(request)
             switch request {
             case .ping: if !kept.isMute { line.send(.pong) }
-            case .watch(let id, _, let most): if let chat = kept.chats[id] { line.send(.chat(most.map { chat.ending($0) } ?? chat)) } else { line.send(.gone(chat: id)) }
+            case .watch(let id, _, let most): if let chat = kept.chats[id] {
+                line.send(.chat(most.map { chat.ending($0) } ?? chat))
+                kept.chatOptions[id].map { line.send(.options(RemoteOptions(agent: chat.state.agent, chat: id, options: $0))) }
+            } else { line.send(.gone(chat: id)) }
+            case .folders(let id, _): if let folders = kept.folders { line.send(.folders(id: id, folders)) }
             default:
                 guard let id = request.pressID else { return }
+                if let refusal = kept.refusal {
+                    kept.refusal = nil
+                    line.send(.done(id: id, problem: refusal))
+                    return
+                }
                 if done[id] == nil {
                     actions.append(id)
                     if case .register(_, let key) = request { kept.keys = [key] }
                     if case .alerts(_, let on, _) = request {
                         kept.offer?.key = on ? identity.alertKey(for: "phone") : nil
                         kept.offer.map { line.send(.alerts($0)) }
+                    }
+                    if case .option(_, let chat, let option, let value) = request, let index = kept.chatOptions[chat]?.firstIndex(where: { $0.id == option }) {
+                        kept.chatOptions[chat]?[index].value = value
+                        kept.chatOptions[chat].map { line.send(.options(RemoteOptions(agent: "claude", chat: chat, options: $0))) }
                     }
                     done[id] = .some(nil)
                 }
@@ -132,7 +154,8 @@ final class FakeMac: @unchecked Sendable {
                     }
                     device = id
                     say(.line(RemoteWire.line(RemoteGreeting.welcome(app: "1"))))
-                    send(.projects(RemoteProjects(mac.kept.projects)))
+                    send(.projects(RemoteProjects(mac.kept.projects, agents: mac.kept.agents, chats: mac.kept.plain, takesPicks: mac.kept.options == nil ? nil : true)))
+                    for (agent, options) in mac.kept.options ?? [:] { send(.options(RemoteOptions(agent: agent, options: options))) }
                     mac.kept.offer.map { send(.alerts($0)) }
                 }
             }

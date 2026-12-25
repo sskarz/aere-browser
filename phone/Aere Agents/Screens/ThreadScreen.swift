@@ -2,6 +2,8 @@
 //  ThreadScreen.swift
 //  Aere Agents
 //
+//  One of a project's threads, or a chat outside projects.
+//
 
 import AereAgentKit
 import AerePhoneKit
@@ -14,10 +16,10 @@ struct ThreadScreen: View {
     let chat: UUID
 
     var body: some View {
-        let thread = link.thread(chat)
-        let title = thread?.title ?? link.chats[chat]?.state.title ?? "Thread"
-        ChatView(link: link, project: project, chat: chat, placeholder: "Message \(thread?.label ?? "it")")
-            .safeAreaInset(edge: .top, spacing: 0) { TitleLine(title: title) { ProjectMark(stored: link.project(project)?.icon, side: 30) } trailing: { StopButton(link: link, chat: chat) } }
+        let thread = link.thread(chat), state = link.chats[chat]?.state
+        let title = thread?.title ?? state?.title ?? "Chat"
+        ChatView(link: link, project: project, chat: chat, placeholder: "Reply")
+            .safeAreaInset(edge: .top, spacing: 0) { TopLine(title: title, mark: project == RemoteWire.noProject ? .agent(thread?.agent ?? state?.agent ?? "") : .thread(thread?.group ?? "idle")) }
             .navigationTitle(title)
             .toolbar(.hidden, for: .navigationBar)
     }

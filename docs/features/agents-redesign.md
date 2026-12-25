@@ -242,9 +242,8 @@ The agent is a chip in the composer, not a first step. There is no chooser scree
   - `aere.agentPane.permissions` (permission level) and `aere.agentPane.options` (thinking level), both read live.
   - (2026-12-16, owner's ask) That's all: exactly four chips (agent, model, permissions, thinking). No folder or
     own-copy chips. A project's folders, and whether each thread gets its own copy, are set in the project's Context
-    tab / Edit project sheet (like Claude Projects). Outside a project, **+ ▸ Folder** (`aere.agentPane.add.folder`,
-    before the first message) opens the Work in menu: recent folders, Choose a folder…, No folder, and for a git
-    project "Its own copy" / "In this folder". The header line under the title says where the chat works. Changing
+    tab / Edit project sheet (like Claude Projects). Outside a project the line under
+    the message box has them *(2026-12-25; it was + ▸ Folder)*: [agent-chats-and-folders.md](agent-chats-and-folders.md). Changing
     either starts the new chat again there.
 - **Recent** under the box (`aere.agentPane.recent`, rows `aere.agentPane.recent.<n>`; "Recent in <project>" in a
   project): this window's other chats with their state ("Working · 4 min", "Ready to review ✓", "Needs you…"), then

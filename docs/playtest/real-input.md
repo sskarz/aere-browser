@@ -83,7 +83,9 @@ tools/playtest/space stop                 # throws the virtual Mac away
 - **real** (default): the app as a person gets it: its own Application Support folder ("Aere Browser Dev
   playtest<checkout>"), WebKit data, UserDefaults and caches under its own bundle id (one per checkout, so two
   threads never share or wipe each other's data), real network, real agents (read-only: a copy in /tmp never writes
-  `~/.claude.json`, skills or other agent settings, PR 101). Downloads go to the session folder, not `~/Downloads`.
+  `~/.claude.json`, skills or other agent settings, PR 101; their shell's `aere` command can't reach the installed
+  Aere, but `open` still opens the default browser: tell them to use only the chat's own tools). Downloads go to the session
+  folder, not `~/Downloads`.
   Wiped on `start` and `stop`, except Keychain items (saved passwords, agent keys) under the copy's own bundle id:
   don't save real secrets in a play-test. To check that agents' settings are unchanged, compare checksums (`shasum`); never print
   or `diff` them, they can hold keys (#2401).
@@ -96,7 +98,8 @@ tools/playtest/space stop                 # throws the virtual Mac away
 
 macOS asks "Allow Aere Browser Dev to find devices on local networks?" anew for every build, and only a person may answer. So test
 runs and `pt start` don't look for other machines at all (`--no-local-network`). Connecting machines is tried in virtual Macs
-(`tools/playtest/space`), where the flag isn't set. Real web pages can raise the question too, by looking at the network
+(`tools/playtest/space`), where the flag isn't set. A Dev build listens on Tailscale without the Your Machines page only with
+`--waits-on-tailscale`, or the person's other Macs would find it instead of their own Aere. Real web pages can raise the question too, by looking at the network
 themselves: open unknown sites in a virtual Mac, not with a Dev build on the Mini's own screen.
 
 ## Safety rails (built in)

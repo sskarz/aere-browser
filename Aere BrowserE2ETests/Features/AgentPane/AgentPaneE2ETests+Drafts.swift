@@ -90,6 +90,41 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(try paneView(controller).composerCard.fileChips.count, 1)
     }
 
+    /// (2026-12-25) The folder picked for what is written comes back with it, and only with it.
+    func testTheFolderPickedForUnsentWordsComesBackWithThem() async throws {
+        let rig = paneRig()
+        let folder = try makePlainFolder("Trip Folder")
+        AgentPaneController.testFolderPanelResult = folder
+        addTeardownBlock { MainActor.assumeIsolated { AgentPaneController.testFolderPanelResult = nil } }
+        let (controller, window) = try paneWindow()
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let panes = controller.agentPaneController
+        func worksInFolder() -> Bool {
+            panes.chat?.phase == .ready && panes.chat?.workplace.folder?.standardizedFileURL == folder.standardizedFileURL
+        }
+        func hideAndShow() async throws {
+            paneClick(try paneFind("aere.agentPane.close", in: window), in: window)
+            _ = await waitUntil(timeout: 3) { !controller.isAgentPaneOpen }
+            XCTAssertTrue(panePressShortcut(in: window))
+        }
+        panes.chooseFolder()
+        _ = await waitUntil(timeout: 5) { worksInFolder() }
+        try write("Plan the trip", controller, window)
+        try await hideAndShow()
+        let isBack = await waitUntil(timeout: 5) { worksInFolder() }
+        XCTAssertTrue(isBack, "\(String(describing: panes.chat?.workplace))")
+        XCTAssertEqual(box(controller), "Plan the trip")
+        XCTAssertEqual(try paneView(controller).workplaceButton.title, "Trip Folder")
+
+        // Nothing written any more: the next new chat has no folder.
+        try paneView(controller).composer.string = ""
+        try paneView(controller).composerDidChange()
+        try await hideAndShow()
+        _ = await waitUntil(timeout: 5) { panes.chat?.phase == .ready }
+        XCTAssertNil(panes.chat?.workplace.folder)
+        XCTAssertEqual(try paneView(controller).workplaceButton.title, "Add folder")
+    }
+
     /// (2026-12-22, seen while testing PR 242) Beside a page, a chat that was talked in: the pane hidden and shown again, with
     /// its × and with the shortcut.
     func testHidingAndShowingThePaneKeepsUnsentWords() async throws {
@@ -112,6 +147,51 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(panePressShortcut(in: window))
         XCTAssertTrue(panes.chat === chat)
         XCTAssertEqual(box(controller), "half a message", "after the shortcut")
+    }
+
+    /// (2026-12-25, play-test) Words in a new chat, the pane closed with ×: it opened on the chat used before, and the words
+    /// seemed gone. With nothing written that chat is still what comes back.
+    func testTheNewChatWithUnsentWordsIsWhatThePaneOpensOn() async throws {
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let panes = controller.agentPaneController
+        try await paneSend("Hello", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        let talkedIn = try XCTUnwrap(panes.chat)
+        func newChat() async throws {
+            paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
+            _ = await waitUntil(timeout: 5) { panes.chat !== talkedIn && panes.chat?.phase == .ready }
+        }
+        func closeAndOpen() async throws {
+            paneClick(try paneFind("aere.agentPane.close", in: window), in: window)
+            _ = await waitUntil(timeout: 3) { !controller.isAgentPaneOpen }
+            XCTAssertTrue(panePressShortcut(in: window))
+        }
+        try await newChat()
+        try write("Plan the trip", controller, window)
+        try await closeAndOpen()
+        XCTAssertEqual(box(controller), "Plan the trip")
+        _ = await waitUntil(timeout: 5) { panes.chat?.phase == .ready }
+        XCTAssertFalse(panes.chat === talkedIn)
+        XCTAssertEqual(panes.chat?.isNewChat, true)
+        XCTAssertTrue(panes.chats.contains { $0 === talkedIn }, "it goes on")
+        XCTAssertEqual(box(controller), "Plan the trip")
+
+        try paneView(controller).composer.string = ""
+        try paneView(controller).composerDidChange()
+        try await closeAndOpen()
+        XCTAssertTrue(panes.chat === talkedIn)
+
+        // One added since (the phone opened it to read) isn't the chat used last.
+        try await newChat()
+        rig.launcher.replay["read-elsewhere"] = [(user: "a question", agent: "An answer")]
+        let choice = try XCTUnwrap(panes.chat?.choice)
+        let read = panes.startChat(choice, resume: AgentPaneResume(id: "read-elsewhere", cwd: nil, title: "Read elsewhere"), shows: false)
+        try XCTUnwrap(read).isOnlyRead = true
+        XCTAssertTrue(panes.chats.last === read)
+        try await closeAndOpen()
+        XCTAssertTrue(panes.chat === talkedIn)
     }
 
     /// Words typed for one chat never show in another's box, by ⌘Z either.

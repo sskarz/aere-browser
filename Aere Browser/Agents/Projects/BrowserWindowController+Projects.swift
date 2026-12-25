@@ -63,7 +63,7 @@ extension BrowserWindowController {
                 // (2026-12-16) The projects were read: a window that opened on a project's Agents side shows its page.
                 if !self.showedFirstProjectPage, AereProjects.isLoaded {
                     self.showedFirstProjectPage = true
-                    self.showProjectPageSoon()
+                    self.showAgentsPageSoon()
                 }
                 // (Review) Another window flipped this Space to Tabs: the chat filling this one goes too.
                 if self.hasAgentPaneController, self.agentPaneController.isDesk, !self.showsProjectDesk {
@@ -89,7 +89,7 @@ extension BrowserWindowController {
     func showFirstProjectPageIfKnown() {
         guard !showedFirstProjectPage, AereProjects.isLoaded else { return }
         showedFirstProjectPage = true
-        showProjectPageSoon()
+        showAgentsPageSoon()
     }
 
     func popUpProjectMenu(_ menu: NSMenu, from view: NSView) {

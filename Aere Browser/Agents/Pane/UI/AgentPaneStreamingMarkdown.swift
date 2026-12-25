@@ -12,7 +12,7 @@
 //    whole row at a time.
 //  - Inside the unfinished last line, bold, italic, strikethrough and `code` that were opened are closed for now (so
 //    the words are drawn styled as they come), a marker with nothing after it yet is left out, and a link whose address
-//    is still coming shows its words.
+//    is still coming shows its words (a picture waits until its address is whole).
 //  - In an open code block, a last line that may be the closing fence waits.
 //
 //  Nothing is added that the agent didn't send except those closing markers, and nothing is held back past the end of
@@ -307,6 +307,22 @@ nonisolated enum AgentPaneStreamingMarkdown {
         }
         guard let open = lastOpen else { return body }
         let rest = body[(open + 1)...]
+        // (Media in chats) A picture whose address is still coming waits: it is drawn, not read.
+        if open > 0, body[open - 1] == "!" {
+            // ([![words](picture)](address))
+            let isLinked = open > 1 && body[open - 2] == "["
+            let start = isLinked ? open - 2 : open - 1
+            func isWhole(_ from: Int) -> (whole: Bool, end: Int) {
+                guard let close = body[from...].firstIndex(of: "]") else { return (false, from) }
+                guard close + 1 < body.count else { return (false, from) }
+                guard body[close + 1] == "(" else { return (true, close) }
+                guard let end = body[close...].firstIndex(of: ")") else { return (false, from) }
+                return (true, end)
+            }
+            let picture = isWhole(open)
+            guard picture.whole, !isLinked || isWhole(picture.end).whole else { return Array(body[..<start]) }
+            return body
+        }
         guard let close = rest.firstIndex(of: "]") else {
             // "[the do"
             return Array(body[..<open]) + Array(rest)

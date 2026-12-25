@@ -354,7 +354,7 @@ extension BrowserWindowController {
     }
 
     private func cardRectInRoot() -> NSRect {
-        rootView.container.convert(rootView.container.cardRect, to: rootView)
+        rootView.toastAnchor
     }
 
     private func showUndoNotice(_ record: TidyUndoRecord, of covered: Int) {

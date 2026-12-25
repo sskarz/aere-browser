@@ -182,6 +182,15 @@ final class WebViewHostContainerView: NSView {
         if let leaving { fadeOut(leaving) }
     }
 
+    /// A Space slide brought in the bare card, having no picture of what the Space shows: that fades in rather than pop in.
+    func fadeInContent() {
+        guard let hostedEasel, hostedEasel.superview === clipView, let run = InkSettle(in: clipView) else { return }
+        cardFade?.finish()
+        run.fadeIn(hostedEasel, over: InkSettle.T.pageFade)
+        cardFade = run
+        run.start()
+    }
+
     /// (#2343) The card's pane that shows `tab` without its page (another window took it), while no view has the page.
     func paneMissingPage(of tab: BrowserTabHandle) -> TabPaneView? {
         (isShowingSplit ? splitView.panes.map(\.content) : [primaryPane]).first { $0.isMissingPage(of: tab) }

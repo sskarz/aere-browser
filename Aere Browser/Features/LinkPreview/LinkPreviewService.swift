@@ -80,6 +80,11 @@ nonisolated struct OpenPageText: Sendable {
 
 @MainActor
 final class LinkPreviewService {
+    /// The browser's own.
+    static var userAgent: String {
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) " + WebKitTabEngine.safariApplicationName
+    }
+
     static let cacheLifetime: TimeInterval = 600
     static let maxCacheEntries = 64
     /// Characters of page text given to the model at most (the token budget cuts it further).
@@ -144,9 +149,7 @@ final class LinkPreviewService {
         } else {
             guard !Task.isCancelled else { return .failed("cancelled") }
             fetchCount += 1
-            let agent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) "
-                + WebKitTabEngine.safariApplicationName
-            let result = await LinkFetcher.fetch(url, userAgent: agent, timeout: fetchTimeout, maxBytes: fetchMaxBytes)
+            let result = await LinkFetcher.fetch(url, userAgent: Self.userAgent, timeout: fetchTimeout, maxBytes: fetchMaxBytes)
             if Task.isCancelled { return .failed("cancelled") }
             switch result {
             case .refused(let why): return .refused(why)

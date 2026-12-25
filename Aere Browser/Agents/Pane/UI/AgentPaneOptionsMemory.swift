@@ -69,15 +69,20 @@ enum AgentPaneOptionsMemory {
 
     /// The list `kind` last sent, as it was sent.
     static func last(for kind: AgentPaneAgentKind) -> [AgentChatConfigOption] {
-        guard let data = AereSettings.shared.defaults.data(forKey: key(kind)), data.count <= maxBytes,
-              let stored = try? JSONDecoder().decode([Stored].self, from: data) else { return [] }
-        return stored.map { s in
+        guard let data = AereSettings.shared.defaults.data(forKey: key(kind)), data.count <= maxBytes else { return [] }
+        if let read = read[kind], read.data == data { return read.options }
+        guard let stored = try? JSONDecoder().decode([Stored].self, from: data) else { return [] }
+        let options = stored.map { s in
             AgentChatConfigOption(id: s.id, name: s.name, category: s.category, description: s.description,
                                   currentValue: s.currentValue,
                                   choices: s.choices.map { .init(value: $0.value, name: $0.name, description: $0.description, group: $0.group) },
                                   isBoolean: s.isBoolean)
         }
+        read[kind] = (data, options)
+        return options
     }
+    /// As last read: a connected phone hears of these with every change of a chat.
+    private static var read: [AgentPaneAgentKind: (data: Data, options: [AgentChatConfigOption])] = [:]
 
     /// What a new chat with `kind` will show once the agent answers: its last list with the remembered picks (model,
     /// thinking…) and the permission mode new chats start in, then `picks` (made in this box before the agent answered).

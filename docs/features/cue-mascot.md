@@ -33,7 +33,8 @@ him with it.
 
 - `AgentPaneView.layout` says where (`cueLedge`) and keeps `CuePerchView.room` free over the box; `settleParts` passes on how the
   box moves, so both go on the same spring. Where the chat would get too low, and in a thread's panel, an archived project or
-  the off note, he isn't there.
+  the off note, he isn't there. In a new chat the gap over the box closes point by point as the box grows
+  (`CuePerchView.gap`), and he goes where he no longer fits.
 - He shows only once he has a place, and stays under the edge until he is given one. After a slide between Spaces he is simply
   there (`CuePerchView.arrive`): the picture that slid had him in it already.
 - `AgentPaneController.refreshWorking` says what the agent does. "Done" is a turn that ended well (`lastTurnWentWell`): not one
@@ -47,6 +48,7 @@ him with it.
 - Layers only. Every pose is in the model at once; what changes goes there on a spring sampled in closed form
   (`CueFigure.Feel`), on from where it is at the speed it has. `ToastMotion.plan(for:)` gates it.
 - Reduce Motion: one pose fades into the next, his eyes don't follow the pointer, nothing runs.
+- Nothing runs where he can't be seen: a closed sidebar, a covered window (`CueStageView.updateMotion`).
 - At rest nothing runs. A `Loop` (the pen while agents work, the voice helper's poses, the teacher's blink) goes at 15 to 30
   frames a second in the render server and ends with its state. Sleep, the blink at work and the end of "done" are one work item
   each.
