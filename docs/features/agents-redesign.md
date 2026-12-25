@@ -275,6 +275,8 @@ The agent is a chip in the composer, not a first step. There is no chooser scree
 - Picking one starts a new chat in the same folder (and branch, for an own copy) whose first message is Hand to's
   summary (`BrowserWindowController.handOffNote(for:)`), shown in the transcript as Aere's message "From your chat
   with <agent>". Nothing is injected into how the agent runs. The old chat stays in the strip.
+  (2026-12-25) The rest of the old chat it looks up with the `earlier_chat` tool, as after Hand to and for a coordinator's new
+  agent: [earlier-chat-and-memory.md](earlier-chat-and-memory.md).
 
 ### Project Spaces
 

@@ -74,6 +74,7 @@ What is new in iOS 27.1 is behind `#available`, and needs Xcode 27.1 to build. A
 The Mac holds it to this, whatever the app shows (`RemotePhoneLimits`, `RemoteHostActions`):
 
 - It reads and writes in every chat, also outside projects, starts new ones there in any folder or none, picks their model, thinking and mode, stops a turn, answers questions, starts what a plan proposes, and allows something **once**.
+- It reads, writes, deletes and puts back the notes chats outside projects share, and turns them on and off ([more](earlier-chat-and-memory.md#aere-agents-on-iphone)). Never a project's.
 - "Always allow", a rule for a whole project, tools an agent didn't have, a mode that isn't known to ask (`RemoteOption.Choice.onlyThere`), any other option of an agent's, making projects or folders, sign-ins and letting devices in: only at the Mac.
 - A device says in the handshake what it is (`RemoteDeviceKind`), under its signature. Once let in as a phone it stays one.
 - It gets no sites of the Mac (`RemoteProjects.opensPorts` is nil for it).
@@ -124,8 +125,8 @@ And in the app:
   person's defaults applied (`AgentPaneOptionsMemory.predicted`), for a chat that is there what its chips show on the Mac. It travels apart from the
   chat (`RemoteEvent.options`) and only when it changed, since some agents list hundreds of models. A pick shows at once and goes back if the Mac
   refuses (`PhoneLink.pick`). The Mac answers when the agent has taken it, and a message to that chat waits for it (`RemoteHost.picks`). As on the
-  Mac, model and thinking become the agent's next default, a coordinator's model becomes its project's, and the mode is each chat's own. Agent,
-  Mac and folder stay once a chat has started.
+  Mac, model and thinking become the agent's next default, a coordinator's model becomes its project's, and the mode is each chat's own. Mac and
+  folder stay once a chat has started. So does the agent of a project's chat; outside projects [another one can go on](earlier-chat-and-memory.md#aere-agents-on-iphone).
   In the message box the thinking level stands beside the model by its own name, never as bars: those were read as the phone's signal. The agent's own
   default isn't named. Where it's narrow the arrows go first, then the level, and the model's name last.
   An agent nobody chatted with on that Mac yet has sent no list. When a phone connects, Aere starts each of those once, out of sight, two at a

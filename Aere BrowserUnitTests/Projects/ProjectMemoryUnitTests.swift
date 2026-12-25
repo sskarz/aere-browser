@@ -114,7 +114,7 @@ final class ProjectMemoryUnitTests: AereUnitTestCase {
         try Data(note("Forged", "Edited by hand").utf8).write(to: root.appendingPathComponent("forged.md"))
         shown = try XCTUnwrap(ProjectMemoryStore.note("forged.md", in: root)?.note)
         XCTAssertNil(shown.by)
-        let view = ProjectMemoryTool.view(.file("forged.md"), root: root, staged: false)
+        let view = ProjectMemoryTool.view(.file("forged.md"), root: root, head: ProjectMemoryTool.projectHead)
         XCTAssertTrue(view.text.contains("outside Aere"), view.text)
         XCTAssertTrue(view.text.contains("<untrusted nonce="), "what agents wrote is fenced as data")
     }
@@ -272,6 +272,25 @@ final class ProjectMemoryUnitTests: AereUnitTestCase {
         XCTAssertFalse(index.contains("[Betas]"), index)
         XCTAssertEqual(ProjectMemoryStore.note("betas.md", in: root)?.note.by, .person)
         XCTAssertEqual(ProjectMemoryStore.note("betas.md", in: root)?.note.isRule, true)
+    }
+
+    func testANoteIsntWrittenOverOneThePersonHasntSeen() throws {
+        _ = try create("units.md", note("Units", "What to measure in", body: "Metric.\n")).get()
+        let seen = try XCTUnwrap(ProjectMemoryStore.read("units.md", in: root)), mine = note("Units", "What to measure in", body: "Celsius.\n")
+        _ = try ProjectMemoryStore.write("units.md", text: note("Units", "What to measure in", body: "Kelvin.\n"), over: seen, in: root).get()
+        XCTAssertEqual(ProjectMemoryStore.write("units.md", text: mine, over: seen, in: root), .failure(ProjectMemoryStore.changedMeanwhile))
+        XCTAssertTrue(ProjectMemoryStore.read("units.md", in: root)?.contains("Kelvin.") ?? false)
+        _ = try ProjectMemoryStore.write("units.md", text: mine, in: root).get()
+        XCTAssertTrue(ProjectMemoryStore.read("units.md", in: root)?.contains("Celsius.") ?? false)
+    }
+
+    func testTheLineOfANoteIsItsFirstWordsWithoutMarks() {
+        for (text, line) in [("# Metric units\nNever inches.", "Metric units"), ("- > Metric", "Metric"), ("---\n\n**Metric.**", "Metric."),
+                             ("Write examples in C#", "Write examples in C#"), ("-18 °C for the freezer", "-18 °C for the freezer")] {
+            XCTAssertEqual(ProjectMemoryStore.startLine(of: text), line)
+        }
+        XCTAssertTrue(ProjectMemoryStore.isStartLine("Keep it short", of: "\"Keep it short\""), "read back without its quotes")
+        XCTAssertFalse(ProjectMemoryStore.isStartLine("How long texts are", of: "Keep it short"))
     }
 
     func testFileNamesForNewNotesAreFreeAndRestoreUndoesADelete() throws {

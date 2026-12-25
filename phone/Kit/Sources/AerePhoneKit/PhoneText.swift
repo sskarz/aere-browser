@@ -88,6 +88,13 @@ public enum PhoneText {
         }
     }
 
+    /// What Aere told an agent that took over from another: the agent before, "Claude Code". Nil: it is something else.
+    public static func agentBefore(_ entry: RemoteEntry) -> String? {
+        let start = "your chat with "
+        guard entry.kind == "user", let from = entry.from, from.hasPrefix(start), from.count > start.count else { return nil }
+        return String(from.dropFirst(start.count))
+    }
+
     /// What the person has to do at the Mac, where nothing here can answer it: its browser waits for a site, or a folder brings tools
     /// of its own. Nil: nothing, or it is a question with a page.
     public static func waitsAtTheMac(_ state: RemoteChatState) -> String? {

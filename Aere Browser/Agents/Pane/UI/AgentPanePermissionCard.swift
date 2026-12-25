@@ -298,6 +298,7 @@ enum AgentPanePermissionText {
         for name in ArtifactMCPTools.artifactTools + [ArtifactMCPTools.statusTool] {
             all[name] = keys(ArtifactMCPTools.definition(name))
         }
+        all[EarlierChatTool.name] = keys(EarlierChatTool.definition())
         // (2026-12-17) The two listed browser tools.
         for definition in AgentMCPTools.definitions() {
             if let name = definition["name"] as? String { all[name] = keys(definition).union([AgentMCPTools.onKey]) }
@@ -546,15 +547,16 @@ enum AgentPanePermissionText {
         case "read_artifact":
             return "wants to read " + ((arguments["artifact"] as? String).map { AgentAttentionCaption.singleLine($0, limit: 12) } ?? "an artifact")
         case ArtifactMCPTools.statusTool: return "wants to set its status line"
+        case EarlierChatTool.name: return "wants to look up the earlier chat"
         case ProjectMemoryTool.name:
-            // (Project memory) Which note, in words.
+            // (Project memory) Which note, in words. A call doesn't say whose memory: a project's, or that of chats outside projects.
             let path = (arguments["path"] as? String).map { AgentAttentionCaption.singleLine($0, limit: 60) } ?? ""
             let note = path.hasSuffix(".md") ? " " + (path.components(separatedBy: "/").last ?? path) : ""
             switch (arguments["command"] as? String ?? "").lowercased() {
-            case "create": return "wants to save a note\(note) in the project's memory"
-            case "str_replace": return "wants to update\(note.isEmpty ? " a note" : note) in the project's memory"
-            case "delete": return "wants to remove\(note.isEmpty ? " a note" : note) from the project's memory"
-            default: return note.isEmpty ? "wants to read the project's memory" : "wants to read\(note) in the project's memory"
+            case "create": return "wants to save a note\(note) in Aere's memory"
+            case "str_replace": return "wants to update\(note.isEmpty ? " a note" : note) in Aere's memory"
+            case "delete": return "wants to remove\(note.isEmpty ? " a note" : note) from Aere's memory"
+            default: return note.isEmpty ? "wants to read Aere's memory" : "wants to read\(note) in Aere's memory"
             }
         case "navigate": return "wants to open a page in Aere"
         case "read", "page": return "wants to read the page in Aere"
@@ -596,6 +598,7 @@ enum AgentPanePermissionText {
             return string("text") ?? ""
         case "ask_coordinator":
             return string("question") ?? ""
+        case EarlierChatTool.name: return string("query") ?? ""
         case ProjectMemoryTool.name:
             // What would be saved, without the note's front matter (the headline names the note).
             let saved = [arguments["new_str"], arguments["file_text"]].lazy.compactMap { $0 as? String }.first { !$0.isEmpty }

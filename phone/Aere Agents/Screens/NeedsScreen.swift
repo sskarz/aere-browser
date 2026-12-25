@@ -230,7 +230,7 @@ private struct UndeliveredRows: View {
             }
             .buttonStyle(.pressRow)
             .accessibilityHint("Shows it, to send it again or remove it")
-            .contextMenu { Button("Remove", systemImage: "trash", role: .destructive) { link.discard(message.id) } }
+            .contextMenu { Button("Remove", systemImage: "trash", role: .destructive) { app.takeBack(message, on: link) } }
             .alert("Its project is gone", isPresented: Binding { lost?.id == message.id } set: { if !$0 { lost = nil } }) {
                 Button("Copy") { UIPasteboard.general.string = message.text; link.discard(message.id) }
                 Button("Remove") { link.discard(message.id) }

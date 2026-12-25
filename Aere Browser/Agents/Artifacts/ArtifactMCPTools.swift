@@ -121,7 +121,8 @@ enum ArtifactMCPTools {
         guard names(for: id).contains(name) else {
             return error(name == statusTool ? "update_status is only for a project's threads." : "Unknown tool \(name).")
         }
-        guard let maker = maker(of: chat) else { return error("Aere couldn't tell which profile this chat belongs to.") }
+        guard var maker = maker(of: chat) else { return error("Aere couldn't tell which profile this chat belongs to.") }
+        if maker.projectID == nil { maker.earlierChats = await EarlierChats.keys(before: chat.projectKey) }
         return await run(name, for: chat, maker: maker, arguments: arguments)
     }
 
@@ -160,7 +161,7 @@ enum ArtifactMCPTools {
         return (base, roots)
     }
 
-    /// The artifact an agent named, if it may use it: any of its project's, or (outside projects) its own.
+    /// The artifact an agent named, if it may use it: any of its project's, or (outside projects) its own and those of the chats it carries on from.
     private static func target(_ arguments: [String: Any], _ maker: ArtifactMaker) -> Result<AereArtifact, ArtifactRefusal> {
         guard let name = (arguments["artifact"] as? String)?.trimmingCharacters(in: .whitespaces), !name.isEmpty else {
             return .failure(ArtifactRefusal("Give artifact: its id, like a4 (list_artifacts shows them)."))
@@ -171,7 +172,7 @@ enum ArtifactMCPTools {
             }
             return .failure(ArtifactRefusal("No artifact \(name) here. list_artifacts shows them."))
         }
-        if maker.projectID == nil, found.chatKey != maker.chatKey {
+        if maker.projectID == nil, !maker.owns(found) {
             return .failure(ArtifactRefusal("\(found.handle) was made in another chat; a chat outside projects can only use its own."))
         }
         return .success(found)
@@ -359,7 +360,7 @@ enum ArtifactMCPTools {
 
     private static func list(_ maker: ArtifactMaker, _ arguments: [String: Any]) -> [String: Any] {
         var items = AereArtifacts.list(projectID: maker.projectID, profileID: maker.profileID)
-        if maker.projectID == nil { items = items.filter { $0.chatKey == maker.chatKey } }
+        if maker.projectID == nil { items = items.filter(maker.owns) }
         if let by = (arguments["made_by"] as? String)?.lowercased(), !by.isEmpty { items = items.filter { $0.madeBy.lowercased() == by } }
         if let query = (arguments["query"] as? String)?.trimmingCharacters(in: .whitespaces), !query.isEmpty {
             let words = query.lowercased().split(separator: " ").map(String.init)
