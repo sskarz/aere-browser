@@ -278,6 +278,11 @@ final class AppModel {
         }
     }
 
+    /// Its Mac is only now asking the agent what it offers.
+    func looksForOptions(of to: Addressee?) -> Bool {
+        if case .agent(let mac, let kind)? = to { shown[mac]?.looksForOptions(of: kind) == true } else { false }
+    }
+
     func pick(_ value: String, for option: String) {
         guard case .agent(let mac, let kind)? = addressee else { return }
         picks["\(mac) \(kind)", default: [:]][option] = value

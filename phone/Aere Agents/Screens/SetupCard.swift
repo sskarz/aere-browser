@@ -322,9 +322,10 @@ struct SetupCard: View {
 
     @ViewBuilder private var who: some View {
         let all = chat == nil ? app.addressedMac.map { app.addressees(on: $0) } ?? [] : [], options = options
+        let looks = chat == nil && app.looksForOptions(of: app.addressee), hasAgents = all.contains { if case .agent = $0 { true } else { false } }
         if all.count > 1 || options.isEmpty {
             // Agents beside each other, projects (an older Aere there) and very large letters below each other.
-            if !options.isEmpty {
+            if hasAgents {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 4) { ForEach(all, id: \.self) { tile($0) } }
                     VStack(spacing: 0) { ForEach(all, id: \.self) { line($0) } }
@@ -332,6 +333,7 @@ struct SetupCard: View {
                 .padding(.bottom, 5)
             } else { ForEach(all, id: \.self) { line($0) } }
         }
+        if looks, options.isEmpty { LoopMark(side: 24).frame(maxWidth: .infinity, minHeight: 92).accessibilityLabel("Loading").transition(.inTurn) }
         ForEach(options.sorted { Self.place(of: $0) < Self.place(of: $1) }) { option in
             if option.kind == "thought_level", option.offered.count > 1 { ThinkLine(option: option) { pick($0, for: option) } }
             else if option.kind == "model", option.offered.count <= 5 { choices(of: option) }
@@ -362,7 +364,7 @@ struct SetupCard: View {
 
     private func tile(_ to: Addressee) -> some View {
         let isPicked = app.addressee == to
-        return Button { withAnimation(.fade) { app.address(to) } } label: {
+        return Button { choose(to) } label: {
             VStack(spacing: 5) {
                 WhoMark(to: to, side: 22)
                 Text(verbatim: app.name(of: to)).font(.system(.caption, design: .rounded, weight: .bold)).lineLimit(1).fixedSize()
@@ -378,10 +380,13 @@ struct SetupCard: View {
     }
 
     private func line(_ to: Addressee) -> some View {
-        row(app.name(of: to), isPicked: app.addressee == to) { WhoMark(to: to, side: 22) } action: {
-            app.address(to)
-            if app.options(of: to).isEmpty { close() }
-        }
+        row(app.name(of: to), isPicked: app.addressee == to) { WhoMark(to: to, side: 22) } action: { choose(to) }
+    }
+
+    /// Nothing more to pick then: that was all.
+    private func choose(_ to: Addressee) {
+        withAnimation(.fade) { app.address(to) }
+        if app.options(of: to).isEmpty, !app.looksForOptions(of: to) { close() }
     }
 
     /// An option with many choices: its page.
