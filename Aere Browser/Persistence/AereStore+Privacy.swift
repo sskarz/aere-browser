@@ -15,7 +15,7 @@ import Foundation
 nonisolated enum PrivacySiteColumn: String, Sendable, CaseIterable {
     /// TEXT: 'allow' | 'blockAudio' | 'block' (`AutoplayPolicy.rawValue`).
     case autoplay
-    /// INTEGER: 1 = force a dark look, 0 = never.
+    /// INTEGER: 1 = dark, 0 = light (`PageLook`).
     case forceDark = "force_dark"
     /// INTEGER: 0 = never upgrade this site to https, 1 = upgrade even when the global switch is off.
     case httpsUpgrade = "https_upgrade"
