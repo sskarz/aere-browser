@@ -144,6 +144,66 @@ extension AgentPaneE2ETests {
         XCTAssertNil(ProjectThreadMerge.check(of: thread.projectKey), "nothing left to bring in")
     }
 
+    /// (iPhone, 2026-12-25) The same from a phone's menu: only into the branch its person was shown, and never over what is in the folder.
+    func testAThreadIsBroughtInFromAfar() async throws {
+        _ = paneRig()
+        useTestCopies()
+        let git = try makeGitProject("merge-afar")
+        _ = try self.git(["config", "user.name", "Test"], in: git)
+        _ = try self.git(["config", "user.email", "test@example.com"], in: git)
+        let (controller, _, space, _) = try coordinatorProject("merge-afar-coord")
+        paneMakeProject(controller, space.id, folder: git, ownCopy: true)
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Plan it")
+        _ = await projectCall(try projectMCP(coordinator), "start_thread", ["pass_on": "none", "agent": "claude", "task": "Shorten the README"])
+        let thread = try XCTUnwrap(ProjectSpaces.thread("t1", in: space.id)), key = thread.projectKey
+        _ = await waitUntil(timeout: 20) { thread.workplace.copy != nil && thread.session != nil && thread.phase == .ready }
+        func offer() -> RemoteMerge? { RemoteHostChats.projects().projects.first { $0.id == space.id }?.threads.first { $0.id == key }?.merge }
+        func bringIn(_ branch: String = "main") async -> String? { await RemoteHostEdits.make(.bringIn(into: branch), in: key) }
+        XCTAssertNil(offer())
+        let early = await bringIn()
+        XCTAssertNotNil(early, "nothing to bring in before it reports")
+
+        let copy = try XCTUnwrap(thread.workplace.copy), readme = git.appendingPathComponent("README.md")
+        try commit("# Short\n", to: "README.md", in: copy, message: "Shorten")
+        _ = await projectCall(try projectMCP(thread), "report", ["text": "Shortened."])
+        _ = await waitUntil(timeout: 15) { offer() != nil }
+        XCTAssertEqual(offer(), RemoteMerge(into: "main", commits: 1))
+
+        let before = try String(contentsOf: readme, encoding: .utf8)
+        try "Not committed\n".write(to: readme, atomically: true, encoding: .utf8)
+        let dirty = await bringIn()
+        XCTAssertTrue(dirty?.contains("uncommitted changes") == true, dirty ?? "done")
+        XCTAssertEqual(try String(contentsOf: readme, encoding: .utf8), "Not committed\n")
+        try before.write(to: readme, atomically: true, encoding: .utf8)
+
+        // The folder went to another branch since the phone showed "main".
+        _ = try self.git(["checkout", "-qb", "other"], in: git)
+        let elsewhere = await bringIn()
+        XCTAssertTrue(elsewhere?.contains("isn\u{2019}t on main any more") == true, elsewhere ?? "done")
+        XCTAssertEqual(try String(contentsOf: readme, encoding: .utf8), before)
+        XCTAssertEqual(offer()?.into, "other", "looked at again")
+        _ = try self.git(["checkout", "-q", "main"], in: git)
+
+        // The folder's own README changed: the phone gets the words to ask the thread with, and nothing is merged.
+        try commit("# Main's own\n", to: "README.md", in: git, message: "Main's README")
+        let clash = await bringIn()
+        XCTAssertTrue(clash?.contains("README.md") == true, clash ?? "done")
+        _ = await waitUntil(timeout: 10) { offer()?.asks != nil }
+        XCTAssertTrue(offer()?.asks?.contains("Merge main into your branch") == true)
+        XCTAssertEqual(try String(contentsOf: readme, encoding: .utf8), "# Main's own\n")
+
+        // Fixed there: brought in, and the offer goes.
+        _ = try self.git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "merge", "-q", "-X", "ours", "-m", "Merge main", "main"], in: copy)
+        _ = await projectCall(try projectMCP(thread), "report", ["text": "Fixed."])
+        _ = await waitUntil(timeout: 15) { offer() != nil && offer()?.asks == nil }
+        let done = await bringIn()
+        XCTAssertNil(done)
+        XCTAssertEqual(try String(contentsOf: readme, encoding: .utf8), "# Short\n")
+        XCTAssertNil(offer())
+        let coordinators = await RemoteHostEdits.make(.bringIn(into: "main"), in: coordinator.projectKey)
+        XCTAssertNotNil(coordinators)
+    }
+
     func testConflictsAreSaidAndTheThreadIsAskedToFixThem() async throws {
         _ = paneRig()
         useTestCopies()

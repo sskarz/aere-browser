@@ -1012,6 +1012,16 @@ public final class PhoneLink: Identifiable {
         return nil
     }
 
+    /// A thread's work is merged into the branch it was shown with (`RemoteThread.merge`). Nothing is shown before it is done.
+    public func bringIn(_ chat: UUID, into branch: String) async -> String? { await press { .edit(id: $0, chat: chat, .bringIn(into: branch)) } }
+
+    /// What to ask a thread for whose work doesn't fit yet goes in front of what is in its box: it is the person who sends it.
+    public func suggest(_ words: String, project: UUID, chat: UUID) {
+        let old = draft(project: project, chat: chat)
+        guard !old.contains(words) else { return }
+        setDraft([words, old].filter { !$0.isEmpty }.joined(separator: "\n\n"), project: project, chat: chat)
+    }
+
     private func forgetEdits(of chat: UUID, where isOver: (Edit) -> Bool) {
         guard let kept = edits[chat]?.filter({ !isOver($0) }) else { return }
         edits[chat] = kept.isEmpty ? nil : kept
@@ -1027,6 +1037,7 @@ public final class PhoneLink: Identifiable {
                 case .resolve: (row.group, row.isUnseen, row.question) = ("resolved", nil, nil)
                 case .reopen: row.group = "idle"
                 case .close, .delete: return nil
+                case .bringIn: break
                 }
             }
             return row
@@ -1045,6 +1056,7 @@ public final class PhoneLink: Identifiable {
                 case .resolve: row?.group == "resolved"
                 case .reopen: row.map { $0.group != "resolved" } ?? false
                 case .close, .delete: row == nil
+                case .bringIn: true
                 }
                 if isThere { forgetEdits(of: chat) { $0.isName == isName } }
             }

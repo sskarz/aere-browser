@@ -214,6 +214,22 @@ nonisolated public enum RemoteChatEdit: Codable, Equatable, Sendable {
     case close
     /// For good. What nobody committed in its own copy is kept on that Mac, as when it is deleted there.
     case delete
+    /// (A thread with `RemoteThread.merge`) Its branch is merged into `into`, the one its folder is on, as the person was shown.
+    case bringIn(into: String)
+}
+
+/// What a thread did in its own copy, and whether it fits into the project's folder.
+nonisolated public struct RemoteMerge: Codable, Equatable, Sendable {
+    /// The branch the folder is on.
+    public var into: String
+    public var commits: Int
+    /// It doesn't fit yet: what to ask the thread for. Nil: it does.
+    public var asks: String?
+    public init(into: String, commits: Int, asks: String? = nil) {
+        self.into = into
+        self.commits = commits
+        self.asks = asks
+    }
 }
 
 /// How a new chat is to start, besides its agent and folder.
@@ -598,6 +614,8 @@ nonisolated public struct RemoteThread: Codable, Equatable, Sendable, Identifiab
     public var branch: String?
     /// The addresses of its pull requests, the newest first.
     public var pulls: [String]?
+    /// Its work can be brought in (`RemoteChatEdit.bringIn`), or doesn't fit yet.
+    public var merge: RemoteMerge?
 
     public init(id: UUID, label: String? = nil, title: String, agent: String, agentName: String, group: String = "idle",
                 line: String = "", since: Date? = nil, question: String? = nil) {

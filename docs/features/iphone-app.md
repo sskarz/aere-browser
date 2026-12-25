@@ -146,6 +146,9 @@ And in the app:
 - **A new project** (`RemoteProjectChange.add`, + in Projects): a name, the agent that leads it and, if there is one, a folder. The Mac
   decides about the folder: one its own list shows a phone (`RemoteFolderLook.isOffered`: in the home folder wherever links lead, nothing hidden, no app's own), or one used there
   already. The phone picks the project's id, so that one asked for twice is made once.
+- **Bringing a thread's work in** (`RemoteThread.merge`, `RemoteChatEdit.bringIn`): once git says that a thread's branch fits, its menu has Bring In, as on the Mac. The phone says how
+  many commits go into which branch, and the Mac merges only while the folder is still on that one (`ProjectThreadMerge`). Where it doesn't fit, Fix Conflicts puts the words
+  that ask for it into the thread's box; the person sends them.
 - **A project's menu** (press and hold it, or its name over its chat): Rename, Mute, Settings, Archive (`RemoteProjectChange`, `RemoteHostProjectSettings`). Settings has the
   instructions its new chats start with and the models of its coordinator and threads, as in the Context tab. Instructions that were changed on the Mac meanwhile aren't
   written over: the phone says so, and a second Save does it. An archived project comes back on the Mac. Deleting one, its folders, tools and sign-ins stay there too.

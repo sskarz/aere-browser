@@ -991,6 +991,22 @@ final class PhoneLinkTests: XCTestCase {
         XCTAssertEqual(link.draft(project: RemoteWire.noProject, chat: plain.id), "")
         // It never said so: it knows better.
         await wait("still there") { link.plainChats?.count == 1 }
+
+        // A thread's work is brought in: into the branch that was shown, and its row says what that Mac says.
+        now.threads[0].merge = RemoteMerge(into: "main", commits: 2)
+        mac.send(.projects(RemoteProjects([now], chats: [plain], takesEdits: true)))
+        await wait("it can be brought in") { link.thread(chat)?.merge?.asks == nil && link.thread(chat)?.merge?.commits == 2 }
+        mac[\.refusal] = "~/site isn\u{2019}t on main any more."
+        let elsewhere = await link.bringIn(chat, into: "main")
+        XCTAssertEqual(elsewhere, "~/site isn\u{2019}t on main any more.")
+        let brought = await link.bringIn(chat, into: "main")
+        XCTAssertNil(brought)
+        XCTAssertNotNil(link.thread(chat)?.merge, "until that Mac says so")
+        XCTAssertEqual(mac.requests.filter { if case .edit(_, chat, .bringIn(into: "main")) = $0 { true } else { false } }.count, 2)
+        // One that doesn't fit is asked to fix that, in front of what was being written.
+        link.setDraft("And the footer.", project: now.id, chat: chat)
+        for _ in 1...2 { link.suggest("Merge main.", project: now.id, chat: chat) }
+        XCTAssertEqual(link.draft(project: now.id, chat: chat), "Merge main.\n\nAnd the footer.")
     }
 
     @MainActor func testAnOlderMacLetsNoChatBeChanged() async {

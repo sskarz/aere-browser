@@ -15,6 +15,7 @@
 //      (`git branch -d`, which refuses anything not merged).
 //
 
+import AereAgentKit
 import AppKit
 import Foundation
 
@@ -230,6 +231,42 @@ enum ProjectThreadMerge {
             return .needsLook(why)
         }
         return .failed(why)
+    }
+
+    /// What came of it, for the person: said here (`BrowserWindowController.askBringIn`) or on the phone it was pressed on.
+    static func settle(_ result: BringResult, source: Source, key: UUID, chat: AgentPaneChat?) -> (words: String, kind: PageNoticeView.Kind) {
+        defer { ProjectSpaces.changed() }
+        let folder = ProjectSpaces.shortPath(source.root)
+        switch result {
+        case .broughtIn(let commits, let target):
+            forget(key)
+            if let chat { ProjectInbox.tellCoordinator(about: chat, what: "had its work brought into \(target) by the person", text: source.branch) }
+            // (Play-test, PR 235) The folder's branch moved: the other threads' lines are checked against it again.
+            if let space = chat?.projectSpaceID ?? ProjectChatStore.record(key)?.projectID {
+                Task { await recheckThreads(in: space, except: key) }
+            }
+            return ("Brought \(source.label)'s \(commits) commit\(commits == 1 ? "" : "s") into \(target) in \(folder).", .saved)
+        case .nothingToBring:
+            forget(key)
+            return ("There's nothing new on \(source.branch) to bring in.", .info)
+        case .folderHasChanges:
+            return ("\(folder) has uncommitted changes. Commit or put them aside, then bring \(source.label)'s work in.", .problem)
+        case .conflicts(let files):
+            if let chat { Task { await recheck(chat) } } else { found(files, target: check(of: key)?.target ?? "its branch", for: key) }
+            return ("\(source.label)'s branch now conflicts in \(files.prefix(3).joined(separator: ", ")). Nothing was changed.", .problem)
+        case .failed(let why):
+            return ("Couldn't bring \(source.label)'s work in: \(why). Nothing was changed.", .problem)
+        case .needsLook(let why):
+            return ("Bringing \(source.label)'s work in stopped partway (\(why)). Look at \(folder) before going on.", .problem)
+        }
+    }
+
+    /// The same offer as the thread's menu here makes, for a phone's.
+    static func offer(of key: UUID) -> RemoteMerge? {
+        guard let check = check(of: key) else { return nil }
+        guard !check.conflicts.isEmpty else { return RemoteMerge(into: check.target, commits: check.ahead) }
+        guard let chat = ProjectSpaces.allChats.first(where: { $0.projectKey == key && $0.phase != .closed }), let source = source(of: chat) else { return nil }
+        return RemoteMerge(into: check.target, commits: check.ahead, asks: fixRequest(source, target: check.target, files: check.conflicts))
     }
 
     /// Runs git with what it said on its error output too (for its reason).

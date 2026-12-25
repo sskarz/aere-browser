@@ -120,6 +120,7 @@ enum RemoteOut {
         thread.branch = row.branch
         let pulls = row.pullRequests.compactMap { $0.url?.absoluteString }.prefix(maxPulls)
         if !pulls.isEmpty { thread.pulls = Array(pulls) }
+        thread.merge = ProjectThreadMerge.offer(of: row.id.key)
         return thread
     }
 }

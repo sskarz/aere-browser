@@ -20,6 +20,10 @@ struct HoldAct: Identifiable {
     var question: String?
     /// The card shows a tick before it goes: nothing else on screen says that it was done.
     var ticks = false
+    /// What it asks isn't a loss.
+    var isMild = false
+    /// Takes a while: the card stays, shows that it is under way, and ticks when it is done. Returns false when it wasn't.
+    var works: (() async -> Bool)?
     let run: () -> Void
     var id: String { name }
 }
@@ -123,6 +127,7 @@ struct HoldCard: View {
     @State private var isOpen = false
     @State private var asks: HoldAct?
     @State private var done: String?
+    @State private var isUnderWay = false
     @State private var size = CGSize.zero
     /// Below or above, as it opened: with other words in it, it doesn't change sides.
     @State private var opensBelow: Bool?
@@ -139,7 +144,7 @@ struct HoldCard: View {
     var body: some View {
         let now = held.now()
         // What it is about is gone, or something else was done to it meanwhile.
-        let isPast = !(asks.map { [$0] } ?? held.acts).allSatisfy { act in now.contains { $0.name == act.name } }
+        let isPast = !isUnderWay && done == nil && !(asks.map { [$0] } ?? held.acts).allSatisfy { act in now.contains { $0.name == act.name } }
         GeometryReader { space in
             let all = space.frame(in: .global), finger = CGPoint(x: held.finger.x - all.minX, y: held.finger.y - all.minY)
             // Something small stays in sight, above or below the card. Of a long answer that is where the finger is.
@@ -183,12 +188,13 @@ struct HoldCard: View {
     private var card: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let asks {
-                Text(held.now().first { $0.name == asks.name }?.question ?? asks.question ?? "").font(.subheadline).soft().fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12).padding(.top, 9).padding(.bottom, 4)
-                row(asks.icon, asks.name, isRed: true) { close(); asks.run() }
-                row(.back, "Keep") { close() }
+                // (What is merged is what was shown.)
+                Text((asks.works == nil ? held.now().first { $0.name == asks.name }?.question : nil) ?? asks.question ?? "").font(.subheadline).soft().fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12).padding(.top, 9).padding(.bottom, 4)
+                row(done == asks.id ? .check : asks.icon, asks.name, isRed: !asks.isMild, isUnderWay: isUnderWay) { go(asks) }
+                if asks.works == nil { row(.back, "Keep") { close() } } else { row(.back, isUnderWay || done != nil ? "Close" : "Not Now") { close() } }
             } else {
                 ForEach(held.acts) { act in
-                    row(done == act.id ? .check : act.icon, act.name, isRed: act.question != nil) { press(act) }
+                    row(done == act.id ? .check : act.icon, act.name, isRed: act.question != nil && !act.isMild) { press(act) }
                 }
             }
         }
@@ -202,10 +208,10 @@ struct HoldCard: View {
         .animation(.fade, value: asks?.id)
     }
 
-    private func row(_ icon: PenIcon, _ name: String, isRed: Bool = false, _ action: @escaping () -> Void) -> some View {
+    private func row(_ icon: PenIcon, _ name: String, isRed: Bool = false, isUnderWay: Bool = false, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                PenMark(icon, side: 20).id(icon).transition(.opacity)
+                if isUnderWay { LoopMark(side: 20).accessibilityLabel("Under way").transition(.opacity) } else { PenMark(icon, side: 20).id(icon).transition(.opacity) }
                 Text(name).bold()
             }
             .foregroundStyle(isRed ? Color.signal : .ink)
@@ -225,11 +231,27 @@ struct HoldCard: View {
         }
         (held.now().first { $0.name == act.name } ?? act).run()
         guard act.ticks else { return close() }
-        withAnimation(.fade) { done = act.id }
+        tick(act)
+    }
+
+    private func tick(_ act: HoldAct) {
+        withAnimation(.fade) { (isUnderWay, done) = (false, act.id) }
         Task {
             try? await Task.sleep(for: .milliseconds(550))
             close()
         }
+    }
+
+    /// What was asked first.
+    private func go(_ act: HoldAct) {
+        guard done == nil, !isUnderWay else { return }
+        guard let works = act.works else {
+            close()
+            return act.run()
+        }
+        withAnimation(.fade) { isUnderWay = true }
+        // (It goes on when the card is closed meanwhile.)
+        Task { if await works() { tick(act) } else { close() } }
     }
 
     private func close() {
@@ -331,8 +353,25 @@ extension AppModel {
             : HoldAct(name: "Resolve", icon: .check) { self.edit(id, .resolve, on: link) }
         // By its name: its row may be somewhere else by the time that it is answered.
         let name = now.title.count > 40 ? now.title.prefix(40).trimmingCharacters(in: .whitespaces) + "\u{2026}" : now.title, asks = "Delete \u{201C}\(name)\u{201D} for good?"
-        return [HoldAct(name: "Rename", icon: .pencil) { self.startNaming(Naming(chat: id, place: place), now.title) }, settle,
+        return [HoldAct(name: "Rename", icon: .pencil) { self.startNaming(Naming(chat: id, place: place), now.title) }] + (now.merge.map { [bring($0, of: now, of: project, on: link, in: place)] } ?? []) + [settle,
                 HoldAct(name: "Delete", icon: .bin, question: ["working", "needsYou"].contains(now.group) ? "It isn\u{2019}t finished. \(asks)" : asks) { self.edit(id, .delete, on: link) }]
+    }
+
+    /// Its work into the project's folder, or what it is asked for first.
+    private func bring(_ merge: RemoteMerge, of thread: RemoteThread, of project: UUID, on link: PhoneLink, in place: Naming.Place) -> HoldAct {
+        if let asks = merge.asks {
+            return HoldAct(name: "Fix Conflicts", icon: .twig) {
+                link.suggest(asks, project: project, chat: thread.id)
+                // (From the sidebar its project isn't below it yet.)
+                if place == .side { self.show([.project(mac: link.id, project), .chat(mac: link.id, project: project, thread.id)]) } else { self.openThread(thread.id, of: project, on: link.id) }
+            }
+        }
+        let commits = merge.commits == 1 ? "1 commit" : "\(merge.commits) commits"
+        return HoldAct(name: "Bring In", icon: .twig, question: "Merge \(commits) into \(merge.into) on \(link.name)?", isMild: true, works: {
+            let problem = await link.bringIn(thread.id, into: merge.into)
+            if let problem { self.editProblem = problem }
+            return problem == nil
+        }) {}
     }
 
     func edit(_ chat: UUID, _ edit: RemoteChatEdit, on link: PhoneLink) {

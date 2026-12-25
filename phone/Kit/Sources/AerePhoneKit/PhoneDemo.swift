@@ -34,6 +34,7 @@ public final class PhoneDemo: @unchecked Sendable {
     private var threads: [(id: UUID, project: UUID)] = []
     private var resolved: Set<UUID> = []
     private var muted: Set<UUID> = []
+    private var isBroughtIn = false
     private var archived: Set<UUID> = []
     /// How the projects are set up, where that was changed.
     private var setups: [UUID: RemoteProjectSettings] = [:]
@@ -183,9 +184,11 @@ public final class PhoneDemo: @unchecked Sendable {
             guard let chat = streams[id]?.chat else { return nil }
             let isWorking = chat.state.status == "working"
             let line = chat.state.ask != nil ? asks : isWorking ? chat.entries.last?.activity?.tools.last?.title ?? "" : chat.entries.last { $0.kind == "agent" }.map { RemoteNames.oneLine($0.text, limit: 90) } ?? ""
-            return RemoteThread(id: id, label: label, title: names[id] ?? title, agent: "claude", agentName: "Claude Code",
+            var row = RemoteThread(id: id, label: label, title: names[id] ?? title, agent: "claude", agentName: "Claude Code",
                                 group: resolved.contains(id) ? "resolved" : chat.state.ask != nil ? "needsYou" : isWorking ? "working" : rests,
                                 line: line, since: start.addingTimeInterval(-60 * minutes), question: chat.state.ask.map { "\(id.uuidString)|\($0.id)" })
+            if id == Self.t3, !isBroughtIn, !isWorking { row.merge = RemoteMerge(into: "main", commits: 2) }
+            return row
         }
         func project(_ id: UUID, _ name: String, _ icon: String, _ folder: String, _ lead: RemoteThread?, _ threads: [RemoteThread?] = []) -> RemoteProject {
             let new = self.threads.filter { $0.project == id }.map { one in
@@ -423,6 +426,9 @@ public final class PhoneDemo: @unchecked Sendable {
                 change(chat) { $0.state.ask = nil; $0.state.status = "resting" }
             case .reopen:
                 resolved.remove(chat)
+                sayProjects()
+            case .bringIn:
+                isBroughtIn = true
                 sayProjects()
             case .close, .delete:
                 streams[chat] = nil

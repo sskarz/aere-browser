@@ -14,7 +14,7 @@ import Foundation
 @MainActor
 enum RemoteHostEdits {
     static let coordinatorStays = "A project's own chat goes with its project."
-    static let onlyThreads = "Only a project's threads can be resolved."
+    static let onlyThreads = "Only a project's threads can do that."
 
     /// Nil: done, here or before it was asked.
     static func make(_ edit: RemoteChatEdit, in key: UUID) async -> String? {
@@ -64,6 +64,7 @@ enum RemoteHostEdits {
         case .reopen: ProjectCoordinator.reopenIfResolved(chat)
         case .close: return "A thread is resolved or deleted, not closed."
         case .delete: await deleteThread(chat.projectKey)
+        case .bringIn(let target): return await bringIn(chat.projectKey, ProjectThreadMerge.source(of: chat), into: target, chat: chat)
         }
         return nil
     }
@@ -75,6 +76,9 @@ enum RemoteHostEdits {
         case .reopen: ProjectCoordinator.reopen(record: key)
         case .close: return "A thread is resolved or deleted, not closed."
         case .delete: await deleteThread(key)
+        case .bringIn(let target):
+            let source: ProjectThreadMerge.Source? = if let record = ProjectChatStore.record(key) { await ProjectThreadMerge.source(of: record) } else { nil }
+            return await bringIn(key, source, into: target, chat: nil)
         }
         return nil
     }
@@ -84,7 +88,7 @@ enum RemoteHostEdits {
         guard let owner = ProjectSpaces.controller(of: chat) else { return RemoteHostActions.gone }
         switch edit {
         case .rename(let name): return rename(name) { chat.rename($0) }
-        case .resolve, .reopen: return onlyThreads
+        case .resolve, .reopen, .bringIn: return onlyThreads
         case .close: AgentChatRemoval.close(chat, in: owner, from: owner.browser, ask: false)
         case .delete:
             AgentChatRemoval.begin(kind: chat.choice.kind, sessionID: chat.agentSessionID ?? chat.resume?.id, title: ProjectSpaces.title(of: chat),
@@ -97,13 +101,25 @@ enum RemoteHostEdits {
     private static func make(_ edit: RemoteChatEdit, asleep chat: AgentPaneLastChat) -> String? {
         switch edit {
         case .rename(let name): return rename(name) { AgentPaneRecentChats.rename(chat, to: $0); ProjectSpaces.changed(); listsChanged() }
-        case .resolve, .reopen: return onlyThreads
+        case .resolve, .reopen, .bringIn: return onlyThreads
         case .close: AgentChatRemoval.close(chat, from: nil)
         case .delete:
             AgentChatRemoval.begin(kind: chat.kind, sessionID: chat.sessionID, title: ProjectSpaces.recentTitle(chat), profileID: chat.profileID, open: nil, in: nil)
             listsChanged()
         }
         return nil
+    }
+
+    /// As "Bring In…" in the thread's menu here. The phone asked its person, with the branch it names.
+    private static func bringIn(_ key: UUID, _ source: ProjectThreadMerge.Source?, into target: String, chat: AgentPaneChat?) async -> String? {
+        guard let source, ProjectThreadMerge.check(of: key) != nil else { return "There\u{2019}s nothing new on that thread\u{2019}s branch to bring in." }
+        guard let now = await AgentWorktrees.branch(of: source.root), now == target else {
+            if let chat { await ProjectThreadMerge.recheck(chat) } else { ProjectThreadMerge.forget(key) }
+            return "\(ProjectSpaces.shortPath(source.root)) isn\u{2019}t on \(target) any more. Nothing was changed."
+        }
+        let result = await ProjectThreadMerge.bringIn(source), said = ProjectThreadMerge.settle(result, source: source, key: key, chat: chat)
+        if case .broughtIn = result { return nil }
+        return said.words
     }
 
     private static func rename(_ name: String, _ body: (String) -> Void) -> String? {
