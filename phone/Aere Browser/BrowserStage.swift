@@ -517,7 +517,7 @@ private struct Notes: View {
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     var body: some View {
-        let width = max(bar.width, min(size.width - 28, 330)), x = min(max(14, bar.midX - width / 2), size.width - width - 14)
+        let width = max(bar.width, min(size.width - 28, 330)), x = width > bar.width ? min(max(14, bar.midX - width / 2), size.width - width - 14) : bar.minX
         ZStack(alignment: .bottom) {
             if let note = model.note { NoteView(note: note).id(note.id).transition(isCalm ? .opacity : .opacity.combined(with: .offset(y: 26))) }
         }
