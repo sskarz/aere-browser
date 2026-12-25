@@ -39,6 +39,9 @@ nonisolated enum AgentChatTitle {
     private static let loose: Set<String> = ["a", "an", "the", "and", "or", "but", "of", "to", "for", "in", "on", "at", "by", "with", "from",
                                              "into", "that", "which", "is", "are", "my", "our", "your", "its", "this", "as", "if", "so", "about", "me", "it"]
 
+    /// Words that start a part before the request: "With the shell, copy…", "In the header, make…".
+    private static let leadIns: Set<String> = ["with", "using", "in", "on", "at", "for", "from", "if", "when", "after", "before", "since"]
+
     /// The name of a chat that starts with `message`: a short message as it is, else what it asks for, in a few words.
     static func words(of message: String) -> String {
         // Code marks (`cart.py`) read as noise in a title: agents write them a lot.
@@ -53,11 +56,15 @@ nonisolated enum AgentChatTitle {
             isAsked = false
         }
         var title: [String] = [], isCut = false
+        var isLeadIn = words.first.map { leadIns.contains($0.lowercased()) } ?? false
         for word in words.map(site) {
             guard title.count < maxWords, (title + [word]).joined(separator: " ").count <= maxWordCharacters else { isCut = true; break }
             title.append(word)
             // One sentence, or as much of it as says something ("With the shell," doesn't yet).
-            if let end = word.last, title.count > (",;:".contains(end) ? 3 : 2), ".,?!;:".contains(end) { break }
+            guard let end = word.last, ".,?!;:".contains(end) else { continue }
+            // (A longer opening has the request in it: "On mobile fix the header, it…")
+            if title.count > 2, !(isLeadIn && end == "," && title.count < 5) { break }
+            isLeadIn = false
         }
         if isCut { while title.count > 2, let last = title.last, loose.contains(last.lowercased()) { title.removeLast() } }
         let text = title.joined(separator: " ").trimmingCharacters(in: CharacterSet(charactersIn: isAsked ? " .,;:!" : " .,;:!?"))
