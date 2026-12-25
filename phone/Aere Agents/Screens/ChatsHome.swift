@@ -28,7 +28,7 @@ struct ChatsHome: View {
             .padding(.vertical, 10)
             .motion(value: app.shown.links.map { $0.trouble == nil })
         }
-        .onGeometryChange(for: Bool.self) { [textSize] in $0.size.height < (textSize.isAccessibilitySize ? 300 : 190) } action: { isLow = $0 }
+        .onGeometryChange(for: Bool.self) { [textSize] in $0.size.height < (textSize.isAccessibilitySize ? 400 : 190) } action: { isLow = $0 }
         // In the middle of what the box and the keyboard leave.
         .defaultScrollAnchor(.center, for: .alignment)
         .scrollDismissesKeyboard(.interactively)
