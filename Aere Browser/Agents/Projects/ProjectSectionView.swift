@@ -145,7 +145,7 @@ final class ProjectSectionView: FlippedView {
             || model?.machines != self.model?.machines
         // The rows on screen are still the old model's: known by what they stood for in it.
         let before = moves && rebuildsRows ? places : []
-        let earlier = before.isEmpty ? [] : self.model.map(Self.placeIDs) ?? []
+        let earlier = before.isEmpty ? [] : self.model.map { Self.placeIDs($0) } ?? []
         self.model = model
         isHidden = model == nil
         guard let model else {
