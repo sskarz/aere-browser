@@ -66,7 +66,7 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
 - **The line that is read stays where it is** when an iPhone Duo is folded or unfolded, an iPhone turned, or the tabs come beside the page (`PhonePlaceScript`). WebKit keeps the distance from the top, which is another part
   of a text that has fewer lines now. Until the person goes on, the script keeps the line it had first, so folding back finds the exact place.
 - **A site's icon** (`PhoneIcons`) is what the open page declares, or what its start page does when nobody has opened it here yet (asked over https, without cookies, only for tabs the person has). The Mac's own code picks,
-  fetches and decodes it (`SiteIconCandidates`, `SiteIconFetch`). Icons are kept for each profile and go when its website data or History is cleared; until one is there, and where a site has none, its letter stands there. A page can't send the app into the person's own network.
+  fetches and decodes it (`SiteIconCandidates`, `SiteIconFetch`). "www." and "m." are the same site, and one that names no large icon is asked for its `apple-touch-icon.png`. Icons are kept for each profile and go when its website data or History is cleared; until one is there, and where a site has none, its letter stands there. A page can't send the app into the person's own network.
 - **On its side an iPhone keeps both ends free, the page only the one with the camera** (`WebRoom.withoutFreeEnd`).
 - **The clock follows the page.** iOS draws it for a light or dark phone. When the page is the other way round, an empty window over the app asks for the other
   one (`ClockWindow.swift`), because SwiftUI has no say in it.
