@@ -844,4 +844,115 @@ final class PhoneLinkTests: XCTestCase {
         await wait("on again") { link.isFresh }
         XCTAssertFalse(link.looksForOptions(of: "codex"))
     }
+
+    // MARK: What sticks with Aere
+
+    private func note(_ file: String, _ name: String) -> RemoteNote { RemoteNote(file: file, name: name, line: name + ".", by: "Saved by Codex") }
+
+    /// They come while somebody looks at them, also over a line that was made anew, and stay on that Mac.
+    @MainActor func testNotesComeWhileTheyAreOnScreen() async throws {
+        let mac = FakeMac(), link = known(mac), owner = UUID()
+        mac[\.notes] = RemoteNotes(isOn: true, groups: [.init(id: owner, notes: [note("bike.md", "Bike"), note("garden.md", "Garden")])])
+        mac[\.noteTexts] = ["bike.md": "Rear light is a 5 lux."]
+        func asked(_ follows: Bool) -> Int { mac.requests.filter { $0 == .notes(follows) }.count }
+        XCTAssertFalse(link.keepsNotes)
+        let page = Task { await link.followNotes() }
+        await wait("the page is there") { link.notePages == 1 }
+        link.wake()
+        await wait("notes") { link.shownNotes?.count == 2 }
+        XCTAssertEqual(asked(true), 1)
+        let other = Task { await link.followNotes() }
+        await wait("two pages") { link.notePages == 2 }
+        XCTAssertEqual(asked(true), 1, "asked once for both")
+        mac.drop()
+        await wait("asked again") { asked(true) == 2 }
+
+        let text = await link.text(of: "bike.md", owner: owner), gone = await link.text(of: "old.md", owner: owner)
+        XCTAssertEqual(text, .text("Rear light is a 5 lux."))
+        XCTAssertEqual(gone, .gone)
+        mac[\.isMute] = true
+        let silent = await link.text(of: "bike.md", owner: owner)
+        XCTAssertEqual(silent, .noAnswer)
+        mac[\.isMute] = false
+
+        page.cancel()
+        await wait("one page") { link.notePages == 1 }
+        XCTAssertEqual(asked(false), 0)
+        other.cancel()
+        await wait("left") { asked(false) == 1 }
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(link.kept), as: UTF8.self).contains("Garden"), "nothing of them is kept on the phone")
+    }
+
+    @MainActor func testANoteThatDidntArriveIsntLost() async {
+        let mac = FakeMac(), link = known(mac), owner = UUID()
+        mac[\.notes] = RemoteNotes(isOn: true, groups: [.init(id: owner, notes: [note("bike.md", "Bike")])])
+        link.wake()
+        await wait("on") { link.isFresh && link.keepsNotes }
+        link.save(PhoneNoteDraft(owner: owner, name: " ", text: "\n"))
+        var draft = PhoneNoteDraft(owner: owner, file: "bike.md", name: "Bike", text: "A long story")
+        mac[\.refusal] = "That note is too long. Split it into two."
+        link.save(draft)
+        await wait("refused") { link.unsavedNotes.first?.problem == "That note is too long. Split it into two." }
+        XCTAssertEqual(link.unsavedNotes.first?.text, "A long story")
+        draft.text = "Short"
+        link.save(draft)
+        await wait("saved") { mac.requests.contains { if case .changeNote(_, .save(owner, "bike.md", "Bike", "Short")) = $0 { true } else { false } } }
+        XCTAssertEqual(link.unsavedNotes, [])
+        XCTAssertEqual(mac.requests.filter { if case .changeNote = $0 { true } else { false } }.count, 2, "an empty one goes nowhere")
+    }
+
+    @MainActor func testADeletedNoteIsGoneAtOnceAndBackIfRefused() async {
+        let mac = FakeMac(), link = known(mac), owner = UUID(), both = [note("bike.md", "Bike"), note("garden.md", "Garden")]
+        mac[\.notes] = RemoteNotes(isOn: true, groups: [.init(id: owner, notes: both)])
+        link.wake()
+        let page = Task { await link.followNotes() }
+        defer { page.cancel() }
+        await wait("notes") { link.shownNotes?.count == 2 }
+        mac[\.refusal] = "Not now."
+        async let answer = link.deleteNote("bike.md", owner: owner)
+        await wait("gone") { link.shownNotes?.count == 1 || link.goingNotes.isEmpty && !mac.requests.isEmpty }
+        let problem = await answer
+        XCTAssertEqual(problem, "Not now.")
+        XCTAssertEqual(link.shownNotes?.count, 2)
+    }
+
+    /// Only where that Mac can, and while nothing runs there. How it was to start is kept like the rest of a new chat's.
+    @MainActor func testAChatGoesOnWithAnotherAgent() async {
+        let mac = FakeMac(), link = known(mac), old = plain("Trip")
+        mac[\.plain] = [old]
+        mac[\.agents] = [RemoteAgent(kind: "claude", name: "Claude Code"), RemoteAgent(kind: "codex", name: "Codex")]
+        var chat = RemoteChat(id: old.id, project: RemoteWire.noProject, revision: 1, state: RemoteChatState(title: "Trip", agent: "claude", agentName: "Claude Code"), entries: [])
+        mac[\.chats] = [old.id: chat]
+        link.wake()
+        link.watch(old.id)
+        await wait("the chat") { link.chats[old.id] != nil && link.isFresh }
+        XCTAssertFalse(link.mayGoOn(from: old.id), "an older Aere")
+        link.sleep()
+        mac[\.switchesAgents] = true
+        chat.state.status = "working"
+        mac[\.chats] = [old.id: chat]
+        link.wake()
+        await wait("at work") { link.isFresh && link.chats[old.id]?.state.status == "working" }
+        XCTAssertFalse(link.mayGoOn(from: old.id))
+        chat.state.status = "ready"
+        chat.revision = 2
+        mac.send(.chat(chat))
+        await wait("done") { link.mayGoOn(from: old.id) }
+
+        mac[\.refusal] = "Not now."
+        let new = link.startChat(agent: "codex", text: "Go on", picks: ["model": "small"], goesOnFrom: old.id)
+        func starts() -> Int { mac.requests.filter { if case .newChat(_, new, nil, "codex", "Go on", RemoteChatSetup(picks: ["model": "small"], goesOnFrom: old.id)) = $0 { true } else { false } }.count }
+        await wait("refused") { link.undelivered.count == 1 }
+        link.sendAgain(link.undelivered[0].id)
+        await wait("the same start") { starts() == 2 && link.undelivered.isEmpty }
+    }
+
+    func testTheNoteOfTheAgentBefore() {
+        var entry = RemoteEntry(id: 1, kind: "user", text: "Picking up from")
+        XCTAssertNil(PhoneText.agentBefore(entry))
+        entry.from = "your chat with Claude Code"
+        XCTAssertEqual(PhoneText.agentBefore(entry), "Claude Code")
+        entry.from = "the coordinator"
+        XCTAssertNil(PhoneText.agentBefore(entry))
+    }
 }

@@ -86,6 +86,9 @@ final class ProjectContextView: FlippedDrawnView {
         var line: String
         var isRule = false
         var isIndex = false
+        /// `line` in its two parts.
+        var who = ""
+        var changed: Date?
     }
 
     struct Allowed: Equatable {

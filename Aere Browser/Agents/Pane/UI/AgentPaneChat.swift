@@ -765,6 +765,9 @@ final class AgentPaneChat {
     }
     /// The same, and those that still wait here: another chat goes on in this one's place.
     func takeWaitingFromAfar() -> [String] { takeUnsentFromAfar() + personQueue.takeAll { $0.isFromAfar && $0.state == .held }.map(\.text) }
+    /// (iPhone, 2026-12-25) This chat goes on from one with another agent, and the person's next message was written with it: the note about
+    /// that chat goes in the same turn, right before it.
+    var openingNote: (text: String, from: String)?
     static let unsentFromAfarNotice = "Your message from another device wasn't sent."
 
     /// The chat can't go on: what was written there and waits is kept apart from what goes back into the box here.
@@ -2561,6 +2564,14 @@ final class AgentPaneChat {
         }
         // (Coordinator inbox) Cards kept while the coordinator chat wasn't there come first.
         if isCoordinator { ProjectInbox.coordinatorReady(self) }
+        // (iPhone) A command has to come first in its message: the note waits for the next one.
+        var opening: [AgentChatContent] = []
+        if let note = openingNote, from == nil, isWork, command == nil {
+            openingNote = nil
+            appendEntry(.user(text: note.text, context: nil))
+            entries[entries.count - 1].from = note.from
+            opening = [.text(note.text)]
+        }
         appendEntry(.user(text: text, context: contextNames))
         entries[entries.count - 1].attachments = files
         entries[entries.count - 1].from = from
@@ -2574,7 +2585,7 @@ final class AgentPaneChat {
         // (PR 97 review) What the agent gets starts with exactly what the bubble shows (`sentText`). (2026-12-17) A
         // forwarded message then has Aere's line and the coordinator's note, which the person's chat doesn't show
         // (Sanskar: like Claude Projects, only the person's own words in the thread).
-        var content: [AgentChatContent] = [.text(raw ?? Self.sentText(text, from: from))] + files.map { $0.content() } + context
+        var content: [AgentChatContent] = opening + [.text(raw ?? Self.sentText(text, from: from))] + files.map { $0.content() } + context
         if isForwarded {
             // (Second review) The person's own Codex command forwarded word for word ("/review the login code"): it goes
             // as the command alone. Codex's own commands take nothing else, and Aere's line about the forward would make
@@ -4013,7 +4024,18 @@ final class AgentPaneChat {
     /// A replayed message of the person: joined to the `.user` row right above, else a new row (capped like answers).
     private func appendReplayedUserText(_ text: String) {
         guard !text.isEmpty else { return }
-        if let last = entries.indices.last, case .user(let earlier, let context) = entries[last].kind {
+        // (iPhone) The note this chat began with and the person's message right after it: two rows, as they were.
+        if EarlierChats.has(projectKey), !entries.contains(where: \.isReplayed), let end = EarlierChats.endOfOpeningNote(in: text) {
+            let message = String(text[end...].drop(while: \.isWhitespace))
+            replayUserText(String(text[..<end]), joins: false)
+            return replayUserText(message, joins: false)
+        }
+        replayUserText(text, joins: !(entries.last.map { if case .user(let said, _) = $0.kind { EarlierChats.isWholeOpeningNote(said) } else { false } } ?? false))
+    }
+
+    private func replayUserText(_ text: String, joins: Bool) {
+        guard !text.isEmpty else { return }
+        if joins, let last = entries.indices.last, case .user(let earlier, let context) = entries[last].kind {
             let room = Self.maxReplyCharacters - earlier.utf16.count
             guard room > 0 else { return }
             entries[last].kind = .user(text: earlier + (text.utf16.count <= room ? text : String(text.prefix(room))), context: context)

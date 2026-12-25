@@ -397,7 +397,8 @@ extension BrowserWindowController {
     // MARK: Hand to (step 3)
 
     /// The note a hand-off starts with: what the thread was asked, where it works and where it got to.
-    static func handOffNote(for chat: AgentPaneChat) -> String {
+    /// `messageFollows`: the person wrote what comes next already.
+    static func handOffNote(for chat: AgentPaneChat, messageFollows: Bool = false) -> String {
         var parts = [EarlierChats.noteStart + "\(ProjectSpaces.title(of: chat))\" (\(chat.choice.displayName))."]
         if let folder = chat.workplace.workingFolder {
             parts.append("Work in \(folder.path)" + (chat.workplace.branch.map { " (branch \($0))" } ?? "") + ".")
@@ -423,7 +424,7 @@ extension BrowserWindowController {
             parts.append("Where it got to:\n" + clip(answer, 1_500))
         }
         parts.append(EarlierChatTool.pointer + " Look there before you ask again, and don't do again what is done.")
-        parts.append("Please carry on from here.")
+        parts.append(messageFollows ? EarlierChats.messageFollows : "Please carry on from here.")
         return parts.joined(separator: "\n\n")
     }
 

@@ -3214,6 +3214,35 @@ final class AgentPaneController {
     /// Chats continued with another agent (tests).
     private(set) var agentSwitches = 0
 
+    /// Where a chat works that goes on from `chat` with another agent. `chat` rests when the two share a copy.
+    static func placeToGoOn(from chat: AgentPaneChat) async -> AgentChatWorkplace {
+        let source = chat.workplace
+        var place: AgentChatWorkplace = .none
+        if let folder = source.workingFolder, AgentWorkplaceMemory.isFolder(folder.path),
+           !AgentChatResumeFolder.isAereChatFolder(folder.standardizedFileURL) {
+            place = .sameFolder(folder)
+        }
+        // (PR 2 review) From an own copy: a copy of its own, started from the earlier chat's branch, so the two
+        // never edit the same files. Changes not committed yet can't be carried over: then the two share the copy
+        // and the earlier chat rests (the last of them to end cleans the copy up).
+        // (Nightly review B6) A workbench is shared as it is, so the earlier chat rests (as with a shared copy).
+        if source.mode == .workbench, source.workbench != nil {
+            place = source
+            chat.rest()
+        }
+        if source.mode == .ownCopy, let project = source.folder, let branch = source.branch, source.copy != nil {
+            let state = await AgentWorktrees.state(of: source)
+            if state.exists, !state.hasUncommittedChanges {
+                place = .ownCopy(of: project)
+                place.copyStartPoint = branch
+            } else {
+                place = source
+                chat.rest()
+            }
+        }
+        return place
+    }
+
     /// (Agents redesign PR 2) "Switch agent": a new chat with `choice`, in the same folder, whose first message is a
     /// short summary of `chat` (Hand to's note: what it was asked, where it works, where it got to), shown in the
     /// transcript as Aere's message. Nothing is added to how the agent runs. The old chat stays in the strip.
@@ -3235,30 +3264,7 @@ final class AgentPaneController {
             } else {
                 AereSettings.shared.defaults.set(true, forKey: Self.toldAboutSwitchKey)
             }
-            let source = chat.workplace
-            var place: AgentChatWorkplace = .none
-            if let folder = source.workingFolder, AgentWorkplaceMemory.isFolder(folder.path),
-               !AgentChatResumeFolder.isAereChatFolder(folder.standardizedFileURL) {
-                place = .sameFolder(folder)
-            }
-            // (PR 2 review) From an own copy: a copy of its own, started from the earlier chat's branch, so the two
-            // never edit the same files. Changes not committed yet can't be carried over: then the two share the copy
-            // and the earlier chat rests (the last of them to end cleans the copy up).
-            // (Nightly review B6) A workbench is shared as it is, so the earlier chat rests (as with a shared copy).
-            if source.mode == .workbench, source.workbench != nil {
-                place = source
-                chat.rest()
-            }
-            if source.mode == .ownCopy, let project = source.folder, let branch = source.branch, source.copy != nil {
-                let state = await AgentWorktrees.state(of: source)
-                if state.exists, !state.hasUncommittedChanges {
-                    place = .ownCopy(of: project)
-                    place.copyStartPoint = branch
-                } else {
-                    place = source
-                    chat.rest()
-                }
-            }
+            let place = await Self.placeToGoOn(from: chat)
             self.agentSwitches += 1
             if chat.isCoordinator, let spaceID = chat.projectSpaceID {
                 // (PR 4) One coordinator per project: the new agent carries on with the chat so far shown and the note
@@ -3455,6 +3461,7 @@ final class AgentPaneController {
         if failed.projectSpaceID != nil { next.setPickedModel(failed.pickedModel) }
         next.carryPicks(picks)
         if let mode { next.mustStart(in: mode) }
+        next.openingNote = failed.openingNote
         if let files { next.attachments.adopt(files) }
         return next
     }

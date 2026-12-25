@@ -1,0 +1,119 @@
+//
+//  PhoneNotes.swift
+//  AerePhoneKit
+//
+//  (iPhone, 2026-12-25) What the agents on a Mac remember across chats, on the phone (docs/features/earlier-chat-and-memory.md). The notes
+//  stay on that Mac. Only one that was written here and didn't get there waits here, while the app runs.
+//
+
+import AereAgentKit
+import Foundation
+
+/// A note as it is being written.
+public struct PhoneNoteDraft: Equatable, Hashable, Identifiable, Sendable {
+    public let id: UUID
+    /// The profile it belongs to (`RemoteNotes.Group.id`).
+    public var owner: UUID
+    /// Nil: a new one.
+    public var file: String?
+    public var name: String
+    public var text: String
+    /// Why it isn't on that Mac.
+    public var problem: String?
+
+    public init(owner: UUID, file: String? = nil, name: String = "", text: String = "") {
+        id = UUID()
+        self.owner = owner
+        self.file = file
+        self.name = name
+        self.text = text
+    }
+
+    public var isEmpty: Bool { (name + text).allSatisfy(\.isWhitespace) }
+}
+
+/// What came of asking for a note's text.
+public enum PhoneNoteText: Equatable, Sendable {
+    case text(String)
+    /// It was deleted there.
+    case gone
+    case noAnswer
+}
+
+extension PhoneLink {
+    /// Shown while the person looks at them, and for the page before it. Until the task is cancelled.
+    public func followNotes() async {
+        notePages += 1
+        if notePages == 1 { askForNotes() }
+        defer {
+            notePages -= 1
+            if notePages == 0, keepsNotes { ask(.notes(false)) }
+        }
+        while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) }
+    }
+
+    /// Those of that Mac, without what was deleted here a moment ago.
+    public var shownNotes: RemoteNotes? {
+        notes.map { notes in
+            var notes = notes
+            for index in notes.groups.indices { let owner = notes.groups[index].id; notes.groups[index].notes.removeAll { goingNotes.contains(PhoneNotePlace(owner: owner, file: $0.file)) } }
+            return notes
+        }
+    }
+
+    public func text(of file: String, owner: UUID) async -> PhoneNoteText {
+        guard isOn, keepsNotes else { return .noAnswer }
+        let id = UUID().uuidString
+        return await withCheckedContinuation { continuation in
+            readings[id] = continuation
+            ask(.note(id: id, owner: owner, file: file))
+            let seconds = 10 * second
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(seconds))
+                self?.readings.removeValue(forKey: id)?.resume(returning: .noAnswer)
+            }
+        }
+    }
+
+    /// Saved while the person goes on. One that didn't get there waits in `unsavedNotes`.
+    public func save(_ draft: PhoneNoteDraft) {
+        unsavedNotes.removeAll { $0.id == draft.id }
+        guard !draft.isEmpty else { return }
+        Task {
+            guard let problem = await press({ .changeNote(id: $0, .save(owner: draft.owner, file: draft.file, name: draft.name, text: draft.text)) }) else { return }
+            var draft = draft
+            draft.problem = problem
+            unsavedNotes.append(draft)
+        }
+    }
+
+    public func dropUnsavedNote(_ id: UUID) { unsavedNotes.removeAll { $0.id == id } }
+
+    /// It is gone here at once, and back if that Mac couldn't. Returns why.
+    public func deleteNote(_ file: String, owner: UUID) async -> String? {
+        let place = PhoneNotePlace(owner: owner, file: file)
+        goingNotes.insert(place)
+        defer { goingNotes.remove(place) }
+        return await press { .changeNote(id: $0, .delete(owner: owner, file: file)) }
+    }
+
+    public func putNoteBack(_ file: String, owner: UUID) async -> String? {
+        await press { .changeNote(id: $0, .putBack(owner: owner, file: file)) }
+    }
+
+    /// Whether chats there remember.
+    public func setRemembering(_ on: Bool) async -> String? { await press { .changeNote(id: $0, .remember(on)) } }
+
+    func askForNotes() { if notePages > 0, keepsNotes { ask(.notes(true)) } }
+
+    func endReadings() {
+        let waiting = readings.values
+        readings = [:]
+        waiting.forEach { $0.resume(returning: .noAnswer) }
+    }
+}
+
+struct PhoneNotePlace: Hashable {
+    var owner: UUID
+    var file: String
+}

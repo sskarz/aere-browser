@@ -174,7 +174,45 @@ public final class PhoneDemo: @unchecked Sendable {
             guard let state = streams[one.id]?.chat.state, var row = thread(one.id, state.title, minutes: 0) else { return nil }
             (row.agent, row.agentName, row.since) = (state.agent, state.agentName, one.since)
             return row
-        }, takesPicks: true, saysUsage: true)
+        }, takesPicks: true, saysUsage: true, keepsNotes: true, switchesAgents: true)
+    }
+
+    // MARK: Notes
+
+    private static let owner = UUID()
+    private var remembers = true
+    private var followsNotes = false
+    private var notes: [(note: RemoteNote, text: String)] = [
+        ("writing-style.md", "Writing style", "Short sentences, no exclamation marks. Sign as M.", "Claude Code", 0.6),
+        ("photo-folders.md", "Photo folders", "Day first, then the camera, then the number.\n\nThe old names are kept in old-names.txt.", "Claude Code", 2),
+        ("the-fan.md", "The fan", "It is loud when the backup runs at 11 PM. Nothing is broken.", "Codex", 50),
+        ("garden.md", "Garden", "Two beds, 1.2 by 3 m. No mint: it takes over.", nil, 96),
+    ].map { file, name, text, agent, hours in
+        (RemoteNote(file: file, name: name, line: PhoneDemo.line(of: text), by: agent.map { "Saved by \($0)" } ?? "Saved by you", changed: Date().addingTimeInterval(-3600 * hours)), text)
+    }
+    private var binned: [String: (note: RemoteNote, text: String)] = [:]
+
+    private static func line(of text: String) -> String { RemoteNames.oneLine(String(text.split(whereSeparator: \.isNewline).first ?? ""), limit: 150) }
+
+    private func sayNotes() {
+        if followsNotes { line?.send(.notes(RemoteNotes(isOn: remembers, groups: [.init(id: Self.owner, notes: notes.map(\.note))]))) }
+    }
+
+    private func change(_ change: RemoteNoteChange) {
+        switch change {
+        case .remember(let on): remembers = on
+        case .delete(_, let file):
+            guard let index = notes.firstIndex(where: { $0.note.file == file }) else { break }
+            binned[file] = notes.remove(at: index)
+        case .putBack(_, let file):
+            if let old = binned.removeValue(forKey: file) { notes.append(old) }
+        case .save(_, let file, let name, let text):
+            let name = name.isEmpty ? RemoteNames.oneLine(Self.line(of: text), limit: 40) : name
+            notes.removeAll { $0.note.file == file }
+            notes.append((RemoteNote(file: file ?? UUID().uuidString.lowercased() + ".md", name: name, line: Self.line(of: text), by: "Saved by you", changed: Date()), text))
+        }
+        notes.sort { ($0.note.changed ?? .distantPast) > ($1.note.changed ?? .distantPast) }
+        sayNotes()
     }
 
     // MARK: Usage
@@ -214,6 +252,13 @@ public final class PhoneDemo: @unchecked Sendable {
         case .usage:
             line?.send(.usage(RemoteUsage(agent: "codex", isComing: true)))
             queue.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.line?.send(.usage(Self.limits(of: "codex"))) }
+        case .notes(let follows):
+            followsNotes = follows
+            sayNotes()
+        case .note(let id, _, let file): line?.send(.note(id: id, text: notes.first { $0.note.file == file }?.text))
+        case .changeNote(let press, let change):
+            self.change(change)
+            done(press)
         case .folders(let id, let path): line?.send(.folders(id: id, Self.folders(path)))
         case .option(let press, let chat, let option, let value):
             var options = options(of: chat)
@@ -242,6 +287,8 @@ public final class PhoneDemo: @unchecked Sendable {
                 state.folder = RemoteFolderLook.short(RemoteFolderLook.whole(folder, home: Self.home), home: Self.home)
                 if setup?.ownCopy == true { state.isOwnCopy = true }
             }
+            let before = setup?.goesOnFrom.flatMap { streams[$0]?.chat }
+            if let before { (state.title, state.folder, state.isOwnCopy, state.earlier) = (before.state.title, before.state.folder, before.state.isOwnCopy, before.id) }
             let options = (usual[state.agent] ?? []).map { option in
                 var option = option
                 if let value = setup?.picks[option.id], option.takes(value) { option.value = value }
@@ -251,12 +298,18 @@ public final class PhoneDemo: @unchecked Sendable {
             // As on a real Mac: the next one starts the same, but the mode is each chat's own.
             usual[state.agent] = zip(usual[state.agent] ?? [], options).map { $0.kind == "mode" ? $0 : $1 }
             sayUsual()
-            streams[chat] = RemoteStream(RemoteChat(id: chat, project: RemoteWire.noProject, revision: 1, state: state, entries: [Self.entry(1, "user", text)]))
+            var entries = [Self.entry(1, "user", text)]
+            if let before {
+                var note = Self.entry(0, "user", "Picking up from \"\(before.state.title)\" (\(before.state.agentName)).")
+                note.from = "your chat with " + before.state.agentName
+                entries.insert(note, at: 0)
+            }
+            streams[chat] = RemoteStream(RemoteChat(id: chat, project: RemoteWire.noProject, revision: 1, state: state, entries: entries))
             plain.insert((chat, Date()), at: 0)
             // It may be on screen already.
             streams[chat].map { line?.send(.chat($0.chat)) }
             sayOptions(of: chat)
-            work(in: chat, step: "Reading your message", then: "Hello! This Mac is only here to look around with: on yours, an agent would start now.")
+            work(in: chat, step: before == nil ? "Reading your message" : "Looked up the earlier chat", then: "Hello! This Mac is only here to look around with: on yours, an agent would start now.")
         case .answer(let press, let chat, _, let option, _):
             done(press)
             guard streams[chat]?.chat.state.ask != nil else { return }

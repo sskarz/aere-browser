@@ -116,4 +116,41 @@ final class PhoneDemoTests: XCTestCase {
         link.watch(chat)
         await wait("the chat") { link.fullness(of: chat) != nil }
     }
+
+    @MainActor func testItsNotesAndAnotherAgentInAChat() async throws {
+        let macs = PhoneDemo.macs(), link = macs.links[0]
+        func wait(_ what: String, _ isSo: () -> Bool) async {
+            let end = Date().addingTimeInterval(8)
+            while !isSo() { guard Date() < end else { return XCTFail("never: \(what)") }; try? await Task.sleep(for: .milliseconds(5)) }
+        }
+        let page = Task { await link.followNotes() }
+        defer { page.cancel() }
+        macs.wake()
+        await wait("notes") { link.shownNotes?.count == 4 }
+        let owner = try XCTUnwrap(link.shownNotes?.groups.first?.id)
+        link.save(PhoneNoteDraft(owner: owner, text: "Milk\nand bread"))
+        await wait("a new one") { link.shownNotes?.groups[0].notes.first?.name == "Milk" }
+        let file = try XCTUnwrap(link.shownNotes?.groups[0].notes.first?.file)
+        let text = await link.text(of: file, owner: owner)
+        XCTAssertEqual(text, .text("Milk\nand bread"))
+        let deleted = await link.deleteNote(file, owner: owner)
+        XCTAssertNil(deleted)
+        XCTAssertEqual(link.shownNotes?.count, 4)
+        let back = await link.putNoteBack(file, owner: owner)
+        XCTAssertNil(back)
+        await wait("back") { link.shownNotes?.count == 5 }
+        _ = await link.setRemembering(false)
+        await wait("off") { link.shownNotes?.isOn == false }
+
+        let old = try XCTUnwrap(link.plainChats?.first)
+        link.watch(old.id)
+        await wait("it can") { link.mayGoOn(from: old.id) }
+        let new = link.startChat(agent: "codex", text: "And on Monday?", goesOnFrom: old.id)
+        link.watch(new)
+        await wait("an answer") { link.chats[new]?.entries.last?.kind == "agent" }
+        XCTAssertEqual(link.chats[new]?.state.earlier, old.id)
+        XCTAssertEqual(link.chats[new]?.state.title, old.title)
+        XCTAssertEqual(link.chats[new]?.entries.first.flatMap(PhoneText.agentBefore), "Claude Code")
+        XCTAssertEqual(link.thread(new)?.agentName, "Codex")
+    }
 }

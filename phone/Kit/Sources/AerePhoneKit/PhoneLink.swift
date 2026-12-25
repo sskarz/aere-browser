@@ -166,7 +166,23 @@ public final class PhoneLink: Identifiable {
     @ObservationIgnored private var picks = 0
     @ObservationIgnored private var lookings: [String: CheckedContinuation<RemoteFolders?, Never>] = [:]
 
+    /// (PhoneNotes.swift) That Mac's notes can be read and changed from here.
+    public private(set) var keepsNotes = false
+    var notes: RemoteNotes?
+    /// Those that didn't get there.
+    public internal(set) var unsavedNotes: [PhoneNoteDraft] = []
+    /// Being deleted.
+    var goingNotes: Set<PhoneNotePlace> = []
+    /// Pages on screen that show them.
+    @ObservationIgnored var notePages = 0
+    @ObservationIgnored var readings: [String: CheckedContinuation<PhoneNoteText, Never>] = [:]
+
+    /// A chat outside projects can go on there with another agent (`startChat`).
+    public private(set) var switchesAgents = false
+
     @ObservationIgnored private let world: PhoneWorld
+    /// How long a second of waiting takes.
+    var second: Double { world.second }
     /// While it is being set up: the link's ten-minute key, and the lasting one that Mac is asked to take.
     @ObservationIgnored private var setupKey: Data?
     @ObservationIgnored private let newKey: RemoteSSHKey?
@@ -314,6 +330,7 @@ public final class PhoneLink: Identifiable {
         drafts = old.drafts
         outgoing = old.undelivered + outgoing
         unstarted = old.unstarted
+        unsavedNotes = old.unsavedNotes
         mac.alertKey = old.mac.alertKey
         old.mac.alertKey = nil
     }
@@ -511,6 +528,7 @@ public final class PhoneLink: Identifiable {
         digits = nil
         saidYes = false
         endLookings()
+        endReadings()
         guard isFresh else { return }
         isFresh = false
         comingOptions = []
@@ -655,6 +673,10 @@ public final class PhoneLink: Identifiable {
             mac.usage = new.saysUsage == true ? mac.usage ?? [:] : nil
             // The page was opened before that Mac said that it can.
             if usagePages > 0, !isFresh { askForUsage() }
+            keepsNotes = new.keepsNotes == true
+            switchesAgents = new.switchesAgents == true
+            if !keepsNotes { notes = nil }
+            if !isFresh { askForNotes() }
             if let addresses = new.addresses { mac.take(addresses: addresses) }
             if let about = new.about, mac.direct != nil {
                 mac.kind = RemoteMachineKind(said: about.kind).rawValue
@@ -696,6 +718,8 @@ public final class PhoneLink: Identifiable {
                 if new.isComing != true || !new.limits.isEmpty || new.needsSignIn == true { mac.usage?[new.agent] = new }
                 onKeep?()
             }
+        case .notes(let new): notes = new
+        case .note(let id, let text): readings.removeValue(forKey: id)?.resume(returning: text.map(PhoneNoteText.text) ?? .gone)
         case .folders(let id, let folders): lookings.removeValue(forKey: id)?.resume(returning: folders)
         // For Macs only.
         case .port, .browse, .stopBrowsing, .browsingDone, .browsingOpen, .pong: break
@@ -703,7 +727,7 @@ public final class PhoneLink: Identifiable {
         }
     }
 
-    private func ask(_ request: RemoteRequest) { if isOn { pipe?.send(RemoteWire.line(request)) } }
+    func ask(_ request: RemoteRequest) { if isOn { pipe?.send(RemoteWire.line(request)) } }
 
     // MARK: Chats on screen
 
@@ -927,13 +951,20 @@ public final class PhoneLink: Identifiable {
     /// Starts a chat outside projects with its first message, which mustn't be empty. Returns the id it has from now on, here and there, so
     /// that its page can be opened at once. `agent`: one of `agents`; nil: that Mac picks. `folder`: a path there (`folders`); nil: none.
     /// `ownCopy`: for a git folder (`RemoteFolders.Folder.isGit`); nil: as that Mac did last. `picks`: what the person changed in
-    /// `options(for:)`, by `RemoteOption.id`. All but the agent only where `takesPicks` is true.
+    /// `options(for:)`, by `RemoteOption.id`. All but the agent only where `takesPicks` is true. `goesOnFrom`: a chat of that Mac outside
+    /// projects that this one goes on from, where that one worked: only where `mayGoOn(from:)`.
     @discardableResult
-    public func startChat(agent: String?, text: String, folder: String? = nil, ownCopy: Bool? = nil, picks: [String: String] = [:]) -> UUID {
-        let chat = UUID(), setup = picks.isEmpty && ownCopy == nil ? nil : RemoteChatSetup(picks: picks, ownCopy: ownCopy)
+    public func startChat(agent: String?, text: String, folder: String? = nil, ownCopy: Bool? = nil, picks: [String: String] = [:], goesOnFrom: UUID? = nil) -> UUID {
+        let chat = UUID(), setup = picks.isEmpty && ownCopy == nil && goesOnFrom == nil ? nil : RemoteChatSetup(picks: picks, ownCopy: ownCopy, goesOnFrom: goesOnFrom)
         send(Outgoing(id: UUID(), project: RemoteWire.noProject, chat: chat, text: text.trimmingCharacters(in: .whitespacesAndNewlines), startsChat: true,
                       start: Start(agent: agent, folder: folder, setup: setup)))
         return chat
+    }
+
+    /// Whether another agent can take over this chat now: it is there, awake, and its agent isn't in the middle of something.
+    public func mayGoOn(from chat: UUID) -> Bool {
+        guard isOn, switchesAgents, (agents?.count ?? 0) > 1, let there = chats[chat], there.project == RemoteWire.noProject, there.state.closed == nil else { return false }
+        return there.state.ask == nil && !PhoneText.canStop(there.state) && !["starting", "working", "waiting", "needsYou"].contains(there.state.status) && !outgoing.contains { $0.chat == chat }
     }
 
     private func send(_ new: Outgoing) {

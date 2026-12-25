@@ -114,6 +114,7 @@ enum EarlierChats {
         let rows = own.compactMap { row(of: $0, agent: agent) }
         guard has(key) || !rows.isEmpty else { return }
         carryingOn.insert(to)
+        before[to] = key == to ? before[key] : key
         let part = EarlierChatRecord.Part(key: key, agent: agent, title: title, until: Date(), rows: rows)
         let old = file(of: key), new = file(of: to), folder = folder
         queue.async {
@@ -135,6 +136,11 @@ enum EarlierChats {
     static func isNote(text: String) -> Bool { text.hasPrefix(noteStart) || text.contains(EarlierChatTool.pointer) }
     static let noteStart = "Picking up from \""
 
+    /// How a note ends that the person's message follows in the same turn (`AgentPaneChat.openingNote`).
+    static let messageFollows = "What the person writes next comes right after this note."
+    static func endOfOpeningNote(in text: String) -> String.Index? { text.hasPrefix(noteStart) ? text.range(of: messageFollows)?.upperBound : nil }
+    static func isWholeOpeningNote(_ text: String) -> Bool { endOfOpeningNote(in: text) == text.endIndex }
+
     /// Whether a message from `from` is the note a chat that carries on begins with.
     static func isNote(from: String?) -> Bool {
         guard let from else { return false }
@@ -150,6 +156,7 @@ enum EarlierChats {
         guard old != new, has(old) else { return }
         carryingOn.remove(old)
         carryingOn.insert(new)
+        before[new] = before.removeValue(forKey: old)
         let from = file(of: old), to = file(of: new)
         queue.async {
             try? FileManager.default.removeItem(at: to)
@@ -199,6 +206,21 @@ enum EarlierChats {
 
     // MARK: Reading
 
+    /// The chat that `key` carries on from. Nil also while its record is still being read: `ProjectSpaces.changed` follows.
+    static func chat(before key: UUID) -> UUID? {
+        guard has(key) else { return nil }
+        if let known = before[key] { return known }
+        before[key] = .some(nil)
+        Task {
+            guard let last = await record(key)?.parts.last(where: { $0.key != key })?.key, before[key] == .some(nil) else { return }
+            before[key] = last
+            ProjectSpaces.changed()
+        }
+        return nil
+    }
+    /// Inner nil: looked at, and there is none.
+    private static var before: [UUID: UUID?] = [:]
+
     static func record(_ key: UUID) async -> EarlierChatRecord? {
         guard has(key) else { return nil }
         let file = file(of: key)
@@ -216,6 +238,7 @@ enum EarlierChats {
     static func resetForTests() {
         flushNow()
         found = nil
+        before = [:]
         deleted.withLock { $0 = [] }
     }
 

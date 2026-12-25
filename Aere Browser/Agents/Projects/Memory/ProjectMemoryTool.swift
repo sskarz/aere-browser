@@ -245,7 +245,8 @@ enum ProjectMemoryTool {
                                line: overview.index == nil ? "Not written yet" : lines, isIndex: true))
         }
         for note in overview.notes {
-            items.append(.init(file: note.file, name: note.name, detail: note.description, line: personLine(note), isRule: note.isRule))
+            items.append(.init(file: note.file, name: note.name, detail: note.description, line: personLine(note), isRule: note.isRule,
+                               who: who(note), changed: note.at == .distantPast ? nil : note.at))
         }
         shown[project] = (stamp, items)
         return items
@@ -263,14 +264,17 @@ enum ProjectMemoryTool {
     /// "Saved by t3 (Claude Code) · Dec 17, 9:15 AM", "Your rule · Dec 17", "Changed outside Aere · Dec 17".
     static func personLine(_ note: ProjectMemoryStore.Note) -> String {
         let when = note.at == .distantPast ? nil : note.at.formatted(.dateTime.month(.abbreviated).day().hour().minute())
-        let who: String = switch note.by {
+        return when.map { "\(who(note)) · \($0)" } ?? who(note)
+    }
+
+    private static func who(_ note: ProjectMemoryStore.Note) -> String {
+        switch note.by {
         case nil: "Changed outside Aere"
         case let by? where by.isPerson: note.isRule ? "Your rule" : "Saved by you"
         case let by? where by.isTidy: "Tidied in the background"
         case let by? where by.label == ProjectMemoryAuthor.chatLabel: "Saved by \(by.agent ?? "an agent")"
         case let by?: "Saved by \(by.line)"
         }
-        return when.map { "\(who) · \($0)" } ?? who
     }
 
     static func resetForTests() {
