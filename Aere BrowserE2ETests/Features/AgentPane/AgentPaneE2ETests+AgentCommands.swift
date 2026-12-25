@@ -240,15 +240,15 @@ extension AgentPaneE2ETests {
         let (controller, window) = try paneWindow()
         _ = try await paneOpenChat(rig, in: controller, window: window)
         let panes = controller.agentPaneController
-        try await paneSend("Look at the README", controller: controller, window: window)
         let first = try XCTUnwrap(panes.chat)
+        first.profileID = UUID()  // as when the window went to another profile's Space meanwhile
+        try await paneSend("Look at the README", controller: controller, window: window)
         _ = await waitUntil(timeout: 5) { first.phase == .ready && first.entries.count >= 2 && !first.configOptions.isEmpty }
         first.setOption("mode", value: "plan")
         _ = await waitUntil(timeout: 5) { first.configOptions.first { $0.id == "mode" }?.currentValue == "plan" }
         first.setOption("model", value: "opus")
         _ = await waitUntil(timeout: 5) { first.configOptions.first { $0.id == "model" }?.currentValue == "opus" }
         XCTAssertEqual(first.shownPicks["mode"], "plan")
-        first.profileID = UUID()  // as when the window went to another profile's Space meanwhile
         XCTAssertTrue(first.rest())
         rig.launcher.startErrorsByKind[.claude] = .timedOut("session/load")
         XCTAssertTrue(first.send("Ship the fix", context: [], contextNames: nil))
