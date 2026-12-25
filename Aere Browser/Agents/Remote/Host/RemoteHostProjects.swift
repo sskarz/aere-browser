@@ -127,7 +127,7 @@ enum RemoteHostProjects {
         switch RemoteHostChats.find(key) {
         case nil: break
         // It is there already. The same message was only sent again; another one (changed there after the line dropped) is for that chat.
-        case .live(let chat)?: return isFirst(text, of: chat) ? nil : RemoteHostActions.write(text, to: chat)
+        case .live(let chat)?: return isFirst(text, of: chat) && chat.unsentText == nil ? nil : RemoteHostActions.write(text, to: chat)
         case .asleep(let saved)?: return await wake(saved, for: text)
         case .saved?: return nil
         }
@@ -148,6 +148,7 @@ enum RemoteHostProjects {
         guard let chat = pane.startChat(choice, workplace: place, firstMessage: (text, nil), shows: false) else { return RemoteHostActions.couldNotStart }
         // Nothing went out under its first key yet: it starts with the next turn of the main loop.
         chat.keepGivenKey(key)
+        chat.isFromAfar = true
         // As picked in the box before the agent said what it has: only what it offered last time.
         RemoteHostOptions.setUp(chat, with: picks, from: offered)
         ProjectSpaces.changed()
@@ -156,7 +157,7 @@ enum RemoteHostProjects {
 
     private static func isFirst(_ text: String, of chat: AgentPaneChat) -> Bool {
         let said = chat.entries.lazy.compactMap { if case .user(let text, _) = $0.kind { text } else { nil } }.first
-        return (said ?? chat.queuedMessages.first?.text).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) == text } ?? true
+        return (said ?? chat.queuedMessages.first?.text).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) == text } ?? !chat.hasFailed
     }
 
     /// A chat that isn't open here any more, for a message to it: its agent brings it back.

@@ -1668,7 +1668,11 @@ extension AgentPaneE2ETests {
         let panes = controller.agentPaneController
         rig.launcher.historyByKind[.codex] = ["old-long", "old-broken"].map { AgentChatSessionSummary(id: $0, title: "", cwd: nil, updatedAt: nil) }
         rig.launcher.replay["old-long"] = (0..<40).map { ("Question \($0)", "Answer \($0)") }
-        try XCTSkipUnless(panes.readyChoices.contains { $0.kind == .codex }, "Codex isn't one of the stand-ins")
+        rig.launcher.choiceList = rig.launcher.choiceList.filter { $0.kind != .codex }
+            + [AgentPaneAgentChoice(kind: .codex, displayName: "Codex", isAvailable: true, unavailableReason: nil, models: [])]
+        panes.forgetChoicesForTests()
+        _ = await panes.findAgents(within: 5)
+        XCTAssertTrue(panes.readyChoices.contains { $0.kind == .codex }, "another agent than the one used last")
         func old(_ session: String) -> AgentPaneLastChat {
             var chat = AgentPaneLastChat(kind: .codex, sessionID: session, cwd: nil, title: session)
             chat.profileID = controller.currentSpace.profileID
@@ -1774,7 +1778,8 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(chat.permissionOption?.currentValue, other)
     }
 
-    /// (iPhone, 2026-12-25) Its agent failed before it listed its settings: the next message started a chat in Settings' mode, on its model.
+    /// (iPhone, 2026-12-25) Its agent failed before the first message went: the chat was gone for the phone, with that message, and the next one
+    /// got "gone". Now it is listed with why, and both go, in the mode and on the model picked for it.
     func testWhatThePhonePickedOutlivesAnAgentThatFailsAtOnce() async throws {
         let (rig, controller, _, _, _, _) = try await machinesRig()
         let panes = controller.agentPaneController
@@ -1791,12 +1796,19 @@ extension AgentPaneE2ETests {
             _ = await waitUntil(timeout: 8) { panes.chats.contains { $0.projectKey == key && $0.hasFailed } }
             let failed = try XCTUnwrap(panes.chats.first { $0.projectKey == key })
             XCTAssertTrue(failed.hasFailed && failed.configOptions.isEmpty)
+            phone.ask(.watch(chat: key, have: nil, most: nil))
+            _ = await waitUntil(timeout: 5) { phone.chatNow?.id == key && phone.projects.last?.chats?.contains { $0.id == key } == true }
+            XCTAssertEqual(phone.projects.last?.chats?.first { $0.id == key }?.group, "needsYou")
+            XCTAssertEqual(phone.chatNow?.state.waiting, ["Plan the garden"], "what was written isn't lost")
+            XCTAssertFalse(String(describing: phone.chatNow?.entries).contains("in the box"), "there is no box of this Mac's on the phone")
             rig.launcher.startErrorsByKind = [:]
             rig.launcher.optionsByKind[.claude] = second
             phone.ask(.send(id: "again-\(key)", project: RemoteWire.noProject, chat: key, text: "Plan it now"))
             _ = await waitUntil(timeout: 8) { panes.chats.contains { $0.projectKey == key && $0 !== failed && $0.phase == .ready && $0.entries.count >= 2 } }
             let next = try XCTUnwrap(panes.chats.first { $0.projectKey == key })
             XCTAssertFalse(next === failed)
+            XCTAssertEqual(phone.answer(to: "again-\(key)"), .some(nil))
+            XCTAssertEqual(next.entries.compactMap { if case .user(let text, _) = $0.kind { text } else { nil } }, ["Plan the garden\n\nPlan it now"], "once, both")
             return next
         }
 

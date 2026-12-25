@@ -58,7 +58,8 @@ enum RemoteHostChats {
     }
 
     private static func isShownPlain(_ chat: AgentPaneChat) -> Bool {
-        chat.projectSpaceID == nil && !chat.isNewChat && chat.phase != .closed && ProjectSpaces.controller(of: chat)?.browser?.isIncognito != true
+        // One whose agent failed before the first message went has nothing in it, but whoever wrote that has to hear of it.
+        chat.projectSpaceID == nil && (!chat.isNewChat || chat.retryNoticeID != nil) && chat.phase != .closed && ProjectSpaces.controller(of: chat)?.browser?.isIncognito != true
     }
 
     private static func group(_ kind: AgentPaneChatStatus.Kind) -> String {
@@ -131,7 +132,7 @@ enum RemoteHostChats {
         case .live(let chat):
             // While its agent brings back what was said, only that it is being opened: all of it follows at once (`RemoteHost.refresh`).
             let isComingBack = chat.projectSpaceID == nil && chat.resume != nil && !chat.hasBeenReady && chat.phase == .starting
-            return RemoteChat(id: key, project: chat.projectSpaceID ?? RemoteWire.noProject, revision: 1, state: state(of: chat), entries: isComingBack ? [] : chat.entries.map(RemoteOut.entry),
+            return RemoteChat(id: key, project: chat.projectSpaceID ?? RemoteWire.noProject, revision: 1, state: state(of: chat), entries: isComingBack ? [] : chat.entries.map { RemoteOut.entry(said($0, in: chat)) },
                               isCut: chat.droppedEntries > 0).fitted()
         case .saved(let record):
             let entries = ProjectChatStore.kinds(record.entries).enumerated().map { index, saved in
@@ -157,10 +158,20 @@ enum RemoteHostChats {
         }
     }
 
+    /// "Your message is back in the box below" is about this Mac's box.
+    private static func said(_ entry: AgentPaneEntry, in chat: AgentPaneChat) -> AgentPaneEntry {
+        guard case .notice(AgentPaneChat.unsentNotice, let isProblem) = entry.kind else { return entry }
+        var entry = entry
+        let isWaiting = chat.isFromAfar && chat.unsentText != nil
+        entry.kind = .notice(text: isWaiting ? "Your message wasn't sent yet. It goes with your next one." : "Your message wasn't sent.", isProblem: isProblem)
+        return entry
+    }
+
     private static func state(of chat: AgentPaneChat) -> RemoteChatState {
         let status = ProjectSpaces.status(of: chat)
         let started = chat.turnStartedAt
         let waiting = chat.personQueue.items.map(\.text) + chat.queuedMessages.filter { AgentPaneChat.isThePersons($0.from) }.map(\.text)
+            + (chat.isFromAfar ? [chat.unsentText].compactMap(\.self) : [])
         var closed: String?
         // A message starts it again (`RemoteHostActions.write`), as long as its agent is there.
         if case .failed(let why) = chat.phase, ProjectSpaces.controller(of: chat)?.canOpen(chat.choice.kind) != true { closed = why }

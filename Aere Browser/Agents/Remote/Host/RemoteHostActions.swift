@@ -108,6 +108,11 @@ enum RemoteHostActions {
         if case .failed(let why) = chat.phase {
             // Its agent crashed or never started. From afar this message is the only way to start it again.
             guard let next = ProjectSpaces.controller(of: chat)?.startAgain(forRemote: chat) else { return "This chat stopped: \(why)" }
+            // What was written there before and never went goes along.
+            if chat.isFromAfar, let unsent = chat.takeUnsentText() {
+                let all = unsent == text ? text : unsent + "\n\n" + text
+                return next.deliver(all, from: nil) ? nil : "This chat can't take a message right now."
+            }
             chat = next
         }
         if chat.acceptsQueuedMessage {

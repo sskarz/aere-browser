@@ -3242,13 +3242,15 @@ final class AgentPaneController {
         // What the person wrote here and didn't go: queued, waiting for a start, or only typed (the panel keeps its own by the thread's key).
         let queued = failed.takeDraftToRestore()
         queued.map { failed.putBackIntoBox($0.files) }
-        let words = [failed.takeUnsentText(), queued?.text, wasInPanel ? nil : takeDraft(of: failed)].compactMap { $0 }.filter { !$0.isEmpty }
+        // (Those from the other device go with its message: `RemoteHostActions.write`.)
+        let words = [failed.isFromAfar ? nil : failed.takeUnsentText(), queued?.text, wasInPanel ? nil : takeDraft(of: failed)].compactMap { $0 }.filter { !$0.isEmpty }
         keepsPanel = wasInPanel
         let next = startAgain(failed, words: "", shows: false)
         keepsPanel = false
         if let next {
             // The device goes on showing it under the same key.
             if next.projectSpaceID == nil { next.keepGivenKey(key) }
+            next.isFromAfar = failed.isFromAfar
         }
         let shown = next ?? failed
         if wasHere { select(shown) } else if wasInPanel, let next {
