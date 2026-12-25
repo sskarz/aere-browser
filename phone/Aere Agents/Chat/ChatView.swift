@@ -121,8 +121,8 @@ struct ChatView: View {
             .id(entries.isEmpty)
         }
         .modifier(ComesLate(waits: chat.map { link.earlier(of: $0) != nil } == true))
-        .opacity(app.leaving != nil && app.leaving?.chat == chat ? 0 : 1)
-        .animation(.fade, value: app.leaving?.chat)
+        .opacity(app.goingOn != nil && app.goingOn?.chat == chat ? 0 : 1)
+        .animation(.fade, value: app.goingOn?.chat)
         .scrollDismissesKeyboard(.interactively)
         .overlay { SetupVeil(isDark: setup != nil, isOn: setup != nil) { Keyboard.putAway(); setup = nil } }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -223,7 +223,7 @@ private struct WriteBox: View {
     private var isEmpty: Bool { draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
-        let state = chat.flatMap { link.chats[$0]?.state }, next = app.nextAgent(of: chat), after = app.leaving.flatMap { $0.chat == chat ? link.start(of: $0.next) : nil }, agent = nextKind(next) ?? after?.agent ?? state?.agent ?? chat.flatMap { link.thread($0)?.agent }
+        let state = chat.flatMap { link.chats[$0]?.state }, next = app.nextAgent(of: chat), after = app.goingOn.flatMap { $0.chat == chat ? link.start(of: $0.next) : nil }, agent = nextKind(next) ?? after?.agent ?? state?.agent ?? chat.flatMap { link.thread($0)?.agent }
         // Of a new chat its Mac hasn't got yet: what was picked for it here.
         let start = state != nil ? nil : chat.flatMap { link.start(of: $0) }, isOwnCopy = state?.isOwnCopy ?? start?.setup?.ownCopy
         let options = next == nil ? chat.flatMap { link.options(in: $0) } ?? [] : app.options(of: next), folder = (state?.folder ?? start?.folder).map { RemoteFolders.Folder(path: $0, name: ($0 as NSString).lastPathComponent) }
