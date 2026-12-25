@@ -28,6 +28,40 @@ extension AgentPaneUnitTests {
     }
 
     /// A chat that only planned comes back planning; one that never asked comes back as a new chat does.
+    /// (iPhone, 2026-12-25) A phone puts no chat in a mode that never asks, or that Aere knows nothing about.
+    func testTheModesAPhoneMayPick() {
+        func allowed(_ modes: [(String, String)], usual: String?) -> [String] {
+            modes.filter { AgentPanePermissionDefault.mayBePickedFromAfar(.init(value: $0.0, name: $0.1), usual: usual) }.map(\.0)
+        }
+        XCTAssertEqual(allowed([("auto", "Auto"), ("default", "Manual"), ("acceptEdits", "Accept Edits"), ("plan", "Plan"), ("dontAsk", "Don\u{2019}t Ask"), ("bypassPermissions", "Bypass Permissions")], usual: "auto"),
+                       ["auto", "default", "acceptEdits", "plan"], "Claude Code")
+        XCTAssertEqual(allowed([("config", "Your Codex config"), ("read-only", "Read only"), ("auto", "Auto"), ("full-access", "Full access")], usual: "config"),
+                       ["read-only", "auto"], "Codex: its own settings may say never")
+        XCTAssertEqual(allowed([("build", "build"), ("plan", "plan"), ("mine", "mine")], usual: "build"), ["build", "plan"], "OpenCode's agents: back to the usual one")
+        XCTAssertEqual(allowed([("agent", "Agent"), ("autopilot", "Autopilot"), ("plan", "Plan")], usual: "agent"), ["agent", "plan"])
+        XCTAssertEqual(allowed([("yolo", "YOLO"), ("bypass", "Bypass")], usual: "bypass"), [], "not even as the usual one")
+    }
+
+    /// What else an agent has to set may be a permission too, and a mode that is gone isn't replaced by a freer one.
+    func testWhatAPhoneIsOffered() {
+        func option(_ id: String, _ category: String?, _ values: [String], isBoolean: Bool = false) -> AgentChatConfigOption {
+            AgentChatConfigOption(id: id, name: id, category: category, currentValue: values.first ?? "false", choices: values.map { .init(value: $0, name: $0) }, isBoolean: isBoolean)
+        }
+        let model = option("model", "model", (0..<400).map { "m\($0)" }), mode = option("mode", "mode", ["default", "plan", "bypass"])
+        let offered = RemoteHostOptions.wire([model, mode, option("effort", "thought_level", ["low", "high"]), option("allow_all", "permissions", ["off", "on"]),
+                                              option("allow", nil, [], isBoolean: true), option("mode2", "mode", ["x"])], of: .copilot)
+        XCTAssertEqual(offered.map(\.id), ["model", "mode", "effort"])
+        XCTAssertEqual(offered[0].choices.count, RemoteOption.maxChoices)
+        XCTAssertEqual(offered[1].choices.filter { $0.onlyThere == true }.map(\.value), ["bypass"])
+        func problem(_ picks: [String: String], in offered: [RemoteOption]) -> String? { RemoteHostOptions.problem(with: picks, in: offered, agent: "Copilot") }
+        XCTAssertNil(problem(["model": "m1", "mode": "plan"], in: offered))
+        XCTAssertNil(problem(["model": "gone"], in: offered), "another model only answers differently")
+        XCTAssertEqual(problem(["mode": "bypass"], in: offered), RemotePhoneLimits.onlyOnTheMac)
+        XCTAssertNotNil(problem(["mode": "gone"], in: offered))
+        XCTAssertNotNil(problem(["mode": "plan"], in: []), "nobody knows what it would start in")
+        XCTAssertNil(problem([:], in: []))
+    }
+
     func testAReopenedChatsMode() {
         func option(_ values: [String], now: String) -> AgentChatConfigOption {
             AgentChatConfigOption(id: "mode", name: "Mode", category: "mode", currentValue: now, choices: values.map { .init(value: $0, name: $0) })

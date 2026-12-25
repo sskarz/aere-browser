@@ -83,6 +83,16 @@ enum AgentPanePermissionDefault: String, CaseIterable {
         return last == CodexAppServerClient.ownPermissionsID || Self.auto.match(option) == nil || allCases.contains { $0.match(option) == last } ? last : nil
     }
 
+    /// Whether a mode may be picked from a phone: one that is known to ask, or `usual`, which new chats of this agent start in anyway (OpenCode
+    /// lists its agents there). One Aere doesn't know may be one that never asks, and so may what the person's own Codex settings say.
+    static func mayBePickedFromAfar(_ choice: AgentChatConfigOption.Choice, usual: String?) -> Bool {
+        let text = (choice.value + " " + choice.name).lowercased()
+        func has(_ words: [String]) -> Bool { words.contains { text.contains($0) } }
+        guard choice.value != CodexAppServerClient.ownPermissionsID,
+              !has(["bypass", "autopilot", "yolo", "full", "never", "allow", "dont", "don't", "don\u{2019}t", "danger", "skip", "unrestricted"]) else { return false }
+        return choice.value == usual || has(["auto", "accept", "edit", "default", "ask", "manual", "read", "plan"])
+    }
+
     /// An agent's permission setting: the one in the `mode` category.
     static func option(in options: [AgentChatConfigOption]) -> AgentChatConfigOption? {
         options.first { $0.category == "mode" && !$0.isBoolean && !$0.choices.isEmpty }

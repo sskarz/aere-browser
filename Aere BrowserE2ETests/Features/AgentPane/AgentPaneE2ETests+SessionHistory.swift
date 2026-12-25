@@ -211,7 +211,7 @@ extension AgentPaneE2ETests {
         let stuck = try await startHistoryChat(codex: false, resume: AgentPaneResume(id: id, cwd: scratch.folder.path, title: nil))
         let rows = historyRows(stuck).count
         XCTAssertTrue(stuck.send("stream", context: [], contextNames: nil))
-        let told = await waitUntil(timeout: 10) { stuck.phase == .ready && self.historyRows(stuck).last?.contains("didn't go back to the mode") == true }
+        let told = await waitUntil(timeout: 10) { stuck.phase == .ready && self.historyRows(stuck).last?.contains("didn't switch to this chat's mode") == true }
         XCTAssertTrue(told, "\(historyRows(stuck))")
         XCTAssertEqual(historyRows(stuck).count, rows + 2, "the message and the line, no answer")
         XCTAssertEqual(AgentChatModes.mode(of: id, kind: .claude), "plan")

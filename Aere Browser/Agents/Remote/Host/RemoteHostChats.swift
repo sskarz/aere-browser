@@ -32,7 +32,7 @@ enum RemoteHostChats {
                 return thread
             })
         }, opensPorts: true, agents: RemoteHostProjects.agents ?? [], looksForAgents: RemoteHostProjects.agents == nil ? true : nil,
-           about: RemoteDirectCenter.shared.about, chats: plain())
+           about: RemoteDirectCenter.shared.about, chats: plain(), takesPicks: true)
     }
 
     /// To a Mac about 40 KB with every change; a phone gets only what changed (`RemoteProjects.leaveOutChats`).
@@ -172,6 +172,10 @@ enum RemoteHostChats {
                                     asksMore: max(0, chat.permissionQueue.count - 1), closed: closed)
         if chat.hasUnseenFinish || chat.turnProblem != nil { state.isUnseen = true }
         if chat.lastTurnWentWell { state.wentWell = true }
+        if let folder = chat.workplace.folder, !AereProjects.isScratchFolder(folder), !AereProjects.isThreadScratch(folder) {
+            state.folder = RemoteFolderLook.short(folder.path, home: RemoteHostProjects.home)
+            if chat.workplace.mode == .ownCopy { state.isOwnCopy = true }
+        }
         return state
     }
 }

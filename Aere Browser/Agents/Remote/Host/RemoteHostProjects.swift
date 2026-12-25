@@ -119,7 +119,7 @@ enum RemoteHostProjects {
 
     // MARK: A chat outside projects
 
-    static func newChat(_ key: UUID, folder: String?, agent: String?, text: String) async -> String? {
+    static func newChat(_ key: UUID, folder: String?, agent: String?, text: String, setup: RemoteChatSetup? = nil) async -> String? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return "Write a message first." }
         guard text.count <= RemoteWire.maxMessageCharacters else { return "That message is too long." }
@@ -136,16 +136,20 @@ enum RemoteHostProjects {
         let ready = pane.readyChoices
         guard let choice = ready.first(where: { $0.kind.rawValue == agent }) ?? AgentPaneAgentPicking.defaultChoice(ready, last: AgentPaneLastAgent.load())
         else { return "No agent is ready on that Mac. Set one up there first." }
+        let picks = setup?.picks ?? [:], offered = RemoteHostOptions.wire(AgentPaneOptionsMemory.predicted(for: choice.kind), of: choice.kind)
+        if let problem = RemoteHostOptions.problem(with: picks, in: offered, agent: choice.displayName) { return problem }
         var place = AgentChatWorkplace.none
         if let folder, !folder.isEmpty {
             let path = RemoteFolderLook.whole(folder, home: home), url = URL(fileURLWithPath: path, isDirectory: true)
             guard await offMain({ AgentWorkplaceMemory.isFolder(path) }) else { return "There is no folder \(RemoteFolderLook.short(path, home: home)) there." }
-            place = await ProjectSpaces.workplace(for: url, ownCopy: AgentWorkplaceMemory.mode == .ownCopy)
+            place = await ProjectSpaces.workplace(for: url, ownCopy: setup?.ownCopy ?? (AgentWorkplaceMemory.mode == .ownCopy))
             AgentWorkplaceMemory.noteRecent(url)
         }
         guard let chat = pane.startChat(choice, workplace: place, firstMessage: (text, nil), shows: false) else { return RemoteHostActions.couldNotStart }
         // Nothing went out under its first key yet: it starts with the next turn of the main loop.
         chat.keepGivenKey(key)
+        // As picked in the box before the agent said what it has: only what it offered last time.
+        RemoteHostOptions.setUp(chat, with: picks, from: offered)
         ProjectSpaces.changed()
         return nil
     }

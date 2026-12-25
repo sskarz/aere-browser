@@ -500,6 +500,8 @@ final class AgentPaneChat {
     /// The mode this chat was in and the agent hasn't gone back to yet. No message goes in another one (`goBackToMode`), and
     /// the agent's own default isn't kept as the chat's.
     private var owedMode: String?
+    /// Picked from afar before the agent said what it has (`mustStart`): the first message goes in this mode or not at all.
+    private var modeToStartIn: String?
     /// (Instant agent switch) Picks not applied by the agent yet: made in the box before the agent listed its settings,
     /// or remembered picks on their way to it. The chips show them meanwhile, so nothing flips back and forth.
     private var pendingPicks: [String: String] = [:]
@@ -2564,7 +2566,7 @@ final class AgentPaneChat {
                     return
                 }
                 guard isInItsMode else {
-                    throw AgentChatError.notReady("\(chat.choice.displayName) didn't go back to the mode this chat was in, so your message wasn't sent. Send it again, or pick a mode first.")
+                    throw AgentChatError.notReady("\(chat.choice.displayName) didn't switch to this chat's mode, so your message wasn't sent. Send it again, or pick a mode first.")
                 }
                 chat.sessionOnDisk = true
                 chat.keepMode()
@@ -3344,7 +3346,7 @@ final class AgentPaneChat {
             AgentChatModes.set(value, of: session, kind: kind)
         }
         // Whichever mode the person picks, the chat no longer waits for the one it was in.
-        if owedMode != nil, id == permissionOption?.id { owedMode = nil }
+        if id == permissionOption?.id { (owedMode, modeToStartIn) = (nil, nil) }
         // (Instant agent switch) Picked from last time's list while the agent starts: kept, shown, and applied with the
         // remembered picks once the agent lists its settings.
         if beforeFirstList, changingOption == nil,
@@ -3441,6 +3443,9 @@ final class AgentPaneChat {
         }
     }
 
+    /// (iPhone) Nobody sees here that the agent didn't take the mode picked there: no message goes in a freer one then.
+    func mustStart(in mode: String) { if beforeFirstList { modeToStartIn = mode } }
+
     /// The mode a reopened chat was in, for the agent's `options`.
     private func reopenedMode(in options: [AgentChatConfigOption]) -> (id: String, value: String)? {
         guard let resume, !reopenFailed, let option = AgentPanePermissionDefault.option(in: options),
@@ -3458,6 +3463,12 @@ final class AgentPaneChat {
 
     /// Before a message goes: once more the mode that the agent didn't take when the chat was opened again. False: still not.
     private func goBackToMode(_ client: any AgentChatClient) async -> Bool {
+        if let mode = modeToStartIn {
+            // Said once. A message after that goes in the mode its chips show.
+            modeToStartIn = nil
+            guard let option = AgentPanePermissionDefault.option(in: configOptions), AgentPaneOptionsMemory.isValid(mode, for: option) else { return false }
+            if option.currentValue != mode { owedMode = mode }
+        }
         guard let mode = owedMode, let option = AgentPanePermissionDefault.option(in: configOptions),
               option.choices.contains(where: { $0.value == mode }) else { owedMode = nil; return true }
         if let updated = try? await client.setConfigOption(option.id, value: mode), !updated.isEmpty { configOptions = updated }

@@ -1641,14 +1641,12 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(ProjectSpaces.allChats.filter { $0.projectKey == taxes.wireKey }.count, 1)
         XCTAssertTrue(hears("You said: And the ones from May?", in: taxes.wireKey))
 
-        // A new one, looked at before it is there. A folder is picked at the Mac.
+        // A new one, looked at before it is there.
         let new = UUID()
         phone.ask(.watch(chat: new, have: nil, most: 40))
         phone.ask(.newChat(id: "n1", chat: new, folder: nil, agent: "claude", text: "Water the ferns"))
-        phone.ask(.newChat(id: "n2", chat: UUID(), folder: "~", agent: "claude", text: "Look around"))
-        _ = await waitUntil(timeout: 8) { phone.answer(to: "n2") != nil && hears("You said: Water the ferns", in: new) }
+        _ = await waitUntil(timeout: 8) { phone.answer(to: "n1") != nil && hears("You said: Water the ferns", in: new) }
         XCTAssertEqual(phone.answer(to: "n1"), .some(nil))
-        XCTAssertEqual(phone.answer(to: "n2"), .some(RemotePhoneLimits.onlyOnTheMac))
         XCTAssertTrue(hears("You said: Water the ferns", in: new))
         _ = await waitUntil(timeout: 5) { rows().first?.id == new }
         XCTAssertEqual(rows().first?.id, new, "the newest first")
@@ -1710,6 +1708,68 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(panes.chats.count, before)
         XCTAssertTrue(AgentPaneRecentChats.load().contains { $0.sessionID == "old-broken" }, "it isn't forgotten")
         XCTAssertEqual(AgentPaneLastAgent.load(), .claude)
+    }
+
+    /// (iPhone, 2026-12-25) Model, mode, thinking and folder are picked on the phone: the agent's own lists, and never the mode that asks nobody.
+    func testThePhonePicksHowAChatWorks() async throws {
+        let (rig, controller, _, _, _, _) = try await machinesRig()
+        let panes = controller.agentPaneController
+        var options = FakePaneChatClient.sampleOptions
+        let mode = try XCTUnwrap(options.firstIndex { $0.category == "mode" }), other = try XCTUnwrap(options[mode].choices.last { $0.value != "bypassPermissions" }?.value)
+        if !options[mode].choices.contains(where: { $0.value == "auto" }) { options[mode].choices.insert(.init(value: "auto", name: "Auto"), at: 0) }
+        if !options[mode].choices.contains(where: { $0.value == "bypassPermissions" }) { options[mode].choices.append(.init(value: "bypassPermissions", name: "Bypass Permissions")) }
+        rig.launcher.optionsByKind[.claude] = options
+        AgentPaneOptionsMemory.remember(options, for: .claude)
+        let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("aere-picks-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: home.appendingPathComponent("code/fern"), withIntermediateDirectories: true)
+        RemoteHostProjects.homeOverride = home.path
+        addTeardownBlock { @MainActor in
+            AgentPaneOptionsMemory.clear()
+            AgentWorkplaceMemory.resetForTests()
+            try? FileManager.default.removeItem(at: home)
+        }
+        let phone = try await allowedPhone()
+        func offers(_ chat: UUID?) -> [RemoteOption]? {
+            phone.events.reversed().lazy.compactMap { if case .options(let said) = $0, said.agent == "claude", said.chat == chat { said.options } else { nil } }.first
+        }
+        func value(_ kind: String, of chat: UUID?) -> String? { offers(chat)?.first { $0.kind == kind }?.value }
+        _ = await waitUntil(timeout: 5) { offers(nil) != nil }
+        XCTAssertEqual(phone.projects.last?.takesPicks, true)
+        XCTAssertEqual(offers(nil)?.first { $0.kind == "mode" }?.choices.filter { $0.onlyThere == true }.map(\.value), ["bypassPermissions"])
+        let models = try XCTUnwrap(offers(nil)?.first { $0.kind == "model" }), model = try XCTUnwrap(models.choices.first { $0.value != models.value }?.value)
+        phone.ask(.folders(id: "f1", path: "~/code"))
+        _ = await waitUntil(timeout: 5) { phone.events.contains { if case .folders("f1", let found) = $0 { found.folders.map(\.name) == ["fern"] } else { false } } }
+        XCTAssertTrue(phone.events.contains { if case .folders("f1", let found) = $0 { found.folders.map(\.name) == ["fern"] } else { false } })
+
+        // The mode that never asks is refused, and nothing starts.
+        let new = UUID(), before = panes.chats.count
+        phone.ask(.newChat(id: "n1", chat: new, folder: "~/code/fern", agent: "claude", text: "Water the ferns", setup: RemoteChatSetup(picks: ["mode": "bypassPermissions"])))
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "n1") != nil }
+        XCTAssertEqual(phone.answer(to: "n1"), .some(RemotePhoneLimits.onlyOnTheMac))
+        XCTAssertEqual(panes.chats.count, before)
+
+        phone.ask(.watch(chat: new, have: nil, most: 40))
+        phone.ask(.newChat(id: "n2", chat: new, folder: "~/code/fern", agent: "claude", text: "Water the ferns", setup: RemoteChatSetup(picks: [models.id: model, "mode": other, "gone": "x"])))
+        _ = await waitUntil(timeout: 8) { phone.answer(to: "n2") != nil && value("model", of: new) == model && value("mode", of: new) == other }
+        XCTAssertEqual(phone.answer(to: "n2"), .some(nil))
+        XCTAssertEqual(value("model", of: new), model)
+        XCTAssertEqual(value("mode", of: new), other)
+        let chat = try XCTUnwrap(panes.chats.first { $0.projectKey == new })
+        _ = await waitUntil(timeout: 5) { chat.phase == .ready && chat.configOptions.first(where: \.isModel)?.currentValue == model }
+        XCTAssertEqual(chat.configOptions.first(where: \.isModel)?.currentValue, model, "the agent has it, not only the chip")
+        XCTAssertEqual(chat.configOptions.first { $0.category == "mode" }?.currentValue, other)
+        XCTAssertEqual(chat.workplace.folder?.standardizedFileURL.path, home.appendingPathComponent("code/fern").standardizedFileURL.path)
+
+        // In the chat that runs now.
+        phone.ask(.option(id: "o1", chat: new, option: models.id, value: models.value))
+        phone.ask(.option(id: "o2", chat: new, option: "mode", value: "bypassPermissions"))
+        phone.ask(.option(id: "o3", chat: new, option: models.id, value: "not-a-model"))
+        _ = await waitUntil(timeout: 8) { phone.answer(to: "o3") != nil }
+        XCTAssertEqual(phone.answer(to: "o1"), .some(nil))
+        XCTAssertEqual(phone.answer(to: "o2"), .some(RemotePhoneLimits.onlyOnTheMac))
+        XCTAssertNotNil(phone.answer(to: "o3") ?? nil)
+        XCTAssertEqual(value("model", of: new), models.value, "said before the answer")
+        XCTAssertEqual(chat.permissionOption?.currentValue, other)
     }
 
     /// (iPhone, 2026-12-24) A turn that went wrong left its project "idle" on the phone, as if the work were done.

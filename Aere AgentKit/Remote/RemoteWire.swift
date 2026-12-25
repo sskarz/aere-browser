@@ -100,8 +100,10 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     /// `path`: nil: where to begin. Only where `RemoteProjects.agents` is said.
     case folders(id: String, path: String?)
     /// A chat of its own there, outside projects. `chat`: its key, made here, so that it is made once and can be opened at once.
-    /// Only where `RemoteProjects.chats` is said. A phone starts it without a folder.
-    case newChat(id: String, chat: UUID, folder: String?, agent: String?, text: String)
+    /// Only where `RemoteProjects.chats` is said. `setup`: only where `RemoteProjects.takesPicks` is.
+    case newChat(id: String, chat: UUID, folder: String?, agent: String?, text: String, setup: RemoteChatSetup? = nil)
+    /// Another model, mode or amount of thinking for a chat: one of the choices `RemoteEvent.options` said it has, and not `onlyThere`.
+    case option(id: String, chat: UUID, option: String, value: String)
     /// (A phone) Tell it, or not any more, when an agent needs the person while the app is closed. `account`: whose iCloud the phone
     /// uses (`RemoteAlertAccount`), since an alert only gets to the same person's. Only after `RemoteEvent.alerts` said it is possible.
     case alerts(id: String, on: Bool, account: String?)
@@ -130,7 +132,7 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     public var pressID: String? {
         switch self {
         case .send(let id, _, _, _), .stop(let id, _), .answer(let id, _, _, _, _), .card(let id, _, _, _, _), .move(let id, _, _, _),
-             .register(let id, _), .project(let id, _), .newChat(let id, _, _, _, _), .alerts(let id, _, _), .tryAlert(let id): id
+             .register(let id, _), .project(let id, _), .newChat(let id, _, _, _, _, _), .option(let id, _, _, _), .alerts(let id, _, _), .tryAlert(let id): id
         case .watch, .unwatch, .seen, .folders, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: nil
         }
     }
@@ -163,6 +165,75 @@ nonisolated public struct RemoteAgent: Codable, Equatable, Sendable, Identifiabl
     }
 }
 
+/// How a new chat is to start, besides its agent and folder.
+nonisolated public struct RemoteChatSetup: Codable, Equatable, Sendable {
+    /// `RemoteOption.id`: `RemoteOption.Choice.value`. What the agent doesn't offer any more is passed over.
+    public var picks: [String: String]
+    /// In a git project: its own copy of it, or right in the folder. Nil: as that Mac did last.
+    public var ownCopy: Bool?
+    public init(picks: [String: String] = [:], ownCopy: Bool? = nil) {
+        self.picks = picks
+        self.ownCopy = ownCopy
+    }
+}
+
+/// What an agent lets the person set for a chat from afar (its model, thinking and mode), as the agent itself says it: Aere has no list
+/// of models or modes. What else an agent has to set stays at the Mac: Aere can't tell what it allows.
+nonisolated public struct RemoteOption: Codable, Equatable, Sendable, Identifiable {
+    public struct Choice: Codable, Equatable, Sendable, Identifiable {
+        public var value: String
+        public var name: String
+        /// The agent's few words about it.
+        public var line: String?
+        /// The heading it stands under.
+        public var group: String?
+        /// Picked only at that Mac: a mode in which the agent never asks, or may not.
+        public var onlyThere: Bool?
+        public var id: String { value }
+        public init(value: String, name: String, line: String? = nil, group: String? = nil, onlyThere: Bool? = nil) {
+            self.value = value
+            self.name = name
+            self.line = line
+            self.group = group
+            self.onlyThere = onlyThere
+        }
+    }
+    public var id: String
+    public var name: String
+    /// "model", "mode" or "thought_level".
+    public var kind: String
+    /// The choice it is on.
+    public var value: String
+    public var choices: [Choice]
+
+    /// Some agents list hundreds of models.
+    public static let maxChoices = 300
+
+    public init(id: String, name: String, kind: String, value: String, choices: [Choice]) {
+        self.id = id
+        self.name = name
+        self.kind = kind
+        self.value = value
+        self.choices = choices
+    }
+
+    public var choice: Choice? { choices.first { $0.value == value } }
+    public func takes(_ value: String) -> Bool { choices.contains { $0.value == value } }
+}
+
+nonisolated public struct RemoteOptions: Codable, Equatable, Sendable {
+    /// `RemoteAgent.kind`.
+    public var agent: String
+    /// Nil: for the next chat with that agent.
+    public var chat: UUID?
+    public var options: [RemoteOption]
+    public init(agent: String, chat: UUID? = nil, options: [RemoteOption]) {
+        self.agent = agent
+        self.chat = chat
+        self.options = options
+    }
+}
+
 // MARK: - What the host says
 
 nonisolated public struct RemoteNumbered: Codable, Equatable, Sendable {
@@ -191,6 +262,8 @@ nonisolated public enum RemoteEvent: Codable, Equatable, Sendable {
     /// `problem`: why it wasn't done, in plain words. Nil: done.
     case done(id: String, problem: String?)
     case folders(id: String, RemoteFolders)
+    /// (To a phone) What can be picked for an agent's next chat, or for one that is there. Said again when it changed.
+    case options(RemoteOptions)
     case port(stream: Int, RemotePortMessage)
     case alerts(RemoteAlertOffer)
     /// An agent of `chat` wants something done in the client's browser: one of the app's steps, as JSON. Only to a device that said
@@ -276,8 +349,11 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     /// To a phone only when one came, went or moved: otherwise nil is as before, and `changedChats` has the rows that say something else now.
     public var chats: [RemoteThread]?
     public var changedChats: [RemoteThread]?
+    /// A chat's folder, model, mode and thinking can be picked from a phone (`RemoteChatSetup`, `RemoteRequest.option`).
+    public var takesPicks: Bool?
     public init(_ projects: [RemoteProject], opensPorts: Bool? = nil, agents: [RemoteAgent]? = nil, linuxProgram: String? = nil, looksForAgents: Bool? = nil,
-                about: RemoteAbout? = nil, chats: [RemoteThread]? = nil, addresses: [String]? = nil) {
+                about: RemoteAbout? = nil, chats: [RemoteThread]? = nil, addresses: [String]? = nil, takesPicks: Bool? = nil) {
+        self.takesPicks = takesPicks
         self.addresses = addresses
         self.about = about
         self.chats = chats
@@ -394,6 +470,10 @@ nonisolated public struct RemoteChatState: Codable, Equatable, Sendable {
     public var isUnseen: Bool?
     /// The last turn did what it was asked: not stopped, nor ended by a problem. (Nil also from an older Aere.)
     public var wentWell: Bool?
+    /// The folder its agent works in, "~/code/app". Nil: none of the person's.
+    public var folder: String?
+    /// It works in a copy of its own of that folder.
+    public var isOwnCopy: Bool?
 
     public init(title: String, agent: String, agentName: String, isCoordinator: Bool = false, status: String = "ready",
                 line: String = "", turnSeconds: Double? = nil, turn: Int? = nil, waiting: [String] = [], ask: RemoteAsk? = nil,

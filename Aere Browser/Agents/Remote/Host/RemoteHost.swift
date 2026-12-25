@@ -64,7 +64,7 @@ final class RemoteHost {
 
         /// What an Allow lets it do.
         @MainActor var powers: String {
-            isPhone ? "It can then read and start chats, send messages, stop agents and answer their questions. Allowing something for good still happens only here."
+            isPhone ? "It can then read and start chats, look through its folders, send messages, stop agents and answer their questions. Allowing something for good still happens only here."
                 : isDirect ? "Each Mac can then open the other\u{2019}s projects and chats, look through its folders, start projects, answer agents and open sites that run there."
                 : "It can then open this Mac\u{2019}s projects and chats, look through its folders, start projects, answer agents and open sites that run here."
         }
@@ -96,6 +96,8 @@ final class RemoteHost {
     /// One request at a time for each device, in the order they came, also when it connects again meanwhile: a press sent
     /// again waits for the first to be done.
     var work: [String: Task<Void, Never>] = [:]
+    /// The same for each chat's model, mode and thinking. An agent may take its time with these: only a message to that chat waits for it.
+    var picks: [UUID: Task<Void, Never>] = [:]
     /// Devices that came in with a setup link: each may still say its lasting key after the link ran out.
     var mayRegister: Set<String> = []
     private var observers: [NSObjectProtocol] = []
@@ -482,6 +484,7 @@ final class RemoteHost {
     /// Looks at the chat as it is now and tells every device on it what changed.
     private func refresh(_ key: UUID) {
         let watching = connections.filter { $0.watches(key) }
+        defer { watching.forEach { $0.sayOptions(of: key) } }
         let had = streams[key]?.chat
         guard var chat = RemoteHostChats.chat(key) else {
             streams[key] = nil
@@ -602,6 +605,7 @@ final class RemoteHost {
         followPullStates()
         presses = [:]
         work = [:]
+        picks = [:]
         mayRegister = []
         RemoteHostProjects.resetForTests()
         refusals = 0
