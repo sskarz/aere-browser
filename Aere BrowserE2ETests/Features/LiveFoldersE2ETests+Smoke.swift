@@ -443,7 +443,10 @@ extension LiveFoldersE2ETests {
                 XCTAssertTrue(card.errorLabel.frame.maxY <= card.createButton.frame.minY, "The error sits above the button")
                 XCTAssertTrue(try workspace.liveFolders.folders.isEmpty)
                 saveSnapshot(of: card, "m14-live-folder-card-\(style.lowercased())")
-                browser.dismissOverlay()
+                XCTAssertTrue(card.cancelButton.frame.minX >= 0 && card.cancelButton.frame.maxX < card.createButton.frame.minX)
+                XCTAssertTrue(driver.pressElement(identifier: "aere.liveFolderCancelButton", in: window))
+                let gone = await waitUntil { self.driver.findView(identifier: "aere.liveFolderCard", in: window) == nil }
+                XCTAssertTrue(gone)
             }
         }
 
