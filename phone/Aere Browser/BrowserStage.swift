@@ -183,8 +183,10 @@ struct BrowserStageView: View {
 
     var body: some View {
         GeometryReader { space in
-            StageParts(layout: layout(space), side: sideWidth(space), corner: corner)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            let layout = layout(space)
+            StageParts(layout: layout, side: sideWidth(space), corner: corner)
+                // (As large as the screen, in numbers: otherwise the Space's color ends above the bottom while the card moves.)
+                .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
                 // From here on every place is counted from the corner of the screen.
                 .ignoresSafeArea()
         }
