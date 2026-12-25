@@ -109,6 +109,7 @@ struct WhereLine: View {
     /// The next new chat: all of it can be picked.
     var isNew = false
     @Binding var setup: Setup?
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         if let link {
@@ -119,7 +120,8 @@ struct WhereLine: View {
                 }
                 .foregroundStyle(link.isOn ? Color.ink : .inkSoft)
                 .accessibilityLabel("On \(link.name)\(link.isOn ? "" : link.trouble == nil ? ", connecting" : ", away")")
-                // The Mac and the folder share the room: with a long Mac name "fern" was only "f".
+                // A long name, or large letters, share the room with the folder's: "fern" was only "f". A short one stays whole.
+                .layoutPriority(link.name.count > 12 || textSize > .xLarge ? 0 : 1)
                 if folder != nil || (isNew && link.takesPicks) {
                     part(isNew ? .folder : .again, hint: isNew ? "Picks the folder it works in" : "Offers a new chat here") {
                         PenMark(.folder, side: 16, weight: 2.4)
@@ -215,9 +217,10 @@ struct SetupCard: View {
             }
             .frame(height: min(tall, max(80, room - headTall)))
         }
-        .frame(maxWidth: 410)
         .clipShape(.rect(cornerRadius: 19, style: .continuous))
         .onInk(corner: 19, shadow: 5)
+        // It stands on the box in here: placed from outside, its top jumped while its bottom still moved.
+        .frame(height: room, alignment: .bottom)
         .animation(Feel.quiet.moving(isCalm) ?? .fade, value: deep)
         .animation(Feel.quiet.moving(isCalm), value: tall)
         .animation(Feel.quiet.moving(isCalm), value: room)
@@ -323,9 +326,10 @@ struct SetupCard: View {
 
     @ViewBuilder private var who: some View {
         let all = chat == nil ? app.addressedMac.map { app.addressees(on: $0) } ?? [] : [], options = options
+        let looks = chat == nil && app.looksForOptions(of: app.addressee), hasAgents = all.contains { if case .agent = $0 { true } else { false } }
         if all.count > 1 || options.isEmpty {
             // Agents beside each other, projects (an older Aere there) and very large letters below each other.
-            if !options.isEmpty {
+            if hasAgents {
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: 4) { ForEach(all, id: \.self) { tile($0) } }
                     VStack(spacing: 0) { ForEach(all, id: \.self) { line($0) } }
@@ -333,15 +337,20 @@ struct SetupCard: View {
                 .padding(.bottom, 5)
             } else { ForEach(all, id: \.self) { line($0) } }
         }
+        if looks, options.isEmpty { LoopMark(side: 24).frame(maxWidth: .infinity, minHeight: 92).accessibilityLabel("Loading").transition(.inTurn) }
+        if chat == nil, !looks, app.isSignedOut(app.addressee) { nothing("Sign in on your Mac").transition(.inTurn) }
         ForEach(options.sorted { Self.place(of: $0) < Self.place(of: $1) }) { option in
-            if option.kind == "thought_level", option.offered.count > 1 { ThinkLine(option: option) { pick($0, for: option) } }
-            else if option.kind == "model", option.offered.count <= 5 { choices(of: option) }
-            else if option.kind == "mode" {
-                ViewThatFits(in: .horizontal) {
-                    ModeLine(option: option) { pick($0, for: option) }
-                    further(option)
-                }
-            } else { further(option) }
+            Group {
+                if option.kind == "thought_level", option.offered.count > 1 { ThinkLine(option: option) { pick($0, for: option) } }
+                else if option.kind == "model", option.offered.count <= 5 { choices(of: option) }
+                else if option.kind == "mode" {
+                    ViewThatFits(in: .horizontal) {
+                        ModeLine(option: option) { pick($0, for: option) }
+                        further(option)
+                    }
+                } else { further(option) }
+            }
+            .transition(.inTurn)
         }
         if let chat, let problem = link?.pickProblem(in: chat) { Text(verbatim: problem).font(.footnote).foregroundStyle(Color.signal).padding(9).transition(.opacity) }
     }
@@ -363,7 +372,7 @@ struct SetupCard: View {
 
     private func tile(_ to: Addressee) -> some View {
         let isPicked = app.addressee == to
-        return Button { withAnimation(.fade) { app.address(to) } } label: {
+        return Button { choose(to) } label: {
             VStack(spacing: 5) {
                 WhoMark(to: to, side: 22)
                 Text(verbatim: app.name(of: to)).font(.system(.caption, design: .rounded, weight: .bold)).lineLimit(1).fixedSize()
@@ -379,10 +388,13 @@ struct SetupCard: View {
     }
 
     private func line(_ to: Addressee) -> some View {
-        row(app.name(of: to), isPicked: app.addressee == to) { WhoMark(to: to, side: 22) } action: {
-            app.address(to)
-            if app.options(of: to).isEmpty { close() }
-        }
+        row(app.name(of: to), isPicked: app.addressee == to) { WhoMark(to: to, side: 22) } action: { choose(to) }
+    }
+
+    /// Without more to pick or to say that was all.
+    private func choose(_ to: Addressee) {
+        withAnimation(.fade) { app.address(to) }
+        if app.options(of: to).isEmpty, !app.looksForOptions(of: to), !app.isSignedOut(to) { close() }
     }
 
     /// An option with many choices: its page.
@@ -419,7 +431,7 @@ struct SetupCard: View {
 
     private var macs: some View {
         ForEach(app.shown.links) { link in
-            row(link.name, note: link.isOn ? nil : link.trouble == nil ? "Connecting" : "Away", isPicked: app.addressedMac?.id == link.id) { MacMark(link: link, side: 26, hasLamp: false) } action: {
+            row(link.name, note: app.isWithoutAgents(link) ? "No agent signed in" : link.isOn ? nil : link.trouble == nil ? "Connecting" : "Away", isPicked: app.addressedMac?.id == link.id) { MacMark(link: link, side: 26, hasLamp: false) } action: {
                 app.address(link)
                 close()
             }

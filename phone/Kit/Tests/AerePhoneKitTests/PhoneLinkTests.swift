@@ -571,14 +571,16 @@ final class PhoneLinkTests: XCTestCase {
         await wait("on") { link.isFresh }
         func starts() -> [String] { mac.requests.compactMap { if case .newChat(_, _, _, _, let text, _) = $0 { text } else { nil } } }
         mac[\.refusal] = "No agent is ready on that Mac."
-        let id = link.startChat(agent: nil, text: "Hello")
+        let id = link.startChat(agent: nil, text: "Hello", folder: "~/code/fern")
         await wait("refused") { link.undelivered.first?.problem == "No agent is ready on that Mac." }
+        XCTAssertEqual(link.start(of: id)?.folder, "~/code/fern")
         XCTAssertEqual(link.plainChats?.map(\.line), ["Not sent"])
         mac[\.refusal] = "Still none."
         link.sendAgain(link.undelivered[0].id)
         await wait("refused again") { link.undelivered.first?.problem == "Still none." }
         link.edit(link.undelivered[0].id)
         XCTAssertEqual(link.draft(project: RemoteWire.noProject, chat: id), "Hello")
+        XCTAssertEqual(link.start(of: id)?.folder, "~/code/fern", "also while its message is being changed")
         link.send("Hello there", project: RemoteWire.noProject, chat: id)
         await wait("it has it") { starts() == ["Hello", "Hello", "Hello there"] }
         link.send("And more", project: RemoteWire.noProject, chat: id)
@@ -739,5 +741,26 @@ final class PhoneLinkTests: XCTestCase {
         let folders = await link.folders()
         XCTAssertNil(folders)
         XCTAssertFalse(mac.requests.contains { if case .folders = $0 { true } else { false } }, "it is not even asked")
+    }
+
+    /// Nobody had chatted with it there yet: that Mac asks the agent now.
+    @MainActor func testWhatAnAgentOffersMayStillBeComing() async {
+        let mac = FakeMac(), link = known(mac)
+        mac[\.agents] = [RemoteAgent(kind: "claude", name: "Claude Code"), RemoteAgent(kind: "codex", name: "Codex")]
+        mac[\.options] = [:]
+        link.wake()
+        await wait("on") { link.isFresh }
+        XCTAssertFalse(link.looksForOptions(of: "claude"))
+        for agent in ["claude", "codex"] { mac.send(.options(RemoteOptions(agent: agent, options: [], isComing: true))) }
+        await wait("coming") { link.looksForOptions(of: "claude") && link.looksForOptions(of: "codex") }
+        XCTAssertNil(link.options(for: "claude"))
+        mac.send(.options(RemoteOptions(agent: "claude", options: offered())))
+        await wait("there") { link.options(for: "claude") != nil }
+        XCTAssertFalse(link.looksForOptions(of: "claude"))
+        link.sleep()
+        XCTAssertFalse(link.looksForOptions(of: "codex"), "nobody is asking now")
+        link.wake()
+        await wait("on again") { link.isFresh }
+        XCTAssertFalse(link.looksForOptions(of: "codex"))
     }
 }

@@ -451,7 +451,7 @@ final class ArtifactCommentsUnitTests: AereUnitTestCase {
             gone = viewer
             let comments = try XCTUnwrap(viewer.comments)
             kept = comments
-            let ready = await until { comments.isPageReady }
+            let ready = await waitUntil { comments.isPageReady }
             XCTAssertTrue(ready)
             comments.setCommenting(true)
             comments.overlay.onHover?(NSPoint(x: 10, y: 10))
@@ -460,7 +460,7 @@ final class ArtifactCommentsUnitTests: AereUnitTestCase {
             viewer.close()
             XCTAssertFalse(comments.hasPendingLook)
         }
-        let isGone = await until { gone == nil }
+        let isGone = await waitUntil { gone == nil }
         XCTAssertTrue(isGone)
         // Whatever still calls the controller finds no viewer.
         kept?.overlay.onHover?(NSPoint(x: 5, y: 5))
@@ -524,11 +524,6 @@ final class ArtifactCommentsUnitTests: AereUnitTestCase {
         ArtifactCommentSending.post(artifact.id, to: ArtifactCommentTarget(key: chat.projectKey, label: "t1", agent: "Codex", place: .live), chat)
     }
 
-    private func until(_ what: () -> Bool) async -> Bool {
-        for _ in 0..<500 where !what() { try? await Task.sleep(for: .milliseconds(10)) }
-        return what()
-    }
-
     func testCommentsComeBackWhenTheirTurnNeverStarts() async throws {
         let artifact = try await make(), agent = FakeAgent(), chat = makeChat()
         ArtifactComments.add(anchor("heading", "One"), body: "a", to: artifact.id, version: 1)
@@ -558,22 +553,22 @@ final class ArtifactCommentsUnitTests: AereUnitTestCase {
         ArtifactComments.add(anchor("heading", "One"), body: "a", to: artifact.id, version: 1)
         chat.becomeReadyForTests(agent)
         _ = sendOne(chat, artifact)
-        var asked = await until { agent.isAsked }
+        var asked = await waitUntil { agent.isAsked }
         XCTAssertTrue(asked)
         agent.end(.failure(AgentChatError.agentError("no")))
-        let back = await until { ArtifactComments.drafts(artifact.id).count == 1 }
+        let back = await waitUntil { ArtifactComments.drafts(artifact.id).count == 1 }
         XCTAssertTrue(back)
         XCTAssertEqual(chat.phase, .ready)
 
         // It answered something first: it has them, whatever happens next.
         _ = sendOne(chat, artifact)
         XCTAssertNil(ArtifactCommentSending.cameBack[artifact.id], "said until they are sent again")
-        asked = await until { agent.isAsked }
+        asked = await waitUntil { agent.isAsked }
         XCTAssertTrue(asked)
         chat.handle(.messageChunk("On it"))
         XCTAssertEqual(ArtifactComments.sent(artifact.id).map(\.anchor.onWay), [false])
         agent.end(.failure(AgentChatError.agentError("no")))
-        let ended = await until { chat.phase == .ready }
+        let ended = await waitUntil { chat.phase == .ready }
         XCTAssertTrue(ended)
         XCTAssertEqual(ArtifactComments.sent(artifact.id).count, 1)
     }

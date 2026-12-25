@@ -241,24 +241,17 @@ extension AgentDriverE2ETests {
         XCTAssertEqual(wrappedOn, "wrapped")
         let text2 = try await overview(tab)
         _ = try await agentDriver.click(id(tab), ref: try actRef("button \"Warn and error\"", in: text2))
-        let deadline = Date().addingTimeInterval(4)
-        var on = try await agentDriver.console(id(tab), since: nil)
-        while on.entries.isEmpty, Date() < deadline {
-            try await Task.sleep(for: .milliseconds(30))
-            on = try await agentDriver.console(id(tab), since: nil)
+        let captured = await waitUntilAsync(timeout: 4) {
+            (try? await self.agentDriver.console(self.id(tab), since: nil))?.entries.isEmpty == false
         }
-        XCTAssertFalse(on.entries.isEmpty, "captured with the switch on")
+        XCTAssertTrue(captured, "captured with the switch on")
 
         // Turned off while attached: the running capture is disarmed (the browser's own functions are back).
         settings.setAgentsConsoleCapture(false)
-        var native = ""
-        let nativeDeadline = Date().addingTimeInterval(4)
-        repeat {
-            native = try await pageString("String(console.log).includes('native code') ? 'native' : 'wrapped'", in: tab)
-            if native == "native" { break }
-            try await Task.sleep(for: .milliseconds(50))
-        } while Date() < nativeDeadline
-        XCTAssertEqual(native, "native", "turning the switch off disarms the capture in the current document")
+        let native = await waitUntilAsync(timeout: 4) {
+            (try? await self.pageString("String(console.log).includes('native code') ? 'native' : 'wrapped'", in: tab)) == "native"
+        }
+        XCTAssertTrue(native, "turning the switch off disarms the capture in the current document")
         let before = try await agentDriver.console(id(tab), since: nil).entries.count
         _ = try await agentDriver.click(id(tab), ref: try actRef("button \"Warn and error\"", in: text2))
         try await Task.sleep(for: .milliseconds(400))

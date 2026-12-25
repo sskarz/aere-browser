@@ -17,6 +17,14 @@ public enum PhoneSiteData {
         fileprivate init(_ range: BrowsingDataRange) { self.range = range }
         public var id: String { range.rawValue }
         public var name: String { range.title }
+        /// Where four of them stand side by side.
+        public var word: String {
+            switch range {
+            case .todayAndYesterday: "2 Days"
+            case .all: "All"
+            default: range.title
+            }
+        }
         /// Nil: all of it.
         public var since: Date? { range.since() }
     }
