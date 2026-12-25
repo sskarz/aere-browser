@@ -217,12 +217,22 @@ struct SettingsList<Rows: View, End: View>: View {
             List { rows.listRowBackground(Color.card).listRowSeparatorTint(Color.line) }
                 .listStyle(.insetGrouped)
                 .scrollContentBackground(.hidden)
-                .contentMargins(.horizontal, 18, for: .scrollContent)
+                .modifier(SettingsListSides())
                 .contentMargins(.top, 12, for: .scrollContent)
                 .scrollDismissesKeyboard(.immediately)
                 .safeAreaInset(edge: .bottom, spacing: 0) { if !isTyping { BottomBar { end } } }
         }
         .onAppear { show.play(scene) }
+    }
+}
+
+/// The rows are as wide as the field above them. Where iOS keeps room at a side for the clock or the camera, a `List` counts its margin from the edge of the
+/// screen: without that room added, the rows reach as far as it.
+private struct SettingsListSides: ViewModifier {
+    func body(content: Content) -> some View {
+        GeometryReader { space in
+            content.contentMargins(.leading, 18 + space.safeAreaInsets.leading, for: .scrollContent).contentMargins(.trailing, 18 + space.safeAreaInsets.trailing, for: .scrollContent)
+        }
     }
 }
 
