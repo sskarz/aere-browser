@@ -274,8 +274,8 @@ final class CueFigure {
         guard let view, let layer = view.layer else { return }
         quietly {
             if canvas.superlayer !== layer { layer.addSublayer(canvas) }
-            // (AppKit already turns the layers of a flipped view in a flipped window over.)
-            canvas.isGeometryFlipped = !layer.contentsAreFlipped()
+            // (AppKit turns the layer of a flipped view over itself. Asked before the view is in its window, it says it hasn't.)
+            canvas.isGeometryFlipped = false
             canvas.frame = layer.bounds
             stage.frame = canvas.bounds
         }
@@ -321,9 +321,6 @@ final class CueFigure {
         shadow.contents = ctx.makeImage()
         shadow.frame = area
     }
-
-    /// Him as he is at rest, for a picture of the page (`cacheDisplay` leaves layers out).
-    func draw(in ctx: CGContext) { stage.render(in: ctx) }
 
     // MARK: Poses
 
@@ -549,7 +546,11 @@ final class CueFigure {
         let key = Key(layer: ObjectIdentifier(layer), path: path)
         let now = shown(layer, path)
         targets[key] = value
-        quietly { layer.setValue(NSNumber(value: Double(value)), forKeyPath: path) }
+        quietly {
+            layer.setValue(NSNumber(value: Double(value)), forKeyPath: path)
+            // (It scales the depth too, and a picture of the layers leaves out a transform that isn't flat.)
+            if path == "transform.scale" { layer.transform.m33 = 1 }
+        }
         guard let feel, canMove, abs(now.value - value) > 0.001 || now.speed != 0 else {
             layer.removeAnimation(forKey: path)
             runs[key] = nil
@@ -592,7 +593,7 @@ class CueStageView: FlippedView {
         super.init(frame: .zero)
         figure.view = self
         wantsLayer = true
-        // (`draw` is for pictures only: the view has no drawing of its own to keep.)
+        // (The view has no drawing of its own: `cacheDisplay` takes his layers.)
         layerContentsRedrawPolicy = .never
         setAccessibilityElement(false)
         setAccessibilityHidden(true)
@@ -621,11 +622,5 @@ class CueStageView: FlippedView {
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         figure.color()
-    }
-
-    /// For pictures (a ghost, a Space's page, the window's capture): on screen he is his layers, and nothing calls this.
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        figure.draw(in: ctx)
     }
 }

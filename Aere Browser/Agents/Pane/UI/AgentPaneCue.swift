@@ -46,7 +46,7 @@ final class CuePerchView: CueStageView {
     private static let duckLength: TimeInterval = 0.15
     private static let blinkEvery: TimeInterval = 4.2
     /// Behind the edge, out of sight.
-    private static let under: CGFloat = -20
+    private static let under: CGFloat = -28
 
     private(set) var ledge: Ledge?
     private(set) var isAsleep = false
@@ -126,7 +126,7 @@ final class CuePerchView: CueStageView {
         if isMoved || old?.isWhole != new.isWhole {
             if swaps || old == nil { figure.rise(to: Self.under, feel: nil) }
             // (Whole, he still comes from behind his foot line and sinks behind it.)
-            figure.cut(at: new.isWhole ? 8 : 3)
+            figure.cut(at: new.isWhole ? 16 : 3)
             figure.stand(at: new.point, scale: new.scale, feel: old == nil ? nil : feel)
         }
         if swaps {

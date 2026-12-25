@@ -92,14 +92,22 @@ final class CueStillsUnitTests: AereUnitTestCase {
         }
     }
 
+    private let said: [AgentPaneEntry] = (0..<6).map { index in
+        AgentPaneEntry(id: index, kind: index % 2 == 0 ? .user(text: "Which pages still use the old header?", context: nil)
+            : .agent(text: String(repeating: "The old header is on three pages. I changed two of them and left the third. ", count: 4)))
+    }
+
     func testPane() throws {
         let moods: [(String, AgentPaneChatStatus.Kind)] = [("rest", .ready), ("work", .working), ("ask", .needsYou), ("stuck", .failed)]
         for (isInTab, size) in [(true, NSSize(width: 900, height: 620)), (false, NSSize(width: 380, height: 620))] {
             let place = isInTab ? "tab" : "pane"
-            try shoot("new-chat-\(place)", size, scale: 2) { paper in
-                let pane = AgentPaneView(frame: paper.bounds)
-                pane.isInTab = isInTab
-                paper.addSubview(pane)
+            for hasBox in [true, false] {
+                try shoot("new-chat-\(place)\(hasBox ? "" : "-no-box")", size, scale: 2) { paper in
+                    let pane = AgentPaneView(frame: paper.bounds)
+                    pane.isInTab = isInTab
+                    pane.opening = hasBox ? .empty : nil
+                    paper.addSubview(pane)
+                }
             }
             for (name, status) in moods {
                 try shoot("chat-\(place)-\(name)", size, scale: 2) { paper in
@@ -107,6 +115,7 @@ final class CueStillsUnitTests: AereUnitTestCase {
                     pane.isInTab = isInTab
                     pane.mode = .chat
                     pane.showsEmpty = false
+                    pane.transcript.reload(said)
                     paper.addSubview(pane)
                     pane.cue.show(status, finish: nil, chat: AnyHashable(1))
                 }
@@ -116,6 +125,7 @@ final class CueStillsUnitTests: AereUnitTestCase {
                 pane.isInTab = isInTab
                 pane.mode = .chat
                 pane.showsEmpty = false
+                pane.transcript.reload(said)
                 paper.addSubview(pane)
                 pane.cue.show(.working, finish: nil, chat: AnyHashable(1))
                 pane.cue.show(.ready, finish: Date(), chat: AnyHashable(1))

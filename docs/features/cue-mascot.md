@@ -48,8 +48,8 @@ him with it.
 - At rest nothing runs. A `Loop` (the pen while agents work, the voice helper's poses, the teacher's blink) goes at 15 to 30
   frames a second in the render server and ends with its state. Sleep, the blink at work and the end of "done" are one work item
   each.
-- A ghost or a drag picture has him in it: `cacheDisplay` leaves layers out, so `CueStageView.draw` draws him; on
-  screen nothing calls it.
+- A ghost or a drag picture has him in it: `cacheDisplay` takes his layers, as long as every transform is flat
+  (`CueFigure.set`).
 
 ## Tests
 
