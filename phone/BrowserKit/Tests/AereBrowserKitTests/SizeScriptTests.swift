@@ -49,12 +49,12 @@ import Testing
     }
 
     @Test("A part that got a wrong width while the page came is measured again") func mends() throws {
-        #expect(try heard("size(647, 1440, .45); aereSize.watch(); size(951, 1440, .66); load(); wait(2000); heard") == [980])
+        #expect(try heard("size(647, 1440, .45); aereSize.watch(); size(951, 1440, .97); load(); wait(2000); heard") == [980])
     }
 
     @Test("What was cut off for that is as before, unless the page changed it") func puts() throws {
-        #expect(try heard("cut['overflow-y'] = ['auto', '']; size(647, 1440, .45); aereSize.watch(); size(951, 1440, .66); load(); wait(2000); [Object.keys(cut).length, cut['overflow-y'][0] === 'auto' ? 1 : 0]") == [1, 1])
-        #expect(try heard("addEventListener('resize', () => { cut['overflow-x'] = ['hidden', '']; }); size(647, 1440, .45); aereSize.watch(); size(951, 1440, .66); load(); wait(2000); [Object.keys(cut).length, cut['overflow-x'][0] === 'hidden' ? 1 : 0]") == [1, 1])
+        #expect(try heard("cut['overflow-y'] = ['auto', '']; size(647, 1440, .45); aereSize.watch(); size(951, 1440, .97); load(); wait(2000); [Object.keys(cut).length, cut['overflow-y'][0] === 'auto' ? 1 : 0]") == [1, 1])
+        #expect(try heard("addEventListener('resize', () => { cut['overflow-x'] = ['hidden', '']; }); size(647, 1440, .45); aereSize.watch(); size(951, 1440, .97); load(); wait(2000); [Object.keys(cut).length, cut['overflow-x'][0] === 'hidden' ? 1 : 0]") == [1, 1])
     }
 
     @Test("A page that is as wide by itself stays as it is") func staysWide() throws {

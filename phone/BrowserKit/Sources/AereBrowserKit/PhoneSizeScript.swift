@@ -84,8 +84,8 @@ public enum PhoneSizeScript {
        * nothing is cut off any more: a page that is meant to be that wide is as before. Once for each page, and only if its width changed that early.
        */
       function mend() {
-        // (Not wider yet: it is looked at again until a while after the page is there.)
-        if (!isTrue() || !isWider() || !document.body) return settle();
+        // (Not wider yet: it is looked at again until a while after the page is there. Its numbers don't belong together here, and stay so: 1440 at 0.97.)
+        if (!isWider() || !document.body) return settle();
         isUnsure = false;
         isMending = true;
         // (The body would become a box that scrolls by itself, and the page would jump to its top, if only its sides were cut off.)
