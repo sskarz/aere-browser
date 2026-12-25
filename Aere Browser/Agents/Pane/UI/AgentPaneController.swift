@@ -531,6 +531,7 @@ final class AgentPaneController {
         }
         let pane = view ?? makeView()
         view = pane
+        shownProfileID = browser.currentSpace.profileID
         AgentPaneButton.noteOpened()
         startObserving()
         if !asDesk { openedBeside = (browser.currentSpaceID, DeskChat(chat: chat)) }
@@ -2157,10 +2158,13 @@ final class AgentPaneController {
     func projectContextChanged() {
         guard view != nil else { return }
         refreshWorkplace()
-        refreshRecent()  // (2026-12-25) the Space can be another profile's
+        let profile = browser?.currentSpace.profileID, isOtherProfile = profile != shownProfileID
+        shownProfileID = profile
+        if isOtherProfile { refreshRecent() }
         // (Agents redesign PR 2) A new chat box started for another Space starts again for this one (a project's thread,
-        // or an ordinary chat).
-        if let chat, chat.isDisposableWhenEmpty, chat.projectSpaceID != currentProjectSpaceID {
+        // or an ordinary chat). (2026-12-25) For another profile's too: the chat would go on with that one's sign-ins and memory.
+        if let chat, chat.isDisposableWhenEmpty,
+           chat.projectSpaceID != currentProjectSpaceID || (isOtherProfile && chat.isNewChat && chat.projectSpaceID == nil && chat.profileID != profile) {
             if coordinatorIsElsewhere, !threadBoxRequested {
                 // (2026-12-16, review) Nor does it become a stray thread of a project whose coordinator is in another window.
                 closeChat(chat, ask: false, reselect: false)
@@ -3531,6 +3535,14 @@ final class AgentPaneController {
     }
 
     // MARK: Recent (Agents redesign PR 2)
+
+    /// The profile the pane was last on screen with.
+    private var shownProfileID: UUID?
+
+    /// The window's Space was deleted (another one shows), or belongs to another profile now.
+    func followProfile() {
+        if view != nil, browser?.currentSpace.profileID != shownProfileID { projectContextChanged() }
+    }
 
     /// (Managing things) A chat was renamed or deleted: the lists on screen follow.
     func chatListChanged() {

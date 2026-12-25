@@ -623,7 +623,7 @@ extension AgentPaneE2ETests {
         let (controller, window) = try paneWindow()
         let home = controller.currentSpace
         let work = try controller.workspace.createProfileWithSpace(name: "Work")
-        addTeardownBlock { @MainActor in try controller.workspace.deleteProfile(work.profile.id) }
+        addTeardownBlock { @MainActor in try? controller.workspace.deleteProfile(work.profile.id) }
         for (title, profile) in [("From before", nil), ("Work plan", work.profile.id), ("Home notes", home.profileID)] as [(String, UUID?)] {
             var saved = AgentPaneLastChat(kind: .claude, sessionID: "saved-\(UUID().uuidString)", cwd: nil, title: title)
             saved.profileID = profile
@@ -639,8 +639,16 @@ extension AgentPaneE2ETests {
 
         controller.switchToSpace(work.space.id)
         XCTAssertEqual(titles(), ["Work plan"], "neither the open chat nor the saved ones of the other profile")
-        controller.switchToSpace(home.id)
+        let panes = controller.agentPaneController
+        XCTAssertEqual(panes.chat?.isNewChat, true)
+        XCTAssertEqual(panes.chat?.profileID, work.profile.id, "what is written here is a chat of this profile")
+
+        // The profile goes from under the window.
+        try controller.workspace.deleteProfile(work.profile.id)
+        XCTAssertEqual(controller.currentSpace.profileID, home.profileID)
         XCTAssertEqual(titles(), ["Plan my trip", "Home notes"])
+        XCTAssertEqual(panes.chat?.profileID, home.profileID)
+        XCTAssertEqual(panes.chats.count, 2, "the empty boxes went")
     }
 
     // MARK: Every Space
