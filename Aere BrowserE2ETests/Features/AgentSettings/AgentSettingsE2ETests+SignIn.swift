@@ -92,7 +92,7 @@ extension AgentSettingsE2ETests {
         let id = "aere.settings.agents.connectStatus.claudeCode"
         let shown = await waitUntil(timeout: 5) { self.agentValue(id, in: window) == "signedOut" }
         XCTAssertTrue(shown, "value: \(agentValue(id, in: window) ?? "nil")")
-        XCTAssertEqual(agentText(id, in: window), "Signed out · sign in to use it")
+        XCTAssertEqual(agentText(id, in: window), "Signed out")
         let button = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.connect.claudeCode", in: window) as? NSButton)
         XCTAssertEqual(button.title, "Sign in…")
         XCTAssertTrue(isShown("aere.settings.agents.connect.claudeCode", in: window))

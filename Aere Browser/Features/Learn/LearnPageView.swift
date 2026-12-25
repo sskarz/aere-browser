@@ -566,14 +566,15 @@ final class LearnMoveView: FlippedDrawnView {
 
     func show(_ move: AereMove) {
         self.move = move
-        setAccessibilityLabel(move.title)
         refresh()
     }
 
     func refresh() {
+        setAccessibilityLabel(move.title)
+        setAccessibilityHelp(move.caption)
         body.show(move, isDone: AereMoveLog.isUsed(move))
         showMeButton.isHidden = move.isAutomatic
-        noteLabel.stringValue = move.isAutomatic ? "Already on. Nothing for you to do." : move.needsAI ? "Needs On-Device AI, in Settings." : ""
+        noteLabel.stringValue = move.isAutomatic ? "Already on." : move.needsAI ? "Needs On-Device AI, in Settings." : ""
         noteLabel.isHidden = noteLabel.stringValue.isEmpty
         needsLayout = true
     }
@@ -616,11 +617,10 @@ final class LearnMoveView: FlippedDrawnView {
     }
 }
 
-/// The picture, the words and the steps of a move.
+/// The picture, the name, the keys and the steps of a move.
 final class LearnMoveBody: FlippedDrawnView {
     let stage = SettingsPictureStage(frame: .zero)
     private let titleLabel = SettingsText.wrapping(ScribbleLabels.title("", size: 25))
-    private let captionLabel = SettingsText.wrapping(ScribbleLabels.body("", size: 14, swatch: .ink))
     private let keys = KeyCapsView()
     private let stamp = LearnStampView(frame: NSRect(x: 0, y: 0, width: 40, height: 40))
     private var stepLabels: [NSTextField] = []
@@ -628,7 +628,7 @@ final class LearnMoveBody: FlippedDrawnView {
 
     init() {
         super.init(frame: .zero)
-        [stage, titleLabel, captionLabel, keys, stamp].forEach(addSubview)
+        [stage, titleLabel, keys, stamp].forEach(addSubview)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -636,7 +636,6 @@ final class LearnMoveBody: FlippedDrawnView {
     func show(_ move: AereMove, isDone: Bool) {
         stage.show(move)
         titleLabel.stringValue = move.title
-        captionLabel.stringValue = move.caption
         keys.keys = move.keys
         stamp.isHidden = !isDone
         guard move.steps != stepLabels.map(\.stringValue) else { return }
@@ -663,8 +662,7 @@ final class LearnMoveBody: FlippedDrawnView {
             label.frame = NSRect(x: x, y: y, width: textWidth, height: height)
             y += height + gap
         }
-        place(titleLabel, gap: 8)
-        place(captionLabel, gap: 14)
+        place(titleLabel, gap: 14)
         let size = keys.size
         keys.frame = NSRect(x: x, y: y, width: size.width, height: size.height)
         if size.height > 0 { y += size.height + 6 }

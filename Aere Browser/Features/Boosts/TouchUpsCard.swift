@@ -11,7 +11,7 @@ import AppKit
 import Foundation
 
 final class TouchUpsCard: OverlayCardView {
-    private let emptyLabel = ScribbleLabels.body("No Touch-ups yet. Open a site and choose Touch Up This Site from the Command Bar or the page’s right-click menu.",
+    private let emptyLabel = ScribbleLabels.body("No Touch-ups yet. Right-click a page to add one.",
                                                  size: 12)
     private let scrollView = NSScrollView()
     private let listView = FlippedView()
@@ -68,7 +68,7 @@ final class TouchUpsCard: OverlayCardView {
     @objc private func doneClicked() { onCancel?() }
 
     private let width: CGFloat = 520
-    private var listHeight: CGFloat { rows.isEmpty ? 48 : CGFloat(min(rows.count, 7)) * TouchUpRowView.height }
+    private var listHeight: CGFloat { rows.isEmpty ? 20 : CGFloat(min(rows.count, 7)) * TouchUpRowView.height }
 
     override func preferredSize(maxWidth: CGFloat) -> NSSize {
         let h = 16 + titleLabel.fittingSize.height + 14 + listHeight + 12 + 36 + Self.padding + AereTheme.shadowOffset + 2
@@ -78,7 +78,7 @@ final class TouchUpsCard: OverlayCardView {
     override func layout() {
         super.layout()
         let r = contentRect
-        emptyLabel.frame = NSRect(x: r.minX, y: r.minY, width: r.width, height: 48)
+        emptyLabel.frame = NSRect(x: r.minX, y: r.minY, width: r.width, height: 20)
         scrollView.frame = NSRect(x: r.minX, y: r.minY, width: r.width, height: listHeight)
         listView.frame = NSRect(x: 0, y: 0, width: r.width, height: CGFloat(rows.count) * TouchUpRowView.height)
         for (index, row) in rows.enumerated() {

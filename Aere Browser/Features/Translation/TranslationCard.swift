@@ -120,13 +120,13 @@ final class TranslateCard: OverlayCardView {
 
     private func statusText(_ model: Model) -> String {
         if !model.translation.message.isEmpty { return model.translation.message }
-        guard let source = model.source else { return "Working out what language this page is in…" }
+        guard let source = model.source else { return "Finding the language…" }
         if source == model.target { return "This page is already in \(TranslationLanguage.name(source))." }
         switch model.availability {
-        case .installed: return "Translated on this Mac. Nothing from the page is sent anywhere."
+        case .installed: return "Stays on this Mac."
         case .downloadable: return PageTranslationManager.downloadMessage(source, model.target)
         case .unsupported: return PageTranslationManager.unsupportedMessage(source, model.target)
-        case nil: return "Checking the languages on this Mac…"
+        case nil: return "Checking…"
         }
     }
 

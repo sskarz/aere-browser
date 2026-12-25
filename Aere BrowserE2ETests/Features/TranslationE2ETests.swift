@@ -760,7 +760,7 @@ final class TranslationE2ETests: AereE2ETestCase {
         let card = try await openCard(in: window)
         XCTAssertEqual(card.summaryLabel.stringValue, "Translate from French to English")
         XCTAssertEqual(driver.findView(identifier: "aere.translateTargetPicker", in: window)?.accessibilityValue() as? String, "en")
-        XCTAssertEqual(status(in: window), "Translated on this Mac. Nothing from the page is sent anywhere.")
+        XCTAssertEqual(status(in: window), "Stays on this Mac.")
         XCTAssertTrue(card.settingsButton.isHidden)
         XCTAssertFalse(card.showOriginalButton.isEnabled, "Nothing to show yet")
         XCTAssertTrue(pickerItems("aere.translateTargetPicker", in: window).contains("aere.translateTarget.es"))

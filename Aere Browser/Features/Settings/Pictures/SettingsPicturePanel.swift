@@ -3,9 +3,9 @@
 //  Aere Browser
 //
 //  (Settings redesign, docs/design/settings-redesign) The picture on top of a page of Settings: a small moving picture of what
-//  a setting does, and beside it its name, a sentence or two and how to use it. It shows the row the pointer or the keyboard
-//  is on. Its height is fixed: if it grew with its words, the rows under it would move away from the pointer.
-//    `aere.settings.picture`          the panel (its value: which tutorial it shows)
+//  a setting does, and its name. The picture does the explaining; VoiceOver reads the sentence that says the same. It shows the
+//  row the pointer or the keyboard is on. Its height is fixed: if it changed, the rows under it would move away from the pointer.
+//    `aere.settings.picture`          the panel (its value: which tutorial it shows; its help: what the picture shows)
 //    `aere.settings.picture.pause`    pause / play
 //
 //  `SettingsPictureStage` plays the picture. Core Animation runs it, so Aere does no work while it plays; it is taken off
@@ -231,14 +231,11 @@ final class SettingsPicturePanel: FlippedDrawnView {
     private static let padding: CGFloat = 9
     private static let pictureSize = NSSize(width: 318, height: 189)
     private static let textGap: CGFloat = 14
-    private static let numberSize: CGFloat = 17
     private static let pauseSize: CGFloat = 26
 
     let stage = SettingsPictureStage(frame: NSRect(origin: .zero, size: SettingsPicturePanel.pictureSize))
     let pauseButton = SettingsPauseButton()
-    let titleLabel = SettingsText.wrapping(ScribbleLabels.title("", size: 18))
-    let captionLabel = SettingsText.wrapping(ScribbleLabels.body("", size: 12.5, swatch: .ink))
-    private(set) var stepLabels: [NSTextField] = []
+    let titleLabel = SettingsText.wrapping(ScribbleLabels.title("", size: 24))
     private var settingsObserver: NSObjectProtocol?
     private var motionObserver: NSObjectProtocol?
 
@@ -249,7 +246,7 @@ final class SettingsPicturePanel: FlippedDrawnView {
         setAccessibilityRole(.group)
         pauseButton.target = self
         pauseButton.action = #selector(pausePressed)
-        [stage, titleLabel, captionLabel, pauseButton].forEach(addSubview)
+        [stage, titleLabel, pauseButton].forEach(addSubview)
         settingsObserver = NotificationCenter.default.addObserver(forName: AereSettings.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
         }
@@ -280,18 +277,12 @@ final class SettingsPicturePanel: FlippedDrawnView {
         refresh()
     }
 
-    /// Reads the words again (a shortcut in them may have changed) and whether there is something to pause.
+    /// Reads the words again and whether there is something to pause.
     private func refresh() {
         pauseButton.isHidden = AereTheme.reduceMotion
         guard let tutorial else { return }
         titleLabel.stringValue = tutorial.title
-        captionLabel.stringValue = tutorial.caption
-        let steps = tutorial.steps
-        if steps != stepLabels.map(\.stringValue) {
-            stepLabels.forEach { $0.removeFromSuperview() }
-            stepLabels = steps.map { SettingsText.wrapping(ScribbleLabels.body($0, size: 12.5, swatch: .ink)) }
-            stepLabels.forEach(addSubview)
-        }
+        setAccessibilityHelp(tutorial.caption)
         needsLayout = true
         needsDisplay = true
     }
@@ -301,32 +292,14 @@ final class SettingsPicturePanel: FlippedDrawnView {
         pauseButton.isPaused = stage.isPaused
     }
 
-    private var number: (Int) -> NSRect {
-        { index in
-            let label = self.stepLabels[index].frame
-            return NSRect(x: label.minX - Self.numberSize - 8, y: label.minY - 0.5, width: Self.numberSize, height: Self.numberSize)
-        }
-    }
-
-    /// Where the words end (tests: they fit every time).
-    private(set) var textBottom: CGFloat = 0
-
     override func layout() {
         super.layout()
         let size = Self.pictureSize
         stage.frame = NSRect(x: Self.padding, y: ((bounds.height - size.height) / 2).rounded(), width: size.width, height: size.height)
         pauseButton.frame = NSRect(x: stage.frame.minX + 2, y: stage.frame.maxY - Self.pauseSize - 2, width: Self.pauseSize, height: Self.pauseSize)
         let x = stage.frame.maxX + Self.textGap, width = max(40, bounds.width - x - Self.padding - 6)
-        var y = Self.padding + 5
-        func place(_ label: NSTextField, _ left: CGFloat, gap: CGFloat) {
-            let height = SettingsText.height(label, width - left)
-            label.frame = NSRect(x: x + left, y: y, width: width - left, height: height)
-            y += height + gap
-        }
-        place(titleLabel, 0, gap: 5)
-        place(captionLabel, 0, gap: 8)
-        for label in stepLabels { place(label, Self.numberSize + 8, gap: 5) }
-        textBottom = y - 5
+        let height = SettingsText.height(titleLabel, width)
+        titleLabel.frame = NSRect(x: x, y: ((bounds.height - height) / 2).rounded(), width: width, height: height)
         needsDisplay = true
     }
 
@@ -337,14 +310,5 @@ final class SettingsPicturePanel: FlippedDrawnView {
         let path = CGPath(roundedRect: edge, cornerWidth: 14, cornerHeight: 14, transform: nil)
         ScribbleFlat.fill(ctx, path, .pictureStage, dark: dark)
         ScribbleFlat.stroke(ctx, path, .settingsLine, width: SettingsMetrics.line, dark: dark)
-        for index in stepLabels.indices {
-            let circle = number(index)
-            ScribbleFlat.stroke(ctx, CGPath(ellipseIn: circle.insetBy(dx: 0.8, dy: 0.8), transform: nil), .accent, width: 1.4, dark: dark)
-            let mark = NSAttributedString(string: stepLabels.count == 1 ? "✓" : "\(index + 1)", attributes: [
-                .font: AereTheme.nsBodyFont(size: 10.5, weight: .bold), .foregroundColor: AereTheme.Swatch.accent.nsColor,
-            ])
-            let size = mark.size()
-            mark.draw(at: NSPoint(x: circle.midX - size.width / 2, y: circle.midY - size.height / 2))
-        }
     }
 }

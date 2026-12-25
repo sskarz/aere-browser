@@ -353,7 +353,7 @@ final class ClearClosedPagesUnitTests: WindowTabsTestCase {
         card.frame = NSRect(origin: .zero, size: card.preferredSize(maxWidth: 360))
         card.layoutSubtreeIfNeeded()
         let labels = card.subviews.compactMap { $0 as? NSTextField }
-        XCTAssertTrue(labels.contains { $0.stringValue.contains("closed tabs") })
+        XCTAssertTrue(labels.contains { $0.stringValue.contains("Closed tabs") })
         for label in labels where label.frame.height == 16 { XCTAssertLessThanOrEqual(ceil(label.fittingSize.width), label.frame.width, label.stringValue) }
     }
 }

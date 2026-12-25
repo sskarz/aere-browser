@@ -1104,8 +1104,17 @@ final class AereAppController {
         guard !launchOptions.isXCTestHost else { return }
         let app = Bundle.main.bundleURL
         for scheme in ["http", "https"] {
-            NSWorkspace.shared.setDefaultApplication(at: app, toOpenURLsWithScheme: scheme) { _ in }
+            NSWorkspace.shared.setDefaultApplication(at: app, toOpenURLsWithScheme: scheme) { _ in
+                // Settings says so once the person agreed.
+                Task { @MainActor in NotificationCenter.default.post(name: AereSettings.didChangeNotification, object: AereSettings.shared) }
+            }
         }
+    }
+
+    /// This copy of Aere already opens the links of other apps. Never under tests: the answer would be the Mac's.
+    var isDefaultBrowser: Bool {
+        guard !launchOptions.isXCTestHost, let page = URL(string: "https://example.com") else { return false }
+        return NSWorkspace.shared.urlForApplication(toOpen: page)?.standardizedFileURL == Bundle.main.bundleURL.standardizedFileURL
     }
 
     // MARK: Little Arc

@@ -141,9 +141,8 @@ final class RemoteSettingsView: SettingsFormView {
             label: "Stay reachable",
             control: .toggle(identifier: "aere.settings.machines.reach", isOn: { RemoteReach.isOn }, set: { RemoteReach.set($0) }),
             notes: [SettingsNote {
-                guard AereSettings.shared.agentsEnabled else { return "Turn on agents first, in the AI Agents section." }
-                return (RemoteMachines.shared.list.isEmpty && RemoteHost.shared.devices.isEmpty ? "Agents keep working when you close Aere."
-                    : "Agents keep working and your other machines get in, also when you close Aere.") + " Its mark stays in the menu bar meanwhile."
+                guard AereSettings.shared.agentsEnabled else { return "Turn on AI agents first." }
+                return "Agents keep working and your machines get in, also when you close Aere."
             }],
             isEnabled: { AereSettings.shared.agentsEnabled }))
         thisMacGroup = SettingsGroupView("This Mac", [thisMacRow, reachRow])
@@ -155,7 +154,7 @@ final class RemoteSettingsView: SettingsFormView {
         followWindow()
         rowSet.refresh()
         thisMacRow.notes.first?.stringValue = AereSettings.shared.agentsEnabled ? "Your other machines can see it while this page is open."
-            : "This Mac. Your other machines can\u{2019}t see it while AI agents are off. Turn them on below."
+            : "Your other machines can\u{2019}t see it while AI agents are off."
         thisMacRow.needsLayout = true
         let wasAsking = !pairingGroup.isHidden
         refreshPairing()
@@ -389,7 +388,7 @@ final class RemoteSettingsView: SettingsFormView {
         let help = lookingRow.controls.first as? ScribbleNSButton
         var words = ("Looking for your other machines\u{2026}", list.isEmpty ? "Open Settings, Your Machines there too." : "", nil as String?)
         if !isOn {
-            words = ("AI agents are off", "Your machines share what your agents work on.", "Turn On")
+            words = ("AI agents are off", "", "Turn On")
         } else if finder.isOffline {
             words = ("This Mac is offline", "Your other machines show up here when it\u{2019}s back.", nil)
         } else if finder.isDenied {

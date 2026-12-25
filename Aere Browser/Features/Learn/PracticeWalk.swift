@@ -33,17 +33,17 @@ final class PracticeWalk {
             let moves = steps.filter { $0.move != nil }
             guard let move, let now = moves.firstIndex(of: self) else {
                 return CueCard(title: "That’s the lot",
-                               text: "The practice Space folds itself away. There are \(AereMove.allCases.count - moves.count) more moves whenever you’re curious.",
+                               text: "\(AereMove.allCases.count - moves.count) more whenever you’re curious.",
                                button: "Start Browsing", other: "See Them All")
             }
             let text = switch self {
-            case .split: "Drag this tab to the side of the page. Both stay open."
+            case .split: "Drag this tab to the side of the page."
             // (The hyphen doesn't break: "On-" at the end of a line read as a slip.)
-            case .sort where needsAI: "One press puts loose tabs into named folders. For your own tabs, turn on On\u{2011}Device AI in Settings."
-            case .sort: "One press puts loose tabs into named folders. Undo is always there."
-            case .shot: "Press these, then point at any part of the page and click."
-            case .hide: "Tuck the sidebar away. Press again, or touch the edge, to get it back."
-            default: "Press these, or click New Tab. One bar searches, opens sites and finds tabs."
+            case .sort where needsAI: "One press, named folders. For your own tabs, turn on On\u{2011}Device AI in Settings."
+            case .sort: "One press, named folders."
+            case .shot: "Press these, then click any part of the page."
+            case .hide: "Tuck the sidebar away. Press again to get it back."
+            default: "Press these, or click New Tab."
             }
             return CueCard(title: move.title, text: text, keys: move.keys, pips: .init(count: moves.count, now: now))
         }

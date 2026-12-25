@@ -396,8 +396,8 @@ extension AgentPaneE2ETests {
         for id in ["aere.context.folders", "aere.context.allowed", "aere.context.about", "aere.context.addFirstFolder"] {
             XCTAssertNotNil(driver.findView(identifier: id, in: window), id)
         }
-        XCTAssertEqual(context.noFoldersLine, "No folders. Threads work in a scratch folder of their own.")
-        XCTAssertEqual(context.noAllowedLine, "Nothing yet. Threads ask before they act.")
+        XCTAssertEqual(context.noFoldersLine, "No folders yet.")
+        XCTAssertEqual(context.noAllowedLine, "Threads ask before they act.")
         XCTAssertTrue(context.aboutText.contains("0 threads"), context.aboutText)
         XCTAssertNotNil(driver.findView(identifier: "aere.context.instructions", in: window), "the person's own instructions")
 
@@ -436,7 +436,7 @@ extension AgentPaneE2ETests {
         window.layoutIfNeeded()
         let context = controller.projectDesk.threadsPanel.context
         XCTAssertNotNil(driver.findView(identifier: "aere.context.memory", in: window))
-        XCTAssertEqual(context.noMemoryLine?.hasPrefix("Nothing yet. Agents save what later chats need here"), true)
+        XCTAssertEqual(context.noMemoryLine, "No notes yet.")
         XCTAssertTrue(context.forgetMemoryButton.isHidden)
 
         // An agent's note: the index and the note, signed.

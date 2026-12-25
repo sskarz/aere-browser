@@ -49,10 +49,10 @@ final class PasswordSaveOffer: Identifiable, CustomStringConvertible, CustomDebu
     var host: String { PasswordPolicy.displayHost(ofOrigin: origin) }
     var title: String { kind == .save ? "Save password for \(host)?" : "Update password for \(host)?" }
     var message: String {
-        let who = username.isEmpty ? "This login has no user name." : "User name: \(username)"
+        let who = username.isEmpty ? "No user name" : "User name: \(username)"
         return kind == .save
-            ? "\(who). Aere keeps passwords in your login keychain, separately for each profile."
-            : "\(who). The site took a different password from the one Aere saved."
+            ? "\(who). Kept in your Mac’s Keychain."
+            : who
     }
 
     /// Answered once; later calls do nothing.

@@ -399,7 +399,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         }
         cue.onOther = later
         cue.onClose = later
-        cue.show(CueCard(title: AereAppController.shared.canPractiseSorting ? "Five quick moves?" : "Four quick moves?", text: "About a minute, in a practice Space. None of your own tabs are touched.",
+        cue.show(CueCard(title: AereAppController.shared.canPractiseSorting ? "Five quick moves?" : "Four quick moves?", text: "About a minute, in a practice Space.",
                          button: "Show Me", other: "Maybe Later"))
     }
 
@@ -896,8 +896,8 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     func requestDefaultBrowser() {
         defaultBrowserRequests += 1
         customizePanel.defaultBrowserNote.stringValue = AereBuildIdentity.current.isDev
-            ? "Asked macOS to make Aere Browser Dev the default. Confirm in its dialog."
-            : "Asked macOS to make Aere your default browser. Confirm in its dialog."
+            ? "Confirm Aere Browser Dev in macOS’ dialog."
+            : "Confirm in macOS’ dialog."
         customizePanel.defaultBrowserButton.setAccessibilityValue("requested")
         AereAppController.shared.requestDefaultBrowser()
     }

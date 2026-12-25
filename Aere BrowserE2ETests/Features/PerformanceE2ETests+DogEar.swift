@@ -180,12 +180,6 @@ extension PerformanceE2ETests {
         }
         window.contentView.map(walk)
         XCTAssertTrue(labels.contains("Put unused tabs to sleep"), "The row's plain label")
-        XCTAssertTrue(labels.contains(AereSettings.tabSleepNote), "The plain-language note under it")
-        XCTAssertTrue(labels.contains(AereSettings.tabSleepKeptNote), "…and what stays awake")
-        for id in ["aere.settings.tabSleepNote", "aere.settings.tabSleepKeptNote"] {
-            let note = try XCTUnwrap(driver.findView(identifier: id, in: window) as? NSTextField, id)
-            XCTAssertGreaterThanOrEqual(note.frame.width + 0.5, note.fittingSize.width, "\(id) fits on its line")
-        }
 
         try choose("aere.settings.tabSleep.sooner", inPicker: "aere.settings.tabSleep", in: window)
         XCTAssertEqual(AereSettings.shared.tabSleepPace, .sooner)

@@ -475,8 +475,7 @@ final class PageTranslationManager {
     }
 
     static func downloadMessage(_ source: String, _ target: String) -> String {
-        "\(TranslationLanguage.name(source)) to \(TranslationLanguage.name(target)) needs a one-time download from "
-            + "Apple. After that, pages are translated on this Mac, offline."
+        "\(TranslationLanguage.name(source)) to \(TranslationLanguage.name(target)) needs a one-time download from Apple."
     }
 
     private func note(_ event: String) {
