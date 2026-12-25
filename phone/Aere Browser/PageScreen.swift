@@ -100,6 +100,7 @@ private struct OpenPage: View {
     /// It lies over a pinned tab.
     var isOver = false
     @Environment(BrowserModel.self) private var model
+    @Environment(BrowserStage.self) private var stage
     @Environment(\.layoutDirection) private var direction
 
     /// Nil: there is no clock over the page, or beside it.
@@ -113,15 +114,17 @@ private struct OpenPage: View {
 
     var body: some View {
         let isMirrored = direction == .rightToLeft
+        // What the questions take more than the bar: the end of the page isn't to stay behind them.
+        let card = page.asking == nil ? 0 : max(0, stage.askHeight - room.bar)
         let insets = { room.insets(isReading: $0, isCornerFree: page.isCornerFree, isMirrored: isMirrored) }
         WebHolder(page: page, isIts: isOver == (model.folds[page.id] != nil), hasTabsBeside: model.isWide, insets: insets(page.isReading), least: insets(true), most: insets(false),
-                  corner: corner(isMirrored: isMirrored))
+                  card: card, corner: corner(isMirrored: isMirrored))
             .background(page.ground.color)
             .opacity(page.problem == nil ? 1 : 0)
             .accessibilityHidden(page.problem != nil || page.reader != nil)
             .overlay {
                 if page.problem == nil, let reader = page.reader {
-                    ReaderScreen(page: page, content: reader, clear: EdgeInsets(top: max(room.safe.top, room.row?.height ?? 0), leading: room.safe.leading, bottom: room.low + room.bar, trailing: room.safe.trailing)).simultaneousGesture(touch).transition(.opacity)
+                    ReaderScreen(page: page, content: reader, clear: EdgeInsets(top: max(room.safe.top, room.row?.height ?? 0), leading: room.safe.leading, bottom: room.low + room.bar + card, trailing: room.safe.trailing)).simultaneousGesture(touch).transition(.opacity)
                 }
             }
             .animation(.easeInOut(duration: 0.24), value: page.reader == nil)
@@ -157,6 +160,7 @@ private struct WebHolder: UIViewRepresentable {
     let insets: UIEdgeInsets
     let least: UIEdgeInsets
     let most: UIEdgeInsets
+    let card: CGFloat
     let corner: PageCorner?
 
     func makeUIView(context: Context) -> WebRoom { WebRoom() }
@@ -170,14 +174,14 @@ private struct WebHolder: UIViewRepresentable {
             room.addSubview(web)
         }
         let isCalm = context.environment.accessibilityReduceMotion
-        room.arrange = { [page, hasTabsBeside, insets, least, most, corner] room in
+        room.arrange = { [page, hasTabsBeside, insets, least, most, card, corner] room in
             guard page.web.superview === room else { return }
             // Only for the tabs' coming and going. (Folded, iOS has its own way from one to the other. And under what says that a page can't be
             // shown, it gets a new width for every frame: a picture of one of them would be blown up.)
             let keeps = hasTabsBeside && page.problem == nil, turn = keeps ? room.keepPicture(of: page.web, isCalm: isCalm) : nil
             if !keeps { room.forgetPicture() }
             page.web.frame = room.bounds
-            page.keepClear(room.withoutFreeEnd(insets), least: room.withoutFreeEnd(least), most: room.withoutFreeEnd(most))
+            page.keepClear(room.withoutFreeEnd(insets), least: room.withoutFreeEnd(least), most: room.withoutFreeEnd(most), card: card)
             page.makeRoom(for: corner)
             if let turn { page.whenLaidOut { [weak room] in room?.showPage(turn, isCalm: isCalm) } }
         }

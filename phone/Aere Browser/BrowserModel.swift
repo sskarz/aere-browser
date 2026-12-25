@@ -1252,7 +1252,13 @@ final class BrowserModel {
         case "settings": screen = .tabs; sheet = .settings
         case "history": screen = .tabs; sheet = .history
         case "downloads": screen = .tabs; downloads.showDemo(); sheet = .downloads
-        case "ask": screen = .page; page?.startAsking()
+        case "ask":
+            screen = .page
+            // (A page that is only on its way ends the questions about the last one.)
+            Task { [weak self] in
+                while self?.page?.web.isLoading == true { try? await Task.sleep(for: .milliseconds(100)) }
+                self?.page?.startAsking()
+            }
         case "pair":
             screen = .page
             if let other = sidebar.today(in: sidebar.current).first(where: { $0.id != sidebar.space.selected && $0.url != nil }) { showBeside(other.id, onLeft: false) }

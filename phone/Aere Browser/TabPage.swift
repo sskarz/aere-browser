@@ -292,15 +292,16 @@ final class TabPage: NSObject {
 
     /// The page runs on behind what is in front of it, and what it pins to its edges stays clear of that. `least` and `most`: with the site's
     /// name only and with the whole bar, for pages that ask how high the screen is at least (`svh`) and at most (`lvh`).
-    func keepClear(_ insets: UIEdgeInsets, least: UIEdgeInsets, most: UIEdgeInsets) {
-        let scroll = web.scrollView
-        guard web.obscuredContentInsets != insets, web.bounds.width > most.left + most.right, web.bounds.height > most.top + most.bottom else { return }
+    /// `card`: how much more the questions about it take. The page goes on that much further, and isn't told of it: it would be laid out anew.
+    func keepClear(_ insets: UIEdgeInsets, least: UIEdgeInsets, most: UIEdgeInsets, card: CGFloat = 0) {
+        let scroll = web.scrollView, all = UIEdgeInsets(top: insets.top, left: insets.left, bottom: insets.bottom + card, right: insets.right)
+        guard web.obscuredContentInsets != insets || scroll.contentInset != all, web.bounds.width > most.left + most.right, web.bounds.height > most.top + most.bottom else { return }
         let old = scroll.contentInset, isAtTop = scroll.contentOffset.y <= -old.top || (scroll.contentOffset.y <= 2 && Date() < nudgedUntil), isAtSide = scroll.contentOffset.x <= -old.left
         let isAtEnd = scroll.contentOffset.y >= scroll.contentSize.height + old.bottom - scroll.bounds.height - 1
         belowEnd = least.bottom
         web.setMinimumViewportInset(least, maximumViewportInset: most)
         web.obscuredContentInsets = insets
-        scroll.contentInset = insets
+        scroll.contentInset = all
         scroll.verticalScrollIndicatorInsets = insets
         if isAtTop, old.top != insets.top {
             scroll.contentOffset.y = -insets.top
@@ -314,7 +315,10 @@ final class TabPage: NSObject {
             }
         }
         // The bar comes back over the last line: that goes up with it.
-        if isAtEnd, !isAtTop, insets.bottom > old.bottom { scroll.contentOffset.y += insets.bottom - old.bottom }
+        if isAtEnd, !isAtTop, all.bottom > old.bottom { scroll.contentOffset.y += all.bottom - old.bottom }
+        // The card has gone from under it.
+        let end = max(-all.top, scroll.contentSize.height + all.bottom - scroll.bounds.height)
+        if all.bottom < old.bottom - 60, scroll.contentOffset.y > end + 1, !scroll.isTracking { scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: end), animated: !UIAccessibility.isReduceMotionEnabled) }
         if isAtSide, old.left != insets.left { scroll.contentOffset.x = -insets.left }
     }
 
