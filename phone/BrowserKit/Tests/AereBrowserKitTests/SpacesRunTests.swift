@@ -292,6 +292,11 @@ final class SpacesRunTests: XCTestCase {
         var plain = PhoneSidebar(), green = PhoneSidebar(), start = PhoneStart()
         plain.begin(with: start)
         XCTAssertTrue(plain.isUntouched(plain.space))
+        // Their sites are in no Space: it has to stay for them.
+        var sites = PhoneSidebar(), picks = PhoneStart()
+        picks.pick(PhoneStart.offered[0])
+        sites.begin(with: picks)
+        XCTAssertFalse(sites.isUntouched(sites.space))
         start.paint = .green
         green.begin(with: start)
         XCTAssertFalse(green.isUntouched(green.space))

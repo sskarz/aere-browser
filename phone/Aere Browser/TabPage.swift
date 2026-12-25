@@ -167,6 +167,8 @@ final class TabPage: NSObject {
         web.scrollView.delegate = self
         // What is in front of the page is said by `keepClear`.
         web.scrollView.contentInsetAdjustmentBehavior = .never
+        // Or iOS adds what it keeps free beside the page, and the scroll bar runs through the middle of it (an iPhone Duo's strip).
+        web.scrollView.automaticallyAdjustsScrollIndicatorInsets = false
         edge.edges = web.effectiveUserInterfaceLayoutDirection == .rightToLeft ? .right : .left
         edge.addTarget(self, action: #selector(swiped))
         web.addGestureRecognizer(edge)

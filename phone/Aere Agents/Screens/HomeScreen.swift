@@ -40,10 +40,10 @@ struct HomeScreen: View {
             .padding(.horizontal, 14)
             .padding(.top, row?.taken == 0 ? 14 : 6)
             // Under the card that shows a move.
-            .padding(.top, app.coach.move == nil ? 0 : 66)
+            .padding(.top, app.coach.move != nil && app.showsCoach ? 66 : 0)
             .padding(.bottom, 22)
             .animation(Feel.far.moving(isCalm) ?? .fade, value: deck.cards)
-            .animation(Feel.far.moving(isCalm) ?? .fade, value: app.coach.move == nil)
+            .animation(Feel.far.moving(isCalm) ?? .fade, value: app.coach.move != nil && app.showsCoach)
             .motion(value: macs.links.map { "\($0.trouble == nil)\($0.projects.count)\($0.undelivered.count)" })
         }
         .startsAtTop(row)
@@ -267,7 +267,11 @@ private struct NeedCard: View {
         .watching(need.id, on: link)
         .onChange(of: newest, initial: true) { _, new in if let new, picked == nil, !isTicked { ask = new } }
         // The Mac may still have it when the tick is gone: then it can be answered again.
-        .onChange(of: isTicked) { if !isTicked { picked = nil } }
+        .onChange(of: isTicked) {
+            guard !isTicked else { return }
+            picked = nil
+            if let newest { ask = newest }
+        }
         .animation(.fade, value: ask?.id)
         .task(id: ask?.id) {
             isReady = false

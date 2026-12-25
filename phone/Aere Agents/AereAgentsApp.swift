@@ -177,7 +177,7 @@ private struct Lessons: View {
         GeometryReader { space in
             let all = space.frame(in: .global)
             ZStack(alignment: .top) {
-                if let move = app.coach.move, !app.coach.isDone, let at = place(move.id), all.insetBy(dx: -90, dy: -40).contains(at) {
+                if app.showsCoach, let move = app.coach.move, !app.coach.isDone, let at = place(move.id), all.insetBy(dx: -90, dy: -40).contains(at) {
                     DrawnFinger(from: CGPoint(x: at.x - all.minX, y: at.y - all.minY), to: nil).id(move.id).transition(.opacity)
                 }
                 CoachCard(coach: app.coach).padding(.horizontal, 14).padding(.top, 4).opacity(app.showsCoach ? 1 : 0).allowsHitTesting(app.showsCoach).accessibilityHidden(!app.showsCoach)

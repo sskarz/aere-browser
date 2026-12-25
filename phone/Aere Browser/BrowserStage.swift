@@ -347,7 +347,7 @@ private struct StageParts: View {
     private var clock: UIStatusBarStyle? {
         guard model.sheet == nil, model.firstRun?.run == nil else { return nil }
         let space = model.sidebar.space.look.isDark(phone == .dark)
-        let isEmpty = model.page == nil || model.page?.problem != nil, isOnSpace = layout.strip != nil || side == 0 && stage.lift > 0.5
+        let isEmpty = model.page == nil || model.page?.problem != nil, isOnSpace = layout.strip != nil || (side > 0 ? corner?.isLeading == true : stage.lift > 0.5)
         // What stands there instead of a page is on the phone's own paper.
         if isEmpty, !isOnSpace { return nil }
         let isDark = isOnSpace ? space : model.page?.clockGround(inCorner: corner != nil).isDark ?? space

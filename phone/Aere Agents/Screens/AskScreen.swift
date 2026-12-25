@@ -286,7 +286,7 @@ private struct PermissionView: View {
             Button("Show More", action: showMore).buttonStyle(.inkPrimary)
         } else {
             ForEach(ask.allow, id: \.id) { option in
-                Button { allow(option) } label: { AskButton(key: option.id, words: ask.allow.count == 1 && !ask.isPlan ? "Allow Once" : option.name, icon: .face, phase: phase) }.buttonStyle(.inkPrimary).disabled(!isRead).place("allow")
+                Button { allow(option) } label: { AskButton(key: option.id, words: ask.allow.count == 1 && !ask.isPlan ? "Allow Once" : option.name, icon: .face, phase: phase) }.buttonStyle(.inkPrimary).disabled(!isRead && !size.isAccessibilitySize).place("allow")
             }
         }
         if let option = ask.deny { Button { deny(option) } label: { AskButton(key: option.id, words: ask.isPlan ? option.name : "Don\u{2019}t Allow", phase: phase, color: .signal, isNo: true).frame(maxWidth: .infinity) }.buttonStyle(.word) }
