@@ -125,7 +125,7 @@ final class CueFigureUnitTests: AereUnitTestCase {
 
     /// The box comes a moment after the heading: he stays out of sight until it is there, and comes up once, behind it. (The
     /// window isn't on screen: so it is with a pane that is about to slide in.)
-    func testHeWaitsForANewChatsBox() async throws {
+    func testHeWaitsForANewChatsBox() async {
         let old = AereMotion.durationOverride
         AereMotion.durationOverride = 1
         defer { AereMotion.durationOverride = old }
@@ -139,8 +139,8 @@ final class CueFigureUnitTests: AereUnitTestCase {
         let box = CuePerchView.Ledge(point: CGPoint(x: 100, y: 260), isNew: true)
         cue.stand(on: box, feel: nil, isResized: false)
         XCTAssertLessThan(cue.figure.up, 0, "he doesn't jump there")
-        for _ in 0..<100 where cue.figure.up < 0 { try await Task.sleep(for: .milliseconds(20)) }
-        XCTAssertEqual(cue.figure.up, box.up, "then he comes up behind it")
+        let isUp = await waitUntil { cue.figure.up == box.up }
+        XCTAssertTrue(isUp, "then he comes up behind it")
     }
 
     func testAFinishHeardWhileHeStillWorksIsNews() {
