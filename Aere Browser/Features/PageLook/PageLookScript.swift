@@ -372,8 +372,13 @@ nonisolated enum PageLookScript {
       const isUnderWords = (el, box) => [[0.5, 0.5], [0.5, 0.2], [0.5, 0.8], [0.25, 0.5], [0.75, 0.5], [0.1, 0.1], [0.1, 0.3], [0.1, 0.9]].some(([x, y]) => {
         const all = el.getRootNode().elementsFromPoint(box.x + box.width * x, box.y + box.height * y);
         const at = all.findIndex((other) => other.contains(el));
-        return all.slice(0, Math.max(at, 0)).some((other) => PICTURE.test(other.tagName) || !!other.textContent.trim());
+        return all.slice(0, Math.max(at, 0)).some((other) => (PICTURE.test(other.tagName) || !!other.textContent.trim()) && !floats(other, el));
       });
+      /// Whether `el` is in a bar that stays on screen: it only passes over what is `beside` it (Steam's menu).
+      const floats = (el, beside) => {
+        for (let up = el; up && !up.contains(beside); up = up.parentElement) { if (/fixed|sticky/.test(getComputedStyle(up).position)) { return true; } }
+        return false;
+      };
       /// A button's icon drawn as a background: its pixels can't be read, so it gets an outline. Only a few alike are a
       /// button's (arrows); many are emoji or stars.
       const isIcon = (el, style) => {
