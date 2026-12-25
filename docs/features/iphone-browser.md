@@ -46,7 +46,7 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
   turns that off; "…" ▸ Small Video Window does it by hand. When the person leaves the *app*, iOS does it by itself only for a video that fills the screen or is in the small window already: for one inside a page
   Apple has no API ([its answer](https://developer.apple.com/forums/thread/849984)), and a request made while the app goes away is refused. That needs the background mode `audio`, which also lets a page's `<audio>` go on. A player inside a shadow root isn't found.
 - **Reader and Listen to Page are the Mac's** ([how](reading-2026-12-10.md)): the script that finds the article (`ReaderPage`), the plan and the voices (`ListenPlan`, `ListenSpeech`), by link in `phone/Aere Browser/Mac/`.
-  Reader (`ReaderScreen`) lies over the page and is offered only where there is an article; Back closes it first. What is read aloud (`PageListener`) goes on in another tab and with the phone locked, with
+  Reader (`ReaderScreen`) lies over the page and is offered only where there is an article; Back closes it first. The bar gives way to reading there as on the page. What is read aloud (`PageListener`) goes on in another tab and with the phone locked, with
   iOS's own controls there; its row stands over the address or the Spaces meanwhile. It ends with its tab or when another document is loaded there (a site that only changes its address is still the same one, as on the Mac). A call pauses it, and so do headphones that are taken out. A private tab's title isn't on the locked screen.
 - **Pages are translated in place, on the phone** (`PageTranslation`, [the Mac's rules](translation.md)): the same script, languages and sessions (`TranslationPageScript`, `AppleTranslation`), into the phone's first language. "…" offers it only when the page is in another one.
   iOS asks before it loads a language. Not there: another target, and "Always translate".
@@ -147,7 +147,9 @@ the few names stand for that aren't linked (the Mac's `AIService`, for one) is a
 
 Pictures of one screen without touching it (Debug builds), with a pretend iCloud and real pages: `xcrun simctl launch <device>
 com.sanskarthapa.Aere-Browser-iPhone -demo YES -page tabs`; also `page`, `work`, `search`, `settings`, `history`, `join`,
-`folders`, `sorted` (with a made-up answer; `-model YES` asks the real model, which the simulator borrows from the Mac), `feed`.
+`folders`, `sorted` (with a made-up answer; `-model YES` asks the real model, which the simulator borrows from the Mac), `feed`. `private`, `space`, `closed` and
+`many` (100 tabs with long names) are there too, and `-open <address>` opens a page. The simulator can neither translate nor show a small video window: `-translation made-up`
+and `-smallvideo made-up` stand in for iOS's.
 
 Sync without iCloud (Debug builds): `-sync-practice-cloud <folder>`, the same folder as a Dev Aere on the Mac with `--sync-practice-cloud=<folder>`, or a second
 simulator. Files with these names in it switch it while the app runs: `offline`, `signedout`, `full`; and from the next start on `account2`, another Apple Account with a copy of its own. A folder `rules` in it, made with the next command, takes the place of the ad rules everybody gets. What is practiced with has a folder of its own on the phone.

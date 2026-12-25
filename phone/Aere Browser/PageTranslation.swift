@@ -86,14 +86,14 @@ final class PageTranslation {
         self.turn = turn
         state = .translating
         Task { [weak self] in
-            var status = await AppleTranslationSessions.status(from: source, to: target)
+            var status = await Self.status(from: source, to: target)
             if status == .downloadable, self?.turn == turn {
                 guard await self?.ask(source, target) == true else {
                     if self?.turn == turn { self?.end() }
                     return
                 }
                 await Self.sessions.reset()
-                status = await AppleTranslationSessions.status(from: source, to: target)
+                status = await Self.status(from: source, to: target)
             }
             guard let self, self.turn == turn else { return }
             guard status == .installed else {
@@ -148,7 +148,7 @@ final class PageTranslation {
             }
             let batch = Array(queue.prefix(count))
             queue.removeFirst(count)
-            guard let new = try? await Self.sessions.translate(batch.map(\.text), from: source, to: Self.target), new.count == batch.count else {
+            guard let new = try? await Self.translate(batch.map(\.text), from: source), new.count == batch.count else {
                 guard self.turn == turn else { return }
                 stop()
                 return page.say("The translation stopped")
@@ -167,6 +167,28 @@ final class PageTranslation {
             return (id, text)
         }
     }
+
+    private static func status(from source: String, to target: String) async -> TranslationAvailability {
+        #if DEBUG
+        if isMadeUp { return .installed }
+        #endif
+        return await AppleTranslationSessions.status(from: source, to: target)
+    }
+
+    private static func translate(_ texts: [String], from source: String) async throws -> [String] {
+        #if DEBUG
+        if isMadeUp {
+            try await Task.sleep(for: .seconds(1))
+            return texts.map { "[\(target)] \($0)" }
+        }
+        #endif
+        return try await sessions.translate(texts, from: source, to: target)
+    }
+
+    #if DEBUG
+    /// Apple's translation isn't in the simulator: `-translation made-up`.
+    private static let isMadeUp = UserDefaults.standard.string(forKey: "translation") == "made-up"
+    #endif
 
     // MARK: Languages that aren't on the phone yet
 

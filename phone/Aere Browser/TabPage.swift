@@ -174,6 +174,9 @@ final class TabPage: NSObject {
         scripts.addUserScript(WKUserScript(source: PhoneCornerScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .corner))
         scripts.addUserScript(WKUserScript(source: PhonePlaceScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .corner))
         scripts.addUserScript(WKUserScript(source: PhoneIcons.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .corner))
+        #if DEBUG
+        if UserDefaults.standard.string(forKey: "smallvideo") == "made-up" { scripts.addUserScript(WKUserScript(source: Self.madeUpSmallVideo, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .corner)) }
+        #endif
         scripts.addUserScript(WKUserScript(source: PhoneVideoScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .corner))
         scripts.addUserScript(WKUserScript(source: PageTranslation.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .corner))
         configuration.userContentController = scripts
@@ -521,6 +524,20 @@ final class TabPage: NSObject {
         // (WebKit takes what an app runs in a page as the person's own press, which this is.)
         web.callAsyncJavaScript("window.aereVideo?.shrink()", in: frame, in: .corner)
     }
+
+    #if DEBUG
+    /// The simulator has no small window: `-smallvideo made-up` says yes to all of it, and shows none. A page's own event "giveback" is iOS's button in it.
+    private static let madeUpSmallVideo = """
+        (() => {
+          const modes = new WeakMap(), all = HTMLVideoElement.prototype;
+          const turn = (video, mode) => setTimeout(() => { if ((modes.get(video) ?? "inline") === mode) return; modes.set(video, mode); video.dispatchEvent(new Event("webkitpresentationmodechanged")); }, 300);
+          Object.defineProperty(all, "webkitPresentationMode", { configurable: true, get() { return modes.get(this) ?? "inline"; } });
+          all.webkitSupportsPresentationMode = () => true;
+          all.webkitSetPresentationMode = function (mode) { turn(this, mode); };
+          document.addEventListener("giveback", () => { for (const video of document.querySelectorAll("video")) turn(video, "inline"); });
+        })();
+        """
+    #endif
 
     fileprivate func forgetVideos() {
         videos = [:]
