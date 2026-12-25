@@ -1127,6 +1127,7 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
             for case let tab as WebKitTab in configuration.tabs
             where newBrowser.workspace.items[tab.id] != nil && tab.profile.id == newBrowser.currentSpace.profileID {
                 newBrowser.workspace.move(tab.id, to: .today, parentID: nil, index: nil, in: newBrowser.currentSpace)
+                newBrowser.showTabsSide(forOwnTab: tab.id)
                 newBrowser.selectTab(id: tab.id)
                 adoptedTabs = true
             }

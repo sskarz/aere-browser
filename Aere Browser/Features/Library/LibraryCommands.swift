@@ -504,7 +504,10 @@ extension BrowserWindowController {
                 } else {
                     self.dismissOverlay()
                 }
-                if self.currentSpaceID == space.id { self.selectTab(id: item.id) }
+                if self.currentSpaceID == space.id {
+                    self.showTabsSide(forOwnTab: item.id)
+                    self.selectTab(id: item.id)
+                }
             }
         }
         actions.clearArchive = { [weak self, weak card] in

@@ -81,7 +81,7 @@ extension BrowserWindowController {
             }
         } else {
             let pane = agentPaneController
-            if openProject == nil, arriving || pane.holdsChatGivenBack(in: currentSpace) {
+            if openProject == nil, arriving || pane.opensOwnChat(in: currentSpace) {
                 pane.openAsDesk(for: currentSpace)
             } else {
                 pane.openAsDesk()
