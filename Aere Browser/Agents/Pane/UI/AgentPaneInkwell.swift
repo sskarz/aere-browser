@@ -261,7 +261,7 @@ enum AgentInkwell {
                 items.append(AgentPaneMenuItem(kind: .action, id: updateAgentID, title: "Update \(agent)", detail: "Gets its newest version"))
             }
         } else if !usage.hasLimits {
-            items.append(.note("\(agent) doesn't report plan limits, so none are shown."))
+            items.append(.note("\(agent) doesn't report plan limits."))
         }
         let hasDetails = usage.lastTurn != nil || usage.chatTotal != nil || (usage.cost != nil && usage.isSubscription == true)
             || offersContextCommand
@@ -276,7 +276,7 @@ enum AgentInkwell {
             items.append(.heading("Last reply"))
             items += tokenItems(turn, prefix: "aere.agentPane.usage.turn", agent: agent)
             if let share = turn.cacheShare, share > 0 {
-                items.append(.note("\(percent(share)) of what \(agent) read came from the cache, the cheap part."))
+                items.append(.note("\(percent(share)) read from the cache"))
             }
         }
         if let total = usage.chatTotal {

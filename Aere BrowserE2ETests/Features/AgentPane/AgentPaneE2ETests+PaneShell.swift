@@ -127,7 +127,7 @@ extension AgentPaneE2ETests {
         driver.sendKeyEquivalent(characters: "a", modifierFlags: [.command, .control], keyCode: 0, in: window)
         XCTAssertTrue(controller.isAgentPaneOpen)
         let section = AgentsPaneSection()
-        XCTAssertEqual(section.shortcutLabel.stringValue, "Open or close it with \(KeyCombo("a", [.command, .control]).display)")
+        XCTAssertEqual(section.shortcutLabel.stringValue, KeyCombo("a", [.command, .control]).display)
     }
 
     func testPaneOpenAndCloseAnimateWithTheCard() async throws {
@@ -172,7 +172,7 @@ extension AgentPaneE2ETests {
         let pane = try paneView(controller)
         XCTAssertEqual(pane.mode, .unavailable)
         let note = try XCTUnwrap(driver.findView(identifier: "aere.agentPane.unavailable", in: window) as? NSTextField)
-        XCTAssertTrue(note.stringValue.contains("switched off"))
+        XCTAssertEqual(note.stringValue, "Agents are off.")
         XCTAssertNil(driver.findView(identifier: "aere.agentPane.agent.claude", in: window))
         XCTAssertEqual(controller.agentPaneAvailability.reason, "Agents are off in Settings ▸ Agents")
         XCTAssertTrue(rig.launcher.clients.isEmpty)

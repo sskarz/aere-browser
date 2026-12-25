@@ -535,11 +535,11 @@ final class TabImportE2ETests: AereE2ETestCase {
     func testImportSubtitleNamesOpenTabsOnlyWhenTheyComeOver() {
         var art = OnboardingArtState()
         art.importBrowsers = [.zen, .safari]
-        XCTAssertEqual(art.importSubtitle, "Bookmarks and history from the browsers on this Mac, plus Spaces from Zen.")
+        XCTAssertEqual(art.importSubtitle, "Bookmarks, history and Spaces.")
         art.importBrowsers = [.brave]
-        XCTAssertEqual(art.importSubtitle, "Bookmarks, history and open tabs from the browsers on this Mac.")
+        XCTAssertEqual(art.importSubtitle, "Bookmarks, history and open tabs.")
         art.importBrowsers = nil
-        XCTAssertEqual(art.importSubtitle, "Bookmarks and history from the browsers on this Mac.")
+        XCTAssertEqual(art.importSubtitle, "Bookmarks and history.")
     }
 
     /// Arc and Dia keep their tabs their own way: a Chromium session file in their profile isn't read on top.

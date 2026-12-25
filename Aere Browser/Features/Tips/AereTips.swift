@@ -29,15 +29,15 @@ extension AereTip {
     /// `site`: what the pin tip calls the site.
     func card(site: String = "") -> CueCard {
         let words: (title: String, text: String, button: String) = switch self {
-        case .split: ("Side by side", "Going back and forth between these two? Keep both on the page.", "Open Both")
-        case .group: ("Sort the pile", "That’s a lot of loose tabs. Aere can put them into named folders, on this Mac.", "Sort My Tabs")
+        case .split: ("Side by side", "Keep these two on the page together.", "Open Both")
+        case .group: ("Sort the pile", "Put loose tabs into named folders.", "Sort My Tabs")
         case .capture: ("Pictures, the easy way",
-                        "Aere takes its own. Point at any part of the page, click, and it’s cut to the edge for you.", "Try It")
-        case .fold: ("Just having a look?", "Hold ⇧ and click the link. It opens over this page, and Esc puts it away.", "Show Me")
-        case .pin: ("Keep it close", "You keep coming back to \(site). Pinned tabs stay put and never clear away.",
+                        "Point at a part of the page and click.", "Try It")
+        case .fold: ("Just having a look?", "Hold ⇧ and click to open the link over this page.", "Show Me")
+        case .pin: ("Keep it close", "You keep coming back to \(site).",
                     site.count <= 14 ? "Pin \(site)" : "Pin It")
-        case .reopen: ("Closed it by accident?", "This brings it back just as it was: same place, same scroll, same everything.", "Bring It Back")
-        case .reader: ("Hard to read?", "Reader keeps the words and drops the rest, at any size you like.", "Open Reader")
+        case .reopen: ("Closed it by accident?", "Bring it back, just as it was.", "Bring It Back")
+        case .reader: ("Hard to read?", "Just the words, at any size.", "Open Reader")
         }
         return CueCard(title: words.title, text: words.text, keys: move.keys, button: words.button, other: "Not Now")
     }
@@ -45,10 +45,10 @@ extension AereTip {
     /// The one thing worth remembering, on the card for a moment once it is done.
     var doneCard: CueCard? {
         switch self {
-        case .split: CueCard(title: "Side by side", text: "Next time, drag a tab onto the side of the page and drop it.")
-        case .group: CueCard(title: "Sorted", text: "It’s always this button, next to Today.")
-        case .capture: CueCard(title: "Got it", text: "The whole page works too: File, then Capture Whole Page.")
-        case .pin: CueCard(title: "There for good", text: "Drag any tab up here to pin it. Drag it back down to let it go.")
+        case .split: CueCard(title: "Side by side", text: "Next time, drag a tab onto the side of the page.")
+        case .group: CueCard(title: "Sorted", text: "It’s this button, next to Today.")
+        case .capture: CueCard(title: "Got it", text: "For the whole page: File, then Capture Whole Page.")
+        case .pin: CueCard(title: "There for good", text: "Drag it back down to let it go.")
         case .fold, .reopen, .reader: nil
         }
     }

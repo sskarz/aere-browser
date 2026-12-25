@@ -49,8 +49,8 @@ final class AddressSaveOffer: Identifiable, CustomStringConvertible, CustomDebug
     var message: String {
         let what = [address.title, address.summary].filter { !$0.isEmpty }.joined(separator: " — ")
         return kind == .save
-            ? "\(what). Aere can fill it into forms for you. It stays on this Mac, in this profile."
-            : "\(what). It differs from the address Aere saved with this name and street."
+            ? "\(what). Stays on this Mac."
+            : what
     }
 
     func respond(_ answer: Answer) {

@@ -6,7 +6,7 @@ import XCTest
 /// (2026-12-13, agent lists) Sanskar's report: Settings ▸ AI Agents ▸ "Your agents" and the Agent pane's chooser listed
 /// different agents. Both now read one roster (`AereAgent`, `AereAgentRoster.merge`): the same agents, order, names,
 /// logos and states. (Agents redesign PR 1) Cursor is gone from the roster; Settings words each state its own, longer
-/// way ("✓ Ready · signs itself in — Uses your Claude plan"). Snapshots: `agent-lists-{settings,pane}-{light,dark}.png`.
+/// way ("✓ Ready · your Claude plan"). Snapshots: `agent-lists-{settings,pane}-{light,dark}.png`.
 ///
 /// Guards: #1940, #1941.
 extension AgentPaneE2ETests {
@@ -100,7 +100,7 @@ extension AgentPaneE2ETests {
             let logo = driver.findView(identifier: "aere.settings.agents.logo.\(row.agent.rawValue)", in: settingsWindow) as? AgentBrandLogoView
             XCTAssertEqual(logo?.logo, row.agent.logo, "\(row.agent)'s logo")
         }
-        XCTAssertEqual(settings.first { $0.agent == .claudeCode }?.line, "✓ Ready · signs itself in — Uses your Claude plan")
+        XCTAssertEqual(settings.first { $0.agent == .claudeCode }?.line, "✓ Ready · your Claude plan")
         XCTAssertEqual(settings.first { $0.agent == .copilot }?.line, "Not on this Mac yet")
         XCTAssertNil(driver.findView(identifier: "aere.settings.agents.limit.copilot", in: settingsWindow), "no long Copilot note")
         let setUp = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.connect.copilot", in: settingsWindow) as? NSButton)
@@ -117,7 +117,7 @@ extension AgentPaneE2ETests {
         }
         XCTAssertTrue(installed, "copilot: \(section.shownRows.first { $0.agent == .copilot }.map { "\($0.state) \($0.line)" } ?? "-")")
         XCTAssertEqual(rig.launcher.setUps, [.copilot])
-        XCTAssertEqual(section.shownRows.first { $0.agent == .copilot }?.line, "✓ Ready — Uses your GitHub account")
+        XCTAssertEqual(section.shownRows.first { $0.agent == .copilot }?.line, "✓ Ready · your GitHub account")
 
         // The pane's next look offers it.
         controller.agentPaneController.putAway(animated: false)

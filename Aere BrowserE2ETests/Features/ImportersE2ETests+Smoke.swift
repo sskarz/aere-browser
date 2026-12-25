@@ -143,7 +143,7 @@ extension ImportersE2ETests {
             }
             saveSnapshot(window: window, "importers-tiles-\(appearance == .aqua ? "light" : "dark")")
         }
-        XCTAssertEqual(controller.artState.importSubtitle, "Bookmarks, history and open tabs from the browsers on this Mac, plus Spaces from Arc and Zen.",
+        XCTAssertEqual(controller.artState.importSubtitle, "Bookmarks, history, open tabs and Spaces.",
                        "The subtitle only names Space browsers that are offered")
     }
 

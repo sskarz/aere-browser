@@ -14,8 +14,6 @@ import AppKit
 
 final class LiveFolderCard: OverlayCardView, ErrorLabelCard {
     let urlBox: ScribbleFieldBox
-    let hintLabel = ScribbleLabels.body("An RSS or Atom address. New items appear as rows, newest first.", size: 11.5,
-                                        swatch: .inkSecondary)
     let errorLabel = ScribbleLabels.body("", size: 11.5, swatch: .warningText)
     private(set) var createButton: ScribbleNSButton!
     /// The address typed; return true when it became a folder (the card closes), false to keep it open.
@@ -33,14 +31,12 @@ final class LiveFolderCard: OverlayCardView, ErrorLabelCard {
 
     /// `editing`: the address and the GitHub list of a folder that exists already; `initialAddress` is for a new one.
     init(initialAddress: String = "", editing source: URL? = nil) {
-        urlBox = ScribbleFieldBox(identifier: "aere.liveFolderURLField", placeholder: "https://example.com/feed.xml")
+        urlBox = ScribbleFieldBox(identifier: "aere.liveFolderURLField", placeholder: "Feed or GitHub repository")
         super.init(identifier: "aere.liveFolderCard", title: source == nil ? "New Feed Folder" : "Edit Feed Folder")
         let github = source.flatMap(GitHubSource.init(stored:))
         urlBox.field.stringValue = github.map { "github.com/\($0.owner)/\($0.repo)" } ?? source?.absoluteString ?? initialAddress
         urlBox.field.delegate = self
         errorLabel.isHidden = true
-        hintLabel.maximumNumberOfLines = 2
-        hintLabel.lineBreakMode = .byWordWrapping
         removeTokenButton = .make("Remove Token…", identifier: "aere.liveFolderRemoveToken", target: self, action: #selector(removeTokenClicked))
         createButton = .make(source == nil ? "Create" : "Save", identifier: "aere.liveFolderCreateButton", style: .primary, target: self,
                              action: #selector(createClicked))
@@ -48,7 +44,7 @@ final class LiveFolderCard: OverlayCardView, ErrorLabelCard {
         tokenHint.maximumNumberOfLines = 4
         tokenHint.lineBreakMode = .byWordWrapping
         stateButton.menuProvider = { [weak self] in self?.stateMenu() ?? NSMenu() }
-        [urlBox, hintLabel, stateButton, tokenBox, tokenHint, removeTokenButton, errorLabel, createButton].forEach(addSubview)
+        [urlBox, stateButton, tokenBox, tokenHint, removeTokenButton, errorLabel, createButton].forEach(addSubview)
         if let github { choose(github.state) }
         updateMode()
         focus(urlBox.field)
@@ -80,11 +76,8 @@ final class LiveFolderCard: OverlayCardView, ErrorLabelCard {
         tokenHint.isHidden = !github
         removeTokenButton.isHidden = !github || !hasSavedToken
         tokenHint.stringValue = hasSavedToken
-            ? "A token is saved in the Keychain for this profile. Paste another one to replace it."
-            : "Optional. A fine-grained token with read-only Pull requests access, kept in the Keychain "
-                + "for this profile. Needed for \"review requested\" and \"assigned\", and for private repositories."
-        hintLabel.stringValue = github ? "A GitHub repository. Its pull requests appear as rows, newest first."
-            : "An RSS or Atom address. New items appear as rows, newest first."
+            ? "Saved in your Keychain. Paste another to replace it."
+            : "For private repositories and reviews: a fine-grained token that can read pull requests. Kept in your Keychain."
         if github { errorLabel.isHidden = true }
         needsLayout = true
         superview?.needsLayout = true
@@ -132,8 +125,8 @@ final class LiveFolderCard: OverlayCardView, ErrorLabelCard {
     }
 
     override func preferredSize(maxWidth: CGFloat) -> NSSize {
-        let github = isGitHubMode ? 30 + 8 + 38 + 8 + (hasSavedToken ? 32 + 8 + 30 : 56) : 0
-        let h = 16 + titleLabel.fittingSize.height + 14 + 38 + 8 + 32 + CGFloat(github) + (errorLabel.isHidden ? 0 : 22) + 8 + 30
+        let github = isGitHubMode ? 30 + 8 + 38 + 8 + (hasSavedToken ? 16 + 8 + 30 : 44) : 0
+        let h = 16 + titleLabel.fittingSize.height + 14 + 38 + 8 + CGFloat(github) + (errorLabel.isHidden ? 0 : 22) + 8 + 30
             + Self.padding + AereTheme.shadowOffset + 2
         return NSSize(width: min(380, maxWidth), height: h)
     }
@@ -142,13 +135,12 @@ final class LiveFolderCard: OverlayCardView, ErrorLabelCard {
         super.layout()
         let r = contentRect
         urlBox.frame = NSRect(x: r.minX, y: r.minY, width: r.width, height: 38)
-        hintLabel.frame = NSRect(x: r.minX, y: urlBox.frame.maxY + 8, width: r.width, height: 32)
-        var y = hintLabel.frame.maxY
+        var y = urlBox.frame.maxY + 8
         if isGitHubMode {
             let size = stateButton.intrinsicContentSize
             stateButton.frame = NSRect(x: r.minX, y: y + 4, width: min(r.width, size.width), height: 30)
             tokenBox.frame = NSRect(x: r.minX, y: stateButton.frame.maxY + 8, width: r.width, height: 38)
-            tokenHint.frame = NSRect(x: r.minX, y: tokenBox.frame.maxY + 8, width: r.width, height: hasSavedToken ? 32 : 56)
+            tokenHint.frame = NSRect(x: r.minX, y: tokenBox.frame.maxY + 8, width: r.width, height: hasSavedToken ? 16 : 44)
             y = tokenHint.frame.maxY
             if hasSavedToken {
                 let remove = removeTokenButton.intrinsicContentSize

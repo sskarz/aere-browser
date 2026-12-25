@@ -51,8 +51,8 @@ final class AgentPaneAnswerTextUnitTests: AereUnitTestCase {
             .init(id: "mode", name: "Mode", currentValue: names[0], choices: names.map { .init(value: $0.lowercased(), name: $0) })
         }
         XCTAssertEqual(AgentPanePermissionDefault.auto.newChatsLine(option(["Default", "Auto"]), agent: "Codex"),
-                       "For this chat. New chats start in Auto (Settings ▸ AI Agents).")
+                       "New chats start in Auto (Settings ▸ AI Agents).")
         XCTAssertEqual(AgentPanePermissionDefault.auto.newChatsLine(option(["Build", "Plan"]), agent: "OpenCode"),
-                       "For this chat. OpenCode has no Auto mode, so its new chats start as its own settings say.")
+                       "New chats start as OpenCode's own settings say.")
     }
 }
