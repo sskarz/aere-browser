@@ -69,6 +69,7 @@ struct AskStage: View {
         guard isOpen else { return }
         // It stays until the Mac has the answer: if that fails, it says so here.
         if fits.isSending { return withAnimation(isCalm ? .fade : Feel.far.animation) { pulled = 0 } }
+        Keyboard.putAway()
         withAnimation(isCalm ? .fade : .easeIn(duration: 0.16).delay(0.14)) { isSeen = false }
         withAnimation(isCalm ? .fade : Feel.far.animation, completionCriteria: .logicallyComplete) {
             isOpen = false

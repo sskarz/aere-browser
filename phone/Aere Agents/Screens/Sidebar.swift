@@ -19,6 +19,7 @@ struct Sidebar: View {
     @AppStorage("sidebarChats") private var showsChats = true
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var isCalm
+    @Environment(\.isOverKeyboard) private var isOverKeyboard
 
     private var links: [PhoneLink] { app.shown.links }
     /// Of all Macs, the one used last first.
@@ -123,7 +124,7 @@ struct Sidebar: View {
         }
         .padding(.horizontal, 14)
         .padding(.top, 8)
-        .padding(.bottom, isSearching ? 10 : 6)
+        .padding(.bottom, isOverKeyboard ? 10 : 6)
         .background { LinearGradient(colors: [.card.opacity(0), .card], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.4)).ignoresSafeArea(.container, edges: .bottom).allowsHitTesting(false) }
     }
 

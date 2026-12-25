@@ -80,8 +80,8 @@ final class AppModel {
     let macs: PhoneMacs
     /// The pretend Mac, while the person looks around with it.
     private(set) var demo: PhoneMacs?
-    var tab = Tab.chats
-    private var paths: [Tab: [Page]] = [:]
+    var tab = Tab.chats { willSet { if newValue != tab { Keyboard.putAway() } } }
+    private var paths: [Tab: [Page]] = [:] { willSet { if newValue != paths { Keyboard.putAway() } } }
     /// Of the tab on screen.
     var path: [Page] {
         get { paths[tab] ?? [] }
@@ -92,15 +92,15 @@ final class AppModel {
     /// The sidebar beside the page, where there is room for both.
     private(set) var keepsSide = UserDefaults.standard.object(forKey: AppModel.sideKey) as? Bool ?? true
     /// The sidebar in front, on any other phone.
-    var isSideOut = false
+    var isSideOut = false { willSet { if newValue != isSideOut { Keyboard.putAway() } } }
     /// Its search has the keyboard.
     var isSearching = false
     /// The card over the message box of a new chat (`SetupCard`).
-    var setup: Setup?
+    var setup: Setup? { willSet { if newValue != setup, newValue != nil || !isWriting { Keyboard.putAway() } } }
     /// The threads on screen are searched.
-    var searchesThreads = false
+    var searchesThreads = false { willSet { if searchesThreads, !newValue { Keyboard.putAway() } } }
     var sheet: Sheet?
-    var asking: Asking?
+    var asking: Asking? { willSet { if newValue != asking { Keyboard.putAway() } } }
     /// The box of a new chat has the keyboard.
     private(set) var isWriting = false
     let places = Places()
@@ -214,11 +214,14 @@ final class AppModel {
     // MARK: How a new chat works
 
     /// What was picked for each agent on each Mac. The next chat has it too.
-    private var picks = UserDefaults.standard.dictionary(forKey: AppModel.picksKey) as? [String: [String: String]] ?? [:] {
+    private var picks = AppModel.keptPicks {
         didSet { if demo == nil { UserDefaults.standard.set(picks, forKey: Self.picksKey) } }
     }
     /// In a git project's folder the agent has a copy of its own.
-    var ownsCopy = UserDefaults.standard.object(forKey: AppModel.ownKey) as? Bool ?? true { didSet { if demo == nil { UserDefaults.standard.set(ownsCopy, forKey: Self.ownKey) } } }
+    var ownsCopy = AppModel.keptOwn { didSet { if demo == nil { UserDefaults.standard.set(ownsCopy, forKey: Self.ownKey) } } }
+
+    private static var keptPicks: [String: [String: String]] { UserDefaults.standard.dictionary(forKey: picksKey) as? [String: [String: String]] ?? [:] }
+    private static var keptOwn: Bool { UserDefaults.standard.object(forKey: ownKey) as? Bool ?? true }
 
     /// What that agent offers there, as it was picked here. Empty: its Mac hasn't said.
     func options(of to: Addressee?) -> [RemoteOption] {
@@ -256,13 +259,15 @@ final class AppModel {
         guard !isWriting else { return }
         bringMessageBack()
         asking = nil
-        setup = nil
+        // Before the card goes: the keyboard is this box's from now on.
         isWriting = true
+        setup = nil
         coach.did("write")
     }
 
     /// What was written stays, and is there the next time.
     func stopWriting() {
+        if isWriting { Keyboard.putAway() }
         isWriting = false
         if message.isEmpty { message.addressee = nil }
     }
@@ -304,6 +309,7 @@ final class AppModel {
         startOver()
         demo?.sleep()
         (message, last) = (NewMessage(), nil)
+        (picks, ownsCopy) = (Self.keptPicks, Self.keptOwn)
         demo = nil
         bringMessageBack()
         macs.wake()
@@ -400,6 +406,7 @@ final class AppModel {
     }
 
     func toggleSide() {
+        Keyboard.putAway()
         stopWriting()
         setup = nil
         guard isWide else { return isSideOut.toggle() }

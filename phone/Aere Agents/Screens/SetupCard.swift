@@ -164,8 +164,6 @@ struct WhereLine: View {
 struct SetupCard: View {
     let asks: Setup
     @Binding var setup: Setup?
-    /// One of its fields has the keyboard.
-    @Binding var isFinding: Bool
     let link: PhoneLink?
     /// Nil: the next new chat.
     var chat: UUID?
@@ -197,19 +195,19 @@ struct SetupCard: View {
         let away: CGFloat = isCalm ? 0 : isGoingBack ? -50 : 50
         VStack(spacing: 0) {
             head.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headTall = $0 }
-            // As high as what is in it. A long list scrolls.
-            ScrollView {
-                ZStack(alignment: .top) {
+            // As high as what is in it. A long list scrolls, each page on its own.
+            ZStack(alignment: .top) {
+                ScrollView {
                     VStack(alignment: .leading, spacing: 0) { page }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(7)
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tall = $0 }
-                        .id(deep)
-                        .transition(.asymmetric(insertion: .offset(x: away).combined(with: .opacity), removal: .offset(x: -away).combined(with: .opacity)))
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [deep] new in if deep == self.deep { tall = new } }
                 }
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollDismissesKeyboard(.interactively)
+                .id(deep)
+                .transition(.asymmetric(insertion: .offset(x: away).combined(with: .opacity), removal: .offset(x: -away).combined(with: .opacity)))
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .scrollDismissesKeyboard(.interactively)
             .frame(height: min(tall, max(80, room - headTall)))
         }
         .frame(maxWidth: 410)
@@ -217,8 +215,9 @@ struct SetupCard: View {
         .onInk(corner: 19, shadow: 5)
         .animation(Feel.quiet.moving(isCalm) ?? .fade, value: deep)
         .animation(Feel.quiet.moving(isCalm) ?? .fade, value: tall)
-        .onChange(of: hasKeyboard) { isFinding = hasKeyboard }
-        .onDisappear { isFinding = false }
+        .animation(Feel.quiet.moving(isCalm) ?? .fade, value: room)
+        // Of the whole card: a page that goes while it is asked for would take the answer with it.
+        .task(id: folderOnScreen) { if asks == .folder { await look(in: folderOnScreen) } }
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape) { if deep.isEmpty { setup = nil } else { back() } }
     }
@@ -269,14 +268,24 @@ struct SetupCard: View {
     }
 
     private func go(_ page: Deep) {
-        (isGoingBack, words, hasKeyboard) = (false, "", false)
-        deep.append(page)
+        turn(isBack: false) { deep.append(page) }
     }
 
     private func back() {
-        (isGoingBack, words, hasKeyboard) = (true, "", false)
-        deep.removeLast()
+        turn(isBack: true) { if !deep.isEmpty { deep.removeLast() } }
     }
+
+    /// The page on screen has to know which way before it goes.
+    private func turn(isBack: Bool, _ change: @escaping () -> Void) {
+        Keyboard.putAway()
+        isGoingBack = isBack
+        Task {
+            words = ""
+            change()
+        }
+    }
+
+    private var folderOnScreen: String? { if case .folder(let path, _)? = deep.last { path } else { nil } }
 
     /// The tick is seen before the card goes.
     private func close() {
@@ -441,7 +450,7 @@ struct SetupCard: View {
         } else {
             let known = recent + (start?.folders ?? []).filter { folder in !recent.contains { $0.path == folder.path } }, hits = known.filter { isWanted($0.name) }
             ForEach(hits) { folder in row(folder.name, isPicked: app.message.folder?.path == folder.path) { PenMark(.folder, side: 21) } action: { take(folder) } }
-            if hits.isEmpty { nothing("Nothing found") }
+            if start == nil { folders(in: nil) } else if hits.isEmpty { nothing("Nothing found") }
         }
     }
 
@@ -459,7 +468,6 @@ struct SetupCard: View {
                 } else { nothing("\(link?.name ?? "The Mac") isn\u{2019}t answering") }
             } else { LoopMark(side: 24).frame(maxWidth: .infinity, minHeight: 92) }
         }
-        .task(id: path) { await look(in: path) }
     }
 
     private func look(in path: String?) async {
@@ -479,7 +487,7 @@ struct SetupCard: View {
 
     private func take(_ folder: RemoteFolders.Folder?) {
         app.message.folder = folder
-        hasKeyboard = false
+        Keyboard.putAway()
         close()
     }
 
@@ -526,7 +534,9 @@ struct SetupCard: View {
 private struct ThinkLine: View {
     let option: RemoteOption
     let pick: (String) -> Void
-    @GestureState private var held: Int? = nil
+    @State private var held: Int?
+    /// Where the knob was when the finger came.
+    @State private var start: CGFloat?
     @Environment(\.accessibilityReduceMotion) private var isCalm
     private static let knob: CGFloat = 24
 
@@ -549,7 +559,17 @@ private struct ThinkLine: View {
                 }
                 .frame(maxHeight: .infinity)
                 .contentShape(.rect)
-                .gesture(DragGesture(minimumDistance: 0).updating($held) { value, held, _ in held = step(value.location.x, width, all.count) }.onEnded { pick(all[step($0.location.x, width, all.count)].value) })
+                .onTapGesture { pick(all[step($0.x, width, all.count)].value) }
+                // Only sideways: up and down is the list's.
+                .gesture(FingerPan(begins: { way, _ in way == .sideways }, moved: { _, by in
+                    let from = start ?? at + Self.knob / 2
+                    start = from
+                    held = step(from + by.width, width, all.count)
+                }, ended: { _, by, _ in
+                    // (Nothing moved: the finger was taken away from it.)
+                    if let held, by != .zero, all.indices.contains(held) { pick(all[held].value) }
+                    (held, start) = (nil, nil)
+                }))
                 .animation(Feel.quiet.moving(isCalm) ?? .fade, value: now)
             }
             .frame(height: 44)
@@ -620,12 +640,11 @@ private struct ModeLine: View {
 
 extension View {
     /// The card over a message box. It grows out of where it was pressed.
-    func setupCard(_ setup: Binding<Setup?>, isFinding: Binding<Bool>, link: PhoneLink?, chat: UUID? = nil) -> some View { modifier(WithSetupCard(setup: setup, isFinding: isFinding, link: link, chat: chat)) }
+    func setupCard(_ setup: Binding<Setup?>, link: PhoneLink?, chat: UUID? = nil) -> some View { modifier(WithSetupCard(setup: setup, link: link, chat: chat)) }
 }
 
 private struct WithSetupCard: ViewModifier {
     @Binding var setup: Setup?
-    @Binding var isFinding: Bool
     let link: PhoneLink?
     let chat: UUID?
     /// Where the box begins, on the screen.
@@ -640,12 +659,14 @@ private struct WithSetupCard: ViewModifier {
                 ZStack {
                     if let asks = setup {
                         // Below the clock and the buttons at the top, where they are not in the strip at the side.
-                        SetupCard(asks: asks, setup: $setup, isFinding: $isFinding, link: link, chat: chat, room: min(380, max(130, top - 11 - (strip == nil ? 112 : 12)))).id(asks)
+                        SetupCard(asks: asks, setup: $setup, link: link, chat: chat, room: min(380, max(130, top - 11 - (strip == nil ? 112 : 12)))).id(asks)
                             .transition(isCalm ? .opacity : .scale(scale: 0.3, anchor: UnitPoint(x: start(of: asks), y: 1)).combined(with: .opacity))
                     }
                 }
                 .alignmentGuide(.top) { $0[.bottom] + 11 }
             }
+            // Not of the whole box: where that stands moves with the keyboard.
+            .animation(Feel.panel.moving(isCalm) ?? .fade, value: setup)
             .zIndex(1)
     }
 

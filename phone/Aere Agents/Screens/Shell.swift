@@ -43,6 +43,7 @@ struct Shell: View {
     @Environment(\.horizontalSizeClass) private var width
     @Environment(\.clockCorner) private var corner
     @Environment(\.clockStrip) private var strip
+    @Environment(\.homeRoom) private var homeRoom
 
     var body: some View {
         let isWide = app.isWide, hasSide = app.hasSide, panel = app.panel
@@ -55,8 +56,6 @@ struct Shell: View {
                     .frame(width: plan.side)
                     .background(Color.card.ignoresSafeArea())
                     .overlay(alignment: .trailing) { if isWide { edge } }
-                    // What is written is on the other side.
-                    .ignoresSafeArea(app.isSearching ? [] : .keyboard, edges: .bottom)
                     .offset(x: isWide ? (hasSide ? 0 : -plan.side - 90) : (shift - 1) * plan.side * (isCalm ? 0 : 0.3))
                     // With less motion it only fades in, over the page.
                     .opacity(isCalm && !isWide ? out : 1)
@@ -92,6 +91,8 @@ struct Shell: View {
                 }
             }
             .overlay { ShellMarks(plan: plan, out: out, hasTabs: hasTabs).zIndex(4) }
+            // (More than the line that leads home takes: `homeRoom` is only known after the first moment.)
+            .environment(\.isOverKeyboard, space.safeAreaInsets.bottom > homeRoom + 44)
             .gesture(FingerPan(begins: begins, moved: { _, by in moved(by.width / plan.side) }, ended: { _, _, speed in ended(speed.width) }))
             .animation(Feel.page.moving(isCalm), value: app.isSideOut)
             .animation(Feel.page.moving(isCalm) ?? .fade, value: hasSide)

@@ -12,12 +12,10 @@ import SwiftUI
 
 struct Composer: View {
     @FocusState private var isFocused: Bool
-    /// The card's search has the keyboard.
-    @State private var isFinding = false
     @Environment(AppModel.self) private var app
-    @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.verticalSizeClass) private var height
+    @Environment(\.isOverKeyboard) private var isOverKeyboard
 
     var body: some View {
         @Bindable var app = app
@@ -41,19 +39,14 @@ struct Composer: View {
                 }
             }
             .place("composer")
-            .setupCard($app.setup, isFinding: $isFinding, link: link)
-            if !isFocused || height != .compact { WhereLine(link: link, folder: folder, isOwnCopy: folder?.isGit == true ? app.ownsCopy : nil, isNew: true, setup: Binding { app.setup } set: { app.ask($0) }) }
+            .setupCard($app.setup, link: link)
+            if !isOverKeyboard || height != .compact { WhereLine(link: link, folder: folder, isOwnCopy: folder?.isGit == true ? app.ownsCopy : nil, isNew: true, setup: Binding { app.setup } set: { app.ask($0) }) }
         }
-        .standsAtBottom(isWriting: isFocused || isFinding)
+        .standsAtBottom()
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-        .animation(Feel.panel.moving(isCalm) ?? .fade, value: app.setup)
-        .animation(.fade, value: isFocused)
-        .animation(.fade, value: isFinding)
         .onAppear { app.bringMessageBack() }
         .onChange(of: isFocused) { if isFocused { app.write() } else if app.isWriting { app.stopWriting() } }
         .onChange(of: app.isWriting, initial: true) { if isFocused != app.isWriting { isFocused = app.isWriting } }
-        // The card has the room of the keyboard.
-        .onChange(of: app.setup) { if app.setup != nil { isFocused = false } }
         .accessibilityAction(.escape) { app.setup = nil; app.stopWriting() }
     }
 }

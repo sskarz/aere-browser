@@ -142,7 +142,10 @@ final class SwipeBackController: UIViewController, UIGestureRecognizerDelegate {
     func gestureRecognizerShouldBegin(_ swipe: UIGestureRecognizer) -> Bool {
         guard isOn, let navigationController else { return false }
         guard navigationController.viewControllers.count > 1, navigationController.transitionCoordinator == nil else { return false }
-        return swipe !== navigationController.interactiveContentPopGestureRecognizer || isFromEdgeBesideList(swipe, in: navigationController.view)
+        let begins = swipe !== navigationController.interactiveContentPopGestureRecognizer || isFromEdgeBesideList(swipe, in: navigationController.view)
+        // The page leaves with the finger: its keyboard is gone before.
+        if begins { Keyboard.putAway() }
+        return begins
     }
 
     /// The usual swipe starts at the edge of the screen. Beside its list a page has its own edge, and iOS's other swipe, which starts anywhere, counts from there.

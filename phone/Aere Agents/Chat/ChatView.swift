@@ -104,7 +104,7 @@ struct ChatView: View {
             .id(shown == nil)
         }
         .scrollDismissesKeyboard(.interactively)
-        .overlay { SetupVeil(isDark: setup != nil, isOn: setup != nil) { setup = nil } }
+        .overlay { SetupVeil(isDark: setup != nil, isOn: setup != nil) { Keyboard.putAway(); setup = nil } }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             Group {
                 if let closed = shown?.state.closed { InkBar { Text(closed).font(.subheadline).soft().padding(.horizontal, 16).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading) }.standsAtBottom() }
@@ -185,12 +185,10 @@ private struct WriteBox: View {
     @Binding var draft: String
     let send: (String) -> Void
     @FocusState private var isWriting: Bool
-    /// The card's search has the keyboard.
-    @State private var isFinding = false
     @Environment(AppModel.self) private var app
-    @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.verticalSizeClass) private var height
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.isOverKeyboard) private var isOverKeyboard
     /// One line of writing: what is beside it is as high, so that it stands in its middle at any size of letters.
     @ScaledMetric(relativeTo: .body) private var line = 22.0
     private var tall: CGFloat { max(Floating.height, line + 28) }
@@ -201,13 +199,18 @@ private struct WriteBox: View {
         let state = chat.flatMap { link.chats[$0]?.state }, agent = state?.agent ?? chat.flatMap { link.thread($0)?.agent }
         let options = chat.flatMap { link.options(in: $0) } ?? [], folder = state?.folder.map { RemoteFolders.Folder(path: $0, name: ($0 as NSString).lastPathComponent) }
         // How it works, once there is something to send, or it was asked for.
-        let hasChips = !options.isEmpty && (isWriting || !isEmpty || setup == .who)
+        let hasChips = !options.isEmpty && (isOverKeyboard || !isEmpty || setup == .who)
+        // The card has the room of the keyboard.
+        let asks = Binding { setup } set: { new in
+            if new != setup, new != nil || !isWriting { Keyboard.putAway() }
+            setup = new
+        }
         VStack(alignment: .leading, spacing: 5) {
             InkBar {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(alignment: .bottom, spacing: 0) {
                         if let agent, !hasChips {
-                            Button { if options.isEmpty { isWriting = true } else { setup = .who } } label: { AgentMark(kind: agent).frame(height: tall).padding(.leading, 15).padding(.trailing, 5).contentShape(.rect) }
+                            Button { if options.isEmpty { isWriting = true } else { asks.wrappedValue = .who } } label: { AgentMark(kind: agent).frame(height: tall).padding(.leading, 15).padding(.trailing, 5).contentShape(.rect) }
                                 .buttonStyle(.press).accessibilityLabel(state?.agentName ?? agent).accessibilityHidden(options.isEmpty).transition(.opacity)
                         }
                         TextField(placeholder, text: $draft, prompt: Text(placeholder).foregroundStyle(Color.inkSoft), axis: .vertical).lineLimit(1...(height == .compact ? 3 : 8)).focused($isWriting)
@@ -222,7 +225,7 @@ private struct WriteBox: View {
                             .contentShape(.rect).onTapGesture { isWriting = true }
                     }
                     if hasChips {
-                        SetupChips(name: state?.agentName ?? "", options: options, setup: $setup) { if let agent { AgentMark(kind: agent, side: 19) } }
+                        SetupChips(name: state?.agentName ?? "", options: options, setup: asks) { if let agent { AgentMark(kind: agent, side: 19) } }
                             .disabled(!link.isOn).padding(.leading, 7).padding(.trailing, 52).transition(.opacity)
                     }
                 }
@@ -242,16 +245,11 @@ private struct WriteBox: View {
                     .animation(.fade, value: state.map { PhoneText.canStop($0) })
                 }
             }
-            .setupCard($setup, isFinding: $isFinding, link: link, chat: chat)
-            if !isWriting, !isFinding { WhereLine(link: link, folder: folder, isOwnCopy: state?.isOwnCopy == true ? true : nil, setup: $setup).transition(.opacity) }
+            .setupCard(asks, link: link, chat: chat)
+            if !isOverKeyboard { WhereLine(link: link, folder: folder, isOwnCopy: state?.isOwnCopy == true ? true : nil, setup: asks).transition(.opacity) }
         }
-        .standsAtBottom(isWriting: isWriting || isFinding)
-        .animation(Feel.quiet.moving(isCalm) ?? .fade, value: hasChips)
-        .animation(Feel.panel.moving(isCalm) ?? .fade, value: setup)
-        .animation(.fade, value: isWriting)
-        .animation(.fade, value: isFinding)
-        // The card has the room of the keyboard.
-        .onChange(of: setup) { if setup != nil { isWriting = false } }
+        // (What comes and goes with the keyboard has no motion of its own: it takes the keyboard's.)
+        .standsAtBottom()
         .onChange(of: isWriting) { if isWriting { setup = nil } }
         // Left in the field, iOS brings the keyboard back with this page, but over the bar: nothing makes room for it then.
         .onChange(of: app.path) { (isWriting, setup) = (false, nil) }

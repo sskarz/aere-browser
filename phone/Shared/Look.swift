@@ -7,6 +7,7 @@
 
 import Foundation
 import SwiftUI
+import UIKit
 
 extension Font {
     static let display = Font.system(.largeTitle, design: .serif, weight: .bold).italic()
@@ -100,18 +101,18 @@ struct InkBar<Content: View>: View {
 
 extension View {
     /// Where a bar is: near the edge of the screen, or right above the keyboard. What scrolls fades behind it.
-    func standsAtBottom(isWriting: Bool = false) -> some View { modifier(StandsAtBottom(isWriting: isWriting)) }
+    func standsAtBottom() -> some View { modifier(StandsAtBottom()) }
 }
 
 private struct StandsAtBottom: ViewModifier {
-    let isWriting: Bool
+    @Environment(\.isOverKeyboard) private var isOverKeyboard
     @Environment(\.homeRoom) private var room
     @Environment(\.barLift) private var lift
     @Environment(\.barWidest) private var widest
 
     func body(content: Content) -> some View {
         // From where iOS wants it to end: down into the room for the line that leads home, or up over what stands below it.
-        let down = isWriting ? -8 : room - Floating.belowBar(room) - lift
+        let down = isOverKeyboard ? -8 : room - Floating.belowBar(room) - lift
         content
             .frame(maxWidth: widest)
             .padding(.horizontal, 14)
@@ -132,9 +133,19 @@ struct NeedDot: View {
 extension EnvironmentValues {
     /// What iOS keeps free at the bottom of the screen, without the keyboard.
     @Entry var homeRoom: CGFloat = 0
+    /// The keyboard is out. Known from the room iOS leaves, never from what has the focus: whatever stands on the keyboard then moves in the same
+    /// moment, in the same way, as the keyboard itself.
+    @Entry var isOverKeyboard = false
     /// How much stands below a page's bar.
     @Entry var barLift: CGFloat = 0
     @Entry var barWidest = Floating.widest
+}
+
+@MainActor
+enum Keyboard {
+    /// Before the page changes that its field is on. A field that goes with the focus takes it back on its way out, and the keyboard comes up
+    /// once more.
+    static func putAway() { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
 }
 
 private struct HomeRoom: ViewModifier {
