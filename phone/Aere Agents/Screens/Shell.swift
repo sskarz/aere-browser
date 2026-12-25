@@ -106,11 +106,15 @@ struct Shell: View {
         .background(Color.paper.ignoresSafeArea())
         .onChange(of: width == .regular && !app.shown.links.isEmpty, initial: true) { _, isWide in
             // The threads go to the other side, or over the page: made anew there. (Their search doesn't go along.)
-            if app.isWide != isWide, app.path.contains(where: \.isThreads) {
+            let moves = app.isWide != isWide && app.path.contains(where: \.isThreads)
+            if moves {
                 Keyboard.putAway()
                 app.searchesThreads = false
             }
-            app.isWide = isWide
+            // And at once: iOS's own way of bringing a page in stops half way when the screen changes its size in it.
+            var now = Transaction()
+            now.disablesAnimations = moves
+            withTransaction(now) { app.isWide = isWide }
             app.isSideOut = false
         }
         .onChange(of: app.shown.needs, initial: true) { app.deck.look(at: app.shown.needs) }
