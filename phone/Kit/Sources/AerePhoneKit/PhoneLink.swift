@@ -441,6 +441,7 @@ public final class PhoneLink: Identifiable {
         case .welcome(let host, let hostName, _):
             attempt = 0
             chatOptions = [:]
+            fullness = [:]
             mac.name = hostName
             state = .on
             if meeting != nil { meet(host) } else if !isAdded { register() }
@@ -692,7 +693,7 @@ public final class PhoneLink: Identifiable {
             if let chat = new.chat { if watching[chat] != nil { fullness[chat] = new.full } } else {
                 if new.isComing == true { comingUsage.insert(new.agent) } else { comingUsage.remove(new.agent) }
                 // While it asks it may know less than was known here.
-                if new.isComing != true || !new.limits.isEmpty { mac.usage?[new.agent] = new }
+                if new.isComing != true || !new.limits.isEmpty || new.needsSignIn == true { mac.usage?[new.agent] = new }
                 onKeep?()
             }
         case .folders(let id, let folders): lookings.removeValue(forKey: id)?.resume(returning: folders)

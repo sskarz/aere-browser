@@ -169,16 +169,20 @@ enum AgentInkwell {
 
     /// What a meter says besides its share: its text, "$12.40 of $50.00", "$37.60 left". Nil: nothing.
     static func amounts(_ meter: AgentChatUsage.Meter) -> String? {
+        let parts = [meter.text, sums(meter)].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " \u{B7} ")
+    }
+
+    private static func sums(_ meter: AgentChatUsage.Meter) -> String? {
         let unit = meter.unit
-        let parts = [meter.text,
-                     meter.used.map { used in meter.limit.map { "\(money(used, currency: unit)) of \(money($0, currency: unit))" } ?? money(used, currency: unit) },
+        let parts = [meter.used.map { used in meter.limit.map { "\(money(used, currency: unit)) of \(money($0, currency: unit))" } ?? money(used, currency: unit) },
                      meter.remaining.map { "\(money($0, currency: unit)) left" }].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " \u{B7} ")
     }
 
     /// One plan meter's row: "31% used · resets 4:10 PM", "$12.40 of $50.00", "$37.60 left", or its text.
     static func meterItem(_ meter: AgentChatUsage.Meter, poolID: String, now: Date) -> AgentPaneMenuItem {
-        var parts = [meter.usedPercent.map { "\(AgentInkwell.percent($0 / 100)) used" }, amounts(meter)].compactMap { $0 }
+        var parts = [meter.text, meter.usedPercent.map { "\(AgentInkwell.percent($0 / 100)) used" }, sums(meter)].compactMap { $0 }
         if meter.status == "exceeded", meter.usedPercent == nil { parts.append("limit reached") }
         if let resets = resets(meter.resetsAt, now: now) { parts.append(resets) }
         let fraction = meter.usedPercent.map { $0 / 100 }

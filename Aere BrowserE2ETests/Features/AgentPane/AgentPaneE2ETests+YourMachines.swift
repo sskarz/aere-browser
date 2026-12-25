@@ -1849,6 +1849,7 @@ extension AgentPaneE2ETests {
         func usage(_ percent: Double, account: String? = nil) -> AgentChatUsage {
             var usage = AgentChatUsage()
             usage.accountLabel = account
+            usage.isSubscription = true
             usage.pools = [.init(id: "plan", label: "Plan usage", meters: [.init(id: "week", label: "Weekly limit", usedPercent: percent)]), .init(id: "extra", label: "Extra usage", description: "Not set up")]
             return usage
         }
@@ -1868,7 +1869,7 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { said("claude")?.isComing == true }
         _ = await waitUntil(timeout: 8) { ["claude", "codex", "opencode"].allSatisfy { said($0) != nil && said($0)?.isComing == nil } }
         XCTAssertEqual(said("claude"), RemoteUsage(agent: "claude", plan: "Claude Max", limits: [.init(id: "plan", name: "Plan usage", meters: [.init(id: "week", name: "Weekly limit", used: 0.31)])]))
-        XCTAssertEqual(said("codex"), RemoteUsage(agent: "codex"))
+        XCTAssertEqual(said("codex"), RemoteUsage(agent: "codex", needsSignIn: true))
         XCTAssertEqual(said("opencode"), RemoteUsage(agent: "opencode"))
         XCTAssertEqual(rig.launcher.clients.dropFirst(before).map(\.kind.rawValue).sorted(), ["claude", "codex"], "OpenCode has none to say, and its key would ask for Touch ID here")
         XCTAssertTrue(rig.launcher.clients.dropFirst(before).allSatisfy { $0.closed && $0.prompts.isEmpty })
@@ -1900,6 +1901,11 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { said("claude", in: key)?.full == 0.5 }
         XCTAssertEqual(said("claude", in: key)?.full, 0.5)
         XCTAssertEqual(said("claude")?.limits.first?.meters.first?.used, 0.9)
+        // Signed out during the chat: the phone's numbers go too, though it isn't one of the ready agents now.
+        AgentPaneSignInMemory.messageNeedsSignIn(.claude)
+        addTeardownBlock { @MainActor in AgentPaneSignInMemory.set(.claude, needsSignIn: false) }
+        _ = await waitUntil(timeout: 5) { said("claude")?.needsSignIn == true }
+        XCTAssertEqual(said("claude"), RemoteUsage(agent: "claude", needsSignIn: true))
     }
 
     /// (iPhone, 2026-12-25) Its agent failed before the first message went: the chat was gone for the phone, with that message, and the next one

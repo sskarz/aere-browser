@@ -49,7 +49,9 @@ final class RemoteHostConnection {
     /// And of usage, the same way.
     private var saidUsage: [String: RemoteUsage] = [:]
     /// It asked for it, so it hears of every agent, also that there is nothing to say.
-    private var wantsUsage = false
+    private var askedForUsage: Date?
+    /// It asks again every five minutes while somebody looks.
+    var looksAtUsage: Bool { askedForUsage.map { Date().timeIntervalSince($0) < 330 } ?? false }
     /// To go out with the next list.
     private var addresses: [String]?
     /// The sites of this Mac that are open there.
@@ -129,7 +131,7 @@ final class RemoteHostConnection {
             }
         case .usage:
             guard isPhone else { return }
-            wantsUsage = true
+            askedForUsage = Date()
             Task { await RemoteHostUsage.askAgents() }
         case .watch(let key, let have, let most):
             guard watched.contains(key) || watched.count < Self.maxWatched else { return }
@@ -280,6 +282,7 @@ final class RemoteHostConnection {
         watched.insert(key)
         sayOptions(of: key)
         sayUsage(of: key)
+        sayLimits()
     }
     /// All of a chat, or its end where the device asked for that.
     func send(chat: RemoteChat) { send(.chat(ends[chat.id].map { chat.ending($0) } ?? chat)) }
@@ -317,11 +320,12 @@ final class RemoteHostConnection {
         if full != nil || saidUsage[key.uuidString] != nil { say(RemoteUsage(agent: chat.choice.kind.rawValue, chat: key, full: full)) }
     }
 
-    /// The limits of every agent that is ready here.
+    /// The limits of every agent that is ready here, and of those whose chats it looks at: one that was signed out meanwhile isn't ready.
     func sayLimits() {
         guard isPhone else { return }
-        for agent in RemoteHostProjects.agents ?? [] {
-            if let usage = AgentPaneAgentKind(rawValue: agent.kind).flatMap(RemoteHostUsage.limits) ?? (wantsUsage ? RemoteUsage(agent: agent.kind) : nil) { say(usage) }
+        let chats = watched.compactMap { key in if case .live(let chat) = RemoteHostChats.find(key) { chat.choice.kind.rawValue } else { nil } }
+        for agent in Set((RemoteHostProjects.agents ?? []).map(\.kind) + chats) {
+            if let usage = AgentPaneAgentKind(rawValue: agent).flatMap(RemoteHostUsage.limits) ?? (askedForUsage == nil ? nil : RemoteUsage(agent: agent)) { say(usage) }
         }
     }
 

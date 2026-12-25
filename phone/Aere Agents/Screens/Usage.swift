@@ -26,8 +26,14 @@ struct UsageRing: View {
     /// 0 to 1. Nil: not known, so it is empty.
     let full: Double?
     let tone: RemoteUsageText.Tone
-    var side: CGFloat = 17
+    @ScaledMetric private var side: CGFloat
     @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    init(full: Double?, tone: RemoteUsageText.Tone, side: CGFloat = 17) {
+        self.full = full
+        self.tone = tone
+        _side = ScaledMetric(wrappedValue: side, relativeTo: .footnote)
+    }
 
     var body: some View {
         ZStack {
@@ -117,12 +123,13 @@ struct AgentLimits: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             // From the last time that Mac was there.
             .opacity(link.isFresh ? 1 : 0.6)
+            .animation(.fade, value: link.isFresh)
         }
         .motion(value: rows.map(\.id))
     }
 
     @ViewBuilder private func nothing(isKnown: Bool) -> some View {
-        if link.agents?.first(where: { $0.kind == agent })?.isSignedOut == true { words("Sign in on your Mac") }
+        if link.usage(of: agent)?.needsSignIn == true || link.agents?.first(where: { $0.kind == agent })?.isSignedOut == true { words("Sign in on your Mac") }
         else if link.looksForUsage(of: agent) { LoopMark(side: 20).frame(minHeight: 24).accessibilityLabel("Loading").transition(.inTurn) }
         else if isKnown { words("Not reported") }
         else if !link.isFresh { words(link.trouble == nil ? "Connecting" : "Away") }
@@ -280,7 +287,7 @@ private struct AgentsOfMac: View {
 extension AppModel {
     func scarce(_ to: Addressee) -> RemoteUsage.Meter? { if case .agent(let mac, let kind) = to { shown[mac]?.usage(of: kind)?.scarce() } else { nil } }
 
-    /// From a chat it lies over that. From the sidebar it is a page of its own (`Sidebar`).
+    /// From a chat it lies over that, or beside it where a project's threads are. From the sidebar it is a page of its own (`Sidebar`).
     func showUsage(on mac: UUID) {
         setup = nil
         if case .usage? = path.last { return }

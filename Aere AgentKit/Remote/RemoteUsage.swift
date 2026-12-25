@@ -21,6 +21,8 @@ nonisolated public struct RemoteUsage: Codable, Equatable, Sendable {
     public var limits: [Limits]
     /// That Mac is asking the agent now: this comes again.
     public var isComing: Bool?
+    /// Its person has to sign in on that Mac first.
+    public var needsSignIn: Bool?
 
     /// One allowance: the plan's, or that of one model.
     public struct Limits: Codable, Equatable, Sendable, Identifiable {
@@ -68,13 +70,14 @@ nonisolated public struct RemoteUsage: Codable, Equatable, Sendable {
         public func resets(_ now: Date = Date()) -> String? { RemoteUsageText.resets(resetsAt, now: now) }
     }
 
-    public init(agent: String, chat: UUID? = nil, full: Double? = nil, plan: String? = nil, limits: [Limits] = [], isComing: Bool? = nil) {
+    public init(agent: String, chat: UUID? = nil, full: Double? = nil, plan: String? = nil, limits: [Limits] = [], isComing: Bool? = nil, needsSignIn: Bool? = nil) {
         self.agent = agent
         self.chat = chat
         self.full = full
         self.plan = plan
         self.limits = limits
         self.isComing = isComing
+        self.needsSignIn = needsSignIn
     }
 
     /// Of the limit that has the least left.
@@ -106,10 +109,12 @@ nonisolated public enum RemoteUsageText {
         return value.rounded() / 100
     }
 
+    /// Agents send a window's end a second or so either side of it.
+    public static func toTheMinute(_ date: Date) -> Date { Date(timeIntervalSince1970: (date.timeIntervalSince1970 / 60).rounded() * 60) }
+
     /// "resets 4:10 PM" today or tomorrow before this hour, else "resets Mon 9 AM"; nil when past or unknown.
     public static func resets(_ date: Date?, now: Date = Date(), calendar: Calendar = .current) -> String? {
-        // To the minute: agents send a window's end a second or so either side of it.
-        guard let date = date.map({ Date(timeIntervalSince1970: ($0.timeIntervalSince1970 / 60).rounded() * 60) }), date > now else { return nil }
+        guard let date = date.map(toTheMinute), date > now else { return nil }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US")
         formatter.timeZone = calendar.timeZone

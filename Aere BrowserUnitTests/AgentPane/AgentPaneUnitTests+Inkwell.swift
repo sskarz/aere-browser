@@ -169,16 +169,22 @@ extension AgentPaneUnitTests {
     func testInkwellForThePhone() {
         var usage = AgentChatUsage()
         usage.accountLabel = "Claude Max"
+        usage.isSubscription = true
         usage.pools = [.init(id: "plan", label: "Plan usage", meters: [.init(id: "h", label: "5-hour limit", usedPercent: 31), .init(id: "w", label: "Weekly limit", usedPercent: 100, status: "exceeded")]),
                        .init(id: "extra", label: "Extra usage", meters: [.init(id: "m", label: "Monthly spend limit", used: 12.4, limit: 50, unit: "USD")]),
                        .init(id: "off", label: "Off", description: "Not set up")]
-        let sent = RemoteHostUsage.wire(usage)
+        let sent = RemoteHostUsage.wire(usage, of: .claude)
         XCTAssertEqual(sent.plan, "Claude Max")
         XCTAssertEqual(sent.limits.map(\.id), ["plan", "extra"])
         XCTAssertEqual(sent.limits.flatMap(\.meters).map { $0.line() }, ["31% used", "100% used", "$12.40 of $50.00"])
         XCTAssertEqual(sent.limits.flatMap(\.meters).map { $0.tone() }, [.calm, .out, .calm])
-        usage.accountLabel = "sam@example.com"
-        XCTAssertNil(RemoteHostUsage.wire(usage).plan)
+        // What another agent, or one that pays by use, calls its account may be a person's name.
+        usage.accountLabel = "Sam"
+        XCTAssertNil(RemoteHostUsage.wire(usage, of: .copilot).plan)
+        usage.isSubscription = false
+        XCTAssertNil(RemoteHostUsage.wire(usage, of: .claude).plan)
+        (usage.accountLabel, usage.isSubscription) = ("sam@example.com", true)
+        XCTAssertNil(RemoteHostUsage.wire(usage, of: .claude).plan)
     }
 
     func testInkwellCodexRateLimitsAndTokenUsage() {

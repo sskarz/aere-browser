@@ -63,12 +63,12 @@ before says nothing about now, and Aere doesn't guess. While the Mac is away the
 How it gets there:
 
 - `RemoteEvent.usage` (`RemoteUsage`), only to phones, only when it changed: how full a chat is that the phone looks at (in whole percents), and
-  for each agent the names of its limits, how much is used, when they reset, and the plan's name. Never the account: a name with an "@" in it stays
-  on the Mac. `RemoteProjects.saysUsage` says that a Mac can do it (betas up to 51 can't).
+  for each agent the names of its limits, how much is used, when they reset, and the plan's name. Never the account: only what
+  Claude Code (on a plan) and Antigravity say is a plan's name, another agent's label may be a person's, so it stays on the Mac. `RemoteProjects.saysUsage` says that a Mac can do it (betas up to 51 can't).
 - `RemoteHostUsage` keeps what any chat on this Mac heard last, by agent. A chat that only repeats its older numbers changes nothing.
 - While the page or the card is open the phone asks (`RemoteRequest.usage`, again every five minutes). An agent nobody heard from for five minutes
   (Antigravity 15, since it keeps a file of every session) is started once out of sight, says its limits, and is closed. No message goes to a model.
-  One that is signed out isn't started, nor is OpenCode: it has no limits to say, and reading its saved key asks for Touch ID on the Mac.
+  One that is signed out isn't started (the phone says to sign in on the Mac, and its old numbers go), nor is OpenCode: it has no limits to say, and reading its saved key asks for Touch ID on the Mac.
 
 ## In a narrow header
 

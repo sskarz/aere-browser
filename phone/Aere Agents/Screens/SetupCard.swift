@@ -145,7 +145,7 @@ struct WhereLine: View {
                     .layoutPriority(1)
                     .transition(.opacity)
                 }
-                if let chat, link.saysUsage, link.fullness(of: chat) != nil || link.usage(of: link.thread(chat)?.agent ?? "")?.limits.isEmpty == false {
+                if let chat, showsUsage {
                     Spacer(minLength: 0)
                     // Where the names need the room the ring says it alone.
                     UsageButton(link: link, chat: chat, hasWords: textSize <= .xLarge && width > (folder != nil && isOwnCopy != nil ? 350 : 300), setup: $setup).fixedSize().transition(.opacity)
@@ -158,7 +158,14 @@ struct WhereLine: View {
             .animation(.fade, value: link.id)
             .animation(.fade, value: folder)
             .animation(.fade, value: isOwnCopy)
+            .animation(.fade, value: showsUsage)
         }
+    }
+
+    /// Something is known of it.
+    private var showsUsage: Bool {
+        guard let link, let chat, link.saysUsage else { return false }
+        return link.fullness(of: chat) != nil || link.usage(of: link.thread(chat)?.agent ?? "")?.limits.isEmpty == false
     }
 
     private func part(_ asks: Setup, hint: String, @ViewBuilder label: () -> some View) -> some View {
