@@ -2530,8 +2530,9 @@ final class AgentPaneChat {
         // Code's `[Pasted text #1]`: every harness gets the words, and the chat shows the message folded. Also those of a
         // queued message (`queuedFiles`).
         // (PR 182 review) Only the person's own message takes what waits in their chat box: a note from Aere or another
-        // agent (`deliver`) never carries off their files or pasted text.
-        let taken = (takesFiles && Self.isThePersons(from) ? attachments.takePending() : []) + queuedFiles
+        // agent (`deliver`) never carries off their files or pasted text. (Mini, 2026-12-25) Nor the summary for the next agent: what
+        // stood in the earlier chat's box waits in this one until the person sends it.
+        let taken = (takesFiles && from == nil ? attachments.takePending() : []) + queuedFiles
         let inlined = AgentPastedText.inline(text, files: isForwarded ? forward?.files ?? [] : taken)
         let text = inlined.text
         let files = inlined.files
