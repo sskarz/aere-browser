@@ -43,13 +43,15 @@ keeps PROJECTS and CHATS as they were.) The owner picked this from a playable mo
 ## Connecting two Macs
 
 The page is the same on both, and it is the whole setup: **open Settings ▸ Your Machines on both, press Connect on one, then Allow on both.**
+With both signed in to the same Tailscale account the page is needed on one only: Aere has to be open on the other, and the question comes up in its window.
 Then each opens the other's projects. Nobody chooses a role, a network or an address, and Remote Login stays off.
 
 1. While the page is on screen, a Mac looks for others and can be found (`RemoteNearbyFinder`): over Bonjour in the network, and by asking the
-   person's own machines on Tailscale. Neither happens while the page is closed or agents are off, so macOS' question about the local
+   person's own machines on Tailscale. It looks for none while the page is closed or agents are off, so macOS' question about the local
    network comes when it makes sense. What a Mac says over Bonjour has its Tailscale addresses in it, so Connect tries both ways at once,
    from the first press on. The ring beside "Looking for your other machines…" turns meanwhile; with Reduce Motion it fades in place.
-2. **Connect** (`RemotePairing`). Both show the same six digits (`RemotePairingView`). A Mac that is allowed here already needs no digits.
+   A Mac on Tailscale where Aere doesn't answer (closed, or older) is in the list too, with the picture its name suggests (`RemoteMachineKind(named:)`).
+2. **Connect** (`RemotePairing`). Every Mac in the list has it. Where Aere doesn't answer yet, the page says to open it there and goes on by itself when it does (`RemotePairing.State.waits`). Both show the same six digits (`RemotePairingView`). A Mac that is allowed here already needs no digits.
 3. **Allow on both.** One Allow would not be enough: a machine in between could pose as the other Mac to the one that isn't asked. Each Allow
    opens only the Mac it was pressed on, so that one's project list may be there before the other person's yes. Nothing is kept or switched
    on before both said yes, also when one of them crashes, sleeps or leaves halfway (`RemoteAllowedDevice.isUnconfirmed`).
@@ -68,7 +70,7 @@ can't be reached, the question says that it has to be removed there too.
 `RemoteTroubleText` has words and one button for each case, the same in Settings, in the sidebar and on a project's page: asleep or off, Aere not
 open there, another network, Tailscale off, this Mac offline, a newer Aere needed there or here, agents off, the page not open there, nobody
 answered, Don't Allow, stopped halfway, the line dropped, removed there, another Mac at that address, macOS' local network switch off. What
-Aere can find out it says; what it can't know it doesn't guess.
+Aere can find out it says; what it can't know it doesn't guess. While the words have Try Again or Ask Again, that Mac isn't in the list below as well.
 
 **A Wi-Fi that keeps devices apart** (guest networks, offices, dorms) often lets Bonjour through and nothing else: the Mac is in the list and
 doesn't answer. Then Tailscale on both is the only way, and needs nothing else done. Where it is off, the words say on which of the two
@@ -79,12 +81,13 @@ doesn't answer. Then Tailscale on both is the only way, and needs nothing else d
 **New Project** shows a tile per machine. For another Mac, `RemoteFolderChoice` offers the folders used there lately, **Other Folder…** goes through all
 its folders one level at a time (`RemoteFolderSheet`, New Folder too), and the project is made there (`RemoteRequest.project`, `RemoteHostProjects`).
 Its agents are the ones signed in there. **New Chat** on a machine starts a chat outside projects in a folder there. Such chats
-are listed under the machine, those that wait for the person first and then the latest.
+are listed under the machine, those that wait for the person first and then the one used last. One that isn't open there is opened when somebody
+looks at it from here, so that its messages come back (`RemoteHostProjects.open`).
 
 - Only names of folders travel, never of files, and only while a sheet asks (`RemoteFolderLook`). Hidden folders and what is inside a package are left out.
 - macOS may ask on the other Mac whether Aere may look into Documents, Desktop or Downloads. After six seconds the sheet says that this is what it waits for.
 - What was asked for while the line was down is sent when it is back, and done once.
-- A phone and a Mac with beta 47 don't get these parts.
+- A Mac with beta 47 doesn't get these parts. A phone gets the chats, New Chat and the folders to pick one from, but no projects or folders to make.
 
 ## Working with Aere closed
 
@@ -238,7 +241,22 @@ made.
   machine in between could begin again and again until they are the ones the other Mac shows, or do so with both. So every beginning by a Mac that isn't known
   counts (`RemoteHost.mayTry`): five in five minutes, over all lines and keys. With both Macs that is 25 pairs, one chance in 40,000. After that the answer is "can't be asked right now", also for the
   person's own new Mac. Known Macs aren't counted, and an Allow clears the count.
-- **It listens** (`RemoteDirectCenter`) only while the page is open, or once a Mac is connected this way.
+- **It listens** (`RemoteDirectCenter`) to the network only while the page is open, or once a Mac is connected this way.
+  Bonjour can be refused (macOS' question about the local network is open, or was answered with Don't Allow), and that ends the whole listener. Then
+  Aere listens again without Bonjour, so Tailscale still works, and tries Bonjour later: after half a minute, then twice as long each time up to half
+  an hour, or as soon as the page is opened or macOS allows it (`listenWithoutBonjour`).
+- **Without the page, over Tailscale.** With agents and Tailscale on, Aere listens at this Mac's Tailscale number, and nowhere else: no port is open to
+  the Wi-Fi, and nothing goes out over Bonjour. A connection there is held, unread, until Tailscale itself has said whose machine it comes from
+  (`tailscale status`, `RemoteSSH.tailscaleOwn`). One of the same person hears this Mac's name, and its Connect raises the question here. Every
+  other one is let go without a byte: colleagues on a company's network, machines somebody shared, and all with a tag, which belong to no person.
+  - The connection has to have come to this Mac's Tailscale address. When Aere listens everywhere, somebody on the Wi-Fi could write another machine's number on theirs.
+  - The card says that Connect was pressed elsewhere, on which machine by Tailscale's name for it, and to say no if that wasn't you.
+  - After three such questions without a yes (Don't Allow, no answer, or it hung up) the page has to be open. The six digits, Allow on both, five tries in five minutes and the pause after Don't Allow stay.
+  - Four connections of one machine and 32 of all are held at once, and they take no place among the lines. Tailscale is asked at most twice a minute.
+  - **What it can't tell:** it proves the machine, not the person at it. A program or an agent on another of the person's own machines can raise the question too and
+    show the matching digits there. Before, that took this Mac's page being open. So the card has to be read.
+  - **It costs nothing while nobody comes.** The system wakes Aere for a connection, and when a tunnel gets or loses its address (`watchTunnels`). There is no timer, and
+    `tailscale` is run only when somebody knocks. A Mac of yours whose Your Machines page is open does so every 6 seconds. Without Tailscale's command line tool, which comes with its app, the page is needed as before. `RemoteDirectCenter.answersOwnMachines` is the one place that switches all of this off.
 - **Finding it again** (`RemoteDialer`): by its mark over Bonjour, and at every address it said it has, Tailscale's too, all at once; the first
   that proves to be that Mac counts. Over Tailscale all four ports are tried, since Aere there may have another one since it was opened anew.
   A Mac that says where it is with Tailscale off just then keeps its Tailscale addresses here (`RemoteDirectRoute.keepingTailscale`). Then, if it had one, by its SSH address.

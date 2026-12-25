@@ -211,7 +211,7 @@ extension AgentPaneE2ETests {
         let stuck = try await startHistoryChat(codex: false, resume: AgentPaneResume(id: id, cwd: scratch.folder.path, title: nil))
         let rows = historyRows(stuck).count
         XCTAssertTrue(stuck.send("stream", context: [], contextNames: nil))
-        let told = await waitUntil(timeout: 10) { stuck.phase == .ready && self.historyRows(stuck).last?.contains("didn't go back to the mode") == true }
+        let told = await waitUntil(timeout: 10) { stuck.phase == .ready && self.historyRows(stuck).last?.contains("didn't switch to this chat's mode") == true }
         XCTAssertTrue(told, "\(historyRows(stuck))")
         XCTAssertEqual(historyRows(stuck).count, rows + 2, "the message and the line, no answer")
         XCTAssertEqual(AgentChatModes.mode(of: id, kind: .claude), "plan")
@@ -242,6 +242,29 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(back, "\(String(describing: again.permissionOption?.currentValue))")
         XCTAssertEqual(AgentChatModes.mode(of: id, kind: .claude), "default")
         again.close()
+    }
+
+    /// (iPhone) The mode was picked on the phone and the agent lists its modes late: no message goes in another one, however
+    /// often it is sent.
+    func testAModePickedOnThePhoneHoldsUntilTheModesCome() async throws {
+        AgentPanePermissionDefault.current = .auto
+        AgentPaneOptionsMemory.clear()
+        let scratch = try makeScratch()
+        try await historySetup(codex: false, ["--config", "--new-modes-late", "2"], scratch: scratch)
+        let chat = AgentPaneChat(choice: historyChoice(codex: false))
+        addTeardownBlock { MainActor.assumeIsolated { chat.close() } }
+        chat.mustStart(in: "plan")
+        await chat.start()
+        for _ in 0..<2 {
+            XCTAssertNil(chat.permissionOption, "no modes yet")
+            XCTAssertTrue(chat.send("settings", context: [], contextNames: nil))
+            let isBack = await waitUntil { chat.phase == .ready }
+            XCTAssertTrue(isBack)
+        }
+        XCTAssertFalse(historyRows(chat).contains { $0.contains("mode=") }, "nothing went: \(historyRows(chat))")
+        let listed = await waitUntil { AgentPanePermissionDefault.option(in: chat.configOptions) != nil }
+        XCTAssertTrue(listed)
+        await historySend(chat, "settings", expect: "mode=plan ")
     }
 
     /// The agent goes back to a mode that never asks by itself: the chat still starts as Settings says.

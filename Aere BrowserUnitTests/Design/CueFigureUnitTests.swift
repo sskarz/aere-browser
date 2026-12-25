@@ -42,6 +42,46 @@ final class CueFigureUnitTests: AereUnitTestCase {
         XCTAssertEqual(button.accessibilityHelp(), button.toolTip, "nothing waits any more")
     }
 
+    /// (docs/features/m17-performance.md, rule 6) A hidden animation is off, not only hidden: the closed sidebar.
+    func testNothingRunsWhereHeIsntSeen() async throws {
+        let old = (AereMotion.durationOverride, AereTheme.systemReducesMotion)
+        AereMotion.durationOverride = 1
+        AereTheme.systemReducesMotion = { false }
+        defer { (AereMotion.durationOverride, AereTheme.systemReducesMotion) = old }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let content = try XCTUnwrap(window.contentView), sidebar = NSView(frame: content.bounds), cue = CueButtonView()
+        content.addSubview(sidebar)
+        sidebar.addSubview(cue)
+        func runs() -> [Bool] { [cue.isPenRunning, cue.figure.isLooping] }
+
+        cue.agents = .working
+        XCTAssertEqual(runs(), [true, true])
+        sidebar.isHidden = true
+        XCTAssertEqual(runs(), [false, false], "the sidebar closed")
+        cue.agents = .resting
+        cue.agents = .working
+        XCTAssertEqual(runs(), [false, false], "agents start while it is closed")
+        sidebar.isHidden = false
+        XCTAssertEqual(runs(), [true, true], "it opened")
+        AereMotion.durationOverride = 0
+        NotificationCenter.default.post(name: AereSettings.didChangeNotification, object: nil)
+        let isStill = await waitUntil(timeout: 1) { runs() == [false, false] }
+        XCTAssertTrue(isStill, "motion was turned off meanwhile")
+    }
+
+    func testHeIsHappyOnlyForAMoment() async {
+        let button = CueButtonView(), cue = perch()
+        button.celebrate()
+        cue.show(.working, finish: nil, chat: chat)
+        cue.show(.ready, finish: Date(), chat: chat)
+        XCTAssertEqual([button.figure.face.eyes, cue.figure.face.eyes], [.happy, .happy])
+        let isOver = await waitUntil(timeout: CuePerchView.happyLength + 2) { !button.isHappy && cue.mood == .rest }
+        XCTAssertTrue(isOver)
+        XCTAssertEqual([button.figure.face, cue.figure.face].map(\.isStamped), [false, false])
+        XCTAssertEqual([button.figure.face.eyes, cue.figure.face.eyes], [.open, .open])
+    }
+
     func testAnOldFinishIsNoNews() {
         let button = AgentPaneButton()
         button.show(.init(lastFinish: Date().addingTimeInterval(-60)))
@@ -125,7 +165,7 @@ final class CueFigureUnitTests: AereUnitTestCase {
 
     /// The box comes a moment after the heading: he stays out of sight until it is there, and comes up once, behind it. (The
     /// window isn't on screen: so it is with a pane that is about to slide in.)
-    func testHeWaitsForANewChatsBox() async {
+    func testHeWaitsForANewChatsBox() async throws {
         let old = AereMotion.durationOverride
         AereMotion.durationOverride = 1
         defer { AereMotion.durationOverride = old }
@@ -135,12 +175,26 @@ final class CueFigureUnitTests: AereUnitTestCase {
         window.contentView?.addSubview(cue)
         cue.show(nil, finish: nil, chat: nil)
         cue.stand(on: .init(point: CGPoint(x: 100, y: 200), isNew: true, isWhole: true), feel: nil, isResized: false)
+        // (In the first pane after a launch it takes the better part of a second.)
+        try await Task.sleep(for: .milliseconds(400))
         XCTAssertLessThan(cue.figure.up, 0, "no box yet")
         let box = CuePerchView.Ledge(point: CGPoint(x: 100, y: 260), isNew: true)
         cue.stand(on: box, feel: nil, isResized: false)
         XCTAssertLessThan(cue.figure.up, 0, "he doesn't jump there")
-        let isUp = await waitUntil { cue.figure.up == box.up }
-        XCTAssertTrue(isUp, "then he comes up behind it")
+        let isUp = await waitUntil(timeout: 0.8) { cue.figure.up == box.up }
+        XCTAssertTrue(isUp, "then he comes up behind it, at once")
+    }
+
+    /// A box that grows line by line in a short window: the gap closes by as much as the box takes, never in one jump.
+    func testANewChatsGapGivesWayPointByPoint() {
+        for isLarge in [false, true] {
+            let gaps = stride(from: CGFloat(200), through: 0, by: -1).map { CuePerchView.gap(isLarge: isLarge, in: $0) }
+            let up = CuePerchView.Ledge(point: .zero, isNew: true, isLarge: isLarge).up
+            XCTAssertEqual(gaps.first?.gap, up + 28)
+            XCTAssertEqual(gaps.last?.gap, 24)
+            for (one, next) in zip(gaps, gaps.dropFirst()) { XCTAssertTrue((0...1).contains(one.gap - next.gap)) }
+            XCTAssertTrue(gaps.allSatisfy { $0.stands == ($0.gap >= up + 6) }, "he stands where he fits")
+        }
     }
 
     func testAFinishHeardWhileHeStillWorksIsNews() {

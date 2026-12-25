@@ -737,7 +737,8 @@ final class AgentPaneComposerView: FlippedDrawnView {
     /// Where the choices start in the bar, and the most they may reach.
     private func barRoom(width: CGFloat) -> (start: CGFloat, end: CGFloat) {
         let m = metrics
-        return (m.left - m.outdent + m.addSide + m.afterAdd, width - AereTheme.compactShadowOffset - m.right - m.side - m.beforeAction)
+        // Without a + (a chat on another machine) they begin where it would.
+        return (m.left - m.outdent + (addButton.isHidden ? 0 : m.addSide + m.afterAdd), width - AereTheme.compactShadowOffset - m.right - m.side - m.beforeAction)
     }
 
     /// The four choices as the bar shows them: line by line, each with its width.

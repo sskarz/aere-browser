@@ -20,7 +20,7 @@ extension BrowserWindowController {
         let settings = AereSettings.shared
         let item = selected.flatMap { workspace.items[$0] }
         // A project Space opening on its Agents side shows the project's page: its selected tab's tools go.
-        let projectPage = showsProjectPage(space)
+        let projectPage = showsAgentsPage(space)
         let tab = item.flatMap { workspace.tab(for: $0) }
         let pageTab = projectPage ? nil : tab
         let onPaper = item?.kind == .easel || item?.kind == .note
@@ -65,7 +65,7 @@ extension BrowserWindowController {
         // Leaving a project's Agents side puts its desk away: the pane stays lit only if it was open beside the page.
         let leavesDesk = hasAgentPaneController && agentPaneController.isDesk && space.id != currentSpaceID
         // (2026-12-17) Arriving at a project's page opens the desk: the pane is lit.
-        chrome.agentPaneOpen = space.id != currentSpaceID && showsProjectPage(space) ? true
+        chrome.agentPaneOpen = space.id != currentSpaceID && showsAgentsPage(space) ? true
             : leavesDesk ? agentPaneController.returnsBesideWhenLeavingDesk : rootView.sidebar.agentButton.isPaneOpen
         return chrome
     }

@@ -154,26 +154,8 @@ struct GoneView: View {
     var body: some View {
         Text(text).multilineTextAlignment(.center).soft().padding(30)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .safeAreaInset(edge: .bottom, alignment: .leading, spacing: 0) { FloatingBack() }
             .onPaper()
             .toolbar(.hidden, for: .navigationBar)
-    }
-}
-
-private struct FloatingBack: View {
-    @Environment(\.hidesBack) private var hidesBack
-    @Environment(\.dismiss) private var dismiss
-    var body: some View { if !hidesBack { BackBar { dismiss() } } }
-}
-
-/// The bar of a page with nothing to write: all of it leads back.
-struct BackBar: View {
-    var says = "Back"
-    let action: () -> Void
-    var body: some View {
-        FloatingBar {
-            Button(action: action) { BarMark(icon: .back).frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel(says)
-        }
     }
 }
 
@@ -218,8 +200,6 @@ final class Places {
 
 extension View {
     func place(_ id: String) -> some View { modifier(Placed(id: id)) }
-    /// A page opens out of this. `page`: as `Zooms` has it.
-    func opens(_ page: Page) -> some View { modifier(Source(page: page)) }
 }
 
 private struct Placed: ViewModifier {
@@ -241,26 +221,9 @@ private struct Placed: ViewModifier {
     }
 }
 
-extension EnvironmentValues { @Entry var pages: Namespace.ID? }
-
-private struct Source: ViewModifier {
-    let page: Page
-    @Environment(\.pages) private var pages
-    func body(content: Content) -> some View { if let pages { content.matchedTransitionSource(id: page, in: pages) } else { content } }
-}
-
-/// A page that grows out of its row, and goes back into it.
-struct Zooms: ViewModifier {
-    let page: Page
-    let pages: Namespace.ID
-    /// As it was when the page opened: another one would make the page anew.
-    @State var isOn: Bool
-    func body(content: Content) -> some View { if isOn { content.navigationTransition(.zoom(sourceID: page, in: pages)) } else { content } }
-}
-
 // MARK: - What needs the person
 
-/// The cards on the first page. One that was answered here stays until its tick is drawn, whatever the Mac says meanwhile.
+/// The cards of `NeedsScreen`. One that was answered here stays until its tick is drawn, whatever the Mac says meanwhile.
 @Observable
 final class NeedDeck {
     struct Card: Identifiable, Equatable {

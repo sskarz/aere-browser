@@ -470,6 +470,129 @@ extension AgentPaneE2ETests {
         XCTAssertNil(panes.chat?.projectSpaceID)
     }
 
+    /// (2026-12-25, review) An empty new chat in a picked folder beside a page, then the project's page and back: the line under
+    /// its box said "Add folder" (the picker still had the project's), while the chat worked in the folder.
+    func testANewChatsFolderIsStillSaidAfterAProjectsPage() async throws {
+        _ = paneRig()
+        let folder = try makePlainFolder("Picked Folder")
+        AgentPaneController.testFolderPanelResult = folder
+        addTeardownBlock { MainActor.assumeIsolated { AgentPaneController.testFolderPanelResult = nil } }
+        let (controller, window, space) = try coordinatorPageProject("line-after-page")
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Remember the plan")
+        controller.setProjectSide(.tabs)
+        let panes = controller.agentPaneController
+        if !panes.isOpen { XCTAssertTrue(panePressShortcut(in: window)) }
+        _ = await waitUntil(timeout: 8) { panes.chat?.isNewChat == true && panes.chat?.phase == .ready }
+        panes.chooseFolder()
+        _ = await waitUntil(timeout: 8) { panes.chat?.phase == .ready && panes.chat?.workplace.folder?.lastPathComponent == "Picked Folder" }
+        let box = try XCTUnwrap(panes.chat)
+        XCTAssertEqual(box.workplace.folder?.lastPathComponent, "Picked Folder")
+
+        controller.setProjectSide(.agents)
+        _ = await waitUntil(timeout: 8) { panes.isDesk && panes.chat === coordinator }
+        panes.projectContextChanged()
+        controller.setProjectSide(.tabs)
+        _ = await waitUntil(timeout: 8) { panes.chat === box }
+        XCTAssertTrue(panes.chat === box)
+        XCTAssertEqual(panes.nextWorkplace.folder?.standardizedFileURL, folder.standardizedFileURL)
+        XCTAssertEqual(try paneView(controller).workplaceButton.title, "Picked Folder")
+    }
+
+    /// A new chat beside the page in `folder`, with the project's page a ⌘J away.
+    private func newChat(in folder: URL, project name: String) async throws -> (BrowserWindowController, NSWindow, Space) {
+        AgentPaneController.testFolderPanelResult = folder
+        addTeardownBlock { MainActor.assumeIsolated { AgentPaneController.testFolderPanelResult = nil } }
+        let (controller, window, space) = try coordinatorPageProject(name)
+        _ = try await paneCoordinator(controller, space.id, message: "Remember the plan")
+        controller.setProjectSide(.tabs)
+        let panes = controller.agentPaneController
+        if !panes.isOpen { XCTAssertTrue(panePressShortcut(in: window)) }
+        _ = await waitUntil(timeout: 8) { panes.chat?.isNewChat == true && panes.chat?.phase == .ready }
+        panes.chooseFolder()
+        let works = await waitUntil(timeout: 20) { panes.chat?.phase == .ready && panes.chat?.workplace.folder != nil }
+        XCTAssertTrue(works, "\(String(describing: panes.chat?.workplace))")
+        return (controller, window, space)
+    }
+
+    /// (2026-12-25, review) The folder kept with unsent words came back once more when the person chose "No folder".
+    func testNoFolderIsNoFolderAfterAProjectsPage() async throws {
+        _ = paneRig()
+        let (controller, window, _) = try await newChat(in: try makePlainFolder("Picked Folder"), project: "no-folder-after-page")
+        let panes = controller.agentPaneController
+        window.makeFirstResponder(try paneView(controller).composer)
+        driver.typeKeys("Plan the trip", in: window)
+        let box = try XCTUnwrap(panes.chat)
+        controller.setProjectSide(.agents)
+        _ = await waitUntil(timeout: 8) { panes.isDesk && panes.chat?.isCoordinator == true }
+        controller.setProjectSide(.tabs)
+        _ = await waitUntil(timeout: 8) { panes.chat === box }
+        XCTAssertEqual(try paneView(controller).composer.string, "Plan the trip")
+        XCTAssertEqual(try paneView(controller).workplaceButton.title, "Picked Folder")
+
+        panes.setNextFolder(nil)
+        _ = await waitUntil(timeout: 8) { panes.chat !== box && panes.chat?.phase == .ready }
+        XCTAssertFalse(panes.chat === box)
+        XCTAssertNil(panes.chat?.workplace.folder)
+        XCTAssertEqual(try paneView(controller).workplaceButton.title, "Add folder")
+        XCTAssertEqual(try paneView(controller).composer.string, "Plan the trip")
+    }
+
+    /// (2026-12-25, review) After a project's page the new chat still knows the very folder picked in a git project (its own copy
+    /// is of the whole project), and "Your files" works in that one.
+    func testAFolderInsideAGitProjectIsStillThatOneAfterAProjectsPage() async throws {
+        _ = paneRig()
+        let copies = FileManager.default.temporaryDirectory.appendingPathComponent("aere-test-copies-\(UUID().uuidString)", isDirectory: true)
+        AgentWorktrees.rootOverride = copies
+        addTeardownBlock {
+            AgentWorktrees.rootOverride = nil
+            try? FileManager.default.removeItem(at: copies)
+        }
+        // (Play-test) Picked through a link: git says the real place.
+        let project = try makeGitProject("site"), link = try makePlainFolder("Links").appendingPathComponent("site", isDirectory: true)
+        try FileManager.default.createDirectory(at: project.appendingPathComponent("app", isDirectory: true), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: project)
+        let inside = link.appendingPathComponent("app", isDirectory: true)
+        let (controller, _, _) = try await newChat(in: inside, project: "inside-after-page")
+        let panes = controller.agentPaneController
+        let box = try XCTUnwrap(panes.chat)
+        XCTAssertEqual(box.workplace.mode, .ownCopy)
+        controller.setProjectSide(.agents)
+        _ = await waitUntil(timeout: 8) { panes.isDesk && panes.chat?.isCoordinator == true }
+        controller.setProjectSide(.tabs)
+        _ = await waitUntil(timeout: 8) { panes.chat === box && !panes.workplacePickerIsChecking }
+
+        panes.setNextMode(.sameFolder)
+        _ = await waitUntil(timeout: 8) { panes.chat !== box && panes.chat?.phase == .ready }
+        XCTAssertEqual(panes.chat?.workplace.mode, .sameFolder)
+        XCTAssertEqual(panes.chat?.workplace.folder?.standardizedFileURL.path, inside.standardizedFileURL.path)
+    }
+
+    /// (2026-12-25, review) A new chat with a file and no words, left for a project in the sidebar: its folder waits with the file.
+    func testAFoldersNewChatWithOnlyAFileKeepsBothPastAProjectsPage() async throws {
+        _ = paneRig()
+        let folder = try makePlainFolder("Picked Folder")
+        AgentPaneController.testFolderPanelResult = folder
+        addTeardownBlock { MainActor.assumeIsolated { AgentPaneController.testFolderPanelResult = nil } }
+        let (controller, _, space) = try coordinatorPageProject("file-and-folder")
+        _ = try await paneCoordinator(controller, space.id, message: "Remember the plan")
+        let panes = controller.agentPaneController
+        func worksInFolder() -> Bool {
+            panes.chat?.phase == .ready && panes.chat?.projectSpaceID == nil && panes.chat?.workplace.folder?.lastPathComponent == "Picked Folder"
+        }
+        controller.newPlainChat()
+        _ = await waitUntil(timeout: 8) { panes.chat?.phase == .ready && panes.chat?.projectSpaceID == nil }
+        panes.chooseFolder()
+        _ = await waitUntil(timeout: 8) { worksInFolder() }
+        try XCTUnwrap(panes.chat).attachments.add(data: Data("notes".utf8), name: "notes.txt", mimeType: "text/plain")
+
+        controller.openProjectPage(space.id)
+        _ = await waitUntil(timeout: 8) { panes.chat?.isCoordinator == true }
+        controller.newPlainChat()
+        let isBack = await waitUntil(timeout: 8) { worksInFolder() }
+        XCTAssertTrue(isBack, "\(String(describing: panes.chat?.workplace))")
+        XCTAssertEqual(panes.chat?.attachments.pending.map(\.name), ["notes.txt"])
+    }
+
     /// (Review) Two windows on one Space: the other one flips it to Agents with the project open. This one's pane is still
     /// beside its page, so its empty box and its + stay plain.
     func testAPaneBesideAPageStaysPlainWhenAnotherWindowOpensTheProject() async throws {

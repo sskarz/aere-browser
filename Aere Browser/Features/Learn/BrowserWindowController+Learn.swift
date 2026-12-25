@@ -270,6 +270,6 @@ extension BrowserWindowController {
             toast?.removeFromSuperview()
             self?.showLearn()
         }
-        toast.present("Learn Aere is always in Help", seconds: 8, in: rootView, anchor: rootView.container.convert(rootView.container.cardRect, to: rootView))
+        toast.present("Learn Aere is always in Help", seconds: 8, in: rootView, anchor: rootView.toastAnchor)
     }
 }

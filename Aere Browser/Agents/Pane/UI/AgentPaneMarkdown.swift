@@ -13,8 +13,9 @@
 //  changed one are styled again and replaced in the text storage (`AgentPaneTextBlockView.show(blocks:)`), so layout
 //  restarts at that block, not at the top of the answer. An unclosed code fence is drawn as code while it streams.
 //
-//  Safety: the text is the agent's (untrusted). It is drawn as text only: no HTML, no images, no remote loads. Links
-//  open only for http(s) and mailto, in a new tab of this window, after the person clicks them.
+//  Safety: the text is the agent's (untrusted). It is drawn as text only: no HTML. Links open only for http(s) and mailto,
+//  in a new tab of this window, after the person clicks them. The pictures, videos and sounds it names (`![words](address)`)
+//  are drawn by `AgentPaneMediaView`; which of them load, `AgentPaneMediaDesk` decides (docs/features/chat-media.md).
 //
 
 import AppKit
@@ -1097,6 +1098,7 @@ final class AgentPaneMarkdownView: FlippedView {
         case code(language: String, text: String)
         case table(header: [String], rows: [[String]], alignments: [NSTextAlignment])
         case rule
+        case media([AgentPaneMediaItem])
     }
 
     private var segments: [Segment] = []
@@ -1110,6 +1112,8 @@ final class AgentPaneMarkdownView: FlippedView {
     /// (Plan card) Set before `show`: nothing of the text stays out of sight (`AgentPaneMarkdownParser.parse`, `showsAll`), and code
     /// wraps and has its whole height.
     var showsAll = false
+    /// (Media in chats) Set before `show`: the chat's pictures.
+    var mediaDesk: AgentPaneMediaDesk?
     /// (2026-12-16) Where the answer was written: its threads and pull requests are drawn as live links. Nil: as written.
     var linkContext: AgentPaneLinkContext? {
         didSet {
@@ -1167,7 +1171,13 @@ final class AgentPaneMarkdownView: FlippedView {
         let blocks = isStreaming ? parser.parse(markdown) : AgentPaneMarkdownParser.parse(markdown, showsAll: showsAll)
         var next: [Segment] = []
         var run: [AgentPaneMarkdownBlock] = []
-        for block in blocks {
+        // (A plan to approve is shown as it was written.)
+        for piece in showsAll ? blocks.map(AgentPaneMediaText.Piece.block) : AgentPaneMediaText.pieces(blocks) {
+            guard case .block(let block) = piece else {
+                if !run.isEmpty { next.append(.text(run)); run = [] }
+                if case .media(let items) = piece { next.append(.media(items)) }
+                continue
+            }
             if block.isText { run.append(block); continue }
             if !run.isEmpty { next.append(.text(run)); run = [] }
             switch block {
@@ -1183,7 +1193,7 @@ final class AgentPaneMarkdownView: FlippedView {
 
     private static func sameKind(_ a: Segment, _ b: Segment) -> Bool {
         switch (a, b) {
-        case (.text, .text), (.code, .code), (.table, .table), (.rule, .rule): return true
+        case (.text, .text), (.code, .code), (.table, .table), (.rule, .rule), (.media, .media): return true
         default: return false
         }
     }
@@ -1235,6 +1245,16 @@ final class AgentPaneMarkdownView: FlippedView {
             view.style = style
             return view
         case .rule: return AgentPaneRuleView(frame: .zero)
+        case .media:
+            let view = AgentPaneMediaView(frame: .zero)
+            view.givenDesk = mediaDesk
+            view.onOpenLink = { [weak self] url in self?.onOpenLink?(url) }
+            view.onHeightChange = { [weak self, weak view] in
+                guard let self, let index = self.views.firstIndex(where: { $0 === view }) else { return }
+                self.heights[index] = -1
+                self.needsLayout = true
+            }
+            return view
         }
     }
 
@@ -1247,6 +1267,7 @@ final class AgentPaneMarkdownView: FlippedView {
         case .code(let language, let text): (view as? AgentPaneCodeBlockView)?.show(code: text, language: language)
         case .table(let header, let rows, let alignments):
             (view as? AgentPaneTableBlockView)?.show(header: header, rows: rows, alignments: alignments)
+        case .media(let items): (view as? AgentPaneMediaView)?.show(items)
         case .rule: break
         }
     }
@@ -1259,6 +1280,7 @@ final class AgentPaneMarkdownView: FlippedView {
         case let text as AgentPaneTextBlockView: h = text.height(forWidth: width)
         case let code as AgentPaneCodeBlockView: h = code.height(forWidth: width)
         case let table as AgentPaneTableBlockView: h = table.height(forWidth: width)
+        case let media as AgentPaneMediaView: h = media.height(forWidth: width)
         default: h = 12
         }
         heights[index] = h

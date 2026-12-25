@@ -194,7 +194,11 @@ final class FaviconStore {
                   let image = icons[Key(profileID: tab.profile.id, origin: origin)] else { continue }
             tab.setFavicon(image)
         }
+        NotificationCenter.default.post(name: Self.didArriveNotification, object: self)
     }
+
+    /// Icons that weren't in memory when they were asked for are now.
+    static let didArriveNotification = Notification.Name("AereFaviconsDidArrive")
 
     private func note(_ reasons: [String]) {
         rejections.append(contentsOf: reasons)

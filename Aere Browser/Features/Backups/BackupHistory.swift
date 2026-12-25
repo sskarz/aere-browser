@@ -168,6 +168,8 @@ nonisolated extension BackupFiles {
                 }
             }
         }
+        // (Sync) What a restore set aside still has them.
+        if tables.contains("sync_records") { try delete(AereStore.forgetDevices, []) }
         guard removed > 0 else { return false }
         if tables.contains("history_fts") { try db.execute(AereStore.rebuildHistoryIndex) }
         let schema = try db.scalarInt("PRAGMA user_version")

@@ -139,6 +139,9 @@ nonisolated struct SyncLedger: Sendable {
 
     private func syncID(_ kind: SyncKind, _ localID: String) -> String { record(kind, id: localID)?.syncID ?? localID }
     private func localID(_ kind: SyncKind, _ syncID: String) -> String { records[kind.recordName(syncID)]?.localID ?? syncID }
+    /// A Space's id in iCloud, and on this device: what isn't a record of its own can name one too (`SyncOpenTabs`).
+    func syncID(ofSpace id: String) -> String { syncID(.space, id) }
+    func localID(ofSpace id: String) -> String { localID(.space, id) }
 
     /// What still has to go out. What holds others goes first when it is new and last when it is deleted, so another Mac never
     /// sees a tab without its Space, or a deleted Space whose tabs seem to be wanted.

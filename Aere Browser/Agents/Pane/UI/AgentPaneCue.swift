@@ -39,11 +39,18 @@ final class CuePerchView: CueStageView {
 
     /// The room he needs over a box in a chat, beside what the chat leaves free under its last line anyway.
     static let room: CGFloat = 36
-    /// The room between a new chat's heading and its box.
-    static func newRoom(isLarge: Bool) -> CGFloat { Ledge(point: .zero, isNew: true, isLarge: isLarge).up + 28 }
+    /// Between a new chat's heading and its box, with `room` left for it, and whether he stands there. It gives way point by
+    /// point as the box grows, so the box doesn't jump when he has to go.
+    static func gap(isLarge: Bool, in room: CGFloat) -> (gap: CGFloat, stands: Bool) {
+        let up = Ledge(point: .zero, isNew: true, isLarge: isLarge).up
+        let gap = min(up + 28, max(24, room - 16))
+        return (gap, gap >= up + 6)
+    }
     static let happyLength: TimeInterval = 2.4
     static let sleepsAfter: TimeInterval = 8
     private static let duckLength: TimeInterval = 0.15
+    /// How long he waits for a new chat's box: longer than it takes in the first pane after a launch.
+    private static let boxWait: TimeInterval = 1.5
     private static let blinkEvery: TimeInterval = 4.2
     /// Behind the edge, out of sight.
     private static let under: CGFloat = -28
@@ -54,6 +61,7 @@ final class CuePerchView: CueStageView {
     private var agentMood = Mood.rest
     private var isHappy = false
     private var isDucked = false
+    private var waitsForBox = false
     private var chat: AnyHashable?
     private var stoodFor: AnyHashable?
     private var lastFinish: Date?
@@ -130,18 +138,23 @@ final class CuePerchView: CueStageView {
         // A new chat is without its box for a moment, until its agent is there: he waits for it. (Also in a pane that is only
         // about to slide in, and where he fades instead of moving.)
         let waits = isLifted && new.isWhole && isOnStage
+        let boxCame = waitsForBox && !new.isWhole
         if isMoved || old?.isWhole != new.isWhole {
             if swaps || isLifted { figure.rise(to: Self.under, feel: nil) }
             // (Whole, he still comes from behind his foot line and sinks behind it.)
             figure.cut(at: new.isWhole ? 16 : 3)
-            figure.stand(at: new.point, scale: new.scale, feel: isLifted ? nil : feel)
+            // (The box came later than he waits for it: he steps onto it.)
+            let steps = old?.isWhole == true && !new.isWhole && !boxCame && !isResized
+            figure.stand(at: new.point, scale: new.scale, feel: isLifted ? nil : feel ?? (steps ? .hop : nil))
         }
-        if swaps || waits {
-            isDucked = waits || !isMoved
+        if swaps || waits || boxCame {
+            isDucked = waits || boxCame || !isMoved
+            waitsForBox = waits
             cancel(.comeUp)
             if isDucked {
-                plan(.comeUp, in: Self.duckLength) { cue in
+                plan(.comeUp, in: waits ? Self.boxWait : Self.duckLength) { cue in
                     cue.isDucked = false
+                    cue.waitsForBox = false
                     cue.pose()
                     cue.figure.blink()
                 }
@@ -152,9 +165,10 @@ final class CuePerchView: CueStageView {
         if swaps, isMoved { figure.blink() }
     }
 
-    /// He was here already, in the picture of the page that slid in with its Space: he doesn't come up again.
+    /// He was here already, in the picture of the page that slid in with its Space: he doesn't come up again. (A new chat
+    /// without its box yet: he still waits for it.)
     func arrive() {
-        if isDucked {
+        if isDucked, !waitsForBox {
             cancel(.comeUp)
             isDucked = false
             pose()
@@ -243,7 +257,7 @@ final class CuePerchView: CueStageView {
     }
 
     private func planBlink() {
-        guard ledge != nil, mood == .work, figure.canMove else { return cancel(.blink) }
+        guard ledge != nil, mood == .work, figure.mayLoop else { return cancel(.blink) }
         guard later[.blink] == nil else { return }
         plan(.blink, in: Self.blinkEvery) { cue in
             cue.figure.blink()
@@ -273,13 +287,12 @@ final class CuePerchView: CueStageView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window != nil {
-            stir()
-            planBlink()
-        } else {
-            cancel(.sleep)
-            cancel(.blink)
-        }
+        if window != nil { stir() } else { cancel(.sleep) }
+    }
+
+    override func updateMotion() {
+        super.updateMotion()
+        planBlink()
     }
 
     // MARK: The pointer

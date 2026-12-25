@@ -237,6 +237,8 @@ final class HostChat {
         turnStartedAt = nil
         idleSince = Date()
         failure = outcome == "Failed" ? lastProblem : nil
+        // (An agent may also say what went wrong and then end its turn as usual.)
+        wentWell = outcome == "Finished" && record.entries.last?.isProblem != true
         if !center.isWatched(key) { record.isUnseen = true }
         if !record.isCoordinator, !record.isResolved {
             if resolvesWhenTurnEnds, outcome == "Finished", record.waiting.isEmpty {
@@ -410,7 +412,7 @@ final class HostChat {
             let wasBusy = isBusy
             letGo()
             if turnStartedAt == nil, wasBusy { say(problem: failure ?? "") }
-        case .plan, .commands, .usage, .userMessageChunk, .historyLoaded, .steerRead, .forkedSession: break
+        case .plan, .media, .commands, .title, .usage, .userMessageChunk, .historyLoaded, .steerRead, .forkedSession: break
         }
         changed()
     }
@@ -576,6 +578,8 @@ final class HostChat {
         return entry
     }
     private var lastProblem: String?
+    /// The last turn did what it was asked (`RemoteChatState.wentWell`).
+    private(set) var wentWell = false
     func say(problem: String) {
         lastProblem = problem
         append(notice(problem, isProblem: true))

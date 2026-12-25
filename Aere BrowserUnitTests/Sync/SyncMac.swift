@@ -45,6 +45,7 @@ final class SyncMac {
             return canBackUp
         }
         center.isPersonBusy = { false }
+        center.isInFront = { true }
         // The tests say when.
         center.changeDelay = .seconds(3600)
         await center.open { [unowned self] in notices.append($0) }

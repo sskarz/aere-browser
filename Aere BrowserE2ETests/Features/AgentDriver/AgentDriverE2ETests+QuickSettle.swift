@@ -48,21 +48,24 @@ extension AgentDriverE2ETests {
         let text = try await overview(tab)
         let box = try actRef("checkbox \"Remember me\"", in: text)
         _ = try await agentDriver.click(id(tab), ref: box)  // warm up
-        var elapsed: [Int] = []
+        var elapsed: [Int] = [], quick: [Bool] = []
         for _ in 0..<6 {
             AgentWaitProbe.lastSettleWasQuick = false
             let reply = try await agentDriver.click(id(tab), ref: box)
             XCTAssertTrue(reply.effect.hasPrefix("ok click \(box)"), reply.effect)
             XCTAssertFalse(reply.navigated)
-            XCTAssertTrue(AgentWaitProbe.lastSettleWasQuick, "the settle took the quick exit")
+            quick.append(AgentWaitProbe.lastSettleWasQuick)
             elapsed.append(reply.elapsedMilliseconds)
         }
         let checked = try await pageString("String(document.getElementById('box').checked)", in: tab)
         XCTAssertEqual(checked, "true", "seven clicks leave it ticked")
         let quickest = elapsed.min() ?? .max
-        print("AGENT-METRIC quick-settle checkbox click quickest=\(quickest) ms all=\(elapsed)")
-        // Loose: the probe above is the real check; this only catches a wait that went back to the slow path. That one is in
-        // every click, and a busy Mac is only in some.
+        print("AGENT-METRIC quick-settle checkbox click quickest=\(quickest) ms all=\(elapsed) quick=\(quick)")
+        // On a busy Mac the page can have been quiet for the whole 80 ms before the settle gets to look: it then answers at
+        // once by the ordinary rule, without the mark. So not every click has to carry it.
+        XCTAssertTrue(quick.contains(true), "the settle takes the quick exit \(quick)")
+        // Loose: the probe is the real check; this only catches a much longer wait. That one is in every click, and a busy
+        // Mac is only in some.
         XCTAssertLessThan(quickest, 150, "\(elapsed)")
     }
 

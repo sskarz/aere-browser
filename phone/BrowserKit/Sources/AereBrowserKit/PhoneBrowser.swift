@@ -30,6 +30,7 @@ public final class PhoneBrowser {
         self.icons = icons ?? PhoneIcons(folder: nil)
         engine = defaults.string(forKey: Self.engineKey).flatMap(SearchEngine.init(rawValue:)) ?? .google
         suggests = defaults.object(forKey: Self.suggestsKey) as? Bool ?? true
+        openDevices = Set(defaults.stringArray(forKey: Self.openDevicesKey) ?? [])
         // (Never an empty one instead: sync would take it for tabs the person deleted.)
         sync.sidebar = { [unowned self] in sidebar }
         sync.setSidebar = { [unowned self] in sidebar = $0 }
@@ -101,6 +102,12 @@ public final class PhoneBrowser {
         store.keep(sidebar)
     }
 
+    // MARK: Other devices (`PhoneOpenTabs`)
+
+    private static let openDevicesKey = "browser.openDevices"
+    /// Those whose tabs are unfolded, by id.
+    public var openDevices: Set<String> { didSet { defaults.set(openDevices.sorted(), forKey: Self.openDevicesKey) } }
+
     // MARK: Search
 
     private static let engineKey = "browser.searchEngine", suggestsKey = "browser.suggestions"
@@ -124,7 +131,7 @@ public final class PhoneBrowser {
     /// At once, from what the phone knows. `suggestions` as `suggest` answered for this text or the start of it.
     public func rows(for text: String, suggestions: [String] = []) async -> [PhoneSearchRow] {
         let hits = await store.search(text, profile: sidebar.space.profile, limit: HistorySuggestions.fetchLimit)
-        return PhoneSearch.rows(for: text, in: sidebar, hits: hits, suggestions: suggestions, engine: engine)
+        return PhoneSearch.rows(for: text, in: sidebar, hits: hits, suggestions: suggestions, others: sync.others, engine: engine)
     }
 
     #if !os(Linux)

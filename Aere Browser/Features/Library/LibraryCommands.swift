@@ -497,13 +497,17 @@ extension BrowserWindowController {
                     // (Review) The slide lands on the Space's saved selection: make that the restored tab first, and
                     // put the tab list back at once so the outgoing list doesn't slide out empty.
                     self.workspace.setSelectedItem(item.id, in: space)
+                    ProjectSides.set(.tabs, for: space.id)  // or the slide would land on its chats
                     self.dismissOverlay()
                     card?.landMotion()
                     self.switchToSpace(space.id, animated: true)
                 } else {
                     self.dismissOverlay()
                 }
-                if self.currentSpaceID == space.id { self.selectTab(id: item.id) }
+                if self.currentSpaceID == space.id {
+                    self.showTabsSide(forOwnTab: item.id)
+                    self.selectTab(id: item.id)
+                }
             }
         }
         actions.clearArchive = { [weak self, weak card] in
@@ -671,7 +675,9 @@ extension BrowserWindowController {
                 return
             }
             self.dismissOverlay()
-            if self.currentSpaceID == space.id { self.selectTab(id: item.id) }
+            guard self.currentSpaceID == space.id else { return }
+            self.showTabsSide(forOwnTab: item.id)
+            self.selectTab(id: item.id)
         }
     }
 

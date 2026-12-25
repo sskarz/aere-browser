@@ -57,6 +57,8 @@ final class RemoteDigitsView: NSView {
 
 final class RemotePairingView: FlippedDrawnView, SettingsMeasured {
     enum Shown: Equatable {
+        /// Aere has to be opened there first.
+        case opens(name: String)
         /// "Connecting to Mac mini…"
         case reaching(name: String)
         /// Both show the digits; the person here says yes or no.
@@ -100,6 +102,10 @@ final class RemotePairingView: FlippedDrawnView, SettingsMeasured {
         shown = new
         var asks = false
         switch new {
+        case .opens(let name):
+            question.stringValue = "Open Aere on \(name)"
+            note.stringValue = "The newest one, at Settings, Your Machines."
+            digits.isHidden = true
         case .reaching(let name):
             question.stringValue = "Connecting to \(name)\u{2026}"
             note.stringValue = "It needs a moment to answer."

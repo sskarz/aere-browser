@@ -195,8 +195,7 @@ final class BugReportCenter {
             guard let self, let controller, controller.window != nil else { return }
             self.present(report, in: controller)
         }
-        let anchor = controller.rootView.container.convert(controller.rootView.container.cardRect, to: controller.rootView)
-        toast.present("Something went wrong in Aere.", seconds: BugReportToast.seconds, in: controller.rootView, anchor: anchor)
+        toast.present("Something went wrong in Aere.", seconds: BugReportToast.seconds, in: controller.rootView, anchor: controller.rootView.toastAnchor)
         return toast
     }
 

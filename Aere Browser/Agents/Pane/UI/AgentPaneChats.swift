@@ -6,17 +6,14 @@
 //
 //    • (2026-12-16) No chat strip any more: the sidebar's Chats lists the chats (Sanskar: "we already have that in the
 //      sidebar"), the new chat box's Recent lists the open ones with their state, and the header says which chat is on
-//      screen (its name). Under the name, one line: a folder icon and the folder's name (`AgentPaneLinkButton`, a click
-//      opens the folder in Finder; the tooltip says how: own copy and its branch, or in this folder), then the chat's
-//      state. A project's chats show no folder (the project's settings say where its chats work).
-//    • (2026-12-16) Where a new chat outside a project works is picked from + ▸ Folder (the "Work in" menu: recent
-//      folders, Choose a folder…, No folder, and for a git project "Its own copy" or "In this folder"). The composer has
-//      no folder chips; a project's folders are set in its Context tab.
+//      screen (its name).
+//    • (2026-12-25) Where a new chat outside a project works is picked in the line under the message box
+//      (`AgentPaneFolderLine`); a project's folders are set in its Context tab.
 //    • `AgentPaneChatStatus`: the one vocabulary for a chat's state (the Recent rows' and the sidebar's line, the tests'
 //      word): Working, Needs you, Waiting for a free slot, Resting, Ready, Starting, Failed.
 //
-//  Identifiers (tests): the folder line `aere.agentPane.workplace`; the Work in menu's rows
-//  `aere.agentPane.workIn.recent.<n>` / `.choose` / `.none` / `.ownCopy` / `.sameFolder` / `.installTools`.
+//  Identifiers (tests): the folder line `aere.agentPane.workplace` (+ `.mode`); its menus' rows
+//  `aere.agentPane.workIn.recent.<n>` / `.found.<n>` / `.choose` / `.none` / `.ownCopy` / `.sameFolder` / `.installTools`.
 //
 
 import AereAgentKit
@@ -105,6 +102,14 @@ final class AgentPaneLinkButton: ScribbleDrawnButton {
     private var trackingArea: NSTrackingArea?
     var textSize: CGFloat = 11.5 { didSet { if textSize != oldValue { needsDisplay = true } } }
     private var textFont: NSFont { AereTheme.nsBodyFont(size: textSize) }
+    /// A small chevron after the words: a press opens a menu. Under the pointer the words turn to ink (a link's are underlined).
+    var opensMenu = false { didSet { if opensMenu != oldValue { needsDisplay = true } } }
+    private static let chevronRoom: CGFloat = 15
+    /// In ink, not grey: something was chosen.
+    var isInked = false { didSet { if isInked != oldValue { needsDisplay = true } } }
+    var isDimmed = false { didSet { if isDimmed != oldValue { needsDisplay = true } } }
+    /// Its menu is open.
+    var isOpen = false { didSet { if isOpen != oldValue { needsDisplay = true } } }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -120,7 +125,7 @@ final class AgentPaneLinkButton: ScribbleDrawnButton {
     override var isFlipped: Bool { true }
 
     /// The width it wants: the icon (if any) and the text.
-    var textWidth: CGFloat { textX + ceil((title as NSString).size(withAttributes: [.font: textFont]).width) }
+    var textWidth: CGFloat { textX + ceil((title as NSString).size(withAttributes: [.font: textFont]).width) + (opensMenu ? Self.chevronRoom : 0) }
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
@@ -136,21 +141,35 @@ final class AgentPaneLinkButton: ScribbleDrawnButton {
 
     override func draw(_ dirtyRect: NSRect) {
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        var attributes: [NSAttributedString.Key: Any] = [.font: textFont,
-                                                         .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark)]
-        if hovering { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+        let isLit = opensMenu && (hovering || isOpen)
+        let swatch: AereTheme.Swatch = isDimmed ? .inkFaint : isInked || isLit ? .ink : .inkSecondary
+        var attributes: [NSAttributedString.Key: Any] = [.font: textFont, .foregroundColor: swatch.resolved(dark: dark)]
+        if hovering, !opensMenu { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
         if let glyph, let ctx = NSGraphicsContext.current?.cgContext {
             let side = Self.glyphSide
             let box = CGRect(x: 0, y: (bounds.height - side) / 2, width: side, height: side)
             ctx.addPath(glyph.path(in: box, seed: AereTheme.seed(for: "aere.agentPane.linkGlyph")))
-            ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))
+            ctx.setStrokeColor(swatch.cgColor(dark: dark))
+            ctx.setLineWidth(1.3)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            ctx.strokePath()
+        }
+        let room = bounds.width - (opensMenu ? Self.chevronRoom : 0)
+        if opensMenu, let ctx = NSGraphicsContext.current?.cgContext {
+            let words = min(room, textWidth - Self.chevronRoom)
+            let x = words + 5, y = bounds.midY - 1.5
+            ctx.move(to: CGPoint(x: x, y: y))
+            ctx.addLine(to: CGPoint(x: x + 3.5, y: y + 3.5))
+            ctx.addLine(to: CGPoint(x: x + 7, y: y))
+            ctx.setStrokeColor((isLit ? AereTheme.Swatch.ink : .inkSecondary).cgColor(dark: dark))
             ctx.setLineWidth(1.3)
             ctx.setLineCap(.round)
             ctx.setLineJoin(.round)
             ctx.strokePath()
         }
         let textHeight = ceil((title as NSString).size(withAttributes: attributes).height)
-        let rect = NSRect(x: textX, y: (bounds.height - textHeight) / 2, width: max(0, bounds.width - textX), height: textHeight + 1)
+        let rect = NSRect(x: textX, y: (bounds.height - textHeight) / 2, width: max(0, room - textX), height: textHeight + 1)
         (title as NSString).draw(with: rect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attributes)
     }
 }

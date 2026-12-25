@@ -46,11 +46,25 @@ extension BrowserWindowController {
                       rename: @escaping () -> Void) -> ItemMenu {
         ItemMenu(
             open: [.init("Open Chat", "aere.menu.chat.open", open)],
+            own: showFiles(row),
             rename: .init("Rename Chat…", "aere.menu.chat.rename", rename),
             close: .init("Close Chat", "aere.menu.chat.close") { [weak self] in self?.closeSidebarChat(row) },
             delete: [.init(chatDeleteTitle(row), "aere.menu.chat.delete") { [weak self, weak anchor] in
                 self?.deleteSidebarChat(row, anchor: anchor)
             }])
+    }
+
+    /// What the agent of a chat without a folder made: the chat has no folder line to get there.
+    private func showFiles(_ row: ProjectSectionModel.ChatRow) -> [ItemMenu.Entry] {
+        let cwd: String?
+        switch row.id {
+        case .open(let key): cwd = ProjectSpaces.chat(key).flatMap { $0.sessionWorkingFolder ?? $0.resume?.cwd }
+        case .recent(let saved): cwd = saved.cwd
+        }
+        guard let folder = AgentChatFolders.withFiles(cwd) else { return [] }
+        return [.action(.init("Show Files in Finder", "aere.menu.chat.files") {
+            NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: folder.path)
+        })]
     }
 
     /// With "…" only when it will ask.
@@ -80,6 +94,7 @@ extension BrowserWindowController {
                             close: .init("Close Chat", "aere.menu.chat.close") { [weak self] in self?.closeTab(id: id) })
         if let chat = agentPaneController.chat, chat.projectSpaceID == nil, !chat.isNewChat, !chat.isDisposableWhenEmpty {
             let row = ProjectSpaces.chatRow(of: chat, isSelected: true)
+            menu.own = showFiles(row)
             menu.rename = .init("Rename Chat…", "aere.menu.chat.rename") { [weak self] in
                 guard let self else { return }
                 self.renameChat(row, in: self.rootView.sidebar.row(for: id) as? InlineRenamableRow, backTo: .item(id))

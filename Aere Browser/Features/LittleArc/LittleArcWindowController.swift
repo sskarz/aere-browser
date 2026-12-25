@@ -236,6 +236,7 @@ final class LittleArcWindowController: NSWindowController, NSWindowDelegate, Tab
         rootView.pane.detachAll()
         (tab as? WebKitTab)?.opensNewWindowsInPlace = false
         if let item = workspace.adoptTab(tab, in: space) {
+            browser.showTabsSide(forOwnTab: item.id)
             browser.selectTab(id: item.id)
         } else {
             // (M15a) Another profile. WebKit can't move a live page between website data stores (a web view's
@@ -252,6 +253,7 @@ final class LittleArcWindowController: NSWindowController, NSWindowDelegate, Tab
             (item.tab as? WebKitTab)?.restoreSkipsURLs = skips
             item.tab?.state.profileMoveNotice = ProfileMoveNotice(url: url, fromProfile: from, toProfile: to)
             reloadedInOtherProfile = true
+            browser.showTabsSide(forOwnTab: item.id)
             browser.selectTab(id: item.id)
         }
         window?.close()

@@ -244,6 +244,59 @@ final class SyncE2ETests: AereE2ETestCase {
         XCTAssertEqual(mine.items.values.filter { $0.section == .pinned && $0.spaceID == garden.id }.count, 2)
     }
 
+    /// What the other Mac has open stands under Today: a line that opens, rows that open here, and none of it is a tab of this Mac.
+    func testTheOtherMacsOpenTabsStandUnderToday() async throws {
+        let (window, other) = try await launch()
+        let settings = openSync()
+        try await turnOnFirst(settings)
+        let home = mine.visibleSpaces[0], before = mine.items.count
+        let sidebar = try XCTUnwrap(app.browserControllers.first?.rootView.sidebar)
+        XCTAssertTrue(sidebar.devicesSection.isHidden)
+        let hasSpace = await waitUntil { other.sync(); return other.hasSpace }
+        XCTAssertTrue(hasSpace)
+        other.open((1...8).map { ("Loaf \($0)", "loaf\($0)") })
+        other.sync()
+        let isListed = await waitUntil { sidebar.devicesSection.devices.count == 1 }
+        XCTAssertTrue(isListed)
+        window.contentView?.layoutSubtreeIfNeeded()
+        XCTAssertFalse(sidebar.devicesSection.isHidden)
+        XCTAssertGreaterThan(sidebar.devicesSection.frame.minY, sidebar.todaySection.frame.maxY)
+        XCTAssertEqual(sidebar.devicesSection.devices.map(\.name), ["MacBook Pro"])
+        XCTAssertNil(driver.findView(identifier: "aere.device.0.tab.0", in: window), "folded until somebody looks")
+        try shoot("open-tabs-folded", window)
+
+        press("aere.device.0", in: window)
+        XCTAssertNotNil(driver.findView(identifier: "aere.device.0.tab.4", in: window))
+        XCTAssertNil(driver.findView(identifier: "aere.device.0.tab.5", in: window))
+        try shoot("open-tabs", window)
+        press("aere.device.0.more", in: window)
+        XCTAssertNotNil(driver.findView(identifier: "aere.device.0.tab.7", in: window))
+        try shoot("open-tabs-all", window)
+        XCTAssertEqual(mine.items.count, before, "a list, not tabs of this Mac")
+
+        // A press opens it here, a second one goes to that tab.
+        for _ in 0..<2 {
+            press("aere.device.0.tab.1", in: window)
+            let isOpen = await waitUntil { self.mine.items.values.count { $0.url?.host == "loaf2.example" && $0.section == .today && $0.spaceID == home.id } == 1 }
+            XCTAssertTrue(isOpen)
+        }
+        XCTAssertEqual(mine.items.count, before + 1)
+
+        // What is closed there goes from the list, and nothing here.
+        other.open([("Loaf 1", "loaf1")])
+        other.sync()
+        let isShorter = await waitUntil { sidebar.devicesSection.devices.first?.tabs.count == 1 }
+        XCTAssertTrue(isShorter)
+        XCTAssertEqual(mine.items.count, before + 1)
+
+        press("aere.settings.sync.tabs", in: settings)
+        let isGone = await waitUntil { sidebar.devicesSection.devices.isEmpty }
+        XCTAssertTrue(isGone)
+        press("aere.settings.sync.tabs", in: settings)
+        let isBack = await waitUntil { sidebar.devicesSection.devices.count == 1 }
+        XCTAssertTrue(isBack)
+    }
+
     func testWhatIsInTheWayIsSaidOnThePage() async throws {
         let (window, _) = try await launch()
         let settings = openSync()
@@ -354,6 +407,17 @@ private final class OtherMac {
         entities.append(SyncEntity(kind: .item, id: UUID().uuidString,
                                    fields: ["type": "tab", "section": "pinned", "space": space, "profile": nil, "parent": nil,
                                             "url": "https://\(page).example/", "title": title, "name": nil], list: "pinned|\(space)|"))
+    }
+
+    var hasSpace: Bool { entities.contains { $0.kind == .space } }
+
+    /// What is open there, in the first Space.
+    func open(_ tabs: [(String, String)]) {
+        let space = SyncKind.space.recordName(homeSpace())
+        let pieces = SyncTabFields.pack(tabs.compactMap { SyncTab(address: "https://\($1).example/", title: $0, space: ledger.syncID(ofSpace: homeSpace())) })
+        XCTAssertNotNil(ledger.records[space])
+        ledger.write(macName, [SyncTabFields.kind: SyncDeviceKind.laptop.rawValue, SyncTabFields.tabs[0]: pieces[0],
+                               "seen": String(Int64(Date().timeIntervalSince1970 * 1000))], now: Date())
     }
 
     func addSpace(_ name: String, with tabs: [(String, String)]) {

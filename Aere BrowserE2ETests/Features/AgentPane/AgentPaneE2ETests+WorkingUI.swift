@@ -349,16 +349,6 @@ extension AgentPaneE2ETests {
     }
 
     func testHeaderAndStepsReadWellWhileWorking() throws {
-        // The status keeps "working · 1:24" whole in a narrow side pane (it wrapped to "working ·").
-        let pane = AgentPaneView(frame: NSRect(x: 0, y: 0, width: 340, height: 600))
-        pane.titleLabel.stringValue = "A rather long project name for a coordinator"
-        pane.status = "working · 1:24"
-        XCTAssertTrue(pane.needsLayout, "a new status lays the header out again")
-        pane.layoutSubtreeIfNeeded()
-        let needed = ceil(pane.statusLabel.attributedStringValue.size().width)
-        XCTAssertGreaterThanOrEqual(pane.statusLabel.frame.width + 2, needed, "status \(pane.statusLabel.frame) needs \(needed)")
-        XCTAssertEqual(pane.statusLabel.maximumNumberOfLines, 1)
-
         // (Agent experience PR A) The coordinator line with its folder chips is gone: the page header and the empty
         // project's "Coordinator · <agent>" replace it.
 

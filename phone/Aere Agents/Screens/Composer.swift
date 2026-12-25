@@ -2,7 +2,7 @@
 //  Composer.swift
 //  Aere Agents
 //
-//  A message to a project's coordinator: the bar at the bottom of the first page grows, and says who gets it.
+//  Something new for an agent: what it should do, who does it, and where. All of it is in the box and the line below it (`SetupCard`).
 //
 
 import AereAgentKit
@@ -13,87 +13,78 @@ import SwiftUI
 struct Composer: View {
     @FocusState private var isFocused: Bool
     @Environment(AppModel.self) private var app
-    @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.verticalSizeClass) private var height
-
-    private var links: [PhoneLink] { app.shown.links.filter { !$0.projects.isEmpty } }
+    @Environment(\.isOverKeyboard) private var isOverKeyboard
 
     var body: some View {
         @Bindable var app = app
-        let isOpen = app.isWriting
-        FloatingBar(isWriting: isOpen) {
-            VStack(alignment: .leading, spacing: 0) {
-                if isOpen {
-                    to.transition(.opacity)
+        let to = app.addressee, link = app.addressedMac, options = app.options(of: to), folder = app.folder
+        let looks = link?.looksForAgents == true || app.shown.links.allSatisfy { !$0.isFresh && $0.trouble == nil }
+        VStack(alignment: .leading, spacing: 5) {
+            InkBar {
+                VStack(alignment: .leading, spacing: 0) {
+                    TextField("Ask, or describe a job", text: $app.message.text, prompt: Text("Ask, or describe a job").foregroundStyle(Color.inkSoft), axis: .vertical).lineLimit(1...(height == .compact ? 2 : 6)).focused($isFocused).accessibilityLabel("Message")
+                        // Made anew for another size of letters: it kept the height it had for larger ones.
+                        .id(textSize)
+                        .padding(.horizontal, 17).padding(.top, 14).padding(.bottom, 6).frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(.rect).onTapGesture { isFocused = true }
                     HStack(alignment: .bottom, spacing: 0) {
-                        TextField("What should it do?", text: $app.message.text, prompt: Text("What should it do?").foregroundStyle(Color.inkSoft), axis: .vertical).lineLimit(1...(height == .compact ? 2 : 6)).focused($isFocused)
-                            .id(textSize)
-                            .padding(.leading, 18).padding(.vertical, 15).frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(.rect).onTapGesture { isFocused = true }
-                        SendButton(isOn: !app.message.isEmpty && app.message.to != nil) { move { app.sendMessage() } }
+                        SetupChips(name: to == nil ? looks ? "" : "Pick an agent" : app.name(of: to), options: options, setup: $app.setup) { if let to { WhoMark(to: to) } else if looks { LoopMark(side: 17) } }
+                            .disabled(to == nil && (looks || link.map { app.addressees(on: $0).isEmpty } != false))
+                            .padding(.leading, 7)
+                        Spacer(minLength: 4)
+                        SendButton(isOn: !app.message.isEmpty && to != nil, height: 48) { withAnimation(.fade) { app.sendMessage() } }
                     }
-                    .transition(.opacity)
-                    .onAppear { isFocused = true }
-                } else {
-                    Button { move { app.write() } } label: {
-                        HStack(spacing: 12) {
-                            PenMark(.plus, side: 19, weight: 2.8).foregroundStyle(Color.card).frame(width: 34, height: 34).background(Color.ink, in: .rect(cornerRadius: 11, style: .continuous))
-                            Text("Tell an agent something").bold().soft().lineLimit(1).minimumScaleFactor(0.7)
-                        }
-                        .padding(.horizontal, 10)
-                        .frame(maxWidth: .infinity, minHeight: Floating.height, alignment: .leading)
-                        .contentShape(.rect)
-                    }
-                    .buttonStyle(.pressRow)
-                    .disabled(links.isEmpty)
-                    .transition(.opacity)
                 }
             }
+            .place("composer")
+            .setupCard($app.setup, link: link)
+            if !isOverKeyboard || height != .compact { WhereLine(link: link, folder: folder, isOwnCopy: folder?.isGit == true ? app.takesOwnCopy : nil, isNew: true, setup: Binding { app.setup } set: { app.ask($0) }) }
         }
-        .place("composer")
+        .standsAtBottom()
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-        .animation(Feel.far.moving(isCalm) ?? .fade, value: isOpen)
-        .onChange(of: isOpen) { if !isOpen { isFocused = false } }
-        // The keyboard was put away.
-        .onChange(of: isFocused) { _, isFocused in if !isFocused, app.isWriting { move { app.stopWriting() } } }
-        // Deleted on the Mac meanwhile.
-        .onChange(of: links.flatMap { link in link.projects.map(\.id) }) { _, all in if let picked = app.message.to, !all.contains(picked.project) { app.message.to = nil } }
-        .accessibilityAction(.escape) { move { app.stopWriting() } }
+        .onAppear { app.bringMessageBack() }
+        .onChange(of: isFocused) { if isFocused { app.write() } else if app.isWriting { app.stopWriting(isGone: true) } }
+        .onChange(of: app.isWriting, initial: true) { if isFocused != app.isWriting { isFocused = app.isWriting } }
+        .accessibilityAction(.escape) { app.setup = nil; app.stopWriting() }
+    }
+}
+
+extension AppModel {
+    /// With one Mac there is nothing to pick: all there is to know about it, then.
+    func ask(_ asks: Setup?) {
+        if asks == .mac, shown.links.count < 2 { if demo == nil { sheet = .macs } } else { setup = asks }
     }
 
-    private func move(_ body: () -> Void) { withAnimation(Feel.far.moving(isCalm) ?? .fade, body) }
+    func name(of to: Addressee?) -> String {
+        switch to {
+        case .agent(let mac, let kind)?: shown[mac]?.agents?.first { $0.kind == kind }?.name ?? AgentBrandMark.forAgent(kind).map(\.name) ?? kind
+        case .project(let mac, let id)?: shown[mac]?.project(id)?.name ?? ""
+        case nil: ""
+        }
+    }
+}
 
-    private var to: some View {
-        ScrollViewReader { row in
-            ScrollView(.horizontal) {
-                HStack(spacing: 7) {
-                    ForEach(links) { link in
-                        ForEach(link.projects) { project in
-                            let id = ProjectID(mac: link.id, project: project.id), isPicked = app.message.to == id
-                            Button { app.message.to = id } label: {
-                                HStack(spacing: 7) {
-                                    ProjectMark(stored: project.icon, side: 28)
-                                    Text(project.name).font(.subheadline.weight(.heavy))
-                                    if links.count > 1 { Text(link.name).font(.small).soft() }
-                                }
-                                .padding(.leading, 6)
-                                .padding(.trailing, 11)
-                                .frame(minHeight: 44)
-                                .background { RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(isPicked ? Color.ink : .clear, lineWidth: Ink.line) }
-                                .contentShape(.rect)
-                            }
-                            .buttonStyle(.press)
-                            .animation(.fade, value: isPicked)
-                            .id(id)
-                            .accessibilityAddTraits(isPicked ? .isSelected : [])
-                        }
-                    }
-                }
-                .padding(8)
-            }
-            .scrollIndicators(.hidden)
-            .onAppear { if let to = app.message.to { row.scrollTo(to, anchor: .center) } }
+private extension AgentBrandMark {
+    /// Until its Mac says how it is called there.
+    var name: String {
+        switch self {
+        case .claude: "Claude Code"
+        case .opencode: "OpenCode"
+        default: rawValue.capitalized
+        }
+    }
+}
+
+struct WhoMark: View {
+    let to: Addressee
+    var side: CGFloat = 19
+    @Environment(AppModel.self) private var app
+    var body: some View {
+        switch to {
+        case .agent(_, let kind): AgentMark(kind: kind, side: side)
+        case .project(let mac, let id): ProjectMark(stored: app.shown[mac]?.project(id)?.icon, side: side + 3)
         }
     }
 }
@@ -112,17 +103,5 @@ struct SendButton: View {
         .disabled(!isOn)
         .animation(.fade, value: isOn)
         .accessibilityLabel("Send")
-    }
-}
-
-/// What is behind it steps back; a press there closes it.
-struct ComposerVeil: View {
-    @Environment(AppModel.self) private var app
-    @Environment(\.accessibilityReduceMotion) private var isCalm
-    var body: some View {
-        Color.black.opacity(app.isWriting ? 0.34 : 0).ignoresSafeArea().allowsHitTesting(app.isWriting)
-            .onTapGesture { withAnimation(Feel.far.moving(isCalm) ?? .fade) { app.stopWriting() } }
-            .animation(.fade, value: app.isWriting)
-            .accessibilityHidden(true)
     }
 }

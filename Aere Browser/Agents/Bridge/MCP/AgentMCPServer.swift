@@ -44,9 +44,17 @@ final class AgentMCPServer {
     /// probe) Codex shows only the start of a server's instructions: the role after the browser part never reached it.
     static func instructions(for paneSession: AgentSessionID?) -> String {
         if ProjectMemoryTidy.isTidy(paneSession) { return ProjectMemoryTidy.role }
-        guard let role = ProjectMCPTools.roleInstructions(for: paneSession) else { return instructions }
-        return role + "\n\n" + instructions
+        guard let paneSession else { return instructions }
+        // (Codex reads only the beginning: a plain chat has the media line there, a project chat its role.)
+        guard let role = ProjectMCPTools.roleInstructions(for: paneSession) else { return chatShows + "\n\n" + instructions }
+        return role + "\n\n" + instructions + "\n\n" + chatShows
     }
+
+    /// (Media in chats, 2026-12-25) What an answer in Aere's chat can show. Agents answered that they can't display a photo here.
+    static let chatShows = """
+    Aere draws your answers in this chat and shows pictures, video and audio in them: ![name](https address or absolute file \
+    path), for example png, jpeg, gif, webp, svg, heic, mp4, mov, webm, mp3, wav.
+    """
 
     static var serverVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"

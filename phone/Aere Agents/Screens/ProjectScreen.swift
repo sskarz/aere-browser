@@ -2,7 +2,7 @@
 //  ProjectScreen.swift
 //  Aere Agents
 //
-//  A project: its coordinator's chat, and its threads.
+//  A project: its coordinator's chat. Its threads are a page of their own (`ThreadsScreen`).
 //
 
 import AereAgentKit
@@ -11,121 +11,17 @@ import Foundation
 import SwiftUI
 
 struct ProjectScreen: View {
-    private enum Tab: Hashable { case chat, threads }
-
     let link: PhoneLink
     let project: UUID
-    @State private var tab = Tab.chat
 
     var body: some View {
         if let found = link.project(project) {
-            Group {
-                switch tab {
-                case .chat: ChatView(link: link, project: project, chat: found.coordinator?.id, placeholder: "Message the coordinator")
-                case .threads: ThreadsList(link: link, project: found) { tab = .chat }
-                }
-            }
-            .motion(value: tab)
-            .safeAreaInset(edge: .top, spacing: 0) {
-                TitleLine(title: found.name) { ProjectMark(stored: found.icon, side: 30) } trailing: {
-                    if tab == .chat, let lead = found.coordinator?.id { StopButton(link: link, chat: lead) }
-                    if tab == .threads { Button("Chat") { tab = .chat } } else if !found.threads.isEmpty {
-                        Button(found.threads.count == 1 ? "1 Thread" : "\(found.threads.count) Threads") { tab = .threads }
-                    }
-                }
-            }
-            .navigationTitle(found.name)
-            .toolbar(.hidden, for: .navigationBar)
+            ChatView(link: link, project: project, chat: found.coordinator?.id, placeholder: "Message the coordinator")
+                .safeAreaInset(edge: .top, spacing: 0) { TopLine(title: found.name, mark: .project(found.icon)) }
+                .navigationTitle(found.name)
+                .toolbar(.hidden, for: .navigationBar)
         } else {
             GoneView(text: "This project isn\u{2019}t on \(link.name) any more.")
         }
     }
-}
-
-/// Only while something runs.
-struct StopButton: View {
-    let link: PhoneLink
-    let chat: UUID
-    @State private var isAsking = false
-    @State private var isSending = false
-    @State private var problem: String?
-
-    var body: some View {
-        if link.chats[chat].map({ PhoneText.canStop($0.state) }) == true {
-            Button("Stop") { isAsking = true }
-                .disabled(isSending || !link.isOn)
-                .alert("Stop it?", isPresented: $isAsking) {
-                    Button("Stop") {
-                        isSending = true
-                        Task {
-                            problem = await link.press { .stop(id: $0, chat: chat) }
-                            isSending = false
-                        }
-                    }
-                    Button("Cancel", role: .cancel) {}
-                }
-                .alert("It may still be running", isPresented: Binding { problem != nil } set: { if !$0 { problem = nil } }) { Button("OK") {} } message: { Text(problem ?? "") }
-                .inkQuestion()
-        }
-    }
-}
-
-private struct ThreadsList: View {
-    let link: PhoneLink
-    let project: RemoteProject
-    let toChat: () -> Void
-    @State private var showsResolved = false
-
-    private static let groups = [("needsYou", "Needs you"), ("review", "Ready for review"), ("working", "Working"), ("idle", "Idle")]
-
-    var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 8) {
-                if let trouble = link.troubleText { TroubleView(link: link, text: trouble) }
-                ForEach(Self.groups, id: \.0) { key, title in group(title, project.threads.filter { $0.group == key }) }
-                let resolved = project.threads.filter { thread in !Self.groups.contains { $0.0 == thread.group } }
-                if !resolved.isEmpty {
-                    DisclosureGroup(isExpanded: $showsResolved) { ForEach(resolved, id: \.place) { row($0) } } label: { Text("Resolved, \(resolved.count)").font(.small).soft() }.padding(.top, 14)
-                }
-            }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 12)
-            .motion(value: project.threads.map { $0.group + $0.id.uuidString })
-        }
-        .background { PaperDots().ignoresSafeArea() }
-        // The bar's Back leads out of the project: from here that is one page too far.
-        .safeAreaInset(edge: .bottom, spacing: 0) { BackBar(says: "Back to the chat", action: toChat) }
-        .onPaper()
-    }
-
-    @ViewBuilder private func group(_ title: String, _ threads: [RemoteThread]) -> some View {
-        if !threads.isEmpty {
-            PenHeading(text: title).padding(.top, 16).padding(.bottom, 6)
-            ForEach(threads, id: \.place) { row($0) }
-        }
-    }
-
-    private func row(_ thread: RemoteThread) -> some View {
-        let page = Page.chat(mac: link.id, project: project.id, thread.id)
-        return NavigationLink(value: page) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline) {
-                    Text([thread.label, thread.title].compactMap { $0 }.joined(separator: ", ")).bold().multilineTextAlignment(.leading)
-                    Spacer()
-                    if let since = thread.since { TimelineView(.everyMinute) { _ in Text(PhoneText.ago(since)).font(.caption).soft() } }
-                    if thread.isUnseen == true { Circle().fill(Color.signal).frame(width: 8, height: 8).accessibilityLabel("New") }
-                }
-                if !thread.line.isEmpty { Text(thread.line).font(.subheadline).soft().lineLimit(2).multilineTextAlignment(.leading) }
-            }
-            .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.pressRow)
-        .opens(page)
-    }
-}
-
-private extension RemoteThread {
-    /// A row that goes to another group is a new one: the same one moved there with its old words.
-    var place: String { group + id.uuidString }
 }

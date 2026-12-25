@@ -12,6 +12,20 @@ extension HighlightsE2ETests {
             XCTAssertTrue(svg.contains("d=\"\(ScribbleGlyph.svgPathData(path))\""), "the button's own \(name)")
         }
         XCTAssertEqual(svg.components(separatedBy: "class=\"eye\"").count, 3, "two eyes")
+        // In the page: both eyes are over the edge, and inside the picture.
+        func numbers(_ pattern: String) throws -> [[Double]] {
+            try NSRegularExpression(pattern: pattern).matches(in: svg, range: NSRange(svg.startIndex..., in: svg)).map { match in
+                try (1..<match.numberOfRanges).map { try XCTUnwrap(Double((svg as NSString).substring(with: match.range(at: $0)))) }
+            }
+        }
+        let place = try XCTUnwrap(numbers(#"translate\(([-\d.]+) ([-\d.]+)\) scale\(([-\d.]+)\)"#).first)
+        let eyes = try numbers(#"class="eye" cx="([-\d.]+)" cy="([-\d.]+)" rx="([-\d.]+)" ry="([-\d.]+)""#)
+        XCTAssertEqual(eyes.map { $0[0] < 0 }, [true, false], "one on each side")
+        for eye in eyes {
+            XCTAssertLessThan(place[1] + (eye[1] + eye[3]) * place[2], 23, "over the edge at 24")
+            XCTAssertGreaterThan(place[1] + (eye[1] - eye[3]) * place[2], 4)
+            XCTAssertTrue((6...28).contains(place[0] + eye[0] * place[2]))
+        }
         XCTAssertFalse(svg.contains("'"), "No single quotes: the markup sits in a single-quoted JS string")
         XCTAssertFalse(svg.contains("url("), "nothing that needs an id in the page")
 
