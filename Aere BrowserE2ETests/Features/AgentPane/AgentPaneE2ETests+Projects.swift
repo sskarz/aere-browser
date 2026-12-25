@@ -616,6 +616,33 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(controller.openProjectID, project.id)
     }
 
+    /// (2026-12-25) The new chat's Recent named the chats of every profile: now this window's profile only, also right after
+    /// the window goes to a Space of another one.
+    func testRecentListsOnlyTheProfilesChats() async throws {
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        let home = controller.currentSpace
+        let work = try controller.workspace.createProfileWithSpace(name: "Work")
+        addTeardownBlock { @MainActor in try controller.workspace.deleteProfile(work.profile.id) }
+        for (title, profile) in [("From before", nil), ("Work plan", work.profile.id), ("Home notes", home.profileID)] as [(String, UUID?)] {
+            var saved = AgentPaneLastChat(kind: .claude, sessionID: "saved-\(UUID().uuidString)", cwd: nil, title: title)
+            saved.profileID = profile
+            AgentPaneRecentChats.record(saved)
+        }
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        try await paneSend("Plan my trip", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
+        let titles = { self.paneRecentRows(controller).map(\.item.title) }
+        _ = await waitUntil(timeout: 5) { titles().count == 2 }
+        XCTAssertEqual(titles(), ["Plan my trip", "Home notes"])
+
+        controller.switchToSpace(work.space.id)
+        XCTAssertEqual(titles(), ["Work plan"], "neither the open chat nor the saved ones of the other profile")
+        controller.switchToSpace(home.id)
+        XCTAssertEqual(titles(), ["Plan my trip", "Home notes"])
+    }
+
     // MARK: Every Space
 
     func testEverySpaceHasTheAgentsSideWithProjectsAndChats() async throws {

@@ -2157,6 +2157,7 @@ final class AgentPaneController {
     func projectContextChanged() {
         guard view != nil else { return }
         refreshWorkplace()
+        refreshRecent()  // (2026-12-25) the Space can be another profile's
         // (Agents redesign PR 2) A new chat box started for another Space starts again for this one (a project's thread,
         // or an ordinary chat).
         if let chat, chat.isDisposableWhenEmpty, chat.projectSpaceID != currentProjectSpaceID {
@@ -3540,11 +3541,13 @@ final class AgentPaneController {
 
     /// "Recent" under the new chat box: this window's other chats with their state, then saved chats (this project's on
     /// its page) whose agent is ready, the one used last first; five at most (up to eight when more are open).
+    /// (2026-12-25) Outside projects only those of the window's profile, as in the sidebar: it named every profile's chats.
     private func refreshRecent() {
-        guard let pane = view else { return }
+        guard let pane = view, let profile = browser?.currentSpace.profileID else { return }
         var items: [AgentPaneRecentItem] = []
         let project = currentProjectSpaceID
         for open in chats.sorted(by: { $0.lastUsedAt > $1.lastUsedAt }) where open !== chat && open.projectSpaceID == project && !open.isNewChat {
+            guard project != nil || (open.profileID ?? profile) == profile else { continue }
             var state = status(of: open).line
             if open.hasUnseenFinish { state = "Ready to review ✓" }
             items.append(AgentPaneRecentItem(kind: open.choice.kind, title: chatName(of: open), state: state,
@@ -3553,6 +3556,7 @@ final class AgentPaneController {
         let rows = min(max(5, items.count), 8), ready = Set(readyChoices.map(\.kind))
         for saved in AgentPaneRecentChats.load() where saved.spaceID == project && ready.contains(saved.kind) {
             if items.count >= rows { break }
+            guard project != nil || saved.profileID == profile else { continue }
             // (Review) `chatHolding`: a chat opened only to read has no agent session yet, but holds this one.
             if chatHolding(saved.sessionID) != nil || ProjectDeletion.isHidden(saved) { continue }
             items.append(AgentPaneRecentItem(kind: saved.kind, title: ProjectSpaces.recentTitle(saved), state: AgentPaneRecentItem.day(saved.savedAt),
