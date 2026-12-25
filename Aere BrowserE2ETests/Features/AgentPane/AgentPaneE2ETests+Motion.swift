@@ -238,4 +238,158 @@ extension AgentPaneE2ETests {
             assertAtRest(window, "projects")
         }
     }
+    /// (Your Machines) A machine's rows close and open behind a curtain whose edge goes with what stands under them, so no row is
+    /// ever drawn over another.
+    func testAMachinesRowsFoldBehindACurtain() async throws {
+        _ = paneRig()
+        let (controller, window) = try await projectPage("motion-machines")
+        let section = controller.rootView.sidebar.projectSection
+        try await withHeldMotion {
+            var model = try XCTUnwrap(section.model)
+            let icon = try XCTUnwrap(model.projects.first).icon
+            func project(_ name: String) -> ProjectSectionModel.ProjectRow { .init(id: UUID(), name: name, icon: icon, needsYou: 0, isOpen: false) }
+            model.projects = [project("One"), project("Two")]
+            (model.chats, model.archivedCount, model.thisMac) = ([], 0, "MacBook Pro")
+            let chats = (0..<6).map { ProjectSectionModel.MachineChat(id: UUID(), title: "Chat \($0)", agent: "claude", at: nil, needsYou: false, isOpen: false) }
+            model.machines = [.init(id: UUID(), name: "Mac mini", isOn: true, status: "", projects: [project("There")], chats: chats, hasPlus: true)]
+            section.apply(model)
+            window.layoutIfNeeded()
+            AereMotion.finishAll()
+            let step = ProjectSectionView.rowStep, body = 2 * step
+            @MainActor func heading() throws -> MachineHeadingView { try XCTUnwrap(section.machineViews.first).heading }
+            let place = try heading().frame.minY, first = section.projectRows[0].frame.minY
+
+            model.isThisMacFolded = true
+            section.apply(model, settles: true)
+            XCTAssertTrue(section.projectRows.isEmpty)
+            XCTAssertEqual(try heading().frame.minY, place - body, "in its new place at once")
+            XCTAssertEqual(try start(heading()).y, body, accuracy: 0.5)
+            let shuts = try XCTUnwrap(ghosts(in: section).first)
+            XCTAssertEqual(ghosts(in: section).count, 1)
+            XCTAssertEqual(try start(shuts).y, body, accuracy: 0.5, "its edge goes with the heading")
+            XCTAssertEqual(try start(try XCTUnwrap(shuts.subviews.first)).y, -body, accuracy: 0.5, "and what is in it stands still")
+
+            // Opened again before anything moved: everything is where it was.
+            model.isThisMacFolded = false
+            section.apply(model, settles: true)
+            AereMotion.finishAll()
+            XCTAssertEqual(section.projectRows.map(\.alphaValue), [1, 1])
+            assertAtRest(window, "folded and opened")
+
+            model.isThisMacFolded = true
+            section.apply(model, settles: true)
+            AereMotion.finishAll()
+            model.isThisMacFolded = false
+            section.apply(model, settles: true)
+            XCTAssertEqual(section.projectRows[0].frame.minY, first)
+            XCTAssertEqual(section.projectRows.map(\.alphaValue), [0, 0], "their picture shows until the curtain is up")
+            XCTAssertEqual(try start(heading()).y, -body, accuracy: 0.5)
+            XCTAssertEqual(try start(try XCTUnwrap(ghosts(in: section).first)).y, -body, accuracy: 0.5)
+            AereMotion.finishAll()
+            XCTAssertEqual(section.projectRows.map(\.alphaValue), [1, 1])
+
+            // "Show more" goes down with the edge, and the four that were there stay.
+            model.machines[0].showsAll = true
+            section.apply(model, settles: true)
+            let machine = model.machines[0].id, rows = section.machineViews[0].rows
+            XCTAssertEqual(rows.count, 7)
+            XCTAssertEqual(section.moreRows[machine]?.title, "Show less")
+            XCTAssertEqual(try start(try XCTUnwrap(section.moreRows[machine])).y, -2 * step, accuracy: 0.5)
+            XCTAssertEqual(rows.map(\.alphaValue), [1, 1, 1, 1, 1, 0, 0])
+            for row in rows { XCTAssertFalse(glides(row) || fades(row)) }
+            AereMotion.finishAll()
+            XCTAssertEqual(rows.map(\.alphaValue), Array(repeating: 1, count: 7))
+            assertAtRest(window, "machines")
+
+            // More than fits: the edge and what stands under it go as far as can be seen, together.
+            @MainActor func end(_ view: NSView) throws -> CGFloat {
+                let way = try XCTUnwrap(view.layer?.animation(forKey: InkSettle.glideKey) as? CAKeyframeAnimation)
+                return try XCTUnwrap(way.values?.last as? NSValue).caTransform3DValue.m42
+            }
+            model.machines[0].showsAll = false
+            model.machines[0].chats += (6..<300).map { .init(id: UUID(), title: "Chat \($0)", agent: "claude", at: nil, needsYou: false, isOpen: false) }
+            section.apply(model)
+            window.layoutIfNeeded()
+            model.machines[0].showsAll = true
+            section.apply(model, settles: true)
+            let sidebar = controller.rootView.sidebar, height = 296 * step
+            let opens = try XCTUnwrap(ghosts(in: section).first { !$0.subviews.isEmpty }), more = try XCTUnwrap(section.moreRows[machine])
+            XCTAssertLessThanOrEqual(opens.frame.height, sidebar.bounds.height)
+            XCTAssertEqual(try start(more).y, -height, accuracy: 0.5, "from where it was")
+            XCTAssertEqual(try end(more) - start(more).y, -(try start(opens).y), accuracy: 2, "as far as the edge")
+            XCTAssertLessThan(section.machineViews[0].rows.count, 60, "only rows near what is in sight are made")
+            AereMotion.finishAll()
+            sidebar.needsLayout = true
+            window.layoutIfNeeded()
+
+            more.scrollToVisible(more.bounds)
+            AereMotion.finishAll()
+            model.machines[0].showsAll = false
+            section.apply(model, settles: true)
+            let shutsNow = try XCTUnwrap(ghosts(in: section).first), left = try XCTUnwrap(section.moreRows[machine])
+            XCTAssertEqual(try start(left).y, try start(shutsNow).y, accuracy: 0.5)
+            XCTAssertLessThanOrEqual(try start(left).y, sidebar.bounds.height)
+            XCTAssertEqual(section.takeCutAbove() + (try start(left).y), height, accuracy: 0.5, "the list goes back by the rest")
+            AereMotion.finishAll()
+            assertAtRest(window, "a long list")
+
+            // A machine under one that opens or closes: its chats go with its name, however far that is.
+            model.isThisMacFolded = true
+            model.machines[0].chats = Array(model.machines[0].chats.prefix(80))
+            model.machines.append(.init(id: UUID(), name: "Studio", isOn: true, status: "", projects: [], chats: chats.prefix(4).map {
+                .init(id: UUID(), title: $0.title, agent: "claude", at: nil, needsYou: false, isOpen: false)
+            }, hasPlus: true))
+            @MainActor func show(_ part: NSRect) {
+                sidebar.needsLayout = true
+                window.layoutIfNeeded()
+                section.scrollToVisible(part)
+                AereMotion.finishAll()
+            }
+            section.apply(model)
+            show(NSRect(x: 0, y: 0, width: 10, height: 10))
+            for showsAll in [true, false] {
+                model.machines[0].showsAll = showsAll
+                section.apply(model, settles: true)
+                let under = try XCTUnwrap(section.machineViews.last), way = try start(under.heading).y
+                XCTAssertEqual(under.rows.count, 4, "\(showsAll)")
+                for row in under.rows { XCTAssertEqual(try start(row).y, way, accuracy: 0.5, "\(showsAll)") }
+                // Going out of sight it is a picture that goes: AppKit doesn't draw a view that far away.
+                let pictures = ghosts(in: section).filter { $0.subviews.isEmpty }
+                if showsAll {
+                    XCTAssertGreaterThanOrEqual(pictures.count, 5)
+                    for picture in pictures { XCTAssertTrue(glides(picture) && picture.frame.minY < 2 * sidebar.bounds.height) }
+                }
+                XCTAssertEqual(under.heading.alphaValue, showsAll ? 0 : 1)
+                AereMotion.finishAll()
+                XCTAssertEqual(under.heading.alphaValue, 1)
+                assertAtRest(window, "a machine under it, \(showsAll)")
+                _ = section.takeCutAbove()
+                show(NSRect(x: 0, y: section.preferredHeight - 10, width: 10, height: 10))
+            }
+
+            // A Space without tabs is no other Space.
+            var content = sidebar.content
+            (content.pinned, content.today, content.project) = ([], [], model)
+            sidebar.apply(content)
+            sidebar.apply(content)
+            AereMotion.finishAll()
+            model.isThisMacFolded = false
+            content.project = model
+            sidebar.apply(content)
+            XCTAssertTrue(glides(try XCTUnwrap(section.machineViews.first).heading))
+            AereMotion.finishAll()
+            assertAtRest(window, "no tabs")
+
+            // Another side in the middle of it: nothing of the list stays over the tabs.
+            show(NSRect(x: 0, y: 0, width: 10, height: 10))
+            model.machines[0].showsAll = true
+            section.apply(model, settles: true)
+            // (The list's own: the switch at the top has pictures of its face while that slides.)
+            XCTAssertTrue(section.subviews.contains { $0 is InkGhostView && $0.subviews.isEmpty }, "a picture of what goes out of sight")
+            var tabs = model
+            tabs.side = .tabs
+            section.apply(tabs)
+            XCTAssertFalse(section.subviews.contains { $0 is InkGhostView })
+        }
+    }
 }
