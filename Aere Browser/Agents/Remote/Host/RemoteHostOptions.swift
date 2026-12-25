@@ -39,6 +39,59 @@ enum RemoteHostOptions {
         return isModeGone ? "\(agent) doesn\u{2019}t offer that mode any more. Pick again in a new chat." : nil
     }
 
+    // MARK: An agent nobody opened here yet
+
+    /// Being asked what they offer.
+    private(set) static var asking: Set<AgentPaneAgentKind> = []
+    private static var asked: [AgentPaneAgentKind: Date] = [:]
+    /// (Tests) Off there, so that no agent starts that the test didn't start.
+    static var asksInTests = false
+
+    /// Aere knows what an agent offers from its last chat here. One that never had a chat on this Mac left the phone with nothing to pick, so it
+    /// is started once for its list, one after the other, and closed again with nothing said.
+    static func askAgents() async {
+        guard asksInTests || !AereBuildIdentity.isTestProcess else { return }
+        let new = RemoteHostProjects.ready.filter { choice in
+            AgentPaneOptionsMemory.last(for: choice.kind).isEmpty && !asking.contains(choice.kind) && (asked[choice.kind].map { Date().timeIntervalSince($0) > 600 } ?? true)
+        }
+        guard !new.isEmpty else { return }
+        asking.formUnion(new.map(\.kind))
+        RemoteHost.shared.projectsChanged()
+        for choice in new {
+            // Nobody waits for it any more: the next time a phone comes.
+            if RemoteHost.shared.connections.contains(where: \.isPhone) {
+                asked[choice.kind] = Date()
+                await ask(choice)
+            }
+            asking.remove(choice.kind)
+            RemoteHost.shared.projectsChanged()
+        }
+        // One that turned out to be signed out isn't offered any more.
+        await RemoteHostProjects.lookForAgents()
+    }
+
+    private static func ask(_ choice: AgentPaneAgentChoice) async {
+        guard let browser = RemoteHostActions.pane(for: nil, opensWindow: false)?.browser else { return }
+        // In no window's list: nobody here sees it.
+        let chat = AgentPaneChat(choice: choice, model: choice.models.first)
+        chat.homeWindow = browser
+        chat.profileID = browser.currentSpace.profileID
+        chat.isOnlyRead = true
+        Task { await chat.start() }
+        var end = Date().addingTimeInterval(60)
+        while [.idle, .starting].contains(chat.phase), Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
+        // The list comes right behind, if it has one.
+        end = Date().addingTimeInterval(5)
+        while chat.phase == .ready, AgentPaneOptionsMemory.last(for: choice.kind).isEmpty, Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
+        chat.close()
+    }
+
+    static func resetForTests() {
+        asking = []
+        asked = [:]
+        asksInTests = false
+    }
+
     static func setUp(_ chat: AgentPaneChat, with picks: [String: String], from offered: [RemoteOption]) {
         for option in offered { if let value = picks[option.id], option.takes(value) { set(value, for: option, in: chat) } }
     }

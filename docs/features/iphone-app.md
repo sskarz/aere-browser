@@ -119,6 +119,9 @@ And in the app:
   refuses (`PhoneLink.pick`). The Mac answers when the agent has taken it, and a message to that chat waits for it (`RemoteHost.picks`). As on the
   Mac, model and thinking become the agent's next default, a coordinator's model becomes its project's, and the mode is each chat's own. Agent,
   Mac and folder stay once a chat has started.
+  An agent nobody chatted with on that Mac yet has sent no list. When a phone connects, Aere starts each of those once, out of sight, one after the
+  other, and closes it with nothing said (`RemoteHostOptions.askAgents`). Meanwhile the phone hears that the list is coming
+  (`RemoteOptions.isComing`, `PhoneLink.looksForOptions`). One that turns out to be signed out isn't offered any more.
 - **Only what Aere understands can be picked from a phone**: model, thinking and mode. Another option of an agent's may be a permission too
   (Copilot has one that allows everything), so the Mac doesn't send those. Of the modes, those whose name says that they ask, and the one new
   chats start in anyway (`mayBePickedFromAfar`); one Aere doesn't know stays at the Mac, and so does "Your Codex config", which may say never.

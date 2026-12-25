@@ -608,6 +608,7 @@ final class RemoteHost {
         picks = [:]
         mayRegister = []
         RemoteHostProjects.resetForTests()
+        RemoteHostOptions.resetForTests()
         refusals = 0
         tries = []
         unaskedNos = 0
