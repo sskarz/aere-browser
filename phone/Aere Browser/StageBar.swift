@@ -47,7 +47,7 @@ struct TheBar: View {
 
     /// One goes up as the next one comes from below.
     private var face: AnyTransition {
-        isCalm ? .opacity : .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.16).delay(0.02)).combined(with: .offset(y: 14)), removal: .opacity.animation(.easeOut(duration: 0.1)).combined(with: .offset(y: -14)))
+        isCalm ? .opacity : .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.16).delay(0.02)).combined(with: .offset(y: 14)), removal: .opacity.animation(.easeOut(duration: 0.2)).combined(with: .offset(y: -14)))
     }
 }
 

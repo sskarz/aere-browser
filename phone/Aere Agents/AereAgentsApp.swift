@@ -79,7 +79,7 @@ struct RootView: View {
         .environment(\.pages, pages)
         // Seen in the bend of a half open phone.
         .background(Color.paper.ignoresSafeArea())
-        .overlay { Strip(canGoBack: app.path.count > (hasList ? 1 : 0), hasList: hasList) }
+        .overlay { Strip(canGoBack: app.path.count > (hasList ? 1 : 0)) }
         .accessibilityHidden(firstRun.run != nil || app.asking != nil)
         .overlay { if let asking = app.asking { AskStage(asking: asking).id(asking) } }
         .overlay { Lessons() }
@@ -116,12 +116,9 @@ private struct PageView: View {
     }
 }
 
-/// Below the clock of a closed iPhone Duo, where its thumb is: Back, and a new message.
+/// Below the clock of a closed iPhone Duo, where its thumb is: Back.
 private struct Strip: View {
     let canGoBack: Bool
-    let hasList: Bool
-    /// The first page isn't on screen.
-    private var isAway: Bool { canGoBack && !hasList }
     @Environment(AppModel.self) private var app
     @Environment(\.clockStrip) private var strip
     @Environment(\.clockCorner) private var corner
@@ -134,13 +131,6 @@ private struct Strip: View {
                 VStack(spacing: 0) {
                     button("Back", .back) { app.path.removeLast() }.opacity(canGoBack ? 1 : 0).offset(x: canGoBack || isCalm ? 0 : -14).disabled(!canGoBack).accessibilityHidden(!canGoBack)
                     Spacer(minLength: 0)
-                    Button(action: write) {
-                        PenMark(.plus, side: 24, weight: 2.6).foregroundStyle(Color.card).frame(width: 50, height: 50).background(Color.ink, in: .rect(cornerRadius: 16, style: .continuous))
-                    }
-                    .buttonStyle(.press)
-                    // The first page has its own.
-                    .opacity(isAway ? 1 : 0).disabled(!isAway || !app.hasProjects).accessibilityHidden(!isAway)
-                    .accessibilityLabel("New Message")
                 }
                 .dynamicTypeSize(.large)
                 .padding(.top, max(corner?.size.height ?? 0, safe.top) + 8)
@@ -152,15 +142,6 @@ private struct Strip: View {
             }
             // What is written is beside it.
             .ignoresSafeArea(.keyboard)
-        }
-    }
-
-    /// It is written on the first page, so the others go first: iOS gives a field no keyboard while a page moves.
-    private func write() {
-        app.path = []
-        Task {
-            try? await Task.sleep(for: .milliseconds(480))
-            if app.path.isEmpty { withAnimation(Feel.far.moving(isCalm) ?? .fade) { app.write() } }
         }
     }
 
