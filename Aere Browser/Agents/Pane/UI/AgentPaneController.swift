@@ -525,7 +525,7 @@ final class AgentPaneController {
         // (2026-12-22) Beside a page the pane is the person's own chats: a project's chat left in it by the Agents side gives
         // way to their newest plain chat, or a new one (`show` still brings a particular chat up).
         if !asDesk, chat?.projectSpaceID != nil, currentProjectSpaceID == nil {
-            chat = chats.last { $0.projectSpaceID == nil }
+            chat = newChatBoxHasDraft ? nil : chats.last { $0.projectSpaceID == nil }
         }
         let pane = view ?? makeView()
         view = pane
@@ -710,9 +710,13 @@ final class AgentPaneController {
     func putAway(animated: Bool) {
         // Over the chat the person had beside a page: that one comes back, with the page.
         if isDesk, deskSwappedChat, let browser, browser.projectSide == .agents { return browser.setProjectSide(.tabs) }
+        // (Play-test) Words that weren't sent show again when the pane opens, not the chat used before.
+        // (The box can still be without its chat: the agents are being looked for, or none is ready.)
+        let isPlainBox = chat.map { $0.isNewChat && $0.projectSpaceID == nil } ?? (draftHome(of: nil) == .box(.newChat(project: nil)))
+        let boxComesBack = isPlainBox && newChatBoxHasDraft
         for chat in chats where chat.isDisposableWhenEmpty || chat.isNewChat { closeChat(chat, ask: false, reselect: false) }
         guard !chats.isEmpty else { return close(animated: animated) }
-        if chat == nil || !chats.contains(where: { $0 === chat }) { chat = chats.last }
+        if !boxComesBack, chat == nil || !chats.contains(where: { $0 === chat }) { chat = chats.last }
         dismissView(animated: animated)
     }
 
@@ -1381,8 +1385,9 @@ final class AgentPaneController {
             carriedAttachments = nil
         }
         chat.homeWindow = browser
+        // (Git says a project's real place, also when the folder was picked through a link: /tmp is /private/tmp.)
         if isNewChatBox, project == nil, let pickedFolder, let folder = place.folder,
-           (pickedFolder.path + "/").hasPrefix(folder.path + "/") {
+           (pickedFolder.resolvingSymlinksInPath().path + "/").hasPrefix(folder.resolvingSymlinksInPath().path + "/") {
             chat.pickedFolder = pickedFolder
         }
         let kind = choice.kind
@@ -1812,7 +1817,8 @@ final class AgentPaneController {
         let place = chat.workplace
         guard let line = place.line, let name = place.folderName,
               place.folder.map({ AereProjects.isScratchFolder($0) || AereProjects.isThreadScratch($0) }) != true else { return pane.folderContent = nil }
-        pane.folderContent = .init(folder: name, detail: line)
+        // (The files the person has open aren't the ones that change.)
+        pane.folderContent = .init(folder: place.mode == .ownCopy ? "\(name) · own copy" : name, detail: line)
     }
 
     /// The new chat box, outside a project: only there the folder can still be picked.
@@ -2141,14 +2147,18 @@ final class AgentPaneController {
     /// What is typed in its search field, and the folders of this Mac with that name.
     private var folderQuery = ""
     private var foundFolders: [URL] = []
+    private var foundNoFolder = false
     private let folderFinder = AgentFolderFinder()
 
     private func searchFolders(_ words: String) {
         folderQuery = words.trimmingCharacters(in: .whitespacesAndNewlines)
-        if folderQuery.isEmpty { foundFolders = [] }
+        // Until the answer comes, only what still fits: Return picks the first row.
+        foundFolders.removeAll { !$0.lastPathComponent.localizedStandardContains(folderQuery) }
+        foundNoFolder = false
         folderFinder.find(folderQuery) { [weak self] found in
             guard let self, self.openMenuName == "workIn" else { return }
             self.foundFolders = found
+            self.foundNoFolder = found.isEmpty && self.folderQuery.count > 1
             self.reopenMenu("workIn")
         }
         reopenMenu("workIn")
@@ -2166,11 +2176,14 @@ final class AgentPaneController {
             let known = Set(folders.map { $0.url.standardizedFileURL.path })
             folders += foundFolders.filter { !known.contains($0.standardizedFileURL.path) }.enumerated()
                 .map { (id: "aere.agentPane.workIn.found.\($0.offset)", url: $0.element) }
+            // ("Open a Folder…" stays in sight under them.)
+            folders = Array(folders.prefix(AgentFolderFinder.maxFound))
         }
         var items: [AgentPaneMenuItem] = []
         if !isSearching {
             items.append(AgentPaneMenuItem(kind: .choice, id: "aere.agentPane.workIn.none", title: "No folder", isOn: current == nil))
         }
+        if folders.isEmpty, foundNoFolder { items.append(.note("No folders found")) }
         let names = folders.map(\.url.lastPathComponent)
         for (id, folder) in folders {
             folderRows[id] = folder
@@ -2892,7 +2905,7 @@ final class AgentPaneController {
         guard let pane = view, chat != nil else { return }
         let items: [AgentPaneMenuItem]
         let anchor: NSView
-        if name == "workIn", openMenuName != name { folderQuery = "" }
+        if name == "workIn", openMenuName != name { folderQuery = ""; foundFolders = []; foundNoFolder = false }
         switch name {
         case "agent": items = agentMenuItems(); anchor = pane.composerCard.agentButton
         case "workIn": items = workInMenuItems(); anchor = pane.folderLine.folderButton
@@ -4088,8 +4101,12 @@ final class AgentPaneController {
         for (index, session) in sessions.enumerated() {
             let id = "aere.agentPane.history.\(index)"
             historyRows[id] = session
-            let name = kind.flatMap { AgentChatNames.name(of: session.id, kind: $0) } ?? session.title
-            let title = name.isEmpty ? "Untitled chat" : AgentAttentionCaption.singleLine(name, limit: 60)
+            // (Play-test) As in the sidebar, or on its project's page: an agent that names no chats lists the whole first message.
+            let name = kind.flatMap { kind in
+                ProjectChatStore.records.values.first { $0.sessionID == session.id && $0.kind == kind }?.title
+                    ?? AgentPaneChat.reopenedTitle(AgentPaneResume(session), kind: kind, agentName: agent)
+            }
+            let title = name.map { AgentAttentionCaption.singleLine($0, limit: 60) } ?? "Untitled chat"
             items.append(AgentPaneMenuItem(kind: .choice, id: id, title: title, detail: Self.historyDetail(session),
                                            isOn: session.id == current, isEnabled: session.id != current))
         }
@@ -4290,7 +4307,7 @@ final class AgentPaneController {
             browser?.rootView.pageNotice.show("That chat is open in another window.", kind: .problem)
             return
         }
-        startChat(chat.choice, resume: AgentPaneResume(id: session.id, cwd: session.cwd, title: session.title), profileID: chat.profileID)
+        startChat(chat.choice, resume: AgentPaneResume(session), profileID: chat.profileID)
     }
 }
 

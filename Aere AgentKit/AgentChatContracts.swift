@@ -201,6 +201,8 @@ nonisolated public struct AgentChatSessionSummary: Sendable, Equatable, Identifi
     public var cwd: String?
     /// Its last activity, when the agent says.
     public var updatedAt: Date?
+    /// The agent has no title for it: `title` is how its first message starts.
+    public var titleIsMessage = false
 
     public init(id: String, title: String, cwd: String?, updatedAt: Date?) {
         self.id = id

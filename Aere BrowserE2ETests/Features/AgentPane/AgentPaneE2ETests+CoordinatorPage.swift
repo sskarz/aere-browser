@@ -547,8 +547,11 @@ extension AgentPaneE2ETests {
             AgentWorktrees.rootOverride = nil
             try? FileManager.default.removeItem(at: copies)
         }
-        let inside = try makeGitProject("site").appendingPathComponent("app", isDirectory: true)
-        try FileManager.default.createDirectory(at: inside, withIntermediateDirectories: true)
+        // (Play-test) Picked through a link: git says the real place.
+        let project = try makeGitProject("site"), link = try makePlainFolder("Links").appendingPathComponent("site", isDirectory: true)
+        try FileManager.default.createDirectory(at: project.appendingPathComponent("app", isDirectory: true), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: project)
+        let inside = link.appendingPathComponent("app", isDirectory: true)
         let (controller, _, _) = try await newChat(in: inside, project: "inside-after-page")
         let panes = controller.agentPaneController
         let box = try XCTUnwrap(panes.chat)

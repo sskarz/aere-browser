@@ -36,6 +36,21 @@ final class AgentChatTitleUnitTests: AereUnitTestCase {
         XCTAssertLessThanOrEqual(AgentChatTitle.words(of: String(repeating: "wonderful ", count: 80)).count, 60)
     }
 
+    /// (Play-test) Earlier chats: Codex lists the whole first message, OpenCode a placeholder with the time.
+    func testAChatTheAgentListsIsCalledAsInTheSidebar() {
+        func name(_ title: String, isMessage: Bool = false) -> String? {
+            var session = AgentChatSessionSummary(id: "listed", title: title, cwd: nil, updatedAt: nil)
+            session.titleIsMessage = isMessage
+            return AgentPaneChat.reopenedTitle(AgentPaneResume(session), kind: .codex, agentName: "Codex")
+        }
+        XCTAssertEqual(name("Can you please write a haiku about rain into rain.txt", isMessage: true), "Write a haiku about rain into rain.txt")
+        for title in ["Write Rain Haiku To File", "Fix login page: handle errors when the session token expires", "New chat button does nothing",
+                      "Let's Encrypt certificate renewal fails on staging"] {
+            XCTAssertEqual(name(title), title, "a title the agent made stays as it is")
+        }
+        for title in ["New session - 2026-12-25T08:50:01.910Z", "New chat", "Untitled thread 3", ""] { XCTAssertNil(name(title), title) }
+    }
+
     func testAnAgentsPlaceholderOrAnEchoOfTheMessageIsNoTitle() {
         func title(_ text: String, _ message: String? = nil) -> String? { AgentChatTitle.fromAgent(text, agentName: "Claude Code", message: message) }
         XCTAssertEqual(title("Export button fix"), "Export button fix")
@@ -114,10 +129,13 @@ final class AgentChatTitleUnitTests: AereUnitTestCase {
         AgentChatFolders.closed(folder)
         XCTAssertFalse(isThere(folder))
         XCTAssertEqual(AgentChatFolders.folder(for: folder.path)?.lastPathComponent, folder.lastPathComponent)
+        XCTAssertNil(AgentChatFolders.withFiles(folder.path), "nothing to show in Finder yet")
         // With a file in it: it stays, until the chat is deleted.
         try "notes".write(to: folder.appendingPathComponent("notes.md"), atomically: true, encoding: .utf8)
         AgentChatFolders.closed(folder)
         XCTAssertTrue(isThere(folder.appendingPathComponent("notes.md")))
+        XCTAssertEqual(AgentChatFolders.withFiles(folder.path)?.lastPathComponent, folder.lastPathComponent)
+        XCTAssertNil(AgentChatFolders.withFiles(folder.deletingLastPathComponent().path), "only a chat's own folder")
         AgentChatFolders.deleted([folder.path])
         XCTAssertFalse(isThere(folder))
     }

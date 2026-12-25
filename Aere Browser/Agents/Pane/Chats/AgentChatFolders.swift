@@ -45,6 +45,14 @@ enum AgentChatFolders {
             && folder.deletingLastPathComponent().resolvingSymlinksInPath().path == root.resolvingSymlinksInPath().path
     }
 
+    /// The folder of a chat without one (`cwd`), when its agent has made something there.
+    static func withFiles(_ cwd: String?) -> URL? {
+        guard let folder = cwd.map({ URL(fileURLWithPath: $0, isDirectory: true).standardizedFileURL }), isOurs(folder),
+              let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: .skipsHiddenFiles)
+        else { return nil }
+        return files.isEmpty ? nil : folder
+    }
+
     /// The chat that worked in `folder` closed: an empty one goes (the chat gets it again when it is opened again).
     static func closed(_ folder: URL) {
         guard isOurs(folder), !isInUse(folder.path) else { return }

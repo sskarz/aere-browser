@@ -127,11 +127,18 @@ nonisolated struct AgentPaneResume: Equatable, Sendable {
     /// The folder the session ran in, as the agent reported it.
     var cwd: String?
     var title: String?
+    /// `title` is only how its first message starts (`AgentChatSessionSummary`).
+    var titleIsMessage = false
 
     init(id: String, cwd: String?, title: String?) {
         self.id = id
         self.cwd = cwd
         self.title = title
+    }
+
+    init(_ session: AgentChatSessionSummary) {
+        self.init(id: session.id, cwd: session.cwd, title: session.title)
+        titleIsMessage = session.titleIsMessage
     }
 }
 
@@ -1352,7 +1359,9 @@ final class AgentPaneChat {
            !named.isEmpty { return named }
         let saved = ([AgentPaneLastChat.load()].compactMap { $0 } + AgentPaneRecentChats.load())
             .first { $0.sessionID == resume.id && $0.kind == kind && $0.spaceID == nil }
-        return usable(saved?.title) ?? usable(resume.title)
+        if let name = usable(saved?.title) { return name }
+        guard let listed = usable(resume.title), !AgentChatTitle.isPlaceholder(listed) else { return nil }
+        return resume.titleIsMessage ? AgentChatTitle.words(of: listed) : listed
     }
 
     /// `title` is the name Aere gives an agent's own copy of a folder (`AgentWorktrees.makeCopy`: "claude-code-7763"),
