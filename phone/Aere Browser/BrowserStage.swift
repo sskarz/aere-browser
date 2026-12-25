@@ -19,6 +19,9 @@ final class BrowserStage {
     var lift = 0.0
     /// The Spaces lie side by side: which one is in the middle, and how much of the next one is there.
     var across = 0.0
+    /// Where they are in this moment, also on the way to `across`. A finger takes them from there.
+    @ObservationIgnored var acrossNow = 0.0
+    @ObservationIgnored private var acrossStart: Double?
     /// A finger moves it: nothing under it is pressed when it goes.
     var isHeld = false
     /// Counts up when the tabs come: their rows rise one after the other.
@@ -44,9 +47,26 @@ final class BrowserStage {
         heights[space] = height
     }
 
+    /// `by`: how much of a Space the finger has moved.
+    func slide(_ by: Double, count: Int) {
+        let start = acrossStart ?? acrossNow, last = Double(count - 1)
+        if acrossStart == nil {
+            acrossStart = start
+            // (The one it was going to may be further away than its neighbor.)
+            drawn = min(drawn.lowerBound, Int(start) - 1)...max(drawn.upperBound, Int(start) + 2)
+        }
+        isHeld = true
+        var place = start - by
+        // There is nothing past the first and the last one.
+        if place < 0 { place *= 0.3 } else if place > last { place = last + (place - last) * 0.3 }
+        followFinger { across = place }
+    }
+
+    func letGo() { (isHeld, acrossStart) = (false, nil) }
+
     /// To a Space, from wherever it is.
     func go(to index: Int, isCalm: Bool) {
-        let now = Int(across.rounded())
+        let now = Int(acrossNow.rounded())
         drawn = min(now, index) - 1...max(now, index) + 1
         withAnimation(Feel.far.moving(isCalm)) { across = Double(index) } completion: { [weak self] in
             guard let self, across == Double(index) else { return }
@@ -206,11 +226,17 @@ struct BrowserStageView: View {
         .onChange(of: model.sidebar.spaces.map(\.id)) { follow() }
         .onChange(of: model.sidebar.current) { model.coach.did("swipe") }
         .onChange(of: model.sidebar.space.selected) { model.coach.did("open") }
+        .onChange(of: model.isBesideTabs) { _, isBeside in
+            if !isBeside { model.coach.did("away") } else if ["away", "beside"].contains(model.coach.move?.id) { model.coach.did("beside") }
+        }
         .onChange(of: model.screen) { _, screen in
             // (A link from another app can take away what the finger is on.)
-            stage.isHeld = false
+            stage.letGo()
             switch screen {
-            case .page: model.coach.did("open")
+            case .page:
+                model.coach.did("open")
+                // (Only once the page was up: one that was just opened wasn't pulled down.)
+                if ["pull", "drop"].contains(model.coach.move?.id) { model.coach.did("drop") }
             case .tabs: model.coach.did("pull")
             case .search: model.coach.did("type")
             case .menu: break
@@ -274,7 +300,9 @@ private struct StageParts: View {
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     var body: some View {
-        let isBeside = side > 0, lift = isBeside ? 0 : stage.lift, over = tabsHeight
+        let isBeside = side > 0, lift = isBeside ? 0 : stage.lift
+        // (Beside the page nothing depends on them: a swipe from Space to Space leaves the page alone.)
+        let over = room > 0 ? 0 : tabsHeight
         let card = blend(layout.page, layout.card(over: over), lift), place = beside, list = place.list(under: place.card(over: over)), tray = place.trayPlace
         // The tabs come up with the page's edge.
         let shown = isBeside ? 1 : min(1, max(0, lift * 1.6 - 0.2)), behind = room > 0 ? 0 : (1 - lift) * 60
@@ -282,6 +310,8 @@ private struct StageParts: View {
         let aside = room > 0 && !isBeside && !isCalm ? -room * 0.25 : 0
         ZStack(alignment: .topLeading) {
             SpaceGround()
+            // Between the parts of the tabs, and around them.
+            Color.clear.contentShape(.rect).frame(width: list.width).offset(x: list.minX).allowsHitTesting(hasTabs).gesture(swipe)
             SpaceLists(width: list.width, clip: list.height)
                 .frame(width: list.width, height: list.height)
                 .offset(x: list.minX + aside, y: list.minY + behind)
@@ -296,6 +326,7 @@ private struct StageParts: View {
                     .opacity(shown)
                     .allowsHitTesting(shown > 0.5 && !isCovered)
                     .accessibilityHidden(!hasTabs || isCovered)
+                    .gesture(swipe)
                     .transition(.opacity)
             }
             if room > 0 {
@@ -307,15 +338,16 @@ private struct StageParts: View {
                     .opacity(isThere ? 1 : 0)
                     .allowsHitTesting(isThere)
                     .accessibilityHidden(!isThere)
+                    .gesture(swipe)
                     .transition(.opacity)
             }
-            PageCard(layout: layout, corner: camera, frame: card, lift: lift, isBeside: isBeside, hasTabsBeside: room > 0, drag: pull)
+            PageCard(layout: layout, corner: camera, frame: card, lift: lift, isBeside: isBeside, hasTabsBeside: room > 0, drag: pull, edge: edge)
                 .accessibilityHidden(isCovered)
             Veil(isOn: isCovered) { model.leaveSearch() }
             Notes(bottom: layout.size.height - bar.minY + 12 + (model.isLifted && side == 0 && layout.hasTray && !layout.isLow ? StageLayout.tray + 14 : 0), bar: bar, size: layout.size)
             TheBar(layout: layout, kind: kind, frame: bar)
                 .gesture(pull)
-            Lesson(layout: layout, bar: bar)
+            Lesson(layout: layout, bar: bar, card: card)
         }
         .animation(Feel.page.moving(isCalm), value: side)
         .animation(Feel.far.moving(isCalm), value: kind)
@@ -389,8 +421,11 @@ private struct StageParts: View {
         } ended: { way, by, velocity in
             stage.isHeld = false
             if way == .sideways { return drop(by.width, velocity.width) }
-            let goesUp = model.isLifted ? !(by.height > 90 || velocity.height > 500) : by.height < -90 || velocity.height < -500
-            if goesUp == model.isLifted { withAnimation(Feel.far.moving(isCalm)) { stage.lift = goesUp ? 1 : 0 } } else { model.screen = goesUp ? .tabs : .page }
+            let aim = FingerPan.aim(by.height, velocity.height), goesUp = model.isLifted ? aim < 90 : aim < -90
+            if goesUp == model.isLifted { withAnimation(Feel.far.moving(isCalm)) { stage.lift = goesUp ? 1 : 0 } } else {
+                model.didPull()
+                model.screen = goesUp ? .tabs : .page
+            }
         }
     }
 
@@ -398,18 +433,23 @@ private struct StageParts: View {
         FingerPan { way, _ in way == .sideways && hasTabs && !isCovered && model.sidebar.spaces.count > 1 } moved: { _, by in slide(by.width) } ended: { _, by, velocity in drop(by.width, velocity.width) }
     }
 
-    private func slide(_ by: CGFloat) {
-        stage.isHeld = true
-        let last = Double(model.sidebar.spaces.count - 1)
-        var place = Double(model.spaceIndex) - by / max(1, layout.tabs.width)
-        // There is nothing past the first and the last one.
-        if place < 0 { place *= 0.3 } else if place > last { place = last + (place - last) * 0.3 }
-        followFinger { stage.across = place }
+    /// Where the tabs end and the page begins: pulled one way they go, the other way they come. It goes along as often as the finger turns.
+    private var edge: FingerPan {
+        FingerPan { way, by in
+            way == .sideways && model.isWide && model.page != nil && !isCovered && model.isBesideTabs == (by < 0)
+        } moved: { _, by in
+            if abs(by.width) > 24, model.showsSidebar != (by.width > 0) {
+                model.didPull()
+                model.pressTabs()
+            }
+        } ended: { _, _, _ in }
     }
 
+    private func slide(_ by: CGFloat) { stage.slide(by / max(1, layout.tabs.width), count: model.sidebar.spaces.count) }
+
     private func drop(_ by: CGFloat, _ velocity: CGFloat) {
-        stage.isHeld = false
-        let index = model.spaceIndex, next = index + (by < -70 || velocity < -450 ? 1 : by > 70 || velocity > 450 ? -1 : 0)
+        stage.letGo()
+        let aim = FingerPan.aim(by, velocity), index = model.spaceIndex, next = index + (aim < -80 ? 1 : aim > 80 ? -1 : 0)
         guard next != index, model.sidebar.spaces.indices.contains(next) else { return stage.go(to: index, isCalm: isCalm) }
         model.go(to: model.sidebar.spaces[next].id)
     }
@@ -470,6 +510,7 @@ private struct Notes: View {
 private struct Lesson: View {
     let layout: StageLayout
     let bar: CGRect
+    let card: CGRect
     @Environment(BrowserModel.self) private var model
     @Environment(BrowserStage.self) private var stage
 
@@ -499,9 +540,15 @@ private struct Lesson: View {
             return (CGPoint(x: layout.trayPlace.minX + 5 + each / 2, y: layout.trayPlace.midY), nil)
         case "pull":
             return (CGPoint(x: bar.midX, y: bar.midY), CGPoint(x: bar.midX, y: bar.midY - 214))
+        case "away", "beside":
+            guard model.isWide, model.page != nil, model.isBesideTabs == (move == "away") else { return nil }
+            let far: CGFloat = move == "away" ? -110 : 110
+            return (CGPoint(x: card.minX + PageCard.grip(isBeside: model.isBesideTabs), y: card.midY), CGPoint(x: card.minX + far, y: card.midY))
+        case "drop":
+            return model.isOnTabs ? (CGPoint(x: card.midX, y: card.maxY - 20), CGPoint(x: card.midX, y: min(card.maxY + 190, layout.size.height - 30))) : nil
         case "type":
-            if model.isWide { return (CGPoint(x: bar.midX, y: bar.midY), nil) }
-            return model.isOnTabs ? (CGPoint(x: bar.maxX - 27, y: bar.midY), nil) : nil
+            if model.isWide || !model.isOnTabs { return (CGPoint(x: bar.midX, y: bar.midY), nil) }
+            return (CGPoint(x: bar.maxX - 27, y: bar.midY), nil)
         default: return nil
         }
     }
@@ -519,8 +566,12 @@ private struct PageCard: View {
     /// The tabs come beside it and go.
     let hasTabsBeside: Bool
     let drag: FingerPan
+    let edge: FingerPan
     @Environment(BrowserModel.self) private var model
     @Environment(BrowserStage.self) private var stage
+
+    /// From the card's edge. With no tabs beside it that is the edge of the screen.
+    static func grip(isBeside: Bool) -> CGFloat { isBeside ? 0 : 9 }
 
     var body: some View {
         let whole = layout.page, line = max(min(1, lift * 3), isBeside ? 1 : 0)
@@ -556,9 +607,69 @@ private struct PageCard: View {
                     .gesture(drag)
                     .accessibilityLabel(model.page.map { "Back to \(PhonePageRules.shownHost($0.url))" } ?? "Search or enter an address")
             }
+            // At its lower edge, where it is pulled down again.
+            if model.page != nil, !hasTabsBeside {
+                Grip(way: .init(width: 0, height: 1)).modifier(Handle()).frame(width: 52, height: 16)
+                    .onTapGesture { if !stage.isHeld { model.leaveTabs() } }
+                    .gesture(drag)
+                    .position(x: frame.width / 2, y: frame.height)
+                    .opacity(max(0, lift * 2 - 1))
+                    .allowsHitTesting(lift > 0.5)
+            }
+            // Between the tabs and the page. Without the tabs it goes with the address while the person reads.
+            if model.page != nil, hasTabsBeside {
+                let isThere = isBeside || model.page?.isReading != true || model.page?.problem != nil
+                Grip(way: .init(width: isBeside ? -1 : 1, height: 0)).modifier(Handle()).frame(width: 16, height: 52)
+                    .onTapGesture { model.pressTabs() }
+                    .gesture(edge)
+                    .position(x: Self.grip(isBeside: isBeside) - (isThere ? 0 : 24), y: frame.height / 2)
+                    .opacity(isThere ? 1 : 0)
+                    .allowsHitTesting(isThere)
+                    .animation(.easeOut(duration: 0.2), value: isThere)
+            }
         }
         .frame(width: frame.width, height: frame.height)
         .offset(x: frame.minX, y: frame.minY)
+    }
+}
+
+/// Where a grip stands on the page's edge.
+private struct Handle: ViewModifier {
+    func body(content: Content) -> some View {
+        content.frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color.card, in: .capsule).overlay { Capsule().stroke(Color.ink, lineWidth: Ink.line) }
+            // (More than is drawn: a thumb is larger.)
+            .contentShape(.rect.inset(by: -8))
+    }
+}
+
+/// Here the page can be pulled. Until that was done once, it says so by moving a little that way when it comes.
+struct Grip: View {
+    let way: CGSize
+    @Environment(BrowserModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    var body: some View {
+        PenDrawing(data: "M1.5 3.2C7 1.6 12 4.6 17 3 21 1.8 25 2.4 28.5 3.4", box: CGSize(width: 30, height: 6))
+            .stroke(Color.ink.opacity(0.45), style: .init(lineWidth: 3, lineCap: .round))
+            .frame(width: 30, height: 6)
+            .rotationEffect(.degrees(way.width == 0 ? 0 : 90))
+            .frame(width: way.width == 0 ? 30 : 6, height: way.width == 0 ? 6 : 30)
+            .keyframeAnimator(initialValue: 0.0, trigger: Nudge(page: model.page?.id, way: way)) { grip, by in
+                grip.offset(x: model.knowsPull || isCalm ? 0 : by * way.width, y: model.knowsPull || isCalm ? 0 : by * way.height)
+            } keyframes: { _ in
+                LinearKeyframe(0, duration: 0.9)
+                CubicKeyframe(4, duration: 0.22)
+                SpringKeyframe(0, duration: 0.4, spring: Feel.panel.spring)
+                CubicKeyframe(4, duration: 0.22)
+                SpringKeyframe(0, duration: 0.5, spring: Feel.panel.spring)
+            }
+            .accessibilityHidden(true)
+    }
+
+    private struct Nudge: Equatable {
+        let page: UUID?
+        let way: CGSize
     }
 }
 

@@ -36,6 +36,20 @@ struct SpaceLists: View {
         }
         .frame(width: width, height: clip, alignment: .topLeading)
         .clipped()
+        // (Also where a short list has nothing.)
+        .contentShape(.rect)
+        .modifier(AcrossNow(across: stage.across, stage: stage))
+    }
+}
+
+/// Says in every frame how far it has come.
+private struct AcrossNow: ViewModifier, @preconcurrency Animatable {
+    var across: Double
+    let stage: BrowserStage
+    var animatableData: Double { get { across } set { across = newValue } }
+    func body(content: Content) -> some View {
+        stage.acrossNow = across
+        return content
     }
 }
 

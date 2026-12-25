@@ -398,7 +398,10 @@ struct FingerPan: UIGestureRecognizerRepresentable {
 
     func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
         // (In the window: what is moved may be what the finger is on.)
-        let by = pan.translation(in: pan.view?.window), way = context.coordinator.way
+        let judge = context.coordinator, way = judge.way, all = pan.translation(in: pan.view?.window)
+        // What it took to see where the finger goes is not a part of it: everything would start with a jump.
+        if pan.state == .began { judge.start = all }
+        let by = CGPoint(x: all.x - judge.start.x, y: all.y - judge.start.y)
         switch pan.state {
         case .began, .changed: moved(way, CGSize(width: by.x, height: by.y))
         case .ended:
@@ -410,16 +413,25 @@ struct FingerPan: UIGestureRecognizerRepresentable {
         }
     }
 
+    /// Where it was let go, and where it was on its way to by then. 0 when it was on its way back: it started this, and it takes it back.
+    static func aim(_ by: CGFloat, _ velocity: CGFloat) -> CGFloat {
+        let end = by + velocity * 0.18
+        return by * end > 0 ? end : 0
+    }
+
     final class Judge: NSObject, UIGestureRecognizerDelegate {
         var begins: (Way, CGFloat) -> Bool
         private(set) var way = Way.upright
+        var start = CGPoint.zero
         init(begins: @escaping (Way, CGFloat) -> Bool) { self.begins = begins }
 
         func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
             guard let pan = recognizer as? UIPanGestureRecognizer else { return true }
-            let speed = pan.velocity(in: pan.view?.window)
-            way = abs(speed.x) > abs(speed.y) ? .sideways : .upright
-            return begins(way, way == .sideways ? speed.x : speed.y)
+            // (The way so far. The speed is that of the last few points only, and 0 under a slow finger.)
+            let way = pan.translation(in: pan.view?.window), speed = pan.velocity(in: pan.view?.window)
+            let by = way == .zero ? speed : way
+            self.way = abs(by.x) > abs(by.y) ? .sideways : .upright
+            return begins(self.way, self.way == .sideways ? by.x : by.y)
         }
     }
 }
