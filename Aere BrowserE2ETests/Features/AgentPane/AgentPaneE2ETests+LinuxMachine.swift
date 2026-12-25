@@ -75,7 +75,7 @@ extension AgentPaneE2ETests {
             case .add(let folder, let name, _, _, _): there.projects.append(RemoteProject(id: UUID(), name: name ?? String(folder.split(separator: "/").last ?? "")))
             case .rename(let project, let name): there.projects = there.projects.map { old in var new = old; if old.id == project { new.name = name }; return new }
             case .remove(let project): there.projects.removeAll { $0.id == project }
-            case .makeFolder: break
+            case .makeFolder, .mute, .archive, .instruct, .model: break
             case .lookForAgents:
                 there.agents += there.installedSince
                 sayProjects()

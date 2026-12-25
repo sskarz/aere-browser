@@ -79,6 +79,7 @@ final class HostConnection {
         case .mutual, .forgetMe, .askAgain: break
         // Not offered (`RemoteProjects.showsMedia`): only a phone asks, and none gets in here.
         case .media(let id, _, _): send(.media(id: id, RemoteMedia(.there)))
+        case .projectSettings(let id, _): send(.projectSettings(id: id, nil))
         case .file(let id, _): send(.file(id: id, RemoteFileState(have: 0, problem: "That machine takes no files from a phone.")))
         case .folders(let id, let path): send(.folders(id: id, RemoteFolderLook.list(path, home: HostFiles.home.path, recent: center.projects.reversed().map(\.folder))))
         // For phones, which it doesn't let in.
@@ -132,11 +133,12 @@ final class HostConnection {
             case .lookForAgents:
                 await center.lookForAgents()
                 return nil
+            case .mute, .archive, .instruct, .model: return .init("That machine can't do that.")
             }
         // The person's own SSH let them in: there is no key to write down.
         case .register: return .init("A setup link can't be used for a Linux machine.")
         case .edit, .queue, .alerts, .tryAlert: return .init("That machine can't do that.")
-        case .watch, .unwatch, .seen, .stop, .folders, .media, .file, .usage, .notes, .note, .changeNote, .newChat, .option, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: return nil
+        case .watch, .unwatch, .seen, .stop, .folders, .projectSettings, .media, .file, .usage, .notes, .note, .changeNote, .newChat, .option, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: return nil
         }
     }
 

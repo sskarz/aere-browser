@@ -30,7 +30,13 @@ struct ProjectsScreen: View {
                         .padding(.leading, 8).padding(.top, 14).padding(.bottom, 6)
                     }
                     ForEach(link.projects) { project in
-                        Button { app.show([.project(mac: link.id, project.id)]) } label: { ProjectRow(project: project, isFresh: link.isFresh) }.buttonStyle(.pressRow)
+                        Group {
+                            // (A field in a button would press it.)
+                            if app.naming == Naming(chat: project.id, place: .projects) { ProjectRow(project: project, isFresh: link.isFresh) { app.rename(project: project.id, $0, on: link) } } else {
+                                Button { app.show([.project(mac: link.id, project.id)]) } label: { ProjectRow(project: project, isFresh: link.isFresh) }.buttonStyle(.pressRow)
+                            }
+                        }
+                        .holds { app.acts(for: project, on: link, in: .projects) }
                     }
                     .opacity(link.isFresh ? 1 : 0.6)
                     if link.isFresh, link.projects.isEmpty, !link.makesProjects { Text("Make one in Aere on \(link.name).").font(.subheadline).soft().padding(.horizontal, 8) }
@@ -53,6 +59,7 @@ extension RemoteProject {
 private struct ProjectRow: View {
     let project: RemoteProject
     let isFresh: Bool
+    var rename: ((String) -> Void)?
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
@@ -60,10 +67,11 @@ private struct ProjectRow: View {
         HStack(spacing: 13) {
             ProjectMark(stored: project.icon, side: 38)
             VStack(alignment: .leading, spacing: 1) {
-                Text(project.name).bold().lineLimit(isLarge ? 2 : 1)
+                Group { if let rename { NameField(name: project.name, done: rename) } else { Text(project.name).lineLimit(isLarge ? 2 : 1) } }.bold()
                 if !line.isEmpty { Text(verbatim: line).font(.subheadline).soft().lineLimit(isLarge ? 2 : 1).id(line).transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 8)), removal: .opacity)) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            if project.isMuted == true { PenMark(.mute, side: 16).soft().transition(.opacity) }
             ZStack(alignment: .trailing) {
                 if isFresh, project.isWorking { InkLine().frame(width: 44, height: 14).transition(.opacity) }
                 else if needs { NeedDot().transition(.scale.combined(with: .opacity)) }
@@ -71,14 +79,14 @@ private struct ProjectRow: View {
             }
         }
         .animation(.easeOut(duration: 0.26), value: line)
-        .animation(Feel.panel.animation, value: "\(needs)\(project.isWorking)")
+        .animation(Feel.panel.animation, value: "\(needs)\(project.isWorking)\(project.isMuted == true)")
         .multilineTextAlignment(.leading)
         .padding(.leading, 8)
         .padding(.trailing, 12)
         .padding(.vertical, 6)
         .frame(minHeight: 62)
         .contentShape(.rect)
-        .accessibilityElement(children: .combine)
-        .accessibilityValue(needs ? "Needs you" : project.isWorking ? "Working" : "")
+        .accessibilityElement(children: rename == nil ? .combine : .contain)
+        .accessibilityValue([needs ? "Needs you" : project.isWorking ? "Working" : nil, project.isMuted == true ? "Muted" : nil].compactMap { $0 }.joined(separator: ", "))
     }
 }

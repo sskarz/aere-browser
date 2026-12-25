@@ -137,6 +137,12 @@ final class RemoteHostConnection {
                 let folders = await RemoteHostProjects.folders(path)
                 self?.send(.folders(id: id, folders))
             }
+        case .projectSettings(let id, let project):
+            guard isPhone, id.count <= 100 else { return }
+            Task { @MainActor [weak self] in
+                let settings = await RemoteHostProjectSettings.look(at: project)
+                self?.send(.projectSettings(id: id, settings))
+            }
         case .media(let id, let key, let ask):
             guard isPhone, id.count <= 100 else { return }
             guard watched.contains(key), lookings < Self.maxLookings else { return send(.media(id: id, RemoteMedia(.offline))) }

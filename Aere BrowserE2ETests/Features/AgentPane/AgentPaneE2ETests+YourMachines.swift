@@ -1417,6 +1417,9 @@ extension AgentPaneE2ETests {
             }
             return now
         }
+        var settings: [String: RemoteProjectSettings?] {
+            events.reduce(into: [:]) { all, event in if case .projectSettings(let id, let settings) = event { all.updateValue(settings, forKey: id) } }
+        }
         var projects: [RemoteProjects] { events.compactMap { if case .projects(let projects) = $0 { projects } else { nil } } }
     }
 
@@ -1994,11 +1997,10 @@ extension AgentPaneE2ETests {
         phone.ask(.project(id: "p2", .add(folder: "/", name: "All", agent: "claude", id: UUID())))
         phone.ask(.project(id: "p3", .add(folder: "~/site", name: nil, agent: "claude", id: id)))
         phone.ask(.project(id: "p4", .add(folder: "~/site", name: nil, agent: "claude", id: id)))
-        phone.ask(.project(id: "p5", .rename(project: space, name: "Mine")))
         phone.ask(.project(id: "p6", .remove(project: space)))
         phone.ask(.project(id: "p7", .makeFolder(path: "~/new")))
         _ = await waitUntil(timeout: 10) { phone.answer(to: "p7") != nil && phone.projects.last?.projects.contains { $0.id == id } == true }
-        for refused in ["p1", "p2", "p5", "p6", "p7"] { XCTAssertNotNil(phone.answer(to: refused) ?? nil, refused) }
+        for refused in ["p1", "p2", "p6", "p7"] { XCTAssertNotNil(phone.answer(to: refused) ?? nil, refused) }
         XCTAssertEqual(phone.answer(to: "p3"), .some(nil))
         XCTAssertEqual(phone.answer(to: "p4"), .some(nil), "the same one")
         XCTAssertEqual(AereProjects.allOpen().count, count + 1)
@@ -2012,6 +2014,90 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(AereProjects.project(id)?.folders.map(\.path), [home.path + "/site"])
         XCTAssertNotNil(AereProjects.project(space))
         XCTAssertFalse(FileManager.default.fileExists(atPath: home.path + "/new"))
+    }
+
+    /// (iPhone, 2026-12-25) A project's menu and its settings, from a phone.
+    func testThePhoneChangesAProject() async throws {
+        let (rig, controller, coordinator, space, _, _) = try await machinesRig()
+        let phone = try await allowedPhone(), old = try XCTUnwrap(AereProjects.project(space))
+        addTeardownBlock { @MainActor in
+            _ = ProjectInstructions.save("", in: space)
+            ProjectModels.resetForTests()
+            ProjectSpaces.setMuted(space, false)
+        }
+        XCTAssertEqual(phone.projects.last?.changesProjects, true)
+        func done(_ id: String) async -> String? {
+            _ = await waitUntil(timeout: 8) { phone.answer(to: id) != nil }
+            return phone.answer(to: id) ?? "no answer"
+        }
+        func now() -> RemoteProject? { phone.projects.last?.projects.first { $0.id == space } }
+
+        phone.ask(.project(id: "r1", .rename(project: space, name: " The\n garden ")))
+        phone.ask(.project(id: "r2", .rename(project: space, name: " \n ")))
+        phone.ask(.project(id: "m1", .mute(project: space, true)))
+        let empty = await done("r2"), muted = await done("m1")
+        XCTAssertNotNil(empty)
+        XCTAssertNil(muted)
+        _ = await waitUntil(timeout: 5) { now()?.isMuted == true && now()?.name == "The garden" }
+        XCTAssertEqual(now()?.name, "The garden")
+        XCTAssertTrue(ProjectSpaces.isMuted(space))
+        XCTAssertEqual(AereProjects.project(space)?.folders, old.folders)
+        phone.ask(.project(id: "m2", .mute(project: space, false)))
+        _ = await waitUntil(timeout: 5) { now()?.isMuted == nil }
+        XCTAssertFalse(ProjectSpaces.isMuted(space))
+
+        // Its instructions: never over words that were written here meanwhile.
+        XCTAssertTrue(ProjectInstructions.save("Metric.", in: space))
+        phone.ask(.projectSettings(id: "s1", project: space))
+        _ = await waitUntil(timeout: 5) { phone.settings["s1"] != nil }
+        let settings = try XCTUnwrap(phone.settings["s1"] ?? nil)
+        XCTAssertEqual(settings.instructions, "Metric.")
+        XCTAssertTrue(ProjectInstructions.save("Metric. No emoji.", in: space))
+        phone.ask(.project(id: "i1", .instruct(project: space, "Metric units.", before: "Metric.")))
+        let over = await done("i1")
+        XCTAssertNotNil(over)
+        XCTAssertEqual(ProjectInstructions.text(in: space), "Metric. No emoji.")
+        phone.ask(.project(id: "i2", .instruct(project: space, String(repeating: "x", count: settings.most + 1), before: "Metric. No emoji.")))
+        phone.ask(.project(id: "i3", .instruct(project: space, "Metric units.", before: "Metric. No emoji.")))
+        let long = await done("i2"), saved = await done("i3")
+        XCTAssertNotNil(long)
+        XCTAssertNil(saved)
+        XCTAssertEqual(ProjectInstructions.text(in: space), "Metric units.")
+
+        // Its models: what this Mac's own menu offers, and nothing else.
+        let model = try XCTUnwrap(settings.models.first { $0.id == "thread.\(coordinator.choice.kind.rawValue)" }, "\(settings.models.map(\.id))"), other = try XCTUnwrap(model.choices.last)
+        XCTAssertEqual(model.value, "")
+        phone.ask(.project(id: "o1", .model(project: space, option: model.id, value: "no such model")))
+        phone.ask(.project(id: "o2", .model(project: space, option: "thread.nobody", value: "")))
+        phone.ask(.project(id: "o3", .model(project: space, option: model.id, value: other.value)))
+        let unknown = await done("o1"), nobody = await done("o2"), taken = await done("o3")
+        XCTAssertNotNil(unknown)
+        XCTAssertNotNil(nobody)
+        XCTAssertNil(taken)
+        XCTAssertEqual(ProjectModels.picked(.thread, coordinator.choice.kind, in: space), other.value)
+        phone.ask(.project(id: "o4", .model(project: space, option: model.id, value: "")))
+        let automatic = await done("o4")
+        XCTAssertNil(automatic)
+        XCTAssertNil(ProjectModels.picked(.thread, coordinator.choice.kind, in: space))
+
+        // Put away: out of the phone's list, and all of it still here.
+        phone.ask(.project(id: "a1", .archive(project: space)))
+        phone.ask(.project(id: "a2", .archive(project: space)))
+        phone.ask(.project(id: "m3", .mute(project: space, true)))
+        phone.ask(.projectSettings(id: "s2", project: space))
+        let away = await done("a1"), again = await done("a2"), late = await done("m3")
+        XCTAssertNil(away)
+        XCTAssertNil(again)
+        XCTAssertNotNil(late)
+        _ = await waitUntil(timeout: 5) { phone.settings["s2"] != nil && now() == nil }
+        XCTAssertEqual(phone.settings["s2"], .some(nil))
+        XCTAssertNil(now())
+        XCTAssertEqual(AereProjects.project(space)?.isArchived, true)
+        XCTAssertNotEqual(coordinator.phase, .closed)
+        AereProjects.edit(space) { $0.isArchived = false }
+        _ = await waitUntil(timeout: 5) { now() != nil }
+        XCTAssertNotNil(now())
+        _ = (rig, controller)
     }
 
     /// (iPhone, 2026-12-25) The buttons of a message in line: only of one that Aere still holds, and only of that one.

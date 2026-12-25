@@ -101,6 +101,9 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     /// The folders there, to pick one for a project or a chat. Answered once with `RemoteEvent.folders`, never sent again by itself.
     /// `path`: nil: where to begin. Only where `RemoteProjects.agents` is said.
     case folders(id: String, path: String?)
+    /// (A phone) What a project's page shows of how it is set up. Answered once with `RemoteEvent.projectSettings`, never sent again by
+    /// itself. Only where `RemoteProjects.changesProjects` is said.
+    case projectSettings(id: String, project: UUID)
     /// One of the pictures, videos and sounds of a chat this device looks at. Answered once with `RemoteEvent.media`, never sent again by
     /// itself. Only where `RemoteProjects.showsMedia` is said.
     case media(id: String, chat: UUID, RemoteMediaAsk)
@@ -156,7 +159,7 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
         case .send(let id, _, _, _, _), .stop(let id, _), .answer(let id, _, _, _, _), .card(let id, _, _, _, _), .move(let id, _, _, _),
              .register(let id, _), .project(let id, _), .newChat(let id, _, _, _, _, _, _, _), .option(let id, _, _, _), .edit(let id, _, _), .queue(let id, _, _, _, _), .alerts(let id, _, _), .tryAlert(let id),
              .changeNote(let id, _): id
-        case .watch, .unwatch, .seen, .folders, .media, .file, .usage, .notes, .note, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: nil
+        case .watch, .unwatch, .seen, .folders, .projectSettings, .media, .file, .usage, .notes, .note, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: nil
         }
     }
 }
@@ -174,6 +177,15 @@ nonisolated public enum RemoteProjectChange: Codable, Equatable, Sendable {
     case remove(project: UUID)
     /// A new empty folder, inside a folder that is there.
     case makeFolder(path: String)
+    /// (A phone, and only where `RemoteProjects.changesProjects` is said) No alerts from it, or again.
+    case mute(project: UUID, Bool)
+    /// (The same) Out of the list. Nothing of it goes, and it is brought back on that Mac.
+    case archive(project: UUID)
+    /// (The same) What its new chats start with. `before`: what stood there (`RemoteProjectSettings`), so that words written there meanwhile
+    /// aren't lost.
+    case instruct(project: UUID, String, before: String)
+    /// (The same) One of the models it uses: a `RemoteOption.id` of `RemoteProjectSettings.models`, and one of its choices.
+    case model(project: UUID, option: String, value: String)
     /// Looks again which agents are there: the person has installed one. `RemoteProjects.agents` is up to date when it is done.
     case lookForAgents
 }
@@ -355,6 +367,8 @@ nonisolated public enum RemoteEvent: Codable, Equatable, Sendable {
     /// `problem`: why it wasn't done, in plain words. Nil: done.
     case done(id: String, problem: String?)
     case folders(id: String, RemoteFolders)
+    /// Nil: that project isn't open there any more.
+    case projectSettings(id: String, RemoteProjectSettings?)
     case media(id: String, RemoteMedia)
     case file(id: String, RemoteFileState)
     /// (To a phone) What this chat's pictures wait for may have changed: one was pressed there or on another device, or a step made a file.
@@ -383,6 +397,21 @@ nonisolated public enum RemoteEvent: Codable, Equatable, Sendable {
     case pong
     /// The host ends the connection and says why; the client doesn't connect again by itself for these.
     case ended(RemoteEnding)
+}
+
+/// How a project is set up, as far as a phone changes it.
+nonisolated public struct RemoteProjectSettings: Codable, Equatable, Sendable {
+    /// "": none.
+    public var instructions: String
+    /// The longest they can be.
+    public var most: Int
+    /// The model its coordinator uses, and the one its threads start with, for each agent there. The value "" is what it uses by itself.
+    public var models: [RemoteOption]
+    public init(instructions: String = "", most: Int, models: [RemoteOption] = []) {
+        self.instructions = instructions
+        self.most = most
+        self.models = models
+    }
 }
 
 /// One folder there and what is in it, or where to begin.
@@ -462,8 +491,10 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     public var takesFiles: Bool?
     /// A project's threads can be started from a phone (`RemoteRequest.newChat`).
     public var startsThreads: Bool?
-    /// A phone can make a project (`RemoteProjectChange.add`), and nothing else of `RemoteProjectChange`.
+    /// A phone can make a project (`RemoteProjectChange.add`).
     public var makesProjects: Bool?
+    /// A phone can rename, mute and archive a project and change how it is set up (`RemoteProjectSettings`). It never deletes one.
+    public var changesProjects: Bool?
     /// A phone gets the pictures, videos and sounds of a chat (`RemoteRequest.media`).
     public var showsMedia: Bool?
     /// It says to a phone what its agents say about their usage (`RemoteUsage`).
@@ -474,7 +505,8 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     public var switchesAgents: Bool?
     public init(_ projects: [RemoteProject], opensPorts: Bool? = nil, agents: [RemoteAgent]? = nil, linuxProgram: String? = nil, looksForAgents: Bool? = nil,
                 about: RemoteAbout? = nil, chats: [RemoteThread]? = nil, addresses: [String]? = nil, takesPicks: Bool? = nil, showsMedia: Bool? = nil, saysUsage: Bool? = nil,
-                keepsNotes: Bool? = nil, switchesAgents: Bool? = nil, takesEdits: Bool? = nil, takesFiles: Bool? = nil, startsThreads: Bool? = nil, makesProjects: Bool? = nil) {
+                keepsNotes: Bool? = nil, switchesAgents: Bool? = nil, takesEdits: Bool? = nil, takesFiles: Bool? = nil, startsThreads: Bool? = nil, makesProjects: Bool? = nil, changesProjects: Bool? = nil) {
+        self.changesProjects = changesProjects
         self.startsThreads = startsThreads
         self.makesProjects = makesProjects
         self.takesFiles = takesFiles
@@ -526,9 +558,12 @@ nonisolated public struct RemoteProject: Codable, Equatable, Sendable, Identifia
     public var threads: [RemoteThread]
     /// The model a new thread starts with, for each agent (`RemoteAgent.kind`) the project has a say in.
     public var threadModels: [String: String]?
+    /// It sends no alerts.
+    public var isMuted: Bool?
 
     public init(id: UUID, name: String, icon: String? = nil, folderLine: String = "", profile: String? = nil, needsYou: Int = 0,
-                coordinator: RemoteThread? = nil, threads: [RemoteThread] = [], threadModels: [String: String]? = nil) {
+                coordinator: RemoteThread? = nil, threads: [RemoteThread] = [], threadModels: [String: String]? = nil, isMuted: Bool? = nil) {
+        self.isMuted = isMuted
         self.id = id
         self.name = name
         self.icon = icon

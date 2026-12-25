@@ -30,9 +30,9 @@ enum RemoteHostChats {
                 var thread = RemoteOut.thread(row)
                 if let chat = ProjectSpaces.allChats.first(where: { $0.projectKey == thread.id }) { sayProblem(of: chat, in: &thread) }
                 return thread
-            }, threadModels: threadModels(in: project.id))
+            }, threadModels: threadModels(in: project.id), isMuted: ProjectSpaces.isMuted(project.id) ? true : nil)
         }, opensPorts: true, agents: RemoteHostProjects.agents ?? [], looksForAgents: RemoteHostProjects.agents == nil ? true : nil,
-           about: RemoteDirectCenter.shared.about, chats: plain(), takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true, startsThreads: true, makesProjects: true)
+           about: RemoteDirectCenter.shared.about, chats: plain(), takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true, startsThreads: true, makesProjects: true, changesProjects: true)
     }
 
     /// As the New thread card here would start one with each agent that is ready.

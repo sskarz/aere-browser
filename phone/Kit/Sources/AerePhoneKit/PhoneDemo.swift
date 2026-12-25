@@ -33,6 +33,10 @@ public final class PhoneDemo: @unchecked Sendable {
     /// Threads that were started here, the newest first.
     private var threads: [(id: UUID, project: UUID)] = []
     private var resolved: Set<UUID> = []
+    private var muted: Set<UUID> = []
+    private var archived: Set<UUID> = []
+    /// How the projects are set up, where that was changed.
+    private var setups: [UUID: RemoteProjectSettings] = [:]
     /// What a new chat with each agent starts with, and what the chats are on.
     private var usual = ["claude": PhoneDemo.claude, "codex": PhoneDemo.codex]
     private var picked: [UUID: [RemoteOption]] = [:]
@@ -193,18 +197,18 @@ public final class PhoneDemo: @unchecked Sendable {
                 return row
             }
             let threads = (new + threads).compactMap { $0 }
-            return RemoteProject(id: id, name: name, icon: icon, folderLine: folder, needsYou: ([lead].compactMap { $0 } + threads).filter { $0.group == "needsYou" }.count, coordinator: lead, threads: threads)
+            return RemoteProject(id: id, name: names[id] ?? name, icon: icon, folderLine: folder, needsYou: ([lead].compactMap { $0 } + threads).filter { $0.group == "needsYou" }.count, coordinator: lead, threads: threads, isMuted: muted.contains(id) ? true : nil)
         }
-        return RemoteProjects(made.map { project($0.id, $0.name, "stamp:star:plum", $0.folder, thread($0.lead, $0.name, minutes: 0)) } + [
+        return RemoteProjects((made.map { project($0.id, $0.name, "stamp:star:plum", $0.folder, thread($0.lead, $0.name, minutes: 0)) } + [
             project(Self.project, "Field Notes", "stamp:leaf:moss", "field-notes, own copy per thread", thread(Self.lead, "Field Notes", minutes: 12),
                     [thread(Self.t4, "New photo grid", label: "t4", asks: "Asks: npm install sharp", minutes: 2), thread(Self.t3, "Fix the login test", label: "t3", rests: "review", minutes: 50)]),
             project(Self.bakery, "Bakery app", "stamp:heart:ochre", "bakery", thread(Self.bakeryLead, "Bakery app", asks: "How should orders be paid?", minutes: 9)),
             project(Self.server, "Home server", "stamp:bolt:blue", "home-server", thread(Self.serverLead, "Home server", minutes: 0)),
-        ], agents: [RemoteAgent(kind: "claude", name: "Claude Code"), RemoteAgent(kind: "codex", name: "Codex")], chats: plain.compactMap { one in
+        ]).filter { !archived.contains($0.id) }, agents: [RemoteAgent(kind: "claude", name: "Claude Code"), RemoteAgent(kind: "codex", name: "Codex")], chats: plain.compactMap { one in
             guard let state = streams[one.id]?.chat.state, var row = thread(one.id, state.title, minutes: 0) else { return nil }
             (row.agent, row.agentName, row.since) = (state.agent, state.agentName, one.since)
             return row
-        }, takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true, startsThreads: true, makesProjects: true)
+        }, takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true, startsThreads: true, makesProjects: true, changesProjects: true)
     }
 
     // MARK: Notes
@@ -243,6 +247,16 @@ public final class PhoneDemo: @unchecked Sendable {
         }
         notes.sort { ($0.note.changed ?? .distantPast) > ($1.note.changed ?? .distantPast) }
         sayNotes()
+    }
+
+    private static var setup: RemoteProjectSettings {
+        func models(_ id: String, _ name: String, of options: [RemoteOption], itself: String) -> RemoteOption {
+            RemoteOption(id: id, name: name, kind: "model", value: "", choices: [.init(value: "", name: itself)] + (options.first { $0.kind == "model" }?.choices ?? []))
+        }
+        return RemoteProjectSettings(instructions: "Metric units. Ask before you add a package.", most: 4_000, models: [
+            models("coordinator.claude", "Coordinator", of: claude, itself: "Automatic"),
+            models("thread.claude", "Threads", of: claude, itself: "Automatic"), models("thread.codex", "Codex threads", of: codex, itself: "Automatic"),
+        ])
     }
 
     // MARK: Usage
@@ -338,6 +352,27 @@ public final class PhoneDemo: @unchecked Sendable {
             if !made.contains(where: { $0.id == id }) { made.insert((id, name ?? folder, folder, UUID()), at: 0) }
             done(press)
             sayProjects()
+        case .project(let press, .rename(let id, let name)):
+            names[id] = name
+            done(press)
+            sayProjects()
+        case .project(let press, .mute(let id, let isMuted)):
+            if isMuted { muted.insert(id) } else { muted.remove(id) }
+            done(press)
+            sayProjects()
+        case .project(let press, .archive(let id)):
+            archived.insert(id)
+            done(press)
+            sayProjects()
+        case .project(let press, .instruct(let id, let text, _)):
+            setups[id, default: Self.setup].instructions = text
+            done(press)
+        case .project(let press, .model(let id, let option, let value)):
+            var setup = setups[id] ?? Self.setup
+            if let index = setup.models.firstIndex(where: { $0.id == option && $0.takes(value) }) { setup.models[index].value = value }
+            setups[id] = setup
+            done(press)
+        case .projectSettings(let id, let project): line?.send(.projectSettings(id: id, setups[project] ?? Self.setup))
         case .newChat(let press, let chat, let folder, let agent, let text, let setup, let files, let project):
             done(press)
             guard streams[chat] == nil else { return }

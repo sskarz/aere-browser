@@ -35,6 +35,8 @@ final class FakeMac: @unchecked Sendable {
         var takesFiles: Bool? = nil
         var startsThreads: Bool? = nil
         var makesProjects: Bool? = nil
+        var changesProjects: Bool? = nil
+        var settings: RemoteProjectSettings? = nil
         /// What came of each file.
         var files: [UUID: Data] = [:]
         /// It says nothing about a file any more once it has so much of it.
@@ -130,6 +132,7 @@ final class FakeMac: @unchecked Sendable {
             case .folders(let id, _): if let folders = kept.folders { line.send(.folders(id: id, folders)) }
             case .notes(let follows): if follows, let notes = kept.notes { line.send(.notes(notes)) }
             case .note(let id, _, let file): if !kept.isMute { line.send(.note(id: id, text: kept.noteTexts[file])) }
+            case .projectSettings(let id, _): if !kept.isMute { line.send(.projectSettings(id: id, kept.settings)) }
             case .usage: for usage in kept.usage ?? [] { line.send(.usage(usage)) }
             default:
                 guard let id = request.pressID, kept.answersPresses else { return }
@@ -197,7 +200,7 @@ final class FakeMac: @unchecked Sendable {
                     device = id
                     say(.line(RemoteWire.line(RemoteGreeting.welcome(app: "1"))))
                     send(.projects(RemoteProjects(mac.kept.projects, agents: mac.kept.agents, chats: mac.kept.plain, takesPicks: mac.kept.options == nil ? nil : true, showsMedia: true, saysUsage: mac.kept.usage == nil ? nil : true,
-                                                   keepsNotes: mac.kept.notes == nil ? nil : true, switchesAgents: mac.kept.switchesAgents, takesEdits: mac.kept.takesEdits, takesFiles: mac.kept.takesFiles, startsThreads: mac.kept.startsThreads, makesProjects: mac.kept.makesProjects)))
+                                                   keepsNotes: mac.kept.notes == nil ? nil : true, switchesAgents: mac.kept.switchesAgents, takesEdits: mac.kept.takesEdits, takesFiles: mac.kept.takesFiles, startsThreads: mac.kept.startsThreads, makesProjects: mac.kept.makesProjects, changesProjects: mac.kept.changesProjects)))
                     for (agent, options) in mac.kept.options ?? [:] { send(.options(RemoteOptions(agent: agent, options: options))) }
                     mac.kept.offer.map { send(.alerts($0)) }
                 }

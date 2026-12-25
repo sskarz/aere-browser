@@ -26,16 +26,18 @@ enum Page: Hashable {
     case usage(mac: UUID)
     /// `mac`: where it was asked for. Another one can be picked.
     case newProject(mac: UUID)
+    /// What its new chats start with, and the models it uses.
+    case projectSettings(mac: UUID, UUID)
 
     var mac: UUID {
         switch self {
-        case .project(let mac, _), .threads(let mac, _), .newThread(let mac, _), .chat(let mac, _, _), .usage(let mac), .newProject(let mac): mac
+        case .project(let mac, _), .threads(let mac, _), .newThread(let mac, _), .chat(let mac, _, _), .usage(let mac), .newProject(let mac), .projectSettings(let mac, _): mac
         }
     }
 
     var project: UUID {
         switch self {
-        case .project(_, let project), .threads(_, let project), .newThread(_, let project), .chat(_, let project, _): project
+        case .project(_, let project), .threads(_, let project), .newThread(_, let project), .chat(_, let project, _), .projectSettings(_, let project): project
         case .usage, .newProject: RemoteWire.noProject
         }
     }
@@ -153,6 +155,11 @@ final class AppModel {
     /// What a finger rests on offers this (`HoldCard`).
     var held: Held?
     var naming: Naming?
+    /// The instructions that are being written, and what stood there: a phone that is unfolded makes their page anew.
+    var instructing: [UUID: Instructing] = [:]
+    /// Of these projects they are on their way.
+    var savesInstructions: Set<UUID> = []
+    struct Instructing: Equatable { var text: String, before: String }
     /// What is typed there.
     var newName = ""
     @ObservationIgnored var nameWas = ""
@@ -672,6 +679,7 @@ final class AppModel {
             sheet = .macs
         case "next": if let chat = link.plainChats?.first, let to = addressees(on: link).last { hand(chat.id, to: to); show([.chat(mac: link.id, project: RemoteWire.noProject, chat.id)]) }
         case "newProject": tab = .projects; newProject()
+        case "projectSettings": show([.projectSettings(mac: link.id, project.id)])
         default: break
         }
     }
@@ -723,6 +731,13 @@ final class AppModel {
     /// It goes, and so do its pages.
     func leave(_ chat: UUID) {
         func isIts(_ page: Page) -> Bool { if case .chat(_, _, chat) = page { true } else { false } }
+        guard paths.values.contains(where: { $0.contains(where: isIts) }) else { return }
+        paths = paths.mapValues { path in path.firstIndex(where: isIts).map { Array(path[..<$0]) } ?? path }
+    }
+
+    /// The pages of one that isn't in the list any more.
+    func leave(project: UUID) {
+        func isIts(_ page: Page) -> Bool { page.project == project }
         guard paths.values.contains(where: { $0.contains(where: isIts) }) else { return }
         paths = paths.mapValues { path in path.firstIndex(where: isIts).map { Array(path[..<$0]) } ?? path }
     }

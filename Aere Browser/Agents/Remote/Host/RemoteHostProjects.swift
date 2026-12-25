@@ -83,9 +83,14 @@ enum RemoteHostProjects {
 
     // MARK: Projects
 
-    /// A phone makes one, in a folder it is shown. The rest is done at this Mac.
+    /// A phone makes one, in a folder it is shown, and changes what `RemoteHostProjectSettings` does. The rest is done at this Mac.
     static func changeFromPhone(_ change: RemoteProjectChange) async -> String? {
-        guard case .add(let folder, _, _, _, _) = change else { return RemotePhoneLimits.onlyOnTheMac }
+        guard case .add(let folder, _, _, _, _) = change else {
+            return switch change {
+            case .rename, .mute, .archive, .instruct, .model: await self.change(change)
+            default: RemotePhoneLimits.onlyOnTheMac
+            }
+        }
         let typed = folder.trimmingCharacters(in: .whitespacesAndNewlines), home = home, recent = recentFolders()
         let isOffered = await offMain { typed.isEmpty || RemoteFolderLook.isOffered(typed, home: home, recent: recent) }
         guard isOffered else { return "Make a project in that folder on the Mac itself." }
@@ -97,7 +102,9 @@ enum RemoteHostProjects {
         case .add(let folder, let name, let agent, let icon, let id): return await add(folder, name: name, agent: agent, icon: icon, id: id)
         case .rename(let id, let name):
             guard AereProjects.project(id) != nil else { return "This project isn\u{2019}t there any more." }
-            AereProjects.edit(id) { $0.name = String(name.prefix(200)) }
+            let name = AgentAttentionCaption.singleLine(name, limit: 200)
+            guard !name.isEmpty else { return "A project needs a name." }
+            AereProjects.edit(id) { $0.name = name }
             return nil
         case .remove(let id):
             guard let summary = await ProjectDeletion.summary(of: id) else { return nil }
@@ -107,6 +114,7 @@ enum RemoteHostProjects {
         case .makeFolder(let path):
             let home = home
             return await offMain { RemoteFolderLook.make(path, home: home) }
+        case .mute, .archive, .instruct, .model: return await RemoteHostProjectSettings.change(change)
         case .lookForAgents:
             await lookForAgents()
             Task { await RemoteHostOptions.askAgents() }

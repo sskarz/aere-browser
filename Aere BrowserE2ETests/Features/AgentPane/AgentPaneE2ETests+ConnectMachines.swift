@@ -211,7 +211,7 @@ final class ConnectingMac {
                 let parent = (path as NSString).deletingLastPathComponent
                 tree[parent, default: []].append((path as NSString).lastPathComponent)
                 tree[path] = []
-            case .lookForAgents: break
+            case .lookForAgents, .mute, .archive, .instruct, .model: break
             }
             finish(id)
         case .newChat(let id, let chat, _, _, let text, _, _, _):

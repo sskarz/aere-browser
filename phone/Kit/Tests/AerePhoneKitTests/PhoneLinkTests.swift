@@ -670,6 +670,84 @@ final class PhoneLinkTests: XCTestCase {
         link.sleep()
     }
 
+    /// A project is renamed, muted and put away at once; what that Mac refuses, or never says, is as before.
+    @MainActor func testAProjectIsChanged() async throws {
+        let mac = FakeMac(), link = known(mac), home = site()
+        mac[\.projects] = [home]
+        link.wake()
+        await wait("on") { link.isFresh }
+        XCTAssertFalse(link.mayChange(project: home.id), "an Aere from before that")
+        let none = await link.settings(of: home.id)
+        XCTAssertNil(none)
+        mac[\.changesProjects] = true
+        link.sleep()
+        link.wake()
+        await wait("it can") { link.isFresh && link.mayChange(project: home.id) }
+        XCTAssertFalse(link.mayChange(project: UUID()))
+
+        func say(_ change: (inout RemoteProject) -> Void) {
+            var now = home
+            change(&now)
+            mac.send(.projects(RemoteProjects([now], changesProjects: true)))
+        }
+        // Refused: as before.
+        mac[\.refusal] = "Not now."
+        let refused = await link.change(project: home.id, .rename("Garden"))
+        XCTAssertEqual(refused, "Not now.")
+        XCTAssertEqual(link.project(home.id)?.name, home.name)
+        // Nothing typed, or the same: nothing is asked.
+        let count = mac.requests.count
+        for name in [" \n", home.name] {
+            let problem = await link.change(project: home.id, .rename(name))
+            XCTAssertNil(problem)
+        }
+        XCTAssertEqual(mac.requests.count, count)
+
+        let naming = Task { await link.change(project: home.id, .rename(" The\n garden ")) }
+        await wait("at once") { link.project(home.id)?.name == "The garden" }
+        _ = await naming.value
+        // Muted, and heard again before that Mac's list came: the list from before doesn't undo it.
+        _ = await link.change(project: home.id, .mute(true))
+        XCTAssertEqual(link.project(home.id)?.isMuted, true)
+        _ = await link.change(project: home.id, .mute(false))
+        XCTAssertNil(link.project(home.id)?.isMuted)
+        say { $0.name = "The garden"; $0.isMuted = true }
+        await wait("the last one counts") { link.project(home.id)?.name == "The garden" && link.project(home.id)?.isMuted == nil }
+        // That Mac never says so: it knows better.
+        await wait("its own") { link.project(home.id)?.isMuted == true }
+
+        // How it is set up.
+        let model = RemoteOption(id: "thread.codex", name: "Threads", kind: "model", value: "", choices: [.init(value: "", name: "Automatic"), .init(value: "big", name: "Big")])
+        mac[\.settings] = RemoteProjectSettings(instructions: "Metric.", most: 4_000, models: [model])
+        let settings = await link.settings(of: home.id)
+        XCTAssertEqual(settings, mac[\.settings])
+        let saved = await link.instruct(home.id, "Metric units.", before: "Metric."), picked = await link.pick(model: "big", for: "thread.codex", in: home.id)
+        XCTAssertNil(saved)
+        XCTAssertNil(picked)
+        XCTAssertTrue(mac.requests.contains { if case .project(_, .instruct(home.id, "Metric units.", before: "Metric.")) = $0 { true } else { false } })
+        XCTAssertTrue(mac.requests.contains { if case .project(_, .model(home.id, option: "thread.codex", value: "big")) = $0 { true } else { false } })
+        // The line drops while it is asked: no answer, and nobody waits.
+        mac[\.isMute] = true
+        let asking = Task { await link.settings(of: home.id) }
+        await wait("asked") { mac.requests.filter { if case .projectSettings = $0 { true } else { false } }.count == 2 }
+        mac.drop()
+        let lost = await asking.value
+        XCTAssertNil(lost)
+        mac[\.isMute] = false
+        await wait("back") { link.isOn && link.isFresh }
+
+        // Put away: gone at once, and stays gone when that Mac says so.
+        let putAway = await link.change(project: home.id, .archive)
+        XCTAssertNil(putAway)
+        XCTAssertNil(link.project(home.id))
+        mac.send(.projects(RemoteProjects([], changesProjects: true)))
+        await wait("gone there") { !link.mayChange(project: home.id) }
+        // Brought back there: it is here again.
+        say { _ in }
+        await wait("back") { link.project(home.id) != nil }
+        link.sleep()
+    }
+
     /// A thread of a project is started the same way: in the project's list at once, and said to be one of its.
     @MainActor func testANewThread() async throws {
         let mac = FakeMac(), keys = InMemoryPhoneKeys(), link = known(mac, keys: keys), home = site()

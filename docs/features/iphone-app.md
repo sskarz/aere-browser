@@ -143,9 +143,12 @@ And in the app:
 - **What waits in line** can be sent now, changed or removed from the phone too (`RemoteRequest.queue`), as with its row above the Mac's box. Only what the Mac still
   holds (`RemoteChatState.held`): the agent may have read the rest. Edit puts it in the phone's box at once, so that it is never nowhere, and takes it out again if the Mac says
   that it is too late (`PhoneLink.change`). One with files, or with something of a page, that only the Mac has can't be changed from here.
-- **A new project** (`RemoteProjectChange.add`, + in Projects): a name, the agent that leads it and, if there is one, a folder. That is all a phone may do to projects, and the Mac
+- **A new project** (`RemoteProjectChange.add`, + in Projects): a name, the agent that leads it and, if there is one, a folder. The Mac
   decides about the folder: one its own list shows a phone (`RemoteFolderLook.isOffered`: in the home folder wherever links lead, nothing hidden, no app's own), or one used there
   already. The phone picks the project's id, so that one asked for twice is made once.
+- **A project's menu** (press and hold it, or its name over its chat): Rename, Mute, Settings, Archive (`RemoteProjectChange`, `RemoteHostProjectSettings`). Settings has the
+  instructions its new chats start with and the models of its coordinator and threads, as in the Context tab. Instructions that were changed on the Mac meanwhile aren't
+  written over: the phone says so, and a second Save does it. An archived project comes back on the Mac. Deleting one, its folders, tools and sign-ins stay there too.
 - **The agent's to-do list** (`RemoteChatState.steps`, what the pane on the Mac shows as Plan): the step it is at stands above the box, and a press opens all of them. It stays
   until the next turn, and not over the keyboard.
 - **"/" commands and skills** (`RemoteEvent.commands`, `RemoteHostCommands`) are what the Mac lists for a chat, also skills that came since. For a new chat: what its

@@ -3,7 +3,7 @@
 //  Aere Agents
 //
 //  What pressing and holding something offers: a small card that grows out from under the finger. A thread or a chat is renamed, resolved,
-//  closed or deleted with it, a message is copied or shared. Deleting is asked for in the card itself.
+//  closed or deleted with it, a project renamed, muted or put away, a message is copied or shared. Deleting is asked for in the card itself.
 //
 
 import AereAgentKit
@@ -37,9 +37,9 @@ struct Held {
     let now: () -> [HoldAct]
 }
 
-/// A thread or chat whose name is typed over, and where: the same one can be on screen twice.
+/// A thread, chat or project whose name is typed over, and where: the same one can be on screen twice.
 struct Naming: Equatable {
-    enum Place { case side, threads, top }
+    enum Place { case side, projects, threads, top }
     let chat: UUID
     let place: Place
 }
@@ -366,6 +366,27 @@ extension AppModel {
         // Nothing typed: the Mac may have another name for it by now.
         guard name != nameWas else { return }
         edit(chat, .rename(name), on: link)
+    }
+
+    /// Of a project. Empty: as for a thread.
+    func acts(for project: RemoteProject, on link: PhoneLink, in place: Naming.Place) -> [HoldAct] {
+        let id = project.id
+        guard link.mayChange(project: id), naming?.chat != id else { return [] }
+        func change(_ what: PhoneLink.ProjectChange) { Task { if let problem = await link.change(project: id, what) { editProblem = problem } } }
+        return [HoldAct(name: "Rename", icon: .pencil) { (self.newName, self.naming) = (project.name, Naming(chat: id, place: place)) },
+                project.isMuted == true ? HoldAct(name: "Unmute", icon: .bell) { change(.mute(false)) } : HoldAct(name: "Mute", icon: .mute) { change(.mute(true)) },
+                HoldAct(name: "Settings", icon: .gear) { self.showSettings(of: id, on: link.id) },
+                // (There is no way back to it from here.)
+                HoldAct(name: "Archive", icon: .stack, question: "Archive it? You can bring it back on \(link.name).") {
+                    self.leave(project: id)
+                    change(.archive)
+                }]
+    }
+
+    /// Typed over in place, as a thread's.
+    func rename(project: UUID, _ name: String, on link: PhoneLink) {
+        if naming?.chat == project { naming = nil }
+        Task { if let problem = await link.change(project: project, .rename(name)) { editProblem = problem } }
     }
 
     /// Of a message, or an answer.

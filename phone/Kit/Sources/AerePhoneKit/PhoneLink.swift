@@ -183,6 +183,7 @@ public final class PhoneLink: Identifiable {
     private var pickProblems: [UUID: String] = [:]
     @ObservationIgnored private var picks = 0
     @ObservationIgnored private var lookings: [String: CheckedContinuation<RemoteFolders?, Never>] = [:]
+    @ObservationIgnored private var settingsAsks: [String: CheckedContinuation<RemoteProjectSettings?, Never>] = [:]
 
     /// That Mac gives the pictures, videos and sounds of its chats.
     public private(set) var showsMedia = false
@@ -190,6 +191,16 @@ public final class PhoneLink: Identifiable {
     @ObservationIgnored private var mediaAsks: [String: (chat: UUID, answer: CheckedContinuation<RemoteMedia?, Never>)] = [:]
     /// That Mac lets threads and chats be renamed, resolved, closed and deleted from here.
     private var takesEdits = false
+    /// That Mac lets its projects be renamed, muted, archived and set up from here.
+    private var changesProjects = false
+    /// Done here to a project, and not in that Mac's list yet, by project.
+    private var projectEdits: [UUID: [ProjectEdit]] = [:]
+    private struct ProjectEdit {
+        let what: ProjectChange
+        let number: Int
+    }
+    /// What is done with a project in a list.
+    public enum ProjectChange: Equatable, Sendable { case rename(String), mute(Bool), archive }
     /// Done here to a thread or chat, and not in that Mac's list yet, by chat.
     private var edits: [UUID: [Edit]] = [:]
     private struct Edit {
@@ -326,9 +337,9 @@ public final class PhoneLink: Identifiable {
     public var name: String { mac.name }
     /// With the threads that are being started from here in front.
     public var projects: [RemoteProject] {
-        guard !edits.isEmpty || !unstarted.isEmpty || outgoing.contains(where: { $0.startsChat == true }) else { return mac.projects }
-        return mac.projects.map { project in
-            var project = project
+        guard !edits.isEmpty || !projectEdits.isEmpty || !unstarted.isEmpty || outgoing.contains(where: { $0.startsChat == true }) else { return mac.projects }
+        return mac.projects.compactMap { project in
+            guard var project = edited(project) else { return nil }
             project.threads = beingStarted(in: project.id, there: project.threads) + edited(project.threads)
             return project
         }
@@ -734,6 +745,8 @@ public final class PhoneLink: Identifiable {
             if !isFresh { dropFilesOfGoneChats() }
             takesEdits = new.takesEdits ?? false
             forgetEditsThatAreThere()
+            changesProjects = new.changesProjects ?? false
+            forgetProjectEditsThatAreThere()
             mac.takesFiles = new.takesFiles
             mac.startsThreads = new.startsThreads
             mac.makesProjects = new.makesProjects
@@ -801,6 +814,7 @@ public final class PhoneLink: Identifiable {
         case .notes(let new): notes = new
         case .note(let id, let text): readings.removeValue(forKey: id)?.resume(returning: text.map(PhoneNoteText.text) ?? .gone)
         case .folders(let id, let folders): lookings.removeValue(forKey: id)?.resume(returning: folders)
+        case .projectSettings(let id, let settings): settingsAsks.removeValue(forKey: id)?.resume(returning: settings)
         case .media(let id, let one): mediaAsks.removeValue(forKey: id)?.answer.resume(returning: one)
         case .file(let id, let state): fileAsks.removeValue(forKey: id)?.resume(returning: state)
         case .mediaChanged(let chat): media.changed(chat)
@@ -938,9 +952,10 @@ public final class PhoneLink: Identifiable {
     }
 
     private func endLookings() {
-        let waiting = lookings.values, media = mediaAsks.values, files = fileAsks.values
-        (lookings, mediaAsks, fileAsks) = ([:], [:], [:])
+        let waiting = lookings.values, settings = settingsAsks.values, media = mediaAsks.values, files = fileAsks.values
+        (lookings, settingsAsks, mediaAsks, fileAsks) = ([:], [:], [:], [:])
         waiting.forEach { $0.resume(returning: nil) }
+        settings.forEach { $0.resume(returning: nil) }
         media.forEach { $0.answer.resume(returning: nil) }
         files.forEach { $0.resume(returning: nil) }
     }
@@ -1034,6 +1049,95 @@ public final class PhoneLink: Identifiable {
                 if isThere { forgetEdits(of: chat) { $0.isName == isName } }
             }
         }
+    }
+
+    // MARK: Projects, renamed, muted, put away and set up
+
+    /// One that is there, on a Mac that lets it be changed from here.
+    public func mayChange(project id: UUID) -> Bool { isFresh && changesProjects && mac.projects.contains { $0.id == id } }
+
+    /// Shown at once. Returns why that Mac didn't do it, and it is as before then.
+    public func change(project id: UUID, _ change: ProjectChange) async -> String? {
+        var what = change
+        if case .rename(let words) = change {
+            let name = RemoteNames.oneLine(words, limit: 80)
+            guard !name.isEmpty, name != project(id)?.name else { return nil }
+            what = .rename(name)
+        }
+        editCount += 1
+        let mine = editCount
+        projectEdits[id, default: []].append(ProjectEdit(what: what, number: mine))
+        let problem = await press({ press in
+            switch what {
+            case .rename(let name): .project(id: press, .rename(project: id, name: name))
+            case .mute(let isMuted): .project(id: press, .mute(project: id, isMuted))
+            case .archive: .project(id: press, .archive(project: id))
+            }
+        })
+        if let problem {
+            forgetEdits(ofProject: id) { $0.number == mine }
+            return problem
+        }
+        let seconds = 5 * world.second
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            self?.forgetEdits(ofProject: id) { $0.number == mine }
+        }
+        return nil
+    }
+
+    private func forgetEdits(ofProject id: UUID, where isOver: (ProjectEdit) -> Bool) {
+        guard let kept = projectEdits[id]?.filter({ !isOver($0) }) else { return }
+        projectEdits[id] = kept.isEmpty ? nil : kept
+    }
+
+    private func edited(_ project: RemoteProject) -> RemoteProject? {
+        var project = project
+        for edit in projectEdits[project.id] ?? [] {
+            switch edit.what {
+            case .rename(let name): project.name = name
+            case .mute(let isMuted): project.isMuted = isMuted ? true : nil
+            case .archive: return nil
+            }
+        }
+        return project
+    }
+
+    private func forgetProjectEditsThatAreThere() {
+        for (id, all) in projectEdits {
+            let there = mac.projects.first { $0.id == id }
+            // Only the last of each kind counts: muted and heard again, the list from before says the same.
+            forgetEdits(ofProject: id) { edit in
+                switch edit.what {
+                case .rename: if case .rename(let name)? = all.last(where: { if case .rename = $0.what { true } else { false } })?.what { there?.name == name } else { false }
+                case .mute: if case .mute(let isMuted)? = all.last(where: { if case .mute = $0.what { true } else { false } })?.what { (there?.isMuted == true) == isMuted } else { false }
+                case .archive: there == nil
+                }
+            }
+        }
+    }
+
+    /// How one is set up there now. Nil: no answer, or it isn't open there any more.
+    public func settings(of project: UUID) async -> RemoteProjectSettings? {
+        guard isOn, mayChange(project: project) else { return nil }
+        let id = UUID().uuidString, seconds = 10 * world.second
+        return await withCheckedContinuation { continuation in
+            settingsAsks[id] = continuation
+            ask(.projectSettings(id: id, project: project))
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(seconds))
+                self?.settingsAsks.removeValue(forKey: id)?.resume(returning: nil)
+            }
+        }
+    }
+
+    /// `before`: what was there when it was opened here.
+    public func instruct(_ project: UUID, _ text: String, before: String) async -> String? {
+        await press { .project(id: $0, .instruct(project: project, text, before: before)) }
+    }
+
+    public func pick(model value: String, for option: String, in project: UUID) async -> String? {
+        await press { .project(id: $0, .model(project: project, option: option, value: value)) }
     }
 
     // MARK: Alerts
