@@ -64,6 +64,8 @@ struct FirstRunPage<Below: View, Instead: View>: View {
     @ScaledMetric(relativeTo: .largeTitle) private var titleSize = 36.0
 
     private var shown: FirstRunContent { content ?? last ?? FirstRunContent(scene: FirstRunScene(), text: FirstRunText(title: "", picture: ""), page: "") }
+    /// A closed iPhone Duo without iOS's strip.
+    private var isBesideCamera: Bool { strip == nil && camera?.isLeading == false }
     private var text: FirstRunText { shown.text }
     private var page: String { shown.page }
 
@@ -76,7 +78,7 @@ struct FirstRunPage<Below: View, Instead: View>: View {
             .frame(width: space.size.width, height: space.size.height)
         }
         // A closed iPhone Duo is low, and beside its camera is room for the drawing. (With iOS's strip the page starts at the top anyway.)
-        .padding(.top, strip == nil && camera?.isLeading == false ? -44 : 0)
+        .padding(.top, isBesideCamera ? -44 : 0)
         .background { DottedPaper().ignoresSafeArea() }
         .animation(isCalm ? .easeInOut(duration: 0.2) : .easeOut(duration: 0.45), value: page)
         .animation(.easeInOut(duration: 0.25), value: text)
@@ -99,7 +101,7 @@ struct FirstRunPage<Below: View, Instead: View>: View {
             drawing.padding(.top, 8).padding(.horizontal, 15)
             // The same height on each page: the drawing doesn't jump.
             // (A closed iPhone Duo has no room for a name on two lines. What stands instead of the drawing leaves more for what is below the words.)
-            asHighAsNeeded(alignment: .top, nameWidth: space.height < 700 ? min(space.width, 560) - 52 : nil).frame(height: min(space.height * 0.32, 236) + (hidesDrawing ? 28 : 0), alignment: .top)
+            asHighAsNeeded(alignment: .top, nameWidth: space.height < 700 ? min(space.width, 560) - 52 : nil).frame(height: min(space.height * (isBesideCamera ? 0.25 : 0.32), 236) + (hidesDrawing ? 28 : 0), alignment: .top)
             buttons(keepsRoom: true).padding(.bottom, 8)
         }
         .padding(.horizontal, 11)
