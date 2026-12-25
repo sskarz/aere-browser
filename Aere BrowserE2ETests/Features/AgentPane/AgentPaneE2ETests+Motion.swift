@@ -313,7 +313,7 @@ extension AgentPaneE2ETests {
             model.machines[0].showsAll = true
             section.apply(model, settles: true)
             let sidebar = controller.rootView.sidebar, height = 296 * step
-            let opens = try XCTUnwrap(ghosts(in: section).first), more = try XCTUnwrap(section.moreRows[machine])
+            let opens = try XCTUnwrap(ghosts(in: section).first { !$0.subviews.isEmpty }), more = try XCTUnwrap(section.moreRows[machine])
             XCTAssertLessThanOrEqual(opens.frame.height, sidebar.bounds.height)
             XCTAssertEqual(try start(more).y, -height, accuracy: 0.5, "from where it was")
             XCTAssertEqual(try end(more) - start(more).y, -(try start(opens).y), accuracy: 2, "as far as the edge")
@@ -353,11 +353,32 @@ extension AgentPaneE2ETests {
                 let under = try XCTUnwrap(section.machineViews.last), way = try start(under.heading).y
                 XCTAssertEqual(under.rows.count, 4, "\(showsAll)")
                 for row in under.rows { XCTAssertEqual(try start(row).y, way, accuracy: 0.5, "\(showsAll)") }
+                // Going out of sight it is a picture that goes: AppKit doesn't draw a view that far away.
+                let pictures = ghosts(in: section).filter { $0.subviews.isEmpty }
+                if showsAll {
+                    XCTAssertGreaterThanOrEqual(pictures.count, 5)
+                    for picture in pictures { XCTAssertTrue(glides(picture) && picture.frame.minY < 2 * sidebar.bounds.height) }
+                }
+                XCTAssertEqual(under.heading.alphaValue, showsAll ? 0 : 1)
                 AereMotion.finishAll()
+                XCTAssertEqual(under.heading.alphaValue, 1)
                 assertAtRest(window, "a machine under it, \(showsAll)")
                 _ = section.takeCutAbove()
                 show(NSRect(x: 0, y: section.preferredHeight - 10, width: 10, height: 10))
             }
+
+            // A Space without tabs is no other Space.
+            var content = sidebar.content
+            (content.pinned, content.today, content.project) = ([], [], model)
+            sidebar.apply(content)
+            sidebar.apply(content)
+            AereMotion.finishAll()
+            model.isThisMacFolded = false
+            content.project = model
+            sidebar.apply(content)
+            XCTAssertTrue(glides(try XCTUnwrap(section.machineViews.first).heading))
+            AereMotion.finishAll()
+            assertAtRest(window, "no tabs")
         }
     }
 }

@@ -41,8 +41,19 @@ struct InkPlaces {
         for (id, view) in views where !view.isHidden {
             let place = places[id] ?? known[id].map { InkSettle.Place(frame: $0) }
             if let place, let way = way?(place, view.frame) {
-                run.glide(view, by: CGVector(dx: place.shown.minX - view.frame.minX, dy: way.from), to: way.to, speed: place.speed)
-                run.keepFading(view, from: place)
+                let shift = CGVector(dx: place.shown.minX - view.frame.minX, dy: way.from)
+                run.glide(view, by: shift, to: way.to, speed: place.speed)
+                // It ends out of sight, maybe far: AppKit doesn't draw a view there, wherever its layer is. A picture goes for it.
+                if way.to != 0, !run.reduced, place.shown.intersects(host.visibleRect),
+                   let picture = InkPicture(of: view)?.ghost(view.bounds, frame: view.frame.offsetBy(dx: 0, dy: way.to)) {
+                    view.alphaValue = 0
+                    run.then { view.alphaValue = 1 }
+                    host.addSubview(picture, positioned: .below, relativeTo: host.subviews.first)
+                    run.keep(picture)
+                    run.glide(picture, by: CGVector(dx: shift.dx, dy: shift.dy - way.to), speed: place.speed)
+                } else {
+                    run.keepFading(view, from: place)
+                }
             } else if let place { run.glide(view, from: place) } else { run.arrive(view, from: rise) }
         }
         for ghost in ghosts {
