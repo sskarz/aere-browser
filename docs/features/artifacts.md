@@ -59,7 +59,7 @@ An artifact whose title has every typed word (two letters or more), or whose id 
 
 ## Tools
 
-Offered to every Agent pane chat: `create_artifact`, `update_artifact`, `edit_artifact`, `list_artifacts`, `read_artifact`. In a project, any of its agents may change any of its artifacts. A chat outside projects sees only its own. Threads also get `update_status`, the line under the thread in the panel. There is no delete tool.
+Offered to every Agent pane chat: `create_artifact`, `update_artifact`, `edit_artifact`, `list_artifacts`, `read_artifact`. In a project, any of its agents may change any of its artifacts. A chat outside projects sees only its own and those of the chat it carries on from ([earlier-chat-and-memory.md](earlier-chat-and-memory.md)). Threads also get `update_status`, the line under the thread in the panel. There is no delete tool.
 
 ## Sandbox
 

@@ -1,0 +1,256 @@
+//
+//  EarlierChats.swift
+//  Aere Browser
+//
+//  (2026-12-25) A chat that goes on with another agent (Switch agent, Hand to, a coordinator's new agent, or a saved chat
+//  whose agent couldn't pick it up again) starts in a new session, and a session's history stays with the harness that made
+//  it. So Aere keeps what was said before for the new one: its first message is a short note, and it looks up the rest with
+//  the `earlier_chat` tool (`EarlierChatTool`).
+//
+//  One file for each chat that carries on: `<storage>/Earlier Chats/<the new chat's projectKey>.json`, its parts oldest
+//  first (Claude Code → Codex → Antigravity keeps both earlier ones). It is what was on screen at the switch, without
+//  pictures and files. It goes with its chat, and an earlier chat that the person deletes goes from every file.
+//
+
+import AereAgentKit
+import Foundation
+import os
+
+/// What was said in the chats that one carries on from.
+nonisolated struct EarlierChatRecord: Codable, Equatable, Sendable {
+    /// One message, or a line of what happened.
+    struct Said: Codable, Equatable, Sendable {
+        /// Who said it, as `ProjectMCPTools.sender` names them ("The person: "); empty: a line of Aere's own.
+        var who: String
+        var text: String
+    }
+
+    /// One earlier chat.
+    struct Part: Codable, Equatable, Sendable {
+        /// Its `projectKey`: it goes when that chat is deleted.
+        var key: UUID
+        var agent: String
+        var title: String
+        /// When the next agent took over.
+        var until: Date
+        var rows: [Said]
+    }
+
+    var parts: [Part]
+
+    static let maxRows = 2_000
+    static let maxCharacters = 3_000_000
+
+    /// Without the oldest messages past the limits.
+    func trimmed() -> EarlierChatRecord {
+        var rows = 0, characters = 0
+        var kept: [Part] = []
+        for part in parts.reversed() {
+            var part = part
+            let fits = part.rows.reversed().prefix { row in
+                rows += 1
+                characters += row.text.count
+                return rows <= Self.maxRows && characters <= Self.maxCharacters
+            }
+            part.rows = fits.reversed()
+            if !part.rows.isEmpty { kept.insert(part, at: 0) }
+        }
+        return EarlierChatRecord(parts: kept)
+    }
+}
+
+@MainActor
+enum EarlierChats {
+    /// (Tests) Where the files go instead of the app's storage folder.
+    static var folderOverride: URL? { didSet { found = nil } }
+
+    static var folder: URL {
+        folderOverride ?? AereLaunchOptions.current.isolatedStorageRoot.appendingPathComponent("Earlier Chats", isDirectory: true)
+    }
+
+    private nonisolated static let queue = DispatchQueue(label: "aere.earlierChats", qos: .userInitiated)
+    /// Chats deleted since launch: a write that comes late doesn't bring one back.
+    private nonisolated static let deleted = OSAllocatedUnfairLock(initialState: Set<UUID>())
+
+    /// The chats that carry on from another. Read once: which tools a chat has is asked while its agent connects.
+    private static var carryingOn: Set<UUID> {
+        get {
+            if let found { return found }
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+            let keys = Set(names.filter { $0.hasSuffix(".json") }.compactMap { UUID(uuidString: String($0.dropLast(5))) })
+            found = keys
+            return keys
+        }
+        set { found = newValue }
+    }
+    private static var found: Set<UUID>?
+
+    /// Whether the chat `key` carries on from an earlier one.
+    static func has(_ key: UUID) -> Bool { carryingOn.contains(key) }
+
+    // MARK: Keeping
+
+    /// `next` carries on from `chat` as it is now, and from what that one carried on from. Before `next` starts: its agent
+    /// is told of its tools once.
+    static func carry(from chat: AgentPaneChat, to next: AgentPaneChat) {
+        carry(ProjectChatStore.stored(chat.entriesToSave, limit: AgentPaneChat.maxEntries), key: chat.projectKey, kind: chat.choice.kind,
+              title: ProjectSpaces.title(of: chat), to: next.projectKey)
+    }
+
+    /// The same from a saved chat's rows. `key` and `to` are the same for a chat that goes on in a new session.
+    static func carry(_ entries: [ProjectChatRecord.Entry], key: UUID, kind: AgentPaneAgentKind, title: String, to: UUID) {
+        var own = entries[...]
+        // The rows above the note it began with are in its file already (a coordinator shows them again).
+        if has(key), let note = entries.lastIndex(where: { $0.type == "user" && isNote(from: $0.from) }) { own = entries[note...] }
+        let agent = AereAgent(kind: kind).displayName
+        let rows = own.compactMap { row(of: $0, agent: agent) }
+        guard has(key) || !rows.isEmpty else { return }
+        carryingOn.insert(to)
+        let part = EarlierChatRecord.Part(key: key, agent: agent, title: title, until: Date(), rows: rows)
+        let old = file(of: key), new = file(of: to), folder = folder
+        queue.async {
+            let gone = deleted.withLock { $0 }
+            guard !gone.contains(to) else { return }
+            let record = EarlierChatRecord(parts: ((read(old)?.parts ?? []) + [part]).filter { !gone.contains($0.key) }).trimmed()
+            write(record, to: new, in: folder)
+        }
+    }
+
+    /// Whether a message from `from` is the note a chat that carries on begins with.
+    static func isNote(from: String?) -> Bool {
+        guard let from else { return false }
+        return from.hasPrefix(switchSource) || from.hasSuffix(handOffSource) || from == AgentPaneChat.summarySource || from == coordinatorSource
+    }
+
+    static let switchSource = "your chat with "
+    static let handOffSource = " (hand-off)"
+    static let coordinatorSource = "Aere · a summary of the chat so far"
+
+    /// The chat goes on under another key (a chat outside projects gets its own with its session).
+    static func move(from old: UUID, to new: UUID) {
+        guard old != new, has(old) else { return }
+        carryingOn.remove(old)
+        carryingOn.insert(new)
+        let from = file(of: old), to = file(of: new)
+        queue.async {
+            try? FileManager.default.removeItem(at: to)
+            try? FileManager.default.moveItem(at: from, to: to)
+        }
+    }
+
+    /// Another chat has taken this one's place and has all of it (a coordinator with a new agent).
+    static func drop(_ key: UUID) {
+        guard carryingOn.remove(key) != nil else { return }
+        let file = file(of: key)
+        queue.async { try? FileManager.default.removeItem(at: file) }
+    }
+
+    /// The chats were deleted for good: what they carried on from goes, and what others kept of them.
+    static func forget(_ keys: some Sequence<UUID>) {
+        let gone = Set(keys)
+        guard !gone.isEmpty else { return }
+        deleted.withLock { $0.formUnion(gone) }
+        guard !carryingOn.isEmpty else { return }
+        carryingOn.subtract(gone)
+        let folder = folder, others = carryingOn.map { (key: $0, file: file(of: $0)) }, own = gone.map(file(of:))
+        queue.async {
+            own.forEach { try? FileManager.default.removeItem(at: $0) }
+            var emptied: Set<UUID> = []
+            for (key, file) in others {
+                guard let record = read(file) else { continue }
+                let kept = EarlierChatRecord(parts: record.parts.filter { !gone.contains($0.key) })
+                guard kept != record else { continue }
+                write(kept, to: file, in: folder)
+                if kept.parts.isEmpty { emptied.insert(key) }
+            }
+            guard !emptied.isEmpty else { return }
+            Task { @MainActor in carryingOn.subtract(emptied) }
+        }
+    }
+
+    // MARK: Reading
+
+    static func record(_ key: UUID) async -> EarlierChatRecord? {
+        guard has(key) else { return nil }
+        let file = file(of: key)
+        return await withCheckedContinuation { continuation in queue.async { continuation.resume(returning: read(file)) } }
+    }
+
+    /// The chats that `key` carries on from.
+    static func keys(before key: UUID) async -> Set<UUID> {
+        Set((await record(key)?.parts ?? []).map(\.key)).subtracting([key])
+    }
+
+    /// Waits, blocking, for what is being written (at quit, so a delete is really done; and for tests).
+    nonisolated static func flushNow() { queue.sync {} }
+
+    static func resetForTests() {
+        flushNow()
+        found = nil
+        deleted.withLock { $0 = [] }
+    }
+
+    nonisolated static let keptFor: TimeInterval = 90 * 24 * 60 * 60
+
+    /// Once a launch: files of chats Aere doesn't list any more go after a while.
+    static func tidy(listed: Set<UUID>, now: Date = Date()) {
+        let unlisted = carryingOn.subtracting(listed).map(file(of:))
+        guard !unlisted.isEmpty else { return }
+        queue.async {
+            for file in unlisted {
+                let date = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date
+                if let date, now.timeIntervalSince(date) > keptFor { try? FileManager.default.removeItem(at: file) }
+            }
+        }
+    }
+
+    // MARK: Files
+
+    private static func file(of key: UUID) -> URL { folder.appendingPathComponent("\(key.uuidString).json") }
+
+    private nonisolated static func read(_ file: URL) -> EarlierChatRecord? {
+        (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(EarlierChatRecord.self, from: $0) }
+    }
+
+    /// Whole conversations: only the person's account may read them, as `ProjectChatStore`'s.
+    private nonisolated static func write(_ record: EarlierChatRecord, to file: URL, in folder: URL) {
+        let files = FileManager.default
+        guard !record.parts.isEmpty else {
+            try? files.removeItem(at: file)
+            return
+        }
+        guard let data = try? JSONEncoder().encode(record) else { return }
+        try? files.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try? data.write(to: file, options: .atomic)
+        try? files.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+    }
+
+    // MARK: Rows
+
+    private static func row(of entry: ProjectChatRecord.Entry, agent: String) -> EarlierChatRecord.Said? {
+        switch entry.type {
+        case "user":
+            let note = entry.note.map { "\n" + ProjectMCPTools.forwardNoteLine($0) } ?? ""
+            return .init(who: ProjectMCPTools.sender(entry.from), text: entry.text + note)
+        case "agent": return entry.text.isEmpty ? nil : .init(who: "\(agent): ", text: entry.text)
+        case "card": return entry.card.flatMap(line).map { .init(who: "", text: $0) }
+        default: return entry.text.isEmpty ? nil : .init(who: "", text: entry.text)
+        }
+    }
+
+    /// What a card says, for one that is part of what was said or done.
+    private static func line(_ card: AgentPaneCard) -> String? {
+        switch card.kind {
+        case .threadStarted(_, let label, let agent, let title): "Thread \(label) started with \(AereAgent(kind: agent).displayName): \(title)"
+        case .asked(_, let name, let text): "Message to \(name): \(text)"
+        case .forwarded(_, let name): "The person's message was forwarded to \(name)."
+        case .report(_, let from, let text): "Report from \(from) (an agent, not the person): \(text)"
+        case .ended(_, let from, let text, let how): "\(from) (an agent, not the person), \(how.lowercased()): \(text)"
+        case .plan(let items): "Proposed threads: " + items.map { "\($0.title)\($0.started.map { " (started as \($0))" } ?? "")" }.joined(separator: "; ")
+        case .artifact(let card):
+            card.artifact == nil || card.state == .refused ? nil : "\(card.state == .updated ? "Updated" : "Made") artifact \(card.handle) · \(card.title), v\(card.version)"
+        case .answered(_, let answers): "The person answered: " + answers.map { "\($0.topic): \($0.line)" }.joined(separator: "; ")
+        case .reportedBack, .permission, .away, .catchUp, .question, .projectServers: nil
+        }
+    }
+}

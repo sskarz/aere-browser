@@ -31,13 +31,15 @@ import Foundation
 
 /// Who made a save. Aere fills it in from the chat that called the tool: an agent can't choose it.
 nonisolated struct ProjectMemoryAuthor: Codable, Equatable, Hashable, Sendable {
-    /// "the person", "coordinator", "t3", "tidy"
+    /// "the person", "coordinator", "t3", "tidy", "chat"
     var label: String
     /// The agent's name ("Claude Code"); nil for the person.
     var agent: String?
 
     static let person = ProjectMemoryAuthor(label: "the person", agent: nil)
     static let tidyLabel = "tidy"
+    /// A chat outside projects.
+    static let chatLabel = "chat"
 
     var isPerson: Bool { self == Self.person }
     var isTidy: Bool { label == Self.tidyLabel }
@@ -506,7 +508,7 @@ nonisolated enum ProjectMemoryStore {
     }
 
     static let ruleRefusal = "Only the person makes rules. A note with type: rule needs source: with the person's exact "
-        + "words from this project's chats (at least \(minQuoteCharacters) characters, as they wrote them), and the note's "
+        + "words from their chats here (at least \(minQuoteCharacters) characters, as they wrote them), and the note's "
         + "text must be those words (at most a label like \"Rule: \" before them); otherwise save it as an ordinary "
         + "note, without type: rule."
 
@@ -518,8 +520,8 @@ nonisolated enum ProjectMemoryStore {
                                     personTexts: [String]) -> ProjectMemoryRefusal? {
         if by.isPerson { return nil }
         if wasRule {
-            return ProjectMemoryRefusal("This note is the person's rule: only the person changes it (in the project's Memory "
-                                        + "section). Tell them what you think should change.")
+            return ProjectMemoryRefusal("This note is the person's rule: only the person changes it. "
+                                        + "Tell them what you think should change.")
         }
         guard new.isRule else { return nil }
         if by.isTidy { return ProjectMemoryRefusal("The tidy can't make a rule: leave rules to the person.") }

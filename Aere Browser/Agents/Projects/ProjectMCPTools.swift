@@ -58,7 +58,9 @@ enum ProjectMCPTools {
     static func names(for id: AgentSessionID?) -> [String] {
         // (Project memory, part 3) The background tidy's hidden session: its memory and two read-only views of the chats.
         if ProjectMemoryTidy.isTidy(id) { return ProjectMemoryTidy.toolNames }
-        guard let id, let chat = ProjectSpaces.chat(withSession: id), chat.projectSpaceID != nil else { return [] }
+        guard let id, let chat = ProjectSpaces.chat(withSession: id) else { return [] }
+        // (2026-12-25) Outside projects only the memory of those chats.
+        guard chat.projectSpaceID != nil else { return ChatMemory.isOffered(to: chat) ? [ProjectMemoryTool.name] : [] }
         // (Project memory, 2026-12-17) Both roles keep the project's memory.
         let base = (chat.isCoordinator ? coordinatorTools : threadTools) + [ProjectMemoryTool.name]
         return hasOwnQuestionTool(chat.choice.kind) ? base : base + [askTool]
@@ -76,7 +78,8 @@ enum ProjectMCPTools {
     static func hasOwnQuestionTool(_ kind: AgentPaneAgentKind) -> Bool { kind == .claude }
 
     static func definitions(for id: AgentSessionID?) -> [[String: Any]] {
-        let isCoordinator = id.flatMap(ProjectSpaces.chat(withSession:))?.isCoordinator ?? false
+        let chat = id.flatMap(ProjectSpaces.chat(withSession:)), isCoordinator = chat?.isCoordinator ?? false
+        if let chat, chat.projectSpaceID == nil { return names(for: id).map { _ in ChatMemory.definition() } }
         return names(for: id).map { definition($0, forCoordinator: isCoordinator) }
     }
 
@@ -86,10 +89,11 @@ enum ProjectMCPTools {
     /// when to hand work to threads. Without it the tools were the only sign of being a coordinator, so an Antigravity
     /// coordinator asked to find events across many stores searched them all itself. It names no tool the session
     /// isn't offered, and doesn't depend on any setting: the coordinator starts threads itself.
-    /// Fixed text, nothing the person or a page wrote; nil outside a project.
+    /// Fixed text, nothing the person or a page wrote. Outside a project only the memory's sentence (`ChatMemory`).
     static func roleInstructions(for id: AgentSessionID?) -> String? {
         if ProjectMemoryTidy.isTidy(id) { return ProjectMemoryTidy.role }
-        guard let id, let chat = ProjectSpaces.chat(withSession: id), chat.projectSpaceID != nil else { return nil }
+        guard let id, let chat = ProjectSpaces.chat(withSession: id) else { return nil }
+        guard chat.projectSpaceID != nil else { return ChatMemory.role(for: chat) }
         guard !chat.isCoordinator else { return coordinatorRole }
         // (2026-12-18, thread safety) Where this thread works, after the fixed role: its own copy stands for the real folder.
         return threadRole + (ProjectThreadSafety.placeSentence(of: chat).map { " " + $0 } ?? "")
@@ -281,7 +285,12 @@ enum ProjectMCPTools {
             guard ProjectMemoryTidy.toolNames.contains(name) else { return error("The memory tidy can use only memory, list_chats and search_chats.") }
             return await ProjectMemoryTidy.call(name, arguments: arguments, run: run)
         }
-        guard let chat = ProjectSpaces.chat(withSession: id), let space = chat.projectSpaceID else {
+        let chat = ProjectSpaces.chat(withSession: id)
+        if name == ProjectMemoryTool.name, let chat, chat.projectSpaceID == nil, let owner = ChatMemory.owner(of: chat) {
+            guard ChatMemory.isOffered(to: chat) else { return error(ChatMemory.off) }
+            return await ProjectMemoryTool.call(arguments, chat: chat, space: owner)
+        }
+        guard let chat, let space = chat.projectSpaceID else {
             return error("This chat isn't part of an Aere project, so it has no project tools.")
         }
         guard names(for: id).contains(name) else {

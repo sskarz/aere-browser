@@ -114,7 +114,7 @@ final class ProjectMemoryUnitTests: AereUnitTestCase {
         try Data(note("Forged", "Edited by hand").utf8).write(to: root.appendingPathComponent("forged.md"))
         shown = try XCTUnwrap(ProjectMemoryStore.note("forged.md", in: root)?.note)
         XCTAssertNil(shown.by)
-        let view = ProjectMemoryTool.view(.file("forged.md"), root: root, staged: false)
+        let view = ProjectMemoryTool.view(.file("forged.md"), root: root, head: ProjectMemoryTool.projectHead)
         XCTAssertTrue(view.text.contains("outside Aere"), view.text)
         XCTAssertTrue(view.text.contains("<untrusted nonce="), "what agents wrote is fenced as data")
     }

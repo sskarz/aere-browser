@@ -1,0 +1,82 @@
+@testable import Aere_Browser
+import AppKit
+import Foundation
+import XCTest
+
+/// (2026-12-25) Settings ▸ AI Agents ▸ "Remember across chats": the switch, and the notes the person writes, opens, renames,
+/// removes and puts back.
+extension AgentSettingsE2ETests {
+    func testThePersonManagesWhatAgentsRememberAcrossChats() async throws {
+        relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        AereSettings.shared.setAgentsEnabled(true)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("memory-settings-\(UUID().uuidString)", isDirectory: true)
+        ProjectMemoryTool.folderOverride = folder
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                ProjectMemoryTool.folderOverride = nil
+                ProjectMemoryTool.resetForTests()
+            }
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let (window, tabs) = openAgentsSettings(advanced: false, sites: false)
+        let page = try page(in: window)
+        func press(_ id: String) { XCTAssertTrue(driver.pressElement(identifier: id, in: window), id) }
+
+        try scenario("on by default, and one press turns it off") {
+            let remember = try XCTUnwrap(driver.findView(identifier: "aere.settings.agents.remember", in: window) as? ScribbleToggle)
+            XCTAssertTrue(remember.isOn)
+            remember.performClick(nil)
+            XCTAssertFalse(AereSettings.shared.agentsRemember)
+            remember.performClick(nil)
+            XCTAssertTrue(AereSettings.shared.agentsRemember)
+        }
+
+        let memory = page.memory
+        let owner = try XCTUnwrap(memory.profileID)
+        let root = ProjectMemoryTool.folder(for: owner)
+
+        try scenario("the notes unfold, empty at first") {
+            XCTAssertEqual(agentValue("aere.settings.agents.notesToggle", in: window), "hidden")
+            XCTAssertFalse(isShown("aere.settings.agents.notes", in: window))
+            press("aere.settings.agents.notesToggle")
+            XCTAssertEqual(agentValue("aere.settings.agents.notesToggle", in: window), "shown")
+            XCTAssertTrue(isShown("aere.settings.agents.notesEmpty", in: window))
+            XCTAssertFalse(isShown("aere.settings.agents.notesForget", in: window))
+        }
+
+        try scenario("a note of the person's") {
+            press("aere.settings.agents.noteAdd")
+            let card = try XCTUnwrap(memory.cardLayer?.card as? ProjectMemoryEditorCard)
+            card.nameBox.field.stringValue = "Units"
+            card.descriptionBox.field.stringValue = "Which units the person uses"
+            card.bodyBox.text = "Metric."
+            card.saveClicked()
+            XCTAssertNil(memory.cardLayer, "saved and closed")
+            XCTAssertEqual(ProjectMemoryStore.note("units.md", in: root)?.note.by, .person)
+            XCTAssertEqual(memory.rows.map(\.item.name), ["Index", "Units"])
+            XCTAssertFalse(isShown("aere.settings.agents.notesEmpty", in: window))
+        }
+
+        try await scenario("an agent's note shows who saved it; deleting has Undo") {
+            let claude = ProjectMemoryAuthor(label: ProjectMemoryAuthor.chatLabel, agent: "Claude Code")
+            _ = try ProjectMemoryStore.create("tone.md", text: "---\nname: Tone\ndescription: How the person writes\n---\nPlain.\n",
+                                              by: claude, in: root).get()
+            ProjectMemoryTool.changed(owner)
+            let row = try XCTUnwrap(memory.rows.first { $0.item.file == "tone.md" })
+            XCTAssertTrue(row.item.line.hasPrefix("Saved by Claude Code"), row.item.line)
+            tabs.layoutSubtreeIfNeeded()
+            await pause(0.3)
+            saveSnapshot(window: window, "agents-memory-notes-light")
+            row.onDelete?()
+            XCTAssertNil(ProjectMemoryStore.read("tone.md", in: root))
+            XCTAssertEqual(memory.noteCount, 1)
+        }
+
+        scenario("folded again, the button says how many") {
+            press("aere.settings.agents.notesToggle")
+            XCTAssertFalse(isShown("aere.settings.agents.notes", in: window))
+            XCTAssertEqual((driver.findView(identifier: "aere.settings.agents.notesToggle", in: window) as? NSButton)?.title, "1 note ›")
+        }
+        closeUIWindows()
+    }
+}

@@ -173,7 +173,7 @@ enum ArtifactCards {
     }
 
     /// The card a finished create_artifact, update_artifact or edit_artifact call of a replayed chat had: what its
-    /// result says ("Saved a4 · …", v2), if this chat made it and it is still there.
+    /// result says ("Saved a4 · …", v2), if this chat (or one it carries on from) made it and it is still there.
     static func replayed(_ call: AgentChatToolCall, chat: AgentPaneChat) -> ArtifactCard? {
         guard let tool = tool(of: call), call.status == .completed, let output = call.output, let maker = ArtifactMCPTools.maker(of: chat),
               let found = output.range(of: #"Saved a[0-9]+ [^\n]{0,400}?v[0-9]+"#, options: .regularExpression) else { return nil }
@@ -181,7 +181,7 @@ enum ArtifactCards {
         let handle = String(words.dropFirst("Saved ".count).prefix { $0 != " " })
         guard let version = Int(words.reversed().prefix { $0.isNumber }.reversed().map(String.init).joined()),
               let artifact = AereArtifacts.artifact(named: handle, projectID: maker.projectID, profileID: maker.profileID),
-              artifact.chatKey == maker.chatKey else { return nil }
+              artifact.chatKey == maker.chatKey || (maker.projectID == nil && EarlierChats.has(chat.projectKey)) else { return nil }
         return ArtifactCard(state: tool == "create_artifact" ? .saved : .updated, artifact: artifact.id, handle: handle, title: artifact.title,
                             kind: artifact.kind, version: version, by: by(maker),
                             note: tool == "create_artifact" ? "" : AereArtifacts.version(version, of: artifact.id)?.note ?? "")

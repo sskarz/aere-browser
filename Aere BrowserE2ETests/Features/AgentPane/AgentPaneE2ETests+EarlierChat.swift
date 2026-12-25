@@ -1,0 +1,127 @@
+@testable import Aere_Browser
+import AereAgentKit
+import AppKit
+import Foundation
+import XCTest
+
+/// (2026-12-25) What sticks with Aere whichever agent runs: after a switch the new agent looks up the whole earlier chat
+/// (`EarlierChats`), and chats outside projects share a memory (`ChatMemory`). Asked through Aere's own MCP server.
+extension AgentPaneE2ETests {
+    /// Folders of the test's own, for the records and the notes.
+    private func useOwnFolders() {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("earlier-e2e-\(UUID().uuidString)", isDirectory: true)
+        EarlierChats.resetForTests()
+        EarlierChats.folderOverride = folder.appendingPathComponent("Earlier Chats", isDirectory: true)
+        ProjectMemoryTool.folderOverride = folder.appendingPathComponent("Memory", isDirectory: true)
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                EarlierChats.resetForTests()
+                EarlierChats.folderOverride = nil
+                ProjectMemoryTool.folderOverride = nil
+                ProjectMemoryTool.resetForTests()
+            }
+            try? FileManager.default.removeItem(at: folder)
+        }
+    }
+
+    private func instructions(_ probe: ProjectMCPProbe) async -> String {
+        let hello = await projectRequest(probe, "initialize", ["protocolVersion": "2025-06-18"])
+        return ((hello?["result"] as? [String: Any])?["instructions"] as? String) ?? ""
+    }
+
+    private func switchAgent(to kind: AgentPaneAgentKind, _ rig: PaneRig, _ panes: AgentPaneController, _ window: NSWindow) async throws -> AgentPaneChat {
+        let count = panes.chats.count
+        _ = try paneOpenMenu("agent", in: window)
+        paneClick(try paneFind("aere.agentPane.agent.\(kind.rawValue)", in: window), in: window)
+        let switched = await waitUntil(timeout: 8) {
+            panes.chats.count == count + 1 && panes.chat?.choice.kind == kind && panes.chat?.phase == .ready && (panes.chat?.entries.count ?? 0) >= 2
+        }
+        XCTAssertTrue(switched, "\(panes.chats.map(\.choice.kind))")
+        return try XCTUnwrap(panes.chat)
+    }
+
+    func testAfterASwitchTheNewAgentReadsTheWholeEarlierChat() async throws {
+        useOwnFolders()
+        let rig = paneRig()
+        rig.launcher.choiceList = [AgentPaneAgentKind.claude, .codex].map {
+            AgentPaneAgentChoice(kind: $0, displayName: $0 == .claude ? "Claude Code" : "Codex", isAvailable: true, unavailableReason: nil, models: [])
+        }
+        let (controller, window) = try paneWindow()
+        let panes = controller.agentPaneController
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        try await paneSend("rename the export button", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        try await paneSend("and make it blue", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        let first = try XCTUnwrap(panes.chat)
+        let before = await projectToolNames(try projectMCP(first))
+        XCTAssertFalse(before.contains(EarlierChatTool.name), "nothing came before this chat")
+
+        let codex = try await switchAgent(to: .codex, rig, panes, window)
+        XCTAssertTrue(AgentPaneController.lastSwitchPrivacyLine?.contains("whatever it looks up in this chat") == true)
+        XCTAssertTrue(EarlierChats.has(codex.projectKey), "under the key the chat got with its session")
+        let mcp = try projectMCP(codex)
+        let said = await instructions(mcp)
+        XCTAssertTrue(said.contains(EarlierChatTool.role), said)
+        let names = await projectToolNames(mcp)
+        XCTAssertEqual(names.last, EarlierChatTool.name)
+        let read = await projectCall(mcp, EarlierChatTool.name)
+        XCTAssertFalse(read.isError, read.text)
+        XCTAssertTrue(read.text.contains("1. The person: rename the export button"), read.text)
+        XCTAssertTrue(read.text.contains("and make it blue"), "not only what the note says")
+        let found = await projectCall(mcp, EarlierChatTool.name, ["query": "BLUE"])
+        XCTAssertTrue(found.text.contains("and make it blue"), found.text)
+        XCTAssertFalse(found.text.contains("rename the export button"))
+
+        // Back again: both earlier chats, and the note says what the person asked, not what Aere's last note said.
+        let back = try await switchAgent(to: .claude, rig, panes, window)
+        let note = try XCTUnwrap(back.entries.first.flatMap { entry -> String? in
+            if case .user(let text, _) = entry.kind { text } else { nil }
+        })
+        XCTAssertTrue(note.contains("What it was asked:\nrename the export button"), note)
+        XCTAssertEqual(note.components(separatedBy: "Picking up from").count, 2, note)
+        let backMCP = try projectMCP(back)
+        let all = await projectCall(backMCP, EarlierChatTool.name)
+        XCTAssertTrue(all.text.contains("with Claude Code") && all.text.contains("with Codex"), all.text)
+
+        // The first chat is deleted: nobody can look it up any more.
+        EarlierChats.forget([first.projectKey])
+        let gone = await projectCall(backMCP, EarlierChatTool.name, ["query": "blue"])
+        XCTAssertFalse(gone.text.contains("make it blue"), gone.text)
+    }
+
+    func testChatsOutsideProjectsShareAMemoryUntilItIsSwitchedOff() async throws {
+        useOwnFolders()
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        addTeardownBlock { MainActor.assumeIsolated { AereSettings.shared.setAgentsRemember(true) } }
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        try await paneSend("hello", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        let chat = try XCTUnwrap(controller.agentPaneController.chat)
+        let mcp = try projectMCP(chat)
+        let empty = await instructions(mcp)
+        XCTAssertTrue(empty.hasPrefix(ChatMemory.roleWhenEmpty + "\n\n" + AgentMCPServer.chatShows), empty)
+        let names = await projectToolNames(mcp)
+        XCTAssertTrue(names.contains(ProjectMemoryTool.name))
+        XCTAssertFalse(names.contains("list_threads"))
+        let saved = await projectCall(mcp, ProjectMemoryTool.name, [
+            "command": "create", "path": "/memories/units.md",
+            "file_text": "---\nname: Units\ndescription: Which units the person uses\n---\nMetric.\n"])
+        XCTAssertFalse(saved.isError, saved.text)
+
+        // Another chat of the same profile sees it and is told to look.
+        let next = try projectMCP(chat)
+        let told = await instructions(next)
+        XCTAssertTrue(told.hasPrefix(ChatMemory.role), told)
+        let view = await projectCall(next, ProjectMemoryTool.name, ["command": "view", "path": "/memories/units.md"])
+        XCTAssertTrue(view.text.contains("Metric."), view.text)
+
+        AereSettings.shared.setAgentsRemember(false)
+        let refused = await projectCall(next, ProjectMemoryTool.name, ["command": "view", "path": "/memories"])
+        XCTAssertTrue(refused.isError)
+        XCTAssertTrue(refused.text.contains("turned memory across chats off"), refused.text)
+        let off = await projectToolNames(try projectMCP(chat))
+        XCTAssertFalse(off.contains(ProjectMemoryTool.name), "a new chat isn't offered it")
+    }
+}

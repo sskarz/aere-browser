@@ -54,9 +54,11 @@ extension AgentPaneController {
                 let summary = ProjectCoordinator.summary(of: record.entries, project: project.name, role: .coordinator)
                 let next = startChat(choice, workplace: place,
                                      project: AgentProjectStart(spaceID: project.id, isCoordinator: true,
-                                                                firstMessage: (summary, "Aere · a summary of the chat so far")))
+                                                                firstMessage: (summary, EarlierChats.coordinatorSource)))
                 // (Review) The old record goes only once the new chat is there.
                 if let next {
+                    EarlierChats.carry(record.entries, key: record.key, kind: record.kind, title: record.title ?? project.name, to: next.projectKey)
+                    EarlierChats.drop(record.key)
                     showSaved(record.entries, in: next)
                     next.earlierSessions = record.allSessions
                     ProjectChatStore.remove(record.key)

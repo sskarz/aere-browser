@@ -3220,11 +3220,11 @@ final class AgentPaneController {
     func switchAgent(of chat: AgentPaneChat, to choice: AgentPaneAgentChoice) {
         guard let browser else { return }
         // The transcript puts "From " in front of `from` itself (it read "From From your chat with …").
-        let from = "your chat with \(chat.choice.displayName)"
+        let from = EarlierChats.switchSource + chat.choice.displayName
         // (PR 2 review) As Hand to: the note can be edited first, and the first time it says where the note goes.
         let told = chat.projectSpaceID.map { ProjectSpaces.hasToldAboutHandOff($0) }
             ?? AereSettings.shared.defaults.bool(forKey: Self.toldAboutSwitchKey)
-        let privacy = told ? nil : "The note goes to \(choice.displayName), and so to its provider, like anything you send it."
+        let privacy = told ? nil : BrowserWindowController.handOffPrivacyLine(choice)
         Self.lastSwitchPrivacyLine = privacy
         Task { [weak self] in
             guard let note = await browser.askForHandOffNote(BrowserWindowController.handOffNote(for: chat), to: choice,
@@ -3264,6 +3264,7 @@ final class AgentPaneController {
                 // (PR 4) One coordinator per project: the new agent carries on with the chat so far shown and the note
                 // as its first message; the earlier coordinator ends.
                 let earlier = ProjectChatStore.stored(chat.entries)
+                let said = ProjectChatStore.stored(chat.entriesToSave, limit: AgentPaneChat.maxEntries), title = ProjectSpaces.title(of: chat)
                 let oldKey = chat.projectKey
                 let afar = chat.takeWaitingFromAfar()
                 self.closeChat(chat, ask: false, reselect: false)  // (its record is saved with its session)
@@ -3274,6 +3275,8 @@ final class AgentPaneController {
                 // (Review) The earlier chat's record goes only once the new one is there (else the project page
                 // carries it on from a summary next time).
                 if let next {
+                    EarlierChats.carry(said, key: oldKey, kind: chat.choice.kind, title: title, to: next.projectKey)
+                    EarlierChats.drop(oldKey)
                     next.restoredEntries = ProjectChatStore.kinds(earlier)
                     next.earlierSessions = sessions
                     _ = next.takeFromAfar(afar, afterNote: true)
@@ -3293,6 +3296,7 @@ final class AgentPaneController {
             } else {
                 next = self.startChat(choice, workplace: place, firstMessage: (note, from), profileID: chat.profileID)
             }
+            if let next { EarlierChats.carry(from: chat, to: next) }
             if let typed { self.giveDraft(typed, to: next ?? chat) }
         }
     }
@@ -3457,7 +3461,7 @@ final class AgentPaneController {
     /// Try again presses (tests).
     private(set) var retries = 0
 
-    static let toldAboutSwitchKey = "aere.agentPane.toldAboutSwitch"
+    static let toldAboutSwitchKey = "aere.agentPane.toldAboutSwitch.wholeChat"
     /// The provider line the last switch sheet showed (tests).
     private(set) static var lastSwitchPrivacyLine: String?
 
@@ -4449,6 +4453,9 @@ enum AgentPaneFeature {
                 await ProjectKit.finishForgetting()
                 await ProjectSkills.tidyCopies()
                 ProjectPlugins.tidy()
+                await ProjectChatStore.waitUntilLoaded()
+                EarlierChats.tidy(listed: ProjectChatStore.keys.union(AgentPaneRecentChats.load().map(\.wireKey))
+                    .union(ProjectSpaces.allChats.map(\.projectKey)))
             }
         }
         ProjectSpaces.install()

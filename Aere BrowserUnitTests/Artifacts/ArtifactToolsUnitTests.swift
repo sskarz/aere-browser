@@ -647,16 +647,16 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         let saved = ProjectSkill.homeOverride
         defer { ProjectSkill.homeOverride = saved }
         ProjectSkill.homeOverride = nil
-        XCTAssertNil(ArtifactSkill.install(for: .codex), "the test host never writes the real home")
+        XCTAssertNil(ArtifactSkill.file.install(for: .codex), "the test host never writes the real home")
         let file = scratch.appendingPathComponent(".agents/skills/aere-artifacts/SKILL.md")
-        XCTAssertNotNil(ArtifactSkill.install(for: .codex, home: scratch))
+        XCTAssertNotNil(ArtifactSkill.file.install(for: .codex, home: scratch))
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), ArtifactSkill.text)
         // An earlier Aere's copy is brought up to date; a file of someone else's is left alone.
         try Data("---\nname: aere-artifacts\nold".utf8).write(to: file)
-        ArtifactSkill.migrateInstalled(home: scratch)
+        ArtifactSkill.file.migrateInstalled(home: scratch)
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), ArtifactSkill.text)
         try Data("mine".utf8).write(to: file)
-        ArtifactSkill.migrateInstalled(home: scratch)
+        ArtifactSkill.file.migrateInstalled(home: scratch)
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "mine")
     }
 }

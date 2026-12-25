@@ -1,0 +1,58 @@
+# What sticks with Aere, whichever agent runs
+
+(2026-12-25, Sanskar: "no matter what harness you use that kind of stuff sticks with" Aere) Each harness keeps a chat's
+history and its own memories in a folder of its own, where no other harness looks. What belongs to the person stays with Aere:
+
+| What | Where it is | Who reads it |
+|---|---|---|
+| Artifacts | Aere ([artifacts.md](artifacts.md)) | every agent of the project; outside projects the chat, and one that carries on from it |
+| A project's instructions, memory, files, skills | Aere ([project-memory.md](project-memory.md), [project-instructions.md](project-instructions.md)) | every agent of the project |
+| The chat before a switch of agent | Aere, this page | the chat that carries on from it |
+| Memory of chats outside projects | Aere, this page | every agent of that profile's chats outside projects |
+| Files in the folder, `AGENTS.md`, `CLAUDE.md` | the folder | whoever works there |
+| A harness's own memory, plans and settings | the harness | only that harness; Aere never reads or changes them |
+
+## The earlier chat
+
+A chat that goes on with another agent (Switch agent, Hand to, a coordinator's new agent), or in a new session because its own
+couldn't be opened again, begins with Aere's short summary. The rest is in the `earlier_chat` tool:
+
+- `EarlierChats` keeps `<storage>/Earlier Chats/<the new chat's key>.json` (folder 0700, file 0600): what was on screen at the
+  switch, without pictures and files, one part for each earlier chat, oldest first. Claude Code → Codex → Antigravity keeps both.
+  At most 2,000 messages and 3 million characters; the oldest go first.
+- `EarlierChatTool` reads: no argument gives the latest messages, `before` pages back, `query` finds messages with all of its
+  words, `message` shows one whole. Answers are at most 12,000 characters, inside `<untrusted nonce=…>`: a record, not
+  instructions.
+- Only a chat that carries on is offered it, from its first connection on. The summary and one line of the server's instructions
+  name it. Every other chat's tool list stays the same bytes.
+- The first time, the sheet says that the note goes to the new agent's provider, and so does whatever it looks up.
+- Artifacts of the earlier chats stay in reach of a chat outside projects (`ArtifactMaker.owns`).
+- **It goes with its chats.** Deleting a chat takes its record, and takes that chat out of every other record. A record whose chat
+  Aere no longer lists goes after 90 days.
+
+The summary (`BrowserWindowController.handOffNote`) says what was asked first and last and where it got to. A chat that itself
+began with a summary passes on the first request, not Aere's words about it.
+
+## Memory across chats outside projects
+
+The same notes, limits, checks and `memory` tool as a project's ([project-memory.md](project-memory.md)), one set for each
+profile, in `<storage>/Project Memory/<profile id>/`. A profile that is deleted takes its notes along.
+
+- **Settings ▸ AI Agents ▸ "Remember across chats"** (`aere.agents.remember`, on by default). Off: new chats aren't offered the
+  tool, calls from running ones are refused, and the notes stay. "N notes ›" beside it unfolds them: open, New Note…, rename, delete
+  with Undo, put back an earlier version, Forget Everything….
+- **How agents know.** One short line at the start of the server's instructions (Codex shows about the first 330 characters, and
+  the line on pictures comes right after it), the tool's description, and the `aere-memory` skill. While there are no notes the line
+  doesn't ask agents to look: that would be a call for nothing in each chat.
+- **No background tidy.** Nothing here runs by itself.
+- A note is signed "Saved by Claude Code". A call doesn't say whose memory it is, so its steps and cards say "Aere's memory".
+
+## Aere Agents on iPhone
+
+Agents run on the Mac, so a chat started on the phone has both parts already.
+
+## Tests
+
+- Unit: `EarlierChatUnitTests`, `ChatMemoryUnitTests`, `ContextBudgetUnitTests` (budgets, the plain chat's fixture),
+  `AgentDisconnectUnitTests` (the skill's hash; Disconnect takes it out).
+- E2E: `AgentPaneE2ETests+EarlierChat`, `AgentSettingsE2ETests+Memory`.

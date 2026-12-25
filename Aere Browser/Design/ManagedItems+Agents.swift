@@ -218,6 +218,18 @@ nonisolated extension ManagedItems {
             sources: [.row("ProjectMemoryRowView")]
         ),
         .init(
+            name: "Note agents remember across chats",
+            found: "Settings ▸ AI Agents ▸ What agents can do, “N notes ›” beside “Remember across chats” (the index first, then the notes).",
+            made: "New Note… there, or an agent in a chat outside projects saves one with its memory tool.",
+            opened: "Click its row, Open on right-click, or ⌘↓: it opens in the note card.",
+            renamed: "Rename… on right-click, or Return.",
+            closed: nil,
+            removed: "× on its row, Delete Note on right-click, or ⌫ (the index can only be shortened). “Forget Everything…” removes them all after asking, and the notes go with their profile.",
+            removal: .undo,
+            sources: [],
+            noSource: "Kept as files beside the projects’ memories, and shown with the same row as a project’s notes (`ProjectMemoryRowView`)."
+        ),
+        .init(
             name: "Copy of a folder an agent worked in",
             found: "Settings ▸ AI Agents ▸ More, “Saved copies”.",
             made: "Aere makes one for a thread, and keeps it when work in it wasn’t merged.",

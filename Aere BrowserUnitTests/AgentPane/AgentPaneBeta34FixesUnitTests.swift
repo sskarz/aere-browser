@@ -48,11 +48,11 @@ final class AgentPaneBeta34FixesUnitTests: AereUnitTestCase {
             return AgentPanePermissionText.present(AgentChatToolCall(id: "m", title: "MCP Tool memory", kind: "execute",
                                                                      status: .pending, detail: detail), agentName: "Antigravity")
         }
-        XCTAssertEqual(card(#"{"command":"view","path":"/memories"}"#).title, "Antigravity wants to read the project's memory")
+        XCTAssertEqual(card(#"{"command":"view","path":"/memories"}"#).title, "Antigravity wants to read Aere's memory")
         XCTAssertEqual(card(#"{"command":"view","path":"/memories/answer-style.md"}"#).title,
-                       "Antigravity wants to read answer-style.md in the project's memory")
+                       "Antigravity wants to read answer-style.md in Aere's memory")
         let save = card(#"{"command":"create","path":"/memories/time-zone.md","file_text":"---\nname: Time zone\ndescription: The person's local time zone\n---\n\n- The person is in the Pacific time zone.\n"}"#)
-        XCTAssertEqual(save.title, "Antigravity wants to save a note time-zone.md in the project's memory")
+        XCTAssertEqual(save.title, "Antigravity wants to save a note time-zone.md in Aere's memory")
         XCTAssertEqual(save.detail, "- The person is in the Pacific time zone.")
         XCTAssertEqual(card(#"{"command":"str_replace","path":"/memories/time-zone.md","old_str":"Pacific","new_str":"Eastern"}"#).detail, "Eastern")
     }

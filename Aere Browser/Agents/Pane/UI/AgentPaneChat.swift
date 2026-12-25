@@ -591,7 +591,7 @@ final class AgentPaneChat {
     var threadOrigin: ProjectThreadOrigin = .person
     /// (Review) A stable id for the project's records (reports, the saved transcript) that outlive the chat object. A
     /// thread reopened after a quit takes its saved key back.
-    var projectKey = UUID()
+    var projectKey = UUID() { didSet { EarlierChats.move(from: oldValue, to: projectKey) } }
     /// (2026-12-22) What was typed for this chat and not sent, while its words aren't in the pane's box (`AgentPaneDrafts`).
     var unsentDraft: String?
     /// (PR 4) Rows to show instead of the agent's own replay (a saved project chat: its cards are Aere's, the agent
@@ -1864,6 +1864,9 @@ final class AgentPaneChat {
         if let savedKey, sessionID == resume?.id { projectKey = savedKey } else { projectKey = ArtifactCards.chatKey(choice.kind, sessionID: sessionID) }
     }
 
+    /// The chat goes on in a new session, which knows only a summary: its agent can look up what was said in the one before.
+    private func keepEarlierSession() { EarlierChats.carry(from: self, to: self) }
+
     /// The person's other machine started this chat and shows it under `key`: that one stays, whatever its session is called.
     func keepGivenKey(_ key: UUID) {
         projectKey = key
@@ -2021,6 +2024,7 @@ final class AgentPaneChat {
             installRestoredEntries()
             // (PR 97 review) A saved chat with no session to reopen carries on from its summary too.
             if hadSavedEntries, summaryIfFresh != nil {
+                keepEarlierSession()
                 appendEntry(.notice(text: "This chat carries on in a new session, starting from a summary.", isProblem: false))
             }
         } else {
@@ -2149,6 +2153,7 @@ final class AgentPaneChat {
                         // (PR 4) A saved project chat: its history shows, and the agent carries on from a summary.
                         if !showsSavedEntries { dropReplayedEntries() }
                         installRestoredEntries()
+                        keepEarlierSession()
                         appendEntry(.notice(text: "\(choice.displayName) couldn't pick this chat up where it left off (\(Self.reopenReason(error, agent: choice.displayName))), so it carries on in a new session, starting from a summary.",
                                             isProblem: false))
                     } else if resumeIsLastChat, Self.isMissingSession(error) {
@@ -2173,6 +2178,7 @@ final class AgentPaneChat {
                 if isOnlyRead, resume != nil, !hasMessageWaiting { throw AgentChatError.notReady("\(choice.displayName) can\u{2019}t reopen its earlier chats.") }
                 if resume != nil, showsSavedEntries || summaryIfFresh != nil {
                     installRestoredEntries()
+                    keepEarlierSession()
                     appendEntry(.notice(text: "\(choice.displayName) can't reopen its earlier chats, so it carries on in a new session, starting from a summary.",
                                         isProblem: false))
                 } else if let resume {
@@ -3709,7 +3715,8 @@ final class AgentPaneChat {
         if let tool = AgentPanePermissionText.aereTool(call) {
             // (Review) Aere's project tools (report, start_thread…) aren't the browser.
             if ArtifactMCPTools.handles(tool) { return "working on an artifact" }
-            if tool == ProjectMemoryTool.name { return "checking the project's memory" }
+            if tool == EarlierChatTool.name { return "looking up the earlier chat" }
+            if tool == ProjectMemoryTool.name { return "checking Aere's memory" }
             return AgentPanePermissionText.aereToolArguments[tool] != nil ? "working with the project" : "using the browser"
         }
         if title.hasPrefix("aere.") || title.contains("mcp__aere") { return "using the browser" }

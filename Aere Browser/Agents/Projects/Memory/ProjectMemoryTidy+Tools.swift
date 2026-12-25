@@ -14,7 +14,7 @@ import Foundation
 extension ProjectMemoryTidy {
     static let maxQueryCharacters = 200
     static let maxHits = 30
-    static let snippetCharacters = 240
+    nonisolated static let snippetCharacters = 240
 
     static func definition(_ name: String) -> [String: Any] {
         let (description, properties, required): (String, [String: Any], [String]) = switch name {
@@ -138,7 +138,7 @@ extension ProjectMemoryTidy {
     }
 
     /// The text around the first match, on one line.
-    static func snippet(_ text: String, around word: String) -> String {
+    nonisolated static func snippet(_ text: String, around word: String) -> String {
         let flat = text.replacingOccurrences(of: "\n", with: " ")
         guard flat.count > snippetCharacters else { return flat }
         let lowered = flat.lowercased()
