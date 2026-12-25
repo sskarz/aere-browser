@@ -3443,7 +3443,10 @@ final class AgentPaneController {
             next = startChat(choice, model: failed.model, resume: resume, workplace: resume == nil ? place : nil, shows: shows,
                              profileID: failed.profileID)
             // Another device goes on showing it under the same key. If its session can't be loaded, that may stay the key of the earlier one.
-            if resume == nil { next?.keepGivenKey(key) } else {
+            if resume == nil {
+                next?.keepGivenKey(key)
+                next?.keepName(of: failed)
+            } else {
                 next?.savedKey = key
                 next?.keepsSavedKey = true
             }

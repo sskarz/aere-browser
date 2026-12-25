@@ -2804,10 +2804,15 @@ final class AgentPaneChat {
 
     /// The message the chat was named by (an agent's title that only repeats it says nothing new).
     private var namingMessage: String?
-    /// The first message, in a chat opened again.
-    private var firstWords: String? {
-        for entry in entries { if case .user(let text, _) = entry.kind { return text } }
-        return nil
+    /// Its name is only the first words of a message.
+    private var isNamedByWords: Bool {
+        guard titleSource == .words else { return false }
+        if let namingMessage { return AgentChatTitle.words(of: namingMessage) == title }
+        // One opened again. (A command before it, or what was pasted into it, named nothing.)
+        return entries.contains { entry in
+            guard case .user(let text, _) = entry.kind else { return false }
+            return AgentChatTitle.words(of: entry.typed ?? text) == title
+        }
     }
 
     private func endNaming() {
@@ -2834,7 +2839,7 @@ final class AgentPaneChat {
     /// doesn't rename it. Only a name made of the first words can still get better.
     func keepName(of earlier: AgentPaneChat) {
         guard earlier !== self, projectSpaceID == nil, earlier.projectSpaceID == nil, let name = earlier.title, !name.isEmpty,
-              earlier.titleSource > .words || earlier.firstWords.map({ AgentChatTitle.words(of: $0) }) != name else { return }
+              !earlier.isNamedByWords else { return }
         title = name
         titleSource = .person
         endNaming()

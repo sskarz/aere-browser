@@ -477,7 +477,7 @@ extension AgentPaneE2ETests {
         twice.nameBox.field.stringValue = "Preferences"
         twice.descriptionBox.field.stringValue = "Something else"
         twice.saveClicked()
-        XCTAssertTrue(twice.errorLabel.stringValue.contains("/memories/prefs.md"), twice.errorLabel.stringValue)
+        XCTAssertTrue(twice.errorLabel.stringValue.contains("\u{201C}Preferences\u{201D}"), twice.errorLabel.stringValue)
         XCTAssertTrue(controller.rootView.overlay?.card === twice)
         controller.dismissOverlay()
 

@@ -171,6 +171,8 @@ public final class PhoneLink: Identifiable {
     var notes: RemoteNotes?
     /// Those on their way there, and those that didn't get there.
     public internal(set) var unsavedNotes: [PhoneNoteDraft] = []
+    /// The text sent last for a draft.
+    @ObservationIgnored var sentNotes: [UUID: String] = [:]
     /// Being deleted.
     var goingNotes: Set<PhoneNotePlace> = []
     /// Pages on screen that show them.

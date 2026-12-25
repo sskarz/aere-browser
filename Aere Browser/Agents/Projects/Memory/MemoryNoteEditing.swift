@@ -68,10 +68,10 @@ final class MemoryNoteEditing {
                 if now != known {
                     known = now
                     return card.showError(now == nil ? "This note was deleted meanwhile. Save again to keep yours."
-                        : "This note was changed meanwhile. Save again to put yours in its place.")
+                        : ProjectMemoryStore.changedMeanwhile.text)
                 }
             }
-            if let why = save(result, file: found?.note.file, isIndex: isIndex, old: known ?? found?.text) {
+            if let why = save(result, file: found?.note.file, isIndex: isIndex, opened: found?.text, now: known) {
                 card.showError(why)
             } else {
                 dismiss()
@@ -81,23 +81,23 @@ final class MemoryNoteEditing {
         present(card, nil)
     }
 
-    /// Saves what the editor holds; why it couldn't (nil: saved).
-    private func save(_ result: ProjectMemoryEditorCard.Result, file: String?, isIndex: Bool, old: String?) -> String? {
+    /// Saves what the editor holds; why it couldn't (nil: saved). `opened`: the note as the editor got it, `now`: as it is.
+    private func save(_ result: ProjectMemoryEditorCard.Result, file: String?, isIndex: Bool, opened: String?, now: String?) -> String? {
         if isIndex {
-            return ProjectMemoryStore.write(ProjectMemoryStore.indexName, text: result.body, in: root).failureText
+            return ProjectMemoryStore.write(ProjectMemoryStore.indexName, text: result.body, over: now, in: root).failureText
         }
         guard !result.name.isEmpty else { return "Give the note a name." }
         // What the index says of it: the person's or an agent's line, else what the note starts with, as it is now.
-        let before = old.map { ProjectMemoryStore.startLine(of: ProjectMemoryStore.body(of: $0)) }
-        let isFromText = result.description.isEmpty || result.description == before
+        let isFromText = result.description.isEmpty
+            || opened.map { ProjectMemoryStore.isStartLine(result.description, of: ProjectMemoryStore.body(of: $0)) } ?? false
         let line = isFromText ? ProjectMemoryStore.startLine(of: result.body.allSatisfy(\.isWhitespace) ? result.name : result.body) : result.description
         let text = ProjectMemoryStore.compose(name: result.name, description: line, isRule: result.isRule,
-                                              body: result.body, keeping: old)
+                                              body: result.body, keeping: now ?? opened)
         guard let file else {
             let name = ProjectMemoryStore.fileName(for: result.name, in: root)
             return ProjectMemoryStore.create(name, text: text, by: .person, in: root).failureText
         }
-        return ProjectMemoryStore.write(file, text: text, asRule: result.isRule, in: root).failureText
+        return ProjectMemoryStore.write(file, text: text, asRule: result.isRule, over: now, in: root).failureText
     }
 
     func rename(_ file: String, at view: NSView) {
@@ -112,7 +112,7 @@ final class MemoryNoteEditing {
             let front = ProjectMemoryStore.frontMatter(found.text)
             let text = ProjectMemoryStore.compose(name: name, description: front?.description ?? found.note.description,
                                                   isRule: found.note.isRule, body: ProjectMemoryStore.body(of: found.text), keeping: found.text)
-            if let why = ProjectMemoryStore.write(file, text: text, asRule: found.note.isRule, in: root).failureText {
+            if let why = ProjectMemoryStore.write(file, text: text, asRule: found.note.isRule, over: found.text, in: root).failureText {
                 card?.showError(why)
             } else {
                 dismiss()

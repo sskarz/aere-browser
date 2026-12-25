@@ -74,6 +74,8 @@ Agents run on the Mac, so a chat started on the phone has both parts already. Fr
   as the person's.
 - A note is saved on the way out of its page. Until that Mac has it it stands on top of the list, and it stays there with the reason if it didn't get there, as long as the app runs
   (`PhoneLink.unsavedNotes`). When the app goes while one is open, a changed one is saved and a new one is kept for the next + (`KeptNote`).
+- A note that somebody changed on that Mac since the phone read it isn't replaced (`RemoteNoteChange.save`'s `was`). It stays unsaved, and its page shows both texts, one at a time:
+  Keep This, Show Other. Leaving the page decides nothing.
 - With several profiles on that Mac the notes stand under their names, and + asks for which one.
 
 **Another agent in a chat that runs**, outside projects: the agents stand above the models in the card over its box, while nothing runs there. What is picked shows in the box, and the next

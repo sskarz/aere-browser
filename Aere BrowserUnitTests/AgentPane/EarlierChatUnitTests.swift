@@ -46,6 +46,7 @@ final class EarlierChatUnitTests: AereUnitTestCase {
         XCTAssertEqual(EarlierChats.title(in: "Picking up from \"Picking up from \"Fix the export button\" (Claude Code)\" (Codex)."), "Fix the export button")
         XCTAssertEqual(EarlierChats.title(in: "Picking up from \"Fix the export butt…"), "Fix the export butt…")
         XCTAssertNil(EarlierChats.title(in: "Picking up from \"Codex\" (Codex)."), "it had no name")
+        XCTAssertEqual(EarlierChats.title(in: "Picking up from \"Fix \"Save\" (toolbar)\" (Codex)."), "Fix \"Save\" (toolbar)")
         XCTAssertNil(EarlierChats.title(in: "Fix the export button"))
         XCTAssertEqual(AgentChatTitle.words(of: "Picking up from \"Fix the export button\" (Claude Code).\n\nWork in /tmp."), "Fix the export button")
     }

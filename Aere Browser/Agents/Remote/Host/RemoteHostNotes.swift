@@ -78,20 +78,20 @@ enum RemoteHostNotes {
         let front = old.flatMap { ProjectMemoryStore.frontMatter($0.text) }, before = old.map { ProjectMemoryStore.body(of: $0.text) }
         // An agent changed it since the phone read it. What the phone sends once more (no `was`) takes its place.
         if let was, let before, before.trimmingCharacters(in: .whitespacesAndNewlines) != was, before.trimmingCharacters(in: .whitespacesAndNewlines) != text {
-            return "It was changed here meanwhile. Open it to put yours in its place."
+            return RemoteNoteChange.changedMeanwhile
         }
-        let wasFromText = before.map { ProjectMemoryStore.startLine(of: $0) == front?.description } ?? true
+        let wasFromText = before.map { ProjectMemoryStore.isStartLine(front?.description ?? "", of: $0) } ?? true
         let line = wasFromText ? nil : front?.description
         let whole = ProjectMemoryStore.compose(name: title, description: line ?? ProjectMemoryStore.startLine(of: text),
                                                isRule: old?.note.isRule ?? false, body: text, keeping: old?.text)
         // Saved already, and the phone didn't hear of it.
         if old == nil, ProjectMemoryTool.items(for: owner).contains(where: { $0.name == title && self.text(of: $0.file, owner: owner) == text }) { return nil }
-        if let old { return end(ProjectMemoryStore.write(old.note.file, text: whole, asRule: old.note.isRule, in: root), owner) }
+        if let old { return end(ProjectMemoryStore.write(old.note.file, text: whole, asRule: old.note.isRule, over: old.text, in: root), owner) }
         return end(ProjectMemoryStore.create(ProjectMemoryStore.fileName(for: title, in: root), text: whole, by: .person, in: root), owner)
     }
 
     private static func end(_ result: Result<ProjectMemoryStore.Saved, ProjectMemoryRefusal>, _ owner: UUID) -> String? {
-        if case .failure(let why) = result { return why.forPerson }
+        if case .failure(let why) = result { return why == ProjectMemoryStore.changedMeanwhile ? RemoteNoteChange.changedMeanwhile : why.forPerson }
         ProjectMemoryTool.changed(owner)
         // Before the answer: until then the phone shows it as it wants it to be.
         for connection in RemoteHost.shared.connections { connection.sayNotes() }

@@ -80,7 +80,7 @@ enum ChatMemory {
     /// own notes, or the chat before this one, isn't asked: the person switched the first on and handed over the second. Only
     /// a call that names Aere's server, and only to read. Nil: the person is asked, as before each change.
     static func readingAnswer(for request: AgentChatPermissionRequest, in chat: AgentPaneChat) -> String? {
-        guard request.question == nil, let call = AgentPanePermissionText.mcpEnvelope(request.toolCall),
+        guard chat.choice.kind == .antigravity, request.question == nil, let call = AgentPanePermissionText.mcpEnvelope(request.toolCall),
               AgentPanePermissionText.aereTool(request.toolCall) == call.tool else { return nil }
         let onlyReads = switch call.tool {
         case EarlierChatTool.name: EarlierChats.has(chat.projectKey)

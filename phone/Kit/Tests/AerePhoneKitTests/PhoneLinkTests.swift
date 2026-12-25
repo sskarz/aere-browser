@@ -902,6 +902,42 @@ final class PhoneLinkTests: XCTestCase {
         XCTAssertEqual(mac.requests.filter { if case .changeNote = $0 { true } else { false } }.count, 2, "an empty one goes nowhere")
     }
 
+    /// The Mac's newer one is only replaced once the person said so, whatever else went wrong before.
+    @MainActor func testANoteChangedOnTheMacIsntReplacedUnasked() async {
+        let mac = FakeMac(), link = known(mac), owner = UUID()
+        mac[\.notes] = RemoteNotes(isOn: true, groups: [.init(id: owner, notes: [note("bike.md", "Bike")])])
+        link.wake()
+        await wait("on") { link.isFresh && link.keepsNotes }
+        func sent() -> [String?] { mac.requests.compactMap { if case .changeNote(_, .save(_, _, _, _, let was)) = $0 { .some(was) } else { nil } } }
+        var draft = PhoneNoteDraft(owner: owner, file: "bike.md", name: "Bike", text: "One")
+        draft.was = "Old"
+        mac[\.refusal] = "Not now."
+        link.save(draft)
+        await wait("refused") { link.unsavedNotes.first?.problem == "Not now." }
+        XCTAssertEqual(link.unsavedNotes.first?.was, "Old", "it still says what it was written over")
+        XCTAssertEqual(link.unsavedNotes.first?.isInConflict, false)
+
+        // Written on: what is there now may be what was sent before.
+        draft.text = "Two"
+        mac[\.refusal] = RemoteNoteChange.changedMeanwhile
+        link.save(draft)
+        await wait("there") { link.unsavedNotes.isEmpty }
+        XCTAssertEqual(sent(), ["Old", "Old", "One"])
+
+        // Somebody else's.
+        var other = PhoneNoteDraft(owner: owner, file: "bike.md", name: "Bike", text: "Three")
+        other.was = "Two"
+        mac[\.refusal] = RemoteNoteChange.changedMeanwhile
+        link.save(other)
+        await wait("in conflict") { link.unsavedNotes.first?.isInConflict == true }
+        XCTAssertEqual(sent().count, 4)
+        other = link.unsavedNotes[0]
+        other.text = "Four"
+        link.hold(other)
+        XCTAssertEqual(link.unsavedNotes, [other])
+        XCTAssertEqual(sent().count, 4, "not sent")
+    }
+
     @MainActor func testADeletedNoteIsGoneAtOnceAndBackIfRefused() async {
         let mac = FakeMac(), link = known(mac), owner = UUID(), both = [note("bike.md", "Bike"), note("garden.md", "Garden")]
         mac[\.notes] = RemoteNotes(isOn: true, groups: [.init(id: owner, notes: both)])

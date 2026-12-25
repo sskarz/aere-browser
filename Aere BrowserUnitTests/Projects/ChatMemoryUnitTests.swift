@@ -81,6 +81,7 @@ final class ChatMemoryUnitTests: AereUnitTestCase {
         XCTAssertNil(ChatMemory.readingAnswer(for: asks("memory", #"{"command":"delete","path":"/memories/a.md"}"#), in: chat), "a change is asked")
         XCTAssertNil(ChatMemory.readingAnswer(for: asks("memory", #"{"command":"create","path":"/memories/a.md","file_text":"x"}"#), in: chat))
         XCTAssertNil(ChatMemory.readingAnswer(for: asks("memory", view, server: "notes"), in: chat), "another server's tool of that name")
+        XCTAssertNil(ChatMemory.readingAnswer(for: asks("memory", view), in: self.chat(.codex, "Codex")), "only Antigravity asks like this")
         XCTAssertNil(ChatMemory.readingAnswer(for: asks("browser_act", #"{"command":"read"}"#), in: chat))
         XCTAssertNil(ChatMemory.readingAnswer(for: asks(EarlierChatTool.name, "{}"), in: chat), "nothing came before this chat")
         XCTAssertNil(ChatMemory.readingAnswer(for: asks("memory", view), in: self.chat(.antigravity, "Antigravity", project: UUID())), "a project has its own rule")

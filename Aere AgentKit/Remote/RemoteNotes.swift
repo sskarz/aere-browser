@@ -67,4 +67,7 @@ nonisolated public enum RemoteNoteChange: Codable, Equatable, Sendable {
     case putBack(owner: UUID, file: String)
     /// Whether chats there remember.
     case remember(Bool)
+
+    /// Why one with `was` isn't saved. The phone knows it by these words: never change them.
+    public static let changedMeanwhile = "It was changed meanwhile."
 }

@@ -1793,7 +1793,7 @@ extension AgentPaneE2ETests {
         // An agent changed it since the phone read it: said once, then the person's goes there.
         let old = "# Metric units\nNever inches.", mine = RemoteNoteChange.save(owner: owner, file: note.file, name: "Metric units", text: "Metric, always.", was: "Older")
         let held = await change("c1d", mine)
-        XCTAssertEqual(held, .some("It was changed here meanwhile. Open it to put yours in its place."))
+        XCTAssertEqual(held, .some(RemoteNoteChange.changedMeanwhile))
         phone.ask(.note(id: "r1b", owner: owner, file: note.file))
         _ = await waitUntil(timeout: 5) { text("r1b") != nil }
         XCTAssertEqual(text("r1b"), .some(old), "nothing was lost")

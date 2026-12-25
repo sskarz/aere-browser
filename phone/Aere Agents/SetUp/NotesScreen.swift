@@ -263,6 +263,11 @@ struct NoteScreen: View {
     @State private var tries = 0
     /// Deleted from here: nothing of it is saved.
     @State private var isDone = false
+    @State private var why: String?
+    /// (In conflict) What was written here, while the Mac's is shown.
+    @State private var mine: PhoneNoteDraft?
+    /// (In conflict) The Mac's text, once it was shown.
+    @State private var theirs: String?
     @FocusState private var focus: Field?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
@@ -273,6 +278,7 @@ struct NoteScreen: View {
         (self.link, self.deleted, self.by, start) = (link, deleted, by, draft)
         _draft = State(initialValue: draft)
         _there = State(initialValue: Self.hasText(draft) ? draft : nil)
+        _why = State(initialValue: draft.problem)
     }
 
     /// A new one, or one that was written here.
@@ -280,14 +286,21 @@ struct NoteScreen: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let why = start.problem { Text(verbatim: why).font(.subheadline).foregroundStyle(Color.signal) }
+            if let why { Text(verbatim: why).font(.subheadline).foregroundStyle(Color.signal) }
+            if start.isInConflict {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) { choice }
+                    VStack(alignment: .leading, spacing: 10) { choice }
+                }
+                .padding(.vertical, 4)
+            }
             TextField("Name", text: $draft.name, prompt: Text("Name").foregroundStyle(Color.inkSoft)).font(.headline2).fontDesign(.serif).focused($focus, equals: .name).submitLabel(.next).onSubmit { focus = .text }
                 .frame(minHeight: 44)
-                .disabled(there == nil)
+                .disabled(there == nil || mine != nil)
             ZStack(alignment: .topLeading) {
                 if there != nil {
                     // (iOS's own stands 5 points in.)
-                    TextEditor(text: $draft.text).scrollContentBackground(.hidden).focused($focus, equals: .text).padding(.horizontal, -5).accessibilityLabel("Note")
+                    TextEditor(text: $draft.text).scrollContentBackground(.hidden).focused($focus, equals: .text).padding(.horizontal, -5).disabled(mine != nil).accessibilityLabel("Note")
                     if draft.text.isEmpty { Text("What agents should know").soft().padding(.top, 8).allowsHitTesting(false).accessibilityHidden(true) }
                 } else if let problem {
                     VStack(alignment: .leading, spacing: 10) {
@@ -314,7 +327,7 @@ struct NoteScreen: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                if draft.file != nil, problem != .gone { Button { delete() } label: { PenMark(.bin, side: 20).foregroundStyle(Color.ink).frame(width: 44, height: 44).contentShape(.rect) }.accessibilityLabel("Delete") }
+                if draft.file != nil, problem != .gone, !start.isInConflict { Button { delete() } label: { PenMark(.bin, side: 20).foregroundStyle(Color.ink).frame(width: 44, height: 44).contentShape(.rect) }.accessibilityLabel("Delete") }
             }
         }
         // Read again once somebody asks for it, or that Mac is back.
@@ -342,7 +355,48 @@ struct NoteScreen: View {
         }
     }
 
+    /// Which of the two stays. The one that is shown.
+    @ViewBuilder private var choice: some View {
+        Button("Keep This") { keepShown() }.buttonStyle(.inkSmall)
+        Button(mine == nil ? "Show Other" : "Show Mine") { Task { await showOther() } }.font(.subheadline.bold()).foregroundStyle(Color.ink).frame(minHeight: 44).contentShape(.rect)
+    }
+
+    private func keepShown() {
+        isDone = true
+        Keyboard.putAway()
+        if mine != nil { link.dropUnsavedNote(draft.id) } else {
+            draft.was = theirs
+            link.save(draft)
+        }
+        dismiss()
+    }
+
+    private func showOther() async {
+        guard let file = draft.file else { return }
+        Keyboard.putAway()
+        if let mine {
+            (draft, self.mine) = (mine, nil)
+            return
+        }
+        let answer = await link.text(of: file, owner: draft.owner)
+        guard mine == nil, !isDone else { return }
+        switch answer {
+        case .text(let text):
+            mine = draft
+            theirs = text
+            draft.text = text
+            if let there = link.shownNotes?.groups.first(where: { $0.id == draft.owner })?.notes.first(where: { $0.file == file }) { draft.name = there.name }
+            why = start.problem
+        case .gone: (theirs, why) = (nil, "It was deleted on \(link.name).")
+        case .noAnswer: why = "\(link.name) isn\u{2019}t answering"
+        }
+    }
+
     private func save() {
+        if start.isInConflict {
+            if !isDone { link.hold(mine ?? draft) }
+            return
+        }
         // One that didn't get there is tried again by looking at it.
         if draft.file == nil { KeptNote.forget() }
         guard !isDone, let there, draft != there || start.problem != nil || start.file == nil else { return }
@@ -351,10 +405,10 @@ struct NoteScreen: View {
 
     /// iOS may end the app now. A new one isn't saved yet: the person may still be at it, and it would be there twice.
     private func keep() {
+        if start.isInConflict { return save() }
         guard !isDone, let there, draft != there else { return }
         if draft.file == nil { KeptNote.keep(draft, on: link.id) } else {
             link.save(draft)
-            draft.was = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
             self.there = draft
         }
     }

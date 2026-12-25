@@ -339,15 +339,17 @@ nonisolated enum ProjectMemoryStore {
             guard let colon = line.firstIndex(of: ":") else { continue }
             let key = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
             var value = line[line.index(after: colon)...].trimmingCharacters(in: .whitespaces)
-            if value.count >= 2, let first = value.first, let last = value.last,
-               (first == "\"" && last == "\"") || (first == "'" && last == "'") {
-                value = String(value.dropFirst().dropLast())
-            }
+            value = withoutQuotes(value)
             if fields[key] == nil { fields[key] = value }
         }
         guard let name = fields["name"], !name.isEmpty, let description = fields["description"], !description.isEmpty else { return nil }
         return FrontMatter(name: name, description: description, type: fields["type"].flatMap { $0.isEmpty ? nil : $0 },
                            source: fields["source"].flatMap { $0.isEmpty ? nil : $0 })
+    }
+
+    private static func withoutQuotes(_ value: String) -> String {
+        guard value.count >= 2, let first = value.first, first == value.last, first == "\"" || first == "'" else { return value }
+        return String(value.dropFirst().dropLast())
     }
 
     /// (Play-test) A note's text after its front matter (the permission card shows what is saved, not the `---` block).
@@ -737,14 +739,18 @@ nonisolated enum ProjectMemoryStore {
         }
     }
 
+    static let changedMeanwhile = ProjectMemoryRefusal("This note was changed meanwhile. Save again to put yours in its place.")
+
     /// (The person, in the Memory section) Writes a whole note or the index as given: the person's edit. A note keeps
-    /// its own rules (front matter, size, no secrets); the index its caps.
-    static func write(_ name: String, text raw: String, asRule: Bool? = nil, in root: URL, now: Date = Date()) -> Result<Saved, ProjectMemoryRefusal> {
+    /// its own rules (front matter, size, no secrets); the index its caps. `seen`: the text it takes the place of, as the person
+    /// has it: it isn't written over another one. Nil: whatever is there.
+    static func write(_ name: String, text raw: String, asRule: Bool? = nil, over seen: String? = nil, in root: URL, now: Date = Date()) -> Result<Saved, ProjectMemoryRefusal> {
         let text = raw.replacingOccurrences(of: "\r\n", with: "\n")
         return locked {
             if looksLikeSecret(text) { return .failure(ProjectMemoryRefusal(secretRefusal)) }
             let file = existing(name, in: root) ?? name
             let current = read(file, in: root)
+            if let seen, let current, current != seen { return .failure(changedMeanwhile) }
             var meta = Self.meta(in: root)
             if file == indexName {
                 if let problem = indexProblem(text) { return .failure(ProjectMemoryRefusal(problem)) }
@@ -802,8 +808,21 @@ nonisolated enum ProjectMemoryStore {
 
     /// What a note starts with, without the marks of a heading or a list: its line in the index when nobody wrote one.
     static func startLine(of text: String, limit: Int = maxDescriptionCharacters) -> String {
-        let line = text.split(whereSeparator: \.isNewline).lazy.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "#-*> \t")) }.first { !$0.isEmpty }
-        return AgentAttentionCaption.singleLine(line ?? text, limit: limit)
+        let marks = CharacterSet(charactersIn: "#-*> \t")
+        guard let first = text.split(whereSeparator: \.isNewline).first(where: { !$0.trimmingCharacters(in: marks).isEmpty }) else {
+            return AgentAttentionCaption.singleLine(text, limit: limit)
+        }
+        // (Review) Only marks before the words: "-18 °C" and "C#" say something.
+        var line = first.replacing(#/^\s*(?:(?:#{1,6}|[\-*>])\s+)+/#, with: "").trimmingCharacters(in: .whitespaces)
+        if line.count > 4, line.hasPrefix("**"), line.hasSuffix("**") { line = String(line.dropFirst(2).dropLast(2)) }
+        return AgentAttentionCaption.singleLine(line, limit: limit)
+    }
+
+    /// Whether a note's line in the index is only what its text starts with: nobody wrote one.
+    static func isStartLine(_ line: String, of body: String) -> Bool {
+        let start = startLine(of: body)
+        // (`frontMatter` reads it without the quotes around it.)
+        return line == start || line == withoutQuotes(start)
     }
 
     /// A note's text after its front matter.

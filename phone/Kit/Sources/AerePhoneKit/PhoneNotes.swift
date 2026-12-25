@@ -32,6 +32,8 @@ public struct PhoneNoteDraft: Codable, Equatable, Hashable, Identifiable, Sendab
     }
 
     public var isEmpty: Bool { (name + text).allSatisfy(\.isWhitespace) }
+    /// Changed on that Mac since it was opened here: the person says which one stays.
+    public var isInConflict: Bool { problem == RemoteNoteChange.changedMeanwhile }
 }
 
 /// What came of asking for a note's text.
@@ -84,13 +86,23 @@ extension PhoneLink {
         var draft = draft
         draft.problem = nil
         unsavedNotes.append(draft)
+        // (Without text the Mac keeps the name as its text.)
+        let text = draft.text.trimmingCharacters(in: .whitespacesAndNewlines), sent = sentNotes[draft.id]
+        sentNotes[draft.id] = text.isEmpty ? draft.name.trimmingCharacters(in: .whitespacesAndNewlines) : text
         Task { [draft] in
-            let problem = await change(.save(owner: draft.owner, file: draft.file, name: draft.name, text: draft.text, was: draft.was))
+            func save(over was: String?) async -> String? { await change(.save(owner: draft.owner, file: draft.file, name: draft.name, text: draft.text, was: was)) }
+            var problem = await save(over: draft.was)
+            // What changed it may be this draft, sent before and written on since.
+            if problem == RemoteNoteChange.changedMeanwhile, let sent, sent != draft.was { problem = await save(over: sent) }
             // (Written again meanwhile: that one's to say.)
             guard let at = unsavedNotes.firstIndex(of: draft) else { return }
-            // Written on or sent once more, it is what the person wants there.
-            if let problem { (unsavedNotes[at].problem, unsavedNotes[at].was) = (problem, nil) } else { unsavedNotes.remove(at: at) }
+            if let problem { unsavedNotes[at].problem = problem } else { unsavedNotes.remove(at: at) }
         }
+    }
+
+    /// Written on, and not sent: the person hasn't said yet which one stays.
+    public func hold(_ draft: PhoneNoteDraft) {
+        if let at = unsavedNotes.firstIndex(where: { $0.id == draft.id }) { unsavedNotes[at] = draft }
     }
 
     public func dropUnsavedNote(_ id: UUID) { unsavedNotes.removeAll { $0.id == id } }

@@ -142,8 +142,10 @@ enum EarlierChats {
         var line = note.prefix { !$0.isNewline }
         guard line.hasPrefix(noteStart) else { return nil }
         // (Mini, 2026-12-25) Every switch put the last note's own first line in the name.
-        while line.hasPrefix(noteStart) { line = line.dropFirst(noteStart.count) }
-        let end = line.range(of: "\" (")
+        var notes = 0
+        while line.hasPrefix(noteStart) { (line, notes) = (line.dropFirst(noteStart.count), notes + 1) }
+        // (Review) The name can have quotes and brackets too: "Fix "Save" (toolbar)".
+        let end = (notes == 1 ? line.range(of: #"" \((?=[^()"]*\)\.)"#, options: .regularExpression) : nil) ?? line.range(of: "\" (")
         let title = line[..<(end?.lowerBound ?? line.endIndex)].trimmingCharacters(in: .whitespaces)
         if let end, line[end.upperBound...].hasPrefix(title + ")") { return nil }
         return title.isEmpty ? nil : title
