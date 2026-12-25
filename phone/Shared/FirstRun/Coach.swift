@@ -63,6 +63,17 @@ final class Coach {
         }
     }
 
+    /// It is this one's turn, also while the one before it is being ticked.
+    func isNow(_ id: String) -> Bool { move?.id == id || (move == nil || isDone) && next.first?.id == id }
+
+    /// What can't be done any more, on a phone that was folded or opened.
+    func leaveOut(_ ids: Set<String>) {
+        next.removeAll { ids.contains($0.id) }
+        guard let move, ids.contains(move.id), !isDone else { return }
+        turning?.cancel()
+        turn()
+    }
+
     func stop() {
         turning?.cancel()
         next = []
