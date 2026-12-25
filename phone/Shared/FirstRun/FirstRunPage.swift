@@ -60,7 +60,9 @@ struct FirstRunPage<Below: View, Instead: View>: View {
     @Environment(\.duoCamera) private var camera
     @Environment(\.clockStrip) private var strip
     /// In a sheet. That has iOS's strip, and starts right below its edge.
-    @Environment(\.isPresented) private var isSheet
+    @Environment(\.isPresented) private var isPresented
+    /// Also while it goes.
+    @State private var wasSheet = false
     /// The page whose title has it: the next page's title is another one.
     @AccessibilityFocusState private var titleInFocus: String?
     @ScaledMetric(relativeTo: .largeTitle) private var titleSize = 36.0
@@ -80,7 +82,8 @@ struct FirstRunPage<Below: View, Instead: View>: View {
             .frame(width: space.size.width, height: space.size.height)
         }
         // A closed iPhone Duo is low, and beside its camera is room for the drawing. (With iOS's strip the page starts at the top anyway.)
-        .padding(.top, isBesideCamera && !isSheet ? -44 : 0)
+        .padding(.top, isBesideCamera && !isPresented && !wasSheet ? -44 : 0)
+        .onAppear { wasSheet = isPresented }
         .background { DottedPaper().ignoresSafeArea() }
         .animation(isCalm ? .easeInOut(duration: 0.2) : .easeOut(duration: 0.45), value: page)
         .animation(.easeInOut(duration: 0.25), value: text)
