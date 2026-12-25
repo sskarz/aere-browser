@@ -22,13 +22,84 @@ final class RemoteConnectUnitTests: XCTestCase {
     @MainActor
     func testAMacThatIsFoundTwiceIsShownOnce() {
         let list = RemoteNearbyFinder.merged(nearby: [found("mini", sign: a), found("me", sign: own)],
-                                             tailscale: [found("mini", sign: a, ["100.64.0.2"], tailscale: true), found("MINI", sign: nil, ["100.64.0.9"], tailscale: true),
+                                             tailscale: [found("mini", sign: a, ["100.64.0.2"], tailscale: true), found("MINI", sign: nil, ["100.64.0.2"], tailscale: true),
                                                          found("book", sign: nil, ["100.64.0.3"], tailscale: true), found("studio", sign: b, ["100.64.0.4"], tailscale: true)],
                                              ownSign: own)
         XCTAssertEqual(list.map(\.name), ["mini", "studio", "book"], "not this Mac, and those that can be connected first")
         XCTAssertEqual(list.first?.route.addresses, ["100.64.0.2"], "its Tailscale address is kept for later")
         XCTAssertFalse(list.first?.isOverTailscale ?? true, "but it is reached here")
         XCTAssertEqual(list.map(\.isReady), [true, true, false])
+    }
+
+    /// One that didn't answer yet is the one that answers now, whichever way it was found.
+    @MainActor
+    func testAMacIsKnownAgainOnceItAnswers() {
+        let silent = found("Mac mini", sign: nil, ["mini.tail1.ts.net", "100.64.0.2"], tailscale: true)
+        XCTAssertTrue(found("Sam's", sign: a, ["100.64.0.2"]).isSame(as: silent), "its number")
+        XCTAssertFalse(found("Mac mini", sign: a).isSame(as: silent), "a name alone is no reason to connect by itself")
+        XCTAssertFalse(found("Studio", sign: b, ["100.64.0.3"]).isSame(as: silent))
+        XCTAssertFalse(found("Mac mini", sign: a).isSame(as: found("Mac mini", sign: b)), "two of a name")
+        // A colleague's of the same name doesn't hide the person's own.
+        XCTAssertEqual(RemoteNearbyFinder.merged(nearby: [found("Mac mini", sign: a, ["100.64.0.9"])], tailscale: [silent], ownSign: own).count, 2)
+        XCTAssertEqual(RemoteNearbyFinder.merged(nearby: [found("Mac mini", sign: a, ["100.64.0.2"])], tailscale: [silent], ownSign: own).count, 1)
+        XCTAssertEqual(RemoteNearbyFinder.merged(nearby: [], tailscale: [silent, found("Mac mini", sign: nil, ["100.64.0.9"], tailscale: true)], ownSign: own).count, 2)
+    }
+
+    /// Whoever knocks often doesn't start a program each time, and a Tailscale that says nothing makes nobody the person's own.
+    @MainActor
+    func testTailscaleIsAskedOnceForManyWhoKnock() async {
+        let center = RemoteDirectCenter.shared, real = RemoteDirectCenter.tailscaleStatus
+        defer {
+            RemoteDirectCenter.tailscaleStatus = real
+            center.resetForTests()
+        }
+        var asked = 0
+        center.resetForTests()
+        RemoteDirectCenter.tailscaleStatus = {
+            asked += 1
+            return Data(#"{"BackendState":"Running","Self":{"UserID":7,"TailscaleIPs":["100.64.0.1"]},"Peer":{"a":{"UserID":7,"DNSName":"mini.tail1.ts.net.","TailscaleIPs":["100.64.0.2"]},"b":{"UserID":8,"TailscaleIPs":["100.64.0.3"]}}}"#.utf8)
+        }
+        for _ in 0..<5 {
+            let mine = await center.ownMachine("100.64.0.2", reaching: "100.64.0.1"), other = await center.ownMachine("100.64.0.3", reaching: "100.64.0.1")
+            XCTAssertEqual(mine, "mini")
+            XCTAssertNil(other)
+        }
+        XCTAssertEqual(asked, 1)
+        center.resetForTests()
+        RemoteDirectCenter.tailscaleStatus = { nil }
+        let unknown = await center.ownMachine("100.64.0.2", reaching: "100.64.0.1")
+        XCTAssertNil(unknown)
+    }
+
+    /// On one address of this Mac and no other.
+    func testItListensOnOneAddressAlone() async throws {
+        let port = try XCTUnwrap(NWEndpoint.Port(rawValue: 47_399)), queue = DispatchQueue(label: "one address")
+        let listener = try XCTUnwrap(RemoteDirectCenter.listener(RemoteTCP.parameters, on: port, at: "127.0.0.1"))
+        defer { listener.cancel() }
+        let ready = expectation(description: "listens"), came = expectation(description: "came in")
+        listener.stateUpdateHandler = { if case .ready = $0 { ready.fulfill() } }
+        listener.newConnectionHandler = { connection in
+            connection.cancel()
+            came.fulfill()
+        }
+        listener.start(queue: queue)
+        await fulfillment(of: [ready], timeout: 5)
+        XCTAssertEqual(listener.port, port)
+        let here = NWConnection(host: "127.0.0.1", port: port, using: .tcp), elsewhere = NWConnection(host: "::1", port: port, using: .tcp)
+        let refused = expectation(description: "nobody there")
+        elsewhere.stateUpdateHandler = { if case .waiting(.posix(.ECONNREFUSED)) = $0 { refused.fulfill() } }
+        refused.assertForOverFulfill = false
+        for one in [here, elsewhere] { one.start(queue: queue) }
+        await fulfillment(of: [came, refused], timeout: 10)
+        for one in [here, elsewhere] { one.cancel() }
+    }
+
+    @MainActor
+    func testWhoComesOverTailscale() {
+        XCTAssertEqual(RemoteMac.tailscaleNumber("100.64.0.2"), "100.64.0.2")
+        XCTAssertEqual(RemoteMac.tailscaleNumber("::ffff:100.64.0.2"), "100.64.0.2")
+        XCTAssertEqual(RemoteMac.tailscaleNumber("fd7a:115c:a1e0::2"), "fd7a:115c:a1e0::2")
+        for other in ["192.168.1.7", "100.1.1.1", "fe80::1", "fd00::2"] { XCTAssertNil(RemoteMac.tailscaleNumber(.init(other)), other) }
     }
 
     /// Its record says where it is on Tailscale, and Tailscale's own list knows its name there too. Aere's port is the one it answered on.

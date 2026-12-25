@@ -71,10 +71,25 @@ public final class PhoneLink: Identifiable {
         public var problem: String?
         /// That Mac has it, and the chat with it is about to come.
         public internal(set) var isThere = false
+        /// It is the first one of a new chat outside projects, which has the id `chat` there too.
+        public internal(set) var startsChat: Bool?
+        /// How that chat starts.
+        public internal(set) var start: Start?
+        /// Another one may have started that chat before: that the chat is there says nothing about this one.
+        var isChanged: Bool?
         /// Sending it again as it is can't work.
         public var isTooLong: Bool { text.count > RemoteWire.maxMessageCharacters }
 
-        private enum CodingKeys: String, CodingKey { case id, project, chat, text, problem }
+        private enum CodingKeys: String, CodingKey { case id, project, chat, text, problem, startsChat, start, isChanged }
+    }
+
+    /// What a new chat was given besides its first message.
+    public struct Start: Codable, Equatable, Sendable {
+        /// `RemoteAgent.kind`. Nil: that Mac picks.
+        public var agent: String?
+        /// Nil: none.
+        public var folder: String?
+        public var setup: RemoteChatSetup?
     }
 
     /// An answer that is being written.
@@ -103,6 +118,10 @@ public final class PhoneLink: Identifiable {
     public private(set) var trouble: RemoteTrouble?
     /// This connection has said what there is. Until then `mac.projects` is from the last time.
     public private(set) var isFresh = false
+    /// The agents that are ready there, for a new chat, or were when it was last connected. Nil: it hasn't said, or its Aere doesn't let a
+    /// phone start one yet. Empty while `looksForAgents`: it just started there.
+    public var agents: [RemoteAgent]? { mac.agents }
+    public private(set) var looksForAgents = false
     /// The chats on screen.
     public private(set) var chats: [UUID: RemoteChat] = [:]
     /// Not there any more.
@@ -134,6 +153,16 @@ public final class PhoneLink: Identifiable {
     /// Something worth keeping changed (`mac`).
     @ObservationIgnored var onKeep: (() -> Void)?
     @ObservationIgnored var onAdded: (() -> Void)?
+
+    /// That Mac lets the person here pick a chat's folder, model, mode and thinking.
+    public var takesPicks: Bool { mac.options != nil }
+    /// Of the chats on screen.
+    private var chatOptions: [UUID: [RemoteOption]] = [:]
+    /// Picked here, and that Mac hasn't said yet that it is so.
+    private var picking: [UUID: [String: (value: String, press: Int)]] = [:]
+    private var pickProblems: [UUID: String] = [:]
+    @ObservationIgnored private var picks = 0
+    @ObservationIgnored private var lookings: [String: CheckedContinuation<RemoteFolders?, Never>] = [:]
 
     @ObservationIgnored private let world: PhoneWorld
     /// While it is being set up: the link's ten-minute key, and the lasting one that Mac is asked to take.
@@ -194,6 +223,8 @@ public final class PhoneLink: Identifiable {
         var own = mac
         own.drafts = nil
         own.unsent = nil
+        own.unstarted = nil
+        unstarted = mac.unstarted ?? [:]
         self.mac = own
         self.world = world
         drafts = mac.drafts ?? [:]
@@ -215,6 +246,7 @@ public final class PhoneLink: Identifiable {
         self.world = world
         drafts = [:]
         outgoing = []
+        unstarted = [:]
         setupKey = link.secret
         newKey = RemoteSSHKey()
         isAdded = false
@@ -228,6 +260,7 @@ public final class PhoneLink: Identifiable {
         self.world = world
         drafts = [:]
         outgoing = []
+        unstarted = [:]
         newKey = nil
         meeting = Meeting(sign: found.sign, known: known?.host)
         isAdded = false
@@ -237,14 +270,38 @@ public final class PhoneLink: Identifiable {
     public var name: String { mac.name }
     public var projects: [RemoteProject] { mac.projects }
     public func project(_ id: UUID) -> RemoteProject? { projects.first { $0.id == id } }
-    public func thread(_ id: UUID) -> RemoteThread? { projects.lazy.flatMap(\.chats).first { $0.id == id } }
+    public func thread(_ id: UUID) -> RemoteThread? { projects.lazy.flatMap(\.chats).first { $0.id == id } ?? plainChats?.first { $0.id == id } }
+
+    /// The chats there outside projects, the one used last first, with those that are being started from here in front. Their project is
+    /// `RemoteWire.noProject`. Nil: that Mac's Aere is too old to say.
+    public var plainChats: [RemoteThread]? {
+        guard let there = mac.chats else { return nil }
+        func row(_ id: UUID, _ text: String, _ start: Start?, isOnItsWay: Bool) -> RemoteThread {
+            let agent = start?.agent
+            return RemoteThread(id: id, title: RemoteNames.oneLine(text, limit: 80), agent: agent ?? "", agentName: agents?.first { $0.kind == agent }?.name ?? "",
+                         group: isOnItsWay ? "working" : "idle", line: isOnItsWay ? "Starting" : "Not sent")
+        }
+        let started = outgoing.reversed().compactMap { message in message.startsChat == true ? message.chat.map { row($0, message.text, message.start, isOnItsWay: message.problem == nil) } : nil }
+        let changed = unstarted.sorted { $0.key < $1.key }.compactMap { key, start in
+            UUID(uuidString: key).flatMap { id in drafts[key].map { row(id, $0, start, isOnItsWay: false) } }
+        }
+        return (started + changed).filter { new in !there.contains { $0.id == new.id } } + there
+    }
 
     /// What is kept of it with the app closed.
     var kept: PhoneMac {
         var kept = mac
+        // It is written often, and some agents list hundreds of models: of a long list only what it is on, until that Mac says it again.
+        kept.options = mac.options?.mapValues { $0.map { option in
+            var option = option
+            if option.choices.count > 40 { option.choices = option.choices.filter { $0.value == option.value } }
+            return option
+        } }
         kept.drafts = drafts.isEmpty ? nil : drafts
         let unsent = outgoing.filter { !$0.isThere }
         kept.unsent = unsent.isEmpty ? nil : unsent
+        let changed = unstarted.filter { drafts[$0.key] != nil }
+        kept.unstarted = changed.isEmpty ? nil : changed
         return kept
     }
 
@@ -254,6 +311,7 @@ public final class PhoneLink: Identifiable {
         old.sleep()
         drafts = old.drafts
         outgoing = old.undelivered + outgoing
+        unstarted = old.unstarted
         mac.alertKey = old.mac.alertKey
         old.mac.alertKey = nil
     }
@@ -264,7 +322,7 @@ public final class PhoneLink: Identifiable {
         guard isFresh || (trouble == nil && mac.seen.map { Date().timeIntervalSince($0) < 600 } == true) else { return [] }
         return projects.flatMap { project in
             project.chats.filter { $0.group == "needsYou" }.map { PhoneNeed(mac: id, project: project, thread: $0) }
-        }
+        } + (mac.chats ?? []).filter { $0.group == "needsYou" }.map { PhoneNeed(mac: id, project: nil, thread: $0) }
     }
 
     public var troubleText: PhoneTroubleText? {
@@ -380,6 +438,7 @@ public final class PhoneLink: Identifiable {
         case .otherHost(let name): stop(.otherMachine(name: name))
         case .welcome(let host, let hostName, _):
             attempt = 0
+            chatOptions = [:]
             mac.name = hostName
             state = .on
             if meeting != nil { meet(host) } else if !isAdded { register() }
@@ -448,6 +507,7 @@ public final class PhoneLink: Identifiable {
         handshake = nil
         digits = nil
         saidYes = false
+        endLookings()
         guard isFresh else { return }
         isFresh = false
         mac.seen = Date()
@@ -581,6 +641,12 @@ public final class PhoneLink: Identifiable {
             var projects = new.projects
             for index in projects.indices where projects[index].icon == nil { projects[index].icon = project(projects[index].id)?.icon }
             mac.projects = projects
+            // The first list of a connection is whole: an older Aere there says none.
+            mac.chats = new.chats(after: isFresh ? mac.chats : nil)
+            startedChatsAreThere()
+            mac.agents = new.agents
+            looksForAgents = new.looksForAgents ?? false
+            mac.options = new.takesPicks == true ? mac.options ?? [:] : nil
             if let addresses = new.addresses { mac.take(addresses: addresses) }
             if let about = new.about, mac.direct != nil {
                 mac.kind = RemoteMachineKind(said: about.kind).rawValue
@@ -604,11 +670,16 @@ public final class PhoneLink: Identifiable {
             tidy(after: chat)
         case .gone(let key):
             chats[key] = nil
+            // Opened here before that Mac has started it: it comes by itself then.
+            guard !outgoing.contains(where: { $0.startsChat == true && $0.chat == key }), unstarted[key.uuidString] == nil else { return }
             gone.insert(key)
         case .done(let id, let problem): finish(id, problem)
         case .alerts(let offer): take(offer)
+        case .options(let new):
+            if let chat = new.chat { if watching[chat] != nil { chatOptions[chat] = new.options } } else { mac.options?[new.agent] = new.options; onKeep?() }
+        case .folders(let id, let folders): lookings.removeValue(forKey: id)?.resume(returning: folders)
         // For Macs only.
-        case .folders, .port, .browse, .stopBrowsing, .browsingDone, .browsingOpen, .pong: break
+        case .port, .browse, .stopBrowsing, .browsingDone, .browsingOpen, .pong: break
         case .ended(let why): if meeting?.isLeaving == true { comeBack() } else { stop(.init(why)) }
         }
     }
@@ -632,6 +703,8 @@ public final class PhoneLink: Identifiable {
         most[chat] = nil
         fetching.remove(chat)
         chats[chat] = nil
+        chatOptions[chat] = nil
+        pickProblems[chat] = nil
         gone.remove(chat)
         ask(.unwatch(chat: chat))
     }
@@ -647,6 +720,58 @@ public final class PhoneLink: Identifiable {
 
     /// The person looked at what it did last.
     public func saySeen(_ chat: UUID) { if chats[chat]?.state.isUnseen == true { ask(.seen(chat: chat)) } }
+
+    // MARK: What can be picked
+
+    /// For a new chat with `agent`, as it would start. Nil: that Mac doesn't let a phone pick, or hasn't heard from this agent yet.
+    public func options(for agent: String) -> [RemoteOption]? { mac.options?[agent].flatMap { $0.isEmpty ? nil : $0 } }
+
+    /// For a chat on screen (`watch`), as it is now, with what was just picked here. Nil: nothing can be picked, as while it is asleep.
+    public func options(in chat: UUID) -> [RemoteOption]? {
+        guard takesPicks, let options = chatOptions[chat], !options.isEmpty else { return nil }
+        return options.map { option in
+            var option = option
+            if let mine = picking[chat]?[option.id], option.takes(mine.value) { option.value = mine.value }
+            return option
+        }
+    }
+
+    /// Changes a chat that is there. Shown at once; if that Mac refuses, it goes back and `pickProblem` says why.
+    public func pick(_ value: String, for option: String, in chat: UUID) {
+        guard let now = options(in: chat)?.first(where: { $0.id == option }), now.value != value, now.takes(value), RemotePhoneLimits.mayPick(value, for: now) else { return }
+        pickProblems[chat] = nil
+        picks += 1
+        let mine = picks
+        picking[chat, default: [:]][option] = (value, mine)
+        press({ .option(id: $0, chat: chat, option: option, value: value) }) { [weak self] problem in
+            // Another one was picked since.
+            guard let self, self.picking[chat]?[option]?.press == mine else { return }
+            self.picking[chat]?[option] = nil
+            if let problem, self.watching[chat] != nil { self.pickProblems[chat] = problem }
+        }
+    }
+    /// Why the last pick in this chat didn't work. Gone with the next one.
+    public func pickProblem(in chat: UUID) -> String? { pickProblems[chat] }
+
+    /// The folders there. `path` nil: where to begin, with those used last in front. Nil: no answer.
+    public func folders(_ path: String? = nil) async -> RemoteFolders? {
+        guard isOn, takesPicks else { return nil }
+        let id = UUID().uuidString, seconds = 10 * world.second
+        return await withCheckedContinuation { continuation in
+            lookings[id] = continuation
+            ask(.folders(id: id, path: path))
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(seconds))
+                self?.lookings.removeValue(forKey: id)?.resume(returning: nil)
+            }
+        }
+    }
+
+    private func endLookings() {
+        let waiting = lookings.values
+        lookings = [:]
+        waiting.forEach { $0.resume(returning: nil) }
+    }
 
     // MARK: Alerts
 
@@ -734,10 +859,54 @@ public final class PhoneLink: Identifiable {
     public func send(_ text: String, project: UUID, chat: UUID?) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        let message = Outgoing(id: UUID(), project: project, chat: chat, text: text)
+        send(Outgoing(id: UUID(), project: project, chat: chat, text: text))
+    }
+    /// `PhoneMac.unstarted`.
+    private var unstarted: [String: Start] { didSet { onKeep?() } }
+
+    /// Starts a chat outside projects with its first message, which mustn't be empty. Returns the id it has from now on, here and there, so
+    /// that its page can be opened at once. `agent`: one of `agents`; nil: that Mac picks. `folder`: a path there (`folders`); nil: none.
+    /// `ownCopy`: for a git folder (`RemoteFolders.Folder.isGit`); nil: as that Mac did last. `picks`: what the person changed in
+    /// `options(for:)`, by `RemoteOption.id`. All but the agent only where `takesPicks` is true.
+    @discardableResult
+    public func startChat(agent: String?, text: String, folder: String? = nil, ownCopy: Bool? = nil, picks: [String: String] = [:]) -> UUID {
+        let chat = UUID(), setup = picks.isEmpty && ownCopy == nil ? nil : RemoteChatSetup(picks: picks, ownCopy: ownCopy)
+        send(Outgoing(id: UUID(), project: RemoteWire.noProject, chat: chat, text: text.trimmingCharacters(in: .whitespacesAndNewlines), startsChat: true,
+                      start: Start(agent: agent, folder: folder, setup: setup)))
+        return chat
+    }
+
+    private func send(_ new: Outgoing) {
+        var message = new
+        if new.project == RemoteWire.noProject, let chat = new.chat {
+            let earlier = outgoing.first { $0.startsChat == true && $0.chat == chat }, changed = unstarted.removeValue(forKey: chat.uuidString)
+            let isThere = mac.chats?.contains { $0.id == chat } == true
+            // The chat's first message didn't get there: this one starts it.
+            if isThere || (earlier != nil && earlier?.problem == nil) {
+                (message.startsChat, message.start) = (nil, nil)
+            } else if let start = changed ?? earlier.map({ $0.start ?? Start() }) {
+                (message.startsChat, message.start, message.isChanged) = (true, start, true)
+            }
+        }
+        send(as: message)
+    }
+
+    /// The Mac has the chats that were started here: their first messages did arrive, whatever became of the answer.
+    private func startedChatsAreThere() {
+        for message in outgoing where message.startsChat == true && message.problem != nil && mac.chats?.contains(where: { $0.id == message.chat }) == true {
+            if message.isChanged != true { discard(message.id) }
+            else if let index = outgoing.firstIndex(where: { $0.id == message.id }) { (outgoing[index].startsChat, outgoing[index].start) = (nil, nil) }
+        }
+        for key in unstarted.keys where mac.chats?.contains(where: { $0.id.uuidString == key }) == true { unstarted[key] = nil }
+    }
+
+    private func send(as message: Outgoing) {
         outgoing.append(message)
-        guard text.count <= RemoteWire.maxMessageCharacters else { return note("It\u{2019}s too long for one message.", for: message.id) }
-        press({ .send(id: $0, project: project, chat: chat, text: text) }) { [weak self] problem in
+        guard message.text.count <= RemoteWire.maxMessageCharacters else { return note("It\u{2019}s too long for one message.", for: message.id) }
+        press({ id in
+            if message.startsChat == true, let chat = message.chat { return .newChat(id: id, chat: chat, folder: message.start?.folder, agent: message.start?.agent, text: message.text, setup: message.start?.setup) }
+            return .send(id: id, project: message.project, chat: message.chat, text: message.text)
+        }) { [weak self] problem in
             if let problem { self?.note(problem, for: message.id) } else { self?.arrived(message.id) }
         }
     }
@@ -766,8 +935,8 @@ public final class PhoneLink: Identifiable {
 
     public func sendAgain(_ message: UUID) {
         guard let old = outgoing.first(where: { $0.id == message }), old.problem != nil else { return }
-        discard(message)
-        send(old.text, project: old.project, chat: old.chat)
+        outgoing.removeAll { $0.id == message }
+        send(Outgoing(id: UUID(), project: old.project, chat: old.chat, text: old.text, startsChat: old.startsChat, start: old.start, isChanged: old.isChanged))
     }
 
     /// Back in the box, to be changed: for one that is too long, or that was meant for something else.
@@ -775,10 +944,19 @@ public final class PhoneLink: Identifiable {
         guard let old = outgoing.first(where: { $0.id == message }), old.problem != nil else { return }
         let written = draft(project: old.project, chat: old.chat)
         setDraft(written.isEmpty ? old.text : old.text + "\n\n" + written, project: old.project, chat: old.chat)
-        discard(message)
+        if let chat = old.chat, old.startsChat == true { unstarted[chat.uuidString] = old.start ?? Start() }
+        outgoing.removeAll { $0.id == message }
     }
 
-    public func discard(_ message: UUID) { if outgoing.contains(where: { $0.id == message }) { outgoing.removeAll { $0.id == message } } }
+    public func discard(_ message: UUID) {
+        guard let old = outgoing.first(where: { $0.id == message }) else { return }
+        outgoing.removeAll { $0.id == message }
+        // One written after it starts the chat then.
+        if old.startsChat == true, old.problem != nil, mac.chats?.contains(where: { $0.id == old.chat }) != true,
+           let next = outgoing.firstIndex(where: { $0.chat == old.chat && $0.problem != nil }) {
+            (outgoing[next].startsChat, outgoing[next].start, outgoing[next].isChanged) = (true, old.start, true)
+        }
+    }
 
     /// Those that didn't arrive.
     public var undelivered: [Outgoing] { outgoing.filter { $0.problem != nil } }

@@ -218,7 +218,7 @@ final class AppModel {
         switch name {
         case "project": path = [.project(mac: link.id, project.id)]
         case "chat": if let thread = project.threads.first { path = [.chat(mac: link.id, project: project.id, thread.id)] }
-        case "ask", "question": if let need = shown.needs.first(where: { ($0.project.id == project.id) == (name == "ask") }) { open(need) }
+        case "ask", "question": if let need = shown.needs.first(where: { ($0.projectID == project.id) == (name == "ask") }) { open(need) }
         case "write": write()
         case "setUp": sheet = .setUp
         case "macs": sheet = .macs
@@ -255,8 +255,8 @@ final class AppModel {
     /// From the first page.
     func open(_ need: PhoneNeed) {
         // What isn't a question stands in the chat: why it stopped, what its browser waits for.
-        if need.isQuestion { ask(Asking(mac: need.mac, project: need.project.id, chat: need.thread.id, place: NeedDeck.place(need.id))) }
-        else { path = [page(of: need.thread.id, in: need.project, on: need.mac)] }
+        if need.isQuestion { ask(Asking(mac: need.mac, project: need.projectID, chat: need.thread.id, place: NeedDeck.place(need.id))) }
+        else { path = [need.project.map { page(of: need.thread.id, in: $0, on: need.mac) } ?? .chat(mac: need.mac, project: need.projectID, need.thread.id)] }
     }
 
     /// Where a message is that didn't arrive.

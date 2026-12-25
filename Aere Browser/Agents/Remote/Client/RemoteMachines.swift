@@ -43,7 +43,7 @@ nonisolated struct RemoteMachine: Codable, Equatable, Identifiable, Sendable {
     /// `RemoteMachineKind`, for its icon.
     var kind: String?
 
-    var shownKind: RemoteMachineKind { isLinux == true ? .linux : RemoteMachineKind(said: kind) }
+    var shownKind: RemoteMachineKind { isLinux == true ? .linux : kind.map { RemoteMachineKind(said: $0) } ?? RemoteMachineKind(named: name) }
 
     /// "mini" or "me@192.168.1.20", for Settings.
     var shownAddress: String { address ?? ownKey?.addresses.first ?? "" }

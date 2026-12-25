@@ -1588,6 +1588,190 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(panes.view?.composer.string, "For the plain one")
     }
 
+    /// (iPhone, 2026-12-25) The phone had no chats but those of projects. An old one's messages are with its agent: a look at it brings them back.
+    func testThePhoneHasTheChatsOutsideProjectsAndStartsNewOnes() async throws {
+        let (rig, controller, window, _, _, _) = try await machinesRig()
+        rig.launcher.historyByKind[.claude] = ["old-trip", "old-taxes"].map { AgentChatSessionSummary(id: $0, title: "", cwd: nil, updatedAt: nil) }
+        rig.launcher.replay["old-trip"] = [("Two days in Porto", "Start in Ribeira.")]
+        let panes = controller.agentPaneController
+        func old(_ session: String, _ title: String, days: Double = 3, kind: AgentPaneAgentKind = .claude) -> AgentPaneLastChat {
+            var chat = AgentPaneLastChat(kind: kind, sessionID: session, cwd: nil, title: title)
+            chat.profileID = controller.currentSpace.profileID
+            chat.savedAt = Date(timeIntervalSinceNow: -days * 86_400)
+            AgentPaneRecentChats.record(chat)
+            return chat
+        }
+        let trip = old("old-trip", "A weekend in Porto", days: 2), taxes = old("old-taxes", "Sort the receipts", days: 1)
+        let phone = try await allowedPhone()
+        /// As the phone puts it together.
+        func rows() -> [RemoteThread] { phone.projects.reduce(nil) { $1.chats(after: $0) } ?? [] }
+        func now(_ id: UUID) -> RemoteChat? {
+            phone.events.reduce(nil) { chat, event in
+                if case .chat(let new) = event, new.id == id { return new }
+                guard case .changed(let change) = event, change.chat == id, var next = chat else { return chat }
+                next.apply(change)
+                return next
+            }
+        }
+        func hears(_ text: String, in id: UUID) -> Bool { now(id)?.entries.contains { $0.text.contains(text) } == true }
+        _ = await waitUntil(timeout: 5) { rows().count == 2 && phone.projects.last?.agents?.isEmpty == false }
+        XCTAssertEqual(rows().map(\.title), ["Sort the receipts", "A weekend in Porto"], "the one used last first")
+        XCTAssertTrue(phone.projects.last?.agents?.contains { $0.kind == "claude" } == true)
+
+        // Looked at, without a word written.
+        let before = panes.chats.count, shown = panes.chat, first = window.firstResponder
+        phone.ask(.watch(chat: trip.wireKey, have: nil, most: 40))
+        phone.ask(.watch(chat: trip.wireKey, have: nil, most: 40))
+        _ = await waitUntil(timeout: 5) { now(trip.wireKey) != nil }
+        XCTAssertEqual(now(trip.wireKey)?.project, RemoteWire.noProject)
+        _ = await waitUntil(timeout: 8) { panes.chatHolding("old-trip")?.phase == .ready }
+        let opened = try XCTUnwrap(panes.chatHolding("old-trip"))
+        XCTAssertEqual(opened.projectKey, trip.wireKey, "under the id the phone has")
+        XCTAssertEqual(panes.chats.count, before + 1, "opened once")
+        XCTAssertTrue(panes.chat === shown && window.firstResponder === first, "nothing comes forward here")
+        _ = await waitUntil(timeout: 5) { hears("Start in Ribeira.", in: trip.wireKey) }
+        XCTAssertTrue(hears("Two days in Porto", in: trip.wireKey) && hears("Start in Ribeira.", in: trip.wireKey))
+        XCTAssertEqual(rows().map(\.id), [taxes.wireKey, trip.wireKey], "reading one doesn't move it")
+
+        // A message while the other one is still being opened goes to the same chat.
+        phone.ask(.watch(chat: taxes.wireKey, have: nil, most: 40))
+        phone.ask(.send(id: "s1", project: RemoteWire.noProject, chat: taxes.wireKey, text: "And the ones from May?"))
+        _ = await waitUntil(timeout: 8) { phone.answer(to: "s1") != nil && hears("You said: And the ones from May?", in: taxes.wireKey) }
+        XCTAssertEqual(phone.answer(to: "s1"), .some(nil))
+        XCTAssertEqual(ProjectSpaces.allChats.filter { $0.projectKey == taxes.wireKey }.count, 1)
+        XCTAssertTrue(hears("You said: And the ones from May?", in: taxes.wireKey))
+
+        // A new one, looked at before it is there.
+        let new = UUID()
+        phone.ask(.watch(chat: new, have: nil, most: 40))
+        phone.ask(.newChat(id: "n1", chat: new, folder: nil, agent: "claude", text: "Water the ferns"))
+        _ = await waitUntil(timeout: 8) { phone.answer(to: "n1") != nil && hears("You said: Water the ferns", in: new) }
+        XCTAssertEqual(phone.answer(to: "n1"), .some(nil))
+        XCTAssertTrue(hears("You said: Water the ferns", in: new))
+        _ = await waitUntil(timeout: 5) { rows().first?.id == new }
+        XCTAssertEqual(rows().first?.id, new, "the newest first")
+        XCTAssertEqual(rows().count, 3)
+
+        // One whose agent isn't set up here says so.
+        let missing = try XCTUnwrap(AgentPaneAgentKind.allCases.first { kind in !panes.readyChoices.contains { $0.kind == kind } })
+        let gone = old("old-gone", "From another agent", kind: missing)
+        phone.ask(.watch(chat: gone.wireKey, have: nil, most: 40))
+        _ = await waitUntil(timeout: 5) { hears("set up on that Mac any more", in: gone.wireKey) }
+        XCTAssertTrue(hears("set up on that Mac any more", in: gone.wireKey))
+    }
+
+    /// (iPhone, 2026-12-25) A look from afar isn't a use: it leaves nothing behind that can't be opened, and changes no choice made here.
+    func testALookFromThePhoneChangesNothingHere() async throws {
+        let (rig, controller, _, _, _, _) = try await machinesRig()
+        let panes = controller.agentPaneController
+        rig.launcher.historyByKind[.codex] = ["old-long", "old-broken"].map { AgentChatSessionSummary(id: $0, title: "", cwd: nil, updatedAt: nil) }
+        rig.launcher.replay["old-long"] = (0..<40).map { ("Question \($0)", "Answer \($0)") }
+        try XCTSkipUnless(panes.readyChoices.contains { $0.kind == .codex }, "Codex isn't one of the stand-ins")
+        func old(_ session: String) -> AgentPaneLastChat {
+            var chat = AgentPaneLastChat(kind: .codex, sessionID: session, cwd: nil, title: session)
+            chat.profileID = controller.currentSpace.profileID
+            chat.savedAt = Date(timeIntervalSinceNow: -86_400)
+            AgentPaneRecentChats.record(chat)
+            return chat
+        }
+        let long = old("old-long").wireKey, broken = old("old-broken").wireKey
+        let phone = try await allowedPhone()
+        func chats(_ id: UUID) -> [RemoteChat] { phone.events.compactMap { if case .chat(let chat) = $0, chat.id == id { chat } else { nil } } }
+
+        // Gone again before it was opened: no agent starts for it.
+        let before = panes.chats.count
+        phone.ask(.watch(chat: broken, have: nil, most: 10))
+        phone.ask(.unwatch(chat: broken))
+        phone.ask(.watch(chat: long, have: nil, most: 10))
+        _ = await waitUntil(timeout: 8) { chats(long).last?.entries.last?.text.contains("Answer 39") == true }
+        XCTAssertEqual(chats(long).last?.entries.count, 10, "only the end it asked for")
+        XCTAssertEqual(chats(long).last?.hidden, 70)
+        XCTAssertFalse(phone.events.contains { if case .changed(let change) = $0 { change.chat == long && (change.entries?.count ?? 0) > 10 } else { false } }, "and not all of it as a change")
+        XCTAssertEqual(panes.chats.count, before + 1)
+        XCTAssertEqual(AgentPaneLastAgent.load(), .claude, "the agent the person used last")
+
+        // It goes to sleep while it is on the phone: its messages stay there.
+        let opened = try XCTUnwrap(panes.chatHolding("old-long")), sent = phone.events.count
+        panes.closeChat(opened, ask: false, reselect: false)
+        _ = await waitUntil(timeout: 3) { phone.events.count > sent && RemoteHostChats.isAsleep(long) }
+        try? await Task.sleep(for: .milliseconds(500))
+        XCTAssertFalse(phone.events.dropFirst(sent).contains { if case .changed(let change) = $0 { change.chat == long && change.dropped != nil } else { false } })
+
+        // One that can't be opened says why, and leaves no chat here, however often it is looked at.
+        rig.launcher.loadsFailAfterReplay = true
+        for _ in 0..<2 {
+            phone.ask(.watch(chat: broken, have: nil, most: 10))
+            _ = await waitUntil(timeout: 8) { phone.chatNow?.id == broken && phone.chatNow?.entries.first?.text.contains("open this chat") == true }
+            XCTAssertTrue(phone.chatNow?.entries.first?.text.contains("open this chat") == true, phone.chatNow?.entries.first?.text ?? "nothing")
+            phone.ask(.unwatch(chat: broken))
+        }
+        XCTAssertEqual(panes.chats.count, before)
+        XCTAssertTrue(AgentPaneRecentChats.load().contains { $0.sessionID == "old-broken" }, "it isn't forgotten")
+        XCTAssertEqual(AgentPaneLastAgent.load(), .claude)
+    }
+
+    /// (iPhone, 2026-12-25) Model, mode, thinking and folder are picked on the phone: the agent's own lists, and never the mode that asks nobody.
+    func testThePhonePicksHowAChatWorks() async throws {
+        let (rig, controller, _, _, _, _) = try await machinesRig()
+        let panes = controller.agentPaneController
+        var options = FakePaneChatClient.sampleOptions
+        let mode = try XCTUnwrap(options.firstIndex { $0.category == "mode" }), other = try XCTUnwrap(options[mode].choices.last { $0.value != "bypassPermissions" }?.value)
+        if !options[mode].choices.contains(where: { $0.value == "auto" }) { options[mode].choices.insert(.init(value: "auto", name: "Auto"), at: 0) }
+        if !options[mode].choices.contains(where: { $0.value == "bypassPermissions" }) { options[mode].choices.append(.init(value: "bypassPermissions", name: "Bypass Permissions")) }
+        rig.launcher.optionsByKind[.claude] = options
+        AgentPaneOptionsMemory.remember(options, for: .claude)
+        let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("aere-picks-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: home.appendingPathComponent("code/fern"), withIntermediateDirectories: true)
+        RemoteHostProjects.homeOverride = home.path
+        addTeardownBlock { @MainActor in
+            AgentPaneOptionsMemory.clear()
+            AgentWorkplaceMemory.resetForTests()
+            try? FileManager.default.removeItem(at: home)
+        }
+        let phone = try await allowedPhone()
+        func offers(_ chat: UUID?) -> [RemoteOption]? {
+            phone.events.reversed().lazy.compactMap { if case .options(let said) = $0, said.agent == "claude", said.chat == chat { said.options } else { nil } }.first
+        }
+        func value(_ kind: String, of chat: UUID?) -> String? { offers(chat)?.first { $0.kind == kind }?.value }
+        _ = await waitUntil(timeout: 5) { offers(nil) != nil }
+        XCTAssertEqual(phone.projects.last?.takesPicks, true)
+        XCTAssertEqual(offers(nil)?.first { $0.kind == "mode" }?.choices.filter { $0.onlyThere == true }.map(\.value), ["bypassPermissions"])
+        let models = try XCTUnwrap(offers(nil)?.first { $0.kind == "model" }), model = try XCTUnwrap(models.choices.first { $0.value != models.value }?.value)
+        phone.ask(.folders(id: "f1", path: "~/code"))
+        _ = await waitUntil(timeout: 5) { phone.events.contains { if case .folders("f1", let found) = $0 { found.folders.map(\.name) == ["fern"] } else { false } } }
+        XCTAssertTrue(phone.events.contains { if case .folders("f1", let found) = $0 { found.folders.map(\.name) == ["fern"] } else { false } })
+
+        // The mode that never asks is refused, and nothing starts.
+        let new = UUID(), before = panes.chats.count
+        phone.ask(.newChat(id: "n1", chat: new, folder: "~/code/fern", agent: "claude", text: "Water the ferns", setup: RemoteChatSetup(picks: ["mode": "bypassPermissions"])))
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "n1") != nil }
+        XCTAssertEqual(phone.answer(to: "n1"), .some(RemotePhoneLimits.onlyOnTheMac))
+        XCTAssertEqual(panes.chats.count, before)
+
+        phone.ask(.watch(chat: new, have: nil, most: 40))
+        phone.ask(.newChat(id: "n2", chat: new, folder: "~/code/fern", agent: "claude", text: "Water the ferns", setup: RemoteChatSetup(picks: [models.id: model, "mode": other, "gone": "x"])))
+        _ = await waitUntil(timeout: 8) { phone.answer(to: "n2") != nil && value("model", of: new) == model && value("mode", of: new) == other }
+        XCTAssertEqual(phone.answer(to: "n2"), .some(nil))
+        XCTAssertEqual(value("model", of: new), model)
+        XCTAssertEqual(value("mode", of: new), other)
+        let chat = try XCTUnwrap(panes.chats.first { $0.projectKey == new })
+        _ = await waitUntil(timeout: 5) { chat.phase == .ready && chat.configOptions.first(where: \.isModel)?.currentValue == model }
+        XCTAssertEqual(chat.configOptions.first(where: \.isModel)?.currentValue, model, "the agent has it, not only the chip")
+        XCTAssertEqual(chat.configOptions.first { $0.category == "mode" }?.currentValue, other)
+        XCTAssertEqual(chat.workplace.folder?.standardizedFileURL.path, home.appendingPathComponent("code/fern").standardizedFileURL.path)
+
+        // In the chat that runs now.
+        phone.ask(.option(id: "o1", chat: new, option: models.id, value: models.value))
+        phone.ask(.option(id: "o2", chat: new, option: "mode", value: "bypassPermissions"))
+        phone.ask(.option(id: "o3", chat: new, option: models.id, value: "not-a-model"))
+        _ = await waitUntil(timeout: 8) { phone.answer(to: "o3") != nil }
+        XCTAssertEqual(phone.answer(to: "o1"), .some(nil))
+        XCTAssertEqual(phone.answer(to: "o2"), .some(RemotePhoneLimits.onlyOnTheMac))
+        XCTAssertNotNil(phone.answer(to: "o3") ?? nil)
+        XCTAssertEqual(value("model", of: new), models.value, "said before the answer")
+        XCTAssertEqual(chat.permissionOption?.currentValue, other)
+    }
+
     /// (iPhone, 2026-12-24) A turn that went wrong left its project "idle" on the phone, as if the work were done.
     func testATurnThatWentWrongWaitsForThePersonOnThePhone() async throws {
         let (_, controller, _, space, coordinator, _) = try await machinesRig()

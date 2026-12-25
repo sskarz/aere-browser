@@ -6714,6 +6714,24 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `testBackForwardAndHibernationRestoreTheLookOfEachSite`; both directions by hand in a virtual Mac.
 - **Lesson:** A setting of the web view changed during a navigation reaches the page that leaves, not the one that comes back from the cache. Apply it again once that page is there (see also 1190).
 
+### 2430. A Mac in the list that couldn't be pressed (2026-12-24)
+- **Area:** Settings ▸ Your Machines
+- **Symptom:** The Mac mini was listed "On your Tailscale" with a picture of an iMac and no button. The person asked how to connect. The same sentence stood in the row and under it.
+- **Root Cause:** Tailscale lists every Mac, and Aere there didn't answer: older than beta 48, or its page closed. The row told the person to walk over and open a page instead of doing what it could. The kind of a Mac that hasn't spoken was "unknown", drawn as an iMac.
+- **Files / Symbols:** `RemoteNearbyFinder.Found`, `RemotePairing.State.waits`, `RemotePairing.look`, `RemoteMachineKind(named:)`, `RemoteDirectCenter.wanted`, `RemoteSSH.tailscaleOwn`.
+- **Fix / Mitigation:** Every Mac in the list has Connect. Where Aere doesn't answer, one line says to open it there, and Connect goes on by itself. An Aere that is open answers the person's own machines on Tailscale without the page, and the question comes up in its window. The picture follows the name until the Mac says what it is.
+- **Verification:** `testConnectWaitsForAereToBeOpenedThere`, `testAnOwnMacOnTailscaleIsAskedAboutWithoutThePage`, `testAnOwnMacCantAskOverAndOverWithoutThePage`, `testOnlyAnOwnMacHearsTheNameWithoutThePage`, `testWhichMachinesOnTailscaleAreThePersonsOwn`, `testWhatAMachineLooksLikeByItsName`.
+- **Lesson:** What is listed can be pressed. If it isn't ready, the press says what is missing and waits for it.
+
+### 2431. Chats were missing in Aere Agents on the iPhone (2026-12-25)
+- **Area:** Aere Agents for iPhone, Your Machines
+- **Symptom:** Connected to a Mac, the app listed projects only. The chats outside projects, for many people all they have, weren't there, and nothing said so.
+- **Root Cause:** Never built: the Mac left them out of what it sends a phone, and the app ignored them. The docs said so, the app didn't. A chat not open on the Mac also came as a title without its messages, on another Mac too.
+- **Files / Symbols:** `RemoteHostConnection.show`, `RemoteProjects.leaveOutChats`, `RemoteHostChats.plain`, `RemoteHostProjects.open`, `PhoneLink.plainChats`, `PhoneLink.startChat`.
+- **Fix / Mitigation:** The Mac sends them, afterwards only what changed. A look at a sleeping chat opens it there. The phone can start one. The app knows a Mac that is too old to say (nil) from one without chats (empty).
+- **Verification:** `testThePhoneHasTheChatsOutsideProjectsAndStartsNewOnes`, `testChatsOutsideProjects`, `testAnOlderMacSaysNoChats`, `testANewChatIsThereAtOnce`, `testANewChatThatDidntStart`, `testAChatThatStartedThoughTheAnswerGotLost`, `testTheNextMessageStartsAChatThatDidntStart`, `testAPhoneHearsOnlyWhatChangedInTheChats`, `testALookFromThePhoneChangesNothingHere`.
+- **Lesson:** A part that is left out on purpose has to be said where the person looks for it, not in the docs.
+
 ### 2432. A video closed in full screen lay over every site afterwards (2026-12-24)
 - **Area:** Page card, a video's own full screen
 - **Symptom:** Full-screen video, ⌘W: the tab was gone, but a still picture of its page lay over every site in that window and took every click. ⌘Q and opening Aere again didn't help.

@@ -49,8 +49,11 @@ enum RemoteHostActions {
             return press(card, in: chat, action: action, words: words)
         case .register(_, let key): return RemoteSetupHost.shared.register(key, device: device)
         case .project(_, let change): return isPhone ? RemotePhoneLimits.onlyOnTheMac : await RemoteHostProjects.change(change)
-        case .newChat(_, let chat, let folder, let agent, let text):
-            return isPhone ? RemotePhoneLimits.onlyOnTheMac : await RemoteHostProjects.newChat(chat, folder: folder, agent: agent, text: text)
+        case .newChat(_, let chat, let folder, let agent, let text, let setup):
+            return await RemoteHostProjects.newChat(chat, folder: folder, agent: agent, text: text, setup: setup)
+        case .option(_, let key, let option, let value):
+            guard case .live(let chat) = RemoteHostChats.find(key) else { return gone }
+            return await RemoteHostOptions.pick(value, for: option, in: chat)
         case .alerts(_, let on, let account): return isPhone ? await RemoteHostAlerts.shared.set(on, for: device, account: account) : RemoteHostAlerts.notPossible
         case .tryAlert: return await RemoteHostAlerts.shared.tryOut(on: device)
         case .watch, .unwatch, .seen, .folders, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: return nil
@@ -98,7 +101,7 @@ enum RemoteHostActions {
     }
 
     /// As the person's own Return in this chat's box.
-    private static func write(_ text: String, to chat: AgentPaneChat) -> String? {
+    static func write(_ text: String, to chat: AgentPaneChat) -> String? {
         // A resolved thread that a message opens again counts as one more.
         if ProjectCoordinator.isResolved(chat), let project = chat.projectSpaceID, let full = threadsAreFull(project) { return full }
         var chat = chat
@@ -156,13 +159,13 @@ enum RemoteHostActions {
 
     /// The window a chat of `project` starts in: where the project's other chats are, else one of its profile, else any.
     /// With no window open one is opened (the person asked for this from afar).
-    /// Nil: for a chat outside projects.
-    static func pane(for project: UUID?) -> AgentPaneController? {
+    /// Nil: for a chat outside projects. `opensWindow` false: only in a window that is there.
+    static func pane(for project: UUID?, opensWindow: Bool = true) -> AgentPaneController? {
         let app = AereAppController.shared
         let panes = app.browserControllers.filter { !$0.isIncognito && $0.window != nil }.map(\.agentPaneController)
         let profile = project.flatMap(AereProjects.project)?.profileID ?? app.currentBrowser?.currentSpace.profileID
         return panes.first(where: { project != nil && $0.chats.contains { $0.projectSpaceID == project } })
-            ?? panes.first(where: { $0.browser?.currentSpace.profileID == profile }) ?? panes.first ?? app.openBrowserWindow()?.agentPaneController
+            ?? panes.first(where: { $0.browser?.currentSpace.profileID == profile }) ?? panes.first ?? (opensWindow ? app.openBrowserWindow()?.agentPaneController : nil)
     }
 
     // MARK: Aere's cards

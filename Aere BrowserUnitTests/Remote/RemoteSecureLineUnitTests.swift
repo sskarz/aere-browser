@@ -310,6 +310,14 @@ final class RemoteSecureLineUnitTests: XCTestCase {
         XCTAssertEqual(RemoteMachineKind(said: nil), .mac)
     }
 
+    /// Until it says so itself its name has to do: the person knows their Mac mini by its picture.
+    func testWhatAMachineLooksLikeByItsName() {
+        for (name, kind) in [("Sanskar\u{2019}s Mac Mini", .macMini), ("sams-mac-mini", .macMini), ("mini", .macMini), ("Sam\u{2019}s MacBook Pro", .macBook), ("sams-macbook-air-2", .macBook),
+                             ("Mac Studio", .macStudio), ("Sam\u{2019}s iMac", .iMac), ("Mac Pro", .macPro), ("Attic", .mac), ("Dominique", .mac), ("", .mac)] as [(String, RemoteMachineKind)] {
+            XCTAssertEqual(RemoteMachineKind(named: name), kind, name)
+        }
+    }
+
     func testANetworkRecordIsReadWithCare() {
         let sign = RemoteDirect.sign(of: mac.id)
         XCTAssertTrue(RemoteDirect.isSign(sign))

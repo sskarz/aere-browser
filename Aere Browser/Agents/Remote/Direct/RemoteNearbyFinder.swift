@@ -3,8 +3,8 @@
 //  Aere Browser
 //
 //  (Your Machines, simpler, 2026-12-23) The machines the person could connect, for the Your Machines page: those whose page is open too,
-//  found on this network (Bonjour) or on the person's Tailscale network, and the Macs of that network where Aere doesn't answer. Looks
-//  only while the page is open.
+//  found on this network (Bonjour), and those on the person's Tailscale network, also where Aere doesn't answer. Looks only while the
+//  page is open.
 //
 
 import AereAgentKit
@@ -27,6 +27,19 @@ final class RemoteNearbyFinder {
         var isOverTailscale = false
         var id: String { sign ?? "tailscale \(route.addresses.first ?? name)" }
         var isReady: Bool { sign != nil }
+
+        /// The same machine, which didn't answer then. Its name alone doesn't say so: colleagues have a "MacBook Pro" too.
+        func isSame(as other: Found) -> Bool {
+            if let sign, let theirs = other.sign { return sign == theirs }
+            return route.addresses.contains(where: other.route.addresses.contains)
+        }
+
+        /// The same name, and nothing that says it is another machine.
+        fileprivate func mayBe(_ other: Found) -> Bool {
+            guard name.caseInsensitiveCompare(other.name) == .orderedSame else { return false }
+            let mine = route.addresses.filter(RemoteWhere.isTailscale), theirs = other.route.addresses.filter(RemoteWhere.isTailscale)
+            return mine.isEmpty || theirs.isEmpty || mine.contains(where: theirs.contains)
+        }
     }
 
     private(set) var found: [Found] = []
@@ -103,7 +116,16 @@ final class RemoteNearbyFinder {
         browse()
     }
 
-    private func changed() { NotificationCenter.default.post(name: Self.didChange, object: self) }
+    private func changed() {
+        RemotePairing.shared.look(among: found)
+        NotificationCenter.default.post(name: Self.didChange, object: self)
+    }
+
+    /// (Tests) Now these are there.
+    func show(_ found: [Found]) {
+        self.found = found
+        changed()
+    }
 
     // MARK: This network
 
@@ -170,7 +192,7 @@ final class RemoteNearbyFinder {
 
     private static func ask(_ machine: RemoteSSH.TailscaleMachine) async -> Found {
         let addresses = [machine.address] + (machine.number.map { [$0] } ?? [])
-        var found = Found(name: machine.name, kind: .mac, sign: nil, route: RemoteDirectRoute(addresses: addresses, port: RemoteDirect.ports.lowerBound), isOverTailscale: true)
+        var found = Found(name: machine.name, kind: RemoteMachineKind(named: machine.name), sign: nil, route: RemoteDirectRoute(addresses: addresses, port: RemoteDirect.ports.lowerBound), isOverTailscale: true)
         // Another person of that Mac may have the first port with their own Aere, which isn't looking.
         for port in RemoteDirect.ports.prefix(2) {
             let route = RemoteDirectRoute(addresses: addresses, port: port)
@@ -219,8 +241,8 @@ final class RemoteNearbyFinder {
                 }
                 continue
             }
-            // Not ready over Tailscale, but found on this network under the same name.
-            if one.sign == nil, out.contains(where: { $0.name.caseInsensitiveCompare(one.name) == .orderedSame }) { continue }
+            // Not ready over Tailscale, but found on this network.
+            if one.sign == nil, out.contains(where: { $0.isReady && ($0.isSame(as: one) || $0.mayBe(one)) }) { continue }
             out.append(one)
         }
         return out.sorted { $0.isReady != $1.isReady ? $0.isReady : ($0.name, $0.id) < ($1.name, $1.id) }

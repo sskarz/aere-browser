@@ -243,8 +243,8 @@ private struct NeedCard: View {
             Button { app.open(need) } label: {
                 VStack(alignment: .leading, spacing: 9) {
                     HStack(spacing: 9) {
-                        ProjectMark(stored: need.project.icon, side: 28)
-                        Text(need.project.name).font(.subheadline.weight(.heavy)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                        ProjectMark(stored: need.project?.icon, side: 28)
+                        Text(need.project?.name ?? need.thread.title).font(.subheadline.weight(.heavy)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                         if let since = need.thread.since { TimelineView(.everyMinute) { _ in Text(PhoneText.ago(since)).font(.small).soft() }.opacity(isTicked ? 0 : 1) }
                     }
                     title.multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
@@ -381,12 +381,12 @@ private struct UndeliveredRows: View {
     var body: some View {
         if !link.undelivered.isEmpty { PenHeading(text: "Not sent").padding(.leading, 8).padding(.top, 6).padding(.bottom, 9) }
         ForEach(link.undelivered) { message in
-            let project = link.project(message.project)
-            Button { if project == nil { lost = message } else { app.open(message, on: link) } } label: {
+            let project = link.project(message.project), isPlain = message.project == RemoteWire.noProject
+            Button { if project == nil, !isPlain { lost = message } else { app.open(message, on: link) } } label: {
                 HStack(spacing: 13) {
                     ProjectMark(stored: project?.icon, side: 38)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(project?.name ?? "A project that is gone").bold().lineLimit(1)
+                        Text(project?.name ?? (isPlain ? message.chat.flatMap { link.thread($0)?.title } ?? "New chat" : "A project that is gone")).bold().lineLimit(1)
                         Text(message.text).font(.subheadline).soft().lineLimit(1)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)

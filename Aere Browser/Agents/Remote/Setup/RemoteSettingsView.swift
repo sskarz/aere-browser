@@ -208,6 +208,7 @@ final class RemoteSettingsView: SettingsFormView {
         } else {
             switch RemotePairing.shared.state {
             case .idle, .done: break
+            case .waits(let name): shown = .opens(name: name); heading = "Connecting to \(name)"
             case .reaching(let name): shown = .reaching(name: name); heading = "Connecting to \(name)"
             case .asks(let name, let code, let iSaidYes):
                 shown = iSaidYes ? .waits(name: name, code: code) : .asks(name: name, code: code, isPhone: false)
@@ -336,7 +337,7 @@ final class RemoteSettingsView: SettingsFormView {
 
     // MARK: Machines that were found
 
-    /// Those that could be connected, and those that could be if Aere were open there.
+    /// Those that answer, and those that would if Aere were open there: each can be connected, the second kind as soon as it is.
     static func connectable(_ found: [RemoteNearbyFinder.Found], machines: [RemoteMachine]) -> [RemoteNearbyFinder.Found] {
         let connected = machines.filter { $0.direct != nil }, signs = Set(connected.compactMap { $0.host.map(RemoteDirect.sign) })
         let others = found.filter { one in
@@ -355,7 +356,7 @@ final class RemoteSettingsView: SettingsFormView {
     }
 
     private static func note(_ one: RemoteNearbyFinder.Found) -> String {
-        guard let sign = one.sign else { return "On your Tailscale. Open Aere there, then Settings, Your Machines." }
+        guard let sign = one.sign else { return "Aere doesn\u{2019}t answer there yet" }
         let hosts = RemoteMachines.shared.list.compactMap(\.host) + RemoteHost.shared.devices.map(\.id)
         let pairing = RemotePairing.shared, host = RemoteHost.shared
         if pairing.isRunning && pairing.target?.sign == sign || [host.asking?.device, host.unconfirmed?.device].contains(where: { $0.map(RemoteDirect.sign) == sign }) {
@@ -372,19 +373,20 @@ final class RemoteSettingsView: SettingsFormView {
         if list != found || foundRows.count != list.count {
             found = list
             foundRows = list.enumerated().map { index, one in
-                let button = ScribbleNSButton.flat("Connect", identifier: "aere.settings.machines.connect.\(index)", style: .primary, target: self, action: #selector(connectPressed(_:)))
+                let button = ScribbleNSButton.flat("Connect", identifier: "aere.settings.machines.connect.\(index)", style: one.isReady ? .primary : .secondary, target: self, action: #selector(connectPressed(_:)))
                 button.setAccessibilityLabel("Connect \(one.name)")
-                return SettingsRowView(rowID: "aere.settings.machines.found.\(index)", label: one.name, notes: [SettingsText.note(Self.note(one))], controls: one.isReady ? [button] : [],
+                return SettingsRowView(rowID: "aere.settings.machines.found.\(index)", label: one.name, notes: [SettingsText.note(Self.note(one))], controls: [button],
                                        leading: RemoteMachineIconView(one.kind))
             }
         }
         let isBusy = RemotePairing.shared.isRunning || RemoteHost.shared.asking != nil || RemoteHost.shared.unconfirmed != nil
+        let waitsFor: String? = if case .waits = RemotePairing.shared.state { RemotePairing.shared.target?.id } else { nil }
         for (row, one) in zip(foundRows, list) {
             row.notes.first?.stringValue = Self.note(one)
-            row.controls.forEach { ($0 as? NSButton)?.isEnabled = !isBusy }
+            row.controls.forEach { ($0 as? NSButton)?.isEnabled = !isBusy && one.id != waitsFor }
         }
         let help = lookingRow.controls.first as? ScribbleNSButton
-        var words = ("Looking for your other machines\u{2026}", "Open Settings, Your Machines there too.", nil as String?)
+        var words = ("Looking for your other machines\u{2026}", list.isEmpty ? "Open Settings, Your Machines there too." : "", nil as String?)
         if !isOn {
             words = ("AI agents are off", "", "Turn On")
         } else if finder.isOffline {
@@ -477,7 +479,7 @@ final class RemoteSettingsView: SettingsFormView {
                 let button = ScribbleNSButton.flat("Remove\u{2026}", identifier: "aere.settings.machines.remove.\(index)", target: self, action: #selector(removePressed(_:)))
                 button.setAccessibilityLabel("Remove \(device.name)\u{2026}")
                 return SettingsRowView(rowID: "aere.settings.machines.device.\(index)", label: device.name, notes: [SettingsText.note("")], controls: [button],
-                                       leading: RemoteMachineIconView(device.isPhone ? .phone : .mac))
+                                       leading: RemoteMachineIconView(device.isPhone ? .phone : RemoteMachineKind(named: device.name)))
             }
             devicesGroup.setBlocks(deviceRows)
         }

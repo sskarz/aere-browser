@@ -502,6 +502,8 @@ final class AgentPaneChat {
     /// The mode this chat was in and the agent hasn't gone back to yet. No message goes in another one (`goBackToMode`), and
     /// the agent's own default isn't kept as the chat's.
     private var owedMode: String?
+    /// Picked from afar before the agent said what it has (`mustStart`): the first message goes in this mode or not at all.
+    private var modeToStartIn: String?
     /// (Instant agent switch) Picks not applied by the agent yet: made in the box before the agent listed its settings,
     /// or remembered picks on their way to it. The chips show them meanwhile, so nothing flips back and forth.
     private var pendingPicks: [String: String] = [:]
@@ -1401,7 +1403,16 @@ final class AgentPaneChat {
 
     /// (2026-12-17, forwarded messages) When the person last wrote in this chat themselves (not forwarded), while Aere
     /// runs: a message of theirs is forwarded to a thread only when it's newer than what they last wrote there.
-    private(set) var personWroteAt: Date?
+    private(set) var personWroteAt: Date? {
+        didSet {
+            guard isOnlyRead else { return }
+            isOnlyRead = false
+            if hasBeenReady { AgentPaneLastAgent.save(choice.kind) }
+        }
+    }
+    /// (2026-12-25) Opened because somebody looked at it from another device (`RemoteHostProjects.open`), and nobody wrote in it yet: it is
+    /// that chat or none, never a new one in its place, and its agent isn't the one the person used last.
+    var isOnlyRead = false
     /// (Review) Which message that was (an Inkwell `/context` Aere sends for them comes after it and isn't it).
     private(set) var personWroteEntry: Int?
 
@@ -1841,7 +1852,7 @@ final class AgentPaneChat {
     private(set) var lastRestoredEntry: Int?
     /// The person renamed it, or one of its restored cards was answered.
     private var changedSinceRestored = false
-    private var hasBeenReady = false
+    private(set) var hasBeenReady = false
 
     /// A saved row as it stands after a relaunch.
     static func settled(_ saved: AgentPaneEntry.Kind) -> AgentPaneEntry.Kind {
@@ -2031,6 +2042,9 @@ final class AgentPaneChat {
                     if case .closed = error as? AgentChatError { throw error }
                     await waitForQuietEvents()
                     endReplay()
+                    guard !isOnlyRead || hasMessageWaiting else {
+                        throw AgentChatError.notReady("Couldn\u{2019}t open this chat: \(Self.reopenReason(error, agent: choice.displayName)).")
+                    }
                     if showsSavedEntries || summaryIfFresh != nil {
                         // (PR 4) A saved project chat: its history shows, and the agent carries on from a summary.
                         if !showsSavedEntries { dropReplayedEntries() }
@@ -2056,6 +2070,7 @@ final class AgentPaneChat {
                     if droppedStaleReplay { dropReplayedEntries() }
                 }
             } else {
+                if isOnlyRead, !hasMessageWaiting { throw AgentChatError.notReady("\(choice.displayName) can\u{2019}t reopen its earlier chats.") }
                 if resume != nil, showsSavedEntries || summaryIfFresh != nil {
                     installRestoredEntries()
                     appendEntry(.notice(text: "\(choice.displayName) can't reopen its earlier chats, so it carries on in a new session, starting from a summary.",
@@ -2100,7 +2115,7 @@ final class AgentPaneChat {
             guard phase == .starting else { return }
             if let why = exitedWhileStarting { throw AgentChatError.launchFailed(why) }
             // (2026-12-13) The chooser's big card and its "Signed out" line (only for a chat that really started).
-            AgentPaneLastAgent.save(choice.kind)
+            if !isOnlyRead || hasMessageWaiting { AgentPaneLastAgent.save(choice.kind) }
             AgentPaneSignInMemory.chatStarted(choice.kind)
             wokenForMessage = false
             hasBeenReady = true
@@ -2554,7 +2569,7 @@ final class AgentPaneChat {
                     return
                 }
                 guard isInItsMode else {
-                    throw AgentChatError.notReady("\(chat.choice.displayName) didn't go back to the mode this chat was in, so your message wasn't sent. Send it again, or pick a mode first.")
+                    throw AgentChatError.notReady("\(chat.choice.displayName) didn't switch to this chat's mode, so your message wasn't sent. Send it again, or pick a mode first.")
                 }
                 chat.sessionOnDisk = true
                 chat.keepMode()
@@ -3334,7 +3349,7 @@ final class AgentPaneChat {
             AgentChatModes.set(value, of: session, kind: kind)
         }
         // Whichever mode the person picks, the chat no longer waits for the one it was in.
-        if owedMode != nil, id == permissionOption?.id { owedMode = nil }
+        if id == permissionOption?.id { (owedMode, modeToStartIn) = (nil, nil) }
         // (Instant agent switch) Picked from last time's list while the agent starts: kept, shown, and applied with the
         // remembered picks once the agent lists its settings.
         if beforeFirstList, changingOption == nil,
@@ -3456,6 +3471,9 @@ final class AgentPaneChat {
             || AgentChatModes.mode(of: resume.id, kind: choice.kind) != nil
     }
 
+    /// (iPhone) Nobody sees here that the agent didn't take the mode picked there: no message goes in a freer one then.
+    func mustStart(in mode: String) { if beforeFirstList { modeToStartIn = mode } }
+
     /// The mode a reopened chat was in, for the agent's `options`.
     private func reopenedMode(in options: [AgentChatConfigOption]) -> (id: String, value: String)? {
         guard let resume, !reopenFailed, let option = AgentPanePermissionDefault.option(in: options),
@@ -3473,6 +3491,12 @@ final class AgentPaneChat {
 
     /// Before a message goes: once more the mode that the agent didn't take when the chat was opened again. False: still not.
     private func goBackToMode(_ client: any AgentChatClient) async -> Bool {
+        if let mode = modeToStartIn {
+            // Said once. A message after that goes in the mode its chips show.
+            modeToStartIn = nil
+            guard let option = AgentPanePermissionDefault.option(in: configOptions), AgentPaneOptionsMemory.isValid(mode, for: option) else { return false }
+            if option.currentValue != mode { owedMode = mode }
+        }
         // (No modes listed yet: it is still owed when they come.)
         guard let mode = owedMode, let option = AgentPanePermissionDefault.option(in: configOptions) else { return true }
         guard option.choices.contains(where: { $0.value == mode }) else { owedMode = nil; return true }

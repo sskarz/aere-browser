@@ -32,28 +32,29 @@ enum RemoteHostChats {
                 return thread
             })
         }, opensPorts: true, agents: RemoteHostProjects.agents ?? [], looksForAgents: RemoteHostProjects.agents == nil ? true : nil,
-           about: RemoteDirectCenter.shared.about, chats: plain())
+           about: RemoteDirectCenter.shared.about, chats: plain(), takesPicks: true)
     }
 
-    /// Another Mac shows the first few and has the rest behind "Show more" (a phone gets none). About 40 KB with every change.
+    /// Another Mac shows the first few and has the rest behind "Show more"; to it about 40 KB with every change. A phone gets only what changed
+    /// (`RemoteProjects.leaveOutChats`).
     static let maxChats = 200
 
-    /// The chats outside projects: those that are open here, then those that were lately.
+    /// The chats outside projects, open here or not, the one used last first (as in the sidebar: reading one doesn't move it).
     private static func plain() -> [RemoteThread] {
-        let open = ProjectSpaces.allChats.filter(isShownPlain).map { chat in
+        let open = ProjectSpaces.allChats.filter(isShownPlain).map { chat -> (row: RemoteThread, used: Date) in
             let status = ProjectSpaces.status(of: chat)
             var row = RemoteThread(id: chat.projectKey, title: ProjectSpaces.title(of: chat), agent: chat.choice.kind.rawValue, agentName: chat.choice.displayName,
-                                   group: group(status.kind), line: status.line, since: chat.turnStartedAt ?? chat.lastTurnEndedAt ?? chat.lastUsedAt,
+                                   group: group(status.kind), line: status.line, since: chat.turnStartedAt ?? chat.lastUsedAt,
                                    question: chat.pendingPermission.map { "\(chat.projectKey.uuidString)|\($0.id)" })
             if chat.hasUnseenFinish { row.isUnseen = true }
             sayProblem(of: chat, in: &row)
-            return row
+            return (row, chat.lastUsedAt)
         }
-        let rest = ProjectSpaces.savedChats().prefix(maxChats).map { saved in
+        let rest = ProjectSpaces.savedChats().prefix(maxChats).map { saved -> (row: RemoteThread, used: Date) in
             let name = AereAgent(kind: saved.kind).displayName
-            return RemoteThread(id: saved.wireKey, title: saved.title ?? name, agent: saved.kind.rawValue, agentName: name, since: saved.savedAt)
+            return (RemoteThread(id: saved.wireKey, title: ProjectSpaces.recentTitle(saved), agent: saved.kind.rawValue, agentName: name, since: saved.savedAt), saved.savedAt ?? .distantPast)
         }
-        return Array((open.sorted { ($0.since ?? .distantPast) > ($1.since ?? .distantPast) } + rest).prefix(maxChats))
+        return (open + rest).sorted { $0.used > $1.used }.prefix(maxChats).map(\.row)
     }
 
     private static func isShownPlain(_ chat: AgentPaneChat) -> Bool {
@@ -104,7 +105,7 @@ enum RemoteHostChats {
     enum Found {
         case live(AgentPaneChat)
         case saved(ProjectChatRecord)
-        /// Outside projects, and not open here now. Its messages are with its agent.
+        /// Outside projects, and not open here now. Its messages are with its agent, which brings them back.
         case asleep(AgentPaneLastChat)
     }
 
@@ -120,13 +121,17 @@ enum RemoteHostChats {
         return .saved(record)
     }
 
+    static func isAsleep(_ key: UUID) -> Bool { if case .asleep? = find(key) { true } else { false } }
+
     static func isOpen(_ project: UUID) -> Bool { AereProjects.project(project).map { !$0.isArchived } ?? false }
 
     /// All of a chat, fitted for the wire.
     static func chat(_ key: UUID) -> RemoteChat? {
         switch find(key) {
         case .live(let chat):
-            return RemoteChat(id: key, project: chat.projectSpaceID ?? RemoteWire.noProject, revision: 1, state: state(of: chat), entries: chat.entries.map(RemoteOut.entry),
+            // While its agent brings back what was said, only that it is being opened: all of it follows at once (`RemoteHost.refresh`).
+            let isComingBack = chat.projectSpaceID == nil && chat.resume != nil && !chat.hasBeenReady && chat.phase == .starting
+            return RemoteChat(id: key, project: chat.projectSpaceID ?? RemoteWire.noProject, revision: 1, state: state(of: chat), entries: isComingBack ? [] : chat.entries.map(RemoteOut.entry),
                               isCut: chat.droppedEntries > 0).fitted()
         case .saved(let record):
             let entries = ProjectChatStore.kinds(record.entries).enumerated().map { index, saved in
@@ -142,10 +147,12 @@ enum RemoteHostChats {
             return RemoteChat(id: key, project: record.projectID, revision: 1, state: state, entries: entries).fitted()
         case .asleep(let saved):
             let agentName = AereAgent(kind: saved.kind).displayName
-            let state = RemoteChatState(title: saved.title ?? agentName, agent: saved.kind.rawValue, agentName: agentName, status: RemoteOut.status(.resting),
-                                        line: "Asleep \u{00B7} a message wakes it")
+            // Whoever looks at it gets it opened (`RemoteHost.watch`): what was said comes with that.
+            let isOpening = RemoteHostProjects.isOpening(key), notice = RemoteHostProjects.openProblem(of: key) ?? "What was said here comes back when you write to it."
+            let state = RemoteChatState(title: ProjectSpaces.recentTitle(saved), agent: saved.kind.rawValue, agentName: agentName,
+                                        status: RemoteOut.status(isOpening ? .starting : .resting), line: isOpening ? "Opening\u{2026}" : "Asleep \u{00B7} a message wakes it")
             return RemoteChat(id: key, project: RemoteWire.noProject, revision: 1, state: state,
-                              entries: [RemoteEntry(id: 0, kind: "notice", text: "What was said here comes back when you write to it.")])
+                              entries: isOpening ? [] : [RemoteEntry(id: 0, kind: "notice", text: notice)])
         case nil: return nil
         }
     }
@@ -166,6 +173,10 @@ enum RemoteHostChats {
                                     asksMore: max(0, chat.permissionQueue.count - 1), closed: closed)
         if chat.hasUnseenFinish || chat.turnProblem != nil { state.isUnseen = true }
         if chat.lastTurnWentWell { state.wentWell = true }
+        if let folder = chat.workplace.folder, !AereProjects.isScratchFolder(folder), !AereProjects.isThreadScratch(folder) {
+            state.folder = RemoteFolderLook.short(folder.path, home: RemoteHostProjects.home)
+            if chat.workplace.mode == .ownCopy { state.isOwnCopy = true }
+        }
         return state
     }
 }

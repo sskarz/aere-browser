@@ -484,6 +484,40 @@ final class RemoteHandshakeUnitTests: XCTestCase {
         for kind in ["allow_always", "allow_session", ""] { XCTAssertFalse(RemotePhoneLimits.mayAnswer(kind: kind)) }
         for action in [nil, "allowOnce", "deny", "start.0", "startAll", "choice.1"] { XCTAssertTrue(RemotePhoneLimits.mayPress(card: action)) }
         for action in ["allowAlways", "use"] { XCTAssertFalse(RemotePhoneLimits.mayPress(card: action)) }
+        let mode = RemoteOption(id: "mode", name: "Mode", kind: "mode", value: "auto", choices: [.init(value: "auto", name: "Auto"), .init(value: "never", name: "Never asks", onlyThere: true)])
+        XCTAssertTrue(RemotePhoneLimits.mayPick("auto", for: mode))
+        XCTAssertFalse(RemotePhoneLimits.mayPick("never", for: mode))
+        XCTAssertFalse(RemotePhoneLimits.mayPick("gone", for: mode))
+        XCTAssertTrue(mode.takes("never") && !mode.takes("ask"))
+    }
+
+    /// Betas that know one side of this only.
+    func testAChatFromAnAereThatLetsNothingBePicked() {
+        let chat = UUID()
+        XCTAssertEqual(RemoteWire.read(RemoteRequest.self, from: Data(#"{"newChat":{"id":"1","chat":"\#(chat.uuidString)","text":"Hello"}}"#.utf8)),
+                       .newChat(id: "1", chat: chat, folder: nil, agent: nil, text: "Hello"))
+        XCTAssertNil(RemoteWire.read(RemoteProjects.self, from: Data(#"{"projects":[]}"#.utf8))?.takesPicks)
+    }
+
+    /// A phone on the road hears of the chats that changed, not of all of them again.
+    func testAPhoneHearsOnlyWhatChangedInTheChats() {
+        func chat(_ title: String, _ line: String = "", id: UUID = UUID()) -> RemoteThread { RemoteThread(id: id, title: title, agent: "claude", agentName: "Claude Code", line: line) }
+        let one = chat("One"), two = chat("Two"), working = chat("Two", "Read 3 files", id: two.id)
+        func said(_ now: [RemoteThread]?, to known: [RemoteThread]?) -> RemoteProjects {
+            var list = RemoteProjects([], chats: now)
+            list.leaveOutChats(known: known)
+            return list
+        }
+        XCTAssertEqual(said([one, two], to: nil).chats, [one, two], "the first time")
+        let change = said([one, working], to: [one, two])
+        XCTAssertNil(change.chats)
+        XCTAssertEqual(change.changedChats, [working])
+        XCTAssertEqual(change.chats(after: [one, two]), [one, working])
+        XCTAssertNil(said([one, two], to: [one, two]).changedChats)
+        XCTAssertEqual(said([one, two], to: [one, two]).chats(after: [one, two]), [one, two])
+        XCTAssertEqual(said([working, one], to: [one, two]).chats, [working, one], "one moved to the top")
+        XCTAssertEqual(said([], to: [one]).chats(after: [one]), [], "the last one went")
+        XCTAssertNil(said(nil, to: nil).chats(after: nil), "a Linux machine or an older Aere says none")
     }
 
     func testAnotherMacUnderTheSameNameIsNoticedBeforeAnythingIsProved() {
@@ -613,6 +647,33 @@ final class RemoteSSHUnitTests: XCTestCase {
         let own = RemoteSSH.tailscaleMachines(inStatus: Data(status.replacingOccurrences(of: "100.1.", with: "100.101.").utf8))
         XCTAssertEqual(own.map(\.number), ["100.101.1.1", nil], "where names of Tailscale are switched off the number still leads there")
         XCTAssertEqual(RemoteSSH.tailscaleMachines(inStatus: Data("no".utf8)), [])
+    }
+
+    /// Only these may raise a question on this Mac while its page is closed.
+    func testWhichMachinesOnTailscaleAreThePersonsOwn() {
+        func own(_ me: String, state: String = "Running") -> RemoteSSH.TailscaleOwn {
+            RemoteSSH.tailscaleOwn(inStatus: Data("""
+            {"BackendState":"\(state)","Self":{\(me)"TailscaleIPs":["100.101.1.1","fd7a:115c:a1e0::1"]},"Peer":{
+             "a":{"HostName":"Mac mini","DNSName":"sams-mini.tail1.ts.net.","UserID":7,"TailscaleIPs":["100.101.1.2","FD7A:115C:A1E0::2"]},
+             "b":{"HostName":"a colleague's","UserID":8,"TailscaleIPs":["100.101.1.3"]},
+             "c":{"HostName":"a server","UserID":7,"Tags":["tag:server"],"TailscaleIPs":["100.101.1.4"]},
+             "d":{"HostName":"nobody's","TailscaleIPs":["100.101.1.5"]},
+             "e":{"HostName":"no person","UserID":0,"TailscaleIPs":["100.101.1.6"]}}}
+            """.utf8))
+        }
+        let mine = own("\"UserID\":7,")
+        XCTAssertEqual(mine.others, ["100.101.1.2": "sams-mini", "fd7a:115c:a1e0::2": "sams-mini"])
+        XCTAssertEqual(mine.name(of: "100.101.1.2", reaching: "100.101.1.1"), "sams-mini")
+        XCTAssertEqual(mine.name(of: "fd7a:115c:a1e0::2", reaching: "fd7a:115c:a1e0::1"), "sams-mini")
+        XCTAssertNil(mine.name(of: "100.101.1.3", reaching: "100.101.1.1"))
+        XCTAssertNil(mine.name(of: "100.101.1.2", reaching: nil), "it came to this Mac's address on the Wi-Fi: anybody there can write that number")
+        XCTAssertNil(mine.name(of: "100.101.1.2", reaching: "100.101.1.9"), "another tunnel's")
+        XCTAssertNil(mine.name(of: "100.101.1.1", reaching: "100.101.1.1"), "this very Mac")
+        XCTAssertEqual(own("\"UserID\":7,\"Tags\":[\"tag:server\"],"), .init(), "all that have a tag say the same person")
+        XCTAssertEqual(own(""), .init(), "it doesn't say who it is: nobody is")
+        XCTAssertEqual(own("\"UserID\":0,"), .init())
+        XCTAssertEqual(own("\"UserID\":7,", state: "Stopped"), .init())
+        XCTAssertEqual(RemoteSSH.tailscaleOwn(inStatus: Data("no".utf8)), .init())
     }
 
     func testWhatSSHSaysInWordsAPersonCanUse() {
