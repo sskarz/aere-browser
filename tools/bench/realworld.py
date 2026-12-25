@@ -80,8 +80,8 @@ recorded at the start and the end; a run is INVALID only by these rules: the bro
 common viewport, the window was not in front, the Mac was on battery, a page refused us (the final frame is kept, so a
 captcha or "access denied" page is visible to the reviewer), or the clock check is off by more than 100 ms.
 
-Session rules (as browserbench.py): mains power; /tmp/aere-bench/QUIET for the whole session; starts only when no build
-or E2E run is going; only pids it started are ever signalled. Results: <out>/runs.jsonl, <out>/summary.md,
+Session rules (as browserbench.py): mains power; /tmp/aere-bench/QUIET for the whole session (one left by a benchmark that
+was killed is removed); starts only when no build or E2E run is going; only pids it started are ever signalled. Results: <out>/runs.jsonl, <out>/summary.md,
 <out>/rows.json (the Ardia-comparable rows: id, label, unit, per browser median / min / max / n or a note),
 <out>/videos/ (the cut recordings) and <out>/frames/ (last frame of every load).
 """
@@ -293,6 +293,22 @@ def log(msg):
 
 class NotMeasurable(Exception):
     """A row this browser cannot give (e.g. ⌘N opens no window): recorded as a null with a note, not an error."""
+
+
+def quiet_is_stale(path):
+    """True when the benchmark that wrote this QUIET file ("<pid> <tool>") no longer runs. A file made by hand, or a process of
+    another account, counts as in use."""
+    try:
+        with open(path) as f:
+            words = f.read().split()
+        if len(words) != 2 or not words[0].isdigit() or words[1] not in ("browserbench", "realworld", "agent-bench"):
+            return False
+        os.kill(int(words[0]), 0)
+    except ProcessLookupError:
+        return True
+    except (OSError, OverflowError):
+        pass
+    return False
 
 
 # ---- parsers (offline-testable) -------------------------------------------------------------------------------
@@ -2012,6 +2028,50 @@ class RealWorld(bb.Session):
             ph["idle-hidden"]["stillHidden"] = self.window_by_id(wid) is None
         return root
 
+    # -- waiting ---------------------------------------------------------------------------------------------
+    def over_budget(self):
+        return bool(self.args.budget_min) and (time.time() - self.t_start) / 60 > self.args.budget_min
+
+    def wait_while(self, why):
+        """Waits as long as why() gives a reason. Ends the session after --max-wait-min of it, or when the time budget is used up."""
+        began = time.time()
+        while reason := why():
+            waited = (time.time() - began) / 60
+            if self.over_budget() or (self.args.max_wait_min and waited >= self.args.max_wait_min):
+                sys.exit(f"gave up after waiting {waited:.0f} min: {reason}")
+            log("waiting: " + reason)
+            time.sleep(30)
+
+    def take_quiet(self):
+        def held():
+            if quiet_is_stale(bb.QUIET):
+                log(f"{bb.QUIET} was left by a benchmark that no longer runs: removing it")
+                try:
+                    os.remove(bb.QUIET)
+                except FileNotFoundError:       # someone else was quicker
+                    pass
+            try:
+                fd = os.open(bb.QUIET, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            except FileExistsError:
+                return f"{bb.QUIET} exists (another benchmark?)"
+            os.write(fd, f"{os.getpid()} realworld\n".encode())
+            os.close(fd)
+            self.quiet_owned = True
+        os.makedirs(os.path.dirname(bb.QUIET), exist_ok=True)
+        self.wait_while(held)
+
+    def wait_until_quiet(self):
+        began = time.time()
+
+        def busy():
+            reasons = bb.busy_reasons()
+            if reasons and self.args.max_quiet_wait and (time.time() - began) / 60 >= self.args.max_quiet_wait:
+                self.busy_at_start = reasons        # every record says so
+                log("still busy after --max-quiet-wait, starting anyway: " + ", ".join(reasons))
+                reasons = []
+            return ", ".join(reasons + ([] if bb.on_ac_power() else ["on battery"]))
+        self.wait_while(busy)
+
     # -- one run ---------------------------------------------------------------------------------------------
     def run_rw(self, suite, rnd, name, order, extra=None):
         rec = {"suite": suite, "round": rnd, "browser": name, "order": order,
@@ -2042,6 +2102,9 @@ class RealWorld(bb.Session):
         except Exception as e:      # noqa: BLE001 — one browser's trouble mustn't lose the session
             rec["error"] = repr(e)
             log(f"      error: {e!r}")
+        except BaseException:       # told to stop: this run isn't kept, so its recordings needn't be decoded
+            self.pending = []
+            raise
         finally:
             rec["durationS"] = round(time.time() - t0)
             roots = [root] if root is not None else [p for p in self.started if p not in started_before]
@@ -2090,6 +2153,19 @@ class RealWorld(bb.Session):
             f.write(json.dumps(rec) + "\n")
         log(f"   idle power {self.baseline_w} W")
 
+    def run_plan(self, plan, browsers):
+        for suite, rnd, order, name in schedule(plan, browsers):
+            if name == order[0]:
+                log(f"== {suite} round {rnd}: {', '.join(order)}")
+            for wf in (WORKFLOWS if suite == "workflows" else [None]):
+                what = f"{suite} r{rnd} {name}" + (f" {wf}" if wf else "")
+                if self.over_budget():
+                    log(f"time budget of {self.args.budget_min:g} min used up: skipping {what}")
+                    continue
+                self.wait_while(lambda: None if bb.on_ac_power() else "on battery")
+                log(f"-> {what}")
+                self.run_rw(suite, rnd, name, order, {"workflow": wf} if wf else None)
+
     def run_all(self):
         self.compile_tools()
         perm = self.bb("perm")
@@ -2122,22 +2198,7 @@ class RealWorld(bb.Session):
                            "startedAt": time.strftime("%Y-%m-%dT%H:%M:%S")}, f, indent=1)
             if self.args.baseline_seconds:
                 self.idle_baseline(self.args.baseline_seconds)
-            for suite, rnd, order, name in schedule(plan, browsers):
-                if self.args.budget_min and (time.time() - self.t_start) / 60 > self.args.budget_min:
-                    log(f"time budget of {self.args.budget_min} min used up: skipping {suite} r{rnd} {name}")
-                    continue
-                while not bb.on_ac_power():
-                    log("on battery: waiting for mains power")
-                    time.sleep(30)
-                if name == order[0]:
-                    log(f"== {suite} round {rnd}: {', '.join(order)}")
-                if suite == "workflows":
-                    for wf in WORKFLOWS:
-                        log(f"-> {suite} r{rnd} {name} {wf}")
-                        self.run_rw(suite, rnd, name, order, {"workflow": wf})
-                else:
-                    log(f"-> {suite} r{rnd} {name}")
-                    self.run_rw(suite, rnd, name, order)
+            self.run_plan(plan, browsers)
         finally:
             def step(fn):
                 try:
@@ -2621,6 +2682,42 @@ def self_test_ardia_rows(expect):
     expect("fmt", (fmt_stats(stats([54, 50, 60])), fmt_stats(None)), ("54 (50–60, n=3)", "–"))
 
 
+def self_test_waiting(expect):
+    """The QUIET file, the bounded waits and the time budget; nothing starts, and the real QUIET file isn't touched."""
+    import tempfile
+    from unittest import mock
+    ended = subprocess.Popen([sys.executable, "-c", ""])
+    ended.wait()
+    with tempfile.TemporaryDirectory() as d, mock.patch.object(bb, "QUIET", os.path.join(d, "QUIET")), \
+            mock.patch.object(bb, "on_ac_power", lambda: True), mock.patch.object(time, "sleep"), mock.patch.object(bb, "log"):
+        def quiet(text):
+            with open(bb.QUIET, "w") as f:
+                f.write(text)
+            return quiet_is_stale(bb.QUIET)
+        expect("QUIET: no file", quiet_is_stale(bb.QUIET), False)
+        expect("QUIET: in use, by hand, empty", (quiet(f"{os.getpid()} realworld\n"), quiet(f"{ended.pid}\n"), quiet("")), (False,) * 3)
+        expect("QUIET: its benchmark is gone", quiet(f"{ended.pid} agent-bench\n"), True)
+        s = RealWorld.__new__(RealWorld)
+        s.args, s.t_start, s.quiet_owned = argparse.Namespace(budget_min=0, max_wait_min=1e-9), time.time(), False
+        s.take_quiet()
+        with open(bb.QUIET) as f:
+            expect("QUIET: a stale one is replaced", (f.read(), s.quiet_owned), (f"{os.getpid()} realworld\n", True))
+        try:
+            s.take_quiet()
+            expect("a wait ends", "went on", "gave up")
+        except SystemExit as e:
+            expect("a wait ends", str(e).startswith("gave up"), True)
+        ran = []
+
+        def one(suite, rnd, name, order, extra):
+            ran.append((extra or {}).get("workflow", suite))
+            if len(ran) == 2:
+                s.t_start -= 600        # the budget runs out during the second run
+        s.run_rw, s.args.budget_min = one, 5
+        s.run_plan({"loads": 1, "workflows": 1, "tabops": 1}, ["aere"])
+        expect("the budget ends a round between workflows", ran, ["loads", list(WORKFLOWS)[0]])
+
+
 def self_test():
     fails = []
 
@@ -2706,6 +2803,7 @@ def self_test():
         expect("firefox restore: startup.page 3 last",
                open(os.path.join(d, "user.js")).read().rstrip().splitlines()[-1],
                'user_pref("browser.startup.page", 3);')
+    self_test_waiting(expect)
     for f in fails:
         print("FAIL", f)
     print("self-test:", "FAILED" if fails else "ok")
@@ -2753,8 +2851,10 @@ if __name__ == "__main__":
     ap.add_argument("--settle", type=int, default=15,
                     help="seconds on the start page after launch before anything is measured (first-run work: filter "
                          "lists, profile setup), the same for every browser")
-    ap.add_argument("--budget-min", type=int, default=0,
-                    help="no new run starts after this many minutes (0: no limit); keeps the input off the Mac by morning")
+    ap.add_argument("--budget-min", type=float, default=0,
+                    help="no new run or workflow starts after this many minutes (0: no limit); keeps the input off the Mac by morning")
+    ap.add_argument("--max-wait-min", type=float, default=0,
+                    help="give up after waiting this long for another benchmark, a build or mains power (0: no limit)")
     ap.add_argument("--cooldown", type=int, default=10)
     ap.add_argument("--poll", type=float, default=3)
     ap.add_argument("--safari-settle", type=int, default=bb.SAFARI_SETTLE)
