@@ -1662,6 +1662,56 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(hears("set up on that Mac any more", in: gone.wireKey))
     }
 
+    /// (iPhone, 2026-12-25) A look from afar isn't a use: it leaves nothing behind that can't be opened, and changes no choice made here.
+    func testALookFromThePhoneChangesNothingHere() async throws {
+        let (rig, controller, _, _, _, _) = try await machinesRig()
+        let panes = controller.agentPaneController
+        rig.launcher.historyByKind[.codex] = ["old-long", "old-broken"].map { AgentChatSessionSummary(id: $0, title: "", cwd: nil, updatedAt: nil) }
+        rig.launcher.replay["old-long"] = (0..<40).map { ("Question \($0)", "Answer \($0)") }
+        try XCTSkipUnless(panes.readyChoices.contains { $0.kind == .codex }, "Codex isn't one of the stand-ins")
+        func old(_ session: String) -> AgentPaneLastChat {
+            var chat = AgentPaneLastChat(kind: .codex, sessionID: session, cwd: nil, title: session)
+            chat.profileID = controller.currentSpace.profileID
+            chat.savedAt = Date(timeIntervalSinceNow: -86_400)
+            AgentPaneRecentChats.record(chat)
+            return chat
+        }
+        let long = old("old-long").wireKey, broken = old("old-broken").wireKey
+        let phone = try await allowedPhone()
+        func chats(_ id: UUID) -> [RemoteChat] { phone.events.compactMap { if case .chat(let chat) = $0, chat.id == id { chat } else { nil } } }
+
+        // Gone again before it was opened: no agent starts for it.
+        let before = panes.chats.count
+        phone.ask(.watch(chat: broken, have: nil, most: 10))
+        phone.ask(.unwatch(chat: broken))
+        phone.ask(.watch(chat: long, have: nil, most: 10))
+        _ = await waitUntil(timeout: 8) { chats(long).last?.entries.last?.text.contains("Answer 39") == true }
+        XCTAssertEqual(chats(long).last?.entries.count, 10, "only the end it asked for")
+        XCTAssertEqual(chats(long).last?.hidden, 70)
+        XCTAssertFalse(phone.events.contains { if case .changed(let change) = $0 { change.chat == long && (change.entries?.count ?? 0) > 10 } else { false } }, "and not all of it as a change")
+        XCTAssertEqual(panes.chats.count, before + 1)
+        XCTAssertEqual(AgentPaneLastAgent.load(), .claude, "the agent the person used last")
+
+        // It goes to sleep while it is on the phone: its messages stay there.
+        let opened = try XCTUnwrap(panes.chatHolding("old-long")), sent = phone.events.count
+        panes.closeChat(opened, ask: false, reselect: false)
+        _ = await waitUntil(timeout: 3) { phone.events.count > sent && RemoteHostChats.isAsleep(long) }
+        try? await Task.sleep(for: .milliseconds(500))
+        XCTAssertFalse(phone.events.dropFirst(sent).contains { if case .changed(let change) = $0 { change.chat == long && change.dropped != nil } else { false } })
+
+        // One that can't be opened says why, and leaves no chat here, however often it is looked at.
+        rig.launcher.loadsFailAfterReplay = true
+        for _ in 0..<2 {
+            phone.ask(.watch(chat: broken, have: nil, most: 10))
+            _ = await waitUntil(timeout: 8) { phone.chatNow?.id == broken && phone.chatNow?.entries.first?.text.contains("open this chat") == true }
+            XCTAssertTrue(phone.chatNow?.entries.first?.text.contains("open this chat") == true, phone.chatNow?.entries.first?.text ?? "nothing")
+            phone.ask(.unwatch(chat: broken))
+        }
+        XCTAssertEqual(panes.chats.count, before)
+        XCTAssertTrue(AgentPaneRecentChats.load().contains { $0.sessionID == "old-broken" }, "it isn't forgotten")
+        XCTAssertEqual(AgentPaneLastAgent.load(), .claude)
+    }
+
     /// (iPhone, 2026-12-24) A turn that went wrong left its project "idle" on the phone, as if the work were done.
     func testATurnThatWentWrongWaitsForThePersonOnThePhone() async throws {
         let (_, controller, _, space, coordinator, _) = try await machinesRig()

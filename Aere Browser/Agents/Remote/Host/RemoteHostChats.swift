@@ -120,13 +120,17 @@ enum RemoteHostChats {
         return .saved(record)
     }
 
+    static func isAsleep(_ key: UUID) -> Bool { if case .asleep? = find(key) { true } else { false } }
+
     static func isOpen(_ project: UUID) -> Bool { AereProjects.project(project).map { !$0.isArchived } ?? false }
 
     /// All of a chat, fitted for the wire.
     static func chat(_ key: UUID) -> RemoteChat? {
         switch find(key) {
         case .live(let chat):
-            return RemoteChat(id: key, project: chat.projectSpaceID ?? RemoteWire.noProject, revision: 1, state: state(of: chat), entries: chat.entries.map(RemoteOut.entry),
+            // While its agent brings back what was said, only that it is being opened: all of it follows at once (`RemoteHost.refresh`).
+            let isComingBack = chat.projectSpaceID == nil && chat.resume != nil && !chat.hasBeenReady && chat.phase == .starting
+            return RemoteChat(id: key, project: chat.projectSpaceID ?? RemoteWire.noProject, revision: 1, state: state(of: chat), entries: isComingBack ? [] : chat.entries.map(RemoteOut.entry),
                               isCut: chat.droppedEntries > 0).fitted()
         case .saved(let record):
             let entries = ProjectChatStore.kinds(record.entries).enumerated().map { index, saved in
@@ -143,11 +147,11 @@ enum RemoteHostChats {
         case .asleep(let saved):
             let agentName = AereAgent(kind: saved.kind).displayName
             // Whoever looks at it gets it opened (`RemoteHost.watch`): what was said comes with that.
-            let problem = RemoteHostProjects.openProblem(of: key)
+            let isOpening = RemoteHostProjects.isOpening(key), notice = RemoteHostProjects.openProblem(of: key) ?? "What was said here comes back when you write to it."
             let state = RemoteChatState(title: ProjectSpaces.recentTitle(saved), agent: saved.kind.rawValue, agentName: agentName,
-                                        status: RemoteOut.status(problem == nil ? .starting : .resting), line: problem == nil ? "Opening\u{2026}" : "Asleep")
+                                        status: RemoteOut.status(isOpening ? .starting : .resting), line: isOpening ? "Opening\u{2026}" : "Asleep \u{00B7} a message wakes it")
             return RemoteChat(id: key, project: RemoteWire.noProject, revision: 1, state: state,
-                              entries: problem.map { [RemoteEntry(id: 0, kind: "notice", text: $0)] } ?? [])
+                              entries: isOpening ? [] : [RemoteEntry(id: 0, kind: "notice", text: notice)])
         case nil: return nil
         }
     }

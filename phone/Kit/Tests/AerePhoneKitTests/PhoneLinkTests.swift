@@ -22,8 +22,8 @@ final class PhoneLinkTests: XCTestCase {
     }
 
     /// A Mac this phone was let in by, and the phone's side of it.
-    @MainActor private func known(_ mac: FakeMac) -> PhoneLink {
-        let keys = InMemoryPhoneKeys(), me = RemoteIdentity(), key = RemoteSSHKey(), kept = PhoneMac(mac.link)
+    @MainActor private func known(_ mac: FakeMac, keys: InMemoryPhoneKeys = InMemoryPhoneKeys()) -> PhoneLink {
+        let me = RemoteIdentity(), key = RemoteSSHKey(), kept = PhoneMac(mac.link)
         _ = keys.save(me.secret, as: "identity")
         _ = keys.save(key.secret, as: kept.keyName)
         mac[\.keys] = [key.publicLine]
@@ -567,5 +567,73 @@ final class PhoneLinkTests: XCTestCase {
         link.send("And more", project: RemoteWire.noProject, chat: id)
         await wait("a message like any other") { mac.requests.contains { if case .send(_, RemoteWire.noProject, id, "And more") = $0 { true } else { false } } }
         XCTAssertEqual(starts().count, 3)
+    }
+
+    /// The line drops before the Mac's answer. The chat in its list says that the message arrived: it isn't sent twice, and one that
+    /// was changed meanwhile isn't lost.
+    @MainActor func testAChatThatStartedThoughTheAnswerGotLost() async throws {
+        let mac = FakeMac(), keys = InMemoryPhoneKeys(), link = known(mac, keys: keys)
+        mac[\.plain] = []
+        link.wake()
+        await wait("on") { link.isFresh }
+        mac[\.isMute] = true
+        let one = link.startChat(agent: "claude", text: "One"), two = link.startChat(agent: "claude", text: "Two")
+        await wait("asked") { mac.requests.filter { if case .newChat = $0 { true } else { false } }.count == 2 }
+        link.sleep()
+        XCTAssertEqual(link.undelivered.map(\.text), ["One", "Two"], "nobody knows yet")
+        link.edit(link.undelivered[1].id)
+        XCTAssertEqual(link.plainChats?.map(\.id), [one, two], "both still have a row")
+
+        // The app is ended and opened again.
+        let kept = try JSONDecoder().decode(PhoneMac.self, from: JSONEncoder().encode(link.kept))
+        let again = PhoneLink(kept, world: mac.world(keys))
+        XCTAssertEqual(again.plainChats?.map(\.line), ["Not sent", "Not sent"])
+        XCTAssertEqual(again.draft(project: RemoteWire.noProject, chat: two), "Two")
+        mac[\.isMute] = false
+        mac[\.plain] = [plain("Two", id: two), plain("One", id: one)]
+        again.wake()
+        await wait("they are there") { again.isFresh && again.undelivered.isEmpty }
+        XCTAssertEqual(again.plainChats?.map(\.title), ["Two", "One"])
+        again.send("Two, but better", project: RemoteWire.noProject, chat: two)
+        await wait("a message like any other") { mac.requests.contains { if case .send(_, RemoteWire.noProject, two, "Two, but better") = $0 { true } else { false } } }
+        XCTAssertEqual(mac.requests.filter { if case .newChat = $0 { true } else { false } }.count, 2)
+    }
+
+    /// What was written after a first message that didn't get there starts the chat itself.
+    @MainActor func testTheNextMessageStartsAChatThatDidntStart() async {
+        let mac = FakeMac(), link = known(mac)
+        mac[\.plain] = []
+        link.wake()
+        await wait("on") { link.isFresh }
+        func starts() -> [String] { mac.requests.compactMap { if case .newChat(_, _, _, let agent, let text) = $0 { "\(agent ?? "any"): \(text)" } else { nil } } }
+        mac[\.refusal] = "No agent is ready on that Mac."
+        let id = link.startChat(agent: "codex", text: "Hello")
+        await wait("refused") { link.undelivered.count == 1 }
+        link.send("Are you there?", project: RemoteWire.noProject, chat: id)
+        await wait("started") { starts() == ["codex: Hello", "codex: Are you there?"] }
+
+        mac[\.refusal] = "Not now."
+        let other = link.startChat(agent: "codex", text: "First")
+        await wait("refused") { link.undelivered.contains { $0.problem == "Not now." } }
+        mac[\.refusal] = "Not now either."
+        link.send("Second", project: RemoteWire.noProject, chat: other)
+        await wait("refused too") { link.undelivered.contains { $0.text == "Second" } }
+        for message in link.undelivered where message.text == "First" { link.discard(message.id) }
+        link.sendAgain(link.undelivered.first { $0.text == "Second" }!.id)
+        await wait("sent again") { starts().filter { $0 == "codex: Second" }.count == 2 }
+    }
+
+    /// The Mac's Aere is an older one now: its list from before isn't shown as if it were true.
+    @MainActor func testAMacThatStopsSayingItsChats() async {
+        let mac = FakeMac(), link = known(mac)
+        mac[\.plain] = [plain("Trip")]
+        link.wake()
+        await wait("chats") { link.plainChats?.count == 1 }
+        link.sleep()
+        XCTAssertEqual(link.plainChats?.count, 1)
+        mac[\.plain] = nil
+        link.wake()
+        await wait("again") { link.isFresh }
+        XCTAssertNil(link.plainChats)
     }
 }

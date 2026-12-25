@@ -123,7 +123,14 @@ enum RemoteHostProjects {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return "Write a message first." }
         guard text.count <= RemoteWire.maxMessageCharacters else { return "That message is too long." }
-        guard key != RemoteWire.noProject, RemoteHostChats.find(key) == nil else { return nil }
+        guard key != RemoteWire.noProject else { return nil }
+        switch RemoteHostChats.find(key) {
+        case nil: break
+        // It is there already. The same message was only sent again; another one (changed there after the line dropped) is for that chat.
+        case .live(let chat)?: return isFirst(text, of: chat) ? nil : RemoteHostActions.write(text, to: chat)
+        case .asleep(let saved)?: return await wake(saved, for: text)
+        case .saved?: return nil
+        }
         guard let pane = RemoteHostActions.pane(for: nil) else { return RemoteHostActions.noWindow }
         guard await pane.findAgents(within: 15) else { return "That Mac is still looking for its agents. Try again in a moment." }
         let ready = pane.readyChoices
@@ -143,6 +150,11 @@ enum RemoteHostProjects {
         return nil
     }
 
+    private static func isFirst(_ text: String, of chat: AgentPaneChat) -> Bool {
+        let said = chat.entries.lazy.compactMap { if case .user(let text, _) = $0.kind { text } else { nil } }.first
+        return (said ?? chat.queuedMessages.first?.text).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) == text } ?? true
+    }
+
     /// A chat that isn't open here any more, for a message to it: its agent brings it back.
     static func wake(_ saved: AgentPaneLastChat, for text: String) async -> String? {
         guard let pane = RemoteHostActions.pane(for: nil) else { return RemoteHostActions.noWindow }
@@ -154,36 +166,64 @@ enum RemoteHostProjects {
         return pane.startChat(choice, resume: saved.resume, firstMessage: (text, nil), shows: false, profileID: saved.profileID) == nil ? RemoteHostActions.couldNotStart : nil
     }
 
-    /// Being opened, or why it can't be.
-    private enum Opening { case underWay, failed(String) }
-    private static var openings: [UUID: Opening] = [:]
-    static func openProblem(of key: UUID) -> String? { if case .failed(let why)? = openings[key] { why } else { nil } }
+    // MARK: Opening a chat to read it
 
-    /// Somebody looks at it from afar. As a press on its row here: its agent brings back what was said, and no window comes forward.
+    /// Being opened, or why it couldn't be.
+    private enum Opening { case underWay, failed(String, at: Date) }
+    private static var openings: [UUID: Opening] = [:]
+    private static var opening = 0
+    static func isOpening(_ key: UUID) -> Bool { if case .underWay? = openings[key] { true } else { false } }
+    static func openProblem(of key: UUID) -> String? { if case .failed(let why, _)? = openings[key] { why } else { nil } }
+
+    /// Somebody looks at it from afar. As a press on its row here: its agent brings back what was said. Nothing comes forward, no window
+    /// opens, and one that can't be opened leaves nothing behind but why.
     static func open(_ saved: AgentPaneLastChat) {
         let key = saved.wireKey
-        if case .underWay? = openings[key] { return }
-        openings[key] = .underWay
+        switch openings[key] {
+        case .underWay?: return
+        // The line dropped and came back: not an agent more each time.
+        case .failed(_, let at)? where Date().timeIntervalSince(at) < 30: return
+        default: openings[key] = .underWay
+        }
         Task { @MainActor in
             let problem = await start(saved)
-            openings[key] = problem.map { .failed($0) }
-            // Those who look at it hear why. (A chat that opens says so itself.)
-            if problem != nil { RemoteHost.shared.projectsChanged() }
+            openings[key] = problem.map { .failed($0, at: Date()) }
+            RemoteHost.shared.projectsChanged()
         }
     }
 
     private static func start(_ saved: AgentPaneLastChat) async -> String? {
-        guard let pane = RemoteHostActions.pane(for: nil) else { return RemoteHostActions.noWindow }
+        let key = saved.wireKey
+        /// Not opened, written to, deleted or closed there meanwhile, and somebody still looks.
+        func isWanted() -> Bool {
+            RemoteHostChats.isAsleep(key) && RemoteHost.shared.connections.contains { $0.watches(key) }
+                && !AgentPaneController.all.contains { $0.chatHolding(saved.sessionID) != nil }
+        }
+        // Someone who goes through the list doesn't start an agent for each row, and never more than two at once.
+        repeat { try? await Task.sleep(for: .milliseconds(300)) } while opening >= 2 && isWanted()
+        guard isWanted() else { return nil }
+        opening += 1
+        defer { opening -= 1 }
+        guard let pane = RemoteHostActions.pane(for: nil, opensWindow: false) else { return RemoteHostActions.noWindow }
         guard await pane.findAgents(within: 15) else { return "That Mac is still looking for its agents. Try again in a moment." }
-        // Opened, deleted or closed there meanwhile.
-        guard case .asleep = RemoteHostChats.find(saved.wireKey), !AgentPaneController.all.contains(where: { $0.chatHolding(saved.sessionID) != nil }) else { return nil }
+        guard isWanted() else { return nil }
         guard let choice = pane.readyChoices.first(where: { $0.kind == saved.kind }) else { return "\(AereAgent(kind: saved.kind).displayName) isn\u{2019}t set up on that Mac any more." }
-        return pane.startChat(choice, resume: saved.resume, shows: false, profileID: saved.profileID) == nil ? RemoteHostActions.couldNotStart : nil
+        guard let chat = pane.startChat(choice, resume: saved.resume, shows: false, profileID: saved.profileID) else { return RemoteHostActions.couldNotStart }
+        // It starts with the next turn of the main loop.
+        chat.isOnlyRead = true
+        let end = Date().addingTimeInterval(60)
+        while [.idle, .starting].contains(chat.phase), Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
+        // Written in, or on this Mac's screen by now: it says itself what went wrong.
+        guard case .failed(let why) = chat.phase, chat.isOnlyRead, !chat.hasMessageWaiting, pane.chat !== chat else { return nil }
+        openings[key] = .failed(why, at: Date())
+        pane.closeChat(chat, ask: false, reselect: false)
+        return why
     }
 
     static func resetForTests() {
         agents = nil
         openings = [:]
+        opening = 0
         homeOverride = nil
     }
 }

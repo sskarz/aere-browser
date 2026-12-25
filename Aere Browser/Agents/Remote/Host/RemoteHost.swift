@@ -483,12 +483,22 @@ final class RemoteHost {
     private func refresh(_ key: UUID) {
         let watching = connections.filter { $0.watches(key) }
         let had = streams[key]?.chat
-        guard let chat = RemoteHostChats.chat(key) else {
+        guard var chat = RemoteHostChats.chat(key) else {
             streams[key] = nil
             guard had != nil else { return }
             return watching.forEach { $0.send(.gone(chat: key)) }
         }
-        guard had?.project == chat.project, var stream = streams[key] else {
+        let starting = RemoteOut.status(.starting)
+        var isBack = false
+        if let had, had.project == RemoteWire.noProject {
+            // It went to sleep while they read it, or is opened again: what was said stays there until it is back.
+            if !chat.entries.contains(where: Self.wasSaid), had.entries.contains(where: Self.wasSaid), chat.state.status == starting || RemoteHostChats.isAsleep(key) {
+                (chat.entries, chat.isCut) = (had.entries, had.isCut)
+            }
+            // Its messages came back all at once: sent whole, so that a phone gets only the end it asked for.
+            isBack = chat.entries.count > 1 && chat.entries.first?.id != had.entries.first?.id && (had.state.status == starting || !had.entries.contains(where: Self.wasSaid))
+        }
+        guard had?.project == chat.project, !isBack, var stream = streams[key] else {
             let stream = RemoteStream(chat)
             streams[key] = stream
             return watching.forEach { $0.send(chat: stream.chat) }
@@ -498,6 +508,8 @@ final class RemoteHost {
         guard let change else { return }
         watching.forEach { $0.send(.changed(change)) }
     }
+
+    private static func wasSaid(_ entry: RemoteEntry) -> Bool { entry.kind != "notice" }
 
     /// `connection` looks at `key` from now on. `mark`: what it has of it already.
     func watch(_ key: UUID, from mark: RemoteMark?, on connection: RemoteHostConnection) {

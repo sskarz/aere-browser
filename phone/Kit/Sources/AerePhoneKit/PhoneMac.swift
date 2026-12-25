@@ -31,6 +31,8 @@ public struct PhoneMac: Codable, Equatable, Identifiable, Sendable {
     var drafts: [String: String]?
     /// Messages that aren't on that Mac.
     var unsent: [PhoneLink.Outgoing]?
+    /// New chats whose first message didn't arrive and is being changed (it is in `drafts`), with their agent ("": that Mac picks).
+    var unstarted: [String: String]?
 
     public init(id: UUID = UUID(), name: String, host: String, route: RemoteOwnKeyRoute? = nil, direct: RemoteDirectRoute? = nil, kind: RemoteMachineKind? = nil,
                 projects: [RemoteProject] = [], seen: Date? = nil) {

@@ -156,13 +156,13 @@ enum RemoteHostActions {
 
     /// The window a chat of `project` starts in: where the project's other chats are, else one of its profile, else any.
     /// With no window open one is opened (the person asked for this from afar).
-    /// Nil: for a chat outside projects.
-    static func pane(for project: UUID?) -> AgentPaneController? {
+    /// Nil: for a chat outside projects. `opensWindow` false: only in a window that is there.
+    static func pane(for project: UUID?, opensWindow: Bool = true) -> AgentPaneController? {
         let app = AereAppController.shared
         let panes = app.browserControllers.filter { !$0.isIncognito && $0.window != nil }.map(\.agentPaneController)
         let profile = project.flatMap(AereProjects.project)?.profileID ?? app.currentBrowser?.currentSpace.profileID
         return panes.first(where: { project != nil && $0.chats.contains { $0.projectSpaceID == project } })
-            ?? panes.first(where: { $0.browser?.currentSpace.profileID == profile }) ?? panes.first ?? app.openBrowserWindow()?.agentPaneController
+            ?? panes.first(where: { $0.browser?.currentSpace.profileID == profile }) ?? panes.first ?? (opensWindow ? app.openBrowserWindow()?.agentPaneController : nil)
     }
 
     // MARK: Aere's cards

@@ -75,10 +75,12 @@ public final class PhoneLink: Identifiable {
         public internal(set) var startsChat: Bool?
         /// Whom that chat is with (`RemoteAgent.kind`). Nil: that Mac picks.
         var agent: String?
+        /// Another one may have started that chat before: that the chat is there says nothing about this one.
+        var isChanged: Bool?
         /// Sending it again as it is can't work.
         public var isTooLong: Bool { text.count > RemoteWire.maxMessageCharacters }
 
-        private enum CodingKeys: String, CodingKey { case id, project, chat, text, problem, startsChat, agent }
+        private enum CodingKeys: String, CodingKey { case id, project, chat, text, problem, startsChat, agent, isChanged }
     }
 
     /// An answer that is being written.
@@ -202,6 +204,8 @@ public final class PhoneLink: Identifiable {
         var own = mac
         own.drafts = nil
         own.unsent = nil
+        own.unstarted = nil
+        unstarted = mac.unstarted ?? [:]
         self.mac = own
         self.world = world
         drafts = mac.drafts ?? [:]
@@ -223,6 +227,7 @@ public final class PhoneLink: Identifiable {
         self.world = world
         drafts = [:]
         outgoing = []
+        unstarted = [:]
         setupKey = link.secret
         newKey = RemoteSSHKey()
         isAdded = false
@@ -236,6 +241,7 @@ public final class PhoneLink: Identifiable {
         self.world = world
         drafts = [:]
         outgoing = []
+        unstarted = [:]
         newKey = nil
         meeting = Meeting(sign: found.sign, known: known?.host)
         isAdded = false
@@ -251,13 +257,15 @@ public final class PhoneLink: Identifiable {
     /// `RemoteWire.noProject`. Nil: that Mac's Aere is too old to say.
     public var plainChats: [RemoteThread]? {
         guard let there = mac.chats else { return nil }
-        let new = outgoing.reversed().filter { message in message.startsChat == true && !there.contains { $0.id == message.chat } }
-        return new.compactMap { message in
-            message.chat.map { id in
-                RemoteThread(id: id, title: RemoteNames.oneLine(message.text, limit: 80), agent: message.agent ?? "", agentName: agents?.first { $0.kind == message.agent }?.name ?? "",
-                             group: message.problem == nil ? "working" : "idle", line: message.problem == nil ? "Starting" : "Not sent")
-            }
-        } + there
+        func row(_ id: UUID, _ text: String, _ agent: String?, isOnItsWay: Bool) -> RemoteThread {
+            RemoteThread(id: id, title: RemoteNames.oneLine(text, limit: 80), agent: agent ?? "", agentName: agents?.first { $0.kind == agent }?.name ?? "",
+                         group: isOnItsWay ? "working" : "idle", line: isOnItsWay ? "Starting" : "Not sent")
+        }
+        let started = outgoing.reversed().compactMap { message in message.startsChat == true ? message.chat.map { row($0, message.text, message.agent, isOnItsWay: message.problem == nil) } : nil }
+        let changed = unstarted.sorted { $0.key < $1.key }.compactMap { key, agent in
+            UUID(uuidString: key).flatMap { id in drafts[key].map { row(id, $0, agent.isEmpty ? nil : agent, isOnItsWay: false) } }
+        }
+        return (started + changed).filter { new in !there.contains { $0.id == new.id } } + there
     }
 
     /// What is kept of it with the app closed.
@@ -266,6 +274,8 @@ public final class PhoneLink: Identifiable {
         kept.drafts = drafts.isEmpty ? nil : drafts
         let unsent = outgoing.filter { !$0.isThere }
         kept.unsent = unsent.isEmpty ? nil : unsent
+        let changed = unstarted.filter { drafts[$0.key] != nil }
+        kept.unstarted = changed.isEmpty ? nil : changed
         return kept
     }
 
@@ -275,6 +285,7 @@ public final class PhoneLink: Identifiable {
         old.sleep()
         drafts = old.drafts
         outgoing = old.undelivered + outgoing
+        unstarted = old.unstarted
         mac.alertKey = old.mac.alertKey
         old.mac.alertKey = nil
     }
@@ -602,7 +613,9 @@ public final class PhoneLink: Identifiable {
             var projects = new.projects
             for index in projects.indices where projects[index].icon == nil { projects[index].icon = project(projects[index].id)?.icon }
             mac.projects = projects
-            mac.chats = new.chats(after: mac.chats)
+            // The first list of a connection is whole: an older Aere there says none.
+            mac.chats = new.chats(after: isFresh ? mac.chats : nil)
+            startedChatsAreThere()
             agents = new.agents
             looksForAgents = new.looksForAgents ?? false
             if let addresses = new.addresses { mac.take(addresses: addresses) }
@@ -629,7 +642,7 @@ public final class PhoneLink: Identifiable {
         case .gone(let key):
             chats[key] = nil
             // Opened here before that Mac has started it: it comes by itself then.
-            guard !outgoing.contains(where: { $0.startsChat == true && $0.chat == key }) else { return }
+            guard !outgoing.contains(where: { $0.startsChat == true && $0.chat == key }), unstarted[key.uuidString] == nil else { return }
             gone.insert(key)
         case .done(let id, let problem): finish(id, problem)
         case .alerts(let offer): take(offer)
@@ -760,12 +773,10 @@ public final class PhoneLink: Identifiable {
     public func send(_ text: String, project: UUID, chat: UUID?) {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
-        var message = Outgoing(id: UUID(), project: project, chat: chat, text: text)
-        if let agent = chat.flatMap({ unstarted.removeValue(forKey: $0) }) { (message.startsChat, message.agent) = (true, agent) }
-        send(message)
+        send(Outgoing(id: UUID(), project: project, chat: chat, text: text))
     }
-    /// Chats whose first message didn't arrive and is being changed, with their agent.
-    @ObservationIgnored private var unstarted: [UUID: String?] = [:]
+    /// `PhoneMac.unstarted`.
+    private var unstarted: [String: String] { didSet { onKeep?() } }
 
     /// Starts a chat outside projects with its first message, which mustn't be empty. Returns the id it has from now on, here and there, so
     /// that its page can be opened at once. `agent`: one of `agents`; nil: that Mac picks.
@@ -776,7 +787,31 @@ public final class PhoneLink: Identifiable {
         return chat
     }
 
-    private func send(_ message: Outgoing) {
+    private func send(_ new: Outgoing) {
+        var message = new
+        if new.project == RemoteWire.noProject, let chat = new.chat {
+            let earlier = outgoing.first { $0.startsChat == true && $0.chat == chat }, changed = unstarted.removeValue(forKey: chat.uuidString)
+            let isThere = mac.chats?.contains { $0.id == chat } == true
+            // The chat's first message didn't get there: this one starts it.
+            if isThere || (earlier != nil && earlier?.problem == nil) {
+                (message.startsChat, message.agent) = (nil, nil)
+            } else if let agent = changed ?? earlier.map({ $0.agent ?? "" }) {
+                (message.startsChat, message.agent, message.isChanged) = (true, agent.isEmpty ? nil : agent, true)
+            }
+        }
+        send(as: message)
+    }
+
+    /// The Mac has the chats that were started here: their first messages did arrive, whatever became of the answer.
+    private func startedChatsAreThere() {
+        for message in outgoing where message.startsChat == true && message.problem != nil && mac.chats?.contains(where: { $0.id == message.chat }) == true {
+            if message.isChanged != true { discard(message.id) }
+            else if let index = outgoing.firstIndex(where: { $0.id == message.id }) { (outgoing[index].startsChat, outgoing[index].agent) = (nil, nil) }
+        }
+        for key in unstarted.keys where mac.chats?.contains(where: { $0.id.uuidString == key }) == true { unstarted[key] = nil }
+    }
+
+    private func send(as message: Outgoing) {
         outgoing.append(message)
         guard message.text.count <= RemoteWire.maxMessageCharacters else { return note("It\u{2019}s too long for one message.", for: message.id) }
         press({ id in
@@ -811,24 +846,28 @@ public final class PhoneLink: Identifiable {
 
     public func sendAgain(_ message: UUID) {
         guard let old = outgoing.first(where: { $0.id == message }), old.problem != nil else { return }
-        discard(message)
-        let isNew = startsStill(old)
-        send(Outgoing(id: UUID(), project: old.project, chat: old.chat, text: old.text, startsChat: isNew ? true : nil, agent: isNew ? old.agent : nil))
+        outgoing.removeAll { $0.id == message }
+        send(Outgoing(id: UUID(), project: old.project, chat: old.chat, text: old.text, startsChat: old.startsChat, agent: old.agent, isChanged: old.isChanged))
     }
-
-    /// The first message of a chat may have arrived after all: then the chat is there, and this is a message like any other.
-    private func startsStill(_ message: Outgoing) -> Bool { message.startsChat == true && !(mac.chats ?? []).contains { $0.id == message.chat } }
 
     /// Back in the box, to be changed: for one that is too long, or that was meant for something else.
     public func edit(_ message: UUID) {
         guard let old = outgoing.first(where: { $0.id == message }), old.problem != nil else { return }
         let written = draft(project: old.project, chat: old.chat)
         setDraft(written.isEmpty ? old.text : old.text + "\n\n" + written, project: old.project, chat: old.chat)
-        if let chat = old.chat, startsStill(old) { unstarted[chat] = .some(old.agent) }
-        discard(message)
+        if let chat = old.chat, old.startsChat == true { unstarted[chat.uuidString] = old.agent ?? "" }
+        outgoing.removeAll { $0.id == message }
     }
 
-    public func discard(_ message: UUID) { if outgoing.contains(where: { $0.id == message }) { outgoing.removeAll { $0.id == message } } }
+    public func discard(_ message: UUID) {
+        guard let old = outgoing.first(where: { $0.id == message }) else { return }
+        outgoing.removeAll { $0.id == message }
+        // One written after it starts the chat then.
+        if old.startsChat == true, old.problem != nil, mac.chats?.contains(where: { $0.id == old.chat }) != true,
+           let next = outgoing.firstIndex(where: { $0.chat == old.chat && $0.problem != nil }) {
+            (outgoing[next].startsChat, outgoing[next].agent, outgoing[next].isChanged) = (true, old.agent, true)
+        }
+    }
 
     /// Those that didn't arrive.
     public var undelivered: [Outgoing] { outgoing.filter { $0.problem != nil } }
