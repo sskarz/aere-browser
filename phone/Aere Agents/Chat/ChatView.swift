@@ -205,6 +205,7 @@ private struct WriteBox: View {
     @Environment(\.verticalSizeClass) private var height
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.isOverKeyboard) private var isOverKeyboard
+    @Environment(\.keyboardHeight) private var keyboard
     /// One line of writing: what is beside it is as high, so that it stands in its middle at any size of letters.
     @ScaledMetric(relativeTo: .body) private var line = 22.0
     private var tall: CGFloat { max(Floating.height, line + 28) }
@@ -216,7 +217,7 @@ private struct WriteBox: View {
         let options = chat.flatMap { link.options(in: $0) } ?? [], folder = state?.folder.map { RemoteFolders.Folder(path: $0, name: ($0 as NSString).lastPathComponent) }
         let canStop = chat != nil && state.map { PhoneText.canStop($0) } == true, ends: CGFloat = canStop && !isEmpty ? 96 : 52
         // How it works, once there is something to send, or it was asked for.
-        let hasKeyboard = isOverKeyboard && isMine, hasChips = !options.isEmpty && (hasKeyboard || !isEmpty || setup == .who)
+        let hasKeyboard = isOverKeyboard && isMine, hasChips = !options.isEmpty && ((isMine && keyboard > 0) || !isEmpty || setup == .who)
         // The card has the room of the keyboard.
         let asks = Binding { setup } set: { new in
             if new != setup, new != nil || !isWriting { Keyboard.putAway() }
@@ -228,7 +229,7 @@ private struct WriteBox: View {
                     HStack(alignment: .bottom, spacing: 0) {
                         if let agent, !hasChips {
                             Button { if options.isEmpty { isWriting = true } else { asks.wrappedValue = .who } } label: { AgentMark(kind: agent).frame(height: tall).padding(.leading, 15).padding(.trailing, 5).contentShape(.rect) }
-                                .buttonStyle(.press).accessibilityLabel(state?.agentName ?? agent).accessibilityHidden(options.isEmpty).transition(.opacity)
+                                .buttonStyle(.press).accessibilityLabel(state?.agentName ?? agent).accessibilityHidden(options.isEmpty).modifier(ComesLate(waits: isMine)).transition(.opacity)
                         }
                         TextField(placeholder, text: $draft, prompt: Text(placeholder).foregroundStyle(Color.inkSoft), axis: .vertical).lineLimit(1...(height == .compact ? 3 : 8)).focused($isWriting)
                             // Made anew for another size of letters: it kept the height it had for larger ones.
@@ -269,7 +270,7 @@ private struct WriteBox: View {
         // (What comes and goes with the keyboard has no motion of its own: it takes the keyboard's.)
         .standsAtBottom()
         .onChange(of: isWriting) { if isWriting { (isMine, setup) = (true, nil) } }
-        .onChange(of: isOverKeyboard) { if !isOverKeyboard { isMine = false } }
+        .onChange(of: keyboard > 0) { if keyboard == 0 { isMine = false } }
         // Left in the field, iOS brings the keyboard back with this page, but over the bar: nothing makes room for it then.
         .onChange(of: app.path) { (isWriting, setup) = (false, nil) }
         // A question opened over this page.
@@ -277,10 +278,13 @@ private struct WriteBox: View {
     }
 }
 
-/// The chips are at once where they will be, which is below the box until it has grown: they show when it has. (iOS moves the box, with the
-/// keyboard, and no transition runs in that.)
+/// The chips are at once where they will be, which is below the box until it has grown, and the agent's mark where the words still are: they
+/// show a moment later. (iOS moves the box, with the keyboard, and no transition runs in that.)
 private struct ComesLate: ViewModifier {
-    @State private var isIn = false
+    @State private var isIn: Bool
+
+    /// `waits`: not with the page, which brings the mark along.
+    init(waits: Bool = true) { _isIn = State(initialValue: !waits) }
 
     func body(content: Content) -> some View {
         content.opacity(isIn ? 1 : 0).onAppear { withAnimation(.fade.delay(0.12)) { isIn = true } }

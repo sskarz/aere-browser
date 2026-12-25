@@ -92,9 +92,11 @@ struct Shell: View {
             // All of it: beside each other none of them is as wide, and the buttons would be measured from the page's edge.
             .frame(width: space.size.width, height: space.size.height, alignment: .topLeading)
             .overlay { ShellMarks(plan: plan, out: out, hasTabs: hasTabs).zIndex(4) }
-            // (More than the line that leads home takes: `homeRoom` is only known after the first moment.)
+            // Until a bar on it is as low as it is without: a finger may pull it down slowly. (Always more than the line that leads home takes:
+            // `homeRoom` is only known after the first moment.)
             .environment(\.topRow, strip != nil ? .free : corner.map { TopRow(corner: $0, isInPane: true) })
-            .environment(\.isOverKeyboard, space.safeAreaInsets.bottom > homeRoom + 44)
+            .environment(\.isOverKeyboard, space.safeAreaInsets.bottom + 8 > Floating.belowBar(homeRoom) + (hasTabs ? TabMarks.room : 0) + Floating.line)
+            .environment(\.keyboardHeight, max(0, space.safeAreaInsets.bottom - homeRoom))
             .gesture(FingerPan(begins: begins, moved: { _, by in moved(by.width / plan.side) }, ended: { _, _, speed in ended(speed.width) }))
             .animation(Feel.page.moving(isCalm), value: app.isSideOut)
             .animation(Feel.page.moving(isCalm) ?? .fade, value: hasSide)

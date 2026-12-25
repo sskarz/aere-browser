@@ -80,6 +80,8 @@ extension ButtonStyle where Self == WordButton { static var word: WordButton { W
 enum Floating {
     static let height: CGFloat = 52
     static let widest: CGFloat = 440
+    /// What the line below a bar takes, where there is one.
+    static let line: CGFloat = 35
     /// From the screen's edge. `room`: what iOS keeps for the line that leads home, which needs less.
     static func below(_ room: CGFloat) -> CGFloat { max(10, room - 14) }
     /// The same for a bar no wider than `widest`. On a closed iPhone Duo on its side the camera is in a corner at the bottom, and the bar beside it.
@@ -106,13 +108,15 @@ extension View {
 
 private struct StandsAtBottom: ViewModifier {
     @Environment(\.isOverKeyboard) private var isOverKeyboard
+    @Environment(\.keyboardHeight) private var keyboard
     @Environment(\.homeRoom) private var room
     @Environment(\.barLift) private var lift
     @Environment(\.barWidest) private var widest
 
     func body(content: Content) -> some View {
         // From where iOS wants it to end: down into the room for the line that leads home, or up over what stands below it.
-        let down = isOverKeyboard ? -8 : room - Floating.belowBar(room) - lift
+        // A finger may still hold the last of the keyboard: what is above the line below the bar stays on it, until it is where it belongs.
+        let down = isOverKeyboard ? -8 : min(room + keyboard - Floating.belowBar(room) - lift, Floating.line - 8)
         content
             .frame(maxWidth: widest)
             .padding(.horizontal, 14)
@@ -137,6 +141,8 @@ extension EnvironmentValues {
     /// The keyboard is out. Known from the room iOS leaves, never from what has the focus: whatever stands on the keyboard then moves in the same
     /// moment, in the same way, as the keyboard itself.
     @Entry var isOverKeyboard = false
+    /// How much of it there is, above `homeRoom`.
+    @Entry var keyboardHeight: CGFloat = 0
     /// How much stands below a page's bar.
     @Entry var barLift: CGFloat = 0
     @Entry var barWidest = Floating.widest
