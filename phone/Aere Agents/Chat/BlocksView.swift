@@ -24,7 +24,7 @@ struct BlocksView: View {
 
     private var blocks: some View {
         VStack(alignment: .leading, spacing: 11) {
-            ForEach(Array(PhoneBlock.read(text, isStreaming: isStreaming, showsAll: showsAll).enumerated()), id: \.offset) { BlockView(block: $0.element, showsAll: showsAll) }
+            ForEach(Array(PhoneBlock.read(text, isStreaming: isStreaming, showsAll: showsAll).enumerated()), id: \.offset) { BlockView(block: $0.element, showsAll: showsAll, isHeld: isHeld) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -67,7 +67,7 @@ private struct BlockView: View {
             Text(BlocksView.inline(text)).soft().padding(.leading, 12)
                 .overlay(alignment: .leading) { Rectangle().fill(Color.line).frame(width: 3) }
         case .code(_, let text):
-            if showsAll { CodeView(text: text) } else { CodeView(text: text, wraps: false).overlay(alignment: .topTrailing) { CopyButton(text: text) } }
+            if showsAll { CodeView(text: text) } else { CodeView(text: text, wraps: false, isHeld: isHeld, room: 32).overlay(alignment: .topTrailing) { CopyButton(text: text) } }
         case .table(let header, let rows) where showsAll:
             // Row by row, each cell behind its column's name: that has room on any screen.
             VStack(alignment: .leading, spacing: 10) {
@@ -104,19 +104,26 @@ private struct BlockView: View {
 struct CodeView: View {
     let text: String
     var wraps = true
+    /// As in `BlocksView`.
+    var isHeld = false
+    /// For a button over the end of its first line.
+    var room: CGFloat = 0
 
     var body: some View {
+        if isHeld { code } else { code.textSelection(.enabled) }
+    }
+
+    private var code: some View {
         Group {
             if wraps {
                 Text(verbatim: text).frame(maxWidth: .infinity, alignment: .leading).padding(14)
             } else {
-                ScrollView(.horizontal, showsIndicators: false) { Text(verbatim: text).padding(14) }
+                ScrollView(.horizontal, showsIndicators: false) { Text(verbatim: text).padding(14).padding(.trailing, room) }
             }
         }
         .font(.code)
         // The app's rounded letters win over a font's own design.
         .fontDesign(.monospaced)
-        .textSelection(.enabled)
         .background(Color.codeBack, in: .rect(cornerRadius: 11))
     }
 }

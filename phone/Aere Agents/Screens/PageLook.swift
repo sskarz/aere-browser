@@ -84,6 +84,7 @@ struct TopLine: View {
         .opacity(isAway ? 0 : 1)
         .offset(y: isAway && !isCalm ? -12 : 0)
         .animation(isCalm ? .fade : Feel.quiet.animation, value: isAway)
+        .animation(isCalm ? .fade : Feel.quiet.animation, value: rename != nil)
         .accessibilityElement(children: rename == nil ? .ignore : .contain)
         .accessibilityLabel(title)
         .accessibilityAddTraits(.isHeader)

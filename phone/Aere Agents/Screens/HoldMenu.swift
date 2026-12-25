@@ -63,7 +63,7 @@ private struct Holds: ViewModifier {
             .scaleEffect(held != nil && held == app.held?.id && !isCalm ? 1.02 : 1)
             .animation(Feel.panel.moving(isCalm), value: app.held?.id)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { last.frame = $0 }
-            .highPriorityGesture(FingerRest(begins: { !acts().isEmpty }) { open(acts(), at: $0) })
+            .gesture(FingerRest(begins: { !acts().isEmpty }) { open(acts(), at: $0) })
             .accessibilityActions {
                 ForEach(acts()) { act in
                     Button(act.name) { if act.question == nil { act.run() } else { open([act], at: CGPoint(x: last.frame.midX, y: last.frame.midY), asks: act) } }
@@ -73,7 +73,7 @@ private struct Holds: ViewModifier {
 
     private func open(_ acts: [HoldAct], at finger: CGPoint, asks: HoldAct? = nil) {
         guard !acts.isEmpty else { return }
-        Keyboard.putAway()
+        // (The keyboard stays: without it the page would move away from under the card.)
         let new = Held(frame: last.frame, finger: finger, acts: acts, asks: asks)
         (held, app.held) = (new.id, new)
     }
@@ -214,39 +214,39 @@ struct HoldCard: View {
 
 // MARK: - A name that is typed over
 
+/// The words are the app's (`AppModel.newName`): a row that moves to another group, or a phone that is unfolded, makes this field anew.
 struct NameField: View {
     let name: String
     /// Once, with what is written then: also when the keyboard is put away.
     let done: (String) -> Void
-    @State private var words: String
     @State private var picked: TextSelection?
     @State private var isOver = false
     @FocusState private var isOn: Bool
-
-    init(name: String, done: @escaping (String) -> Void) {
-        self.name = name
-        self.done = done
-        _words = State(initialValue: name)
-    }
+    @Environment(AppModel.self) private var app
 
     var body: some View {
-        TextField(text: $words, selection: $picked) { Text("Name") }
+        @Bindable var app = app
+        TextField(text: $app.newName, selection: $picked) { Text("Name") }
             .focused($isOn)
             .submitLabel(.done)
-            .onSubmit(finish)
+            .onSubmit {
+                // Before the field goes: one that leaves with the focus takes it back.
+                Keyboard.putAway()
+                finish()
+            }
             .onAppear {
                 isOn = true
-                picked = TextSelection(range: words.startIndex..<words.endIndex)
+                let words = app.newName
+                if words == name { picked = TextSelection(range: words.startIndex..<words.endIndex) }
             }
             .onChange(of: isOn) { if !isOn { finish() } }
-            .onDisappear(perform: finish)
             .accessibilityLabel("Name")
     }
 
     private func finish() {
         guard !isOver else { return }
         isOver = true
-        done(words)
+        done(app.newName)
     }
 }
 
@@ -260,8 +260,8 @@ extension AppModel {
         let settle = isPlain ? HoldAct(name: "Close", icon: .close) { self.edit(id, .close, on: link) }
             : thread.group == "resolved" ? HoldAct(name: "Reopen", icon: .reload) { self.edit(id, .reopen, on: link) }
             : HoldAct(name: "Resolve", icon: .check) { self.edit(id, .resolve, on: link) }
-        return [HoldAct(name: "Rename", icon: .pencil) { self.naming = Naming(chat: id, place: place) }, settle,
-                HoldAct(name: "Delete", icon: .bin, question: thread.group == "working" ? "It is still working. Delete it?" : "Delete it?") { self.edit(id, .delete, on: link) }]
+        return [HoldAct(name: "Rename", icon: .pencil) { (self.newName, self.naming) = (thread.title, Naming(chat: id, place: place)) }, settle,
+                HoldAct(name: "Delete", icon: .bin, question: ["working", "needsYou"].contains(thread.group) ? "It isn\u{2019}t finished. Delete it for good?" : "Delete it for good?") { self.edit(id, .delete, on: link) }]
     }
 
     func edit(_ chat: UUID, _ edit: RemoteChatEdit, on link: PhoneLink) {
@@ -271,8 +271,7 @@ extension AppModel {
 
     /// Typed over in place. An empty one keeps the name it had.
     func rename(_ chat: UUID, _ name: String, on link: PhoneLink) {
-        // Before the field goes: one that leaves with the focus takes it back.
-        if naming?.chat == chat { Keyboard.putAway(); naming = nil }
+        if naming?.chat == chat { naming = nil }
         edit(chat, .rename(name), on: link)
     }
 
@@ -283,11 +282,13 @@ extension AppModel {
 
     /// iOS's own sheet. (A `ShareLink` would go with the card it is in.)
     private func share(_ text: String) {
-        let window = UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first, frame = held?.finger ?? .zero
+        let window = UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
         guard let root = window?.rootViewController else { return }
         let sheet = UIActivityViewController(activityItems: [text], applicationActivities: nil)
         sheet.popoverPresentationController?.sourceView = root.view
-        sheet.popoverPresentationController?.sourceRect = CGRect(origin: frame, size: CGSize(width: 1, height: 1))
+        // (VoiceOver has no finger there.)
+        let from = held?.finger ?? CGPoint(x: root.view.bounds.midX, y: root.view.bounds.midY)
+        sheet.popoverPresentationController?.sourceRect = CGRect(origin: from, size: CGSize(width: 1, height: 1))
         root.present(sheet, animated: true)
     }
 }

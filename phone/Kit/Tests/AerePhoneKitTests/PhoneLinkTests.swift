@@ -741,13 +741,28 @@ final class PhoneLinkTests: XCTestCase {
         let none = await link.edit(chat, .rename("  \n "))
         XCTAssertNil(none)
         XCTAssertFalse(mac.requests.contains { if case .edit = $0 { true } else { false } }, "nothing typed keeps the name")
-        let named = await link.edit(chat, .rename(" Photo\ngrid "))
-        XCTAssertNil(named)
-        XCTAssertEqual(link.thread(chat)?.title, "Photo grid")
-        let settled = await link.edit(chat, .resolve)
-        XCTAssertNil(settled)
-        XCTAssertEqual(link.thread(chat)?.group, "resolved")
+        // That Mac takes its time.
+        mac[\.isMute] = true
+        /// It answers what it was asked last.
+        func answer(_ problem: String? = nil, count: Int = 1) {
+            for ask in mac.requests.filter({ if case .edit = $0 { true } else { false } }).suffix(count) { mac.send(.done(id: ask.pressID ?? "", problem: problem)) }
+        }
+        let name = Task { await link.edit(chat, .rename(" Photo\ngrid ")) }
+        await wait("the name, at once") { link.thread(chat)?.title == "Photo grid" }
+        let resolve = Task { await link.edit(chat, .resolve) }
+        await wait("resolved, at once") { link.thread(chat)?.group == "resolved" }
         XCTAssertEqual(link.thread(chat)?.title, "Photo grid", "both, before that Mac's list came")
+        // Reopened again: a list from before all of this doesn't show it resolved.
+        let reopen = Task { await link.edit(chat, .reopen) }
+        await wait("reopened") { link.thread(chat)?.group == "idle" }
+        mac.send(.projects(RemoteProjects([site("review")], chats: [plain], takesEdits: true)))
+        await wait("the Mac's list") { link.thread(chat)?.group == "review" }
+        XCTAssertEqual(link.thread(chat)?.title, "Photo grid", "not in its list yet")
+        answer(count: 3)
+        for task in [name, resolve, reopen] {
+            let problem = await task.value
+            XCTAssertNil(problem)
+        }
 
         // That Mac's list comes: from now on it says how things are.
         var now = site("resolved")
@@ -757,11 +772,14 @@ final class PhoneLinkTests: XCTestCase {
         mac.send(.projects(RemoteProjects([now], chats: [plain], takesEdits: true)))
         await wait("the Mac's own name") { link.thread(chat)?.title == "Named at the Mac" }
 
-        mac[\.refusal] = "Not now."
-        let refused = await link.edit(plain.id, .delete)
+        let refusal = Task { await link.edit(plain.id, .delete) }
+        await wait("gone, at once") { link.plainChats?.isEmpty == true }
+        answer("Not now.")
+        let refused = await refusal.value
         XCTAssertEqual(refused, "Not now.")
         XCTAssertEqual(link.plainChats?.map(\.id), [plain.id], "back again")
         link.setDraft("Half a", project: RemoteWire.noProject, chat: plain.id)
+        mac[\.isMute] = false
         let deleted = await link.edit(plain.id, .delete)
         XCTAssertNil(deleted)
         XCTAssertEqual(link.plainChats, [])

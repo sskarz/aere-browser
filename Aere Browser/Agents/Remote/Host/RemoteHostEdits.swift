@@ -3,8 +3,9 @@
 //  Aere Browser
 //
 //  (iPhone, 2026-12-25) A thread or a chat of this Mac renamed, resolved, closed or deleted from a device
-//  (docs/features/iphone-app.md). The same as its menu here does, except that nothing is asked here: the person is somewhere else,
-//  so what nobody committed is always kept, and the device asks before it deletes.
+//  (docs/features/iphone-app.md). The same as its menu here does, except that nothing is asked and no Undo is offered here: the person
+//  is somewhere else, so the device asks before it deletes. What nobody committed in a thread's own copy is always kept. A folder Aere
+//  made for one chat goes with it, as it does here once Undo is over.
 //
 
 import AereAgentKit
@@ -18,7 +19,10 @@ enum RemoteHostEdits {
     /// Nil: done, here or before it was asked.
     static func make(_ edit: RemoteChatEdit, in key: UUID) async -> String? {
         await ProjectChatStore.waitUntilLoaded()
-        guard let found = RemoteHostChats.find(key) else { return edit == .close || edit == .delete ? nil : RemoteHostActions.gone }
+        guard let found = RemoteHostChats.find(key) else {
+            // Closed or deleted already is what was asked. Closed isn't deleted, and neither is one of an archived project.
+            return edit == .close || edit == .delete && isDeleted(key) ? nil : RemoteHostActions.gone
+        }
         switch found {
         case .live(let chat): return chat.isCoordinator ? coordinatorStays : chat.projectSpaceID == nil ? make(edit, plain: chat) : await make(edit, thread: chat)
         case .saved(let record): return record.role == .coordinator ? coordinatorStays : await make(edit, saved: record.key)
@@ -26,11 +30,19 @@ enum RemoteHostEdits {
         }
     }
 
+    private static func isDeleted(_ key: UUID) -> Bool {
+        if ProjectDeletion.isHidden(thread: key) { return true }
+        return ProjectChatStore.record(key) == nil && !ProjectSpaces.allChats.contains { $0.projectKey == key && $0.phase != .closed }
+            && !AgentPaneRecentChats.load().contains { $0.wireKey == key && !ProjectDeletion.isHidden($0) }
+    }
+
     private static func make(_ edit: RemoteChatEdit, thread chat: AgentPaneChat) async -> String? {
         switch edit {
         case .rename(let name): return rename(name) { chat.rename($0) }
         case .resolve:
-            if !ProjectCoordinator.isResolved(chat) { ProjectSpaces.controller(of: chat)?.resolveThread(chat, note: nil) }
+            guard !ProjectCoordinator.isResolved(chat) else { return nil }
+            guard let owner = ProjectSpaces.controller(of: chat) else { return RemoteHostActions.gone }
+            owner.resolveThread(chat, note: nil)
         case .reopen: ProjectCoordinator.reopenIfResolved(chat)
         case .close: return "A thread is resolved or deleted, not closed."
         case .delete: await deleteThread(chat.projectKey)

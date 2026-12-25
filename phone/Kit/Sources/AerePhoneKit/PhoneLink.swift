@@ -173,6 +173,7 @@ public final class PhoneLink: Identifiable {
     private struct Edit {
         let what: RemoteChatEdit
         let number: Int
+        var isName: Bool { if case .rename = what { true } else { false } }
     }
     @ObservationIgnored private var editCount = 0
 
@@ -901,13 +902,17 @@ public final class PhoneLink: Identifiable {
     private func forgetEditsThatAreThere() {
         for chat in edits.keys {
             let row = mac.projects.lazy.flatMap(\.threads).first { $0.id == chat } ?? mac.chats?.first { $0.id == chat }
-            forgetEdits(of: chat) { edit in
-                switch edit.what {
+            let mine = edits[chat] ?? []
+            // Only what was done last counts: resolved and reopened again, the list from before says the same, and not that it is resolved.
+            for isName in [true, false] {
+                guard let last = mine.last(where: { $0.isName == isName }) else { continue }
+                let isThere = switch last.what {
                 case .rename(let title): row?.title == title
                 case .resolve: row?.group == "resolved"
                 case .reopen: row.map { $0.group != "resolved" } ?? false
                 case .close, .delete: row == nil
                 }
+                if isThere { forgetEdits(of: chat) { $0.isName == isName } }
             }
         }
     }

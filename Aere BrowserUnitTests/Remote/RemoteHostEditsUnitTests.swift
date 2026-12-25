@@ -89,9 +89,15 @@ final class RemoteHostEditsUnitTests: AereUnitTestCase {
         XCTAssertNil(problem)
         XCTAssertFalse(ProjectSpaces.savedChats().contains { $0.sessionID == "closed" })
         XCTAssertFalse(ProjectDeletion.isHidden(session: "closed", kind: .codex), "closed, not deleted")
+        problem = await RemoteHostEdits.make(.delete, in: closed)
+        XCTAssertEqual(problem, RemoteHostActions.gone, "a phone isn't told that it is deleted")
+        problem = await RemoteHostEdits.make(.close, in: closed)
+        XCTAssertNil(problem, "asked twice")
 
         problem = await RemoteHostEdits.make(.delete, in: deleted)
         XCTAssertNil(problem)
         XCTAssertTrue(ProjectDeletion.isHidden(session: "deleted", kind: .codex))
+        problem = await RemoteHostEdits.make(.delete, in: deleted)
+        XCTAssertNil(problem, "asked twice")
     }
 }

@@ -136,6 +136,8 @@ final class AppModel {
     /// What a finger rests on offers this (`HoldCard`).
     var held: Held?
     var naming: Naming?
+    /// What is typed there.
+    var newName = ""
     /// Why a thread or chat couldn't be renamed, resolved, closed or deleted.
     var editProblem: String?
     /// The box of a new chat has the keyboard.

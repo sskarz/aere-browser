@@ -121,8 +121,8 @@ And in the app:
   one starts the agent again and takes it along, in the mode and on the model picked for the first.
   The same goes for any message from there that waits when a chat's agent fails; what was typed at the Mac stays in the Mac's box.
 - **Changing a thread or chat** (`RemoteRequest.edit`, `RemoteChatEdit`) does what its menu on the Mac does, through the same code. It shows on the phone at once and goes
-  back if the Mac refuses (`PhoneLink.edit`). Deleting is asked on the phone, not on the Mac: nobody may be there, so a thread's folder with work nobody committed is always
-  kept. A Mac says that it takes such changes (`RemoteProjects.takesEdits`); for one that doesn't, an older Aere or a Linux machine, the phone offers none.
+  back if the Mac refuses (`PhoneLink.edit`). Deleting is asked on the phone, not on the Mac: nobody may be there, so a thread's own copy with work nobody committed is always
+  kept, and there is no Undo. A Mac says that it takes such changes (`RemoteProjects.takesEdits`); for one that doesn't, an older Aere or a Linux machine, the phone offers none.
 - **What can be picked** is each agent's own list, never one of Aere's (`RemoteHostOptions`): for a new chat the one the agent sent last, with the
   person's defaults applied (`AgentPaneOptionsMemory.predicted`), for a chat that is there what its chips show on the Mac. It travels apart from the
   chat (`RemoteEvent.options`) and only when it changed, since some agents list hundreds of models. A pick shows at once and goes back if the Mac
