@@ -650,13 +650,15 @@ struct Grip: View {
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     var body: some View {
+        // (Read here: the frames are made off the main actor.)
+        let far = model.knowsPull || isCalm ? CGSize.zero : way
         PenDrawing(data: "M1.5 3.2C7 1.6 12 4.6 17 3 21 1.8 25 2.4 28.5 3.4", box: CGSize(width: 30, height: 6))
             .stroke(Color.ink.opacity(0.45), style: .init(lineWidth: 3, lineCap: .round))
             .frame(width: 30, height: 6)
             .rotationEffect(.degrees(way.width == 0 ? 0 : 90))
             .frame(width: way.width == 0 ? 30 : 6, height: way.width == 0 ? 6 : 30)
             .keyframeAnimator(initialValue: 0.0, trigger: Nudge(page: model.page?.id, way: way)) { grip, by in
-                grip.offset(x: model.knowsPull || isCalm ? 0 : by * way.width, y: model.knowsPull || isCalm ? 0 : by * way.height)
+                grip.offset(x: by * far.width, y: by * far.height)
             } keyframes: { _ in
                 LinearKeyframe(0, duration: 0.9)
                 CubicKeyframe(4, duration: 0.22)
