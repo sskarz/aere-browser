@@ -215,7 +215,7 @@ private struct MediaTile: View {
         case .offline: .reload
         case .link: .open
         case .missing: name.address == nil ? .picture : .open
-        default: item.cantPlay ? .open : item.kind == .picture ? .picture : item.kind == .audio ? .sound : .play
+        default: item.cantPlay ? .open : item.kind == .picture ? .picture : item.kind == .audio ? .speaker : .play
         }
     }
 
