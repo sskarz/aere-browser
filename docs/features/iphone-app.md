@@ -121,7 +121,8 @@ And in the app:
   Mac and folder stay once a chat has started.
   An agent nobody chatted with on that Mac yet has sent no list. When a phone connects, Aere starts each of those once, out of sight, two at a
   time, and closes it with nothing said (`RemoteHostOptions.askAgents`). Meanwhile the phone hears that the list is coming
-  (`RemoteOptions.isComing`, `PhoneLink.looksForOptions`). One that turns out to be signed out stays in the list without one, Settings ▸ AI Agents
+  (`RemoteOptions.isComing`, `PhoneLink.looksForOptions`). One that turns out to be signed out stays in the list without one
+  (`RemoteAgent.isSignedOut`), Settings ▸ AI Agents
   says so, and it is asked again once it is signed in. OpenCode isn't asked where a key for it is saved in Aere: reading that would put macOS'
   Touch ID question on a Mac where nobody may be. A chat never starts with another agent than the one picked.
 - **Only what Aere understands can be picked from a phone**: model, thinking and mode. Another option of an agent's may be a permission too
