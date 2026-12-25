@@ -24,7 +24,7 @@ struct MacsScreen: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(link.name).bold()
                                     HStack(spacing: 6) {
-                                        Text(link.isOn ? "Connected" : link.trouble == nil ? "Connecting" : "Away").font(.subheadline).soft()
+                                        Text(link.isOn ? "Connected" : link.troubleText?.title ?? "Connecting").font(.subheadline).soft()
                                         if !link.isOn, link.trouble == nil { LoopMark(side: 13).frame(height: 0).accessibilityHidden(true) }
                                     }
                                 }
