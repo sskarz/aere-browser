@@ -295,6 +295,7 @@ extension BrowserWindowController {
         // (PR 3) The Agents side of the window that holds it opens the thread's project (or no project) under it.
         if let browser = owner.browser, browser.projectSide == .agents {
             AereProjects.setOpenProject(chat.projectSpaceID, in: browser.currentSpace.id)
+            if chat.projectSpaceID != nil { MachineFolds.unfold(MachineFolds.thisMac) }
             owner.openAsDesk()
         }
         owner.show(chat)

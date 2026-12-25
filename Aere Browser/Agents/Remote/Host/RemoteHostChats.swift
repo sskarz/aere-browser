@@ -35,14 +35,15 @@ enum RemoteHostChats {
            about: RemoteDirectCenter.shared.about, chats: plain())
     }
 
-    static let maxChats = 20
+    /// Another Mac shows the first few and has the rest behind "Show more" (a phone gets none). About 40 KB with every change.
+    static let maxChats = 200
 
     /// The chats outside projects: those that are open here, then those that were lately.
     private static func plain() -> [RemoteThread] {
         let open = ProjectSpaces.allChats.filter(isShownPlain).map { chat in
             let status = ProjectSpaces.status(of: chat)
             var row = RemoteThread(id: chat.projectKey, title: ProjectSpaces.title(of: chat), agent: chat.choice.kind.rawValue, agentName: chat.choice.displayName,
-                                   group: group(status.kind), line: status.line, since: chat.turnStartedAt ?? chat.lastTurnEndedAt,
+                                   group: group(status.kind), line: status.line, since: chat.turnStartedAt ?? chat.lastTurnEndedAt ?? chat.lastUsedAt,
                                    question: chat.pendingPermission.map { "\(chat.projectKey.uuidString)|\($0.id)" })
             if chat.hasUnseenFinish { row.isUnseen = true }
             sayProblem(of: chat, in: &row)

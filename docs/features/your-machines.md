@@ -14,12 +14,31 @@ an app of its own and less it may do: [iphone-app.md](iphone-app.md). Not there 
 | Where | What |
 |---|---|
 | Settings ▸ Your Machines | This Mac with **Stay reachable**; the machines that are connected; **Your other machines**, which Aere finds by itself, each with Connect |
-| Sidebar, Agents side | This Mac's projects under this Mac's name, then each other Mac with its own and its latest chats: a picture of the machine, or what is wrong. **+** beside a machine makes a project or a chat there |
+| Sidebar, Agents side | Each machine by name, this Mac first, with its projects and then its chats under it, beside an ink line (below). What is wrong with a machine stands beside its name. **+** makes a project or a chat there |
 | New Project | **Where**: a tile for each machine. On another one the person picks one of its folders (below) |
 | A project's page | "On Mac mini", its coordinator chat, its threads beside it (`RemoteProjectView`). ⌘W closes it, Esc and ⌘[ go back from a thread |
 | While that Mac can't be reached | Everything stays readable under a line that says how old it is. Nothing can be sent, and what was typed stays |
 
 Every machine has a picture of its kind (`RemoteMachineKind`: MacBook, Mac mini, iMac, Studio, Pro, Linux, iPhone), read from the hardware there.
+
+### What is on which machine (2026-12-24)
+
+With another machine connected, everything on the Agents side stands under the machine it is on, this Mac's chats too. (One Mac alone
+keeps PROJECTS and CHATS as they were.) The owner picked this from a playable mockup.
+
+- **The line** (`MachineLineView`) goes from the machine's picture down to its last row; the rows stand 21 points in. Each row has its
+  own piece of it, so it is as long as the rows are, also while they move. Dashed: that machine can't be reached now.
+- **Four chats** of each machine show, then **Show 12 more** and **Show less** (`ProjectSectionModel.fewChats`), for each machine and window by itself.
+  Another Mac sends up to 200 of its chats (`RemoteHostChats.maxChats`); a Mac with an older Aere sends 20.
+- **A press on the name folds** what is under it. That is kept (`MachineFolds`), for every window. What is wrong with a machine is pressed beside the
+  name, and is in the name's right-click menu.
+- **What waits for the person** behind a fold or behind "Show more" is counted in red on that row.
+- Opening a project, or starting something on a folded machine, unfolds it.
+- **The arrow keys** go to this Mac's projects, chats and "Show more", not to machines' names or to what is on another machine.
+- **Motion** (`MachineCurtain`): rows that go or come are a picture behind an opening whose lower edge moves with what stands under them, so
+  nothing is drawn over anything else. Pressed again halfway, it turns round where it is. Of a list longer than the sidebar only
+  what is in sight counts: the edge and what stands under it go that far, and what goes above it leaves the list where it is
+  (`takeCutAbove`). Reduce Motion: they fade.
 
 ## Connecting two Macs
 
@@ -60,7 +79,7 @@ doesn't answer. Then Tailscale on both is the only way, and needs nothing else d
 **New Project** shows a tile per machine. For another Mac, `RemoteFolderChoice` offers the folders used there lately, **Other Folder…** goes through all
 its folders one level at a time (`RemoteFolderSheet`, New Folder too), and the project is made there (`RemoteRequest.project`, `RemoteHostProjects`).
 Its agents are the ones signed in there. **New Chat** on a machine starts a chat outside projects in a folder there. Such chats
-are listed under the machine, the latest first.
+are listed under the machine, those that wait for the person first and then the latest.
 
 - Only names of folders travel, never of files, and only while a sheet asks (`RemoteFolderLook`). Hidden folders and what is inside a package are left out.
 - macOS may ask on the other Mac whether Aere may look into Documents, Desktop or Downloads. After six seconds the sheet says that this is what it waits for.
