@@ -3291,8 +3291,8 @@ final class AgentPaneController {
                 }
                 return
             }
-            // (2026-12-22) The conversation goes on in the new chat, and so does what was typed for it.
-            let typed = self.takeDraft(of: chat)
+            // (2026-12-22) The conversation goes on in the new chat, and so does what was typed for it, with its files.
+            let typed = self.takeDraft(of: chat), files = chat.attachments.handOverPending()
             let next: AgentPaneChat?
             if let spaceID = chat.projectSpaceID {
                 // (Review) The thread is still the one its starter made: who started it carries over.
@@ -3304,6 +3304,10 @@ final class AgentPaneController {
             }
             if let next { EarlierChats.carry(from: chat, to: next) }
             if let typed { self.giveDraft(typed, to: next ?? chat) }
+            if let files {
+                (next ?? chat).attachments.adopt(files)
+                self.refreshChips()
+            }
         }
     }
 

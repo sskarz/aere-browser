@@ -94,7 +94,10 @@ extension AgentPaneE2ETests {
 
         // A name it was given stays, whatever the next agent would call the chat.
         back.rename("Export button")
+        _ = try back.attachments.add(data: Data("notes".utf8), name: "notes.txt", mimeType: "text/plain")
         let again = try await switchAgent(to: .codex, rig, panes, window)
+        XCTAssertEqual(again.attachments.pending.map(\.name), ["notes.txt"], "what wasn't sent yet comes along")
+        XCTAssertEqual(back.attachments.pending.count, 0)
         rig.launcher.clients.last?.emitForTests(.title("Something Else Entirely"))
         rig.launcher.clients.last?.emitForTests(.messageChunk("heard"))
         _ = await waitUntil(timeout: 3) { again.entries.contains { if case .agent(let text) = $0.kind { text.contains("heard") } else { false } } }
