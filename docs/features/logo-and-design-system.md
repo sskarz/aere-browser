@@ -119,7 +119,7 @@ the browser shell is AppKit with SwiftUI inside.
     - the cursor glides across the page and back (`atX = 0.5 − 0.5·cos(2πt/2.2)`).
     - The ripple shrinks rather than swells: a swelling first loop touched the window's top edge.
     - At the 24 × 16 pt address-pill size the loops are about 1 pt, so the gliding cursor is what you actually see move.
-  - `.hero` (30 fps, 8.4 s loop). It starts 6.5 s into the loop, so a new window opens on the finished mark instead of an empty card:
+  - `.hero` (30 fps, rounds of 8.4 s). It starts 6.5 s into a round, so a new window opens on the finished mark instead of an empty card:
     - 0.3–2.2 s: draw-on in pen order (traffic lights first, then the window);
     - 2.2 s: the cursor appears;
     - 2.3–2.9 s: the line boils at 8 fps;
@@ -127,7 +127,8 @@ the browser shell is AppKit with SwiftUI inside.
     - 4.6–5.8 s: one blink ripple;
     - 5.8–6.5 s: the cursor returns;
     - 7.1–7.7 s: fade.
-    - **Behind another app** it plays on to the finished drawing (at most one round), rests there with the cursor lit and no display link, and goes on from there when Aere is in front again (`heroRest(after:)`, `isResting`). `.working` keeps running: it says a page is loading.
+    - **It rests after two rounds** (Sanskar's choice, 2026-12-25) on the finished drawing, cursor lit, with no display link, until the start page is shown again (`heroEnd`, `isResting`).
+    - **Behind another app** it rests at the next finished drawing already (`heroRest(after:)`), and plays the rounds that are left when Aere is in front again. `.working` keeps running: it says a page is loading.
 - **Animation driver:** an `NSView.displayLink` with `preferredFrameRateRange` capped to the mode's fps. It is
   created only while the view is in a window that is on screen (it listens to
   `NSWindow.didChangeOcclusionStateNotification`) and is invalidated otherwise, so a hidden window costs

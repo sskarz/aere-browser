@@ -1,7 +1,7 @@
 @testable import Aere_Browser
 import XCTest
 
-/// Where the start page's mark stops while another app is in front: always on its finished drawing.
+/// Where the start page's mark stops, after its rounds or behind another app: always on its finished drawing.
 @MainActor
 final class BrowserMarkRestUnitTests: AereUnitTestCase {
     typealias Mark = AereBrowserMarkView
@@ -18,6 +18,15 @@ final class BrowserMarkRestUnitTests: AereUnitTestCase {
             XCTAssertEqual(frame.loopScale, [1, 1, 1])
             XCTAssertNil(frame.boil)
         }
+    }
+
+    func testTheRoundsEndOnTheFinishedDrawing() {
+        XCTAssertEqual(Mark.heroEnd, 16.8, accuracy: 1e-6, "two rounds")
+        let frame = Mark.frame(mode: .hero, time: Mark.heroEnd, reduceMotion: false)
+        XCTAssertEqual(frame.drawn, 1, accuracy: 1e-6)
+        XCTAssertEqual(frame.opacity, 1, accuracy: 1e-6)
+        XCTAssertEqual(frame.cursorTravel, 0, accuracy: 1e-6)
+        XCTAssertTrue(frame.cursorOn, "it stops with the cursor lit, without a blink")
     }
 
     func testAFinishedDrawingRestsAtOnce() {
