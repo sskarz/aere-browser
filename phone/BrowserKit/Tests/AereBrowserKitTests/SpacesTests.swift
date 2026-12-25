@@ -180,4 +180,29 @@ import Testing
         sidebar.nudge(ids["c"]!, by: -1)
         #expect(today(sidebar) == "bca")
     }
+
+    @Test func aTabIsNeverLetGoInAnotherSpace() {
+        var (sidebar, ids) = filled()
+        let new = sidebar.makeSpace()
+        #expect(sidebar.dropPlace(of: ids["p"]!, at: 300, in: new, frames: [:], heading: nil) == nil)
+        #expect(sidebar.dropPlace(of: ids["a"]!, at: -10, in: new, frames: [:], heading: 0...40) == nil)
+    }
+
+    @Test func theOnlyTabOfAFolderIsThereAlready() {
+        var (sidebar, ids) = filled()
+        let folder = sidebar.moveToNewFolder(ids["b"]!)!
+        sidebar.expand(folder, true)
+        #expect(sidebar.dropPlace(of: ids["b"]!, at: 20, in: sidebar.current, frames: [folder: 0...40, ids["b"]!: 40...80], heading: -40...0) == nil)
+    }
+
+    @Test func theLastSpaceOfAProfileIsKnown() async {
+        let one = Device(cloudWithAMac(), "One")
+        await one.join()
+        var sidebar = one.browser.sidebar
+        let work = one.space("Work")
+        #expect((sidebar.onlyProfile(of: work.id) != nil) == !sidebar.spaces.contains { $0.id != work.id && $0.profile == work.profile })
+        sidebar.go(to: work.id)
+        sidebar.makeSpace()
+        #expect(sidebar.onlyProfile(of: work.id) == nil)
+    }
 }

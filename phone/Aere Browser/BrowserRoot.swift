@@ -63,8 +63,10 @@ private struct BrowserView: View {
 
     private var deletesSpace: String {
         guard let space = model.deletingSpace else { return "" }
-        let hasPins = !model.sidebar.pinned(in: space.id).isEmpty, name = "\u{201C}\(space.name)\u{201D}"
-        return ["Delete \(name)\(hasPins ? " and its pinned tabs" : "")?", model.browser.sync.isOn ? hasPins ? "They go from your Macs too." : "It goes from your Macs too." : nil].compactMap { $0 }.joined(separator: " ")
+        let hasPins = model.sidebar.pinned(in: space.id).contains { $0.feed == nil }, name = "\u{201C}\(space.name)\u{201D}"
+        // Nothing on the phone shows a profile that has no Space. Only a Mac can make one in it.
+        let last = model.sidebar.onlyProfile(of: space.id).map { "The Favorites and sign-ins of \u{201C}\($0.name)\u{201D} are only in this Space. A Mac can bring them back." }
+        return ["Delete \(name)\(hasPins ? " and its pinned tabs" : "")?", model.browser.sync.isOn ? hasPins ? "They go from your Macs too." : "It goes from your Macs too." : nil, last].compactMap { $0 }.joined(separator: " ")
     }
 
     var body: some View {

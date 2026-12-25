@@ -42,7 +42,7 @@ final class BrowserModel {
             if screen == .page || screen == .tabs { under = screen }
             // The keyboard goes at once, in one movement: the field is still there while the search fades, and would hold it until then.
             // (Not in `willSet`: SwiftUI draws while the keyboard is let go, and would never hear that this is another screen.)
-            if oldValue == .space, screen != .space, let editing, !editingName.isEmpty { browser.change { $0.renameSpace(editing, to: editingName) } }
+            if oldValue == .space, screen != .space { keepSpaceName() }
             if oldValue == .search && screen != .search || oldValue == .space && screen != .space { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
         }
     }
@@ -59,6 +59,7 @@ final class BrowserModel {
     /// The Space that gets another name, color or icon. Its name is written down when the person is done.
     private(set) var editing: UUID?
     var editingName = ""
+    @ObservationIgnored private var keptName = ""
     /// It was just made: the keyboard is there for its name.
     private(set) var isNewSpace = false
     /// A tab or folder that gets another name. Here, since the list it was pressed in goes when the phone is opened or closed.
@@ -223,6 +224,7 @@ final class BrowserModel {
     /// What was just changed gets the time to be kept and to go out.
     func leave() {
         asking?.cancel()
+        if screen == .space { keepSpaceName() }
         endExtraTime()
         let time = UIApplication.shared.beginBackgroundTask { [weak self] in self?.endExtraTime() }
         extraTime = time
@@ -445,6 +447,8 @@ final class BrowserModel {
         if isBesideTabs { showsSidebar = true }
         let id = browser.change { $0.makeSpace() }
         showSelected()
+        // (It has no page to go back to.)
+        screen = .tabs
         edit(id, isNew: true)
     }
 
@@ -452,7 +456,15 @@ final class BrowserModel {
         if id != sidebar.current { go(to: id) }
         guard let space = sidebar.space(id) else { return }
         (editing, editingName, isNewSpace) = (id, isNew ? "" : space.name, isNew)
+        keptName = editingName
         screen = .space
+    }
+
+    /// Only one the person wrote: a Mac may have given it another one meanwhile.
+    private func keepSpaceName() {
+        guard let editing, !editingName.isEmpty, editingName != keptName else { return }
+        keptName = editingName
+        browser.change { $0.renameSpace(editing, to: editingName) }
     }
 
     func deleteSpace(_ id: UUID) {

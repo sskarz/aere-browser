@@ -209,6 +209,7 @@ struct BrowserStageView: View {
     @Environment(\.isDuo) private var isDuo
     @Environment(\.verticalSizeClass) private var height
     @State private var hidesClock = false
+    @Environment(\.scenePhase) private var phase
     @Environment(\.clockCorner) private var corner
     @Environment(\.homeRoom) private var homeRoom
     @Environment(\.dynamicTypeSize) private var textSize
@@ -250,10 +251,13 @@ struct BrowserStageView: View {
             guard model.isWide else { return }
             if !isBeside { model.coach.did("away") } else if model.coach.isNow("beside") { model.coach.did("beside") }
         }
+        // (iOS ends what a finger carries without a word.)
+        .onChange(of: phase) { if phase == .background { (stage.carried, stage.place) = (nil, nil) } }
         .onChange(of: model.isWide) { _, isWide in model.coach.leaveOut(isWide ? ["pull", "drop"] : ["away", "beside"]) }
         .onChange(of: model.screen) { _, screen in
             // (A link from another app can take away what the finger is on.)
             stage.letGo()
+            (stage.carried, stage.place) = (nil, nil)
             switch screen {
             case .page:
                 model.coach.did("open")

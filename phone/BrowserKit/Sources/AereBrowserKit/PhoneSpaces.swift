@@ -70,6 +70,12 @@ extension PhoneSidebar {
         removeSpace(id)
     }
 
+    /// Its profile, if no other Space has it.
+    public nonisolated func onlyProfile(of id: UUID) -> PhoneProfile? {
+        guard let space = space(id), !keptSpaces.contains(where: { $0.id != id && $0.profile == space.profile }) else { return nil }
+        return profile(space.profile)
+    }
+
     // MARK: Dragging
 
     public nonisolated enum Drop: Equatable, Sendable {
@@ -134,9 +140,11 @@ extension PhoneSidebar {
     }
     public nonisolated func canNudge(_ id: UUID, by step: Int) -> Bool { neighbor(of: id, step) != nil }
 
+    private nonisolated func siblings(of item: PhoneItem) -> [PhoneItem] { items.filter { $0.section == item.section && $0.space == item.space && $0.parent == item.parent } }
+
     private nonisolated func neighbor(of id: UUID, _ step: Int) -> UUID? {
         guard let item = self[id], item.section != .favorite, item.parent.flatMap({ self[$0]?.feed }) == nil else { return nil }
-        let list = items.filter { $0.section == item.section && $0.space == item.space && $0.parent == item.parent }
+        let list = siblings(of: item)
         return list.firstIndex { $0.id == id }.flatMap { list.indices.contains($0 + step) ? list[$0 + step].id : nil }
     }
 
@@ -159,6 +167,8 @@ extension PhoneSidebar {
     public func dropPlace(of id: UUID, at y: Double, in space: UUID, frames: [UUID: ClosedRange<Double>], heading: ClosedRange<Double>?) -> DropPlace? {
         let pinned = rows(in: space, .pinned).filter { frames[$0.item.id] != nil }, today = rows(in: space, .today).filter { frames[$0.item.id] != nil }
         let pinnedEnd = pinned.last.flatMap { frames[$0.item.id]?.upperBound }
+        // (Another finger may have gone to the next Space meanwhile.)
+        guard let item = self[id], item.space == space else { return nil }
         // (With nothing in Today there may be no heading: right below what is pinned begins the rest.)
         let border = heading.map { ($0.lowerBound + $0.upperBound) / 2 } ?? pinnedEnd.map { $0 + 12 } ?? 0
         let isPinned = y < border, list = isPinned ? pinned : today
@@ -182,7 +192,7 @@ extension PhoneSidebar {
         }
         return places.first { place in
             var new = self
-            return new.drop(id, place.drop) && (new.items.map(\.id) != items.map(\.id) || new[id]?.parent != self[id]?.parent || new[id]?.section != self[id]?.section)
+            return new.drop(id, place.drop) && (new[id]?.parent != item.parent || new[id]?.section != item.section || new.siblings(of: item).map(\.id) != siblings(of: item).map(\.id))
         }
     }
 }
