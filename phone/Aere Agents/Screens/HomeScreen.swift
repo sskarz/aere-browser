@@ -41,7 +41,7 @@ struct HomeScreen: View {
                 ForEach(macs.links) { Projects(link: $0, isOnly: macs.links.count == 1) }
             }
             .padding(.horizontal, 14)
-            .padding(.top, row?.taken == 0 ? 14 : 6)
+            .padding(.top, row == nil ? 6 : 14)
             // Under the card that shows a move.
             .padding(.top, isUnderCoach ? 66 : 0)
             .padding(.bottom, 22)
@@ -51,7 +51,7 @@ struct HomeScreen: View {
         }
         .startsAtTop(row)
         .refreshable { macs.wake(); try? await Task.sleep(for: .seconds(1)) }
-        .overlay(alignment: .top) { if row?.taken != 0 { ClockFade() } }
+        .overlay(alignment: .top) { if row == nil { ClockFade() } }
         .overlay { ComposerVeil() }
         .safeAreaInset(edge: .bottom, spacing: 0) { Composer() }
         .background { PaperDots().ignoresSafeArea() }
@@ -94,7 +94,8 @@ private struct HomeTop: View {
             top(hasDrawing: false)
         }
         .padding(.leading, 8)
-        .padding(.trailing, row?.isLeading == false ? row?.taken ?? 0 : 0)
+        // Beside the camera of an iPhone Duo.
+        .padding(row?.isLeading == true ? .leading : .trailing, row?.taken ?? 0)
         .padding(.bottom, 20)
         .animation(.fade, value: title)
     }

@@ -22,6 +22,8 @@ struct AereAgentsApp: App {
         WindowGroup {
             RootView()
                 .environment(app)
+                .withoutDuoClock()
+                .withoutStrip()
                 .findsHomeRoom()
                 .findsClockCorner()
                 // An alert goes when its question was answered, here or anywhere else.
@@ -43,7 +45,6 @@ struct RootView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.horizontalSizeClass) private var width
-    @Environment(\.clockStrip) private var strip
     @Namespace private var pages
 
     var body: some View {
@@ -69,8 +70,7 @@ struct RootView: View {
                     // What was written for one project never ends up in another.
                     .id(page)
                     // Back would lead to the empty page: what was picked is beside it.
-                    // With iOS's strip Back is in there.
-                    .environment(\.hidesBack, strip != nil || hasList && app.path.first == page)
+                    .environment(\.hidesBack, hasList && app.path.first == page)
                     // Here too: opened from an alert, the first page is never on screen.
                     .background { swipeBack }
                 }
@@ -79,7 +79,6 @@ struct RootView: View {
         .environment(\.pages, pages)
         // Seen in the bend of a half open phone.
         .background(Color.paper.ignoresSafeArea())
-        .overlay { Strip(canGoBack: app.path.count > (hasList ? 1 : 0)) }
         .accessibilityHidden(firstRun.run != nil || app.asking != nil)
         .overlay { if let asking = app.asking { AskStage(asking: asking).id(asking) } }
         .overlay { Lessons() }
@@ -113,40 +112,6 @@ private struct PageView: View {
         case .project(_, let project): ProjectScreen(link: link, project: project)
         case .chat(_, let project, let chat): ThreadScreen(link: link, project: project, chat: chat)
         }
-    }
-}
-
-/// Below the clock of a closed iPhone Duo, where its thumb is: Back.
-private struct Strip: View {
-    let canGoBack: Bool
-    @Environment(AppModel.self) private var app
-    @Environment(\.clockStrip) private var strip
-    @Environment(\.clockCorner) private var corner
-    @Environment(\.accessibilityReduceMotion) private var isCalm
-
-    var body: some View {
-        if let strip {
-            GeometryReader { space in
-                let safe = space.safeAreaInsets, width = strip == .leading ? safe.leading : safe.trailing, height = space.size.height + safe.top + safe.bottom
-                VStack(spacing: 0) {
-                    button("Back", .back) { app.path.removeLast() }.opacity(canGoBack ? 1 : 0).offset(x: canGoBack || isCalm ? 0 : -14).disabled(!canGoBack).accessibilityHidden(!canGoBack)
-                    Spacer(minLength: 0)
-                }
-                .dynamicTypeSize(.large)
-                .padding(.top, max(corner?.size.height ?? 0, safe.top) + 8)
-                .padding(.bottom, 22)
-                .frame(width: width, height: height)
-                .background { Color.card.overlay(alignment: strip == .leading ? .trailing : .leading) { Color.ink.frame(width: Ink.line) } }
-                .offset(x: strip == .leading ? -width : space.size.width, y: -safe.top)
-                .animation(Feel.panel.moving(isCalm) ?? .fade, value: canGoBack)
-            }
-            // What is written is beside it.
-            .ignoresSafeArea(.keyboard)
-        }
-    }
-
-    private func button(_ name: String, _ icon: PenIcon, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { PenMark(icon, side: 24).foregroundStyle(Color.ink).frame(width: 54, height: 52) }.buttonStyle(.press).accessibilityLabel(name)
     }
 }
 

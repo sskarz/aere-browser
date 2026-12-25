@@ -21,7 +21,6 @@ struct AskStage: View {
     @State private var fits = AskFits()
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var isCalm
-    @Environment(\.clockStrip) private var strip
     @Environment(\.homeRoom) private var homeRoom
 
     var body: some View {
@@ -83,11 +82,11 @@ struct AskStage: View {
         return frame.intersects(CGRect(origin: .zero, size: space.size)) ? frame : nil
     }
 
-    /// As high as what is in it, and no higher than the screen. On an iPhone it is where the thumb is, on an iPhone Duo in the middle.
+    /// As high as what is in it, and no higher than the screen. On a phone it is where the thumb is, on an open iPhone Duo in the middle.
     private func whole(_ space: GeometryProxy) -> CGRect {
         // Half open like a book: on one half, and nothing in the bend.
         let left = space.upright?.maxX ?? 0, top: CGFloat = app.coach.isRunning && app.showsCoach ? 68 : 0, room = CGSize(width: space.size.width - left, height: space.size.height - top)
-        let isLow = strip == nil && space.size.width < 500, width = min(room.width - 24, 460), height = min(room.height - 16, max(230, fits.height))
+        let isLow = space.size.width < 500, width = min(room.width - 24, 460), height = min(room.height - 16, max(230, fits.height))
         // Down to where the bar ends that it covers. Over a keyboard it only stands on that.
         let down = space.safeAreaInsets.bottom > homeRoom + 1 ? -4 : homeRoom - Floating.belowBar(homeRoom)
         return CGRect(x: left + (room.width - width) / 2, y: top + (isLow ? room.height - height + down : (room.height - height) / 2), width: width, height: height)

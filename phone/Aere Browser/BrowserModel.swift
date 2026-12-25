@@ -79,7 +79,7 @@ final class BrowserModel {
     private(set) var isWide = false
     /// There, the whole width is the page's until the person asks for the tabs.
     private(set) var showsSidebar: Bool { didSet { if !isDemo { UserDefaults.standard.set(showsSidebar, forKey: Self.sidebarKey) } } }
-    /// Once one of its corners was seen: with the clock hidden an open one has none.
+    /// (`EnvironmentValues.isDuo`)
     var isDuo = false
     /// Open, an iPhone Duo is wide enough for the pages that computers get. Folded, sites give the phone's again, from the next page on: nothing is
     /// loaded by folding, or what is written on a page would be gone.

@@ -36,13 +36,6 @@ struct BrowserRoot: View {
     }
 }
 
-private extension View {
-    /// No strip with the clock beside the page on an iPhone Duo, as iOS has it: the width is the page's (`BrowserStageView.wantsClock`).
-    @ViewBuilder func withoutStrip() -> some View {
-        if #available(iOS 27.1, *) { toolbarVerticalBehavior(.disabled) } else { self }
-    }
-}
-
 private struct BrowserView: View {
     @Environment(BrowserModel.self) private var model
 

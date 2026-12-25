@@ -167,6 +167,7 @@ struct BrowserStageView: View {
     @State private var stage = BrowserStage()
     @Environment(BrowserModel.self) private var model
     @Environment(\.duoCamera) private var camera
+    @Environment(\.isDuo) private var isDuo
     @Environment(\.verticalSizeClass) private var height
     @State private var hidesClock = false
     @Environment(\.clockCorner) private var corner
@@ -190,9 +191,9 @@ struct BrowserStageView: View {
         .environment(\.phoneScheme, scheme)
         // (On its side an iPhone has none.)
         .statusBarHidden(hidesClock || height == .compact)
-        .onChange(of: corner != nil || camera != nil, initial: true) { _, isSeen in if isSeen { model.isDuo = true } }
-        .task(id: model.isDuo && !wantsClock) {
-            let hides = model.isDuo && !wantsClock
+        .onChange(of: isDuo, initial: true) { model.isDuo = isDuo }
+        .task(id: isDuo && !wantsClock) {
+            let hides = isDuo && !wantsClock
             // It comes when the page is out of its way, and goes before the page is there.
             if !hides, hidesClock { try? await Task.sleep(for: .milliseconds(isCalm ? 0 : 220)) }
             if !Task.isCancelled { withAnimation(.easeInOut(duration: 0.2)) { hidesClock = hides } }
