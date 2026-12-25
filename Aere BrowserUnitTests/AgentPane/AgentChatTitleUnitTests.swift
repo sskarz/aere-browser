@@ -181,7 +181,8 @@ final class AgentChatTitleUnitTests: AereUnitTestCase {
         let book = home.appendingPathComponent("Library/Mobile Documents/novel", isDirectory: true)
         let hidden = home.appendingPathComponent(".aere/worktrees/aere-copy", isDirectory: true)
         for folder in [book, hidden] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
-        let seen = [site, gone, site, book, hidden, URL(fileURLWithPath: "/Applications/aere", isDirectory: true)]
+        let drafts = book.appendingPathComponent("drafts", isDirectory: true)
+        let seen = [site, gone, site, drafts, book, hidden, URL(fileURLWithPath: "/Applications/aere", isDirectory: true)]
         func names(_ words: String) -> [String] {
             AgentFolderFinder.known(seen, for: words, home: home.path).map { ($0 as NSString).lastPathComponent }
         }

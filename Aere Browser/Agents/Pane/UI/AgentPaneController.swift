@@ -2214,7 +2214,9 @@ final class AgentPaneController {
         foundNoFolder = false
         folderFinder.find(words) { [weak self] found in
             guard let self, self.openMenuName == "workIn" else { return }
+            let chosen = self.view?.popUpMenu?.keyedID.flatMap { self.folderRows[$0] }
             self.foundFolders = best(with: found)
+            if let chosen, !self.foundFolders.contains(chosen) { self.foundFolders.append(chosen) }
             self.foundNoFolder = self.foundFolders.isEmpty && words.count > 1
             self.reopenMenu("workIn")
             if let menu = self.view?.popUpMenu, let id = menu.keyedID, menu.row(id)?.isKeyed == false { menu.setKeyed(id) }
@@ -2244,14 +2246,17 @@ final class AgentPaneController {
         var folders = recents.enumerated().map { (id: "aere.agentPane.workIn.recent.\($0.offset)", url: $0.element) }
         if isSearching {
             folders = folders.filter { $0.url.lastPathComponent.localizedStandardContains(folderQuery) }
-            let known = Set(folders.map { $0.url.standardizedFileURL.path })
+            let known = Set(folders.map(\.url.standardizedFileURL.path).flatMap { [$0, AgentFolderFinder.real($0, home: NSHomeDirectory())] })
             for folder in foundFolders where !known.contains(folder.standardizedFileURL.path) {
                 let number = foundNumbers[folder.path] ?? foundNumbers.count
                 foundNumbers[folder.path] = number
                 folders.append((id: "aere.agentPane.workIn.found.\(number)", url: folder))
             }
             // ("Open a Folder…" stays in sight under them.)
+            let more = folders.dropFirst(AgentFolderFinder.maxFound)
             folders = Array(folders.prefix(AgentFolderFinder.maxFound))
+            // (The one the arrow keys are on stays when nearer ones are found.)
+            if let keyed = view?.popUpMenu?.keyedID, let chosen = more.first(where: { $0.id == keyed }) { folders[folders.count - 1] = chosen }
         }
         var items: [AgentPaneMenuItem] = []
         if !isSearching {

@@ -67,25 +67,27 @@ final class AgentFolderFinder {
     nonisolated static func known(_ folders: [URL], for words: String, home: String) -> [String] {
         guard !words.isEmpty else { return [] }
         var seen: Set<String> = [], found: [String] = []
-        for folder in folders {
-            var path = folder.standardizedFileURL.path, isWorkedIn = true
+        func look(at path: String) {
+            let name = (path as NSString).lastPathComponent
+            guard name.range(of: words, options: [.caseInsensitive, .diacriticInsensitive]) != nil, AgentWorkplaceMemory.isFolder(path) else { return }
+            let real = real(path, home: home)
+            if !found.contains(real) { found.append(real) }
+        }
+        let workedIn = folders.map(\.standardizedFileURL.path).filter { $0.hasPrefix(home + "/") && seen.insert($0).inserted }
+        // (One worked in may be in iCloud Drive, which is in the Library, or be called "build".)
+        for path in workedIn where !path.contains("/.") { look(at: path) }
+        for folder in workedIn {
+            var path = (folder as NSString).deletingLastPathComponent
             while path.hasPrefix(home + "/"), seen.insert(path).inserted {
-                let name = (path as NSString).lastPathComponent
-                // (One worked in may be in iCloud Drive, which is in the Library, or be called "build".)
-                if name.range(of: words, options: [.caseInsensitive, .diacriticInsensitive]) != nil,
-                   isWorkedIn ? !path.contains("/.") : isTheirs(path, home: home), AgentWorkplaceMemory.isFolder(path) {
-                    let real = real(path, home: home)
-                    if !found.contains(real) { found.append(real) }
-                }
+                if isTheirs(path, home: home) { look(at: path) }
                 path = (path as NSString).deletingLastPathComponent
-                isWorkedIn = false
             }
         }
         return found
     }
 
     /// The path as the disk has it, which Spotlight answers with: its capitals, and no symlinks.
-    nonisolated private static func real(_ path: String, home: String) -> String {
+    nonisolated static func real(_ path: String, home: String) -> String {
         let values = try? URL(fileURLWithPath: path, isDirectory: true).resourceValues(forKeys: [.canonicalPathKey])
         guard let real = values?.canonicalPath, real.hasPrefix(home + "/") else { return path }
         return real
