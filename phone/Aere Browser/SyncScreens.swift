@@ -43,6 +43,6 @@ struct SyncSection: View {
                 if let stopped = sync.stopped { Text(stopped.words) }
                 Button("Bring Your Spaces From Your Mac") { model.sheet = .join }
             }
-        } header: { Text("Sync") } footer: { Text("Spaces, pinned tabs and Favorites, through your own iCloud. What is open in Today, History and sign-ins stay on this iPhone.") }
+        } header: { Text("Sync") }
     }
 }

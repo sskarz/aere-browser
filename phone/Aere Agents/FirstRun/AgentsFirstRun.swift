@@ -118,7 +118,7 @@ private struct MacPage: View {
 
     var body: some View {
         FirstRunPage(content: run.end == nil ? FirstRunContent(scene: FirstRunScene(run), text: text, page: page) : nil, isBusy: run.isBusy, hidesDrawing: run.page == .scan && !hasNoCamera,
-                     press: press, pressOther: run.pressOther) { below } instead: { CodeScanner(hasNoCamera: $hasNoCamera) { run.read($0) } }
+                     press: press, pressOther: run.pressOther) { below } instead: { CodeScanner(hasNoCamera: $hasNoCamera) { run.read($0) }.clipShape(.drawn(24)).padding(6) }
             // The person looks from one to the other: neither the page nor the phone goes meanwhile.
             .interactiveDismissDisabled(isComparing || run.isBusy)
             .sensoryFeedback(.success, trigger: run.page == .ready) { _, isReady in isReady }

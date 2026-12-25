@@ -1,5 +1,5 @@
 //
-//  SearchScreen.swift
+//  SearchFace.swift
 //  Aere Browser (iPhone)
 //
 //  Where to? The bar grows out of the address, with the best answer right above the field and the keyboard.

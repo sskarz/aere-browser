@@ -245,6 +245,28 @@ final class BrowserModel {
         return url
     }
 
+    // MARK: The first moves
+
+    let coach = Coach()
+
+    /// Right after the first run, in the real thing.
+    func teach(hasSpaces: Bool) {
+        let isStrip = isWide || hasStrip
+        var moves: [Coach.Move] = []
+        if hasSpaces {
+            if sidebar.spaces.count > 1 { moves.append(.init(id: "swipe", words: "Swipe sideways to your next Space")) }
+            moves.append(.init(id: "open", words: "Tap a tab"))
+        } else {
+            moves.append(sidebar.favorites(of: sidebar.space.profile).isEmpty ? .init(id: "type", words: "Tap + to go somewhere") : .init(id: "open", words: "Tap one of your sites"))
+        }
+        if !isWide { moves.append(.init(id: "pull", words: isStrip ? "Your tabs are under this icon" : "Pull the bar up for your tabs")) }
+        if moves.first?.id != "type" { moves.append(.init(id: "type", words: isWide ? "Tap the address to search" : "Tap + to go somewhere new")) }
+        coach.run(moves)
+    }
+
+    /// iOS's strip with the clock is there, and the buttons are in it.
+    @ObservationIgnored var hasStrip = false
+
     func showTabs() { if isWide { showsSidebar = true } else { screen = .tabs } }
 
     func pressTabs() {
@@ -457,7 +479,7 @@ final class BrowserModel {
         // It comes up by itself, as soon as nothing is in front.
         if isFree { dismissNote() } else {
             say("\(PhonePageRules.title(file.url.lastPathComponent)) is here", button: "Show") { [weak self] in
-                if self?.screen == .search { self?.leaveSearch() }
+                if self?.screen == .search || self?.screen == .menu { self?.leaveSearch() }
             }
         }
     }
@@ -472,6 +494,15 @@ final class BrowserModel {
             }
             self?.showing = nil
         }
+    }
+
+    /// iOS's own sheet, over the page. (A `ShareLink` would go with the menu it is in.)
+    func share(_ url: URL) {
+        guard let window = page?.web.window, let root = window.rootViewController else { return }
+        let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        sheet.popoverPresentationController?.sourceView = root.view
+        sheet.popoverPresentationController?.sourceRect = CGRect(x: root.view.bounds.midX, y: root.view.bounds.maxY - 60, width: 1, height: 1)
+        root.present(sheet, animated: true)
     }
 
     static var isPresenting: Bool {

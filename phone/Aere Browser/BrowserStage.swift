@@ -33,7 +33,11 @@ final class BrowserStage {
     /// The Spaces that are drawn. More than the neighbors only while it goes past them.
     private(set) var drawn = 0...1
 
+    /// Where the rows are, for the finger that points at one.
+    @ObservationIgnored private(set) var rows: [UUID: CGRect] = [:]
+
     func rise() { rises += 1 }
+    func noteRow(_ id: UUID, _ frame: CGRect) { rows[id] = frame }
 
     func measured(_ height: CGFloat, of space: UUID) {
         guard abs((heights[space] ?? -1) - height) > 0.5 else { return }
@@ -194,6 +198,17 @@ struct BrowserStageView: View {
         }
         .onChange(of: model.sidebar.current, initial: true) { follow() }
         .onChange(of: model.sidebar.spaces.map(\.id)) { follow() }
+        .onChange(of: strip, initial: true) { model.hasStrip = strip != nil }
+        .onChange(of: model.sidebar.current) { model.coach.did("swipe") }
+        .onChange(of: model.sidebar.space.selected) { model.coach.did("open") }
+        .onChange(of: model.screen) { _, screen in
+            switch screen {
+            case .page: model.coach.did("open")
+            case .tabs: model.coach.did("pull")
+            case .search: model.coach.did("type")
+            case .menu: break
+            }
+        }
         .sensoryFeedback(.selection, trigger: model.sidebar.current)
         .sensoryFeedback(.impact(weight: .light), trigger: model.isLifted)
         .accessibilityAction(.escape) { if model.screen != .page { model.leaveSearch() } }
@@ -266,6 +281,9 @@ private struct StageParts: View {
                 SpacesRow(width: layout.sideBar.width)
                     .frame(width: layout.sideBar.width, height: layout.sideBar.height)
                     .offset(x: layout.sideBar.minX, y: layout.sideBar.minY)
+                    // iOS's box for Find in Page is there then.
+                    .opacity(model.isFinding ? 0 : 1)
+                    .allowsHitTesting(!model.isFinding)
                     .transition(.opacity)
             }
             PageCard(layout: layout, corner: corner, frame: card, lift: lift, isBeside: isBeside, drag: pull)
@@ -279,6 +297,7 @@ private struct StageParts: View {
             Notes(bottom: layout.size.height - bar.minY + 12 + (model.isLifted && side == 0 && layout.hasTray && !layout.isLow ? StageLayout.tray + 14 : 0), bar: bar, size: layout.size)
             TheBar(layout: layout, kind: kind, frame: bar)
                 .gesture(pull)
+            Lesson(layout: layout, bar: bar)
         }
         .animation(Feel.panel.moving(isCalm), value: side)
         .animation(Feel.far.moving(isCalm), value: kind)
@@ -417,6 +436,46 @@ private struct Notes: View {
         .frame(width: width, height: max(0, size.height - bottom), alignment: .bottom)
         .offset(x: x)
         .animation(isCalm ? .fade : Feel.panel.animation, value: model.note)
+    }
+}
+
+/// What to try next, and a finger that shows how.
+private struct Lesson: View {
+    let layout: StageLayout
+    let bar: CGRect
+    @Environment(BrowserModel.self) private var model
+    @Environment(BrowserStage.self) private var stage
+
+    var body: some View {
+        let x = layout.left + layout.side + 14, width = min(440, layout.width - layout.side - 28), top = layout.strip == nil ? layout.safe.top + 4 : 14
+        ZStack(alignment: .topLeading) {
+            if let move = model.coach.move, !model.coach.isDone, model.screen != .search, model.screen != .menu, let way = way(move.id) { DrawnFinger(from: way.from, to: way.to).id(move.id).transition(.opacity) }
+            CoachCard(coach: model.coach).frame(width: width).offset(x: x + (layout.width - layout.side - 28 - width) / 2, y: top)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .animation(.easeOut(duration: 0.2), value: model.coach.isDone)
+    }
+
+    private func way(_ move: String) -> (from: CGPoint, to: CGPoint?)? {
+        let list = layout.tabs, middle = list.x + list.width / 2, sidebar = model.sidebar
+        switch move {
+        case "swipe":
+            let y = min(layout.trayPlace.minY - 60, layout.size.height * 0.62)
+            return (CGPoint(x: middle + 90, y: y), CGPoint(x: middle - 90, y: y))
+        case "open":
+            guard layout.side > 0 || model.isOnTabs else { return nil }
+            let shown = sidebar.space.selected, today = sidebar.today(in: sidebar.current, folder: nil) + sidebar.pinned(in: sidebar.current)
+            if let row = today.first(where: { $0.kind == .tab && $0.id != shown && stage.rows[$0.id] != nil }).flatMap({ stage.rows[$0.id] }) { return (CGPoint(x: row.minX + 110, y: row.midY), nil) }
+            return layout.hasTray ? (CGPoint(x: layout.trayPlace.minX + 29, y: layout.trayPlace.midY), nil) : nil
+        case "pull":
+            if layout.strip != nil { return (CGPoint(x: layout.stripButtons.midX, y: layout.stripButtons.minY + 26), nil) }
+            return (CGPoint(x: bar.midX, y: bar.midY), CGPoint(x: bar.midX, y: bar.midY - 214))
+        case "type":
+            if model.isWide { return (CGPoint(x: bar.midX, y: bar.midY), nil) }
+            if layout.strip != nil { return (CGPoint(x: layout.stripButtons.midX, y: layout.stripButtons.maxY - 26), nil) }
+            return model.isOnTabs ? (CGPoint(x: bar.maxX - 27, y: bar.midY), nil) : nil
+        default: return nil
+        }
     }
 }
 

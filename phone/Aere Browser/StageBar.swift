@@ -10,6 +10,7 @@ import AereBrowserKit
 import Foundation
 import SwiftUI
 import UIKit
+import WebKit
 
 struct TheBar: View {
     let layout: StageLayout
@@ -306,7 +307,7 @@ private struct MenuFace: View {
                 row("Reload", .reload) { page.reload() }
                 if page.url != nil, page.problem == nil { row("Find in Page", .find) { page.find() } }
                 if let item = model.sidebar[page.id], item.section == .today, item.url != nil { row("Pin", .pin) { model.browser.change { $0.pin(item.id) } } }
-                if let url = page.url { ShareLink(item: url) { line("Share", .share) }.buttonStyle(.pressRow) }
+                if let url = page.url { row("Share", .share) { model.share(url) } }
                 Menu {
                     if let url = page.url { Button("Copy Address", systemImage: "link") { act { UIPasteboard.general.url = url; model.say("Address copied") } } }
                     if let item = model.sidebar[page.id] { TabActions(item: item) { model.leaveSearch() } }

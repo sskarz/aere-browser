@@ -11,11 +11,10 @@ import SwiftUI
 
 /// Kept as "is still to be shown", from the end of the first run on. Who didn't see that sees no tip.
 enum Tip: String {
-    case tabs = "tip.tabs", message = "tip.message"
+    case message = "tip.message"
 
     var words: String {
         switch self {
-        case .tabs: "Tabs and Spaces are in here."
         case .message: "Tell an agent what to do here."
         }
     }

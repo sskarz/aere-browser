@@ -1,5 +1,5 @@
 //
-//  TabsScreen.swift
+//  SpaceLists.swift
 //  Aere Browser (iPhone)
 //
 //  The Mac's sidebar, below the page or beside it on an open iPhone Duo: what is pinned and Today, one list for each Space. The essential
@@ -325,6 +325,7 @@ private struct TabRow: View {
             }
         }
         .anchorPreference(key: ShownRow.self, value: .bounds) { isShown ? $0 : nil }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { stage.noteRow(item.id, $0) }
         .contextMenu { TabActions(item: item) }
     }
 

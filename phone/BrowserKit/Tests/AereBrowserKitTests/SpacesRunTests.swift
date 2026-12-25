@@ -6,7 +6,7 @@ import XCTest
 private final class Cloud {
     var answer = PhoneSync.Look.nothing
     var looks = 0, isSlow = false, canBringIn = true, brought = 0, isStuck = false
-    var kept: [String] = [], own: String?, keptOwn: Bool?
+    var kept: [String] = [], own: String?, keptOwn: Bool?, begun: [PhoneStart] = []
 
     func run(_ part: PhoneSpacesRun.Part = .whole, place: String? = nil) -> PhoneSpacesRun {
         let run = PhoneSpacesRun(part, place: place, world: .init(look: { [self] in
@@ -18,7 +18,7 @@ private final class Cloud {
             keptOwn = $0
             while isStuck { try? await Task.sleep(for: .milliseconds(2)) }
             return canBringIn
-        }, keep: { [self] in kept.append($0) }, second: 0.02))
+        }, begin: { [self] in begun.append($0) }, keep: { [self] in kept.append($0) }, second: 0.02))
         run.active()
         return run
     }
@@ -62,15 +62,24 @@ final class SpacesRunTests: XCTestCase {
         XCTAssertEqual(cloud.kept, ["hello", "spaces", "done"])
     }
 
-    @MainActor func testWithoutAMacItIsOnePage() async {
+    @MainActor func testWithoutAMac() async {
         let cloud = Cloud(), run = cloud.run()
         run.press()
         await wait("nothing") { run.spaces == .nothing }
-        XCTAssertEqual(run.words.button, "Start Browsing")
+        XCTAssertEqual(run.words.steps.count, 3)
+        run.press()
+        XCTAssertEqual(run.page, .spaces, "there is no button")
+        run.pressOther()
+        XCTAssertEqual(run.page, .own)
+        await rest(200)
+        let looks = cloud.looks
+        run.start.pick(PhoneStart.offered[0])
+        run.start.paint = .blue
         run.press()
         XCTAssertEqual(run.page, .done)
         XCTAssertFalse(run.broughtIn)
-        let looks = cloud.looks
+        XCTAssertEqual(cloud.begun, [run.start])
+        XCTAssertEqual(cloud.kept, ["hello", "spaces", "own", "done"])
         await rest(200)
         XCTAssertEqual(cloud.looks, looks, "it doesn't go on asking")
     }
@@ -82,7 +91,7 @@ final class SpacesRunTests: XCTestCase {
         run.press()
         await wait("found") { self.isFound(run) }
         run.pressOther()
-        XCTAssertEqual(run.page, .done)
+        XCTAssertEqual(run.page, .own)
         XCTAssertFalse(run.broughtIn)
         XCTAssertTrue(run.isDeclined)
         XCTAssertEqual(cloud.brought, 0)
@@ -115,7 +124,7 @@ final class SpacesRunTests: XCTestCase {
         cloud.answer = await three()
         while !isFound(run) { await Task.yield() }
         run.press()
-        XCTAssertFalse(run.isBusy, "Start Browsing isn't Bring Them In")
+        XCTAssertFalse(run.isBusy, "nobody saw Bring Them In yet")
         await rest()
         run.press()
         XCTAssertTrue(run.isBusy)
@@ -238,6 +247,7 @@ final class SpacesRunTests: XCTestCase {
 
     @MainActor func testItComesBackToItsPage() {
         XCTAssertEqual(Cloud().run(place: "spaces").page, .spaces)
+        XCTAssertEqual(Cloud().run(place: "own").page, .own)
         XCTAssertEqual(Cloud().run(place: "?").page, .hello)
     }
 
@@ -248,11 +258,32 @@ final class SpacesRunTests: XCTestCase {
             cloud.answer = answer
             let run = cloud.run(place: "spaces")
             await wait("an answer") { run.spaces != .looking }
-            XCTAssertFalse(run.words.title.isEmpty || run.words.detail.isEmpty || run.words.picture.isEmpty)
+            XCTAssertFalse(run.words.title.isEmpty || run.words.picture.isEmpty)
             XCTAssertFalse(run.words.title.hasSuffix("."))
-            XCTAssertNotNil(run.words.button)
-            run.press()
-            await wait("the end") { run.page == .done }
+            if run.words.button == nil { run.pressOther() } else { run.press() }
+            await wait("a way on") { run.page != .spaces }
         }
+    }
+
+    @MainActor func testFromSettingsThereIsNothingToPick() async {
+        let cloud = Cloud(), run = cloud.run(.spaces)
+        await wait("nothing") { run.spaces == .nothing }
+        XCTAssertEqual(run.words.other, "Not Now")
+        run.pressOther()
+        XCTAssertEqual(run.page, .done)
+        XCTAssertTrue(cloud.begun.isEmpty)
+    }
+
+    @MainActor func testWhatWasPickedIsThere() {
+        var start = PhoneStart(), sidebar = PhoneSidebar()
+        start.paint = .green
+        for site in PhoneStart.offered.prefix(3) { start.pick(site) }
+        start.pick(PhoneStart.offered[1])
+        sidebar.begin(with: start)
+        XCTAssertEqual(sidebar.favorites(of: sidebar.space.profile).map(\.shownTitle), [PhoneStart.offered[0], PhoneStart.offered[2]].map(\.name))
+        XCTAssertEqual(sidebar.space.look, PhoneStart.Paint.green.look)
+        XCTAssertNil(sidebar.space.selected)
+        XCTAssertTrue(sidebar.today(in: sidebar.current).isEmpty)
+        XCTAssertEqual(Set(PhoneStart.Paint.allCases.map { $0.look.dot(dark: false) }).count, PhoneStart.Paint.allCases.count)
     }
 }

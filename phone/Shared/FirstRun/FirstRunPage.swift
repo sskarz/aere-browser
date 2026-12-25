@@ -15,6 +15,10 @@ struct FirstRunText: Equatable {
     var title: String
     var detail = ""
     var checks: [String] = []
+    /// What the film shows, one after the other. The one it shows right now is lit.
+    var steps: [String] = []
+    /// What it waits for, where a button would be.
+    var wait: String?
     /// Nil: there is nothing to do but wait.
     var button: String?
     var other: String?
@@ -48,6 +52,9 @@ struct FirstRunPage<Below: View, Instead: View>: View {
     @ViewBuilder var instead: Instead
 
     @State private var last: FirstRunContent?
+    /// The mark is drawn: its name and the button come.
+    @State private var isOpen = false
+    @State private var filmStart = Date.now
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.dynamicTypeSize) private var size
     /// The page whose title has it: the next page's title is another one.
@@ -72,6 +79,12 @@ struct FirstRunPage<Below: View, Instead: View>: View {
         // Each page is read from its title on.
         .onChange(of: page) { titleInFocus = page }
         .onChange(of: content, initial: true) { if let content { last = content } }
+        // It begins once the Mac is as large as it gets.
+        .onChange(of: shown.scene.film, initial: true) { filmStart = .now.addingTimeInterval(0.7) }
+        .task {
+            if !isCalm, text.isName { try? await Task.sleep(for: .seconds(AereMark.opening)) }
+            withAnimation(.easeOut(duration: 0.45)) { isOpen = true }
+        }
         .allowsHitTesting(content != nil)
     }
 
@@ -133,8 +146,8 @@ struct FirstRunPage<Below: View, Instead: View>: View {
 
     private var drawing: some View {
         ZStack {
-            FirstRunDrawing(scene: shown.scene, words: text.picture, page: page).opacity(hidesDrawing ? 0 : 1).accessibilityHidden(hidesDrawing)
-            if hidesDrawing { instead.clipShape(.drawn(24)).padding(6).transition(.opacity) }
+            FirstRunDrawing(scene: shown.scene, words: text.picture, page: page, filmStart: filmStart).opacity(hidesDrawing ? 0 : 1).accessibilityHidden(hidesDrawing)
+            if hidesDrawing { instead.transition(isCalm ? .opacity : .opacity.combined(with: .scale(scale: 0.92))) }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -143,7 +156,7 @@ struct FirstRunPage<Below: View, Instead: View>: View {
     private func words(_ nameWidth: CGFloat? = nil) -> some View {
         // On top of each other while one goes and the next is written.
         ZStack(alignment: .top) {
-            VStack(alignment: text.isName ? .center : .leading, spacing: 11) {
+            if isOpen { VStack(alignment: text.isName ? .center : .leading, spacing: 11) {
                 title(nameWidth)
                 Group {
                     if !text.detail.isEmpty { Text(text.detail).soft().fontWeight(.medium).contentTransition(.opacity) }
@@ -159,6 +172,7 @@ struct FirstRunPage<Below: View, Instead: View>: View {
                         }
                         .padding(.top, 4)
                     }
+                    if !text.steps.isEmpty, let film = shown.scene.film { FilmSteps(reel: film, start: filmStart, steps: text.steps).padding(.top, 4) }
                     if !belowStays { below.padding(.top, 6) }
                 }
                 .fixedSize(horizontal: false, vertical: true)
@@ -166,7 +180,7 @@ struct FirstRunPage<Below: View, Instead: View>: View {
             .multilineTextAlignment(text.isName ? .center : .leading)
             .frame(maxWidth: .infinity, alignment: text.isName ? .center : .leading)
             .id(page)
-            .transition(.asymmetric(insertion: isCalm ? .opacity : AnyTransition(Written()), removal: .opacity.animation(.easeOut(duration: 0.12))))
+            .transition(.asymmetric(insertion: isCalm ? .opacity : AnyTransition(Written()), removal: .opacity.animation(.easeOut(duration: 0.12)))) }
         }
         .padding(.horizontal, 15)
     }
@@ -202,12 +216,14 @@ struct FirstRunPage<Below: View, Instead: View>: View {
     private func buttons(keepsRoom: Bool) -> some View {
         VStack(spacing: 2) {
             if belowStays { below.fixedSize(horizontal: false, vertical: true).padding(.vertical, 10).transition(.opacity) }
+            if let wait = text.wait { WorkingLine(text: wait).font(.system(.body, design: .rounded, weight: .bold)).foregroundStyle(Color.ink).frame(maxWidth: .infinity, minHeight: 54).transition(.opacity) }
             if let button = text.button { Button(action: press) { Text(button).contentTransition(.opacity).frame(minHeight: 26) }.buttonStyle(.inkPrimary).disabled(isBusy).transition(.opacity) }
             if let other = text.other { Button(action: pressOther) { Text(other).foregroundStyle(Color.inkSoft).multilineTextAlignment(.center).contentTransition(.opacity).frame(maxWidth: .infinity, minHeight: 50) }.buttonStyle(.word).disabled(!canLeave).transition(.opacity) }
         }
         // Larger ones would leave no room for the words, or be cut themselves.
         .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-        .frame(minHeight: keepsRoom ? 108 : 0, alignment: text.button == nil ? .bottom : .top)
+        .opacity(isOpen ? 1 : 0)
+        .frame(minHeight: keepsRoom ? 108 : 0, alignment: text.button == nil && text.wait == nil ? .bottom : .top)
         .padding(.horizontal, 15)
     }
 }
@@ -215,6 +231,32 @@ struct FirstRunPage<Below: View, Instead: View>: View {
 extension FirstRunPage where Instead == EmptyView {
     init(_ content: FirstRunContent?, isBusy: Bool = false, canLeave: Bool = true, press: @escaping () -> Void, pressOther: @escaping () -> Void) where Below == EmptyView {
         self.init(content: content, isBusy: isBusy, canLeave: canLeave, press: press, pressOther: pressOther) { EmptyView() } instead: { EmptyView() }
+    }
+}
+
+/// Its number is filled while the film shows it, and has the pen's color once it was shown.
+private struct FilmSteps: View {
+    let reel: FilmReel
+    let start: Date
+    let steps: [String]
+
+    var body: some View {
+        TimelineView(.periodic(from: start, by: 0.1)) { now in
+            let at = reel.step(at: reel.time(since: start, at: now.date))
+            VStack(alignment: .leading, spacing: 5) {
+                ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+                    HStack(spacing: 12) {
+                        Text("\(index + 1)").font(.system(.subheadline, design: .rounded, weight: .heavy)).foregroundStyle(index == at ? Color.card : .ink).frame(minWidth: 28, minHeight: 28)
+                            .background { Circle().fill(index == at ? Color.ink : index < at ? .pictureBlue : .clear).stroke(index > at ? Color.line : .clear, lineWidth: 2) }
+                            .scaleEffect(index == at ? 1.08 : 1)
+                        Text(step).font(.system(.body, design: .rounded, weight: .bold)).foregroundStyle(index == at ? Color.ink : .inkSoft)
+                    }
+                    .padding(.vertical, 3)
+                    .accessibilityElement(children: .combine)
+                }
+            }
+            .animation(.easeOut(duration: 0.25), value: at)
+        }
     }
 }
 
