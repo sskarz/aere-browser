@@ -33,6 +33,8 @@ struct ChatView: View {
     @State private var isAway = false
     /// Counts the presses that lead there.
     @State private var jumps = 0
+    /// Counts the times the box rose over the newest line.
+    @State private var rises = 0
     /// The card over the box.
     @State private var setup: Setup?
     /// Not observed: it changes with every frame of a scroll.
@@ -89,12 +91,15 @@ struct ChatView: View {
                     seen.top = new.minY
                     seen.edge = new.maxY
                     look()
+                    // The newest line was to be seen, and the box rose over it. (iOS keeps the end in sight only of a chat longer than the page.)
+                    if old.width == new.width, new.maxY < old.maxY, seen.newest > new.maxY, seen.newest <= old.maxY + 1 { rises += 1 }
                     seen.bottom = old.width == new.width ? max(seen.bottom, new.maxY) : new.maxY
                 }
                 .defaultScrollAnchor(.bottom)
                 .defaultScrollAnchor(.top, for: .alignment)
                 // Earlier ones came: what was at the top stays there.
                 .onChange(of: jumps) { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } }
+                .onChange(of: rises) { withAnimation(Feel.panel.moving(isCalm) ?? .fade) { page.scrollTo(Self.all, anchor: .bottom) } }
                 .onChange(of: place) { page.scrollTo(Self.place, anchor: .top) }
                 // A question comes in below: to it, unless the person reads further up.
                 .onChange(of: shown?.state.ask?.id) { if shown?.state.ask != nil, seen.end - seen.bottom < 150 { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } } }
