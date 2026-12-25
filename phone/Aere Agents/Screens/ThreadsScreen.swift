@@ -74,9 +74,12 @@ private struct ThreadRow: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dynamicTypeSize) private var textSize
 
+    /// Where code begins or ends, with its language: the line comes without its breaks, so only a known one is told from the code.
+    private static let fence = /\s*```(\w*\n|(swift|tsx?|jsx?|json|html|css|python|py|sh|bash|zsh|diff|yaml|toml|sql|rust|go|ruby|java|kotlin|text)\s)?\s*/
+
     /// An agent's last words, without the marks of code and bold ones. What it asks stays as it is: it may be a command.
     private var line: String {
-        thread.group == "needsYou" ? thread.line : thread.line.replacing(/```(\w*\n)?/, with: " ").replacing("`", with: "").replacing(/\*\*(\S|\S.*?\S)\*\*/) { $0.1 }
+        thread.group == "needsYou" ? thread.line : thread.line.replacing(Self.fence, with: " ").replacing("`", with: "").replacing(/\*\*(\S|\S.*?\S)\*\*/) { $0.1 }
     }
 
     private var isLarge: Bool { textSize.isAccessibilitySize }
