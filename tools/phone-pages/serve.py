@@ -1,9 +1,25 @@
 #!/usr/bin/env python3
-"""Serves this folder on this Mac only, and prints what sizes.html says, one line for each: tools/phone-pages/serve.py [port]"""
-import functools, http.server, json, pathlib, sys
+"""Serves this folder on this Mac only, and prints what sizes.html says, one line for each: tools/phone-pages/serve.py [port]
+sizes.html?slow=3 : its last part comes three seconds later, as from a slow server."""
+import functools, http.server, json, pathlib, sys, time, urllib.parse
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
+    def do_GET(self):
+        address = urllib.parse.urlparse(self.path)
+        slow = urllib.parse.parse_qs(address.query).get("slow")
+        if not slow or address.path != "/sizes.html":
+            return super().do_GET()
+        page = pathlib.Path(__file__).with_name("sizes.html").read_bytes()
+        middle = page.index(b'<div id="full">')
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(page[:middle])
+        self.wfile.flush()
+        time.sleep(min(float(slow[0]), 30))
+        self.wfile.write(page[middle:])
+
     def do_POST(self):
         news = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 10_000)))
         print(f"{news.pop('at'):>7} {news.pop('what'):<20} " + " ".join(f"{key}={value}" for key, value in news.items()), flush=True)
