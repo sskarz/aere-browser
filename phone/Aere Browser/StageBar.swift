@@ -445,6 +445,10 @@ private struct MenuFace: View {
                         .accessibilityAddTraits(page.reader != nil ? .isSelected : [])
                 }
                 if page.url != nil, page.problem == nil { row(model.listener.tab == page.id ? "Stop Listening" : "Listen to Page", .speaker) { model.listen() } }
+                if page.problem == nil, page.translation.state != .original { row(page.translation.state == .translating ? "Stop Translating" : "Show Original", .translate) { page.translation.stop() } } else if page.problem == nil, let language = page.translation.offer {
+                    row("Translate to \(language)", .translate) { page.translation.start() }
+                }
+                if page.url != nil, page.problem == nil { textSize(page) }
                 if page.video == .heard || page.video == .silent { row("Small Video Window", .small) { page.shrinkVideo() } }
                 if let item = model.sidebar[page.id], item.section == .today, item.url != nil, !model.sidebar.isPrivate(item) { row("Pin", .pin) { model.browser.change { $0.pin(item.id) } } }
                 if let url = page.url { row("Share", .share) { model.share(url) } }
@@ -457,12 +461,42 @@ private struct MenuFace: View {
                 }
                 Menu {
                     if let url = page.url { Button("Copy Address", systemImage: "link") { act { UIPasteboard.general.url = url; model.say("Address copied") } } }
+                    if page.url != nil, page.problem == nil {
+                        Button("Save as PDF", systemImage: "doc") { act { page.savePDF() } }
+                        Button("Print", systemImage: "printer") { act { page.printPage() } }
+                    }
                     if let item = model.sidebar[page.id] { TabActions(item: item) { model.leaveSearch() } }
                 } label: { line("More", .more).foregroundStyle(Color.ink) }
             }
         }
         .padding(7)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stage.menuHeight = $0 }
+    }
+
+    /// The menu stays: the text behind it shows what was chosen. The number in the middle brings back the site's own.
+    private func textSize(_ page: TabPage) -> some View {
+        HStack(spacing: 0) {
+            Button { page.stepText(0) } label: {
+                HStack(spacing: 13) {
+                    PenMark(.letters)
+                    Text("Text").fontWeight(.bold)
+                    Text("\(page.textSize)%").fontWeight(.semibold).monospacedDigit().contentTransition(.numericText()).soft()
+                }
+                .lineLimit(1)
+                .padding(.leading, 12)
+                .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.pressRow)
+            .accessibilityLabel("Text Size")
+            .accessibilityValue("\(page.textSize) percent")
+            .accessibilityAdjustableAction { page.stepText($0 == .increment ? 1 : -1) }
+            Button { page.stepText(-1) } label: { Text("A").font(.system(size: 15, weight: .bold, design: .serif)).frame(width: 46, height: 50).contentShape(.rect) }
+                .buttonStyle(.press).disabled(!page.canShrinkText).accessibilityLabel("Smaller Text")
+            Button { page.stepText(1) } label: { Text("A").font(.system(size: 24, weight: .bold, design: .serif)).frame(width: 46, height: 50).contentShape(.rect) }
+                .buttonStyle(.press).disabled(!page.canGrowText).accessibilityLabel("Larger Text")
+        }
+        .animation(.fade, value: page.textSize)
     }
 
     private func act(_ action: () -> Void) {

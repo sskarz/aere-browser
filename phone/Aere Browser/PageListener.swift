@@ -60,13 +60,13 @@ final class PageListener {
 
     func start(_ page: TabPage, title: String, isPrivate: Bool) {
         stop()
-        let turn = turn, web = page.web, reader = page.reader
-        (tab, state, index, plan, self.title, self.isPrivate, self.page) = (page.id, .preparing, 0, nil, title, isPrivate, web.backForwardList.currentItem?.url)
+        let turn = turn, reader = page.reader
+        (tab, state, index, plan, self.title, self.isPrivate, self.page) = (page.id, .preparing, 0, nil, title, isPrivate, page.web.backForwardList.currentItem?.url)
         Task { [weak self] in
             var found = reader, words: String?
             if found == nil { found = await page.article() }
-            if found == nil { words = await Self.ask(web, AIPageTextExtraction.fallbackScript) as? String }
-            let said = await Self.ask(web, "return document.documentElement.lang || ''") as? String ?? ""
+            if found == nil { words = await page.run(AIPageTextExtraction.fallbackScript) as? String }
+            let said = await page.run("return document.documentElement.lang || ''") as? String ?? ""
             let text = found.map { $0.blocks.map(\.text).joined(separator: "\n") } ?? words ?? ""
             let (content, rest) = (found, words)
             let (language, plan) = await Task.detached(priority: .userInitiated) {
@@ -93,8 +93,6 @@ final class PageListener {
             tellPhone()
         }
     }
-
-    static func ask(_ web: WKWebView, _ script: String) async -> Any? { try? await web.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .corner) }
 
     func stop() {
         turn += 1

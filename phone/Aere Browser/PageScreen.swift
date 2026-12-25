@@ -103,6 +103,7 @@ private struct OpenPage: View {
             .overlay(alignment: .top) {
                 if page.problem == nil, room.safe.top > 0, room.row == nil { TopFade(color: page.clockGround(inCorner: false).color, height: room.safe.top) }
             }
+            .modifier(PageTranslation.Download(translation: page.translation))
             .modifier(Questions(page: page))
     }
 }

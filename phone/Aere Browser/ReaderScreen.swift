@@ -17,6 +17,9 @@ struct ReaderScreen: View {
     let clear: EdgeInsets
     @Environment(BrowserModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var isCalm
+    @ScaledMetric(relativeTo: .body) private var side = 18.0
+    /// The site's text size counts here too.
+    private var size: CGFloat { side * CGFloat(page.textSize) / 100 }
 
     var body: some View {
         let sentence = spoken
@@ -58,14 +61,14 @@ struct ReaderScreen: View {
     @ViewBuilder private func line(_ block: ReaderContent.Block, _ range: NSRange?) -> some View {
         let text = Text(marked(block.text, range))
         switch block.kind {
-        case .heading: text.font(.system(.title3, design: .serif, weight: .bold)).padding(.top, 8).accessibilityAddTraits(.isHeader)
-        case .text: text.font(.system(.body, design: .serif)).lineSpacing(6)
+        case .heading: text.font(.system(size: size * 1.2, weight: .bold, design: .serif)).padding(.top, 8).accessibilityAddTraits(.isHeader)
+        case .text: text.font(.system(size: size, design: .serif)).lineSpacing(6)
         case .item:
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text("\u{2013}").accessibilityHidden(true)
                 text.lineSpacing(6)
             }
-            .font(.system(.body, design: .serif))
+            .font(.system(size: size, design: .serif))
         }
     }
 

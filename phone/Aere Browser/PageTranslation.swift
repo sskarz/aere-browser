@@ -1,0 +1,210 @@
+//
+//  PageTranslation.swift
+//  Aere Browser (iPhone)
+//
+//  A page in the person's own language, in place, with the Mac's script and Apple's Translation on the phone (docs/features/translation.md).
+//  No text leaves the phone.
+//
+
+import AereBrowserKit
+import Foundation
+import Observation
+import SwiftUI
+import Translation
+import WebKit
+
+@Observable
+final class PageTranslation {
+    enum State { case original, translating, translated }
+
+    /// What the page is written in. Nil: nobody knows.
+    private(set) var language: String?
+    private(set) var state = State.original
+    /// iOS asks the person whether it may load these languages, and a view has to ask iOS (`Download`).
+    private(set) var download: TranslationSession.Configuration?
+
+    @ObservationIgnored weak var page: TabPage?
+    @ObservationIgnored private var waiting: CheckedContinuation<Bool, Never>?
+    @ObservationIgnored private var queue: [(id: Int, text: String)] = []
+    /// Of this translation. The page's script checks it too: a late answer never gets into another page.
+    @ObservationIgnored private var turn = 0
+    @ObservationIgnored private var isAtWork = false
+
+    static let target = TranslationLanguage.systemPreferred
+    private static let sessions = AppleTranslationSessions()
+    private static var turns = 0
+    static let name = "aereTranslate"
+    /// The Mac's, with a way to speak to this app.
+    static let script = "(() => { const post = (news) => { try { window.webkit.messageHandlers.\(name).postMessage(news); } catch {} };\n\(TranslationPageScript.source)\n})();"
+
+    /// The language it can be had in. Nil: it is that one, or nobody knows what it is.
+    var offer: String? { language == nil || language == Self.target ? nil : TranslationLanguage.name(Self.target) }
+
+    /// Another page is there.
+    func reset() {
+        end()
+        language = nil
+    }
+
+    private func end() {
+        turn = 0
+        queue = []
+        state = .original
+        downloaded(false)
+    }
+
+    // MARK: Which language
+
+    func look() {
+        guard language == nil, let page else { return }
+        let commit = page.commits
+        Task { [weak self] in
+            guard let found = await page.run("return window.__aereTranslate?.sample(4000)") as? [String: Any] else { return }
+            let text = found["text"] as? String ?? "", declared = TranslationLanguage.normalized(found["lang"] as? String), target = Self.target
+            if let declared, declared != target { return self?.found(declared, commit) ?? () }
+            // (Many sites say "en" whatever they are written in: only a long and clear text says otherwise.)
+            let letters = declared == nil ? TranslationLanguage.minimumLettersToRecognise : TranslationLanguage.minimumLettersToOverrideLang
+            let sure = declared == nil ? TranslationLanguage.minimumConfidence : TranslationLanguage.minimumConfidenceToOverrideLang
+            let guess = await Task.detached(priority: .utility) { TranslationLanguage.recognise(text, minimumLetters: letters, minimumConfidence: sure) }.value
+            self?.found(guess ?? declared, commit)
+        }
+    }
+
+    private func found(_ new: String?, _ commit: Int) {
+        guard page?.commits == commit, let new else { return }
+        language = new
+    }
+
+    // MARK: Translating
+
+    func start() {
+        guard state == .original, let source = language, source != Self.target, let page else { return }
+        Self.turns += 1
+        let turn = Self.turns, target = Self.target
+        self.turn = turn
+        state = .translating
+        Task { [weak self] in
+            var status = await AppleTranslationSessions.status(from: source, to: target)
+            if status == .downloadable, self?.turn == turn {
+                guard await self?.ask(source, target) == true else {
+                    if self?.turn == turn { self?.end() }
+                    return
+                }
+                await Self.sessions.reset()
+                status = await AppleTranslationSessions.status(from: source, to: target)
+            }
+            guard let self, self.turn == turn else { return }
+            guard status == .installed else {
+                end()
+                page.say(status == .unsupported ? "This phone can\u{2019}t translate \(TranslationLanguage.name(source))" : "\(TranslationLanguage.name(source)) isn\u{2019}t here yet. Try again in a moment.")
+                return
+            }
+            let begun = await page.run("return window.__aereTranslate?.begin(turn, 30000, 600000)", ["turn": turn]) as? [String: Any]
+            guard self.turn == turn else { return }
+            queue = Self.items(begun?["items"], most: 30_000)
+            guard !queue.isEmpty else { return stop() }
+            await work(source, turn)
+            guard self.turn == turn else { return }
+            state = .translated
+            page.refreshReader()
+        }
+    }
+
+    func stop() {
+        guard state != .original else { return }
+        end()
+        Task { [page] in
+            _ = await page?.run("return window.__aereTranslate?.restore()")
+            page?.refreshReader()
+        }
+    }
+
+    /// Text that the page added meanwhile.
+    fileprivate func heard(_ news: [String: Any]) {
+        guard state != .original, news["kind"] as? String == "translateMore", (news["session"] as? NSNumber)?.intValue == turn, let source = language else { return }
+        queue += Self.items(news["items"], most: 400)
+        let turn = turn
+        Task { [weak self] in await self?.work(source, turn) }
+    }
+
+    /// One batch after the other, each written into the page as it comes.
+    private func work(_ source: String, _ turn: Int) async {
+        guard !isAtWork else { return }
+        isAtWork = true
+        defer {
+            isAtWork = false
+            // (Another page's text came while the last batch of this one was on its way.)
+            if self.turn != turn, !queue.isEmpty, let source = language {
+                let turn = self.turn
+                Task { [weak self] in await self?.work(source, turn) }
+            }
+        }
+        while self.turn == turn, !queue.isEmpty, let page {
+            var count = 0, letters = 0
+            for item in queue {
+                if count > 0, count >= 120 || letters + item.text.count > 4000 { break }
+                count += 1
+                letters += item.text.count
+            }
+            let batch = Array(queue.prefix(count))
+            queue.removeFirst(count)
+            guard let new = try? await Self.sessions.translate(batch.map(\.text), from: source, to: Self.target), new.count == batch.count else {
+                guard self.turn == turn else { return }
+                stop()
+                return page.say("The translation stopped")
+            }
+            guard self.turn == turn else { return }
+            // (An empty answer isn't a translation: that text stays.)
+            let pairs: [[Any]] = zip(batch, new).filter { !$0.1.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.map { [$0.0.id, $0.1] }
+            _ = await page.run("return window.__aereTranslate?.apply(turn, pairs)", ["turn": turn, "pairs": pairs])
+        }
+    }
+
+    /// `[[id, text]]` from the page, which can say anything.
+    private static func items(_ raw: Any?, most: Int) -> [(id: Int, text: String)] {
+        (raw as? [Any] ?? []).prefix(most).compactMap { entry in
+            guard let pair = entry as? [Any], pair.count == 2, let id = (pair[0] as? NSNumber)?.intValue, id > 0, let text = pair[1] as? String, !text.isEmpty, text.count <= 20_000 else { return nil }
+            return (id, text)
+        }
+    }
+
+    // MARK: Languages that aren't on the phone yet
+
+    private func ask(_ source: String, _ target: String) async -> Bool {
+        downloaded(false)
+        return await withCheckedContinuation {
+            waiting = $0
+            download = .init(source: Locale.Language(identifier: source), target: Locale.Language(identifier: target))
+        }
+    }
+
+    fileprivate func downloaded(_ isThere: Bool) {
+        if download != nil { download = nil }
+        let asked = waiting
+        waiting = nil
+        asked?.resume(returning: isThere)
+    }
+
+    /// Only a view gets a session that may load languages. iOS shows its own sheet.
+    struct Download: ViewModifier {
+        let translation: PageTranslation
+        func body(content: Content) -> some View {
+            content.translationTask(translation.download) { session in
+                do {
+                    try await session.prepareTranslation()
+                    translation.downloaded(true)
+                } catch {
+                    translation.downloaded(false)
+                }
+            }
+        }
+    }
+
+    final class Messages: NSObject, WKScriptMessageHandler {
+        private weak var translation: PageTranslation?
+        init(_ translation: PageTranslation) { self.translation = translation }
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            if let news = message.body as? [String: Any] { translation?.heard(news) }
+        }
+    }
+}

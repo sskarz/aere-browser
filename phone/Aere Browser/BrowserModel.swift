@@ -84,6 +84,7 @@ final class BrowserModel {
     @ObservationIgnored let downloads: PageDownloads
     /// Reads a page aloud, whatever tab is on screen.
     let listener = PageListener()
+    @ObservationIgnored let textSizes: TextSizes
     /// Files that arrived while something else was in front.
     @ObservationIgnored private var waiting: [DownloadedFile] = []
     @ObservationIgnored private var showing: Task<Void, Never>?
@@ -165,6 +166,7 @@ final class BrowserModel {
         let folder = URL.applicationSupportDirectory.appending(path: "Aere Browser", directoryHint: .isDirectory)
         browser = PhoneBrowser(folder: folder, phoneName: UIDevice.current.name, machine: machine)
         #endif
+        textSizes = TextSizes(isDemo: isDemo)
         downloads = PageDownloads(folder: folder.appending(path: "Arrived", directoryHint: .isDirectory))
         showsSidebar = !isDemo && UserDefaults.standard.bool(forKey: Self.sidebarKey)
         knowsPull = !isDemo && UserDefaults.standard.bool(forKey: Self.pullKey)
@@ -749,6 +751,7 @@ final class BrowserModel {
         turnVideos()
         if !sidebar.hasPrivate, privateData != nil {
             (privateData, privatePlaces) = (nil, [:])
+            textSizes.forgetPrivate()
             TabPage.forgetPages()
         }
         guard let item = sidebar.selected, let website = sidebar.profile(of: item)?.website else { return }
@@ -841,6 +844,7 @@ final class BrowserModel {
         dismissNote()
         await WKWebsiteDataStore(forIdentifier: website).removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
         browser.icons.forget(profile: profile)
+        textSizes.forget()
         forgetPlaces(of: website)
         shown.forEach { $0.reloadByItself() }
     }
@@ -855,6 +859,8 @@ final class BrowserModel {
         // (A site the person still has a tab of keeps its icon.)
         let tabs = sidebar.items.filter { sidebar.profile(of: $0)?.id == profile.id }.flatMap { [$0.url, $0.address] }.compactMap { $0 }
         browser.icons.forget(profile: profile.id, urls, tabs: tabs)
+        // (They are named after sites.)
+        if urls == nil { textSizes.forget() }
         forgetPlaces(of: profile.website)
     }
 

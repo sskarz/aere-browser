@@ -181,6 +181,7 @@ nonisolated enum PenIcon: String, CaseIterable {
     case after = "M6.5 6L13.5 12 6.5 18M17.5 6.5V17.5"
     case speaker = "M4 9.5V14.5H7.5L12.5 18.8V5.2L7.5 9.5ZM16 9C17.6 10.8 17.6 13.2 16 15M18.7 6.6C21.6 9.8 21.6 14.2 18.7 17.4"
     case reader = "M5.5 4H18.5V20H5.5ZM8.8 8.3H15.2M8.8 12H15.2M8.8 15.7H12.8"
+    case translate = "M3.5 6H13M8.2 3.8V6M11 6C10.2 10 7.5 13 4 14.5M5.8 8.5C7 11 9 13 11.5 14M12.5 20L16.5 10.5 20.5 20M14 17H19"
     case next = "M8 5L15.5 12 8 19"
     case down = "M5 9L12 16 19 9"
     case clock = "M12 3.5A8.5 8.5 0 1 0 12.1 20.5 8.5 8.5 0 0 0 12 3.5M12 7.5V12.5L15.5 14.5"

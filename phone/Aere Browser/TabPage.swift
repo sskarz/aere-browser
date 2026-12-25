@@ -59,6 +59,10 @@ final class TabPage: NSObject {
     /// There is one. (Asked when the page is there, and again with each menu.)
     private(set) var hasArticle = false
 
+    let translation = PageTranslation()
+    /// In percent, the site's.
+    private(set) var textSize = 100
+
     /// It plays, also in the small window, or has the camera or the microphone.
     var isBusy: Bool {
         get async {
@@ -135,7 +139,7 @@ final class TabPage: NSObject {
     /// When the person last answered whether another app may open.
     @ObservationIgnored private var answered = Date.distantPast
     /// How many pages were here.
-    @ObservationIgnored private var commits = 0
+    @ObservationIgnored private(set) var commits = 0
     /// A page is drawn, also when the next one didn't open.
     @ObservationIgnored private var isDrawn = false
     /// A button of the page can open another app too: then its script does, right after the person's press.
@@ -169,12 +173,15 @@ final class TabPage: NSObject {
         scripts.addUserScript(WKUserScript(source: PhonePlaceScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .corner))
         scripts.addUserScript(WKUserScript(source: PhoneIcons.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .corner))
         scripts.addUserScript(WKUserScript(source: PhoneVideoScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .corner))
+        scripts.addUserScript(WKUserScript(source: PageTranslation.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .corner))
         configuration.userContentController = scripts
         web = WKWebView(frame: .zero, configuration: configuration)
         super.init()
         scripts.addScriptMessageHandler(CornerMessages(page: self), contentWorld: .corner, name: PhoneCornerScript.name)
         scripts.add(IconMessages(page: self), contentWorld: .corner, name: PhoneIcons.name)
         scripts.add(VideoMessages(page: self), contentWorld: .corner, name: PhoneVideoScript.name)
+        scripts.add(PageTranslation.Messages(translation), contentWorld: .corner, name: PageTranslation.name)
+        translation.page = self
         web.navigationDelegate = self
         web.uiDelegate = self
         web.allowsBackForwardNavigationGestures = true
@@ -521,19 +528,40 @@ final class TabPage: NSObject {
         for video in videos.values { web.callAsyncJavaScript("window.aereVideo?.grow()", in: video.frame, in: .corner) }
     }
 
+    // MARK: What is done to a page
+
+    private var isPrivate: Bool { model?.sidebar.isPrivate(website: website) == true }
+
+    func run(_ script: String, _ arguments: [String: Any] = [:]) async -> Any? { try? await web.callAsyncJavaScript(script, arguments: arguments, in: nil, contentWorld: .corner) }
+    func say(_ text: String) { if model?.page === self { model?.say(text) } }
+
+    func setText(_ size: Int, keeps: Bool = true) {
+        guard size != textSize else { return }
+        textSize = size
+        if keeps { model?.textSizes.set(size, for: web.backForwardList.currentItem?.url, isPrivate: isPrivate) }
+        web.callAsyncJavaScript(Self.textScript, arguments: ["size": size], in: nil, in: .corner)
+    }
+
+    /// False: there is no room for it.
+    func keepFile(_ data: Data, named name: String) -> Bool {
+        guard let model, let file = model.downloads.add(data, named: name) else { return false }
+        model.arrived(file)
+        return true
+    }
+
     // MARK: Reader
 
     func lookForArticle() {
         let commit = commits
         Task { [weak self] in
             guard let self, problem == nil else { return }
-            let has = await PageListener.ask(web, ReaderExtraction.availabilityScript) as? Bool == true
+            let has = await run(ReaderExtraction.availabilityScript) as? Bool == true
             if commit == commits, has != hasArticle { hasArticle = has }
         }
     }
 
     func article() async -> ReaderContent? {
-        guard let found = await PageListener.ask(web, ReaderExtraction.extractionScript) as? [String: Any], let content = ReaderContent(json: found), !content.blocks.isEmpty else { return nil }
+        guard let found = await run(ReaderExtraction.extractionScript) as? [String: Any], let content = ReaderContent(json: found), !content.blocks.isEmpty else { return nil }
         return content
     }
 
@@ -552,6 +580,8 @@ final class TabPage: NSObject {
     }
 
     func closeReader() { reader = nil }
+    /// The page's words are others now.
+    func refreshReader() { if reader != nil { openReader() } }
 
     // MARK: Finding
 
@@ -850,6 +880,9 @@ extension TabPage: WKNavigationDelegate {
         isDrawn = true
         commits += 1
         (reader, hasArticle) = (nil, false)
+        translation.reset()
+        textSize = 100
+        if let model { setText(model.textSizes.of(webView.backForwardList.currentItem?.url, isPrivate: isPrivate), keeps: false) }
         model?.listener.moved(id, to: webView.backForwardList.currentItem?.url)
         // It was for the page before.
         if isFinding { web.findInteraction?.dismissFindNavigator() }
@@ -876,6 +909,7 @@ extension TabPage: WKNavigationDelegate {
         arriveSoon()
         refresh()
         lookForArticle()
+        translation.look()
     }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
         arriveSoon()
