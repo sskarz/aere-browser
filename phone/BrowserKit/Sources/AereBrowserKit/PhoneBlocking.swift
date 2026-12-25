@@ -83,6 +83,8 @@ public final class PhoneBlocking {
     @ObservationIgnored private var wasAway = false
     /// How things stood before what is asked now.
     @ObservationIgnored private var before: Asked?
+    /// What is asked now, as it is written down in case the app is ended.
+    @ObservationIgnored private var trying: Asked?
     /// So many parts came with this question.
     @ObservationIgnored private var news = 0
     @ObservationIgnored private let pages = NSHashTable<PhonePageBlocking>.weakObjects()
@@ -127,6 +129,8 @@ public final class PhoneBlocking {
 
     func wake() {
         isAwake = true
+        // (What `sleep` took back goes on: if iOS ends the app now, that counts again.)
+        if before != nil, let trying, let folder { Self.write(trying, in: folder) }
         work()
     }
 
@@ -141,9 +145,11 @@ public final class PhoneBlocking {
 
     /// There is a connection again.
     public func askAgain() {
-        if asked?.wasOffline == true {
-            asked?.failed = nil
-            asked?.failures = 0
+        if var last = asked, last.wasOffline {
+            // (Only if it was a part that didn't come. What iOS ended still counts.)
+            if let parts = last.partsFailed, let failed = last.failed, parts >= failed { (last.partsFailed, last.partsFailures) = (nil, max((last.partsFailures ?? 0) - 1, 0)) }
+            (last.failed, last.failures) = (nil, 0)
+            asked = last
         }
         if isAwake { work() }
     }
@@ -281,10 +287,11 @@ public final class PhoneBlocking {
         guard rules == nil || !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
         let before = asked
         (self.before, wasAway) = (before, false)
-        defer { self.before = nil }
+        defer { (self.before, trying) = (nil, nil) }
         news = 0
         // (Written down first: if iOS ends the app because the rules take too much memory, that counts as a failure too.)
         (asked.failed, asked.failures, asked.wasOffline) = (Date(), asked.failures + 1, false)
+        trying = asked
         Self.write(asked, in: folder)
         do {
             switch await ask(source.appending(path: Self.index), rules == nil ? nil : asked.etag) {
@@ -299,6 +306,7 @@ public final class PhoneBlocking {
                 } else { asked.parts = Date() }
                 if new.key != rules?.key || new.hashes != rules?.plan.hashes {
                     (asked.partsFailed, asked.partsFailures) = (Date(), (asked.partsFailures ?? 0) + 1)
+                    trying = asked
                     // (Put away meanwhile: what `sleep` wrote stands.)
                     if isAwake { Self.write(asked, in: folder) }
                     let rules = try await install(new, blocker, loads: true)
@@ -316,7 +324,7 @@ public final class PhoneBlocking {
             if isAwake, !wasAway, isOn {
                 (asked.failed, asked.failures, asked.wasOffline) = (failed.failed, failed.failures, error as? Problem == .offline)
                 // (With each part that came there is less to do the next time.)
-                if news > 0 { asked.failures = 1 } else if !asked.wasOffline { (asked.partsFailed, asked.partsFailures) = (failed.partsFailed, failed.partsFailures) }
+                if news > 0 { asked.failures = 1 } else { (asked.partsFailed, asked.partsFailures) = (failed.partsFailed, failed.partsFailures) }
             }
         }
         self.asked = asked

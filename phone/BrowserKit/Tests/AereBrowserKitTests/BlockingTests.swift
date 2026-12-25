@@ -67,11 +67,12 @@ private actor Server {
     private var asked: [String] = []
     private var isOffline = false, isHeld = false
     private var free: String?
-    private var busy: [String: Int] = [:]
+    private var busy: [String: Int] = [:], outOfReach: Set<String> = []
 
     func isOffline(_ new: Bool) { isOffline = new }
     /// What is asked meanwhile is answered afterwards, as it would have been.
     func isHeld(_ new: Bool, but file: String? = nil) { (isHeld, free) = (new, file) }
+    func isOutOfReach(_ files: Set<String>) { outOfReach = files }
     /// So many times this file isn't given out.
     func isBusy(_ file: String, times: Int) { busy[file] = times }
     func put(_ plan: FilterListConverter.ShardPlan) throws {
@@ -87,7 +88,7 @@ private actor Server {
         asked.append(url.lastPathComponent)
         let isOffline = isOffline
         while isHeld, url.lastPathComponent != free { try? await Task.sleep(for: .milliseconds(5)) }
-        guard !isOffline else { return .failure("network error") }
+        guard !isOffline, !outOfReach.contains(url.lastPathComponent) else { return .failure("network error") }
         if let times = busy[url.lastPathComponent], times > 0 {
             busy[url.lastPathComponent] = times - 1
             return .failure("HTTP 503")
@@ -361,6 +362,8 @@ private actor Server {
         try await phone.server.put(new)
         await phone.server.isBusy("index.json", times: 2)
         await phone.server.isBusy(parts[0], times: 1)
+        try FileManager.default.createDirectory(at: phone.kept, withIntermediateDirectories: true)
+        try JSONEncoder().encode(PhoneBlocking.Asked(failed: Date(timeIntervalSinceNow: -61), failures: 4)).write(to: phone.kept.appending(path: "asked.json"))
         // One that stays busy for all tries of the first time.
         await phone.server.isBusy(parts[1], times: 3)
         var blocking = phone.start()
@@ -376,6 +379,31 @@ private actor Server {
         blocking.wake()
         #expect(await eventually { blocking.rules != nil })
         #expect(await phone.server.take() == ["index.json"] + parts.dropFirst())
+    }
+
+    @Test func aPartOutOfReachWaitsForAConnection() async throws {
+        let phone = Phone(), new = plan("ads.example")
+        try await phone.server.put(new)
+        await phone.server.isOutOfReach([new.hashes[0] + ".txt"])
+        try FileManager.default.createDirectory(at: phone.kept, withIntermediateDirectories: true)
+        let old = Date(timeIntervalSinceNow: -7 * 3600)
+        try JSONEncoder().encode(PhoneBlocking.Asked(failed: old, failures: 2, partsFailed: old, partsFailures: 2)).write(to: phone.kept.appending(path: "asked.json"))
+        let blocking = phone.start(again: .milliseconds(20))
+        blocking.wake()
+        #expect(await eventually { blocking.isMissing })
+        #expect(try phone.asked().partsFailures == 3)
+        #expect(try phone.asked().wasOffline)
+        _ = await phone.server.take()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(await phone.server.take().isEmpty)
+        // Asked at once, and what was counted before still is.
+        blocking.askAgain()
+        #expect(await eventually { await phone.server.take().contains("index.json") })
+        #expect(await eventually { (try? phone.asked())?.wasOffline == true })
+        #expect(try phone.asked().partsFailures == 3)
+        await phone.server.isOutOfReach([])
+        blocking.askAgain()
+        #expect(await eventually { blocking.rules != nil })
     }
 
     @Test func withoutRulesItAsksAgainWhileTheAppIsOpen() async throws {
@@ -398,6 +426,10 @@ private actor Server {
         blocking.wake()
         #expect(await eventually { await phone.server.take().contains(new.hashes[0] + ".txt") })
         // (iOS may end the app here, for its memory.)
+        #expect(try phone.asked().partsFailures == 1)
+        blocking.sleep()
+        #expect(try phone.asked().partsFailures == nil)
+        blocking.wake()
         #expect(try phone.asked().partsFailures == 1)
         await phone.server.isHeld(false)
         #expect(await eventually { blocking.rules != nil })
