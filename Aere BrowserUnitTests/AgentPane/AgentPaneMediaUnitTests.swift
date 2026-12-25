@@ -287,10 +287,58 @@ final class AgentPaneMediaUnitTests: AereUnitTestCase {
         for _ in 0..<2 {
             chat.handle(.toolCallUpdate(AgentChatToolCall(id: UUID().uuidString, title: "Look", kind: "other", status: .completed)))
             let found = await chat.media.find(slow)
-            XCTAssertEqual(found, .missing)
+            XCTAssertEqual(found, .offline)
         }
         chat.media.lookAfresh(slow)
         guard case .file(_, .png) = await chat.media.find(slow) else { return XCTFail("not found after a press") }
+    }
+
+    func testOnlyWhatIsntThereIsMissing() async throws {
+        let chat = makeChat(), site = "https://shop-aere-test.com/", png = png
+        // A picture with an icon's name, one that is cut off, another format, a web page, and no such thing.
+        let answers: [String: LinkFetchResult] = [
+            "a.ico": .page(png, contentType: "image/x-icon", finalURL: URL(string: site)!, truncated: false),
+            "big.png": .page(png, contentType: "image/png", finalURL: URL(string: site)!, truncated: true),
+            "a.psd": .page(Data("8BPS".utf8), contentType: "image/vnd.adobe.photoshop", finalURL: URL(string: site)!, truncated: false),
+            "page": .unsupported, "closed.png": .failed("http403"), "gone.png": .failed("http404"), "away.png": .failed("offline"),
+        ]
+        chat.media.fetch = { url, _ in answers[url.lastPathComponent] ?? .failed("http404") }
+        chat.handle(.toolCallUpdate(fetch(site, answers.keys.map { site + $0 }.joined(separator: "\n"))))
+        for name in ["big.png", "a.psd", "page", "closed.png"] {
+            let found = await chat.media.find(item(site + name))
+            XCTAssertEqual(found, .link(URL(string: site + name)!), name)
+        }
+        let gone = await chat.media.find(item(site + "gone.png")), away = await chat.media.find(item(site + "away.png"))
+        XCTAssertEqual([gone, away], [.missing, .offline])
+        guard case .file(_, .png) = await chat.media.find(item(site + "a.ico")) else { return XCTFail("an icon") }
+        XCTAssertEqual(chat.media.unshown(item(site + "a.ico")), .link(URL(string: site + "a.ico")!), "it came, but can't be drawn")
+        XCTAssertEqual(chat.media.unshown(item("broken.png")), .missing)
+
+        let other = folder.appendingPathComponent("notes.pdf")
+        try Data("%PDF".utf8).write(to: other)
+        guard case .link(let file) = await chat.media.find(item("notes.pdf")) else { return XCTFail("a file that is there") }
+        XCTAssertEqual(file.lastPathComponent, "notes.pdf")
+    }
+
+    func testAnIconShowsItsBiggestPicture() async throws {
+        func bytes(_ value: Int, _ count: Int) -> [UInt8] { (0..<count).map { $0 < 8 ? UInt8(truncatingIfNeeded: value >> ($0 * 8)) : 0 } }
+        func bitmap(_ side: Int) -> Data {
+            let mask = (side + 31) / 32 * 4 * side
+            let head = [(40, 4), (side, 4), (side * 2, 4), (1, 2), (32, 2), (0, 4), (side * side * 4 + mask, 4), (0, 16)].flatMap { bytes($0.0, $0.1) }
+            return Data(head) + Data(repeating: 0xFF, count: side * side * 4) + Data(count: mask)
+        }
+        let small = bitmap(16), big = bitmap(32)
+        var icon = Data([0, 0, 1, 0, 2, 0])
+        for (side, data, offset) in [(UInt8(16), small, 38), (UInt8(32), big, 38 + small.count)] {
+            icon += Data([side, side, 0, 0, 1, 0, 32, 0]) + Data(bytes(data.count, 4)) + Data(bytes(offset, 4))
+        }
+        icon += small + big
+        XCTAssertEqual(AgentMediaType.sniffed(icon), .ico)
+        XCTAssertEqual(AgentMediaType(mime: "image/vnd.microsoft.icon"), .ico)
+        let file = folder.appendingPathComponent("a.ico")
+        try icon.write(to: file)
+        let picture = await AgentPanePicture.read(file, .ico)
+        XCTAssertEqual(picture?.size, NSSize(width: 32, height: 32))
     }
 
     func testASoundKeepsItsNameBesideItsPlayer() async throws {

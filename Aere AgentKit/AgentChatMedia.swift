@@ -132,7 +132,7 @@ nonisolated public struct AgentChatMedia: Sendable, Equatable {
 
 /// The formats a chat shows.
 nonisolated public enum AgentMediaType: String, Sendable, CaseIterable, Codable {
-    case png, jpeg, gif, webp, svg, heic, avif, tiff, bmp
+    case png, jpeg, gif, webp, svg, heic, avif, tiff, bmp, ico
     case mp4, mov, webm
     case mp3, m4a, wav, aiff, flac, ogg
 
@@ -140,7 +140,7 @@ nonisolated public enum AgentMediaType: String, Sendable, CaseIterable, Codable 
 
     public var kind: Kind {
         switch self {
-        case .png, .jpeg, .gif, .webp, .svg, .heic, .avif, .tiff, .bmp: .picture
+        case .png, .jpeg, .gif, .webp, .svg, .heic, .avif, .tiff, .bmp, .ico: .picture
         case .mp4, .mov, .webm: .video
         case .mp3, .m4a, .wav, .aiff, .flac, .ogg: .audio
         }
@@ -177,6 +177,7 @@ nonisolated public enum AgentMediaType: String, Sendable, CaseIterable, Codable 
         case "image/heic", "image/heif": self = .heic
         case "image/apng", "image/x-png": self = .png
         case "image/x-ms-bmp": self = .bmp
+        case "image/x-icon", "image/vnd.microsoft.icon": self = .ico
         case "video/quicktime": self = .mov
         case "video/x-m4v": self = .mp4
         case "audio/mpeg": self = .mp3
@@ -207,6 +208,7 @@ nonisolated public enum AgentMediaType: String, Sendable, CaseIterable, Codable 
         if word("RIFF"), word("WAVE", at: 8) { return .wav }
         if has([0x49, 0x49, 0x2A, 0x00]) || has([0x4D, 0x4D, 0x00, 0x2A]) { return .tiff }
         if word("BM"), has([0, 0, 0, 0], at: 6) { return .bmp }
+        if has([0, 0, 1, 0]), head.count > 5, head[5] == 0, head[4] > 0 { return .ico }
         if word("ftyp", at: 4), head.count >= 12 {
             switch String(decoding: head[8..<12], as: UTF8.self) {
             case "heic", "heix", "hevc", "heim", "heis", "mif1", "msf1": return .heic

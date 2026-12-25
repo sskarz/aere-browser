@@ -28,9 +28,12 @@ nonisolated enum AgentPaneMediaFound: Equatable, Sendable {
     case web(URL, AgentMediaType)
     /// A press shows it.
     case asks
-    /// Not Aere's to load (this Mac or its network, another kind of address): a press opens the address.
+    /// Not Aere's to load (this Mac or its network, another kind of address), or nothing it can show: a press opens the address,
+    /// or shows the file in the Finder.
     case link(URL)
+    /// It couldn't be reached, or took too long: a press tries again.
     case offline
+    /// There is no such thing, or it is broken.
     case missing
 }
 
@@ -305,7 +308,7 @@ final class AgentPaneMediaDesk {
     // MARK: Finding
 
     func find(_ item: AgentPaneMediaItem) async -> AgentPaneMediaFound {
-        if tookTooLong.contains(item.target) { return .missing }
+        if tookTooLong.contains(item.target) { return .offline }
         if let running = finding[item.target] { return await running.value }
         let task = Task { await look(for: item.target) }
         finding[item.target] = task
@@ -328,6 +331,11 @@ final class AgentPaneMediaDesk {
         guard waitsForFiles else { return }
         waitsForFiles = false
         NotificationCenter.default.post(name: Self.didAllowNotification, object: self)
+    }
+
+    /// What was found but gives no picture. (One of the web is there, so its address may still show it.)
+    func unshown(_ item: AgentPaneMediaItem) -> AgentPaneMediaFound {
+        tookTooLong.contains(item.target) ? .offline : Self.webAddress(item.target).map(AgentPaneMediaFound.link) ?? .missing
     }
 
     func gaveUp(on item: AgentPaneMediaItem) { tookTooLong.insert(item.target) }
@@ -417,7 +425,7 @@ final class AgentPaneMediaDesk {
             return AgentPaneMediaPlaces.find(path, inside: places, isAllowed: isNamed)
         }
         if found == nil { tookTooLong.insert(target) }
-        return found ?? .missing
+        return found ?? .offline
     }
 
     /// Whether a finished step of the chat worked with this very file: the agent has read or made it already.
@@ -584,15 +592,15 @@ final class AgentPaneMediaDesk {
                                         isAskedFor: isPressed)
             switch await fetch(url, want) {
             case .page(let data, let mime, _, let truncated):
-                guard let type = AgentMediaType.sniffed(data) ?? AgentMediaType(mime: mime ?? "") else { return .missing }
+                guard let type = AgentMediaType.sniffed(data) ?? AgentMediaType(mime: mime ?? "") else { return .link(url) }
                 // (A video behind an address without an ending: played from there.)
                 if type.kind != .picture { return .web(url, type) }
-                guard !truncated, let file = Self.keep(data, type, in: folder, as: name) else { return .missing }
+                guard !truncated, let file = Self.keep(data, type, in: folder, as: name) else { return .link(url) }
                 return .file(folder.appendingPathComponent(file), type)
-            case .failed(let why): return ["offline", "timedOut", "unreachable", "network"].contains(why) ? .offline : .missing
+            case .failed(let why): return ["offline", "timedOut", "unreachable", "network"].contains(why) ? .offline : ["http404", "http410"].contains(why) ? .missing : .link(url)
             case .refused(.notWeb) where !isPressed: return .asks  // (sent on to where only a press may go)
             case .refused(.unresolvable), .refused(.privateAddress): return .offline
-            case .refused, .unsupported: return .missing
+            case .refused, .unsupported: return .link(url)
             }
         }
         if found == .asks { sentElsewhere.insert(url.absoluteString) }
@@ -681,9 +689,9 @@ nonisolated enum AgentPaneMediaPlaces {
             let file = URL(fileURLWithPath: real(plain))
             let isTemporary = isIn(file, temporaryFolders)
             guard isAllowed || isTemporary || isIn(file, places) else { continue }
-            guard let type = AgentMediaType(fileName: file.path) ?? AgentMediaType(fileName: spelling),
-                  let about = try? FileManager.default.attributesOfItem(atPath: file.path) else { isGone = true; continue }
+            guard let about = try? FileManager.default.attributesOfItem(atPath: file.path) else { isGone = true; continue }
             guard about[.type] as? FileAttributeType == .typeRegular, isAllowed || !isTemporary || (about[.ownerAccountID] as? NSNumber)?.uint32Value == getuid() else { return .missing }
+            guard let type = AgentMediaType(fileName: file.path) ?? AgentMediaType(fileName: spelling) else { return .link(file) }
             // (Opening a file that is only in iCloud brings it here, and one on another machine can take for ever.)
             if !isAllowed, isFar(file) { return .asks }
             return .file(file, type)

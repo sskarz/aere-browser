@@ -224,7 +224,7 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
                 }
             }
             // (A file with a picture's name that is none.)
-            if case .file(_, let type) = found, type.kind == .picture, picture == nil { return self.take(.missing, nil) }
+            if case .file(_, let type) = found, type.kind == .picture, picture == nil { return self.take(desk.unshown(item), nil) }
             self.take(found, picture)
         }
     }
@@ -278,7 +278,7 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
             tryAgain()
             desk?.allow(item)
         case .offline: tryAgain()
-        case .link(let url): onOpenLink?(url)
+        case .link(let url): if url.isFileURL { NSWorkspace.shared.activateFileViewerSelecting([url]) } else { onOpenLink?(url) }
         case .missing: if let url = webAddress { onOpenLink?(url) } else { tryAgain() }
         case .web(let url, let type):
             if cantPlay { onOpenLink?(url) } else { play(url, type) }
