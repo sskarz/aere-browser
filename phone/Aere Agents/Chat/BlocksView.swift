@@ -15,16 +15,18 @@ struct BlocksView: View {
     var isStreaming = false
     /// For what the person is asked to approve: nothing is left out, and nothing stands beside the screen.
     var showsAll = false
-    /// Pressed and held it has a menu (`holds`), so iOS's own for a paragraph isn't there.
-    var isHeld = false
+    /// What pressing and holding any of its paragraphs offers (`holds`). Nil: iOS's own menu for text.
+    var acts: (() -> [HoldAct])?
 
     var body: some View {
-        if isHeld { blocks } else { blocks.textSelection(.enabled) }
+        if acts == nil { blocks.textSelection(.enabled) } else { blocks }
     }
 
     private var blocks: some View {
         VStack(alignment: .leading, spacing: 11) {
-            ForEach(Array(PhoneBlock.read(text, isStreaming: isStreaming, showsAll: showsAll).enumerated()), id: \.offset) { BlockView(block: $0.element, showsAll: showsAll, isHeld: isHeld) }
+            ForEach(Array(PhoneBlock.read(text, isStreaming: isStreaming, showsAll: showsAll).enumerated()), id: \.offset) { item in
+                if let acts { BlockView(block: item.element, showsAll: showsAll, isHeld: true).holds(acts) } else { BlockView(block: item.element, showsAll: showsAll) }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -42,6 +44,7 @@ struct BlocksView: View {
 private struct BlockView: View {
     let block: PhoneBlock
     let showsAll: Bool
+    var isHeld = false
 
     var body: some View {
         switch block {
@@ -104,7 +107,7 @@ private struct BlockView: View {
 struct CodeView: View {
     let text: String
     var wraps = true
-    /// As in `BlocksView`.
+    /// It is in something that has a menu of its own.
     var isHeld = false
     /// For a button over the end of its first line.
     var room: CGFloat = 0

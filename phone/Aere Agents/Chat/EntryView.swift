@@ -23,13 +23,12 @@ struct EntryView: View {
             if let from = entry.from {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("From \(from)").font(.small).soft()
-                    BlocksView(text: entry.text, isHeld: true)
+                    BlocksView(text: entry.text) { app.acts(for: entry.text) }
                 }
-                .holds { app.acts(for: entry.text) }
             } else {
                 Bubble(text: entry.text, note: ([entry.context].compactMap { $0 } + (entry.files ?? [])).joined(separator: ", "))
             }
-        case "agent": BlocksView(text: entry.text, isStreaming: entry.isStreaming ?? false, isHeld: true).holds { app.acts(for: entry.text) }
+        case "agent": BlocksView(text: entry.text, isStreaming: entry.isStreaming ?? false) { app.acts(for: entry.text) }
         case "activity": ActivityView(entry: entry)
         case "card":
             if let card = RemoteCard(entry) { CardView(card: card, words: entry.text, link: link, project: project, chat: chat) } else { NoticeView(text: entry.text) }
