@@ -126,6 +126,11 @@ Tests: `ContentBlockingE2ETests+RealPath.swift` (2 tests), `+RealScale.swift` (3
    `no-xhr-if`, `trusted-replace-xhr-response`, `nowebrtc`, `noeval`, the cookie / storage setters, `replace-node-text`,
    `href-sanitizer`, `adjust-setTimeout`, `prevent-fetch` / `prevent-xhr`, `abort-on-stack-trace`, `overlay-buster`,
    `spoof-css`. These are a product decision (each is more page-world power); nothing else was widened.
+   **2026-12-25:** `remove-node-text` (`rmnt`) and `trusted-replace-argument` added, both apps. Without them some 9,000 sites of
+   uBO's lists kept their "please allow ads" wall (seen on Allrecipes and Daily Mail). The first only takes text away, the second
+   only passes text, numbers and a few fixed words, and only from built-in lists. `replace-node-text` (`rpnt`) stays out: it writes
+   text from a list into a page's scripts, which is code from a list. Commas written as `\,` in uBO's syntax are commas now, so
+   patterns such as `{1\,10}` work too.
 
 ### Converter buckets (hand-copied sample, 90 lines; `testRealSyntaxBuckets...`, `RP-BUCKET` lines)
 

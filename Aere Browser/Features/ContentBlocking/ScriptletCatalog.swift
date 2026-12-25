@@ -5,7 +5,8 @@
 //  Vetted static scriptlet catalog for content blocking. Only the built-in static scriptlets below (the original 8,
 //  plus the 2026-12-08 additions that real uBO / AdGuard lists lean on: abort-on-property-write, no-setInterval-if,
 //  no-fetch-if, prevent-addEventListener, prevent-window-open and the YouTube ones json-prune-fetch-response /
-//  json-prune-xhr-response; every other name stays rejected and counted as `unsupported-scriptlet`) are ever
+//  json-prune-xhr-response, and the 2026-12-25 ones against "please allow ads" walls: remove-node-text and
+//  trusted-replace-argument; every other name stays rejected and counted as `unsupported-scriptlet`) are ever
 //  executed in `.page` world at `.atDocumentStart`; raw JS injection rules (`#%#` non-scriptlet) are rejected
 //  and never run, and scriptlet arguments are serialized strictly via JSONSerialization.
 //  The iPhone app uses this file too (docs/features/iphone-browser.md).
@@ -49,6 +50,8 @@ nonisolated enum ScriptletCatalog {
         "prevent-window-open",
         "json-prune-fetch-response",
         "json-prune-xhr-response",
+        "remove-node-text",
+        "trusted-replace-argument",
     ]
 
     /// Lower-cased name → vetted name: every vetted name itself, plus the short and older names lists use for it.
@@ -70,6 +73,7 @@ nonisolated enum ScriptletCatalog {
             "nowoif": "prevent-window-open",
             "no-window-open-if": "prevent-window-open",
             "window.open-defuser": "prevent-window-open",
+            "rmnt": "remove-node-text",
             // uBO's `abort-current-script` (acs) also aborts external scripts; Aere maps it to the inline-only version,
             // which aborts less, never more.
             "abort-current-script": "abort-current-inline-script",
@@ -79,7 +83,7 @@ nonisolated enum ScriptletCatalog {
     /// (Security audit 2026-12-12) Scriptlets that rewrite what a site's own code receives. uBO and AdGuard run them
     /// only from lists they trust; here only from the built-in lists, never from a list the user subscribed to by
     /// address (a hostile or hijacked custom list could otherwise rewrite, say, a bank's API answers on any site).
-    static let trustedOnlyNames: Set<String> = ["trusted-replace-fetch-response"]
+    static let trustedOnlyNames: Set<String> = ["trusted-replace-fetch-response", "trusted-replace-argument"]
 
     /// `set-constant` values a custom list may use: the keywords the runtime knows and small numbers (uBO's and
     /// AdGuard's rule for their non-trusted `set-constant`). Any other text would be assigned as a string, so a list
@@ -803,6 +807,115 @@ nonisolated enum ScriptletCatalog {
                   return respDesc.get.call(this);
                 }
               });
+            },
+
+            // Empties inline scripts (and other nodes) with a certain text before the page runs them. It only ever takes
+            // text away: scriptlets that put text into a page's scripts (uBO's rpnt) would run code from a list.
+            'remove-node-text': (args) => {
+              const name = String(args[0] || '').trim().toLowerCase();
+              const pattern = String(args[1] || '');
+              if (!name || !pattern) return;
+              const isHit = parseMatchExpr(pattern);
+              const includes = pairArg(args, 'includes'), excludes = pairArg(args, 'excludes'), condition = pairArg(args, 'condition');
+              const hasMore = [includes, condition].filter(Boolean).map(parseMatchExpr);
+              const isLeftOut = excludes ? parseMatchExpr(excludes) : () => false;
+              const check = (node) => {
+                if (!node || String(node.nodeName).toLowerCase() !== name) return;
+                const text = node.textContent || '';
+                if (!text || !isHit(text) || isLeftOut(text) || !hasMore.every((m) => m(text))) return;
+                if (node.nodeType === Node.TEXT_NODE) { node.data = ''; return; }
+                while (node.firstChild) node.removeChild(node.firstChild);
+              };
+              const checkBelow = (root) => {
+                check(root);
+                if (!root || !root.firstChild) return;
+                const isText = name === '#text';
+                const walker = document.createTreeWalker(root, isText ? NodeFilter.SHOW_TEXT : NodeFilter.SHOW_ELEMENT);
+                const found = [];
+                while (walker.nextNode()) { if (isText || String(walker.currentNode.nodeName).toLowerCase() === name) found.push(walker.currentNode); }
+                found.forEach(check);
+              };
+              // The parser tells about a script once all of its text is there and before it runs.
+              const look = (records) => {
+                for (const record of records) {
+                  if (record.type === 'characterData') { check(record.target); check(record.target.parentNode); continue; }
+                  check(record.target);
+                  record.addedNodes.forEach(checkBelow);
+                }
+              };
+              const observer = new MutationObserver(look);
+              observer.observe(document, { childList: true, characterData: true, subtree: true });
+              checkBelow(document.documentElement);
+              if (args.indexOf('stay') > 1) return;
+              const stop = () => { look(observer.takeRecords()); observer.disconnect(); };
+              if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', stop, { once: true });
+              else stop();
+            },
+
+            // Another value for one argument of a function of the page or of the browser. The value is a piece of text, a
+            // number or one of the words below. A list can't bring a function or an object of its own.
+            'trusted-replace-argument': (args) => {
+              const parts = String(args[0] || '').split('.').filter(Boolean);
+              const place = String(args[1] ?? '').trim();
+              if (parts.length === 0 || (place !== 'this' && !/^-?\\d+$/.test(place))) return;
+              const raw = String(args[2] ?? '');
+              let replace;
+              if (raw.startsWith('json:')) {
+                let value;
+                try { value = JSON.parse(raw.slice(5)); } catch (e) { return; }
+                if (value !== null && typeof value === 'object') return;
+                replace = () => value;
+              } else if (raw.startsWith('repl:')) {
+                const cut = raw.slice(5).match(/^\\/((?:[^\\\\\\/]|\\\\.)+)\\/((?:[^\\\\\\/]|\\\\.)*)\\/([a-z]*)$/s);
+                if (!cut) return;
+                let from;
+                try { from = new RegExp(cut[1], cut[3]); } catch (e) { return; }
+                const to = cut[2].replace(/\\\\\\//g, '/');
+                replace = (old) => typeof old === 'string' ? old.replace(from, to) : old;
+              } else {
+                const words = { 'undefined': undefined, 'true': true, 'false': false, 'null': null, 'NaN': NaN, "''": '', '""': '', 'emptyStr': '',
+                  'emptyObj': {}, 'emptyArr': [], 'noopFunc': function() {}, 'trueFunc': function() { return true; }, 'falseFunc': function() { return false; } };
+                const value = Object.hasOwn(words, raw) ? words[raw] : /^-?\\d+(\\.\\d+)?$/.test(raw) ? Number(raw) : raw;
+                replace = () => value;
+              }
+              let owner = window;
+              for (let i = 0; i < parts.length - 1; i++) {
+                owner = owner[parts[i]];
+                if (!owner || (typeof owner !== 'object' && typeof owner !== 'function')) return;
+              }
+              const key = parts[parts.length - 1];
+              const original = owner[key];
+              if (typeof original !== 'function') return;
+              const isHit = parseMatchExpr(pairArg(args, 'condition'));
+              const offset = place === 'this' ? 0 : Number(place);
+              // (What is replaced may be what this itself uses, such as `String.prototype.includes`.)
+              let isBusy = false;
+              const swapped = (old) => {
+                if (isBusy) return old;
+                isBusy = true;
+                try { return isHit(String(old)) ? replace(old) : old; } catch (e) { return old; } finally { isBusy = false; }
+              };
+              const changed = (list) => {
+                const index = offset < 0 ? list.length + offset : offset;
+                if (index >= 0 && index < list.length) list[index] = swapped(list[index]);
+                return list;
+              };
+              // (A Proxy still says "[native code]" to a page that looks.)
+              const stand = new Proxy(original, {
+                apply: (target, self, list) => {
+                  if (place === 'this') return Reflect.apply(target, swapped(self), list);
+                  return Reflect.apply(target, self, changed(list));
+                },
+                construct: (target, list, made) => Reflect.construct(target, place === 'this' ? list : changed(list), made === stand ? target : made),
+                get: (target, name) => {
+                  const value = Reflect.get(target, name);
+                  return name === 'toString' && typeof value === 'function' ? value.bind(target) : value;
+                }
+              });
+              try {
+                const old = Object.getOwnPropertyDescriptor(owner, key);
+                Object.defineProperty(owner, key, { value: stand, writable: true, configurable: true, enumerable: old ? old.enumerable : false });
+              } catch (e) {}
             }
           };
 

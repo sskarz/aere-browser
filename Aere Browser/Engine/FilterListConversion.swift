@@ -385,7 +385,8 @@ nonisolated extension ScriptletCatalog {
         }
         return ScriptletRule(
             name: canonical,
-            args: parsed.args,
+            // (uBO writes a comma inside an argument as `\,`. In a pattern such as `{1\,10}` it would mean something else.)
+            args: parsed.args.map { $0.contains("\\,") ? $0.replacing(#/\\(.)/#) { $0.1 == "," ? "," : $0.0 } : $0 },
             isException: rule.isWhiteList,
             permittedDomains: rule.permittedDomains.map { $0.lowercased() },
             restrictedDomains: rule.restrictedDomains.map { $0.lowercased() },
