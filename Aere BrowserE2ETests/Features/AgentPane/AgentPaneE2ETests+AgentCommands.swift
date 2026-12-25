@@ -241,7 +241,6 @@ extension AgentPaneE2ETests {
         _ = try await paneOpenChat(rig, in: controller, window: window)
         let panes = controller.agentPaneController
         let first = try XCTUnwrap(panes.chat)
-        first.profileID = UUID()  // as when the window went to another profile's Space meanwhile
         try await paneSend("Look at the README", controller: controller, window: window)
         _ = await waitUntil(timeout: 5) { first.phase == .ready && first.entries.count >= 2 && !first.configOptions.isEmpty }
         first.setOption("mode", value: "plan")
@@ -249,6 +248,9 @@ extension AgentPaneE2ETests {
         first.setOption("model", value: "opus")
         _ = await waitUntil(timeout: 5) { first.configOptions.first { $0.id == "model" }?.currentValue == "opus" }
         XCTAssertEqual(first.shownPicks["mode"], "plan")
+        let work = try workspace.createProfileWithSpace(name: "Work").space
+        controller.switchToSpace(work.id)  // the window goes to another profile's Space meanwhile
+        XCTAssertNotEqual(first.profileID, work.profileID)
         XCTAssertTrue(first.rest())
         rig.launcher.startErrorsByKind[.claude] = .timedOut("session/load")
         XCTAssertTrue(first.send("Ship the fix", context: [], contextNames: nil))
