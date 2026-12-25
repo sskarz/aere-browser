@@ -57,18 +57,18 @@ final class RemoteConnectUnitTests: XCTestCase {
         center.resetForTests()
         RemoteDirectCenter.tailscaleStatus = {
             asked += 1
-            return Data(#"{"BackendState":"Running","Self":{"UserID":7},"Peer":{"a":{"UserID":7,"TailscaleIPs":["100.64.0.2"]},"b":{"UserID":8,"TailscaleIPs":["100.64.0.3"]}}}"#.utf8)
+            return Data(#"{"BackendState":"Running","Self":{"UserID":7,"TailscaleIPs":["100.64.0.1"]},"Peer":{"a":{"UserID":7,"DNSName":"mini.tail1.ts.net.","TailscaleIPs":["100.64.0.2"]},"b":{"UserID":8,"TailscaleIPs":["100.64.0.3"]}}}"#.utf8)
         }
         for _ in 0..<5 {
-            let mine = await center.isOwnMachine("100.64.0.2"), other = await center.isOwnMachine("100.64.0.3")
-            XCTAssertTrue(mine)
-            XCTAssertFalse(other)
+            let mine = await center.ownMachine("100.64.0.2", reaching: "100.64.0.1"), other = await center.ownMachine("100.64.0.3", reaching: "100.64.0.1")
+            XCTAssertEqual(mine, "mini")
+            XCTAssertNil(other)
         }
         XCTAssertEqual(asked, 1)
         center.resetForTests()
         RemoteDirectCenter.tailscaleStatus = { nil }
-        let unknown = await center.isOwnMachine("100.64.0.2")
-        XCTAssertFalse(unknown)
+        let unknown = await center.ownMachine("100.64.0.2", reaching: "100.64.0.1")
+        XCTAssertNil(unknown)
     }
 
     /// On one address of this Mac and no other.

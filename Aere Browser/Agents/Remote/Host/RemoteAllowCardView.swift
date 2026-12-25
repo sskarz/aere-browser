@@ -29,7 +29,9 @@ final class RemoteAllowCardView: ScribbleDrawnView {
         self.code = code
         super.init(frame: .zero)
         autoresizingMask = [.width, .height]
-        let title = asking.isDirect ? "Connect \u{201C}\(asking.name)\u{201D} and this Mac?" : "Let \u{201C}\(asking.name)\u{201D} open this Mac\u{2019}s projects?"
+        // It says its name itself: that can't end the quote and go on with words of its own.
+        let name = asking.name.filter { !"\u{201C}\u{201D}\"".contains($0) }
+        let title = asking.isDirect ? "Connect \u{201C}\(name)\u{201D} and this Mac?" : "Let \u{201C}\(name)\u{201D} open this Mac\u{2019}s projects?"
         ScribbleLabels.identify(self, "aere.remoteAllowCard", label: title)
         setAccessibilityValue(code)
         titleLabel.stringValue = title
@@ -41,7 +43,8 @@ final class RemoteAllowCardView: ScribbleDrawnView {
         codeLabel.font = AereTheme.nsTitleFont(size: 30, weight: .bold)
         codeLabel.textColor = AereTheme.Swatch.ink.nsColor
         ScribbleLabels.identify(codeLabel, "aere.remoteAllowCard.code", label: "Number")
-        messageLabel.stringValue = "Allow it only if your \(asking.itself) shows this number. \(asking.powers) You can remove it in Settings."
+        let unasked = asking.unaskedFrom.map { "Connect was just pressed on \($0), your machine on Tailscale. If that wasn\u{2019}t you, press Don\u{2019}t Allow. " } ?? ""
+        messageLabel.stringValue = unasked + "Allow it only if your \(asking.itself) shows this number. \(asking.powers) You can remove it in Settings."
         messageLabel.font = AereTheme.nsBodyFont(size: 12)
         messageLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
         [titleLabel, codeLabel, messageLabel].forEach(addSubview)

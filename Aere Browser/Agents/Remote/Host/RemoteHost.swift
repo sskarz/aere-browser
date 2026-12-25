@@ -59,6 +59,8 @@ final class RemoteHost {
         var isPhone: Bool
         /// It came in with a setup link this Mac made a moment ago.
         var usedSetupLink: Bool
+        /// The page isn't open here, so the person may not expect it: what Tailscale calls the machine.
+        var unaskedFrom: String?
 
         /// What an Allow lets it do.
         @MainActor var powers: String {
@@ -202,7 +204,7 @@ final class RemoteHost {
             return nil
         }
         guard AereSettings.shared.agentsEnabled else { return refuse(.notOpen) }
-        guard isSharing || RemoteDirectCenter.shared.isLooking || line.isFromOwnMachine else { return refuse(.notLooking) }
+        guard isSharing || RemoteDirectCenter.shared.isLooking || line.ownMachine != nil else { return refuse(.notLooking) }
         observe()
         let connection = RemoteHostConnection(host: self, line: line, send: { [weak line] in line?.answer($0) }, close: close)
         connections.append(connection)
@@ -215,8 +217,15 @@ final class RemoteHost {
     /// Its person pressed Connect there, and the person here has the page open, or it is another machine of their own.
     private func mayBeNew(_ line: RemoteDirectLine?) -> Bool {
         guard let line, line.isToConnect else { return false }
-        return RemoteDirectCenter.shared.isLooking || line.isFromOwnMachine
+        return RemoteDirectCenter.shared.isLooking || line.ownMachine != nil && unaskedNos < Self.maxUnaskedNos
     }
+
+    /// Questions that came up without the page and got no yes: Don't Allow, no answer, or it hung up. After these the page has to be open,
+    /// so that nothing on another machine can go on asking.
+    private var unaskedNos = 0
+    static let maxUnaskedNos = 3
+
+    func pageOpened() { unaskedNos = 0 }
 
     /// It is allowed here and needn't be asked about: its place in `devices`.
     /// With the switch off it is as if nobody had ever been allowed: the person is asked, and their yes turns it on.
@@ -289,7 +298,10 @@ final class RemoteHost {
         followPullStates()
         // It gave up while the person was asked about it: the page takes its number away too.
         let wasAsking = asking?.connection === connection
-        if wasAsking { settle() }
+        if wasAsking {
+            if asking?.unaskedFrom != nil { unaskedNos += 1 }
+            settle()
+        }
         leaves(connection, isSaid: true)
         if wasAsking || connection.device != nil { changed() }
     }
@@ -323,13 +335,15 @@ final class RemoteHost {
         // What the last try ended with is over.
         RemotePairing.shared.dismiss()
         asking = Asking(connection: connection, device: device, name: name, code: code, isPhone: kind == .phone,
-                        usedSetupLink: RemoteSetupHost.shared.hasOpenLink)
+                        usedSetupLink: RemoteSetupHost.shared.hasOpenLink,
+                        unaskedFrom: RemoteDirectCenter.shared.isLooking ? nil : connection.line?.ownMachine)
         connection.wait(code)
         showCard()
         let work = DispatchWorkItem { [weak self, weak connection] in
             MainActor.assumeIsolated {
                 guard let self, let connection, self.asking?.connection === connection else { return }
                 guard connection.isDirect else { self.answer(allow: false, code: code); return }
+                if self.asking?.unaskedFrom != nil { self.unaskedNos += 1 }
                 self.settle()
                 connection.refuse(.unanswered)
                 self.changed()
@@ -348,12 +362,14 @@ final class RemoteHost {
         guard allow else {
             quietUntil = Date().addingTimeInterval(min(Self.coolDown * pow(2, Double(min(refusals, 5))), 300))
             refusals += 1
+            if asking.unaskedFrom != nil { unaskedNos += 1 }
             asking.connection.refuse(.denied)
             changed()
             return nil
         }
         refusals = 0
         tries = []
+        unaskedNos = 0
         if asking.isDirect, !asking.isPhone {
             // One that could open this Mac before still can if the other person says no.
             let wasKnown = isSharing && asking.connection.identity.map { isVouched(asking.device, by: $0) } == true
@@ -577,6 +593,7 @@ final class RemoteHost {
         RemoteHostProjects.resetForTests()
         refusals = 0
         tries = []
+        unaskedNos = 0
         Self.triesTime = 300
         unconfirmed = nil
         toAskAgain = []

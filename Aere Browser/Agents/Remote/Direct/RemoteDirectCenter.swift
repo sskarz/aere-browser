@@ -69,6 +69,7 @@ final class RemoteDirectCenter {
     func startLooking() {
         looking += 1
         guard looking == 1 else { return }
+        RemoteHost.shared.pageOpened()
         follow()
         changed()
     }
@@ -91,8 +92,11 @@ final class RemoteDirectCenter {
     private var wanted: Place? {
         guard AereSettings.shared.agentsEnabled, Self.mayUseTheNetwork else { return nil }
         if isLooking || RemoteHost.shared.isSharing && RemoteHost.shared.devices.contains(where: { $0.isDirect == true }) { return .everywhere }
-        return Self.mayWaitOnTailscale ? RemoteMac.tailscaleAddresses.first.map(Place.tailscale) : nil
+        return answersOwnMachines ? RemoteMac.tailscaleAddresses.first.map(Place.tailscale) : nil
     }
+
+    /// Whether the person's own machines on Tailscale get an answer while the page is closed. The one place that decides it.
+    private var answersOwnMachines: Bool { Self.mayWaitOnTailscale }
 
     /// Not a Dev build beside the person's own Aere, unless it is told to: their other Macs would find the wrong one.
     private static let mayWaitOnTailscale = !AereBuildIdentity.current.isDev || ProcessInfo.processInfo.arguments.contains("--waits-on-tailscale")
@@ -105,7 +109,7 @@ final class RemoteDirectCenter {
     /// Called at launch, and whenever the page, the devices, the agents switch or Tailscale changed.
     func follow() {
         RemoteHost.shared.forgetUnconfirmed()
-        watchTunnels(AereSettings.shared.agentsEnabled && Self.mayUseTheNetwork && Self.mayWaitOnTailscale)
+        watchTunnels(AereSettings.shared.agentsEnabled && Self.mayUseTheNetwork && answersOwnMachines)
         guard !isMoving else { return }
         guard let wanted else {
             tryAgain?.cancel()
@@ -178,7 +182,9 @@ final class RemoteDirectCenter {
     }
 
     private func tunnelsChanged() {
+        // Also what is being asked just now: it may be about the network from before.
         ownMachines = nil
+        askingTailscale = nil
         follow()
     }
 
@@ -265,49 +271,81 @@ final class RemoteDirectCenter {
     // MARK: Lines
 
     private func accept(_ connection: NWConnection) {
+        guard case .hostPort(let host, _) = connection.endpoint else { return connection.cancel() }
         // Only from another machine: a program here, a chat's agent say, has no business on this line.
-        if case .hostPort(let host, _) = connection.endpoint, RemoteMac.isOwn(host) { return connection.cancel() }
-        connection.start(queue: .main)
-        let socket = RemoteTCP(connection)
-        let line = take(socket)
-        var isBegun = false
-        func begin() {
-            guard !isBegun else { return }
-            isBegun = true
-            line.start()
-            socket.begin()
-        }
+        if RemoteMac.isOwn(host) { return connection.cancel() }
         // With the page open whoever asks may, and from the local network nobody may without it.
-        guard !isLooking, case .hostPort(let host, _) = connection.endpoint, let number = RemoteMac.tailscaleNumber(host) else {
-            return place == .everywhere ? begin() : drop(line)
+        guard !isLooking, answersOwnMachines, let number = RemoteMac.tailscaleNumber(host) else {
+            guard place == .everywhere else { return connection.cancel() }
+            connection.start(queue: .main)
+            return begin(connection)
         }
-        let isOpenToAll = place == .everywhere
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            line.isFromOwnMachine = await self.isOwnMachine(number)
-            // Nothing it sent was read yet, and nothing was said to it.
-            if line.isFromOwnMachine || isOpenToAll { begin() } else { self.drop(line) }
-        }
-        // A machine that is known here doesn't wait for a Tailscale that keeps silent.
-        if isOpenToAll { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { MainActor.assumeIsolated { begin() } } }
+        hold(connection, from: number)
     }
 
-    private var ownMachines: (numbers: Set<String>, at: TimeInterval)?
-    private var askingTailscale: Task<Set<String>, Never>?
+    private func begin(_ connection: NWConnection, ownMachine: String? = nil) {
+        let socket = RemoteTCP(connection), line = take(socket)
+        line.ownMachine = ownMachine
+        line.start()
+        socket.begin()
+    }
+
+    /// Connections nothing was read from yet, by the number they come from: until Tailscale has said whose machine that is. They have no
+    /// line, so they take nobody's place there.
+    private var held: [String: Int] = [:]
+    static let maxHeld = 32, maxHeldOfOne = 4
+
+    private func hold(_ connection: NWConnection, from number: String) {
+        guard held[number, default: 0] < Self.maxHeldOfOne, held.values.reduce(0, +) < Self.maxHeld else { return connection.cancel() }
+        held[number, default: 0] += 1
+        let isOpenToAll = place == .everywhere
+        var isHeld = true
+        /// False: it was let go already.
+        func letGo() -> Bool {
+            guard isHeld else { return false }
+            isHeld = false
+            connection.stateUpdateHandler = nil
+            held[number] = held[number].flatMap { $0 > 1 ? $0 - 1 : nil }
+            return true
+        }
+        func decide(_ name: String?) {
+            guard letGo() else { return }
+            if name != nil || isOpenToAll { begin(connection, ownMachine: name) } else { connection.cancel() }
+        }
+        connection.stateUpdateHandler = { [weak self] state in
+            MainActor.assumeIsolated {
+                switch state {
+                case .ready:
+                    let reached: String? = if case .hostPort(let host, _)? = connection.currentPath?.localEndpoint { RemoteMac.tailscaleNumber(host) } else { nil }
+                    Task { @MainActor in decide(await self?.ownMachine(number, reaching: reached)) }
+                case .failed, .cancelled: if letGo() { connection.cancel() }
+                default: break
+                }
+            }
+        }
+        connection.start(queue: .main)
+        // A machine that is known here doesn't wait long for a Tailscale that keeps silent.
+        DispatchQueue.main.asyncAfter(deadline: .now() + (isOpenToAll ? 2 : 8)) { MainActor.assumeIsolated { decide(nil) } }
+    }
+
+    private var ownMachines: (known: RemoteSSH.TailscaleOwn, at: TimeInterval)?
+    private var askingTailscale: Task<RemoteSSH.TailscaleOwn, Never>?
     /// (Tests) What Tailscale says. Nil: nothing.
     static var tailscaleStatus: () async -> Data? = { await RemoteCommand.tailscale(["status", "--json"])?.output }
 
-    /// Whether Tailscale says that this number is another machine of the same person. The number itself can't be forged while Tailscale is on:
-    /// it takes a packet only from the machine whose number it has, and what is answered goes only there.
-    func isOwnMachine(_ number: String) async -> Bool {
+    /// Tailscale's name for the machine with this number, if it is the same person's as this Mac. `reached`: where it came to.
+    func ownMachine(_ number: String, reaching reached: String?) async -> String? {
         // Whoever knocks again and again starts a program here only twice a minute. A machine that was just added waits that long at most.
-        if let known = ownMachines, ProcessInfo.processInfo.systemUptime - known.at < 30 { return known.numbers.contains(number) }
-        let asking = askingTailscale ?? Task { await Self.tailscaleStatus().map(RemoteSSH.tailscaleOwnNumbers) ?? [] }
+        if let ownMachines, ProcessInfo.processInfo.systemUptime - ownMachines.at < 30 { return ownMachines.known.name(of: number, reaching: reached) }
+        let asking = askingTailscale ?? Task { await Self.tailscaleStatus().map(RemoteSSH.tailscaleOwn) ?? .init() }
         askingTailscale = asking
-        let numbers = await asking.value
-        askingTailscale = nil
-        ownMachines = (numbers, ProcessInfo.processInfo.systemUptime)
-        return numbers.contains(number)
+        let known = await asking.value
+        // Otherwise somebody who waited for the same was faster, or Tailscale came on or went meanwhile and this counts no more.
+        if askingTailscale == asking {
+            askingTailscale = nil
+            ownMachines = (known, ProcessInfo.processInfo.systemUptime)
+        }
+        return ownMachines?.known.name(of: number, reaching: reached)
     }
 
     /// A line that came in. (Tests give their own socket.)
@@ -356,7 +394,7 @@ final class RemoteDirectCenter {
         Task { @MainActor [weak self, weak line] in
             guard let identity = await RemoteMac.identity(), let self, let line else { return }
             switch word {
-            case .whoAreYou: line.say(.me(self.isLooking || line.isFromOwnMachine ? self.nearby(identity) : nil))
+            case .whoAreYou: line.say(.me(self.isLooking || line.ownMachine != nil ? self.nearby(identity) : nil))
             case .areYou(let sign): line.say(.itsMe(proof: sign == RemoteDirect.sign(of: identity.id) ? line.binding.map(identity.presence) : nil))
             case .me, .itsMe, .connects: break
             }
@@ -454,6 +492,8 @@ final class RemoteDirectCenter {
         hosts = [:]
         looking = 0
         ownMachines = nil
+        askingTailscale = nil
+        held = [:]
         isMoving = false
         tryAgain?.cancel()
         tryAgain = nil

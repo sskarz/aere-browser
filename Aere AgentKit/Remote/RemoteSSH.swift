@@ -166,22 +166,47 @@ nonisolated public enum RemoteSSH {
         return found.isEmpty ? nil : found
     }
 
-    /// The numbers of the machines that are signed in to Tailscale as the same person as this one. Others can be on the same network: a
-    /// company's, or a machine somebody shared. One with a tag belongs to no person, and all of those say they are the same one's.
-    public static func tailscaleOwnNumbers(inStatus data: Data) -> Set<String> {
+    /// The machines that are signed in to Tailscale as the same person as this one.
+    public struct TailscaleOwn: Equatable, Sendable {
+        /// This machine's own numbers.
+        public var here: Set<String> = []
+        /// The others: their numbers, and what Tailscale calls them.
+        public var others: [String: String] = [:]
+        public init() {}
+
+        /// Its name, if `number` is one of them. `reached`: the address of this machine it came to. A number can be put on a packet by whoever
+        /// is in the local network, but one that comes to an address of Tailscale's came through its tunnel, which checks who sent it.
+        public func name(of number: String, reaching reached: String?) -> String? {
+            guard let reached, here.contains(reached), !here.contains(number) else { return nil }
+            return others[number]
+        }
+    }
+
+    /// Others can be on the same network: a company's, or a machine somebody shared. One with a tag belongs to no person, and all of those
+    /// say they are the same one's.
+    public static func tailscaleOwn(inStatus data: Data) -> TailscaleOwn {
         struct Status: Decodable {
             struct Machine: Decodable {
                 var UserID: Int64?
                 var Tags: [String]?
                 var TailscaleIPs: [String]?
+                var DNSName: String?
+                var HostName: String?
                 var person: Int64? { (Tags ?? []).isEmpty && UserID != 0 ? UserID : nil }
+                var numbers: [String] { (TailscaleIPs ?? []).map { $0.lowercased() } }
+                var name: String { RemoteNames.cleaned(DNSName?.split(separator: ".").first.map(String.init) ?? HostName ?? "") }
             }
             var BackendState: String?
             var `Self`: Machine?
             var Peer: [String: Machine]?
         }
-        guard let status = try? JSONDecoder().decode(Status.self, from: data), status.BackendState == "Running", let person = status.`Self`?.person else { return [] }
-        return Set((status.Peer ?? [:]).values.filter { $0.person == person }.flatMap { $0.TailscaleIPs ?? [] }.map { $0.lowercased() })
+        var own = TailscaleOwn()
+        guard let status = try? JSONDecoder().decode(Status.self, from: data), status.BackendState == "Running", let me = status.`Self`, let person = me.person else { return own }
+        own.here = Set(me.numbers)
+        for machine in (status.Peer ?? [:]).values where machine.person == person {
+            for number in machine.numbers { own.others[number] = machine.name }
+        }
+        return own
     }
 
     /// The Macs in `tailscale status --json`, without this one, those that are on first. `linux`: machines with Linux too.

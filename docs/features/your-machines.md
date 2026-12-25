@@ -223,12 +223,16 @@ made.
   person's own new Mac. Known Macs aren't counted, and an Allow clears the count.
 - **It listens** (`RemoteDirectCenter`) to the network only while the page is open, or once a Mac is connected this way.
 - **Without the page, over Tailscale.** With agents and Tailscale on, Aere listens at this Mac's Tailscale number, and nowhere else: no port is open to
-  the Wi-Fi, and nothing goes out over Bonjour. A line that comes in there is held, unread, until Tailscale itself has said whose machine it is
-  (`tailscale status`, `RemoteSSH.tailscaleOwnNumbers`). One of the same person hears this Mac's name, and its Connect raises the question here; every
+  the Wi-Fi, and nothing goes out over Bonjour. A connection there is held, unread, until Tailscale itself has said whose machine it comes from
+  (`tailscale status`, `RemoteSSH.tailscaleOwn`). One of the same person hears this Mac's name, and its Connect raises the question here. Every
   other one is let go without a byte: colleagues on a company's network, machines somebody shared, and all with a tag, which belong to no person.
-  Everything else stays: the six digits, Allow on both, five tries in five minutes, the pause after Don't Allow. What it does open: another machine of
-  the person that was taken over can raise that question, as it could before with the page open. Aere hears from the system when Tailscale comes on or goes (`watchTunnels`).
-  Tailscale is asked at most twice a minute, however often somebody knocks. Without Tailscale's command line tool, which comes with its app, the page is needed as before.
+  - The connection has to have come to this Mac's Tailscale address. When Aere listens everywhere, somebody on the Wi-Fi could write another machine's number on theirs.
+  - The card says that Connect was pressed elsewhere, on which machine by Tailscale's name for it, and to say no if that wasn't you.
+  - After three such questions without a yes (Don't Allow, no answer, or it hung up) the page has to be open. The six digits, Allow on both, five tries in five minutes and the pause after Don't Allow stay.
+  - Four connections of one machine and 32 of all are held at once, and they take no place among the lines. Tailscale is asked at most twice a minute.
+  - **What it can't tell:** it proves the machine, not the person at it. A program or an agent on another of the person's own machines can raise the question too and
+    show the matching digits there. Before, that took this Mac's page being open. So the card has to be read.
+  - Aere hears from the system when Tailscale comes on or goes (`watchTunnels`). Without Tailscale's command line tool, which comes with its app, the page is needed as before. `RemoteDirectCenter.answersOwnMachines` is the one place that switches all of this off.
 - **Finding it again** (`RemoteDialer`): by its mark over Bonjour, and at every address it said it has, Tailscale's too, all at once; the first
   that proves to be that Mac counts. Over Tailscale all four ports are tried, since Aere there may have another one since it was opened anew.
   A Mac that says where it is with Tailscale off just then keeps its Tailscale addresses here (`RemoteDirectRoute.keepingTailscale`). Then, if it had one, by its SSH address.

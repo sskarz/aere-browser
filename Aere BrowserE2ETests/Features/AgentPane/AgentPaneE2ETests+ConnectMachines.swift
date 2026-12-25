@@ -261,7 +261,7 @@ final class ConnectingMac {
         lines.append(line)
         line.onTheirs = { [weak self, weak line] said in if let self, let line { self.hear(said, on: line) } }
         let theirs = RemoteDirectCenter.shared.take(there)
-        theirs.isFromOwnMachine = isOwn
+        theirs.ownMachine = isOwn ? "sams-studio" : nil
         theirs.start()
         line.start()
         for _ in 0..<200 where !line.isOpen { try? await Task.sleep(for: .milliseconds(5)) }
@@ -773,6 +773,7 @@ extension AgentPaneE2ETests {
         let card = try XCTUnwrap(RemoteHost.shared.shownCard)
         XCTAssertEqual(card.code, other.code, "both show the same number")
         XCTAssertTrue(card.window === controller.window)
+        XCTAssertEqual(RemoteHost.shared.asking?.unaskedFrom, "sams-studio", "it says where it comes from, as Tailscale knows it")
         XCTAssertEqual(RemoteHost.shared.devices, [], "nothing is open before Allow")
         saveSnapshot(window: try XCTUnwrap(controller.window), "connect-card-without-page")
         card.onAnswer?(true)
@@ -807,6 +808,32 @@ extension AgentPaneE2ETests {
         _ = page
     }
 
+    /// Something on another machine that asks and hangs up, or that nobody answers, can't go on for ever: then the page has to be open.
+    func testAfterThreeQuestionsWithoutAYesThePageIsNeeded() async throws {
+        let (_, window, page, other) = try await connectRig()
+        window.contentView = nil
+        RemoteHost.coolDown = 0
+        RemoteHost.triesTime = 0
+        for n in 0..<RemoteHost.maxUnaskedNos {
+            await other.come(isOwn: true)
+            _ = await waitUntil(timeout: 5) { RemoteHost.shared.shownCard != nil && other.code != nil }
+            XCTAssertNotNil(RemoteHost.shared.shownCard, "question \(n + 1)")
+            if n == 0 { RemoteHost.shared.shownCard?.onAnswer?(false) } else { other.wires.last?.here.cut() }
+            _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking == nil }
+            XCTAssertNil(RemoteHost.shared.shownCard)
+        }
+        await other.come(isOwn: true)
+        _ = await waitUntil(timeout: 5) { other.refusal != nil }
+        XCTAssertEqual(other.refusal, .notLooking)
+        XCTAssertNil(RemoteHost.shared.asking)
+        window.contentView = page
+        _ = await waitUntil(timeout: 5) { RemoteDirectCenter.shared.isLooking }
+        await other.come()
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil }
+        XCTAssertNotNil(RemoteHost.shared.asking, "with the page open it can be connected")
+        XCTAssertNil(RemoteHost.shared.asking?.unaskedFrom)
+    }
+
     /// Who it is, is said to the person's own machines and to nobody else.
     func testOnlyAnOwnMacHearsTheNameWithoutThePage() async throws {
         let (_, window, page, _) = try await connectRig()
@@ -817,7 +844,7 @@ extension AgentPaneE2ETests {
             var said: [RemoteDirectWord] = []
             line.onWord = { said.append($0) }
             let theirs = RemoteDirectCenter.shared.take(here)
-            theirs.isFromOwnMachine = isOwn
+            theirs.ownMachine = isOwn ? "sams-studio" : nil
             theirs.start()
             line.start()
             _ = await waitUntil(timeout: 5) { line.isOpen }

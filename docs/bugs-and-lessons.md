@@ -6700,7 +6700,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Area:** Settings ▸ Your Machines
 - **Symptom:** The Mac mini was listed "On your Tailscale" with a picture of an iMac and no button. The person asked how to connect. The same sentence stood in the row and under it.
 - **Root Cause:** Tailscale lists every Mac, and Aere there didn't answer: older than beta 48, or its page closed. The row told the person to walk over and open a page instead of doing what it could. The kind of a Mac that hasn't spoken was "unknown", drawn as an iMac.
-- **Files / Symbols:** `RemoteNearbyFinder.Found`, `RemotePairing.State.waits`, `RemotePairing.look`, `RemoteMachineKind(named:)`, `RemoteDirectCenter.wanted`, `RemoteSSH.tailscaleOwnNumbers`.
+- **Files / Symbols:** `RemoteNearbyFinder.Found`, `RemotePairing.State.waits`, `RemotePairing.look`, `RemoteMachineKind(named:)`, `RemoteDirectCenter.wanted`, `RemoteSSH.tailscaleOwn`.
 - **Fix / Mitigation:** Every Mac in the list has Connect. Where Aere doesn't answer, one line says to open it there, and Connect goes on by itself. An Aere that is open answers the person's own machines on Tailscale without the page, and the question comes up in its window. The picture follows the name until the Mac says what it is.
 - **Verification:** `testConnectWaitsForAereToBeOpenedThere`, `testAnOwnMacOnTailscaleIsAskedAboutWithoutThePage`, `testAnOwnMacCantAskOverAndOverWithoutThePage`, `testOnlyAnOwnMacHearsTheNameWithoutThePage`, `testWhichMachinesOnTailscaleAreThePersonsOwn`, `testWhatAMachineLooksLikeByItsName`.
 - **Lesson:** What is listed can be pressed. If it isn't ready, the press says what is missing and waits for it.
