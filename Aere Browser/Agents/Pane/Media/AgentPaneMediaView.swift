@@ -362,7 +362,7 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
     // MARK: The menu
 
     override func menu(for event: NSEvent) -> NSMenu? {
-        guard player == nil else { return nil }
+        guard player == nil || playsSound else { return nil }
         let menu = NSMenu()
         func add(_ title: String, _ action: Selector) { menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self }
         if picture != nil, kind == .picture { add("Copy", #selector(copyPicture)) }
@@ -438,7 +438,8 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
     /// The line's words: the agent's name for it, struck out when there is no such file or nothing to see in it.
     private var title: NSAttributedString {
         let words = Self.text(name.isEmpty ? kindName : AgentAttentionCaption.singleLine(name, limit: 120), .inkSecondary, 13, cut: .byTruncatingTail)
-        guard found == .missing else { return words }
+        // (No desk, another Mac's chat: it is over there.)
+        guard found == .missing, desk != nil else { return words }
         let struck = NSMutableAttributedString(attributedString: words)
         struck.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: NSRange(location: 0, length: struck.length))
         return struck

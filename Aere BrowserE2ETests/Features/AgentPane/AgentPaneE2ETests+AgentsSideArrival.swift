@@ -148,4 +148,29 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(controller.isShowingAgentChat, "the page that was asked for shows")
         XCTAssertEqual(controller.projectSide, .tabs)
     }
+
+    /// Bug class (play-test, 2026-12-25): "Deleted …, Undo" lay over the lower half of the message box of a chat that fills the window.
+    func testTheUndoToastsStandAboveTheMessageBox() async throws {
+        _ = paneRig()
+        let (controller, window) = try paneWindow()
+        _ = try await twoSpaces(controller)
+        _ = try await talkOnAgentsSide(controller, window, "Plan my trip")
+        XCTAssertTrue(controller.isShowingAgentChat)
+        window.layoutIfNeeded()
+        let toasts = ["Deleted “One”", "Deleted “Two”"].map { controller.showUndoToast($0) { true } }
+        defer { toasts.forEach { $0.removeFromSuperview() } }
+        let box = try XCTUnwrap(controller.chatControlsOnCard.max { $0.minY < $1.minY })
+        XCTAssertFalse(toasts.contains { $0.frame.intersects(box) }, "\(toasts.map(\.frame)), the box \(box)")
+        XCTAssertEqual(toasts[0].frame.maxY, box.minY - 10, accuracy: 1)
+        XCTAssertFalse(toasts[0].frame.intersects(toasts[1].frame), "one above the other")
+
+        // Over a page they are at its bottom, as ever.
+        controller.setProjectSide(.tabs)
+        _ = await waitUntil(timeout: 3) { !controller.isShowingAgentChat }
+        toasts.forEach { $0.removeFromSuperview() }
+        let over = controller.showUndoToast("Deleted “Three”") { true }
+        defer { over.removeFromSuperview() }
+        let card = controller.rootView.container.convert(controller.rootView.container.cardRect, to: controller.rootView)
+        XCTAssertEqual(over.frame.maxY, card.maxY - 16, accuracy: 1)
+    }
 }

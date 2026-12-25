@@ -481,7 +481,7 @@ final class SpaceSuggestController: WorkspaceObserver {
         toast?.removeFromSuperview()
         let notice = SpaceSuggestMovedToast()
         let root = window.rootView
-        let anchor = root.container.convert(root.container.cardRect, to: root)
+        let anchor = root.toastAnchor
         notice.present("Moved to \(to.name)", seconds: Self.movedToastSeconds, in: root, anchor: anchor)
         notice.onUndo = { [weak self, weak notice, weak window] in
             notice?.removeFromSuperview()

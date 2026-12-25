@@ -27,6 +27,18 @@ final class BrowserRootView: NSView {
     /// Message boxes and questions of the chats on the page card (`BrowserWindowController.chatControlsOnCard`): the notice
     /// stands above them.
     var chatControls: (() -> [NSRect])?
+    /// Where a toast with an Undo may stand: the page card, or as much of it as is above the message boxes at its bottom.
+    var toastAnchor: NSRect {
+        var card = container.convert(container.cardRect, to: self)
+        let toast: CGFloat = 46 + AereTheme.compactShadowOffset
+        for controls in (chatControls?() ?? []).sorted(by: { $0.minY > $1.minY }) {
+            let strip = NSRect(x: card.minX + 20, y: card.maxY - 16 - toast, width: max(0, card.width - 40), height: toast)
+            // (The toast ends 16 above its anchor's bottom, and 10 above the box, like the notice.)
+            let height = controls.minY + 6 - card.minY
+            if controls.intersects(strip), height >= toast + 32 { card.size.height = height }
+        }
+        return card
+    }
     /// (2026-12-10) "Add as Space" over a shared-Space file shown in the selected tab.
     let sharedSpaceOffer = SharedSpaceOfferView()
     /// (2026-12-11) The card that springs out of the Downloads button when downloads start and land (DownloadNotice.swift).

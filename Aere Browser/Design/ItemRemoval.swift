@@ -91,7 +91,7 @@ extension BrowserWindowController {
     private func offerUndoToast(_ message: String, identifier: String, undoIdentifier: String?, link: UndoToastLink?) -> ItemUndoToast {
         let toast = ItemUndoToast(identifier: identifier, undoIdentifier: undoIdentifier)
         if let link { toast.addLink(link.title, identifier: link.identifier, action: link.action) }
-        var anchor = rootView.container.convert(rootView.container.cardRect, to: rootView)
+        var anchor = rootView.toastAnchor
         // Deleting many quickly never covers the page, or goes off the top of a small page card.
         let most = min(ItemUndoToast.most, max(1, Int(anchor.height / ItemUndoToast.rowHeight)))
         undoToasts.dropLast(most - 1).forEach { $0.removeFromSuperview() }
