@@ -6821,3 +6821,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** On a page the person used, Aere sends it an empty script first. The page takes that up after its handlers, so when it answers it has asked or never will. A hung page still goes after 3 s.
 - **Verification:** `testDeleteAsksEachPageOnce` (its first four scenarios).
 - **Lesson:** A callback that says "yes" may also mean "no answer". Look up what the engine does when its own time runs out.
+
+### 2447. A git project counted as a plain folder while macOS asked about Documents (2026-12-25)
+- **Area:** Agent chats, "Own copy" of a git project
+- **Symptom:** With macOS's question about the Documents folder open, a project picked for a chat lost its choice "Own copy" / "Your files". A chat started then would have worked in the project itself.
+- **Root Cause:** `AgentWorktrees.kind(of:)` took every failure of `git rev-parse` for "no git project", also a git that had to wait 10 s or wasn't let in.
+- **Files / Symbols:** `AgentWorktrees.kind(of:)`, `projectTop(of:)`.
+- **Fix / Mitigation:** When git fails, a folder with a `.git` in it or above it stays a project. Making its own copy then fails where the person sees it.
+- **Verification:** `testAProjectGitCantReadIsNoPlainFolder`.
+- **Lesson:** "It failed" isn't "no". Where the wrong answer lets an agent into the real files, a failure takes the careful side. And a hand test never searches for or picks folders that may be the person's: this one picked theirs and froze the Mac with the question.

@@ -226,9 +226,22 @@ nonisolated enum AgentWorktrees {
             return FileManager.default.fileExists(atPath: folder.appendingPathComponent(".git").path) ? .noGit : .plainFolder
         }
         guard let top = try? await git(["rev-parse", "--show-toplevel"], in: folder, timeout: 10), top.hasPrefix("/") else {
-            return .plainFolder
+            // (Hand check of PR 364) Git had to wait for macOS's question about the Documents folder, and the project counted as a
+            // plain folder: a chat meant to have its own copy would have worked in the project itself. It stays a project;
+            // when git still can't read it, making the copy fails where the person sees it.
+            return projectTop(of: folder).map { .project(root: $0) } ?? .plainFolder
         }
         return .project(root: URL(fileURLWithPath: top, isDirectory: true).standardizedFileURL)
+    }
+
+    /// The folder with a `.git` in it that `folder` is or is in, without asking git.
+    nonisolated static func projectTop(of folder: URL) -> URL? {
+        var top = folder.standardizedFileURL
+        while !FileManager.default.fileExists(atPath: top.appendingPathComponent(".git").path) {
+            guard top.path != "/" else { return nil }
+            top = top.deletingLastPathComponent().standardizedFileURL
+        }
+        return top
     }
 
     /// Whether the git project at `root` has no commit at all yet (a fresh `git init`). Any git failure answers false,
