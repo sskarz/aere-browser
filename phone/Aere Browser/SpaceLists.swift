@@ -61,6 +61,7 @@ private struct SpaceList: View {
                         TodayList(items: today, space: space.id, start: pinned.count + 2)
                     }
                 }
+                .motion(value: notes)
                 .padding(.horizontal, 14)
                 .padding(.bottom, 14)
                 .backgroundPreferenceValue(ShownRow.self) { Slab(row: $0) }
@@ -76,6 +77,12 @@ private struct SpaceList: View {
             .onChange(of: stage.rises) { reveal(in: reader) }
             .onChange(of: model.isBesideTabs) { reveal(in: reader) }
         }
+    }
+
+    /// What brings the note at the top, or takes it away.
+    private var notes: String {
+        let sync = model.browser.sync
+        return "\(sync.isOn)\(sync.trouble?.words.title ?? "")\(sync.stopped?.words ?? "")\(model.hasNoMac)\(model.sidebar.spaces.count)"
     }
 
     private func reveal(in reader: ScrollViewProxy) { if let shown = space.selected { reader.scrollTo(shown, anchor: .center) } }
@@ -189,9 +196,9 @@ private struct SyncNote: View {
     var body: some View {
         let sync = model.browser.sync
         if let trouble = sync.trouble, sync.isOn, trouble != .offline {
-            line(trouble.words.title, "Sync Settings", .settings)
+            line(trouble.words.title, "Sync Settings", .settings).transition(.opacity)
         } else if !sync.isOn, sync.stopped != nil || model.sidebar.spaces.count == 1 && !model.hasNoMac {
-            line(sync.stopped?.words ?? "Your Spaces and pinned tabs from your Mac.", "Bring Over", .join)
+            line(sync.stopped?.words ?? "Your Spaces and pinned tabs from your Mac.", "Bring Over", .join).transition(.opacity)
         }
     }
 
@@ -259,11 +266,12 @@ private struct FolderRow: View {
             HStack(spacing: 11) {
                 Group { if item.feed != nil { Image(systemName: "dot.radiowaves.up.forward").font(.body.weight(.bold)) } else { PenMark(.folder, side: 23) } }.frame(width: side)
                 Text(item.shownTitle).fontWeight(.semibold).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                if model.browser.feeds.reading.contains(item.id) { LoopMark(side: 18) } else if item.feed?.trouble != nil {
-                    Image(systemName: "exclamationmark").font(.footnote.bold()).foregroundStyle(Color.signal).frame(minWidth: 22, minHeight: 22).background(Color.card, in: .capsule)
-                } else if count > 0 { Text("\(count)").font(.footnote.bold()).monospacedDigit().contentTransition(.numericText()).modifier(Count(isNew: item.feed != nil)) }
+                if model.browser.feeds.reading.contains(item.id) { LoopMark(side: 18).transition(.opacity) } else if item.feed?.trouble != nil {
+                    Image(systemName: "exclamationmark").font(.footnote.bold()).foregroundStyle(Color.signal).frame(minWidth: 22, minHeight: 22).background(Color.card, in: .capsule).transition(.opacity)
+                } else if count > 0 { Text("\(count)").font(.footnote.bold()).monospacedDigit().contentTransition(.numericText()).modifier(Count(isNew: item.feed != nil)).transition(.opacity) }
                 PenMark(.next, side: 15).rotationEffect(.degrees(item.isExpanded ? 90 : 0)).softOnSpace().animation(Feel.panel.moving(isCalm), value: item.isExpanded)
             }
+            .motion(value: "\(model.browser.feeds.reading.contains(item.id))\(item.feed?.trouble ?? "")\(count)")
             .padding(.leading, 10)
             .padding(.trailing, 12)
             .frame(minHeight: 46)
@@ -316,7 +324,7 @@ private struct TabRow: View {
                 HStack(spacing: 11) {
                     SiteMark(url: model.address(of: item), title: name, paper: isShown ? .line : .card, isTab: true)
                     Text(name).fontWeight(.semibold).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                    if item.entry?.isNew == true { Circle().fill(Color.signal).frame(width: 7, height: 7).padding(3).background(Color.card, in: .circle).padding(.trailing, 11) }
+                    if item.entry?.isNew == true { Circle().fill(Color.signal).frame(width: 7, height: 7).padding(3).background(Color.card, in: .circle).padding(.trailing, 11).transition(.scale.combined(with: .opacity)) }
                 }
                 .padding(.leading, 10)
                 .frame(minHeight: 46)
@@ -330,13 +338,14 @@ private struct TabRow: View {
                 small(.close, "Close \(name)") { model.close(item.id) }
             }
         }
+        .motion(value: [item.entry?.isNew == true, item.isAway, model.pages[item.id] != nil])
         .anchorPreference(key: ShownRow.self, value: .bounds) { isShown ? $0 : nil }
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { stage.noteRow(item.id, $0) }
         .contextMenu { TabActions(item: item) }
     }
 
     private func small(_ icon: PenIcon, _ name: String, _ action: @escaping () -> Void) -> some View {
-        Button { if !stage.isHeld { action() } } label: { PenMark(icon, side: 16).opacity(0.65).frame(width: 42, height: 46) }.buttonStyle(.press).accessibilityLabel(name)
+        Button { if !stage.isHeld { action() } } label: { PenMark(icon, side: 16).opacity(0.65).frame(width: 42, height: 46) }.buttonStyle(.press).accessibilityLabel(name).transition(.scale(scale: 0.4).combined(with: .opacity))
     }
 }
 

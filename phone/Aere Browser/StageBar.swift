@@ -111,8 +111,10 @@ private struct PageAddress: View {
         HStack(spacing: 6) {
             // The end of an address says whose it is.
             Text(host.isEmpty ? "Search" : host).lineLimit(1).truncationMode(.head).contentTransition(.opacity)
-            if isPlain { Text("Not private").foregroundStyle(Color.signal).lineLimit(1).fixedSize() }
+            if isPlain { Text("Not private").foregroundStyle(Color.signal).lineLimit(1).fixedSize().transition(.opacity) }
         }
+        .animation(.fade, value: host)
+        .animation(.fade, value: isPlain)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(host.isEmpty ? "Search or enter an address" : isPlain ? "\(host), not private" : host)
     }

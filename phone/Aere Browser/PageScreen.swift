@@ -93,7 +93,8 @@ private struct OpenPage: View {
             .background(page.ground.color)
             .opacity(page.problem == nil ? 1 : 0)
             .accessibilityHidden(page.problem != nil)
-            .overlay { if let problem = page.problem { ProblemView(problem: problem, top: room.safe.top, again: { page.reload() }, back: model.canGoBack ? { model.back() } : nil) } }
+            .overlay { if let problem = page.problem { ProblemView(problem: problem, top: room.safe.top, again: { page.reload() }, back: model.canGoBack ? { model.back() } : nil).transition(.opacity) } }
+            .animation(.fade, value: page.problem == nil)
             .overlay(alignment: .top) {
                 if page.problem == nil, !hasStrip, room.safe.top > 0, room.row == nil || !page.isCornerFree { TopFade(color: page.clockGround(inCorner: false).color, height: room.safe.top) }
             }

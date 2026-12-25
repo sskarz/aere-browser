@@ -66,15 +66,16 @@ struct SearchFace: View {
                 .onSubmit { Task { await go() } }
                 .frame(minHeight: 58)
             if !text.isEmpty {
-                Button { text = "" } label: { PenMark(.close, side: 17).opacity(0.7).frame(width: 40, height: 52) }.buttonStyle(.press).accessibilityLabel("Clear")
+                Button { text = "" } label: { PenMark(.close, side: 17).opacity(0.7).frame(width: 40, height: 52) }.buttonStyle(.press).accessibilityLabel("Clear").transition(isCalm ? .opacity : .scale(scale: 0.4).combined(with: .opacity))
             } else if model.searchesIn != nil, let url = model.page?.url {
-                Button("Edit") { text = url.absoluteString }.buttonStyle(.word).accessibilityLabel("Edit Address")
+                Button("Edit") { text = url.absoluteString }.buttonStyle(.word).accessibilityLabel("Edit Address").transition(.opacity)
             }
         }
+        .motion(value: text.isEmpty)
         .padding(.leading, 16)
         .padding(.trailing, 10)
         .overlay(alignment: .top) {
-            Line().stroke(Color.line, style: .init(lineWidth: 2, lineCap: .round, dash: [0.1, 5])).frame(height: 2).padding(.horizontal, 14).opacity(rows.isEmpty ? 0 : 1).accessibilityHidden(true)
+            Line().stroke(Color.line, style: .init(lineWidth: 2, lineCap: .round, dash: [0.1, 5])).frame(height: 2).padding(.horizontal, 14).opacity(rows.isEmpty ? 0 : 1).animation(.fade, value: rows.isEmpty).accessibilityHidden(true)
         }
     }
 
@@ -134,7 +135,7 @@ private struct RowView: View {
             }
             .padding(.horizontal, 10)
             .frame(minHeight: 50)
-            .background { if isFirst { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.ink.opacity(0.07)) } }
+            .background { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.ink.opacity(0.07)).opacity(isFirst ? 1 : 0).animation(.fade, value: isFirst) }
         }
         .buttonStyle(.pressRow)
         .accessibilityLabel(row.kind == .suggestion ? row.title : "\(row.title), \(row.detail)")
