@@ -402,6 +402,13 @@ extension AgentPaneE2ETests {
         let found = await waitUntil(timeout: 3) { self.driver.findView(identifier: "aere.agentPane.workIn.found.0", in: window) != nil }
         XCTAssertTrue(found)
         XCTAssertNil(driver.findView(identifier: "aere.agentPane.workIn.recent.0", in: window), "Notes Folder doesn't match")
+        box.field.stringValue = "nowhere"
+        search.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: box))
+        let saidSo = await waitUntil(timeout: 3) { search.rows.first?.item.title == "No folders found" }
+        XCTAssertTrue(saidSo, "\(search.rows.map(\.item.title))")
+        box.field.stringValue = "docs"
+        search.controlTextDidChange(Notification(name: NSControl.textDidChangeNotification, object: box))
+        _ = await waitUntil(timeout: 3) { self.driver.findView(identifier: "aere.agentPane.workIn.found.0", in: window) != nil }
         paneClick(try paneFind("aere.agentPane.workIn.found.0", in: window), in: window)
         _ = await waitUntil(timeout: 5) { panes.chat?.workplace.folder?.lastPathComponent == "Docs Site" }
         XCTAssertEqual(panes.nextWorkplace, .sameFolder(docs))

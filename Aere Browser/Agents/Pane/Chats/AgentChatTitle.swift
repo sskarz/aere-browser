@@ -90,11 +90,14 @@ nonisolated enum AgentChatTitle {
     @MainActor
     static func fromAgent(_ title: String, agentName: String, message: String?) -> String? {
         let line = AgentAttentionCaption.singleLine(title, limit: maxCharacters)
-        guard !line.isEmpty, !AgentPaneChat.isCopyName(line, agentName: agentName),
-              line.range(of: #"^(new|untitled) (session|chat|conversation|thread)\b"#, options: [.regularExpression, .caseInsensitive]) == nil
-        else { return nil }
+        guard !line.isEmpty, !AgentPaneChat.isCopyName(line, agentName: agentName), !isPlaceholder(line) else { return nil }
         if let message, repeats(line, message) { return nil }
         return line
+    }
+
+    /// "New session", "Untitled chat 3", "New session - 2026-12-25T…", not "New chat button does nothing".
+    static func isPlaceholder(_ line: String) -> Bool {
+        line.range(of: #"^(new|untitled) (session|chat|conversation|thread)([\s\-–—:#(]*\d.*)?$"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     /// The title is only the start of a longer message.

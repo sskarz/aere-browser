@@ -360,8 +360,10 @@ public actor CodexAppServerClient: AgentChatClient {
             // The thread's own name, else its preview (usually the first message).
             let name = (thread["name"] as? String).flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
             let title = name ?? (thread["preview"] as? String)
-            return AgentChatSessionParsing.summary(id: thread["id"], title: title, cwd: thread["cwd"],
-                                                   updatedAt: thread["updatedAt"])
+            var summary = AgentChatSessionParsing.summary(id: thread["id"], title: title, cwd: thread["cwd"],
+                                                          updatedAt: thread["updatedAt"])
+            summary?.titleIsMessage = name == nil
+            return summary
         }
         return AgentChatSessionPage(sessions: sessions, nextCursor: AgentChatSessionParsing.cursor(object["nextCursor"], after: sessions))
     }

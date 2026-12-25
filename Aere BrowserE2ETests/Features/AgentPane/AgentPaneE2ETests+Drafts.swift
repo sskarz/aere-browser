@@ -149,6 +149,41 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(box(controller), "half a message", "after the shortcut")
     }
 
+    /// (2026-12-25, play-test) Words in a new chat, the pane closed with ×: it opened on the chat used before, and the words
+    /// seemed gone. With nothing written that chat is still what comes back.
+    func testTheNewChatWithUnsentWordsIsWhatThePaneOpensOn() async throws {
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let panes = controller.agentPaneController
+        try await paneSend("Hello", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        let talkedIn = try XCTUnwrap(panes.chat)
+        func newChat() async throws {
+            paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
+            _ = await waitUntil(timeout: 5) { panes.chat !== talkedIn && panes.chat?.phase == .ready }
+        }
+        func closeAndOpen() async throws {
+            paneClick(try paneFind("aere.agentPane.close", in: window), in: window)
+            _ = await waitUntil(timeout: 3) { !controller.isAgentPaneOpen }
+            XCTAssertTrue(panePressShortcut(in: window))
+        }
+        try await newChat()
+        try write("Plan the trip", controller, window)
+        try await closeAndOpen()
+        XCTAssertEqual(box(controller), "Plan the trip")
+        _ = await waitUntil(timeout: 5) { panes.chat?.phase == .ready }
+        XCTAssertFalse(panes.chat === talkedIn)
+        XCTAssertEqual(panes.chat?.isNewChat, true)
+        XCTAssertTrue(panes.chats.contains { $0 === talkedIn }, "it goes on")
+        XCTAssertEqual(box(controller), "Plan the trip")
+
+        try paneView(controller).composer.string = ""
+        try paneView(controller).composerDidChange()
+        try await closeAndOpen()
+        XCTAssertTrue(panes.chat === talkedIn)
+    }
+
     /// Words typed for one chat never show in another's box, by ⌘Z either.
     func testEachChatHasItsOwnUnsentWords() async throws {
         _ = paneRig()

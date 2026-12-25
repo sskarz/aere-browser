@@ -10,7 +10,7 @@ import Foundation
 
 @MainActor
 final class AgentFolderFinder {
-    static let maxFound = 8
+    static let maxFound = 6
     /// Tests: answers instead of Spotlight.
     static var testFolders: ((String) -> [URL])?
 
