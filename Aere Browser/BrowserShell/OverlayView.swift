@@ -40,6 +40,40 @@ extension ErrorLabelCard {
     }
 }
 
+extension NSView {
+    /// What Tab stops at in here, top to bottom, then left to right. Not AppKit's own order: it only builds one for a window that
+    /// has been key.
+    var tabStops: [NSView] {
+        var found: [NSView] = []
+        func walk(_ view: NSView) {
+            guard !view.isHidden else { return }
+            if view !== self, view.canBecomeKeyView, view.acceptsFirstResponder { found.append(view) }
+            if view is NSTextField { return }
+            view.subviews.forEach(walk)
+        }
+        walk(self)
+        func place(_ view: NSView) -> (CGFloat, CGFloat) {
+            let frame = view.convert(view.bounds, to: nil)
+            return ((-frame.maxY / 8).rounded(), frame.minX)
+        }
+        return found.sorted { place($0) < place($1) }
+    }
+
+    /// The keyboard goes to the next of its `tabStops`, or the one before, and round at the ends.
+    func moveFocus(forward: Bool) {
+        let stops = tabStops
+        guard let window, !stops.isEmpty else { return }
+        let editor = (window.firstResponder as? NSTextView).flatMap { $0.isFieldEditor ? $0.delegate as? NSView : nil }
+        let current = editor ?? window.firstResponder as? NSView
+        let next = switch stops.firstIndex(where: { $0 === current }) {
+        case let index?: (index + (forward ? 1 : stops.count - 1)) % stops.count
+        case nil: forward ? 0 : stops.count - 1
+        }
+        window.makeFirstResponder(stops[next])
+        stops.forEach { $0.needsDisplay = true }
+    }
+}
+
 /// The card itself. Subclasses add controls and lay them out inside `contentRect`.
 class OverlayCardView: ScribbleDrawnView, NSTextFieldDelegate {
     let titleLabel: NSTextField
@@ -127,6 +161,25 @@ class OverlayCardView: ScribbleDrawnView, NSTextFieldDelegate {
 
     override func cancelOperation(_ sender: Any?) { if !leaveForm() { onCancel?() } }
 
+    /// Tab goes round the card's own controls, never to one behind it.
+    var keepsTabInside = false
+
+    /// Whether `command` is Tab or ⇧Tab, and was done.
+    func movesFocus(by command: Selector) -> Bool {
+        let forward = command == #selector(NSResponder.insertTab(_:))
+        guard keepsTabInside, forward || command == #selector(NSResponder.insertBacktab(_:)) else { return false }
+        moveFocus(forward: forward)
+        return true
+    }
+
+    /// (From a button or a switch: a field asks its delegate.)
+    override func keyDown(with event: NSEvent) {
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if event.keyCode == 48, modifiers.isSubset(of: .shift),
+           movesFocus(by: modifiers.isEmpty ? #selector(NSResponder.insertTab(_:)) : #selector(NSResponder.insertBacktab(_:))) { return }
+        super.keyDown(with: event)
+    }
+
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         switch commandSelector {
         case #selector(NSResponder.cancelOperation(_:)):
@@ -136,7 +189,7 @@ class OverlayCardView: ScribbleDrawnView, NSTextFieldDelegate {
             onSubmit?()
             return true
         default:
-            return false
+            return movesFocus(by: commandSelector)
         }
     }
 

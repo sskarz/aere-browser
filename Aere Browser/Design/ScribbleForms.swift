@@ -224,7 +224,7 @@ final class ScribbleCodeBox: ScribbleDrawnView, NSTextFieldDelegate {
             (superview as? OverlayCardView)?.cancelOperation(nil)
             return true
         }
-        return false
+        return (superview as? OverlayCardView)?.movesFocus(by: commandSelector) ?? false
     }
 
     override func draw(_ dirtyRect: NSRect) {

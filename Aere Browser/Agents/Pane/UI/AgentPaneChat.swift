@@ -3984,7 +3984,9 @@ final class AgentPaneChat {
             startSkillWatch()
             onChange?(.options)
         case .title(let raw):
-            guard let name = AgentChatTitle.fromAgent(raw, agentName: choice.displayName, message: namingMessage ?? firstWords) else { break }
+            // (The first message, in a chat opened again.)
+            let first = entries.lazy.compactMap { entry -> String? in if case .user(let text, _) = entry.kind { text } else { nil } }.first
+            guard let name = AgentChatTitle.fromAgent(raw, agentName: choice.displayName, message: namingMessage ?? first) else { break }
             AgentChatTitles.named(choice.kind)
             take(name, from: .agent)
         case .turnEnded:

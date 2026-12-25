@@ -187,6 +187,8 @@ final class AgentsMemorySection: AgentsSectionView {
     private func present(_ card: OverlayCardView, beside view: NSView?) {
         guard let host = window?.contentView else { return }
         dismissCard()
+        // (Mini, 2026-12-25) Behind it are buttons that sign an agent out.
+        card.keepsTabInside = true
         let layer = OverlayView(card: card, placement: view.map { .anchored(host.convert($0.bounds, from: $0)) } ?? .centered)
         layer.onDismiss = { [weak self] in self?.dismissCard() }
         layer.frame = host.bounds

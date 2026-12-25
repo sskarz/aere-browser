@@ -65,6 +65,12 @@ extension AgentSettingsE2ETests {
             card.bodyBox.text = "Metric, never inches."
             // (Esc in the text itself went past it.)
             XCTAssertTrue(card.bodyBox.control(card.bodyBox.field, textView: NSTextView(frame: .zero), doCommandBy: #selector(NSResponder.cancelOperation(_:))))
+            // Tab goes round in the card.
+            for _ in 0...card.tabStops.count {
+                XCTAssertTrue(card.movesFocus(by: #selector(NSResponder.insertTab(_:))))
+                let editor = window.firstResponder as? NSTextView
+                XCTAssertTrue((editor?.delegate as? NSView ?? window.firstResponder as? NSView)?.isDescendant(of: card) ?? false)
+            }
             XCTAssertNotNil(memory.cardLayer, "Esc says that it isn't saved")
             XCTAssertFalse(card.leaveForm(), "the second one closes it")
             // An agent changes it meanwhile.
