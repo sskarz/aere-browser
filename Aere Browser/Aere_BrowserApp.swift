@@ -659,6 +659,7 @@ final class AereAppController {
         RemoteDirectCenter.shared.closeAll()
         KeepWorking.shared.takeQuestionsBack()
         endAgentsForTermination()
+        AgentChatRemoval.removeFoldersAtQuit()
         // (Agent experience PR B) Deletes still in their 8 s Undo become final before the store closes: after the agents
         // ended (nothing writes in their copies any more), and waited for (their files go on background queues).
         ProjectDeletion.finishAll()

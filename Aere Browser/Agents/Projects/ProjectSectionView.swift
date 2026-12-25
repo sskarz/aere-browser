@@ -169,6 +169,9 @@ final class ProjectSectionView: FlippedView {
         let earlier = before.isEmpty ? [] : self.model.map { Self.placeIDs($0) } ?? []
         if !moves { motion?.finish() }
         let headings = headings, chevrons = chevrons.mapValues(\.angle), earlierModel = self.model
+        // The chats whose new names write themselves in.
+        let was = Dictionary((self.model?.chats ?? []).map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
+        renamed = Set((model?.chats ?? []).filter { chat in was[chat.key].map { $0.isNaming != chat.isNaming || $0.title != chat.title } ?? false }.map(\.key))
         self.model = model
         isHidden = model == nil
         guard let model else {
@@ -231,6 +234,8 @@ final class ProjectSectionView: FlippedView {
     private var motion: InkSettle?
     /// How much went out of the list above what is in sight.
     private var cutAbove: CGFloat = 0
+    /// (Rows are made when they come in view, so it holds until the next change.)
+    private var renamed: Set<String> = []
 
     /// How far the list has to go back so that what is in sight stays there (once: then it is taken).
     func takeCutAbove() -> CGFloat {
@@ -568,6 +573,8 @@ final class ProjectSectionView: FlippedView {
         let row = AgentsSideRowView(leading: .agent(chat.kind), title: chat.title, detail: AgentsSideRowView.ago(chat.at),
                                     badge: chat.needsYou ? 1 : 0, isSelected: chat.isSelected,
                                     identifier: "aere.agents.chat.\(index)")
+        row.isNaming = chat.isNaming
+        row.writesTitle = renamed.contains(key) && !chat.isNaming
         row.onSelect = { [weak self] in self?.onOpenChat?(chat) }
         row.menuProvider = { [weak self, weak row] in
             guard let row else { return nil }

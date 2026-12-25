@@ -122,7 +122,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(second.workplace.mode, .ownCopy)
         XCTAssertEqual(second.workplace.copy?.path, copy.path, "its copy is made again where it was")
         XCTAssertTrue(FileManager.default.fileExists(atPath: copy.appendingPathComponent("README.md").path))
-        XCTAssertEqual(pane.workplaceLine, "shop · own copy · \(second.workplace.branch ?? "-")")
+        XCTAssertEqual(pane.folderContent, .init(folder: "shop", detail: "shop · own copy · \(second.workplace.branch ?? "-")"))
         XCTAssertEqual(AgentPaneLastChat.load()?.sessionID, sessionID, "still the last chat")
         try await paneSend("stream again", controller: controller, window: window)
         let answered = await paneWaitTurn(controller, timeout: 10)

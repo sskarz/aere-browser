@@ -1157,6 +1157,9 @@ public actor CodexAppServerClient: AgentChatClient {
         case "thread/tokenUsage/updated":
             guard (params["threadId"] as? String) == threadID, let tokens = params["tokenUsage"] as? [String: Any] else { return }
             changeUsage { AgentChatUsageParsing.applyCodexTokenUsage(tokens, to: &$0) }
+        case "thread/name/updated":
+            guard (params["threadId"] as? String) == threadID, let title = AgentChatSessionParsing.title(params["threadName"]) else { return }
+            continuation.yield(.title(title))
         case "account/rateLimits/updated":
             guard let limits = params["rateLimits"] as? [String: Any] else { return }
             changeUsage { AgentChatUsageParsing.mergeCodexRateLimits(limits, into: &$0.pools) }

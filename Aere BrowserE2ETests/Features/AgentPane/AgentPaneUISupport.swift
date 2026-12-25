@@ -809,11 +809,16 @@ extension AgentPaneE2ETests {
         let savedKeys = AgentPaneServices.keys
         AgentPaneServices.launcher = launcher
         AgentPaneServices.keys = keys
+        // The folders of chats without one: never among the real ones of this Mac.
+        let chatFolders = FileManager.default.temporaryDirectory.appendingPathComponent("aere-test-chats-\(UUID().uuidString)", isDirectory: true)
+        AgentChatFolders.rootOverride = chatFolders
         addTeardownBlock {
             MainActor.assumeIsolated {
                 // No Space left on its Agents side starts a chat with the real launcher on the next turn.
                 AereSettings.shared.defaults.removeObject(forKey: ProjectSides.key)
                 AgentPaneFeature.resetForTests()
+                AgentChatFolders.rootOverride = nil
+                try? FileManager.default.removeItem(at: chatFolders)
                 AgentPaneServices.launcher = savedLauncher
                 AgentPaneServices.keys = savedKeys
                 agentRig.restore()
@@ -892,20 +897,12 @@ extension AgentPaneE2ETests {
         return try XCTUnwrap(driver.findView(identifier: id, in: window), "no \(id)")
     }
 
-    /// Opens a composer menu (`add`, `model`, `options`, `agent`, `workIn`) by a real click on its button; returns the
-    /// menu. (2026-12-16) `workIn` has no chip of its own: it is + ▸ Folder.
+    /// Opens a composer menu (`add`, `model`, `options`, `agent`) or one of the folder line's under the box (`workIn` in a new
+    /// chat, `folder` in a started one, `workMode`) by a real click on its button; returns the menu.
     @discardableResult
     func paneOpenMenu(_ name: String, in window: NSWindow) throws -> AgentPaneMenuView {
         if let open = driver.findView(identifier: "aere.agentPane.menu", in: window) as? AgentPaneMenuView, open.name == name { return open }
-        if name == "workIn" {
-            _ = try paneOpenMenu("add", in: window)
-            paneClick(try paneFind("aere.agentPane.add.folder", in: window), in: window)
-            window.layoutIfNeeded()
-            let menu = try XCTUnwrap(driver.findView(identifier: "aere.agentPane.menu", in: window) as? AgentPaneMenuView, "the workIn menu opened")
-            XCTAssertEqual(menu.name, name)
-            return menu
-        }
-        let button = ["agent": "agentChip", "model": "modelChip"][name] ?? name
+        let button = ["agent": "agentChip", "model": "modelChip", "workIn": "workplace", "folder": "workplace", "workMode": "workplace.mode"][name] ?? name
         paneClick(try paneFind("aere.agentPane.\(button)", in: window), in: window)
         window.layoutIfNeeded()
         let menu = try XCTUnwrap(driver.findView(identifier: "aere.agentPane.menu", in: window) as? AgentPaneMenuView, "the \(name) menu opened")

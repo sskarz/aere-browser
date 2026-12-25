@@ -212,7 +212,7 @@ nonisolated enum AwayPhrase {
         return list.joined(separator: " ")
     }
 
-    private static func parts(of text: String, lowercased: Bool = true) -> [String] {
+    static func parts(of text: String, lowercased: Bool = true) -> [String] {
         (lowercased ? text.lowercased() : text).split { !$0.isLetter && !$0.isNumber }.map(String.init)
     }
 
@@ -220,7 +220,7 @@ nonisolated enum AwayPhrase {
     private static func isName(_ word: String) -> Bool { word.contains { $0.isNumber || $0.isUppercase } }
 
     /// "compare", "comparing" and "compared" alike; nil for short words ("the", "with").
-    private static func stem(_ word: String) -> String? {
+    static func stem(_ word: String) -> String? {
         guard word.count >= 5 else { return word.count == 4 && !["with", "from", "that", "this", "into", "have", "what"].contains(word) ? word : nil }
         return String(word.prefix(5))
     }

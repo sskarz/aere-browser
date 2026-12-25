@@ -1005,6 +1005,9 @@ public actor ACPClient: AgentChatClient {
             listedCommands = Set(commands.map { $0.name.lowercased() })
             continuation.yield(.commands(commands))
             if !hadUsage { askAntigravityUsage() }
+        case "session_info_update":
+            // (Agents send it for other facts of the session too: then it has no title.)
+            if let title = AgentChatSessionParsing.title(update["title"]) { continuation.yield(.title(title)) }
         case "usage_update":
             changeUsage { AgentChatUsageParsing.applyUsageUpdate(update, to: &$0) }
         case "plan":

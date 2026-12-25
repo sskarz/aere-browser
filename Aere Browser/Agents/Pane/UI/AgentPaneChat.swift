@@ -375,9 +375,16 @@ final class AgentPaneChat {
     let resumeIsLastChat: Bool
     /// (Project Spaces, step 1) Where the agent works: no folder, the picked folder, or its own copy (made in `start`).
     private(set) var workplace: AgentChatWorkplace
-    /// (Project Spaces, step 1) The chat's name (the pane's header, the sidebar's Chats): its first message (or the reopened chat's
-    /// title), one line.
+    /// (Project Spaces, step 1) The chat's name (the pane's header, the sidebar's Chats), one line: the best there is (`AgentChatTitle`).
     private(set) var title: String?
+    /// (2026-12-25) Where `title` comes from: a better source replaces it.
+    private(set) var titleSource = AgentChatTitle.Source.words
+    /// (2026-12-25) The first message went and a better name than its first words is on its way: the header and the sidebar show a
+    /// small pen until it is there.
+    private(set) var isNaming = false
+    private var naming: Task<Void, Never>?
+    /// How long the chat waits for the title of an agent that names its chats, before it asks the Mac's model.
+    static var agentTitleWait: TimeInterval = 6
     /// (Project Spaces, step 1) What `.starting` is doing, for the status line ("making its own copy…").
     private(set) var startingNote: String?
     /// (Project Spaces, step 1) The slot of the turn that runs or waits (`AgentRunSlots`).
@@ -407,6 +414,8 @@ final class AgentPaneChat {
     /// there), so its removal is taken from the client when the chat rests and run only when the chat really ends.
     private var keptFolder: URL?
     private var keptFolderCleanup: (@Sendable () -> Void)?
+    /// (2026-12-25) The folder of its own that a chat without a folder has (`AgentChatFolders`).
+    private var ownFolder: URL?
     /// While waking, the agent replays the transcript the chat already shows: those rows are dropped.
     private var isWaking = false
     /// Bumped for every client, so events of a closed one (a rested chat's old program) are never handled.
@@ -1245,7 +1254,10 @@ final class AgentPaneChat {
     /// first message names it). One the person gave it meanwhile stays, and a project's chat is still the same chat.
     private func dropReopenedName() {
         reopenFailed = true
-        if projectSpaceID == nil, title == reopenedName { title = nil }
+        if projectSpaceID == nil, title == reopenedName {
+            title = nil
+            titleSource = .words
+        }
     }
 
     /// `isProjectChat`: a project's coordinator or thread (its name comes with `resume`, from its own record).
@@ -1260,6 +1272,7 @@ final class AgentPaneChat {
                                               isProjectChat: isProjectChat)
         self.reopenedName = reopenedName
         self.title = reopenedName
+        if let resume, !isProjectChat, AgentChatNames.name(of: resume.id, kind: choice.kind) != nil { self.titleSource = .person }
         self.queueStyle = AgentPaneQueueStyle.of(choice.kind)
         AgentRunSlots.shared.chatOpened()
     }
@@ -1992,7 +2005,8 @@ final class AgentPaneChat {
             }
             let kit = await projectKit()
             guard phase == .starting else { return }
-            let client = try launcher.makeClient(for: choice.kind, model: model, projectFolder: workplace.workingFolder,
+            if workplace.mode == .none, projectSpaceID == nil { ownFolder = ownFolder ?? AgentChatFolders.folder(for: resume?.cwd) }
+            let client = try launcher.makeClient(for: choice.kind, model: model, projectFolder: workplace.workingFolder ?? ownFolder,
                                                  profileID: profileID, kit: kit)
             // A fresh start: nothing from an earlier agent stands for this one.
             usageBeforeWake = AgentChatUsage()
@@ -2021,7 +2035,7 @@ final class AgentPaneChat {
                     // (PR 4) A saved project chat shows its own transcript (with Aere's cards) rather than the replay.
                     hidesReplay = showsSavedEntries
                     // (Review) A saved folder that is gone (e.g. its own copy was removed) isn't sent: the chat's
-                    // working folder is (nil = where the agent was started). Aere's own temporary folders are made again.
+                    // working folder is (nil = where the agent was started). Aere's own chat folders are made again.
                     let cwd = resume.cwd.flatMap { path -> String? in
                         let folder = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
                         return AgentWorkplaceMemory.isFolder(path) || AgentChatResumeFolder.isAereChatFolder(folder) ? path : nil
@@ -2415,19 +2429,22 @@ final class AgentPaneChat {
         // (Codex's questions) Nor does an answer on a card name the chat, but it is work: it opens a resolved thread again.
         let isWork = setsTitle && !housekeeping
         let namesChat = isWork && from != Self.codexAnswerSource
+        // (2026-12-25) Until there is a better name. What the person typed names it, not what they pasted.
+        let named = typedWords.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 } ?? text
+        let firstWords = projectSpaceID == nil ? AgentChatTitle.words(of: named)
+            // Code marks (`cart.py`) read as noise in a title: agents, the coordinator above all, write them a lot.
+            : AgentAttentionCaption.singleLine(text.replacingOccurrences(of: "`", with: ""), limit: 80)
         if var last = unsavedLastChat {
             // The agent writes the session with this first prompt: from now on it can be reopened.
             unsavedLastChat = nil
-            let line = AgentAttentionCaption.singleLine(text, limit: AgentChatSessionParsing.maxTitleCharacters)
             // (Beta 34 fix) A name the person gave it before the first message stays.
-            if namesChat, !line.isEmpty, last.title?.isEmpty ?? true { last.title = line }
+            if namesChat, !firstWords.isEmpty, last.title?.isEmpty ?? true { last.title = firstWords }
             AgentPaneLastChat.save(last)
         }
-        if namesChat { rememberTitle(text) }
-        if namesChat, title == nil {
-            // Code marks (`cart.py`) read as noise in a title: agents, the coordinator above all, write them a lot.
-            let line = AgentAttentionCaption.singleLine(text.replacingOccurrences(of: "`", with: ""), limit: 80)
-            if !line.isEmpty { title = line }
+        if namesChat { rememberTitle(firstWords) }
+        if namesChat, title == nil, !firstWords.isEmpty {
+            title = firstWords
+            if projectSpaceID == nil { findName(for: named) }
         }
         // (Coordinator inbox) Cards kept while the coordinator chat wasn't there come first.
         if isCoordinator { ProjectInbox.coordinatorReady(self) }
@@ -2620,28 +2637,79 @@ final class AgentPaneChat {
         if let session = agentSessionID ?? resume?.id { AgentPaneRecentChats.retitle(session, kind: choice.kind, to: line) }
         if unsavedLastChat != nil { unsavedLastChat?.title = line }
         // (Managing things) Earlier chats, the agent's own list, has only the agent's title: the name is kept beside it.
-        isNamedByPerson = true
+        titleSource = .person
+        endNaming()
         keepName()
         if projectSpaceID != nil { ProjectCoordinator.persist(self) }
         ProjectSpaces.changed()
         onChange?(.name)
     }
 
-    /// (Managing things) The person named it: its first message no longer does.
-    private var isNamedByPerson = false
+    // MARK: Its name (2026-12-25)
+
+    /// The chat was just named by the first words of `message`: looks for a better name. An agent known to name its chats gets a
+    /// little time; without its title (and at once for other agents) the Mac's own model is asked. A short message is a good name.
+    private func findName(for message: String) {
+        namingMessage = message
+        guard message.split(whereSeparator: \.isWhitespace).count > AgentChatTitle.shortWords else { return }
+        let agentNames = AgentChatTitles.namesChats(choice.kind)
+        guard agentNames || AgentChatTitles.canAsk else { return }
+        isNaming = true
+        naming?.cancel()
+        naming = Task { [weak self] in
+            if agentNames { try? await Task.sleep(for: .seconds(Self.agentTitleWait)) }
+            guard !Task.isCancelled else { return }
+            let title = await AgentChatTitles.ask(about: message)
+            guard let self, !Task.isCancelled else { return }
+            // (`take` cancels this task only for a better name.)
+            if let title, self.titleSource < .onDevice {
+                self.take(title, from: .onDevice)
+            } else {
+                self.endNaming()
+                ProjectSpaces.changed()
+                self.onChange?(.name)
+            }
+        }
+    }
+
+    /// The message the chat was named by (an agent's title that only repeats it says nothing new).
+    private var namingMessage: String?
+    /// The first message, in a chat opened again.
+    private var firstWords: String? {
+        for entry in entries { if case .user(let text, _) = entry.kind { return text } }
+        return nil
+    }
+
+    private func endNaming() {
+        isNaming = false
+        naming?.cancel()
+        naming = nil
+    }
+
+    /// A name that isn't the person's: kept unless a better one is there.
+    private func take(_ name: String, from source: AgentChatTitle.Source) {
+        guard projectSpaceID == nil, source >= titleSource else { return }
+        let wasNaming = isNaming
+        titleSource = source
+        endNaming()
+        guard name != title || wasNaming else { return }
+        title = name
+        if let session = agentSessionID ?? resume?.id { AgentPaneRecentChats.retitle(session, kind: choice.kind, to: name) }
+        if unsavedLastChat != nil { unsavedLastChat?.title = name }
+        ProjectSpaces.changed()
+        onChange?(.name)
+    }
 
     /// The name is kept with the agent's id of the chat (`AgentChatNames`, for Earlier chats), as soon as there is one.
     private func keepName() {
-        guard isNamedByPerson, projectSpaceID == nil, let title, let id = agentSessionID ?? resume?.id else { return }
+        guard titleSource == .person, projectSpaceID == nil, let title, let id = agentSessionID ?? resume?.id else { return }
         AgentChatNames.set(title, of: id, kind: choice.kind)
     }
 
-    /// (Session history) The last chat gets the first message as its title when it has none yet.
-    private func rememberTitle(_ text: String) {
+    /// (Session history) The last chat gets the first message's words as its title when it has none yet.
+    private func rememberTitle(_ line: String) {
         guard let agentSessionID, var last = AgentPaneLastChat.load(), last.sessionID == agentSessionID,
-              last.title?.isEmpty ?? true else { return }
-        let line = AgentAttentionCaption.singleLine(text, limit: AgentChatSessionParsing.maxTitleCharacters)
-        guard !line.isEmpty else { return }
+              last.title?.isEmpty ?? true, !line.isEmpty else { return }
         last.title = line
         AgentPaneLastChat.save(last)
     }
@@ -3761,6 +3829,10 @@ final class AgentPaneChat {
             commands = list
             startSkillWatch()
             onChange?(.options)
+        case .title(let raw):
+            guard let name = AgentChatTitle.fromAgent(raw, agentName: choice.displayName, message: namingMessage ?? firstWords) else { break }
+            AgentChatTitles.named(choice.kind)
+            take(name, from: .agent)
         case .turnEnded:
             // `prompt`'s answer ends the turn; this marks where its events end in the stream (#1747).
             clientSendsTurnEnded = true
@@ -4655,6 +4727,7 @@ final class AgentPaneChat {
     func close() {
         guard phase != .closed else { return }
         closeCount += 1
+        endNaming()
         stopSkillWatch()
         if let waiter = projectServersWaiter {
             // The card stays in the transcript, no longer waiting.
@@ -4709,7 +4782,11 @@ final class AgentPaneChat {
         clientGeneration += 1
         eventsTask?.cancel()
         eventsTask = nil
-        let removal = keptFolderCleanup
+        let earlier = keptFolderCleanup, own = ownFolder
+        let removal: @MainActor () -> Void = {
+            earlier?()
+            if let own { AgentChatFolders.closed(own) }
+        }
         keptFolderCleanup = nil
         if let client {
             self.client = nil
@@ -4726,11 +4803,11 @@ final class AgentPaneChat {
                     limit.cancel()
                 }
                 await client.close()
-                removal?()
+                removal()
                 self.closingClients -= 1
             }
         } else {
-            removal?()
+            removal()
         }
         releaseSession()
     }

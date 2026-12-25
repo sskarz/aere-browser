@@ -6723,6 +6723,15 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `testBackForwardAndHibernationRestoreTheLookOfEachSite`; both directions by hand in a virtual Mac.
 - **Lesson:** A setting of the web view changed during a navigation reaches the page that leaves, not the one that comes back from the cache. Apply it again once that page is there (see also 1190).
 
+### 2429. A chat was called what was typed, and worked in a folder nobody picked (2026-12-25)
+- **Area:** Agent chats: header, new chat box, sidebar
+- **Symptom:** The title was the whole prompt, cut. The header said "folder · ready", and a new chat silently used the folder picked for an earlier one, with nothing to press to change it.
+- **Root Cause:** Agents' own titles arrived (ACP's `session_info_update`) and were dropped as unknown. The last folder was applied to every new chat, and its picker was two levels down in the + menu. Without a folder the agent's files went to a temporary folder that was deleted with every close.
+- **Files / Symbols:** `ACPClient.sessionUpdate`, `AgentChatTitle`, `AgentPaneFolderLine`, `AgentPaneController.forgetPickedFolder`, `AgentChatFolders`.
+- **Fix / Mitigation:** The best name wins: the person's, the agent's, the on-device model's, the first words. The folder is under the message box, empty until one is picked. The header has only the name. Files of a chat without a folder stay until it is deleted.
+- **Verification:** `AgentChatTitleUnitTests`, `testACPAgentsNameTheirChats`, `testTheHeaderIsOneRowAndALongNameGivesWay`, `testTheFolderLineIsUnderTheMessageBox`, `testTheAgentsTitleNamesTheChat`.
+- **Lesson:** Log what a protocol sends that Aere doesn't read; something people ask for may already be there. What decides where an agent writes is never set silently: show it where the message is written, and let the person choose.
+
 ### 2430. A Mac in the list that couldn't be pressed (2026-12-24)
 - **Area:** Settings ▸ Your Machines
 - **Symptom:** The Mac mini was listed "On your Tailscale" with a picture of an iMac and no button. The person asked how to connect. The same sentence stood in the row and under it.
