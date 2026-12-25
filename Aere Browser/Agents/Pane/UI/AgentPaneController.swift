@@ -2162,9 +2162,8 @@ final class AgentPaneController {
         shownProfileID = profile
         if isOtherProfile { refreshRecent() }
         // (Agents redesign PR 2) A new chat box started for another Space starts again for this one (a project's thread,
-        // or an ordinary chat). (2026-12-25) For another profile's too: the chat would go on with that one's sign-ins and memory.
-        if let chat, chat.isDisposableWhenEmpty,
-           chat.projectSpaceID != currentProjectSpaceID || (isOtherProfile && chat.isNewChat && chat.projectSpaceID == nil && chat.profileID != profile) {
+        // or an ordinary chat).
+        if let chat, chat.isDisposableWhenEmpty, chat.projectSpaceID != currentProjectSpaceID {
             if coordinatorIsElsewhere, !threadBoxRequested {
                 // (2026-12-16, review) Nor does it become a stray thread of a project whose coordinator is in another window.
                 closeChat(chat, ask: false, reselect: false)
@@ -2172,6 +2171,15 @@ final class AgentPaneController {
             } else {
                 restartNewChat()
             }
+        } else if isOtherProfile, let chat, chat.isNewChat, chat.projectSpaceID == nil, chat.profileID != profile {
+            // (2026-12-25) For another profile's too, as it was set: it would go on with that one's sign-ins and memory.
+            let picks = chat.shownPicks, mode = chat.modeOfFirstMessage
+            leavesKeyboard = !hasFocus
+            defer { leavesKeyboard = false }
+            restartNewChat()
+            guard let next = self.chat, next !== chat else { return }
+            next.carryPicks(picks)
+            if let mode { next.mustStart(in: mode) }
         }
     }
 

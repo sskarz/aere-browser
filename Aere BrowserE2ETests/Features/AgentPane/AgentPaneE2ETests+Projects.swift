@@ -637,9 +637,11 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { titles().count == 2 }
         XCTAssertEqual(titles(), ["Plan my trip", "Home notes"])
 
+        let panes = controller.agentPaneController
+        window.makeFirstResponder(nil)
         controller.switchToSpace(work.space.id)
         XCTAssertEqual(titles(), ["Work plan"], "neither the open chat nor the saved ones of the other profile")
-        let panes = controller.agentPaneController
+        XCTAssertFalse(panes.hasFocus, "the keyboard stays where it was")
         XCTAssertEqual(panes.chat?.isNewChat, true)
         XCTAssertEqual(panes.chat?.profileID, work.profile.id, "what is written here is a chat of this profile")
 
