@@ -103,7 +103,11 @@ And in the app:
 - **Chats outside projects** come with the project list, the one used last first, 200 at most (`RemoteProjects.chats`). After the first time only what
   changed travels (`changedChats`). `PhoneLink.plainChats` is nil for a Mac whose Aere says none to a phone (beta 50 and before). A chat that isn't
   open on the Mac has its messages with its agent: looking at it opens it there, as a press on its row would, with nothing coming forward
-  (`RemoteHostProjects.open`). A new chat gets its id from the phone and is in the list at once (`startChat`).
+  (`RemoteHostProjects.open`): only in a window that is there, two at a time, and one that can't be opened says why and leaves no chat behind.
+  A look isn't a use: it never starts a new session and doesn't change which agent a new chat starts with (`AgentPaneChat.isOnlyRead`).
+  A new chat gets its id from the phone and is in the list at once (`startChat`). If its first message doesn't arrive, it stays there as "Not sent"
+  (also while the message is changed, `PhoneMac.unstarted`), and the next message to it starts it. The chat in the Mac's list means that the first
+  message did arrive: it isn't sent again.
 - **What the person wrote isn't lost.** Half-written messages (`drafts`) and messages that didn't arrive (`undelivered`) are kept with the Mac in
   the app's own file, also when that Mac is set up again. (Two Aeres of one account on one Mac, a released and a Dev one, count as the same: the
   newer setup takes the other's place.) Half-given answers are
