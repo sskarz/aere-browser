@@ -162,6 +162,25 @@ final class AgentChatTitleUnitTests: AereUnitTestCase {
         XCTAssertTrue(AgentChatFolders.isOurs(made), "a chat of another folder gets one of its own here")
     }
 
+    /// Claude Code keeps a folder for every folder it was started in: the chats nobody sees share one, and nobody else gets it.
+    func testChatsNobodySeesShareAFolderThatStays() throws {
+        _ = try chatsRoot()
+        let one = try XCTUnwrap(AgentChatFolders.folder(for: nil, isUnseen: true)), other = try XCTUnwrap(AgentChatFolders.folder(for: nil, isUnseen: true))
+        XCTAssertEqual(one.path, other.path)
+        XCTAssertTrue(isThere(one) && AgentChatFolders.isOurs(one))
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: one.path)[.posixPermissions] as? Int, 0o700)
+        // The first closes while the other still works there.
+        AgentChatFolders.closed(one)
+        AgentChatFolders.deleted([one.path])
+        XCTAssertTrue(isThere(one))
+        for cwd in [nil, one.path] {
+            let own = try XCTUnwrap(AgentChatFolders.folder(for: cwd))
+            XCTAssertNotEqual(own.lastPathComponent, one.lastPathComponent, "a chat somebody talks in has one of its own")
+            AgentChatFolders.closed(own)
+            XCTAssertFalse(isThere(own))
+        }
+    }
+
     func testAPickedFolderIsListedAsRecent() throws {
         AgentWorkplaceMemory.resetForTests()
         addTeardownBlock { MainActor.assumeIsolated { AgentWorkplaceMemory.resetForTests() } }

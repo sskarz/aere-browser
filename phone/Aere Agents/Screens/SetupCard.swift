@@ -20,6 +20,8 @@ enum Setup: Hashable {
     case own
     /// Where a chat runs can't be changed: a new one there instead.
     case again
+    /// How full a chat is, and what is left of its agent's plan.
+    case usage
 }
 
 extension RemoteOption {
@@ -108,7 +110,10 @@ struct WhereLine: View {
     var isOwnCopy: Bool?
     /// The next new chat: all of it can be picked.
     var isNew = false
+    /// The chat it is about. Nil: a new one.
+    var chat: UUID?
     @Binding var setup: Setup?
+    @State private var width: CGFloat = 0
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
@@ -134,19 +139,37 @@ struct WhereLine: View {
                 if folder != nil, let isOwnCopy {
                     part(isNew ? .own : .again, hint: isNew ? "Picks whose files it changes" : "Offers a new chat here") {
                         PenMark(isOwnCopy ? .copy : .here, side: 16, weight: 2.4)
-                        Text(isOwnCopy ? "Own copy" : "Your files").contentTransition(.opacity)
+                        if !isTight { Text(isOwnCopy ? "Own copy" : "Your files").contentTransition(.opacity) }
                     }
                     .foregroundStyle(Color.ink)
+                    .accessibilityLabel(isOwnCopy ? "Own copy" : "Your files")
                     .layoutPriority(1)
                     .transition(.opacity)
                 }
+                if let chat, showsUsage {
+                    Spacer(minLength: 0)
+                    // Where the names need the room the ring says it alone.
+                    UsageButton(link: link, chat: chat, hasWords: textSize <= .xLarge && width > (folder != nil && isOwnCopy != nil ? 390 : 300), setup: $setup).fixedSize().transition(.opacity)
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             .padding(.leading, 4)
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .animation(.fade, value: link.id)
             .animation(.fade, value: folder)
             .animation(.fade, value: isOwnCopy)
+            .animation(.fade, value: showsUsage)
         }
+    }
+
+    /// Large letters on a narrow phone: the names of the Mac and the folder need the room, and the symbol says whose files.
+    private var isTight: Bool { textSize > .xLarge && width < 480 }
+
+    /// Something is known of it.
+    private var showsUsage: Bool {
+        guard let link, let chat, link.saysUsage else { return false }
+        return link.fullness(of: chat) != nil || link.usage(of: link.thread(chat)?.agent ?? "")?.limits.isEmpty == false
     }
 
     private func part(_ asks: Setup, hint: String, @ViewBuilder label: () -> some View) -> some View {
@@ -313,6 +336,7 @@ struct SetupCard: View {
             case .mac: macs
             case .folder: places
             case .own: own
+            case .usage: if let link, let chat { UsageOfChat(link: link, chat: chat) }
             case .again:
                 row("New chat here", isPicked: false) { PenMark(.write, side: 21) } action: {
                     setup = nil
@@ -374,7 +398,7 @@ struct SetupCard: View {
         let isPicked = app.addressee == to
         return Button { choose(to) } label: {
             VStack(spacing: 5) {
-                WhoMark(to: to, side: 22)
+                WhoMark(to: to, side: 22).overlay(alignment: .topTrailing) { NearlyOut(to: to).offset(x: 17, y: -4) }
                 Text(verbatim: app.name(of: to)).font(.system(.caption, design: .rounded, weight: .bold)).lineLimit(1).fixedSize()
             }
             .padding(.horizontal, 5)
@@ -384,11 +408,15 @@ struct SetupCard: View {
         }
         .buttonStyle(.press)
         .animation(.fade, value: isPicked)
+        .accessibilityValue(scarcity(of: to) ?? "")
         .accessibilityAddTraits(isPicked ? .isSelected : [])
     }
 
+    /// "92% used", once little is left.
+    private func scarcity(of to: Addressee) -> String? { app.scarce(to)?.line() }
+
     private func line(_ to: Addressee) -> some View {
-        row(app.name(of: to), isPicked: app.addressee == to) { WhoMark(to: to, side: 22) } action: { choose(to) }
+        row(app.name(of: to), note: scarcity(of: to), isPicked: app.addressee == to) { WhoMark(to: to, side: 22) } action: { choose(to) }
     }
 
     /// Without more to pick or to say that was all.
@@ -629,7 +657,7 @@ private struct ThinkLine: View {
 }
 
 /// What it may do by itself, where all of it fits beside each other. A blot of ink runs to the one that is picked.
-private struct ModeLine: View {
+struct ModeLine: View {
     let option: RemoteOption
     let pick: (String) -> Void
     @Namespace private var blot
@@ -706,6 +734,7 @@ private struct WithSetupCard: ViewModifier {
         case .who, .mac, .again: 0.12
         case .folder: 0.45
         case .own: 0.75
+        case .usage: 0.94
         }
     }
 }

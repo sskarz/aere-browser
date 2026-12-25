@@ -174,7 +174,23 @@ public final class PhoneDemo: @unchecked Sendable {
             guard let state = streams[one.id]?.chat.state, var row = thread(one.id, state.title, minutes: 0) else { return nil }
             (row.agent, row.agentName, row.since) = (state.agent, state.agentName, one.since)
             return row
-        }, takesPicks: true)
+        }, takesPicks: true, saysUsage: true)
+    }
+
+    // MARK: Usage
+
+    private static func limits(of agent: String) -> RemoteUsage {
+        func hours(_ hours: Double) -> Date { Date(timeIntervalSince1970: ((Date().timeIntervalSince1970 / 600).rounded() + hours * 6) * 600) }
+        func plan(_ name: String, _ short: Double, _ week: Double) -> RemoteUsage.Limits {
+            .init(id: "plan", name: name, meters: [.init(id: "short", name: "5-hour limit", used: short, resetsAt: hours(2.5)), .init(id: "week", name: "Weekly limit", used: week, resetsAt: hours(76))])
+        }
+        return agent == "codex" ? RemoteUsage(agent: agent, limits: [plan("ChatGPT Plus plan", 0.84, 0.35)]) : RemoteUsage(agent: agent, plan: "Claude Max", limits: [plan("Plan usage", 0.31, 0.12)])
+    }
+
+    /// The more is said in it the fuller it is.
+    private func sayUsage(of chat: UUID) {
+        guard let chat = streams[chat]?.chat else { return }
+        line?.send(.usage(RemoteUsage(agent: chat.state.agent, chat: chat.id, full: min(0.96, 0.18 + 0.08 * Double(chat.entries.count)))))
     }
 
     /// The list goes out when something in it changed.
@@ -194,6 +210,10 @@ public final class PhoneDemo: @unchecked Sendable {
             guard let chat = streams[id]?.chat else { line?.send(.gone(chat: id)); return }
             line?.send(.chat(most.map { chat.ending($0) } ?? chat))
             sayOptions(of: id)
+            sayUsage(of: id)
+        case .usage:
+            line?.send(.usage(RemoteUsage(agent: "codex", isComing: true)))
+            queue.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.line?.send(.usage(Self.limits(of: "codex"))) }
         case .folders(let id, let path): line?.send(.folders(id: id, Self.folders(path)))
         case .option(let press, let chat, let option, let value):
             var options = options(of: chat)
@@ -287,6 +307,7 @@ public final class PhoneDemo: @unchecked Sendable {
                 chat.state.turnSeconds = nil
             }
             say(text, kind: "agent", in: id)
+            sayUsage(of: id)
         }
     }
 
@@ -324,6 +345,7 @@ public final class PhoneDemo: @unchecked Sendable {
                     demo.said = nil
                     demo.sayProjects()
                     demo.sayUsual()
+                    send(.usage(PhoneDemo.limits(of: "claude")))
                 }
             }
         }
