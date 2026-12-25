@@ -59,7 +59,11 @@ private struct Holds: ViewModifier {
     private final class Last { var frame = CGRect.zero }
 
     func body(content: Content) -> some View {
+        let names = acts().map(\.name)
         content
+            // It is gone, or it can't be done any more: the card would stand there for something else.
+            .onChange(of: names) { if let held, held == app.held?.id, names.isEmpty || app.held?.asks == nil && names != app.held?.acts.map(\.name) { app.lapsed = held } }
+            .onDisappear { if let held, held == app.held?.id { app.lapsed = held } }
             .scaleEffect(held != nil && held == app.held?.id && !isCalm ? 1.02 : 1)
             .animation(Feel.panel.moving(isCalm), value: app.held?.id)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { last.frame = $0 }
@@ -151,6 +155,7 @@ struct HoldCard: View {
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape) { close() }
+        .onChange(of: app.lapsed) { if app.lapsed == held.id { close() } }
     }
 
     /// Under the finger, inside the screen, and on one side of the bend of a half open phone.

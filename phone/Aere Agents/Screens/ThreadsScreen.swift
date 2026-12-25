@@ -78,8 +78,10 @@ private struct ThreadRow: View {
     private static let fence = /\s*```(\w*\n|(swift|tsx?|jsx?|json|html|css|python|py|sh|bash|zsh|diff|yaml|toml|sql|rust|go|ruby|java|kotlin|text)\s)?\s*/
 
     /// An agent's last words, without the marks of code and bold ones. What it asks stays as it is: it may be a command.
+    /// (Not all of a long answer: VoiceOver would read it to its end.)
     private var line: String {
-        thread.group == "needsYou" ? thread.line : thread.line.replacing(Self.fence, with: " ").replacing("`", with: "").replacing(/\*\*(\S|\S.*?\S)\*\*/) { $0.1 }
+        let line = String(thread.line.prefix(300))
+        return thread.group == "needsYou" ? line : line.replacing(Self.fence, with: " ").replacing("`", with: "").replacing(/\*\*(\S|\S.*?\S)\*\*/) { $0.1 }
     }
 
     private var isLarge: Bool { textSize.isAccessibilitySize }

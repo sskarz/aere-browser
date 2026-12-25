@@ -135,6 +135,8 @@ final class AppModel {
     private var askingNow: Asking?
     /// What a finger rests on offers this (`HoldCard`).
     var held: Held?
+    /// The one that is over: what it was about is gone, or something else now.
+    var lapsed: UUID?
     var naming: Naming?
     /// What is typed there.
     var newName = ""
