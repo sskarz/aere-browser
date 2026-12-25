@@ -499,6 +499,34 @@ final class RemoteHandshakeUnitTests: XCTestCase {
         XCTAssertNil(RemoteWire.read(RemoteProjects.self, from: Data(#"{"projects":[]}"#.utf8))?.takesPicks)
     }
 
+    func testUsageInWords() {
+        XCTAssertEqual([0, 0.004, 0.314, 0.9949, 0.999, 1].map(RemoteUsageText.percent), ["0%", "<1%", "31%", "99%", "99%", "100%"])
+        XCTAssertEqual([0, 0.004, 0.314, 0.9949, 0.999, 1].map { RemoteUsageText.percent(RemoteUsageText.inSteps($0)) }, ["0%", "<1%", "31%", "99%", "99%", "100%"])
+        XCTAssertEqual([0.79, 0.8, 0.95].map { RemoteUsageText.tone($0) }, [.calm, .low, .out])
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func meter(_ used: Double?, _ text: String? = nil, resets: Double? = nil, isReached: Bool? = nil) -> RemoteUsage.Meter {
+            RemoteUsage.Meter(id: "m", name: "Limit", used: used, text: text, resetsAt: resets.map { now.addingTimeInterval($0) }, isReached: isReached)
+        }
+        XCTAssertEqual(meter(0.31).line(now), "31% used")
+        XCTAssertEqual(meter(0.31, "$12.40 of $40.00").line(now), "31% used \u{B7} $12.40 of $40.00")
+        XCTAssertEqual(meter(nil, isReached: true).line(now), "limit reached")
+        XCTAssertNotNil(meter(0.9, resets: 60).resets(now))
+        // It has begun anew: what was used of the one before says nothing, and isn't guessed.
+        let over = meter(0.97, resets: -60)
+        XCTAssertEqual(over.line(now), "")
+        XCTAssertNil(over.resets(now))
+        XCTAssertEqual(over.tone(now), .calm)
+        func usage(_ meters: RemoteUsage.Meter...) -> RemoteUsage { RemoteUsage(agent: "claude", limits: [.init(id: "plan", meters: meters)]) }
+        XCTAssertEqual(usage(meter(0.1), meter(0.85), over).tone(now), .low)
+        XCTAssertEqual(usage(meter(0.1), meter(0.2, isReached: true)).tone(now), .out)
+        XCTAssertEqual(usage().tone(now), .calm)
+        // Over the line and back, also from an Aere that says less.
+        let whole = RemoteEvent.usage(RemoteUsage(agent: "codex", plan: "Plus", limits: [.init(id: "plan", name: "Plan", meters: [meter(0.5, resets: 60)])]))
+        XCTAssertEqual(RemoteWire.read(RemoteEvent.self, from: RemoteWire.line(whole)), whole)
+        XCTAssertEqual(RemoteWire.read(RemoteRequest.self, from: RemoteWire.line(RemoteRequest.usage)), .usage)
+        XCTAssertNil(RemoteWire.read(RemoteProjects.self, from: Data(#"{"projects":[]}"#.utf8))?.saysUsage)
+    }
+
     /// A phone on the road hears of the chats that changed, not of all of them again.
     func testAPhoneHearsOnlyWhatChangedInTheChats() {
         func chat(_ title: String, _ line: String = "", id: UUID = UUID()) -> RemoteThread { RemoteThread(id: id, title: title, agent: "claude", agentName: "Claude Code", line: line) }

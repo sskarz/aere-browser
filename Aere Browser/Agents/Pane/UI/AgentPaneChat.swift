@@ -3926,6 +3926,7 @@ final class AgentPaneChat {
         case .background(let tasks, let inTurn):
             backgroundChanged(tasks: tasks, inTurn: inTurn)
         case .usage(let reported):
+            RemoteHostUsage.heard(reported, before: usage, from: choice.kind)
             let next = reported.filled(from: usageBeforeWake)
             usageBeforeWake = usageBeforeWake.dropping(whatIsIn: reported)
             guard next != usage else { return }

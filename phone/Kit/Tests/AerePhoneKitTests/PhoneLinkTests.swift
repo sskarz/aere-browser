@@ -743,6 +743,87 @@ final class PhoneLinkTests: XCTestCase {
         XCTAssertFalse(mac.requests.contains { if case .folders = $0 { true } else { false } }, "it is not even asked")
     }
 
+    private func limits(_ agent: String, _ used: Double?, isComing: Bool? = nil) -> RemoteUsage {
+        RemoteUsage(agent: agent, limits: used.map { [.init(id: "plan", name: "Plan", meters: [.init(id: "week", name: "Weekly limit", used: $0)])] } ?? [], isComing: isComing)
+    }
+
+    /// What an agent said is there with the app opened again, also while that Mac is away.
+    @MainActor func testUsageIsAskedForWhileItIsOnScreen() async throws {
+        let mac = FakeMac(), keys = InMemoryPhoneKeys(), link = known(mac, keys: keys)
+        mac[\.usage] = [limits("claude", 0.31), limits("codex", nil, isComing: true)]
+        func asked() -> Int { mac.requests.filter { $0 == .usage }.count }
+        XCTAssertFalse(link.saysUsage)
+        link.wake()
+        await wait("on") { link.isFresh }
+        XCTAssertTrue(link.saysUsage)
+        XCTAssertEqual(asked(), 0, "nobody looks at it")
+        XCTAssertFalse(link.looksForUsage(of: "claude"))
+
+        let page = Task { await link.followUsage() }
+        await wait("limits") { link.usage(of: "claude") != nil }
+        XCTAssertEqual(link.usage(of: "claude")?.limits.first?.meters.first?.used, 0.31)
+        XCTAssertNil(link.usage(of: "codex"))
+        XCTAssertTrue(link.looksForUsage(of: "codex"))
+        mac.send(.usage(limits("codex", nil)))
+        await wait("nothing to say") { !link.looksForUsage(of: "codex") }
+        XCTAssertEqual(link.usage(of: "codex")?.limits, [])
+        // Asked anew: what is known stays meanwhile.
+        mac.send(.usage(RemoteUsage(agent: "claude", isComing: true)))
+        await wait("asking") { link.looksForUsage(of: "claude") }
+        XCTAssertEqual(link.usage(of: "claude")?.limits.count, 1)
+        // The line comes back with the page open.
+        let before = asked()
+        mac.drop()
+        await wait("asked again") { asked() > before }
+        page.cancel()
+        await wait("left") { !link.looksForUsage(of: "pi") }
+
+        let kept = try JSONDecoder().decode(PhoneMac.self, from: JSONEncoder().encode(link.kept))
+        XCTAssertEqual(PhoneLink(kept, world: mac.world(keys)).usage(of: "claude")?.limits.count, 1)
+        link.sleep()
+        mac[\.usage] = nil
+        link.wake()
+        await wait("an older Aere") { link.isFresh }
+        XCTAssertFalse(link.saysUsage)
+        XCTAssertNil(link.usage(of: "claude"))
+    }
+
+    @MainActor func testHowLimitsAreNamed() {
+        func group(_ name: String, _ meters: (String, Double)...) -> RemoteUsage.Limits { .init(id: name, name: name, meters: meters.map { .init(id: $0.0, name: $0.0, used: $0.1) }) }
+        let claude = RemoteUsage(agent: "claude", plan: "Claude Max", limits: [group("Plan usage", ("5-hour limit", 0.3), ("Weekly limit", 0.2)), group("Opus weekly", ("Weekly limit", 0.85))])
+        XCTAssertEqual(claude.title, "Claude Max")
+        XCTAssertEqual(claude.rows.map(\.name), ["5-hour limit", "Weekly limit", "Opus weekly"])
+        XCTAssertEqual(claude.rows.map(\.heading), [nil, nil, nil])
+        XCTAssertEqual(claude.scarce()?.used, 0.85)
+        let codex = RemoteUsage(agent: "codex", limits: [group("ChatGPT Plus plan", ("5-hour limit", 0.3), ("Weekly limit", 0.2))])
+        XCTAssertEqual(codex.title, "ChatGPT Plus plan")
+        XCTAssertEqual(codex.rows.map(\.heading), [nil, nil])
+        XCTAssertNil(codex.scarce())
+        // Two families of models with the same limits each.
+        let two = RemoteUsage(agent: "antigravity", limits: [group("Gemini", ("5-hour limit", 0.96), ("Weekly limit", 0.2)), group("Claude", ("5-hour limit", 0.9), ("Weekly limit", 0.2))])
+        XCTAssertNil(two.title)
+        XCTAssertEqual(two.rows.map(\.heading), ["Gemini", nil, "Claude", nil])
+        XCTAssertEqual(Set(two.rows.map(\.id)).count, 4)
+        XCTAssertEqual(two.scarce()?.used, 0.96)
+    }
+
+    @MainActor func testHowFullAChatIs() async {
+        let mac = FakeMac(), link = known(mac)
+        mac[\.usage] = []
+        link.wake()
+        await wait("on") { link.isFresh }
+        link.watch(chat)
+        mac.send(.usage(RemoteUsage(agent: "claude", chat: chat, full: 0.42)))
+        await wait("full") { link.fullness(of: chat) == 0.42 }
+        XCTAssertNil(link.usage(of: "claude"), "that is the chat\u{2019}s, not the plan\u{2019}s")
+        link.unwatch(chat)
+        XCTAssertNil(link.fullness(of: chat))
+        mac.send(.usage(RemoteUsage(agent: "claude", chat: chat, full: 0.5)))
+        mac.send(.usage(limits("claude", 0.1)))
+        await wait("the next one") { link.usage(of: "claude") != nil }
+        XCTAssertNil(link.fullness(of: chat), "nobody looks at it any more")
+    }
+
     /// Nobody had chatted with it there yet: that Mac asks the agent now.
     @MainActor func testWhatAnAgentOffersMayStillBeComing() async {
         let mac = FakeMac(), link = known(mac)

@@ -125,6 +125,7 @@ And in the app:
   (`RemoteAgent.isSignedOut`): Settings ▸ AI Agents says so, the phone's chip reads "Sign in to Codex", and it is asked again once it is signed
   in. That can be out of date, so Send stays on. OpenCode isn't asked where a key for it is saved in Aere: reading that would put macOS'
   Touch ID question on a Mac where nobody may be. A chat never starts with another agent than the one picked.
+- **Usage and limits** are the Mac's Inkwell on the phone: [how it works](inkwell.md#on-the-iphone).
 - **Only what Aere understands can be picked from a phone**: model, thinking and mode. Another option of an agent's may be a permission too
   (Copilot has one that allows everything), so the Mac doesn't send those. Of the modes, those whose name says that they ask, and the one new
   chats start in anyway (`mayBePickedFromAfar`); one Aere doesn't know stays at the Mac, and so does "Your Codex config", which may say never.
@@ -207,4 +208,4 @@ digits, a wrong machine at the Mac's address, large chats, new session keys in t
 setup keys. The Mac's side: `RemoteHostUnitTests`, `RemoteKitUnitTests`, `RemoteSetupUnitTests`, `RemoteCardUnitTests`.
 
 Pictures of one page without touching the screen (Debug builds): `xcrun simctl launch <device> com.sanskarthapa.Aere-Agents -demo YES -page
-ask`; also `projects`, `needs`, `side`, `search`, `who`, `mac`, `folder`, `project`, `threads`, `thread`, `chat`, `question`, `write`, `setUp`, `macs`.
+ask`; also `projects`, `needs`, `side`, `search`, `who`, `mac`, `folder`, `project`, `threads`, `thread`, `chat`, `question`, `write`, `usage`, `setUp`, `macs`.

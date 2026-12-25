@@ -1,0 +1,121 @@
+//
+//  RemoteHostUsage.swift
+//  Aere Browser
+//
+//  (iPhone, 2026-12-25) How much of each agent's plan is used, for the phone (docs/features/inkwell.md, "On the iPhone"). The same numbers the
+//  Inkwell menu shows, from whichever chat here heard them last. An agent nobody used for a while is asked itself, out of sight and with
+//  nothing said to a model.
+//
+
+import AereAgentKit
+import Foundation
+
+@MainActor
+enum RemoteHostUsage {
+    private struct Known {
+        var plan: String?
+        var limits: [RemoteUsage.Limits]
+        var at: Date
+    }
+    private static var known: [AgentPaneAgentKind: Known] = [:]
+    /// Being asked, or about to be.
+    private static var asking: Set<AgentPaneAgentKind> = []
+    private static var toAsk: [AgentPaneAgentChoice] = []
+    private static var askedAt: [AgentPaneAgentKind: Date] = [:]
+    /// (Tests) Off there, as `RemoteHostOptions.asksInTests`.
+    static var asksInTests = false
+
+    // MARK: What travels
+
+    /// Without the account: only the name of its plan.
+    static func wire(_ usage: AgentChatUsage) -> (plan: String?, limits: [RemoteUsage.Limits]) {
+        let limits = usage.pools.filter { !$0.meters.isEmpty }.map { pool in
+            RemoteUsage.Limits(id: pool.id, name: pool.label, meters: pool.meters.map { meter in
+                RemoteUsage.Meter(id: meter.id, name: meter.label, used: meter.usedPercent.map { $0 / 100 }, text: AgentInkwell.amounts(meter),
+                                  resetsAt: meter.resetsAt, isReached: meter.status == "exceeded" ? true : nil)
+            })
+        }
+        // An agent could name the account by its address.
+        return (usage.accountLabel.flatMap { $0.contains("@") ? nil : $0 }, limits)
+    }
+
+    /// Nil: nothing is known, and nobody is asking.
+    static func limits(of kind: AgentPaneAgentKind) -> RemoteUsage? {
+        guard known[kind] != nil || asking.contains(kind) else { return nil }
+        return RemoteUsage(agent: kind.rawValue, plan: known[kind]?.plan, limits: known[kind]?.limits ?? [], isComing: asking.contains(kind) ? true : nil)
+    }
+
+    /// A chat's agent `reported` this; `before` is what that chat knew. What only came along unchanged may be older than what another chat heard.
+    static func heard(_ reported: AgentChatUsage, before: AgentChatUsage, from kind: AgentPaneAgentKind) {
+        // It pays by use now: the plan's limits are another account's.
+        if reported.isSubscription == false, before.isSubscription != false, known[kind] != nil { known[kind] = nil; return say() }
+        guard reported.pools != before.pools || reported.accountLabel != before.accountLabel else { return }
+        let now = wire(reported)
+        guard !now.limits.isEmpty else { return }
+        known[kind] = Known(plan: now.plan, limits: now.limits, at: Date())
+        say()
+    }
+
+    private static func say() { RemoteHost.shared.connections.forEach { $0.sayLimits() } }
+
+    // MARK: Asking
+
+    /// Not OpenCode: it has no limits to say, and its saved key would put a Touch ID question on this Mac's screen.
+    private static func shouldAsk(_ kind: AgentPaneAgentKind) -> Bool {
+        guard kind != .opencode, !asking.contains(kind), !AgentPaneSignInMemory.signedOutInSettings.contains(kind) else { return false }
+        // Antigravity keeps a file of every session it opens.
+        let wait: TimeInterval = kind == .antigravity ? 900 : 300
+        return [known[kind]?.at, askedAt[kind]].compactMap { $0 }.max().map { Date().timeIntervalSince($0) >= wait } ?? true
+    }
+
+    /// The person looks at it on a phone.
+    static func askAgents() async {
+        // It just started here.
+        if RemoteHostProjects.agents == nil { await RemoteHostProjects.lookForAgents() }
+        guard asksInTests || !AereBuildIdentity.isTestProcess, let profile = RemoteHostProjects.profile else { return say() }
+        let new = RemoteHostProjects.ready.filter { shouldAsk($0.kind) }
+        asking.formUnion(new.map(\.kind))
+        toAsk += new
+        say()
+        guard !new.isEmpty else { return }
+        // Two at a time.
+        let second = Task { await askNext(profile) }
+        await askNext(profile)
+        await second.value
+    }
+
+    private static func askNext(_ profile: UUID) async {
+        while !toAsk.isEmpty {
+            let choice = toAsk.removeFirst()
+            if RemoteHost.shared.connections.contains(where: \.isPhone) { await ask(choice, profile: profile) }
+            asking.remove(choice.kind)
+            say()
+        }
+    }
+
+    private static func ask(_ choice: AgentPaneAgentChoice, profile: UUID) async {
+        let start = Date()
+        askedAt[choice.kind] = start
+        let chat = await RemoteHostOptions.startUnseen(choice, profile: profile)
+        // It comes right behind (`heard`). Antigravity opens another session for it first.
+        let end = Date().addingTimeInterval(choice.kind == .antigravity ? 30 : 12)
+        while chat.phase == .ready, chat.usage.isSubscription != false, known[choice.kind].map({ $0.at < start }) ?? true, Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
+        // The plan's name may come after its limits.
+        if chat.phase == .ready, chat.usage.accountLabel == nil { try? await Task.sleep(for: .milliseconds(300)) }
+        chat.close()
+    }
+
+    /// Whoever signs in next may be somebody else.
+    static func signInsChanged() {
+        for kind in AgentPaneSignInMemory.signedOutInSettings { (known[kind], askedAt[kind]) = (nil, nil) }
+        say()
+    }
+
+    static func resetForTests() {
+        known = [:]
+        asking = []
+        toAsk = []
+        askedAt = [:]
+        asksInTests = false
+    }
+}

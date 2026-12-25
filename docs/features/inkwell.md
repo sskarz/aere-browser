@@ -48,6 +48,28 @@ chat keeps showing what it knew (`AgentChatUsage.filled(from:)`) until the new p
 - A chat reopened from an earlier one has no context count until its next message; the ring says "Usage" until then.
 - Codex and OpenCode aren't on the Mac mini: theirs is covered by the fake agent and their published protocols only.
 
+## On the iPhone
+
+Aere Agents shows the same numbers (Sanskar, 2026-12-25; [mockup](https://claude.ai/artifact/ARq2N1J89e7yoDSDV8gfWT)):
+
+- **A ring below a chat's box**, at the end of the line with the Mac and the folder. It opens a card: how full this chat is, its agent's limits, and
+  the way to all agents. Where the names need the room the percentage goes and the ring stays.
+- **Usage** in the sidebar: every agent of a Mac with its plan and limits. With several Macs one is picked at the top.
+- **A small ring on an agent** in the card that picks one, once 80% of any of its limits is used.
+
+An agent that says nothing has "Not reported". A limit whose reset time has passed shows its name and an empty bar without a number: what was used
+before says nothing about now, and Aere doesn't guess. While the Mac is away the last known limits stay, paler.
+
+How it gets there:
+
+- `RemoteEvent.usage` (`RemoteUsage`), only to phones, only when it changed: how full a chat is that the phone looks at (in whole percents), and
+  for each agent the names of its limits, how much is used, when they reset, and the plan's name. Never the account: a name with an "@" in it stays
+  on the Mac. `RemoteProjects.saysUsage` says that a Mac can do it (betas up to 51 can't).
+- `RemoteHostUsage` keeps what any chat on this Mac heard last, by agent. A chat that only repeats its older numbers changes nothing.
+- While the page or the card is open the phone asks (`RemoteRequest.usage`, again every five minutes). An agent nobody heard from for five minutes
+  (Antigravity 15, since it keeps a file of every session) is started once out of sight, says its limits, and is closed. No message goes to a model.
+  One that is signed out isn't started, nor is OpenCode: it has no limits to say, and reading its saved key asks for Touch ID on the Mac.
+
 ## In a narrow header
 
 In a tab a long title is cut; the state and the ring stay whole. Beside a page the ring is on the second line, after the folder
@@ -60,4 +82,5 @@ The menu is as tall as its rows need, up to the pane's height.
 - `ACPClient` / `CodexAppServerClient`: yield `.usage` whenever a part changes.
 - `Aere Browser/Agents/Pane/UI/AgentPaneInkwell.swift`: the ring (`AgentInkwellButton`) and the menu's rows (`AgentInkwell.items`).
 - `AgentPaneMenu`'s `.meter` rows; `AgentPaneController` "usage" menu.
-- Tests: `AgentPaneUnitTests+Inkwell.swift` (fake agent: `inkwell` prompts, `--usage`).
+- For the iPhone: `Aere AgentKit/Remote/RemoteUsage.swift` (what travels, and the words both use), `RemoteHostUsage`, `PhoneUsage.swift`, `phone/Aere Agents/Screens/Usage.swift`.
+- Tests: `AgentPaneUnitTests+Inkwell.swift` (fake agent: `inkwell` prompts, `--usage`), `testThePhoneHearsEachAgentsUsage`, `testUsageIsAskedForWhileItIsOnScreen`, `testHowLimitsAreNamed`.

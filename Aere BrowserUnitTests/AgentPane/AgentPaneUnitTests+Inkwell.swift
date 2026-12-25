@@ -165,6 +165,22 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(usage.lastTurnModels.map(\.model), ["m1"])
     }
 
+    /// What of it goes to the phone, in the menu's words.
+    func testInkwellForThePhone() {
+        var usage = AgentChatUsage()
+        usage.accountLabel = "Claude Max"
+        usage.pools = [.init(id: "plan", label: "Plan usage", meters: [.init(id: "h", label: "5-hour limit", usedPercent: 31), .init(id: "w", label: "Weekly limit", usedPercent: 100, status: "exceeded")]),
+                       .init(id: "extra", label: "Extra usage", meters: [.init(id: "m", label: "Monthly spend limit", used: 12.4, limit: 50, unit: "USD")]),
+                       .init(id: "off", label: "Off", description: "Not set up")]
+        let sent = RemoteHostUsage.wire(usage)
+        XCTAssertEqual(sent.plan, "Claude Max")
+        XCTAssertEqual(sent.limits.map(\.id), ["plan", "extra"])
+        XCTAssertEqual(sent.limits.flatMap(\.meters).map { $0.line() }, ["31% used", "100% used", "$12.40 of $50.00"])
+        XCTAssertEqual(sent.limits.flatMap(\.meters).map { $0.tone() }, [.calm, .out, .calm])
+        usage.accountLabel = "sam@example.com"
+        XCTAssertNil(RemoteHostUsage.wire(usage).plan)
+    }
+
     func testInkwellCodexRateLimitsAndTokenUsage() {
         let pools = AgentChatUsageParsing.codexRateLimits(["rateLimits": [
             "limitId": "codex", "planType": "plus",

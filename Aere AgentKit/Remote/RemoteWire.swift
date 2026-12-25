@@ -109,6 +109,9 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     case alerts(id: String, on: Bool, account: String?)
     /// (A phone) One alert in a few seconds, to see that they arrive.
     case tryAlert(id: String)
+    /// (A phone) How much of each agent's plan is used, as each says it now. Answered with `RemoteEvent.usage` for every agent; one nobody
+    /// used there for a while is asked first. Only where `RemoteProjects.saysUsage` is said.
+    case usage
     /// A page here loads from a server there (RemotePort.swift). Only where `RemoteProjects.opensPorts` says so.
     case port(stream: Int, RemotePortMessage)
     /// Whether the agents there may use this Mac's browser (`RemoteEvent.browse`). Said after every welcome and when it changed.
@@ -133,7 +136,7 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
         switch self {
         case .send(let id, _, _, _), .stop(let id, _), .answer(let id, _, _, _, _), .card(let id, _, _, _, _), .move(let id, _, _, _),
              .register(let id, _), .project(let id, _), .newChat(let id, _, _, _, _, _), .option(let id, _, _, _), .alerts(let id, _, _), .tryAlert(let id): id
-        case .watch, .unwatch, .seen, .folders, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: nil
+        case .watch, .unwatch, .seen, .folders, .usage, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: nil
         }
     }
 }
@@ -270,6 +273,8 @@ nonisolated public enum RemoteEvent: Codable, Equatable, Sendable {
     case folders(id: String, RemoteFolders)
     /// (To a phone) What can be picked for an agent's next chat, or for one that is there. Said again when it changed.
     case options(RemoteOptions)
+    /// (To a phone) How full a chat is that it looks at, or an agent's limits. Said again when it changed.
+    case usage(RemoteUsage)
     case port(stream: Int, RemotePortMessage)
     case alerts(RemoteAlertOffer)
     /// An agent of `chat` wants something done in the client's browser: one of the app's steps, as JSON. Only to a device that said
@@ -357,9 +362,12 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     public var changedChats: [RemoteThread]?
     /// A chat's folder, model, mode and thinking can be picked from a phone (`RemoteChatSetup`, `RemoteRequest.option`).
     public var takesPicks: Bool?
+    /// It says to a phone what its agents say about their usage (`RemoteUsage`).
+    public var saysUsage: Bool?
     public init(_ projects: [RemoteProject], opensPorts: Bool? = nil, agents: [RemoteAgent]? = nil, linuxProgram: String? = nil, looksForAgents: Bool? = nil,
-                about: RemoteAbout? = nil, chats: [RemoteThread]? = nil, addresses: [String]? = nil, takesPicks: Bool? = nil) {
+                about: RemoteAbout? = nil, chats: [RemoteThread]? = nil, addresses: [String]? = nil, takesPicks: Bool? = nil, saysUsage: Bool? = nil) {
         self.takesPicks = takesPicks
+        self.saysUsage = saysUsage
         self.addresses = addresses
         self.about = about
         self.chats = chats

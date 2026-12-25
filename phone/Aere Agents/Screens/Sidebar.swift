@@ -64,6 +64,9 @@ struct Sidebar: View {
                 } else {
                     place(.projects)
                     place(.needs)
+                    if let link = links.first(where: \.saysUsage) {
+                        SideRow(title: "Usage", isShown: app.isWide && app.path.last.map { if case .usage = $0 { true } else { false } } == true) { PenMark(.meter, side: 21) } end: {} action: { app.show([.usage(mac: link.id)]) }
+                    }
                     if !projects.isEmpty {
                         FoldHeading(title: "Projects", isOpen: $showsProjects).padding(.leading, 10).padding(.top, 8)
                         if showsProjects { ForEach(projects) { row($0) } }
