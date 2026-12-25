@@ -169,7 +169,7 @@ extension AgentSettingsE2ETests {
 
         // Section order, top to bottom.
         let page = try page(in: window)
-        let order = ["connect", "keys", "permissions", "browse", "monitor", "profile", "pane", "moreToggle", "autoConnectSection",
+        let order = ["connect", "keys", "permissions", "browse", "monitor", "profile", "strictSection", "pane", "moreToggle", "autoConnectSection",
                      "runLimitSection", "activeSessions", "audit", "allowedClients", "copies"]
             .map { "aere.settings.agents.\($0)" }
         var lastY: CGFloat = -1   // strictly increasing except where a section has no height yet
@@ -192,6 +192,10 @@ extension AgentSettingsE2ETests {
         press("aere.settings.agents.enabled", in: window)
         XCTAssertTrue(settings.agentsEnabled)
         XCTAssertTrue(try toggle("aere.settings.agents.signedInSessions", in: window).isEnabled)
+        press("aere.settings.agents.strict", in: window)
+        XCTAssertTrue(settings.agentsStrict)
+        press("aere.settings.agents.strict", in: window)
+        XCTAssertFalse(settings.agentsStrict)
         press("aere.settings.agents.enabled", in: window)
         XCTAssertFalse(settings.agentsEnabled)
         XCTAssertFalse(try toggle("aere.settings.agents.signedInSessions", in: window).isEnabled)
