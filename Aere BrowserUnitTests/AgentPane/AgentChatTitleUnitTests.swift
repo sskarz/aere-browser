@@ -171,6 +171,32 @@ final class AgentChatTitleUnitTests: AereUnitTestCase {
         XCTAssertEqual(AgentWorkplaceMemory.recentFolders.map(\.lastPathComponent), ["site"])
     }
 
+    /// (Hand check of beta 51: Spotlight's answer left out everything in Documents.)
+    func testTheFolderSearchKnowsTheFoldersItHasSeen() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("aere-seen-\(UUID().uuidString)", isDirectory: true).standardizedFileURL
+        addTeardownBlock { try? FileManager.default.removeItem(at: home) }
+        let site = home.appendingPathComponent("Documents/GitHub/aere-site", isDirectory: true)
+        try FileManager.default.createDirectory(at: site, withIntermediateDirectories: true)
+        let gone = home.appendingPathComponent("Documents/GitHub/aere-gone", isDirectory: true)
+        let book = home.appendingPathComponent("Library/Mobile Documents/novel", isDirectory: true)
+        let hidden = home.appendingPathComponent(".aere/worktrees/aere-copy", isDirectory: true)
+        for folder in [book, hidden] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        let drafts = book.appendingPathComponent("drafts", isDirectory: true)
+        let seen = [site, gone, site, drafts, book, hidden, URL(fileURLWithPath: "/Applications/aere", isDirectory: true)]
+        func names(_ words: String) -> [String] {
+            AgentFolderFinder.known(seen, for: words, home: home.path).map { ($0 as NSString).lastPathComponent }
+        }
+        XCTAssertEqual(names("AERE"), ["aere-site"], "once, still there, in the home folder")
+        XCTAssertEqual(names("github"), ["GitHub"], "also the folder it is in")
+        XCTAssertEqual(names("novel"), ["novel"], "one in iCloud Drive that was worked in")
+        XCTAssertEqual(names("library"), [], "but not the Library it is in")
+        XCTAssertEqual(names("nowhere"), [])
+        let known = AgentFolderFinder.known(seen, for: "novel", home: home.path)
+        XCTAssertEqual(AgentFolderFinder.joined(known, known + [home.path + "/novels", home.path + "/Library/novel"], for: "novel", home: home.path),
+                       known + [home.path + "/novels"], "each once, and Spotlight's without what programs keep")
+        XCTAssertEqual(names(""), [])
+    }
+
     func testTheFolderSearchPutsTheLikeliestFirst() {
         let home = "/Users/x"
         let found = AgentFolderFinder.best([

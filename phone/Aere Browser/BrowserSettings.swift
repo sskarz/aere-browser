@@ -2,7 +2,7 @@
 //  BrowserSettings.swift
 //  Aere Browser (iPhone)
 //
-//  The few things to choose, and what sites and History left on the phone.
+//  Everything there is to choose, on one page.
 //
 
 import AereBrowserKit
@@ -11,112 +11,106 @@ import SwiftUI
 
 struct BrowserSettings: View {
     @Environment(BrowserModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
-    @State private var isClearing = false
+    // (Not in the card, which stands in another column once an iPhone Duo is opened.)
+    @State private var isTurningOff = false
+    @State private var isLeaving = false
+
+    var body: some View {
+        let sync = SyncCard(isTurningOff: $isTurningOff, isLeaving: isLeaving)
+        SettingsSheet(title: "Settings", scene: model.browser.sync.scene) {
+            sync
+        } root: { isWide in
+            SettingsPage {
+                if !isWide { sync }
+                SearchCard()
+                PrivacyCard()
+            }
+        }
+        .background {
+            Color.clear.alert("Turn sync off on this iPhone?", isPresented: $isTurningOff) {
+                Button("Turn Off") {
+                    isLeaving = true
+                    Task {
+                        await model.browser.sync.turnOff()
+                        isLeaving = false
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { Text("Everything here stays, and so does everything on your Macs.") }
+            .inkButtons()
+        }
+    }
+}
+
+private struct SearchCard: View {
+    @Environment(BrowserModel.self) private var model
+    @Environment(SettingsShow.self) private var show
 
     var body: some View {
         @Bindable var browser = model.browser
-        let profile = model.sidebar.profile(model.sidebar.space.profile)?.name ?? ""
-        NavigationStack {
-            Form {
-                SyncSection()
-                Section {
-                    Picker("Search With", selection: $browser.engineID) { ForEach(PhoneBrowser.engines) { Text($0.name).tag($0.id) } }
-                    Toggle("Suggestions While You Type", isOn: $browser.suggests)
-                } header: { Text("Search") } footer: { Text("What you type goes to the search engine, never passwords.") }
-                Section {
-                    NavigationLink("History") { HistoryList() }
-                    Button("Clear Website Data", role: .destructive) { isClearing = true }
-                } header: { Text("On This iPhone") }
-            }
-            .scrollContentBackground(.hidden)
-            .onPaper()
-            .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .background {
-                Color.clear.alert("Clear website data? You\u{2019}ll be signed out of the sites you use in \u{201C}\(profile)\u{201D} on this iPhone.", isPresented: $isClearing) {
-                    Button("Clear") { Task { await model.clearWebsiteData() } }
-                    Button("Cancel", role: .cancel) {}
-                } message: { Text("Your Macs keep theirs.") }
-                .inkButtons()
-            }
+        SettingsCard("Search") {
+            EnginePicker(engine: Binding { browser.engineID } set: { browser.engineID = $0; show.play(.search(engine: $0, suggests: browser.suggests)) })
+            SettingsSwitch(.letters, "Suggestions While You Type", isOn: $browser.suggests) { .search(engine: browser.engineID, suggests: $0) }
+            SettingsLink(.clock, "History", to: .history)
         }
     }
 }
 
-struct HistoryScreen: View {
-    @Environment(\.dismiss) private var dismiss
+/// All of them side by side, the name of the chosen one below.
+private struct EnginePicker: View {
+    @Binding var engine: String
+    @Namespace private var row
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
     var body: some View {
-        NavigationStack { HistoryList().toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } } }
+        VStack(spacing: 6) {
+            HStack(spacing: 0) {
+                ForEach(PhoneBrowser.engines) { one in
+                    let isChosen = one.id == engine
+                    Button { engine = one.id } label: {
+                        EngineMark(id: one.id).padding(4)
+                            .overlay { if isChosen { RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(Color.signal, lineWidth: 2.4).matchedGeometryEffect(id: isCalm ? one.id : "chosen", in: row) } }
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                    }
+                    .buttonStyle(.press)
+                    .accessibilityLabel(one.name)
+                    .accessibilityAddTraits(isChosen ? .isSelected : [])
+                }
+            }
+            Text(PhoneBrowser.engines.first { $0.id == engine }?.name ?? "").font(.subheadline).fontWeight(.heavy).foregroundStyle(Color.ink).contentTransition(.opacity).accessibilityHidden(true)
+        }
+        .padding(.horizontal, 8)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
+        .animation(isCalm ? .fade : Feel.panel.animation, value: engine)
+        .sensoryFeedback(.selection, trigger: engine)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Search engine")
     }
 }
 
-struct HistoryList: View {
+private struct PrivacyCard: View {
     @Environment(BrowserModel.self) private var model
-    @State private var visits: [PhoneVisit]?
-    @State private var text = ""
+    @Environment(SettingsShow.self) private var show
     @State private var isClearing = false
 
-    private var profile: UUID { model.sidebar.space.profile }
-
     var body: some View {
-        List {
-            ForEach(days, id: \.day) { day in
-                Section(Self.name(of: day.day)) {
-                    ForEach(day.visits) { visit in
-                        Button {
-                            model.sheet = nil
-                            model.open(visit.url)
-                        } label: {
-                            HStack(spacing: 11) {
-                                SiteMark(url: visit.url)
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(visit.title).bold().lineLimit(1)
-                                    Text("\(visit.host), \(visit.date.formatted(date: .omitted, time: .shortened))").font(.footnote).soft().lineLimit(1)
-                                }
-                            }
-                        }
-                        .foregroundStyle(Color.ink)
-                    }
-                    .onDelete { places in
-                        let urls = places.map { day.visits[$0].url }
-                        model.forgetHistory(urls)
-                        visits?.removeAll { urls.contains($0.url) }
-                    }
-                }
+        let profile = model.sidebar.profile(model.sidebar.space.profile)?.name ?? ""
+        SettingsCard("Privacy") {
+            SettingsButton(.broom, "Clear Website Data", stamp: .web) {
+                show.play(.clear([false, true, true], isSwept: false), touched: "Clear Website Data")
+                isClearing = true
             }
         }
-        .overlay { if visits?.isEmpty == true { Text(text.isEmpty ? "Nothing yet" : "Nothing found").soft() } }
-        .scrollContentBackground(.hidden)
-        .onPaper()
-        .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search History")
-        .navigationTitle("History")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .bottomBar) { Button("Clear All", role: .destructive) { isClearing = true }.disabled(visits?.isEmpty != false) } }
         .background {
-            Color.clear.alert("Clear all of History?", isPresented: $isClearing) {
-                Button("Clear All") {
-                    model.forgetHistory()
-                    visits = []
+            Color.clear.alert("Clear website data? You\u{2019}ll be signed out of the sites you use in \u{201C}\(profile)\u{201D} on this iPhone.", isPresented: $isClearing) {
+                Button("Clear") {
+                    show.play(.clear([false, true, true], isSwept: true), touched: "Clear Website Data")
+                    Task { await model.clearWebsiteData() }
                 }
                 Button("Cancel", role: .cancel) {}
-            } message: { Text("Only on this iPhone. Your Macs keep theirs.") }
+            } message: { Text("Your Macs keep theirs.") }
             .inkButtons()
         }
-        .task(id: text) {
-            let found = await model.browser.store.recent(text, profile: profile)
-            if !Task.isCancelled { visits = found }
-        }
-    }
-
-    private static func name(of day: Date) -> String {
-        if Calendar.current.isDateInToday(day) { return "Today" }
-        if Calendar.current.isDateInYesterday(day) { return "Yesterday" }
-        return day.formatted(.dateTime.weekday(.wide).month(.wide).day())
-    }
-
-    private var days: [(day: Date, visits: [PhoneVisit])] {
-        Dictionary(grouping: visits ?? []) { Calendar.current.startOfDay(for: $0.date) }.map { (day: $0.key, visits: $0.value) }.sorted { $0.day > $1.day }
     }
 }

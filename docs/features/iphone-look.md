@@ -31,6 +31,16 @@ One stage (`BrowserStage`) has everything on it, and one number says how far the
 - **iPhone Duo.** The page has the whole screen, without a clock ([the rules](iphone-browser.md)). Open, the tabs stand beside the page until the bar's first button puts them away.
   The page is as wide as its card in every frame of that: WebKit gets the new width once, at the start, a picture of the old page covers it until it is drawn, and both are scaled with the card (`WebRoom.keepPicture`, `AsWideAs`).
 
+### Settings
+
+From a [playable mockup](https://claude.ai/artifact/Gj4sctq7Njt8X4WFn2eQvS) (2026-12-25). The pieces are in `SettingsPieces.swift`, for every page of it.
+
+- **One page of cards** (`SettingsCard`): Sync, Search, Privacy. The stamps have the colors these things have in the Mac's Settings.
+- **The picture on top** (`SettingsPicture`) acts out what was touched last, on or off as it is now. It plays once and stays as it ends, so nothing runs while nobody does anything; a tap plays it again.
+  It is there instead of words below the rows. A new row brings its scene (`SettingsScene`), worked out from the time, on 340 by 140 points. It gives way to the keyboard and to the largest text.
+- **The heading and the picture stay** while pages change below them (`SettingsSheet`, `SettingsPlace`). On an open iPhone Duo they are a column of their own with Sync below.
+- Search engines are told apart by marks the app draws itself (`EngineMark`). None of them is asked for its icon.
+
 ## Aere Agents
 
 - **Three tabs** (`TabMarks`): Chats, Projects, Needs you. Each keeps the pages opened from it (`AppModel.path`), pages slide over each other, and tabs fade. A blot of ink runs to the one on screen.

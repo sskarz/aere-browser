@@ -38,8 +38,9 @@ names in code; plain-language settings; anything missing is set up for the perso
 - **The folder line** *(2026-12-25; it was under the chat's name)* is under the message box (`AgentPaneFolderLine`). A new chat says
   "Add folder"; Aere never picks one by itself, and the last one isn't used again unless it is picked (one picked
   for words that aren't sent yet comes back with them). Its menu has "No folder", the
-  recent folders, "Open a Folder…" and a search of the folders on this Mac (Spotlight, `AgentFolderFinder`; in the play-test it
-  found nothing in Documents, most likely because macOS hadn't let that copy of Aere see it: "Open a Folder…" always works). For a git project a
+  recent folders, "Open a Folder…" and a search of the folders on this Mac (Spotlight, `AgentFolderFinder`; in the play-tests it
+  found nothing in Documents, most likely because macOS hadn't let that copy of Aere see it, so the folders of the profile's projects and
+  earlier chats, and the folders those are in, are matched by name too; with nothing found, Return is "Open a Folder…"). For a git project a
   second choice stands beside it: **Own copy** ("You merge it", the default) or **Your files** ("Changes them"); without Apple's
   developer tools it offers them. Only how the agent works there is remembered.
 - **Once a chat has started its folder stays**: agents keep a session by the folder it ran in, so it can't be moved. The line then has
