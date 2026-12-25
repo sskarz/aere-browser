@@ -85,6 +85,18 @@ private struct HomeTop: View {
     }
 
     var body: some View {
+        // The list beside a page on an open iPhone Duo is too narrow for words and drawing.
+        ViewThatFits(in: .horizontal) {
+            top(hasDrawing: !textSize.isAccessibilitySize).frame(minWidth: 326, idealWidth: 326)
+            top(hasDrawing: false)
+        }
+        .padding(.leading, 8)
+        .padding(.trailing, row?.isLeading == false ? row?.taken ?? 0 : 0)
+        .padding(.bottom, 20)
+        .animation(.fade, value: title)
+    }
+
+    private func top(hasDrawing: Bool) -> some View {
         HStack(alignment: .bottom, spacing: 4) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(.display).fontDesign(.serif).lineSpacing(-3).fixedSize(horizontal: false, vertical: true).contentTransition(.opacity).accessibilityAddTraits(.isHeader)
@@ -93,12 +105,8 @@ private struct HomeTop: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if !textSize.isAccessibilitySize { HomeMac(needs: app.deck.count, isWorking: isWorking, isAway: isAway) }
+            if hasDrawing { HomeMac(needs: app.deck.count, isWorking: isWorking, isAway: isAway) }
         }
-        .padding(.leading, 8)
-        .padding(.trailing, row?.isLeading == false ? row?.taken ?? 0 : 0)
-        .padding(.bottom, 20)
-        .animation(.fade, value: title)
     }
 
     private var macs: some View {
