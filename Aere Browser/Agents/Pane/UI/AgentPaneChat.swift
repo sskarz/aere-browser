@@ -719,7 +719,9 @@ final class AgentPaneChat {
     /// Those of them that are in `contentAfterWake`.
     private var afarAfterWake: [String] = []
     /// Messages from another device, in the order they were written: sent now, or queued. What waits in the box here stays there.
-    func takeFromAfar(_ texts: [String]) -> Bool {
+    /// `afterNote`: this chat's first message, a note from another chat, goes before them.
+    func takeFromAfar(_ texts: [String], afterNote: Bool = false) -> Bool {
+        defer { if afterNote, !personQueue.isEmpty { holdQueueForNextMessage = true } }
         var texts = texts
         // More than can wait: the oldest go as one.
         let over = texts.count - AgentPaneMessageQueue.maxItems
@@ -734,6 +736,8 @@ final class AgentPaneChat {
         defer { unsentFromAfar = [] }
         return unsentFromAfar
     }
+    /// The same, and those that still wait here: another chat goes on in this one's place.
+    func takeWaitingFromAfar() -> [String] { takeUnsentFromAfar() + personQueue.takeAll { $0.isFromAfar && $0.state == .held }.map(\.text) }
     static let unsentFromAfarNotice = "Your message from another device wasn't sent."
 
     /// The chat can't go on: what was written there and waits is kept apart from what goes back into the box here.
@@ -1236,9 +1240,11 @@ final class AgentPaneChat {
         case .ready, .resting, .failed, .closed: break
         }
         holdsMessages = false
+        // (iPhone) What was written on another device has no box here: it waits for the next message.
+        if personQueue.items.contains(where: \.isFromAfar) { holdQueueForNextMessage = true }
         // (Review) What the person queued goes back into the box, said once.
-        if !personQueue.isEmpty {
-            let mine = personQueue.takeAll()
+        if personQueue.items.contains(where: { !$0.isFromAfar }) {
+            let mine = personQueue.takeAll { !$0.isFromAfar }
             restoreToBox(mine)
             let what = mine.count == 1 ? "Your queued message wasn't sent" : "Your \(mine.count) queued messages weren't sent"
             appendEntry(.notice(text: "\(what): the chat was deleted and brought back. \(mine.count == 1 ? "It's" : "They're") back in the box.",
@@ -1252,6 +1258,7 @@ final class AgentPaneChat {
         let count = queued.count + (contentAfterWake == nil || wokeWithAnswer ? 0 : 1)
         queuedMessages = []
         contentAfterWake = nil
+        afarAfterWake = []
         answerAfterWake = false
         if losesAnswer {
             appendEntry(.notice(text: "Your answer wasn't sent: the chat was deleted and brought back.", isProblem: false))
