@@ -14,29 +14,19 @@ extension OutlineCornersE2ETests {
 
     // MARK: 1. The checker never stretches
 
-    func scenarioCheckerShadowIsTheSettledDrawingAtEveryFrameOfACollapseAndExpand() async throws {
-        for collapsing in [true, false] {
-            let (window, browser) = try await openWindow()
-            let root = browser.rootView
-            if !collapsing { root.setSidebarCollapsed(true, animated: false); root.layoutSubtreeIfNeeded() }
-            _ = render(stripViews(in: root).shadow)
-            toggle(window)
-            var report: [String] = []
-            for f: CGFloat in [0.25, 0.5, 0.75] {
-                advance(root, window, to: f)
-                let (shadow, _) = stripViews(in: root)
-                let shown = render(shadow), want = fresh(shadow)
-                let d = differing(shown, want, tolerance: 1)
-                // The bottom shadow band: the last 8 device px of the picture (the shadow is 4 pt = 8 px tall).
-                let row = shown.height - 3
-                let from = 2 * 60, to = shown.width - 2 * 60
-                let a = alternations(shown, row: row, from: from, to: to), b = alternations(want, row: row, from: from, to: to)
-                report.append("f \(f): differing \(d.count) of \(d.ink) ink px, bottom-shadow alternations shown \(a) vs fresh \(b)")
-                XCTAssertLessThan(Double(d.count) / Double(max(1, d.ink)), 0.01, "\(collapsing ? "collapse" : "expand") fraction \(f): the checker shadow is the settled drawing (\(report.last!))")
-                XCTAssertEqual(a, b, accuracy: 2, "\(collapsing ? "collapse" : "expand") fraction \(f): the checker's period along the bottom shadow is unchanged")
-            }
-            print("OUTLINE-QA-METRIC checker \(collapsing ? "collapse" : "expand"): \(report.joined(separator: " | "))")
-        }
+    /// One frame of a collapse / expand (`runToggle`): the whole checker shadow, and its period along the bottom, are the settled drawing.
+    func checkCheckerShadow(_ label: String, root: BrowserRootView) {
+        let (shadow, _) = stripViews(in: root)
+        let shown = render(shadow), want = fresh(shadow)
+        let d = differing(shown, want, tolerance: 1)
+        // The bottom shadow band: the last 8 device px of the picture (the shadow is 4 pt = 8 px tall).
+        let row = shown.height - 3
+        let from = 2 * 60, to = shown.width - 2 * 60
+        let a = alternations(shown, row: row, from: from, to: to), b = alternations(want, row: row, from: from, to: to)
+        let report = "differing \(d.count) of \(d.ink) ink px, bottom-shadow alternations shown \(a) vs fresh \(b)"
+        print("OUTLINE-QA-METRIC checker \(label): \(report)")
+        XCTAssertLessThan(Double(d.count) / Double(max(1, d.ink)), 0.01, "\(label): the checker shadow is the settled drawing (\(report))")
+        XCTAssertEqual(a, b, accuracy: 2, "\(label): the checker's period along the bottom shadow is unchanged")
     }
 
     func scenarioCardEdgesRedrawIsCheap() async throws {

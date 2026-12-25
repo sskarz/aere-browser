@@ -131,16 +131,30 @@ extension SpaceSwitchE2ETests {
         let shared = tabs[1][0]
         let web = try XCTUnwrap(shared.webView)
         XCTAssertTrue(web.window === secondWindow, "window 2 shows the Space-1 page")
+        XCTAssertTrue(isInCard(shared, second), "in its card")
 
         browser.switchToSpace(all[1].id, animated: true)
         XCTAssertTrue(browser.spaceSlide.isActive)
+        XCTAssertTrue(browser.rootView.container.hasSpacePush, "the card's face comes in instead")
         XCTAssertFalse(browser.rootView.container.hasSpacePreview, "the preview does not take a web view that has a window")
+        XCTAssertTrue(isInCard(shared, second), "the other window still shows it")
         for fraction in [0.3, 0.7] as [CGFloat] {
             browser.spaceSlide.advance(toFraction: fraction)
             XCTAssertTrue(web.window === secondWindow, "still window 2's at \(fraction)")
+            XCTAssertTrue(isInCard(shared, second), "still in window 2's card at \(fraction)")
         }
         browser.spaceSlide.advance(toFraction: 1)
         XCTAssertEqual(browser.currentSpaceID, all[1].id)
+        for (name, root) in [("window 1", browser.rootView), ("window 2", second.rootView)] {
+            let c = root.container
+            XCTAssertFalse(c.hasSpacePush, "\(name): no push")
+            XCTAssertEqual(c.spaceOutgoingOffset, 0, "\(name): leaving content at rest")
+            XCTAssertEqual(c.spacePreviewOffset, 0, name)
+            XCTAssertEqual(c.primaryPane.frame.origin.x, 0, name)
+            XCTAssertEqual(c.splitView.frame.origin.x, 0, name)
+            XCTAssertEqual(root.sidebar.swipeOffset, 0, name)
+        }
+        await assertNoPreviewLeft(second, "window 2 was not touched")
         await assertNoPreviewLeft(browser, "after landing next to a window showing the same page")
         // Both windows now show the Space (the selected tab is the one page; only one window can hold its view).
         XCTAssertNotNil(web.window)
@@ -346,8 +360,10 @@ extension SpaceSwitchE2ETests {
         let easel = workspace.newEasel(in: all[2])
         workspace.setSelectedItem(easel.id, in: all[2])
         browser.switchToSpace(all[2].id, animated: true)
+        XCTAssertTrue(browser.spaceSlide.isActive, "easel")
         XCTAssertFalse(browser.rootView.container.hasSpacePreview, "easel")
         browser.spaceSlide.advance(toFraction: 1)
+        XCTAssertEqual(browser.currentSpaceID, all[2].id, "easel")
         await assertNoPreviewLeft(browser, "easel target")
         let note = try XCTUnwrap(workspace.newNote(in: all[3]))
         workspace.setSelectedItem(note.id, in: all[3])
@@ -484,84 +500,6 @@ extension SpaceSwitchE2ETests {
         XCTAssertEqual(auto.events.filter { $0.kind == .enter }.count, before + 1, "and not again after the neighbour warming")
     }
 
-    // MARK: 9. Interruptions of a live preview
-
-    func scenarioEveryInterruptionOfALivePreviewLeavesNothingInThePane() async throws {
-        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
-        let (browser, all, tabs) = try await spaces(3, loaded: true)
-        browser.selectTab(id: tabs[0][0].id)
-        let allTabs = tabs.flatMap { $0 }
-        BrowserRootView.sidebarAnimationOverride = 0.4
-        BrowserRootView.holdsTransitionClock = true
-        let c = browser.rootView.container
-        let point = sidebarPoint(browser)
-
-        func begin(_ index: Int = 1) {
-            browser.switchToSpace(all[index].id, animated: true)
-            browser.spaceSlide.advance(toFraction: 0.4)
-        }
-
-        // a) A second request in the other direction while the first settles: the first lands, the second runs back.
-        begin()
-        XCTAssertTrue(isInPreview(tabs[1][0], browser))
-        browser.switchToSpace(all[0].id, animated: true)
-        XCTAssertEqual(browser.currentSpaceID, all[1].id, "the first slide landed")
-        XCTAssertTrue(isInPreview(tabs[0][0], browser), "the second one shows the page it goes back to")
-        XCTAssertEqual(c.previewPane.subviews.compactMap { $0 as? WKWebView }.count, 1, "one page in the pane, never two")
-        XCTAssertTrue(isInCard(tabs[1][0], browser))
-        browser.spaceSlide.advance(toFraction: 1)
-        await assertNoPreviewLeft(browser, "reversed request", tabs: allTabs)
-
-        // b) A key lands the slide.
-        begin()
-        XCTAssertTrue(driver.sendKeyEquivalent(characters: "t", modifierFlags: .command, keyCode: 17, in: window))
-        XCTAssertEqual(browser.currentSpaceID, all[1].id)
-        browser.commandBar.dismiss()
-        await assertNoPreviewLeft(browser, "key press", tabs: allTabs)
-        browser.switchToSpace(all[0].id)
-
-        // c) ⌘S (collapse) while sliding.
-        begin()
-        browser.rootView.setSidebarCollapsed(true, animated: false)
-        browser.spaceSlide.finishNow()
-        await assertNoPreviewLeft(browser, "collapse", tabs: allTabs)
-        browser.rootView.setSidebarCollapsed(false, animated: false)
-        browser.switchToSpace(all[0].id)
-
-        // d) An overlay opens.
-        begin()
-        browser.showSpaceEditor(editing: nil)
-        browser.spaceSlide.finishNow()
-        browser.dismissOverlay()
-        await assertNoPreviewLeft(browser, "overlay", tabs: allTabs)
-        browser.switchToSpace(all[0].id)
-
-        // e) A swipe reversed through zero: the preview changes sides, never two pages at once.
-        browser.switchToSpace(all[1].id)
-        sendSwipeScroll(window, at: point, dx: -4, phase: 1)
-        for _ in 0..<6 { sendSwipeScroll(window, at: point, dx: -10, phase: 2) }
-        XCTAssertTrue(isInPreview(tabs[2][0], browser), "fingers left = the next Space's page")
-        for _ in 0..<14 { sendSwipeScroll(window, at: point, dx: 10, phase: 2) }
-        XCTAssertTrue(isInPreview(tabs[0][0], browser), "past zero = the previous Space's page")
-        XCTAssertNil(tabs[2][0].webView?.window, "the next page left the window")
-        XCTAssertEqual(c.previewPane.subviews.compactMap { $0 as? WKWebView }.count, 1)
-        sendSwipeScroll(window, at: point, dx: 0, phase: 8)  // cancelled
-        browser.spaceSlide.advance(toFraction: 1)
-        XCTAssertEqual(browser.currentSpaceID, all[1].id)
-        await assertNoPreviewLeft(browser, "cancelled gesture", tabs: allTabs)
-
-        // f) The window closes mid-slide: nothing crashes, the preview is ended.
-        let extra = try XCTUnwrap(AereAppController.shared.openBrowserWindow())
-        let extraWindow = try XCTUnwrap(extra.window)
-        extraWindow.contentView?.layoutSubtreeIfNeeded()
-        extra.switchToSpace(all[0].id)
-        extra.switchToSpace(all[2].id, animated: true)
-        extra.spaceSlide.advance(toFraction: 0.5)
-        extraWindow.close()
-        XCTAssertFalse(extra.rootView.container.hasSpacePreview, "window close ended the preview")
-        XCTAssertNil(tabs[2][0].webView?.window ?? nil, "the page isn't left in a closed window")
-    }
-
     // MARK: 10. The preview takes no clicks and is not read twice
 
     func scenarioThePreviewTakesNoClicksAndIsHiddenFromAccessibility() async throws {
@@ -584,17 +522,35 @@ extension SpaceSwitchE2ETests {
 
     // MARK: 11. Hibernation and archive otherwise as before
 
+    /// The idle sweep frees the tab two Spaces away, not the warm neighbours; memory pressure doesn't exempt them; auto-archive
+    /// doesn't either.
     func scenarioIdleSweepAndAutoArchiveBehaveAsBeforeOutsideTheWarmSet() async throws {
         let (browser, all, tabs) = try await spaces(4, loaded: true)
         let workspace = browser.workspace
         browser.switchToSpace(all[1].id)
+        XCTAssertEqual(browser.neighbourWarmIDs, [tabs[0][0].id, tabs[2][0].id])
         browser.warmNeighboursNow()
         for item in workspace.items.values { item.lastActiveAt = Date(timeIntervalSinceNow: -86_400) }
         workspace.hibernationSweep(now: Date())
         let freed = await waitUntil(timeout: 5) { !tabs[3][0].isLoaded }
         XCTAssertTrue(freed, "two Spaces away: freed")
         try await Task.sleep(for: .milliseconds(300))
-        XCTAssertTrue(tabs[0][0].isLoaded && tabs[2][0].isLoaded && tabs[1][0].isLoaded)
+        XCTAssertTrue(tabs[0][0].isLoaded && tabs[2][0].isLoaded && tabs[1][0].isLoaded, "warm neighbours and the shown tab stay loaded")
+        // Memory pressure does not exempt them.
+        let candidates = Set(workspace.memoryPressureCandidates().map(\.id))
+        XCTAssertTrue(candidates.contains(tabs[0][0].id) && candidates.contains(tabs[2][0].id))
+        let source = try XCTUnwrap(AereAppController.shared.memoryPressure.source as? SimulatedMemoryPressureSource)
+        source.simulate(.critical)
+        let dropped = await waitUntil(timeout: 8) { !tabs[0][0].isLoaded || !tabs[2][0].isLoaded }
+        XCTAssertTrue(dropped, "pressure unloads a warm neighbour")
+        // And nothing warms them again while pressure lasts.
+        browser.warmNeighboursNow()
+        XCTAssertFalse(tabs[0][0].isLoaded && tabs[2][0].isLoaded)
+        source.simulate(.normal)
+        browser.warmNeighboursNow()
+        let warmAgain = await waitUntil(timeout: 5) { tabs[0][0].isLoaded && tabs[2][0].isLoaded }
+        XCTAssertTrue(warmAgain, "warm again once the pressure is over")
+        for item in workspace.items.values { item.lastActiveAt = Date(timeIntervalSinceNow: -86_400) }
         // Auto-archive does not know about warming: an idle Today tab of a neighbour is archived like before.
         workspace.archiveSweep(now: Date())
         let archived = await waitUntil(timeout: 5) { workspace.items[tabs[2][0].id] == nil }

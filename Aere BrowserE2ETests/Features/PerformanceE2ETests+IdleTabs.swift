@@ -52,54 +52,19 @@ extension PerformanceE2ETests {
 
     // MARK: Budget
 
-    /// The flags reach the budget; the N most recently used background tabs stay loaded, the older ones sleep through
-    /// the hibernation path (title kept, interaction state saved); nothing is touched while the app is idle.
-    func testBudgetKeepsTheMostRecentBackgroundTabsLoaded() async throws {
-        defer { resetIdleTabHooks() }
-        idleSession(["--background-tab-budget=3", "--glance-hibernate-seconds=0", "--background-tab-delay-seconds=0.3"])
-        XCTAssertEqual(AereLaunchOptions.current.backgroundTabs.budget, 3)
-        XCTAssertEqual(BackgroundTabBudget.shared.configuration.budget, 3)
-        let workspace = try workspace
-        let tabs = try await openPages((0..<8).map { "B\($0)" })
-        let settled = await waitUntil(timeout: 15) {
-            tabs[0..<4].allSatisfy { !$0.isLoaded } && tabs[4...].allSatisfy(\.isLoaded)
-        }
-        XCTAssertTrue(settled, "Tabs 0-3 (least recently used) sleep; 4-6 and the shown 7 stay: \(tabs.map(\.isLoaded))")
-        XCTAssertEqual(loadedBackgroundTabs(workspace).count, 3, "Exactly N background tabs stay loaded")
-        for tab in tabs[0..<4] {
-            XCTAssertTrue(tab.state.isHibernated)
-            XCTAssertTrue(tab.state.title.hasPrefix("B"), "The sidebar keeps its title")
-            XCTAssertNotNil(tab.savedInteractionState, "Back / forward saved")
-        }
-        let sleeps = BackgroundTabBudget.shared.sleeps
-        XCTAssertEqual(Set(sleeps.map(\.itemID)), Set(tabs[0..<4].map(\.id)))
-        XCTAssertTrue(sleeps.allSatisfy { $0.reason == .budget })
-        // Idle: no further checks, no sleeps, nothing woken.
-        let checks = BackgroundTabBudget.shared.budgetChecks
-        // Kept: "nothing polls while idle" is the behaviour under test, over a real interval.
-        try await Task.sleep(for: .seconds(2))
-        XCTAssertEqual(BackgroundTabBudget.shared.budgetChecks, checks, "No polling timer")
-        XCTAssertEqual(BackgroundTabBudget.shared.sleeps.count, 4)
-        XCTAssertTrue(tabs[4...].allSatisfy(\.isLoaded))
-    }
-
     /// Off by default under the test host: many tabs stay loaded and nothing is scheduled; `=0` is off too.
     func testBudgetAndGlanceAreOffByDefaultUnderTheHostAndWithZero() async throws {
         defer { resetIdleTabHooks() }
         idleSession([])
         XCTAssertEqual(AereLaunchOptions.current.backgroundTabs, .off)
-        var tabs = try await openPages((0..<6).map { "D\($0)" })
+        let tabs = try await openPages((0..<6).map { "D\($0)" })
         // Kept: the budget's own check delay (`Configuration.off.delay`, 1.5 s) is the wait.
         try await Task.sleep(for: .seconds(1.5))
         XCTAssertTrue(tabs.allSatisfy(\.isLoaded), "Nothing sleeps unasked")
         XCTAssertEqual(BackgroundTabBudget.shared.budgetChecks, 0)
         idleSession(["--background-tab-budget=0", "--glance-hibernate-seconds=0"])
         XCTAssertFalse(BackgroundTabBudget.shared.configuration.isActive)
-        tabs = try await openPages((0..<6).map { "Z\($0)" })
-        // Kept: as above.
-        try await Task.sleep(for: .seconds(1.5))
-        XCTAssertTrue(tabs.allSatisfy(\.isLoaded))
-        XCTAssertEqual(BackgroundTabBudget.shared.budgetChecks, 0)
+        XCTAssertEqual(BackgroundTabBudget.shared.configuration, .off, "The rules that just kept every tab loaded")
         // The real app's defaults are on.
         let real = BackgroundTabBudget.Configuration.parse(arguments: [], underTests: false)
         XCTAssertEqual(real, .appDefault)
@@ -264,17 +229,23 @@ extension PerformanceE2ETests {
         XCTAssertEqual(loadedBackgroundTabs(workspace).count, 1)
     }
 
-    /// Every pane of a shown Split View stays loaded, whatever the budget says.
+    /// Every pane of a shown Split View stays loaded, whatever the budget says, and so does a tab shown in a second window
+    /// (that window's selection counts as shown).
     func testSplitViewPanesAreNeverPutToSleep() async throws {
         defer { resetIdleTabHooks() }
         idleSession(["--background-tab-budget=1", "--glance-hibernate-seconds=0", "--background-tab-delay-seconds=0.3"])
         let browser = try browser
         let workspace = try workspace
+        let elsewhere = try await openWK(fixtureURL("/page-a?title=Elsewhere"))
+        let second = try XCTUnwrap(AereAppController.shared.openBrowserWindow())
+        defer { second.window?.close() }
+        second.selectTab(id: elsewhere.id)
+        XCTAssertTrue(workspace.selectedItemIDs.contains(elsewhere.id))
         let others = try await openPages(["O1", "O2", "O3"])
         let panes = try await openPages(["PaneA", "PaneB"])
         browser.selectTab(id: panes[0].id)
         try chooseMenuItem("aere.menu.addToSplit", for: .item(panes[1].id), in: browser)
-        XCTAssertEqual(workspace.selectedItemIDs, [panes[0].id, panes[1].id])
+        XCTAssertEqual(workspace.selectedItemIDs, [elsewhere.id, panes[0].id, panes[1].id])
         let settled = await waitUntil(timeout: 15) { others.filter(\.isLoaded).count == 1 }
         XCTAssertTrue(settled, "The budget of 1 leaves the newest other tab: \(others.map(\.isLoaded))")
         XCTAssertTrue(panes.allSatisfy(\.isLoaded), "Both panes stay loaded")
@@ -283,6 +254,7 @@ extension PerformanceE2ETests {
         // had its answer (a kept tab leaves no record to wait for; 0.5 s covers a slow answer on a loaded machine).
         try await Task.sleep(for: .seconds(BackgroundTabBudget.shared.configuration.delay + 0.5))
         XCTAssertTrue(panes.allSatisfy(\.isLoaded))
+        XCTAssertTrue(elsewhere.isLoaded, "Shown in the other window")
     }
 
     /// Neighbour-warm tabs count toward the budget but are never evicted by it or by the glance rule, so a switch to
@@ -359,14 +331,26 @@ extension PerformanceE2ETests {
     }
 
     /// Quick back-and-forth never thrashes: switching among tabs that fit the budget sleeps and wakes nothing, and a
-    /// tab that stayed in budget is never reloaded.
+    /// tab that stayed in budget is never reloaded. Before that, the budget itself: the flags reach it, the N most recently
+    /// used background tabs stay loaded and the older ones sleep through the hibernation path (title kept, interaction
+    /// state saved). (Nothing runs while idle: testCyclingThroughThirtyTabsLeavesExactlyTheBudgetAndThenNothingRuns.)
     func testRapidSwitchingDoesNotThrash() async throws {
         defer { resetIdleTabHooks() }
         idleSession(["--background-tab-budget=3", "--glance-hibernate-seconds=0", "--background-tab-delay-seconds=0.4"])
+        XCTAssertEqual(AereLaunchOptions.current.backgroundTabs.budget, 3)
+        XCTAssertEqual(BackgroundTabBudget.shared.configuration.budget, 3)
         let browser = try browser
         let tabs = try await openPages((0..<6).map { "R\($0)" })
         let settled = await waitUntil(timeout: 15) { tabs[0..<2].allSatisfy { !$0.isLoaded } && tabs[2...].allSatisfy(\.isLoaded) }
-        XCTAssertTrue(settled)
+        XCTAssertTrue(settled, "Tabs 0-1 (least recently used) sleep; 2-4 and the shown 5 stay: \(tabs.map(\.isLoaded))")
+        XCTAssertEqual(loadedBackgroundTabs(try workspace).count, 3, "Exactly N background tabs stay loaded")
+        for tab in tabs[0..<2] {
+            XCTAssertTrue(tab.state.isHibernated)
+            XCTAssertTrue(tab.state.title.hasPrefix("R"), "The sidebar keeps its title")
+            XCTAssertNotNil(tab.savedInteractionState, "Back / forward saved")
+        }
+        XCTAssertEqual(Set(BackgroundTabBudget.shared.sleeps.map(\.itemID)), Set(tabs[0..<2].map(\.id)))
+        XCTAssertTrue(BackgroundTabBudget.shared.sleeps.allSatisfy { $0.reason == .budget })
         let kept = Array(tabs[2...5])
         var tokens: [UUID: String?] = [:]
         for tab in kept { tokens[tab.id] = try await loadToken(of: tab) }

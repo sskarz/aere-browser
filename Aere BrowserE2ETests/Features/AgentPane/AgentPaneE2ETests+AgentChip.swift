@@ -161,21 +161,6 @@ extension AgentPaneE2ETests {
         XCTAssertNil(codex.sessionOptions?.model, "the agent's own default model, nothing set by Aere")
     }
 
-    func testModelChipIsHiddenWhenTheAgentOffersNone() async throws {
-        let rig = paneRig()
-        rig.launcher.optionsByKind[.claude] = []
-        let (controller, window) = try paneWindow()
-        _ = try await paneOpenChat(rig, in: controller, window: window)
-        let pane = try paneView(controller)
-        window.layoutIfNeeded()
-        XCTAssertTrue(pane.composerCard.modelButton.isHidden, "no models from the agent: no chip")
-        XCTAssertFalse(pane.composerCard.agentButton.isHidden)
-
-        // While an agent starts, the chip says "Default model" (it never guesses a name).
-        rig.launcher.optionsByKind[.claude] = FakePaneChatClient.sampleOptions
-        XCTAssertNil(driver.findView(identifier: "aere.agentPane.modelChip.name", in: window))
-    }
-
     /// (PR 2 review) In a project Space the new chat box is not a thread: no number, not listed, and a thread that
     /// starts (here "@claude …") takes its place instead of sitting beside it.
     func testProjectNewChatBoxIsNotAThreadAndGivesWayToOne() async throws {

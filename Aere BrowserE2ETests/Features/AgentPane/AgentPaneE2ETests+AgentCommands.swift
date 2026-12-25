@@ -132,7 +132,8 @@ extension AgentPaneE2ETests {
 
     /// The audit's OpenCode coordinator: the agent didn't answer in time and the message was gone. Now the words go back
     /// in the box, the chat says so, and Try again starts the agent again with them. (Review) It is the same
-    /// conversation: its session reopens, with its model, and the words go as its next message.
+    /// conversation: its session reopens, with its model, and the words go as its next message. Try again shows only while
+    /// the chat has failed. (Two lines in one chat: `testACoordinatorTriedAgainTwiceKeepsOneRecordAndOneTryAgain`.)
     func testAStartThatFailsKeepsTheMessageAndTryAgainSendsIt() async throws {
         let rig = paneRig()
         rig.launcher.claudeKeepsSessions()
@@ -156,7 +157,10 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 3) { pane.composer.string == "Ship the fix" }
         XCTAssertEqual(pane.composer.string, "Ship the fix", "the words are back in the box")
         XCTAssertTrue(paneTranscriptText(controller).contains(AgentPaneChat.unsentNotice), paneTranscriptText(controller))
-        let notice = try XCTUnwrap(first.entries.last { if case .notice(AgentPaneChat.unsentNotice, _) = $0.kind { true } else { false } })
+        let notices = first.entries.filter { if case .notice(AgentPaneChat.unsentNotice, _) = $0.kind { true } else { false } }
+        XCTAssertEqual(notices.count, 1)
+        let notice = try XCTUnwrap(notices.last)
+        XCTAssertEqual(first.retryNoticeID, notice.id)
         window.layoutIfNeeded()
         let retry = try paneFind("aere.agentPane.notice.\(notice.id).tryAgain", in: window)
         XCTAssertFalse(retry.isHiddenOrHasHiddenAncestor, "Try again shows by the line")
@@ -181,6 +185,10 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(asked.last, "Ship the fix", "the words are their own message, after the replay: \(asked)")
         XCTAssertEqual(pane.composer.string, "", "the box is empty again")
         XCTAssertEqual(panes.chats.count, 1, "no second chat")
+        XCTAssertNil(again.retryNoticeID, "not failed: no Try again")
+        window.layoutIfNeeded()
+        let old = driver.findView(identifier: "aere.agentPane.notice.\(notice.id).tryAgain", in: window)
+        XCTAssertTrue(old == nil || old!.isHiddenOrHasHiddenAncestor, "an old line has no link")
     }
 
     /// (Second review) A wake that fails inside the send (here: no launcher, "can't start agents in this build") puts the
@@ -343,39 +351,6 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(sentTexts(client), ["Ship the fix\n\nand the tests"])
         XCTAssertTrue(client.prompts.last?.contains { if case .attachment(let file) = $0 { file.name == "notes.txt" } else { false } } == true,
                       "the file went too")
-    }
-
-    /// (Review) Only the newest "Your message wasn't sent" shows Try again, and only while the chat has failed. (Two
-    /// lines in one chat: `testACoordinatorTriedAgainTwiceKeepsOneRecordAndOneTryAgain`.)
-    func testTryAgainShowsOnlyUnderTheNewestUnsentLine() async throws {
-        let rig = paneRig()
-        rig.launcher.claudeKeepsSessions()
-        let (controller, window) = try paneWindow()
-        _ = try await paneOpenChat(rig, in: controller, window: window)
-        let panes = controller.agentPaneController
-        try await paneSend("Look at the README", controller: controller, window: window)
-        let first = try XCTUnwrap(panes.chat)
-        _ = await waitUntil(timeout: 5) { first.phase == .ready && first.entries.count >= 2 }
-        XCTAssertTrue(first.rest())
-        rig.launcher.startErrorsByKind[.claude] = .timedOut("session/load")
-        XCTAssertTrue(first.send("Ship the fix", context: [], contextNames: nil))
-        _ = await waitUntil(timeout: 5) { first.hasFailed }
-        let notices = first.entries.filter { if case .notice(AgentPaneChat.unsentNotice, _) = $0.kind { true } else { false } }
-        XCTAssertEqual(notices.count, 1)
-        XCTAssertEqual(first.retryNoticeID, notices.last?.id)
-        window.layoutIfNeeded()
-        let link = try paneFind("aere.agentPane.notice.\(notices[0].id).tryAgain", in: window)
-        XCTAssertFalse(link.isHiddenOrHasHiddenAncestor)
-
-        // Try again works: the old line stays in the conversation, without its link.
-        rig.launcher.startErrorsByKind = [:]
-        panes.retryFailedChat()
-        _ = await waitUntil(timeout: 8) { panes.chat !== first && panes.chat?.phase == .ready }
-        let again = try XCTUnwrap(panes.chat)
-        XCTAssertNil(again.retryNoticeID, "not failed: no Try again")
-        window.layoutIfNeeded()
-        let old = driver.findView(identifier: "aere.agentPane.notice.\(notices[0].id).tryAgain", in: window)
-        XCTAssertTrue(old == nil || old!.isHiddenOrHasHiddenAncestor, "an old line has no link")
     }
 
     // MARK: More chats than run at once

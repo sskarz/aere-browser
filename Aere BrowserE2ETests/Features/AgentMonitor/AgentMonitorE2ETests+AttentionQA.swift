@@ -191,10 +191,11 @@ extension AgentMonitorE2ETests {
     /// A new call between done and its removal cancels the removal; between failed and its removal likewise.
     func testNewCallCancelsDoneAndFailedRemovals() async throws {
         let fake = attentionRig()
-        AgentAttentionModel.idleDoneDelay = 0.2
         AgentAttentionModel.doneRemovalDelay = 0.8
         let session = try await openAttentionSession()
         _ = try await attentionTab(session)
+        AgentAttentionModel.idleDoneDelay = 0.2  // only now: the tab's own wait could outlast "done"
+        _ = try await session.perform(step(.read))
         let done = await waitUntil(timeout: 3) { self.entry(session)?.state == .done }
         XCTAssertTrue(done, "a quiet task is done")
         AgentAttentionModel.idleDoneDelay = 90

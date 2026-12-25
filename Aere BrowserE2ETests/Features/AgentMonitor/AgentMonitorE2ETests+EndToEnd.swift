@@ -775,8 +775,10 @@ extension AgentMonitorE2ETests {
         let session = try XCTUnwrap(e2eSession("Claude Code"))
         let tab = try XCTUnwrap(session.liveTabs.last)
         let panel = try await monitorViewPanel()
-        // Short only from here on: opening the panel after the navigate must not run into "done".
+        // Short only from here on: opening the panel after the navigate must not run into "done". The read arms the idle timer
+        // that the hand-over must stop.
         AgentAttentionModel.idleDoneDelay = 1
+        _ = try await e2eCall(client, "read")
         _ = client.send("tools/call", ["name": "handoff", "arguments": [:] as [String: Any]])
         _ = await waitUntil(timeout: 5) { self.needsYou(AgentMonitorCenter.shared.entry(for: session.id))?.kind == .handoff }
         XCTAssertNotNil(needsYou(AgentMonitorCenter.shared.entry(for: session.id)))
@@ -847,8 +849,10 @@ extension AgentMonitorE2ETests {
         await monitorViewWaitForPresses(panel)
         monitorViewClick(try monitorViewButton("aere.agentMonitor.fold", in: panel), in: panel)
         XCTAssertTrue(monitor.isFolded)
-        // Short only from here on: opening the panel after the navigate must not run into "done".
+        // Short only from here on: opening the panel after the navigate must not run into "done". The read arms the idle timer
+        // that the hand-over must stop.
         AgentAttentionModel.idleDoneDelay = 1
+        _ = try await e2eCall(client, "read")
         _ = client.send("tools/call", ["name": "handoff", "arguments": [:] as [String: Any]])
         _ = await waitUntil(timeout: 5) { self.needsYou(AgentMonitorCenter.shared.entry(for: session.id)) != nil }
         client.helper.terminateIfRunning()

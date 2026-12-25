@@ -554,7 +554,8 @@ extension SpaceSwipeE2ETests {
         browser.switchToSpace(spaces[1].id, animated: true)
         XCTAssertTrue(slide.hasClock, "Running on a display link")
         XCTAssertEqual(browser.currentSpaceID, spaces[0].id)
-        try await Task.sleep(for: .milliseconds(900))
+        let landed = await waitUntil { browser.currentSpaceID == spaces[1].id && !slide.hasClock }
+        XCTAssertTrue(landed, "The slide lands by itself")
         XCTAssertEqual(browser.currentSpaceID, spaces[1].id)
         XCTAssertFalse(slide.hasClock)
         XCTAssertFalse(slide.isActive)

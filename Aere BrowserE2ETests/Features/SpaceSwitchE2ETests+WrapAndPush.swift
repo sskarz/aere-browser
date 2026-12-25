@@ -536,26 +536,40 @@ extension SpaceSwitchE2ETests {
             browser.switchToSpace(all[index].id, animated: true)
             browser.spaceSlide.advance(toFraction: 0.4)
         }
+        /// `assertClean`, and nothing of a live preview is left: no tab protected as previewed, every backdrop given back.
+        func assertNothingLeft(_ what: String) async {
+            assertClean(browser, what)
+            XCTAssertTrue(browser.previewedItemIDs.isEmpty, "\(what): nothing protected as previewed")
+            for tab in tabs {
+                let cleared = await waitUntil(timeout: 2) { tab.webView?.hasBackdrop != true }
+                XCTAssertTrue(cleared, "\(what): backdrop given back")
+            }
+        }
         // a) The opposite request while settling: the first lands, the second pushes back.
         begin()
+        XCTAssertTrue(isInPreview(tabs[1], browser))
         browser.switchToSpace(all[0].id, animated: true)
         XCTAssertEqual(browser.currentSpaceID, all[1].id)
         XCTAssertTrue(isInPreview(tabs[0], browser))
+        XCTAssertEqual(c.previewPane.subviews.compactMap { $0 as? WKWebView }.count, 1, "one page in the pane, never two")
+        XCTAssertTrue(isInCard(tabs[1], browser))
         XCTAssertEqual(c.spacePreviewOffset, -cardWidth(browser), accuracy: 1, "starts from the left edge")
         browser.spaceSlide.advance(toFraction: 1)
-        assertClean(browser, "reversed request")
+        await assertNothingLeft("reversed request")
         // b) A key lands it.
         begin()
         XCTAssertTrue(driver.sendKeyEquivalent(characters: "t", modifierFlags: .command, keyCode: 17, in: window))
         XCTAssertEqual(browser.currentSpaceID, all[1].id)
+        XCTAssertTrue(isInCard(tabs[1], browser))
+        XCTAssertNil(tabs[0].webView?.window, "the old page left the window")
         browser.commandBar.dismiss()
-        assertClean(browser, "key")
+        await assertNothingLeft("key")
         browser.switchToSpace(all[0].id)
         // c) Collapse.
         begin()
         browser.rootView.setSidebarCollapsed(true, animated: false)
         browser.spaceSlide.finishNow()
-        assertClean(browser, "collapse")
+        await assertNothingLeft("collapse")
         browser.rootView.setSidebarCollapsed(false, animated: false)
         browser.switchToSpace(all[0].id)
         // d) An overlay.
@@ -563,7 +577,7 @@ extension SpaceSwitchE2ETests {
         browser.showSpaceEditor(editing: nil)
         browser.spaceSlide.finishNow()
         browser.dismissOverlay()
-        assertClean(browser, "overlay")
+        await assertNothingLeft("overlay")
         browser.switchToSpace(all[0].id)
         // e) A second swipe while the first settles lands it first (wrapping from the last).
         swipeHeld(window, browser, step: 14, steps: 14)
@@ -574,12 +588,14 @@ extension SpaceSwitchE2ETests {
         XCTAssertEqual(browser.currentSpaceID, all[2].id, "the first landed")
         sendSwipeScroll(window, at: sidebarPoint(browser), dx: 0, phase: 8)
         browser.spaceSlide.advance(toFraction: 1)
-        assertClean(browser, "second swipe cancelled")
+        await assertNothingLeft("second swipe cancelled")
         browser.switchToSpace(all[0].id)
         // f) The target Space is deleted mid push.
         begin(2)
+        XCTAssertTrue(c.hasSpacePreview)
         try browser.workspace.deleteSpace(all[2].id)
-        assertClean(browser, "deleted target")
+        XCTAssertEqual(browser.currentSpaceID, all[0].id)
+        await assertNothingLeft("deleted target")
         // g) The window closes mid push.
         let extra = try XCTUnwrap(AereAppController.shared.openBrowserWindow())
         let extraWindow = try XCTUnwrap(extra.window)
@@ -589,6 +605,7 @@ extension SpaceSwitchE2ETests {
         extra.spaceSlide.advance(toFraction: 0.5)
         extraWindow.close()
         XCTAssertFalse(extra.rootView.container.hasSpacePush, "window close ended the push")
+        XCTAssertFalse(extra.rootView.container.hasSpacePreview, "and the preview")
         XCTAssertNil(tabs[1].webView?.window ?? nil)
     }
 
