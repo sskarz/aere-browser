@@ -28,7 +28,7 @@ and a feed folder, which fills itself with what a site or a repository has new.
 
 Not there yet: private GitHub repositories and "waits for my review" (they need a token, which only the Mac keeps), making or changing a Space, dragging tabs into another order,
 "Put it back" for a Space that a Mac deleted, private tabs, blocking ads, closing old tabs by itself, extensions, an iPad layout.
-On a real iPhone its App ID `com.sanskarthapa.Aere-Browser-iPhone` first has to get iCloud, with the Mac's container, and Push Notifications.
+How it gets onto a real iPhone: [TestFlight](iphone-app.md#testflight).
 Being the iPhone's default browser and using passkeys need Apple's web browser entitlement, which has to be asked for.
 
 ## Rules

@@ -29,7 +29,7 @@ Who has none makes one of their own: a color, and some sites to pick. It asks no
 
 ## Aere Agents
 
-Its name, then the Mac shows up by itself, the same number stands on both, and the person presses Allow on the Mac. Then alerts, if this Mac can send them, and the first page with one move to try: writing a message. Look Around First has four, with the pretend Mac's questions. The same pages, from the second on, add another Mac later.
+Its name, then the Mac shows up by itself, the same number stands on both, and the person presses Allow on the Mac. Then alerts, if this Mac can send them (not in a released app yet, [why](iphone-app.md#alerts)), and the first page with one move to try: writing a message. Look Around First has four, with the pretend Mac's questions. The same pages, from the second on, add another Mac later.
 
 - `PhoneMacFinder` looks for `_aere-direct._tcp`, the service two Macs find each other with. It needs `NSBonjourServices` and `NSLocalNetworkUsageDescription` in the app's Info.
 - No API tells whether Local Network is allowed. After a No the browser still says "ready" first and "waiting: PolicyDenied" a moment later, so a refusal counts only once it has stood for 0.8 seconds.

@@ -21,6 +21,7 @@ struct AereAgentsApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
+                .modifier(FindsStripRoom())
                 .environment(app)
                 .findsHomeRoom()
                 .findsClockCorner()
@@ -42,14 +43,15 @@ struct AereAgentsApp: App {
 struct RootView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var isCalm
+    @Environment(\.stripRoom) private var stripRoom
 
     var body: some View {
         @Bindable var app = app
         let firstRun = AgentsFirstRun.shared
         Shell()
             .accessibilityHidden(firstRun.run != nil || app.asking != nil)
-            .overlay { if let asking = app.asking { AskStage(asking: asking).id(asking) } }
-            .overlay { Lessons() }
+            .overlay { if let asking = app.asking { AskStage(asking: asking).id(asking).safeAreaPadding(.leading, stripRoom) } }
+            .overlay { Lessons().safeAreaPadding(.leading, stripRoom) }
             .overlay {
                 ZStack {
                     if let run = firstRun.run { AgentsFirstRunView(run: run).transition(isCalm ? .opacity : .opacity.combined(with: .scale(scale: 1.04))) }
@@ -68,6 +70,23 @@ struct RootView: View {
                 .fontDesign(.rounded)
                 .tint(.signal)
             }
+    }
+}
+
+extension EnvironmentValues {
+    /// Beside another app, the half without the clock has iOS's strip too, but there the app's screens are not kept clear of it. So much is missing.
+    @Entry var stripRoom: CGFloat = 0
+}
+
+private struct FindsStripRoom: ViewModifier {
+    /// As wide as iOS has it.
+    private static let width: CGFloat = 84
+    @Environment(\.clockStrip) private var strip
+
+    func body(content: Content) -> some View {
+        GeometryReader { space in
+            content.environment(\.stripRoom, strip == .leading && space.safeAreaInsets.leading < 1 ? Self.width : 0)
+        }
     }
 }
 
