@@ -393,7 +393,7 @@ final class BrowserModel {
         forget(id)
     }
 
-    /// Only a file came: there is nothing to put back.
+    /// Only a file came, or the page closed its own window: there is nothing to put back.
     func closeEmpty(_ id: UUID) {
         close(id)
         browser.change { $0.forgetClosed([id]) }
@@ -460,7 +460,10 @@ final class BrowserModel {
     /// What nobody used for as long as Settings says (`PhoneClosed`). As on the Mac, a page that plays or listens stays.
     private func putAwayOldTabs() {
         guard !isDemo else { return }
-        browser.change { $0.stillShown() }
+        browser.change {
+            $0.stillShown()
+            $0.forgetOldClosed()
+        }
         let old = browser.unusedTabs()
         guard !old.isEmpty else { return }
         Task { [weak self] in

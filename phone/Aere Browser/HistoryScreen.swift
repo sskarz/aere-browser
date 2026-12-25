@@ -49,7 +49,7 @@ struct HistoryList: View {
                 } header: { Text(Self.name(of: day.day)).font(.small).soft().textCase(nil) }
             }
         } end: {
-            Button("Clear All") { isClearing = true }.buttonStyle(.ink).disabled(visits?.isEmpty != false)
+            Button("Clear All") { isClearing = true }.buttonStyle(.ink).disabled(visits?.isEmpty != false && model.sidebar.closed.isEmpty)
         }
         .overlay { if visits?.isEmpty == true { Text(text.isEmpty ? "Nothing yet" : "Nothing found").soft() } }
         .background {

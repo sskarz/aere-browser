@@ -808,8 +808,7 @@ extension TabPage: WKUIDelegate {
         // Only a window a page opened may be closed by a page.
         guard let opener else { return }
         if model?.page === self, model?.sidebar[opener] != nil { model?.show(opener) }
-        model?.close(id)
-        model?.dismissNote()
+        model?.closeEmpty(id)
     }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async {

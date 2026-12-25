@@ -51,6 +51,11 @@ import Testing
         #expect(sidebar.closed.map(\.url) == [url("https://b.example/")])
         for n in 0..<250 { sidebar.close(sidebar.open(url("https://\(n).example/"), now: start), now: start + 31 * 24 * hour) }
         #expect(sidebar.closed.count == 200)
+        sidebar.forgetOldClosed(now: start + 61 * 24 * hour)
+        #expect(sidebar.closedList == nil)
+        for _ in 0..<3 { sidebar.open(url("https://a.example/")) }
+        sidebar.clearToday(in: sidebar.current)
+        #expect(sidebar.closed.count == 1, "closed together too")
     }
 
     @Test func whatNobodyUsesIsPutAway() {
@@ -77,6 +82,49 @@ import Testing
         sidebar.open(url("https://next.example/"), now: start + 20 * hour)
         #expect(sidebar.unused(for: 12 * hour, since: .distantPast, now: start + 21 * hour).isEmpty)
         #expect(sidebar.unused(for: 12 * hour, since: .distantPast, now: start + 32 * hour).map(\.id) == [read])
+    }
+
+    @Test func aTabTheSpaceWasLeftWithWasInUse() {
+        var sidebar = PhoneSidebar()
+        let own = sidebar.current, other = UUID()
+        sidebar.putSpace(PhoneSpace(id: other, name: "Work", profile: sidebar.space.profile))
+        let read = sidebar.open(url("https://read.example/"), in: other, now: start)
+        sidebar.go(to: own, now: start + hour)
+        sidebar.go(to: other, now: start + 20 * hour)
+        sidebar.go(to: own, now: start + 21 * hour)
+        #expect(sidebar.unused(for: 12 * hour, since: .distantPast, now: start + 32 * hour).isEmpty)
+        #expect(sidebar.unused(for: 12 * hour, since: .distantPast, now: start + 34 * hour).map(\.id) == [read])
+        let first = sidebar.open(url("https://a.example/"), now: start + 40 * hour)
+        sidebar.open(url("https://b.example/"), now: start + 50 * hour)
+        #expect(!sidebar.unused(for: 12 * hour, since: .distantPast, now: start + 60 * hour).map(\.id).contains(first), "nor one another was opened after")
+    }
+
+    @Test func anUnpinnedTabHasItsWholeTime() {
+        var sidebar = PhoneSidebar()
+        let ids = (0..<2).map { sidebar.open(url("https://\($0).example/"), now: .distantPast) }
+        ids.forEach { sidebar.pin($0) }
+        sidebar.open(url("https://shown.example/"))
+        sidebar.unpin(ids[0], now: start)
+        #expect(sidebar.unused(for: 12 * hour, since: .distantPast, now: start + hour).isEmpty)
+        #expect(sidebar.unused(for: 12 * hour, since: .distantPast, now: start + 12 * hour).map(\.id) == [ids[0]])
+        sidebar.moved(ids[1], to: url("https://1.example/more"), title: "More")
+        sidebar.removeItem(ids[1])
+        #expect(sidebar[ids[1]]?.section == .today)
+        #expect(!sidebar.unused(for: 12 * hour, since: .distantPast).map(\.id).contains(ids[1]), "unpinned on a Mac")
+    }
+
+    @Test func aRowNeverDoesNothing() {
+        var sidebar = PhoneSidebar()
+        let id = sidebar.open(url("https://a.example/"))
+        sidebar.pin(id)
+        let pinned = sidebar[id]!
+        sidebar.unpin(id)
+        sidebar.close(id)
+        sidebar.putItem(pinned)
+        #expect(sidebar.closed.count == 1 && sidebar[id]?.section == .pinned, "a Mac pinned it again")
+        sidebar.open(url("https://b.example/"))
+        sidebar.reopen(id)
+        #expect(sidebar.selected?.id == id && sidebar.closed.isEmpty && sidebar.items.count == 2)
     }
 
     @Test func aShorterTimeCountsFromNow() {

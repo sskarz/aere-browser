@@ -52,24 +52,35 @@ extension PhoneSidebar {
 
     /// Only pages: a file or an empty tab is nothing to come back to.
     nonisolated mutating func remember(_ gone: [PhoneItem], now: Date) {
-        let new = gone.filter { $0.kind == .tab && $0.section == .today && ["http", "https"].contains($0.url?.scheme?.lowercased() ?? "") }.map { item in
+        var pages = Set<String>()
+        let new = gone.filter { $0.kind == .tab && $0.section == .today && ["http", "https"].contains($0.url?.scheme?.lowercased() ?? "") }.compactMap { item -> PhoneClosed? in
+            // The same page twice is one row.
+            guard pages.insert("\(item.space?.uuidString ?? "") \(item.url?.absoluteString ?? "")").inserted else { return nil }
             var item = item
             item.parent = nil
             return PhoneClosed(item: item, date: now)
         }
         guard !new.isEmpty else { return }
         changeClosed { tabs in
-            // The same page twice is one row.
             tabs.removeAll { old in new.contains { $0.id == old.id || $0.item.url == old.item.url && $0.item.space == old.item.space } }
-            tabs = Array((new + tabs).filter { now.timeIntervalSince($0.date) < PhoneClosedList.longest }.prefix(PhoneClosedList.most))
+            tabs = Array((new + tabs).prefix(PhoneClosedList.most))
         }
+        forgetOldClosed(now: now)
+    }
+
+    public nonisolated mutating func forgetOldClosed(now: Date = Date()) {
+        guard let tabs = closedList?.tabs, tabs.contains(where: { now.timeIntervalSince($0.date) >= PhoneClosedList.longest }) else { return }
+        changeClosed { $0.removeAll { now.timeIntervalSince($0.date) >= PhoneClosedList.longest } }
     }
 
     /// Back at the top of Today of the Space it was in, and on screen.
     public mutating func reopen(_ id: UUID, now: Date = Date()) {
-        guard var item = closedList?.tabs.first(where: { $0.id == id })?.item, self[id] == nil else { return }
-        if item.space.flatMap(space(_:)) == nil { item.space = current }
-        items.insert(item, at: items.firstIndex { $0.section == .today && $0.space == item.space } ?? items.count)
+        guard var item = closedList?.tabs.first(where: { $0.id == id })?.item else { return }
+        // (A Mac may have brought it back meanwhile.)
+        if self[id] == nil {
+            if item.space.flatMap(space(_:)) == nil { item.space = current }
+            items.insert(item, at: items.firstIndex { $0.section == .today && $0.space == item.space } ?? items.count)
+        }
         forgetClosed([id])
         show(id, now: now)
     }

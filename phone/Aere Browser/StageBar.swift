@@ -175,12 +175,13 @@ private struct NewTabButton: View {
     @Environment(BrowserModel.self) private var model
 
     var body: some View {
-        let closed = model.sidebar.closed.prefix(8)
+        let closed = model.sidebar.closed
         Group {
             if closed.isEmpty { Button { model.newTab() } label: { mark } } else {
                 Menu {
                     Section("Closed") {
-                        ForEach(closed) { tab in Button { model.reopen(tab.id) } label: { Label { Text(tab.title).lineLimit(1) } icon: { model.menuIcon(for: tab.url) } } }
+                        rows(closed.prefix(8))
+                        if closed.count > 8 { Menu("More") { rows(closed.dropFirst(8)) } }
                     }
                 } label: { mark.foregroundStyle(Color.ink) } primaryAction: { model.newTab() }
                     .menuStyle(.button)
@@ -188,6 +189,10 @@ private struct NewTabButton: View {
         }
         .buttonStyle(.press)
         .accessibilityLabel("New Tab")
+    }
+
+    private func rows(_ tabs: ArraySlice<PhoneClosed>) -> some View {
+        ForEach(tabs) { tab in Button { model.reopen(tab.id) } label: { Label { Text(tab.title).lineLimit(1) } icon: { model.menuIcon(for: tab.url) } } }
     }
 
     private var mark: some View { PenMark(.plus, weight: 2.6).frame(width: 46, height: 48).contentShape(.rect) }

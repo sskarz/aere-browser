@@ -172,6 +172,7 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
 
     public mutating func show(_ id: UUID, now: Date = Date()) {
         guard let item = self[id], item.kind == .tab, let space = home(of: item) else { return }
+        leave(now: now)
         current = space.id
         select(id, in: space.id)
         change(id) { $0.used = now; $0.entry?.isNew = false }
@@ -179,7 +180,17 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
         if item.section == .today, let folder = item.parent { expand(folder, true) }
     }
 
-    public mutating func go(to space: UUID) { if self.space(space) != nil { current = space } }
+    public mutating func go(to space: UUID, now: Date = Date()) {
+        guard space != current, self.space(space) != nil else { return }
+        leave(now: now)
+        current = space
+    }
+
+    /// What was on screen until now was in use until now. (A moment before what comes next: the list of open tabs has the newest first.)
+    private mutating func leave(now: Date) {
+        guard let shown = self.space.selected else { return }
+        change(shown) { $0.used = max($0.used, now.addingTimeInterval(-0.01)) }
+    }
 
     /// Its page is somewhere now. `title`: empty when it has none. `start`: the address that led there.
     public mutating func moved(_ id: UUID, to url: URL, title: String, from start: URL? = nil) {
@@ -310,7 +321,7 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
     }
 
     /// Back to Today, where it is now.
-    public mutating func unpin(_ id: UUID) {
+    public mutating func unpin(_ id: UUID, now: Date = Date()) {
         guard var item = self[id], item.kind == .tab, item.section != .today, let space = home(of: item) else { return }
         let wasShown = item
         item.section = .today
@@ -323,6 +334,8 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
         item.page = nil
         item.pageTitle = nil
         item.pageStart = nil
+        // Its time in Today begins now (`unused`).
+        item.used = now
         items.removeAll { $0.id == id }
         items.insert(item, at: items.firstIndex { $0.section == .today && $0.space == space.id } ?? items.count)
         keepShown(item)
