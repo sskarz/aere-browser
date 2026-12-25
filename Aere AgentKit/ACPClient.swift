@@ -35,7 +35,8 @@ import Foundation
 
 public actor ACPClient: AgentChatClient {
     public nonisolated static let protocolVersion = 1
-    public nonisolated static let initializeTimeout: TimeInterval = 20
+    /// A var for the test of an agent that never answers.
+    public nonisolated(unsafe) static var initializeTimeout: TimeInterval = 20
     public nonisolated static let requestTimeout: TimeInterval = 30
 
     public nonisolated let events: AsyncStream<AgentChatEvent>

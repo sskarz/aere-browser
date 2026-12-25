@@ -240,6 +240,10 @@ extension AgentPaneE2ETests {
         let choice = AgentPaneAgentChoice(kind: .claude, displayName: "Claude Code", isAvailable: true, unavailableReason: nil, models: [])
         let chat = AgentPaneChat(choice: choice)
         addTeardownBlock { MainActor.assumeIsolated { chat.close() } }
+        let limit = ACPClient.initializeTimeout
+        XCTAssertEqual(limit, 20)
+        ACPClient.initializeTimeout = 2
+        defer { ACPClient.initializeTimeout = limit }
         await chat.start()  // initialize never answers: Aere gives up after its limit
         guard case .failed(let reason) = chat.phase else { return XCTFail("\(chat.phase)") }
         XCTAssertEqual(reason, "Claude Code didn't answer in time. Try again, or check it's signed in.")
