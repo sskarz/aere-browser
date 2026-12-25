@@ -67,10 +67,13 @@ private actor Server {
     private var asked: [String] = []
     private var isOffline = false, isHeld = false
     private var free: String?
+    private var busy: [String: Int] = [:]
 
     func isOffline(_ new: Bool) { isOffline = new }
     /// What is asked meanwhile is answered afterwards, as it would have been.
     func isHeld(_ new: Bool, but file: String? = nil) { (isHeld, free) = (new, file) }
+    /// So many times this file isn't given out.
+    func isBusy(_ file: String, times: Int) { busy[file] = times }
     func put(_ plan: FilterListConverter.ShardPlan) throws {
         files = ["index.json": try JSONEncoder().encode(FilterListManager.PlanCache(key: FilterListConverter.hash(plan.hashes.joined()), plan: plan))]
         for (part, hash) in zip(plan.shards, plan.hashes) { files[hash + ".txt"] = Data(part.joined(separator: "\n").utf8) }
@@ -85,6 +88,10 @@ private actor Server {
         let isOffline = isOffline
         while isHeld, url.lastPathComponent != free { try? await Task.sleep(for: .milliseconds(5)) }
         guard !isOffline else { return .failure("network error") }
+        if let times = busy[url.lastPathComponent], times > 0 {
+            busy[url.lastPathComponent] = times - 1
+            return .failure("HTTP 503")
+        }
         guard url.deletingLastPathComponent().absoluteString == PhoneBrowser.adRules.absoluteString, let file = files[url.lastPathComponent] else { return .failure("HTTP 404") }
         let tag = FilterListConverter.hash(String(decoding: file, as: UTF8.self))
         return etag == tag ? .notModified : .success(file, etag: tag, lastModified: nil)
@@ -105,9 +112,10 @@ private actor Server {
         UserDefaults.standard.removePersistentDomain(forName: suite)
     }
 
-    func start() -> PhoneBlocking {
+    func start(again: Duration = .seconds(61)) -> PhoneBlocking {
         let server = server
-        return PhoneBlocking(folder: kept, store: PhoneStore(folder: folder), defaults: defaults) { url, etag in await server.answer(url, etag) }
+        return PhoneBlocking(folder: kept, store: PhoneStore(folder: folder), defaults: defaults, fetch: { url, etag in await server.answer(url, etag) },
+                             pauses: ([.milliseconds(2), .milliseconds(4)], again))
     }
 
     func page(_ blocking: PhoneBlocking) -> (PhonePageBlocking, WKUserContentController) {
@@ -345,6 +353,42 @@ private actor Server {
         await phone.server.isHeld(false)
         #expect(await eventually { blocking.rules != nil })
         #expect(await phone.server.take().first == "index.json")
+    }
+
+    @Test func aBusyServerIsAskedAgain() async throws {
+        let phone = Phone(), new = plan("ads.example"), parts = new.hashes.map { $0 + ".txt" }
+        #expect(parts.count > 1)
+        try await phone.server.put(new)
+        await phone.server.isBusy("index.json", times: 2)
+        await phone.server.isBusy(parts[0], times: 1)
+        // One that stays busy for all tries of the first time.
+        await phone.server.isBusy(parts[1], times: 3)
+        var blocking = phone.start()
+        blocking.wake()
+        #expect(await eventually { blocking.isMissing })
+        #expect(await phone.server.take() == ["index.json", "index.json", "index.json", parts[0], parts[0], parts[1], parts[1], parts[1]])
+        // A part came, so the pause doesn't grow, and that part isn't loaded again.
+        #expect(try phone.asked().failures == 1)
+        #expect(try phone.asked().partsFailures == nil)
+        blocking.sleep()
+        try phone.age { $0.failed = Date(timeIntervalSinceNow: -61) }
+        blocking = phone.start()
+        blocking.wake()
+        #expect(await eventually { blocking.rules != nil })
+        #expect(await phone.server.take() == ["index.json"] + parts.dropFirst())
+    }
+
+    @Test func withoutRulesItAsksAgainWhileTheAppIsOpen() async throws {
+        let phone = Phone()
+        try FileManager.default.createDirectory(at: phone.kept, withIntermediateDirectories: true)
+        try JSONEncoder().encode(PhoneBlocking.Asked(failed: Date(timeIntervalSinceNow: -59), failures: 4)).write(to: phone.kept.appending(path: "asked.json"))
+        try await phone.server.put(plan("ads.example"))
+        let blocking = phone.start(again: .milliseconds(100))
+        blocking.wake()
+        #expect(await eventually { blocking.isMissing })
+        #expect(await phone.server.take().isEmpty)
+        #expect(await eventually { blocking.rules != nil })
+        #expect(await eventually { !blocking.isMissing })
     }
 
     @Test func thePartsAreWrittenDownBeforeTheyAreLoaded() async throws {

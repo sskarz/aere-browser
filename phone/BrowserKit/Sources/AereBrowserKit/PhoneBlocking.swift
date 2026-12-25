@@ -83,21 +83,28 @@ public final class PhoneBlocking {
     @ObservationIgnored private var wasAway = false
     /// How things stood before what is asked now.
     @ObservationIgnored private var before: Asked?
+    /// So many parts came with this question.
+    @ObservationIgnored private var news = 0
     @ObservationIgnored private let pages = NSHashTable<PhonePageBlocking>.weakObjects()
     @ObservationIgnored private let store: PhoneStore
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let source: URL
     @ObservationIgnored private let fetch: Fetch
+    /// Between two questions for the same file while the server is too busy, and before all is asked again while there are no rules.
+    @ObservationIgnored private let pauses: (busy: [Duration], again: Duration)
+    @ObservationIgnored private var again: Task<Void, Never>?
     @ObservationIgnored private let folder: URL?
     @ObservationIgnored private let blocker: ContentBlocker?
 
     private static let onKey = "browser.blocksAds", bannersKey = "browser.rejectsBanners"
 
     /// `folder`: nil loads and blocks nothing (tests, the pretend Mac). `source`: may be a folder too, to try rules nobody has yet.
-    init(folder: URL?, store: PhoneStore, defaults: UserDefaults, source: URL = PhoneBrowser.adRules, fetch: Fetch? = nil) {
+    init(folder: URL?, store: PhoneStore, defaults: UserDefaults, source: URL = PhoneBrowser.adRules, fetch: Fetch? = nil,
+         pauses: (busy: [Duration], again: Duration) = ([.seconds(1), .seconds(3), .seconds(8)], .seconds(61))) {
         self.store = store
         self.defaults = defaults
         self.source = source
+        self.pauses = pauses
         self.folder = folder
         self.fetch = fetch ?? { file, etag in
             guard file.isFileURL else { return await FilterListManager.fetch(file, etag: etag, lastModified: nil) }
@@ -126,6 +133,7 @@ public final class PhoneBlocking {
     /// What is on its way may still arrive, but nothing more is asked for.
     func sleep() {
         isAwake = false
+        again?.cancel()
         // (iOS may cut it off or end the app now. That says nothing about the rules.)
         if let before, let folder { Self.write(before, in: folder) }
         wasAway = true
@@ -229,7 +237,30 @@ public final class PhoneBlocking {
                 if isMissing != new { isMissing = new }
             }
             self?.working = nil
+            self?.workAgain()
         }
+    }
+
+    /// Without rules the app doesn't wait to be opened again. (Whether it is time says `isDue`.)
+    private func workAgain() {
+        again?.cancel()
+        guard isAwake, isMissing else { return }
+        again = Task { [weak self, pauses] in
+            try? await Task.sleep(for: pauses.again)
+            if !Task.isCancelled { self?.work() }
+        }
+    }
+
+    /// A server that is too busy (GitHub's caches, for files that are new to them) often has the answer a moment later.
+    private func ask(_ file: URL, _ etag: String?) async -> FilterListManager.FetchResult {
+        var answer = await fetch(file, etag)
+        for pause in pauses.busy {
+            guard case .failure(let reason) = answer, reason.hasPrefix("HTTP 5") || reason == "HTTP 429", isAwake, isOn else { break }
+            try? await Task.sleep(for: pause)
+            guard isAwake, isOn else { break }
+            answer = await fetch(file, etag)
+        }
+        return answer
     }
 
     private func run() async {
@@ -251,11 +282,12 @@ public final class PhoneBlocking {
         let before = asked
         (self.before, wasAway) = (before, false)
         defer { self.before = nil }
+        news = 0
         // (Written down first: if iOS ends the app because the rules take too much memory, that counts as a failure too.)
         (asked.failed, asked.failures, asked.wasOffline) = (Date(), asked.failures + 1, false)
         Self.write(asked, in: folder)
         do {
-            switch await fetch(source.appending(path: Self.index), rules == nil ? nil : asked.etag) {
+            switch await ask(source.appending(path: Self.index), rules == nil ? nil : asked.etag) {
             case .notModified: if rules == nil { throw Problem.other } else { asked.parts = Date() }
             case .failure(let reason): throw reason == "network error" ? Problem.offline : .other
             case .success(let data, let etag, _):
@@ -283,7 +315,8 @@ public final class PhoneBlocking {
             asked = before
             if isAwake, !wasAway, isOn {
                 (asked.failed, asked.failures, asked.wasOffline) = (failed.failed, failed.failures, error as? Problem == .offline)
-                if !asked.wasOffline { (asked.partsFailed, asked.partsFailures) = (failed.partsFailed, failed.partsFailures) }
+                // (With each part that came there is less to do the next time.)
+                if news > 0 { asked.failures = 1 } else if !asked.wasOffline { (asked.partsFailed, asked.partsFailures) = (failed.partsFailed, failed.partsFailures) }
             }
         }
         self.asked = asked
@@ -302,10 +335,11 @@ public final class PhoneBlocking {
                 continue
             }
             guard loads, isAwake, isOn else { throw Problem.other }
-            switch await fetch(source.appending(path: hash + ".txt"), nil) {
+            switch await ask(source.appending(path: hash + ".txt"), nil) {
             case .success(let data, _, _):
                 guard let part = await Self.part(data, named: hash) else { throw Problem.other }
                 shards.append(try await blocker.filterShard(rules: part, hash: "f" + hash))
+                news += 1
             case .failure("network error"): throw Problem.offline
             default: throw Problem.other
             }
