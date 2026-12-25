@@ -588,12 +588,11 @@ extension AgentDriverE2ETests {
     private func waitForConsole(_ tab: WebKitTab, since: Int? = nil, timeout: TimeInterval = 4,
                                 until condition: (AgentLogPage) -> Bool) async throws -> AgentLogPage {
         var page = try await agentDriver.console(id(tab), since: since)
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition(page), Date() < deadline {
-            try await Task.sleep(for: .milliseconds(30))
-            page = try await agentDriver.console(id(tab), since: since)
+        let shown = await waitUntilAsync(timeout: timeout) {
+            page = (try? await self.agentDriver.console(self.id(tab), since: since)) ?? page
+            return condition(page)
         }
-        XCTAssertTrue(condition(page), "console never showed it: \(page.entries.map(\.text).suffix(5))")
+        XCTAssertTrue(shown, "console never showed it: \(page.entries.map(\.text).suffix(5))")
         return page
     }
 

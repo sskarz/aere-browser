@@ -411,20 +411,10 @@ extension LinksAIE2ETests {
             let line = (0..<22_000).map { "<p>garden number \($0) " + String(repeating: "bed ", count: 18) + "</p>" }.joined()
             XCTAssertGreaterThan(line.utf8.count, 1_900_000)
             fixtureServer.registerRoute("/qa/oneline") { _ in .init(body: Data(("<html><head><title>One line</title></head><body><article>" + line + "</article></body></html>").utf8)) }
-            var longest: TimeInterval = 0
-            let ticker = Task { @MainActor in
-                var last = ContinuousClock.now
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .milliseconds(5))
-                    let now = ContinuousClock.now
-                    let gap = (now - last).components.seconds.asDouble + Double((now - last).components.attoseconds) / 1e18
-                    longest = max(longest, gap)
-                    last = now
-                }
-            }
+            let beat = MainActorHeartbeat()
             controller.previewFromMenu(fixtureURL("/qa/oneline"), tabID: nil)
             let ready = await waitForPreviewCard(controller, state: "ready", timeout: 15)
-            ticker.cancel()
+            let longest = beat.stop()
             XCTAssertTrue(ready, "\(String(describing: controller.card?.accessibilityValue()))")
             print("QA-MAINTHREAD longest main-actor gap during a 1.5 MB preview: \(String(format: "%.0f", longest * 1000)) ms")
             XCTAssertLessThan(longest, 0.35, "Fetch, parse and model call never block the main thread")
@@ -1012,17 +1002,7 @@ extension LinksAIE2ETests {
             let filled = try await waitForVectorCount(5000, timeout: 60)
             XCTAssertTrue(filled)
             let index = try XCTUnwrap(workspace.historyIndex)
-            var longest: TimeInterval = 0
-            let ticker = Task { @MainActor in
-                var last = ContinuousClock.now
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .milliseconds(5))
-                    let now = ContinuousClock.now
-                    let gap = (now - last).components.seconds.asDouble + Double((now - last).components.attoseconds) / 1e18
-                    longest = max(longest, gap)
-                    last = now
-                }
-            }
+            let beat = MainActorHeartbeat()
             var timings: [Double] = []
             for query in ["bike paths in lisbon", "quarterly tax filing", "sourdough starter"] {
                 let started = Date()
@@ -1033,7 +1013,7 @@ extension LinksAIE2ETests {
             let query = try XCTUnwrap(embedder.embed("bike paths"))
             let found = await store.nearestPages(profileID: profile, model: query.model, query: query.values, limit: 8, minScore: -1)
             let scan = Date().timeIntervalSince(direct)
-            ticker.cancel()
+            let longest = beat.stop()
             XCTAssertEqual(found.count, 8)
             print("QA-SEARCH 5000 vectors x \(dimension): search() \(timings.map { String(format: "%.0f ms", $0 * 1000) }), nearestPages \(String(format: "%.0f ms", scan * 1000)), longest main-actor gap \(String(format: "%.0f ms", longest * 1000))")
             XCTAssertLessThan(timings.max() ?? 0, 2.0)

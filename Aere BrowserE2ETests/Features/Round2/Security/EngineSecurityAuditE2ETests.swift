@@ -58,7 +58,7 @@ final class EngineSecurityAuditE2ETests: AereE2ETestCase {
             XCTAssertEqual(engine.externallyOpenedURLs.count, before, "Nothing handed over yet")
         }
         try await scenario("Allow hands it over once") {
-            try await Task.sleep(for: .seconds(TabNoticeView.answerDelay + 0.1))
+            await waitUntilTakesAnswers("aere.permissionAllowButton", in: window)
             XCTAssertTrue(driver.pressElement(identifier: "aere.permissionAllowButton", in: window))
             let opened = await waitUntil(timeout: 3) { engine.externallyOpenedURLs.count == before + 1 }
             XCTAssertTrue(opened)

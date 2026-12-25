@@ -105,7 +105,7 @@ final class PasswordHealthE2ETests: AereE2ETestCase {
         driver.pressReturn(in: window)
         _ = await waitUntil(timeout: 8) { tab.state.passwordOffer != nil }
         XCTAssertEqual(tab.state.passwordOffer?.kind, .update)
-        try await Task.sleep(for: .seconds(TabNoticeView.answerDelay + 0.05))
+        await waitUntilTakesAnswers("aere.passwordSaveButton", in: window)
         try pwPress("aere.passwordSaveButton", in: window)
         let updated = await waitUntilAsync { (try? await self.pwStored("shopper", origin: origin)) == fresh }
         XCTAssertTrue(updated)

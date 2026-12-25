@@ -103,7 +103,7 @@ final class ArtifactViewerUnitTests: AereUnitTestCase {
         XCTAssertEqual(menu.item(withIdentifier: "aere.menu.artifact.version.1")?.state, .on)
         XCTAssertEqual(menu.item(withIdentifier: "aere.menu.artifact.makeLatest")?.isEnabled, true)
         view.makeShownLatest()
-        for _ in 0..<200 where view.version != 3 { try await Task.sleep(for: .milliseconds(10)) }
+        _ = await waitUntil { view.version == 3 }
         XCTAssertEqual(view.version, 3)
         XCTAssertTrue(view.followsLatest)
         let made = try XCTUnwrap(AereArtifacts.version(3, of: artifact.id))
@@ -127,7 +127,7 @@ final class ArtifactViewerUnitTests: AereUnitTestCase {
 
         ItemUndo.seconds = 0.05
         ArtifactDeletion.begin(artifact.id, in: nil)
-        for _ in 0..<200 where AereArtifacts.all[artifact.id] != nil { try await Task.sleep(for: .milliseconds(10)) }
+        _ = await waitUntil { AereArtifacts.all[artifact.id] == nil }
         XCTAssertNil(AereArtifacts.all[artifact.id])
         XCTAssertFalse(ArtifactDeletion.undo(artifact.id))
         view.close()
@@ -178,7 +178,7 @@ final class ArtifactViewerUnitTests: AereUnitTestCase {
         XCTAssertTrue(view.control(view.renameField, textView: NSTextView(), doCommandBy: #selector(NSResponder.cancelOperation(_:))))
         XCTAssertEqual(AereArtifacts.artifact(artifact.id)?.title, "Plans")
         view.duplicate()
-        for _ in 0..<200 where AereArtifacts.all.count < 2 || view.artifactID == artifact.id { try await Task.sleep(for: .milliseconds(10)) }
+        _ = await waitUntil { AereArtifacts.all.count >= 2 && view.artifactID != artifact.id }
         XCTAssertEqual(view.artifact?.title, "Plans copy")
         XCTAssertEqual(view.artifact?.number, 2)
         view.close()

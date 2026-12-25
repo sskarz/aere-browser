@@ -367,22 +367,11 @@ final class ReadingListE2ETests: AereE2ETestCase {
         XCTAssertGreaterThan(longHTML.utf8.count, 200_000)
         server.registerRoute("/rl/long") { _ in .html(longHTML) }
         let longTab = try await openTabAndWait(try itemURL("/rl/long"))
-        var maxGap = 0.0
-        var probing = true
-        let probe = Task { @MainActor in
-            var last = Date()
-            while probing {
-                try? await Task.sleep(for: .milliseconds(2))
-                let now = Date()
-                maxGap = max(maxGap, now.timeIntervalSince(last))
-                last = now
-            }
-        }
+        let beat = MainActorHeartbeat()
         let started = Date()
         let long = try await addByPageMenu(longTab, in: browser)
         let elapsed = Date().timeIntervalSince(started)
-        probing = false
-        await probe.value
+        let maxGap = beat.stop()
         let longSize = (try? FileManager.default.attributesOfItem(atPath: archiveFile(long).path)[.size] as? NSNumber)?.intValue ?? 0
         print(String(format: "READING-LIST-METRIC add200KB=%.0fms longestMainGap=%.1fms archive=%d bytes",
                      elapsed * 1000, maxGap * 1000, longSize))

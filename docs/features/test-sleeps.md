@@ -90,6 +90,9 @@ An extension on `AereE2ETestCase` (the base class is untouched):
   still get frames.)
 - `scrollPosition(in:selector:)` + `scrollEnded(in:selector:from:timeout:)`: the position moved away from the one taken
   before the action and then held still for 150 ms.
+- `waitUntilTakesAnswers(_:in:)`: the card with that button takes presses (cards a page or an extension brings up ignore
+  them for their first `answerDelay`), instead of sleeping the delay out.
+- `MainActorHeartbeat`: how long the main actor was held up at most until `stop()`; use it instead of a ticker of your own.
 - `useCookieTestSchedule(_:)`, `waitForCookieSchedule(of:since:)`, `cookieScheduleMark()`, `cookieScheduleProgress` /
   `cookieScheduleEnded`, `cookieScheduleSeconds(scale:)` (above).
 
