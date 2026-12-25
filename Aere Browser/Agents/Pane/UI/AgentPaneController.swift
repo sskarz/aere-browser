@@ -2201,20 +2201,48 @@ final class AgentPaneController {
     private var folderQuery = ""
     private var foundFolders: [URL] = []
     private var foundNoFolder = false
+    /// The folders of this profile's projects and earlier chats, read once for a menu's search.
+    private var seenFolders: [URL]?
+    /// The number a found folder's row keeps while the menu is open: the arrow keys' choice stays on it when more are found.
+    private var foundNumbers: [String: Int] = [:]
     private let folderFinder = AgentFolderFinder()
 
     private func searchFolders(_ words: String) {
         folderQuery = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        let seen = seenFolders ?? foldersSeen(), home = NSHomeDirectory(), words = folderQuery
+        seenFolders = seen
+        let known = AgentFolderFinder.known(seen, for: words, home: home)
+        func best(with others: [URL]) -> [URL] {
+            guard !known.isEmpty else { return others }
+            return AgentFolderFinder.joined(known, others.map(\.standardizedFileURL.path), for: words, home: home)
+                .map { URL(fileURLWithPath: $0, isDirectory: true) }
+        }
         // Until the answer comes, only what still fits: Return picks the first row.
-        foundFolders.removeAll { !$0.lastPathComponent.localizedStandardContains(folderQuery) }
+        foundFolders = best(with: foundFolders.filter { $0.lastPathComponent.localizedStandardContains(words) })
         foundNoFolder = false
-        folderFinder.find(folderQuery) { [weak self] found in
+        folderFinder.find(words) { [weak self] found in
             guard let self, self.openMenuName == "workIn" else { return }
-            self.foundFolders = found
-            self.foundNoFolder = found.isEmpty && self.folderQuery.count > 1
+            let chosen = self.view?.popUpMenu?.keyedID.flatMap { self.folderRows[$0] }
+            self.foundFolders = best(with: found)
+            if let chosen, !self.foundFolders.contains(chosen) { self.foundFolders.append(chosen) }
+            self.foundNoFolder = self.foundFolders.isEmpty && words.count > 1
             self.reopenMenu("workIn")
+            if let menu = self.view?.popUpMenu, let id = menu.keyedID, menu.row(id)?.isKeyed == false { menu.setKeyed(id) }
         }
         reopenMenu("workIn")
+    }
+
+    /// Of this profile only, as its chats and projects are; a chat in an own copy counts for the folder the copy is of.
+    private func foldersSeen() -> [URL] {
+        guard let profile = chat?.profileID ?? browser?.currentSpace.profileID else { return [] }
+        // (Most chats have a folder of their own, or share one: each is looked up once.)
+        let gone = AgentChatRemoval.gone
+        let places = Set(AgentPaneRecentChats.load().filter {
+            $0.profileID == profile && $0.spaceID == nil && !gone.contains(.init(kind: $0.kind, id: $0.sessionID))
+        }.compactMap(\.cwd))
+        let chats = places.map { URL(fileURLWithPath: $0, isDirectory: true) }.filter { !AgentChatFolders.isOurs($0) }
+            .map { AgentWorkplaceMemory.project(ofCopy: $0) ?? $0 }
+        return AgentWorkplaceMemory.recentFolders + AereProjects.list(profileID: profile).flatMap { $0.folders.map(\.url) } + chats
     }
 
     /// Where a new chat works: "No folder", the folders used last (with words typed: every folder with that name), a panel.
@@ -2226,11 +2254,17 @@ final class AgentPaneController {
         var folders = recents.enumerated().map { (id: "aere.agentPane.workIn.recent.\($0.offset)", url: $0.element) }
         if isSearching {
             folders = folders.filter { $0.url.lastPathComponent.localizedStandardContains(folderQuery) }
-            let known = Set(folders.map { $0.url.standardizedFileURL.path })
-            folders += foundFolders.filter { !known.contains($0.standardizedFileURL.path) }.enumerated()
-                .map { (id: "aere.agentPane.workIn.found.\($0.offset)", url: $0.element) }
+            let known = Set(folders.map(\.url.standardizedFileURL.path).flatMap { [$0, AgentFolderFinder.real($0, home: NSHomeDirectory())] })
+            for folder in foundFolders where !known.contains(folder.standardizedFileURL.path) {
+                let number = foundNumbers[folder.path] ?? foundNumbers.count
+                foundNumbers[folder.path] = number
+                folders.append((id: "aere.agentPane.workIn.found.\(number)", url: folder))
+            }
             // ("Open a Folder…" stays in sight under them.)
+            let more = folders.dropFirst(AgentFolderFinder.maxFound)
             folders = Array(folders.prefix(AgentFolderFinder.maxFound))
+            // (The one the arrow keys are on stays when nearer ones are found.)
+            if let keyed = view?.popUpMenu?.keyedID, let chosen = more.first(where: { $0.id == keyed }) { folders[folders.count - 1] = chosen }
         }
         var items: [AgentPaneMenuItem] = []
         if !isSearching {
@@ -2960,7 +2994,7 @@ final class AgentPaneController {
         guard let pane = view, chat != nil else { return }
         let items: [AgentPaneMenuItem]
         let anchor: NSView
-        if name == "workIn", openMenuName != name { folderQuery = ""; foundFolders = []; foundNoFolder = false }
+        if name == "workIn", openMenuName != name { folderQuery = ""; foundFolders = []; foundNoFolder = false; seenFolders = nil; foundNumbers = [:] }
         switch name {
         case "agent": items = agentMenuItems(); anchor = pane.composerCard.agentButton
         case "workIn": items = workInMenuItems(); anchor = pane.folderLine.folderButton
