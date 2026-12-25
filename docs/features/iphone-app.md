@@ -1,10 +1,10 @@
 # Aere Agents, the iPhone app (2026-12-23)
 
 The person reads, writes to and answers the agents that work in Aere on their Macs, from their iPhone. The work stays on the Mac. There is no Aere account and no Aere server: the phone opens the Mac over the same
-line as another Mac does ([Your Machines](your-machines.md)), with Tailscale's own app for use away from home.
+line as another Mac does ([Your Machines](your-machines.md)), with Tailscale's own app for use away from home
+and on a Wi-Fi that keeps devices apart.
 
-**State:** written, not released. The Mac shows the QR code only with `defaults write <bundle id> aere.machines.offersPhone -bool YES`
-until the app is on TestFlight. Alerts are written, but have never reached a real phone. Not there yet: photos and files, chats outside projects, an iPad layout.
+**State:** on TestFlight for Sanskar only. Alerts are written, but have never reached a real phone. Not there yet: photos and files, chats outside projects, an iPad layout.
 
 ## Two apps
 
@@ -44,9 +44,10 @@ beside the web page when the person asks for them (`Panes`). The rules, for ever
   side gets the same two panes.
 - **Opening, closing and folding keep the page, what is written in it and how far it is scrolled** (a list starts at its top again). `Panes` keeps its `main` view the same with and without the list, and the pages' path is one
   list for both. A view that exists only in one of the two forgets what was written in it.
-- **No strip of buttons beside the page.** Closed, and open on its side, iOS would put an app's buttons one below the other there, which costs the page a sixth of its width.
-  `withoutSideBar` turns that off on each page of a `NavigationStack` too, since iOS asks the topmost. Everything to press is in a `FloatingBar` (`phone/Shared/Look.swift`).
-  Sheets keep iOS's own way.
+- **The clock, Wi-Fi and battery stand in iOS's strip at the side**, one below the other, closed and open on its side (Sanskar on a real one, 2026-12-25). Turned off
+  (`toolbarVerticalBehavior(.disabled)`, as it was until then) iOS lays them side by side over the page, as on no other app of the phone. iOS keeps every screen clear of the strip (`clockStrip` in
+  `Panes.swift` says on which side it is), so the app only paints what is behind it: paper, or in Aere Browser the web page's color. Everything to press stays in a `FloatingBar`
+  (`phone/Shared/Look.swift`). Open and upright there is no strip: the clock has a corner at the top (`clockCorner`).
 - **Half open like a book, each pane gets one half and nothing stands in the bend** (`reservedRegions(kind: .division)`). Sheets, alerts and
   menus move by themselves. A single page or a list may run across it, so nothing to press stands alone in the middle of one.
 - **On its side a closed phone is low**: `BottomBar` puts its buttons beside each other then.

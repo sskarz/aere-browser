@@ -42,7 +42,7 @@ final class RemoteNearbyFinder {
     private var tailscale: [Found] = []
     private var ownSign: String?
     private var asking: Task<Void, Never>?
-    private var isOn = false
+    private(set) var isOn = false
 
     private init() {}
 
@@ -71,6 +71,8 @@ final class RemoteNearbyFinder {
             self?.ownSign = await RemoteMac.identity().map { RemoteDirect.sign(of: $0.id) }
             self?.merge()
             while !Task.isCancelled {
+                // Tailscale may have been switched on or off here.
+                RemoteDirectCenter.shared.sayWhoThisIs()
                 await self?.askTailscale()
                 try? await Task.sleep(for: .seconds(6))
             }
@@ -130,7 +132,7 @@ final class RemoteNearbyFinder {
                 self.nearby = results.compactMap { result in
                     guard case .service(let name, _, _, _) = result.endpoint, case .bonjour(let record) = result.metadata,
                           let it = RemoteDirect.nearby(service: name, record: record.dictionary) else { return nil }
-                    return Found(name: it.name, kind: RemoteMachineKind(said: it.kind), sign: it.sign, route: RemoteDirectRoute(addresses: [], port: RemoteDirect.ports.lowerBound), place: result.endpoint)
+                    return Found(name: it.name, kind: RemoteMachineKind(said: it.kind), sign: it.sign, route: it.route, place: result.endpoint)
                 }
                 self.merge()
             }
@@ -152,7 +154,14 @@ final class RemoteNearbyFinder {
         var asked: [Found] = []
         await withTaskGroup(of: Found.self) { group in
             for machine in machines { group.addTask { await Self.ask(machine) } }
-            for await one in group { asked.append(one) }
+            // Each as it answers: one that keeps silent takes twenty seconds.
+            for await one in group {
+                asked.append(one)
+                guard isOn else { continue }
+                tailscale.removeAll { $0.route.addresses.first == one.route.addresses.first }
+                tailscale.append(one)
+                merge()
+            }
         }
         guard isOn else { return }
         tailscale = asked
@@ -160,10 +169,11 @@ final class RemoteNearbyFinder {
     }
 
     private static func ask(_ machine: RemoteSSH.TailscaleMachine) async -> Found {
-        var found = Found(name: machine.name, kind: .mac, sign: nil, route: RemoteDirectRoute(addresses: [machine.address], port: RemoteDirect.ports.lowerBound), isOverTailscale: true)
+        let addresses = [machine.address] + (machine.number.map { [$0] } ?? [])
+        var found = Found(name: machine.name, kind: .mac, sign: nil, route: RemoteDirectRoute(addresses: addresses, port: RemoteDirect.ports.lowerBound), isOverTailscale: true)
         // Another person of that Mac may have the first port with their own Aere, which isn't looking.
         for port in RemoteDirect.ports.prefix(2) {
-            let route = RemoteDirectRoute(addresses: [machine.address], port: port)
+            let route = RemoteDirectRoute(addresses: addresses, port: port)
             guard case .success(let line) = await RemoteDialer.line(to: route, sign: nil) else { continue }
             let word = await withCheckedContinuation { (continuation: CheckedContinuation<RemoteNearby?, Never>) in
                 var waits: CheckedContinuation<RemoteNearby?, Never>? = continuation
@@ -202,7 +212,11 @@ final class RemoteNearbyFinder {
         var out: [Found] = []
         for one in nearby + tailscale where one.sign == nil || one.sign != ownSign {
             if let sign = one.sign, let at = out.firstIndex(where: { $0.sign == sign }) {
-                if out[at].route.addresses.isEmpty { out[at].route = one.route }
+                // Aere answered there just now, on that port.
+                if one.isOverTailscale {
+                    let own = out[at].route.addresses
+                    out[at].route = RemoteDirectRoute(addresses: own + one.route.addresses.filter { !own.contains($0) }, port: one.route.port)
+                }
                 continue
             }
             // Not ready over Tailscale, but found on this network under the same name.

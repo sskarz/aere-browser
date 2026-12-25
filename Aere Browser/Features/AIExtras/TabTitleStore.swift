@@ -5,8 +5,9 @@
 //  (AI extras, Tidy Tab Titles) Where shortened titles and the names people gave their tabs live between launches: one JSON
 //  file per profile, `<storage root>/TabTitles/<profile uuid>.json`, mapping a sidebar item's id to its `TabTitleOverride`
 //  (the short title and the page title it was made from, or the name). No schema change, nothing in SQLite. Folder 0700, files 0600, written atomically
-//  OFF the main actor by a serial queue, debounced (0.4 s); read off the main actor too. A file that is missing,
-//  unreadable, over 4 MB, or not the expected shape reads as empty. Incognito never has a file.
+//  OFF the main actor by a serial queue, debounced (0.4 s); read off the main actor too. A file that is missing reads as
+//  empty. So does one that is unreadable, over 4 MB, or not the expected shape, but it is copied to `<uuid>.unreadable` before
+//  anything replaces it, and sync asks iCloud for the names (#2412). Incognito never has a file.
 //
 
 import Foundation
@@ -35,13 +36,24 @@ nonisolated enum TabTitleFile {
     }
 
     /// The saved entries of one profile (empty when there is no usable file).
-    static func read(root: URL, profile: UUID) -> [UUID: Entry] {
+    static func read(root: URL, profile: UUID) -> [UUID: Entry] { load(root: root, profile: profile).entries }
+
+    /// `isUnreadable`: there is a file, and what it says is lost.
+    static func load(root: URL, profile: UUID) -> (entries: [UUID: Entry], isUnreadable: Bool) {
         let file = url(root: root, profile: profile)
+        if let entries = entries(in: file) { return (entries, false) }
+        guard (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { return ([:], false) }
+        let copy = file.deletingPathExtension().appendingPathExtension("unreadable")
+        if !FileManager.default.fileExists(atPath: copy.path) { try? FileManager.default.copyItem(at: file, to: copy) }
+        return ([:], true)
+    }
+
+    private static func entries(in file: URL) -> [UUID: Entry]? {
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: file.path),
               (attributes[.type] as? FileAttributeType) == .typeRegular,
               let size = (attributes[.size] as? NSNumber)?.intValue, size <= maxFileBytes,
               let data = try? Data(contentsOf: file),
-              let document = try? JSONDecoder().decode(Document.self, from: data), document.version == 1 else { return [:] }
+              let document = try? JSONDecoder().decode(Document.self, from: data), document.version == 1 else { return nil }
         var result: [UUID: Entry] = [:]
         for (key, entry) in document.titles where result.count < maxEntries {
             guard key.utf8.count == 36, let id = UUID(uuidString: key), isUsable(entry) else { continue }
@@ -111,7 +123,9 @@ nonisolated enum TabTitleFile {
     }
 
     static func remove(root: URL, profile: UUID) {
-        try? FileManager.default.removeItem(at: url(root: root, profile: profile))
+        let file = url(root: root, profile: profile)
+        try? FileManager.default.removeItem(at: file)
+        try? FileManager.default.removeItem(at: file.deletingPathExtension().appendingPathExtension("unreadable"))
     }
 }
 

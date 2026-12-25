@@ -62,7 +62,12 @@ extension AgentPaneUnitTests {
         AgentChatModes.set(nil, of: "s1", kind: .claude)
         XCTAssertNil(AgentChatModes.mode(of: "s1", kind: .claude))
         AgentChatModes.clear()
-        UnitTestDefaults.remove([AgentChatModes.defaultsKey])
+        let profile = UUID()
+        AgentChatProfiles.set(profile, of: "s1", kind: .claude)
+        XCTAssertEqual(AgentChatProfiles.profile(of: "s1", kind: .claude), profile)
+        XCTAssertNil(AgentChatProfiles.profile(of: "s1", kind: .codex))
+        AgentChatProfiles.clear()
+        UnitTestDefaults.remove([AgentChatModes.defaultsKey, AgentChatProfiles.defaultsKey])
     }
 
     func testTheCommandBarOffersProjectRows() {

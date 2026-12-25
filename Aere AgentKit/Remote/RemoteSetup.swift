@@ -73,6 +73,19 @@ nonisolated public struct RemoteSSHKey: Equatable, Sendable {
     }
 }
 
+/// Data as a part of a link: base64 with nothing in it that a chat app or an address takes for something else.
+nonisolated enum RemoteLinkText {
+    static func encoded(_ data: Data) -> String {
+        data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    }
+
+    static func decoded(_ text: String) -> Data? {
+        var text = text.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        while text.count % 4 != 0 { text += "=" }
+        return Data(base64Encoded: text)
+    }
+}
+
 /// What the host shows and the other Mac reads: "aere-setup:…".
 nonisolated public struct RemoteSetupLink: Codable, Equatable, Sendable {
     public static let scheme = "aere-setup:"
@@ -113,8 +126,7 @@ nonisolated public struct RemoteSetupLink: Codable, Equatable, Sendable {
         encoder.dateEncodingStrategy = .secondsSince1970
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let data = (try? encoder.encode(self)) ?? Data()
-        return Self.scheme + data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
-            .replacingOccurrences(of: "=", with: "")
+        return Self.scheme + RemoteLinkText.encoded(data)
     }
 
     public enum Problem: Error, Equatable, Sendable {
@@ -134,14 +146,12 @@ nonisolated public struct RemoteSetupLink: Codable, Equatable, Sendable {
     }
 
     private static func read(joined pasted: String, now: Date) -> Result<RemoteSetupLink, Problem> {
-        var text = pasted.filter { !$0.isWhitespace }
+        let text = pasted.filter { !$0.isWhitespace }
         guard text.count <= 8_000, let start = text.range(of: scheme, options: .caseInsensitive) else { return .failure(.unreadable) }
-        text = String(text[start.upperBound...]).replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
-        while text.count % 4 != 0 { text += "=" }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .secondsSince1970
         struct Version: Decodable { var v: Int }
-        guard let data = Data(base64Encoded: text), let version = try? decoder.decode(Version.self, from: data) else { return .failure(.unreadable) }
+        guard let data = RemoteLinkText.decoded(String(text[start.upperBound...])), let version = try? decoder.decode(Version.self, from: data) else { return .failure(.unreadable) }
         guard version.v == 1 else { return .failure(version.v > 1 ? .newer : .unreadable) }
         guard var link = try? decoder.decode(RemoteSetupLink.self, from: data) else { return .failure(.unreadable) }
         link.name = RemoteNames.cleaned(link.name)

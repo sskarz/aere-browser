@@ -82,7 +82,7 @@ final class AgentsFirstRun {
             case .done, .notAllowed: nil
             case .problem(let words): words
             }
-        }, waitsForPerson: { UIAccessibility.isVoiceOverRunning }, keep: keep)
+        }, hasTailscale: { !RemoteWhere.ownTailscaleAddresses().isEmpty }, waitsForPerson: { UIAccessibility.isVoiceOverRunning }, keep: keep)
     }
 }
 
@@ -239,6 +239,12 @@ extension FirstRunScene {
             cue = .phone
         case .alerts: self = FirstRunScene(hasAlert: true)
         case .trouble: macs = [kind]
+        }
+        isWaiting = switch run.page {
+        // The two troubles go on by themselves: when the Mac is back, and when the app may look.
+        case .find, .wait, .trouble(.gone), .trouble(.refused): true
+        case .mac, .scan, .alerts: run.isBusy
+        default: false
         }
     }
 }

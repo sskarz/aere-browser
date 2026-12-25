@@ -92,7 +92,7 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
             label.lineBreakMode = .byTruncatingTail
         }
         positionLabel.alignment = .center
-        questionLabel.stringValue = text
+        questionLabel.stringValue = AgentAttentionCaption.withoutMarks(text)
         [self.logo, askerLabel, topicLabel, hintLabel].forEach(addSubview)
         setUpArrows()
         setUpRows()

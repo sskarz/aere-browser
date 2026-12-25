@@ -216,6 +216,9 @@ enum ProjectInbox {
         let how: String
         let text: String
         switch outcome {
+        case .finished where chat.endedOnDeclinedPlan:
+            how = ProjectNoteLine.planDeclined
+            text = lastWords(of: chat) ?? "(It waits for the person to say what to change.)"
         case .finished, .stopped:
             how = "Finished"
             text = lastWords(of: chat) ?? "(It said nothing at the end of its turn.)"
@@ -229,6 +232,12 @@ enum ProjectInbox {
         case .none: "finished its turn without a report"
         case .running: "ended its turn without a report; a command it started still runs in the background"
         case .stopped: "ended its turn without a report; a command it started in the background was stopped before it ended"
+        }
+        guard how != ProjectNoteLine.planDeclined else {
+            // Not news for the person: it was their answer.
+            tellCoordinator(about: chat, what: "showed its plan and the person declined it; it waits for the person", text: shown)
+            awayDigestIfQuiet(project)
+            return
         }
         tellCoordinator(about: chat, what: how == "Failed" ? "failed" : what, text: shown)
         noteAway(project, how == "Failed" ? .failed : .ended, thread: chat)

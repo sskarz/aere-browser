@@ -60,7 +60,7 @@ final class RemoteSettingsView: SettingsFormView {
             .flat("Turn On", identifier: "aere.settings.machines.looking.help", target: self, action: #selector(lookingPressed)) as ScribbleNSButton,
         ], leading: lookingSpinner)
         ScribbleLabels.identify(lookingRow, "aere.settings.machines.looking")
-        helpGroup = SettingsGroupView("If your other Mac doesn\u{2019}t show up", helpRows())
+        helpGroup = SettingsGroupView("If another device doesn\u{2019}t show up", helpRows())
         helpGroup.isHidden = true
         problemGroup.isHidden = true
         setGroups([thisMacGroup, pairingGroup, problemGroup, machinesGroup, foundGroup, helpGroup, devicesGroup])
@@ -78,6 +78,8 @@ final class RemoteSettingsView: SettingsFormView {
 
     isolated deinit {
         (observers + windowObservers).forEach(NotificationCenter.default.removeObserver)
+        // Counted off already when it left the screen: twice, and the search for other machines never stopped again.
+        guard isLooking else { return }
         isLooking = false
         lookingChanged()
     }
@@ -211,14 +213,18 @@ final class RemoteSettingsView: SettingsFormView {
             case .asks(let name, let code, let iSaidYes):
                 shown = iSaidYes ? .waits(name: name, code: code) : .asks(name: name, code: code, isPhone: false)
                 heading = "Connecting to \(name)"
+            // As it was when it failed: Tailscale may have come on since, and nothing was tried with it yet.
+            case .failed where failed?.state == RemotePairing.shared.state: (problemKind, problem) = (failed!.kind, failed!.text)
             case .failed(let name, let trouble):
                 let target = RemotePairing.shared.target
                 problemKind = target?.kind ?? .mac
                 problem = RemoteTroubleText(trouble, machine: RemoteMachine(name: name, direct: target?.route ?? RemoteDirectRoute(addresses: [], port: RemoteDirect.ports.lowerBound)), isPairing: true)
+                failed = problem.map { (RemotePairing.shared.state, problemKind, $0) }
             case .left(let name):
                 problem = RemoteTroubleText(title: "\(name) stopped connecting", detail: "Nothing was shared. Press Connect to try again.", help: nil)
             }
         }
+        if case .failed = RemotePairing.shared.state {} else { failed = nil }
         pairingGroup.isHidden = shown == nil
         if let shown {
             pairingGroup.heading = heading
@@ -228,6 +234,7 @@ final class RemoteSettingsView: SettingsFormView {
     }
 
     private var shownProblem: RemoteTroubleText?
+    private var failed: (state: RemotePairing.State, kind: RemoteMachineKind, text: RemoteTroubleText)?
 
     private func showProblem(kind: RemoteMachineKind) {
         problemGroup.isHidden = problem == nil
@@ -434,16 +441,21 @@ final class RemoteSettingsView: SettingsFormView {
             return rowSet.row(SettingsRowSpec(label: label, control: button.map { .buttons([SettingsButtonSpec(identifier: id, title: $0, action: action)]) } ?? .none(identifier: id),
                                               notes: [SettingsNote { note }]))
         }
-        return [
+        var rows = [
             row("help.open", "Is Aere open there, on this page?", "Settings, Your Machines. Both need the newest Aere: menu Aere, Check for Updates."),
-            row("help.network", "Are both on the same network?", "A guest Wi-Fi often keeps devices apart. Put both on the same Wi-Fi, or connect them with a cable."),
-            row("tailscale", "Away from each other?", "Tailscale lets your Macs reach each other from anywhere. Install it on both; Aere does the rest.", "Get Tailscale") { RemoteGuideLinks.getTailscale() },
+            row("help.network", "Are both on the same network?", "Put both on the same Wi-Fi, or connect them with a cable. Some networks keep devices apart, a guest Wi-Fi often does."),
+            row("tailscale", "Away from each other, or on a Wi-Fi that keeps devices apart?", "With Tailscale on both they reach each other from anywhere. Sign in with the same account; Aere does the rest.", "Get Tailscale") { RemoteGuideLinks.getTailscale() },
             row("address", RemoteLinuxInstaller.isOffered ? "A server or a Linux machine?" : "A Mac you reach with SSH?", "Connect with the address you use for SSH.", "Use an Address\u{2026}") { [weak self] in
                 RemoteJoinGuide.show(in: self?.window)
             },
-        ] + (RemoteShareGuide.offersPhone ? [
-            row("phone", "Your iPhone?", "Scan a code with Aere Agents.", "Connect an iPhone\u{2026}") { [weak self] in RemoteShareGuide.show(in: self?.window) },
-        ] : [])
+        ]
+        // Nobody else can get Aere Agents for the iPhone yet.
+        if RemoteShareGuide.offersPhone {
+            rows.append(row("phone", "Your iPhone?", "Aere Agents there finds this Mac by itself. If it doesn\u{2019}t, let it scan this Mac\u{2019}s code.", "Connect an iPhone\u{2026}") { [weak self] in
+                RemotePhoneGuide.show(in: self?.window)
+            })
+        }
+        return rows
     }
 
     // MARK: Devices that only open this Mac

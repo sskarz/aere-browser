@@ -31,7 +31,10 @@ Its name, then the Mac shows up by itself, the same number stands on both, and t
 - `PhoneMacFinder` looks for `_aere-direct._tcp`, the service two Macs find each other with. It needs `NSBonjourServices` and `NSLocalNetworkUsageDescription` in the app's Info.
 - No API tells whether Local Network is allowed. After a No the browser still says "ready" first and "waiting: PolicyDenied" a moment later, so a refusal counts only once it has stood for 0.8 seconds.
 - The number is made anew each time and never kept. Being killed, locked or called away leads back to looking for the Mac.
-- Scanning the Mac's code, or pasting its link, is the way out for a Wi-Fi that keeps devices apart.
+- A Wi-Fi that keeps devices apart often still lets Bonjour through. The Mac says its Tailscale addresses there, and Connect tries them at the same time as the network's own.
+- A phone that doesn't see the Mac at all (mobile data, another network) scans its code: Settings, Your Machines, It Doesn't Show Up, Connect an iPhone (hidden for now, see [Your Machines](your-machines.md)). Or its link is pasted. The number is compared all the same.
+- Somebody who said No to Local Network can still use the code: Connect Another Way.
+- When nothing gets through, the page says where Tailscale is missing (`PhoneFirstRun.Trouble.apart`). It says that the Mac went away only when it left the network or the line dropped, and goes on by itself once Tailscale is on.
 - Look Around First opens the pretend Mac of `PhoneDemo`. Connect Your Mac in there goes straight to looking.
 
 ## Rules for a new page
@@ -40,3 +43,4 @@ Its name, then the Mac shows up by itself, the same number stands on both, and t
 - A question of iOS comes only right after the button that needs it.
 - One drawing for all pages (`FirstRunScene`): things move, nothing pops in. The line between phone and Mac is as untangled as the connection is far along.
 - With VoiceOver, pages that would go on by themselves wait for a button.
+- A page that waits for something sets `FirstRunScene.isWaiting`: the title's cursor blinks, and the line runs from the phone to the Mac or the empty slips' dashes go around, where the page has them. Under Reduce Motion only the cursor blinks. A waiting page never stands quite still.

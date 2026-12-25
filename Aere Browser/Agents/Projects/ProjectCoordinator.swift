@@ -54,7 +54,8 @@ nonisolated struct AgentPaneCard: Equatable, Codable, Sendable {
         /// The coordinator's plan (`propose_threads`): Start per thread, Start all.
         case plan(items: [PlanItem])
         /// (Coordinator inbox) A thread's turn ended without a `report` while the person wasn't watching it: its last
-        /// words, so nothing a thread finished goes unseen. `how`: "Finished", "Failed" or "Hit its limit".
+        /// words, so nothing a thread finished goes unseen. `how`: "Finished", "Failed", "Hit its limit" or
+        /// `ProjectNoteLine.planDeclined`.
         case ended(thread: UUID?, from: String, text: String, how: String)
         /// (Away mode, 2026-12-22) What the project's threads worked on while Aere was in the background, in one line.
         case away(AwaySummary)
@@ -164,6 +165,8 @@ nonisolated struct ProjectChatRecord: Codable, Equatable, Sendable {
     var earlierSessions: [Session]?
     /// (Project models) The model the person picked in this thread's own box; nil: the project's model for threads.
     var pickedModel: String?
+    /// The branch of its own copy, on its row in Threads while that copy is there.
+    var branch: String?
     var updatedAt: Date
     var entries: [Entry] = []
 
@@ -824,6 +827,7 @@ enum ProjectCoordinator {
         record.settledPulls = old?.settledPulls
         record.isUnseen = !chat.isCoordinator && !record.resolved && chat.hasUnseenFinish ? true : nil
         record.pickedModel = chat.pickedModel
+        record.branch = chat.workplace.branch ?? old?.branch
         record.origin = chat.isCoordinator ? nil : chat.threadOrigin
         var earlier: [ProjectChatRecord.Session] = []
         let current = record.sessionID.map { ProjectChatRecord.Session(kind: record.kind, id: $0) }
@@ -925,7 +929,8 @@ enum ProjectCoordinator {
                     line = "(Report from \(AgentAttentionCaption.singleLine(from, limit: 60)), an agent, not the person:\n"
                         + AgentBridgeFormat.untrusted(AgentAttentionCaption.singleLine(text, limit: 500)) + ")"
                 case .ended(_, let from, let text, let how)?:
-                    line = "(\(AgentAttentionCaption.singleLine(from, limit: 60)) \(how.lowercased()) without a report; its last words, an agent's, not the person's:\n"
+                    let ended = how == ProjectNoteLine.planDeclined ? "waits: the person declined its plan" : "\(how.lowercased()) without a report"
+                    line = "(\(AgentAttentionCaption.singleLine(from, limit: 60)) \(ended); its last words, an agent's, not the person's:\n"
                         + AgentBridgeFormat.untrusted(AgentAttentionCaption.singleLine(text, limit: 300)) + ")"
                 case .artifact(let card)? where card.artifact != nil && card.state != .refused:
                     // Without its title (it can be a thread's words): the id is what the tools take.

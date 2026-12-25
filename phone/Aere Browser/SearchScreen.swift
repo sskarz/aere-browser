@@ -105,7 +105,7 @@ private struct RowView: View {
                     switch row.kind {
                     case .search, .suggestion: Image(systemName: "magnifyingglass").font(.body.bold()).soft()
                     case .history: Image(systemName: "clock").font(.body.bold()).soft()
-                    case .address, .site, .tab: SiteMark(url: row.page, title: row.title, paper: .line)
+                    case .address, .site, .tab: SiteMark(url: row.page, title: row.title, paper: .line, isTab: row.kind == .tab)
                     }
                 }
                 .frame(width: side)

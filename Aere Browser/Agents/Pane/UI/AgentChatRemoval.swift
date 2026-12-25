@@ -255,7 +255,10 @@ enum AgentChatRemoval {
         guard let entry = pending.removeValue(forKey: key) else { return }
         entry.timer?.cancel()
         let ids = entry.sessionIDs
-        for (chat, controller) in entry.aside { controller.endSetAside(chat) }
+        for (chat, controller) in entry.aside {
+            chat.leavesSessionToDelete = true  // (`forget`, below)
+            controller.endSetAside(chat)
+        }
         guard !ids.isEmpty else { return ProjectSpaces.changed() }
         AgentPaneRecentChats.forget { ids.contains($0.sessionID) && $0.kind == entry.kind }
         // Opened again in the meantime (Aere's lists refuse it; the agent's History can't be reached in time): it ends here.
@@ -297,6 +300,7 @@ enum AgentChatRemoval {
             AgentDeletedChats.add(session.id, kind: session.kind)
             AgentChatNames.set(nil, of: session.id, kind: session.kind)
             AgentChatModes.set(nil, of: session.id, kind: session.kind)
+            AgentChatProfiles.set(nil, of: session.id, kind: session.kind)
             AgentPaneClosedChats.remove(session.id)
             AgentPaneDrafts.forgetClosed(session.id, kind: session.kind)
         }
@@ -515,6 +519,7 @@ enum AgentChatRemoval {
         AgentDeletedChats.clear()
         AgentChatNames.clear()
         AgentChatModes.clear()
+        AgentChatProfiles.clear()
         lastOutcome = nil
         agentDeletes = [:]
         resumesAgain = false

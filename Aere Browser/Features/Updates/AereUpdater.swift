@@ -72,6 +72,11 @@ final class AereUpdater {
         } catch {
             NSLog("Aere: the updater didn't start: %@", error.localizedDescription)
         }
+        AereUpdateCenter.shared.checkAgain = { [weak updater] in
+            guard let updater, updater.canCheckForUpdates else { return false }
+            updater.checkForUpdates()
+            return true
+        }
         observeCanCheck(of: updater)
     }
 

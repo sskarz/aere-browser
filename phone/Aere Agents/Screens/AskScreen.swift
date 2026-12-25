@@ -349,13 +349,19 @@ struct SentView: View {
     let line: String
     let close: () -> Void
     @Environment(\.accessibilityReduceMotion) private var isStill
-    @State private var turns = 0.0
+
+    private var isOver: Bool { isThere || problem != nil }
 
     var body: some View {
         VStack(spacing: 13) {
             ZStack {
-                Circle().trim(from: 0, to: isThere || problem != nil ? 1 : 0.7).stroke(isThere ? Color.good : .signal, style: .init(lineWidth: 4, lineCap: .round))
-                    .rotationEffect(.degrees(turns))
+                TimelineView(.animation(paused: isOver)) { time in
+                    let seconds = time.date.timeIntervalSinceReferenceDate
+                    Circle().trim(from: 0, to: isOver ? 1 : 0.7).stroke(isThere ? Color.good : .signal, style: .init(lineWidth: 4, lineCap: .round))
+                        .rotationEffect(.degrees(isStill || isOver ? 0 : (seconds / 1.1).truncatingRemainder(dividingBy: 1) * 360))
+                        // With less motion it stays where it is and fades a little, on and on.
+                        .opacity(isStill && !isOver ? 0.65 + 0.35 * cos(seconds * .pi) : 1)
+                }
                 if isThere { Image(systemName: "checkmark").font(.largeTitle.bold()).foregroundStyle(Color.good) }
                 if problem != nil { Image(systemName: "exclamationmark").font(.largeTitle.bold()).foregroundStyle(Color.signal) }
             }
@@ -368,9 +374,8 @@ struct SentView: View {
         .padding(30)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if isThere || problem != nil { BottomBar { Button(isThere ? "Done" : "Back", action: close).buttonStyle(.inkPrimary) } }
+            if isOver { BottomBar { Button(isThere ? "Done" : "Back", action: close).buttonStyle(.inkPrimary) } }
         }
-        .onAppear { if !isStill { withAnimation(.linear(duration: 1.1).repeatForever(autoreverses: false)) { turns = 360 } } }
         .accessibilityElement(children: .contain)
     }
 }

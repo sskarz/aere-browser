@@ -22,7 +22,6 @@ struct AereAgentsApp: App {
         WindowGroup {
             RootView()
                 .environment(app)
-                .withoutSideBar()
                 .findsHomeRoom()
                 .findsClockCorner()
                 // An alert goes when its question was answered, here or anywhere else.
@@ -58,7 +57,6 @@ struct RootView: View {
                 Group {
                     if hasList { GoneView(text: "Pick a project to read and write to its agents.").environment(\.hidesBack, true) } else { HomeScreen() }
                 }
-                .withoutSideBar()
                 // Beside its list the first page picked has nothing behind it.
                 .background { swipeBack }
                 .navigationDestination(for: Page.self) { page in
@@ -69,7 +67,6 @@ struct RootView: View {
                     .id(page)
                     // Back would lead to the empty page: what was picked is beside it.
                     .environment(\.hidesBack, hasList && app.path.first == page)
-                    .withoutSideBar()
                     // Here too: opened from an alert, the first page is never on screen.
                     .background { swipeBack }
                 }

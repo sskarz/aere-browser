@@ -40,6 +40,15 @@ nonisolated enum SyncKind: String, CaseIterable, Sendable {
         }
     }
 
+    /// What somebody gave it by hand, which it can do without: a Mac that has one keeps it when iCloud has none.
+    var given: [String] {
+        switch self {
+        case .item: ["name"]
+        case .space: ["icon"]
+        default: []
+        }
+    }
+
     /// Which switch in Settings turns it on.
     var part: SyncPart? {
         switch self {
@@ -155,7 +164,7 @@ nonisolated struct SyncPayload: Equatable, Sendable {
     mutating func delete(_ stamp: SyncStamp) { gone = Gone(seen: lastStamp, at: stamp) }
 
     /// What a deleted thing said.
-    private static let words = ["url", "title", "name", "keyword", "template", "pattern"]
+    static let words = ["url", "title", "name", "keyword", "template", "pattern"]
     var hasWords: Bool { Self.words.contains { self[$0] != nil } }
 
     /// Only that it was deleted stays. After this an older change on a Mac that was away doesn't bring it back.

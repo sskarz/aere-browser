@@ -19,7 +19,6 @@ struct BrowserRoot: View {
             .accessibilityHidden(isFirstRun)
             .overlay { if let firstRun = model.firstRun { BrowserFirstRunView(firstRun: firstRun) } }
             .environment(model)
-            .withoutSideBar()
             .findsHomeRoom()
             .findsClockCorner()
             // A Mac changed something, or the person did.
@@ -159,22 +158,5 @@ struct SpaceDot: View {
     @Environment(\.colorScheme) private var scheme
     var body: some View {
         Circle().fill(look.dot(dark: scheme == .dark).color).strokeBorder(Color.ink, lineWidth: 1.7).frame(width: side, height: side).accessibilityHidden(true)
-    }
-}
-
-/// A site's first letter, drawn as a stamp.
-struct SiteMark: View {
-    let url: URL?
-    var title = ""
-    /// Where it stands without its name.
-    var mark: String?
-    /// On paper of its own color it needs another one.
-    var paper = Color.card
-    @ScaledMetric private var side = 28.0
-
-    var body: some View {
-        Text(mark ?? PhonePageRules.letter(for: url, title: title)).font(.system(size: side * 0.5, weight: .heavy, design: .rounded)).foregroundStyle(Color.ink).lineLimit(1).fixedSize()
-            .frame(width: side, height: side).background(paper, in: .rect(cornerRadius: side * 0.32, style: .continuous))
-            .accessibilityHidden(true)
     }
 }

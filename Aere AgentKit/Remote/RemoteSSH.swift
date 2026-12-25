@@ -147,6 +147,8 @@ nonisolated public enum RemoteSSH {
         public var name: String
         /// What to connect to ("mini.tail1234.ts.net").
         public var address: String
+        /// Its number, where `address` is its name: names of Tailscale can be switched off on a Mac.
+        public var number: String?
         public var isOnline: Bool
     }
 
@@ -183,7 +185,8 @@ nonisolated public enum RemoteSSH {
             while dns.hasSuffix(".") { dns.removeLast() }
             guard let address = [dns, peer.TailscaleIPs?.first ?? ""].first(where: { !$0.isEmpty }), RemoteTarget(address) != nil else { return nil }
             let short = dns.split(separator: ".").first.map(String.init)
-            return TailscaleMachine(name: RemoteNames.cleaned(peer.HostName ?? short ?? address), address: address, isOnline: peer.Online ?? false)
+            return TailscaleMachine(name: RemoteNames.cleaned(peer.HostName ?? short ?? address), address: address,
+                                    number: peer.TailscaleIPs?.first { $0 != address && RemoteWhere.isTailscale($0) }, isOnline: peer.Online ?? false)
         }
         return machines.sorted { $0.isOnline != $1.isOnline ? $0.isOnline : ($0.name, $0.address) < ($1.name, $1.address) }
     }

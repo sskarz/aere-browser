@@ -394,7 +394,9 @@ extension AgentPaneE2ETests {
         await AgentChatRemoval.waitForAgentDeletes()
         XCTAssertFalse(AgentPaneRecentChats.load().contains { $0.sessionID == id })
         XCTAssertTrue(AgentDeletedChats.contains(id, kind: .claude))
-        XCTAssertEqual(rig.launcher.deletedSessions, [id])
+        // (The empty new chats these replaced are forgotten by the agent as well.)
+        XCTAssertEqual(rig.launcher.deletedSessions.filter { $0 == id }, [id], "asked for once")
+        XCTAssertFalse(rig.launcher.deletedSessions.contains(try XCTUnwrap(chat.agentSessionID)), "the one Undo brought back stays")
     }
 
     /// A command left running ends with the chat, so deleting it asks.

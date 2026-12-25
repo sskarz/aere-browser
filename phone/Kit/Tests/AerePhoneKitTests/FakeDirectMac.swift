@@ -12,6 +12,11 @@ final class FakeDirectMac {
     /// Its Your Machines page is open.
     var isLooking = true
     var isReachable = true
+    /// On its own network. With false only its Tailscale address gets through, and only while the phone is on Tailscale too.
+    var isNear = true, phoneHasTailscale = false
+    /// It says where it is on Tailscale while its page is open. Nil: an Aere from before that.
+    var numbers: [String]? = []
+    private(set) var places: [PhoneDirectPlace] = []
     /// What its person does at once when asked. Nil: `answer` says it later.
     var answersAtOnce: Bool?
     var allowed: Set<String> = []
@@ -29,14 +34,17 @@ final class FakeDirectMac {
     /// Sent with its projects: how large the first line is.
     var projects: [RemoteProject] = []
 
-    var found: PhoneFoundMac { PhoneFoundMac(name: name, kind: kind, sign: RemoteDirect.sign(of: identity.id)) }
+    var found: PhoneFoundMac { PhoneFoundMac(RemoteNearby(name: name, kind: kind.rawValue, sign: RemoteDirect.sign(of: identity.id), addresses: numbers, port: numbers.map { _ in 47_371 })) }
+    var invite: String { RemoteDirectInvite(name: name, kind: kind, sign: found.sign, route: RemoteDirectRoute(addresses: ["mini.local"] + (numbers ?? []), port: 47_371)).text }
 
     func world(_ keys: any PhoneKeys = InMemoryPhoneKeys(), second: Double = 0.02) -> PhoneWorld {
         PhoneWorld(keys: keys, name: "iPhone", second: second, direct: { [weak self] place in PhoneDirectPipe { await self?.dial(place) ?? .failure(.unreachable) } })
     }
 
     func dial(_ place: PhoneDirectPlace) async -> Result<RemoteDirectLine, RemoteTrouble> {
-        guard isReachable, place.sign == found.sign else { return .failure(.unreachable) }
+        places.append(place)
+        let overTailscale = phoneHasTailscale && numbers?.contains(where: place.route.addresses.contains) == true
+        guard isReachable, isNear || overTailscale, place.sign == found.sign else { return .failure(.unreachable) }
         let here = Wire(), there = Wire()
         here.other = there
         there.other = here

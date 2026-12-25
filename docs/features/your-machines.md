@@ -28,7 +28,8 @@ Then each opens the other's projects. Nobody chooses a role, a network or an add
 
 1. While the page is on screen, a Mac looks for others and can be found (`RemoteNearbyFinder`): over Bonjour in the network, and by asking the
    person's own machines on Tailscale. Neither happens while the page is closed or agents are off, so macOS' question about the local
-   network comes when it makes sense.
+   network comes when it makes sense. What a Mac says over Bonjour has its Tailscale addresses in it, so Connect tries both ways at once,
+   from the first press on. The ring beside "Looking for your other machines…" turns meanwhile; with Reduce Motion it fades in place.
 2. **Connect** (`RemotePairing`). Both show the same six digits (`RemotePairingView`). A Mac that is allowed here already needs no digits.
 3. **Allow on both.** One Allow would not be enough: a machine in between could pose as the other Mac to the one that isn't asked. Each Allow
    opens only the Mac it was pressed on, so that one's project list may be there before the other person's yes. Nothing is kept or switched
@@ -36,8 +37,9 @@ Then each opens the other's projects. Nobody chooses a role, a network or an add
 4. Sharing and **Stay reachable** go on by themselves with the first machine (`RemoteReach`). Stay reachable is "keep agents working when Aere is
    closed", and on a Mac without a battery it keeps the Mac awake too. It is the only switch.
 
-If the other Mac doesn't show up, **It Doesn't Show Up…** says what to check (Aere open there on this page, the same network, Tailscale from afar) and
-has the ways for all else: **Use an Address…** for SSH, and the iPhone's code.
+If the other Mac doesn't show up, **It Doesn't Show Up…** says what to check (Aere open there on this page, the same network, Tailscale from afar or on a Wi-Fi that keeps devices apart) and
+has the ways for all else: **Use an Address…** for SSH, and **Connect an iPhone…**, a code for a phone that can't see this Mac (`RemotePhoneGuide`). The second one is hidden until Aere Agents is out
+(`RemoteShareGuide.offersPhone`); on a Mac that should show it: `defaults write com.sanskarthapa.Aere-Browser aere.machines.offersPhone -bool YES`, then open Aere again.
 
 Both press Connect at once: the request of the Mac with the lower key goes on. Removing a Mac disconnects both, and the other one is told; if it
 can't be reached, the question says that it has to be removed there too.
@@ -48,6 +50,10 @@ can't be reached, the question says that it has to be removed there too.
 open there, another network, Tailscale off, this Mac offline, a newer Aere needed there or here, agents off, the page not open there, nobody
 answered, Don't Allow, stopped halfway, the line dropped, removed there, another Mac at that address, macOS' local network switch off. What
 Aere can find out it says; what it can't know it doesn't guess.
+
+**A Wi-Fi that keeps devices apart** (guest networks, offices, dorms) often lets Bonjour through and nothing else: the Mac is in the list and
+doesn't answer. Then Tailscale on both is the only way, and needs nothing else done. Where it is off, the words say on which of the two
+(`RemoteWhere.apart`): each Mac knows its own Tailscale addresses from the system (`RemoteWhere.ownTailscaleAddresses`), without Tailscale's command line tool.
 
 ## A project or a chat on another Mac
 
@@ -185,7 +191,9 @@ so it opens Aere's own question and nothing else (no Terminal, files or tunnels)
 its own lasting key, which gets the same kind of line (`aere-device-…`), and the link's line goes. Removing the device in
 Settings takes its line out. All other lines of the file stay byte for byte (`RemoteAuthorizedKeys`, `RemoteSetupHost`).
 
-For an iPhone the same link is a QR code (`RemoteGuideQR`), shown once the app is out (`RemoteShareGuide.offersPhone`).
+The iPhone app reads this link too, as a QR code (`RemoteGuideQR`), but nothing offers it (`RemoteShareGuide.offersPhone`, for play-tests): it needs Remote Login.
+**Connect an iPhone…** shows another code (`RemoteDirectInvite`, "aere-mac:…"): the Mac's name, the mark of its key and its addresses. Nothing in it
+is a secret and it lets nobody in. The phone goes straight to those addresses, and both people still compare the number.
 
 The lasting key is in the login keychain, never synced. It is written to a private temporary file only while a connection is
 made.
@@ -202,7 +210,8 @@ made.
   asks and what the other one asks; it goes 20 seconds after neither does.
 - **Who it is** is decided by the handshake inside it (`RemoteHandshake`), whose signatures and six digits include the line's own `binding`. So
   a machine in between, which has a line of its own with each side, gives different digits, and can't pass a known Mac's signature on.
-- **It says little to strangers.** Bonjour carries a short mark of the key, and the name and kind only while the page is open. A Mac that is known
+- **It says little to strangers.** Bonjour carries a short mark of the key, and the name, kind, port and Tailscale numbers only while the page is open. Of what others say there only
+  Tailscale's own numbers are dialed. A Mac that is known
   proves that it is there (`RemoteDirectWord.itsMe`) before this one says anything about itself. Only a Mac whose person pressed Connect is asked
   about (`.connects`): one that was removed here while it was off comes back by itself, and hears that it isn't known any more. Whoever doesn't say who they are is let go
   after 20 seconds. There is room for 32, and for one more another goes, a silent one first. Until it is known who they are, each may ask eight things. Connections from this very Mac are refused: a chat's agent can't raise the question.
@@ -212,7 +221,8 @@ made.
   person's own new Mac. Known Macs aren't counted, and an Allow clears the count.
 - **It listens** (`RemoteDirectCenter`) only while the page is open, or once a Mac is connected this way.
 - **Finding it again** (`RemoteDialer`): by its mark over Bonjour, and at every address it said it has, Tailscale's too, all at once; the first
-  that proves to be that Mac counts. Then, if it had one, by its SSH address.
+  that proves to be that Mac counts. Over Tailscale all four ports are tried, since Aere there may have another one since it was opened anew.
+  A Mac that says where it is with Tailscale off just then keeps its Tailscale addresses here (`RemoteDirectRoute.keepingTailscale`). Then, if it had one, by its SSH address.
 - **A line that went silent** (sleep, another network) is noticed within seconds of a network change, otherwise with the next beat, and is let go for both directions.
 
 ### The rest is the same for both

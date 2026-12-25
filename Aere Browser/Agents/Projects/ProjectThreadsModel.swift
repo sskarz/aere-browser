@@ -216,7 +216,7 @@ struct ProjectThreadsModel: Equatable {
         guard chat.phase == .running, let last = chat.entries.last, case .activity(let activity) = last.kind, activity.isRunning,
               let tool = activity.tools.last(where: { $0.status != .completed && $0.status != .failed }) ?? activity.tools.last,
               !tool.title.isEmpty else { return nil }
-        return AgentAttentionCaption.singleLine(tool.title, limit: 90)
+        return AgentAttentionCaption.singleLine(AgentPanePermissionText.stepLine(tool).map { "Aere: " + $0 } ?? AgentPaneToolText.line(for: tool), limit: 90)
     }
 
     @MainActor
@@ -397,8 +397,10 @@ struct ProjectThreadsModel: Equatable {
             line = Self.withSafetyMarks(line, of: record.key, working: false, resolved: record.resolved)
             let texts = own + (lastMessage.map { [$0] } ?? [])
             let first = record.entries.first { $0.type == "user" }?.text ?? record.title ?? ""
-            // A saved thread's branch isn't kept (its copy may be gone); its PRs are, in its reports.
-            let branch: String? = nil
+            // (Its copy may be gone since.)
+            let branch = record.branch.flatMap { branch in
+                record.cwd.map { FileManager.default.fileExists(atPath: $0) } == true ? branch : nil
+            }
             let pulls = linked(pullRequests(in: texts), in: projectContext)
             // It finished before Aere quit, and nobody has looked yet.
             let isUnread = record.isUnseen == true && !record.resolved

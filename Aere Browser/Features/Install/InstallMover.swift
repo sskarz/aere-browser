@@ -3,7 +3,7 @@
 //  Aere Browser
 //
 //  (Install 2026-12-16) "Move to Applications": copies the running app from the disk image into /Applications (an
-//  older copy there goes to the Trash first), then hands over to the copy: a small shell waits for this process to
+//  older copy there goes to the Trash last), then hands over to the copy: a small shell waits for this process to
 //  quit, ejects the disk image and opens the copy with `--installed-from-disk-image`, which shows "Aere is in
 //  Applications" once. Nothing needs sudo: /Applications is writable by an admin account; when it isn't, the copy
 //  fails and the person is shown the disk image window to drag it themselves.
@@ -53,12 +53,28 @@ nonisolated enum InstallMover {
         }
         let staging = folder.appendingPathComponent(".\(destination.lastPathComponent).aere-moving-\(UUID().uuidString)",
                                                     isDirectory: true)
+        // The older app waits beside its place, under its own name, until the new one is there: only then does it go to the Trash.
+        // (#2413) It went there first, and with a move that failed no Aere was left.
+        let aside = folder.appendingPathComponent(".aere-older-\(UUID().uuidString)", isDirectory: true)
+        let older = aside.appendingPathComponent(destination.lastPathComponent, isDirectory: true)
+        var isAside = false, isIn = false
+        defer { rmdir(aside.path) }  // (only when it is empty)
         do {
             try fileManager.copyItem(at: app, to: staging)
             removeQuarantine(under: staging, fileManager: fileManager)
-            if fileManager.fileExists(atPath: destination.path) { try trash(destination) }
+            if fileManager.fileExists(atPath: destination.path) {
+                try fileManager.createDirectory(at: aside, withIntermediateDirectories: false)
+                try fileManager.moveItem(at: destination, to: older)
+                isAside = true
+            }
             try fileManager.moveItem(at: staging, to: destination)
+            isIn = true
+            if isAside { try trash(older) }
         } catch {
+            if isAside {
+                if isIn { try? fileManager.moveItem(at: destination, to: staging) }
+                try? fileManager.moveItem(at: older, to: destination)
+            }
             try? fileManager.removeItem(at: staging)
             let error = error as NSError
             if error.domain == NSCocoaErrorDomain,

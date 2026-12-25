@@ -208,9 +208,24 @@ extension AppIdentityE2ETests {
         await settle(window)
         XCTAssertTrue(card.isHidden)
 
-        center.present(.failed("Aere couldn't reach the update server. Check your connection."), offer: nil)
+        /// Bug class: the end of a line was cut off at the sidebar's usual width.
+        func fits(_ label: NSTextField) -> Bool {
+            guard let font = label.font else { return false }
+            let room = NSSize(width: label.frame.width - 4, height: .greatestFiniteMagnitude)
+            let needed = (label.stringValue as NSString).boundingRect(with: room, options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font])
+            return needed.height <= label.frame.height + 1
+        }
+        center.present(.checking, offer: nil, userInitiated: true)
         await settle(window)
-        XCTAssertEqual(card.titleLabel.stringValue, "Couldn't update")
+        XCTAssertTrue(fits(card.titleLabel), card.titleLabel.stringValue)
+        saveSnapshot(of: card, "update-card-checking")
+
+        for code in [URLError.notConnectedToInternet, .timedOut] {
+            center.present(.failed(AereUpdateCenter.message(for: URLError(code))), offer: nil)
+            await settle(window)
+            XCTAssertEqual(card.titleLabel.stringValue, "Couldn't update")
+            XCTAssertTrue(fits(card.noteLabel), "\(card.noteLabel.stringValue) in \(card.noteLabel.frame)")
+        }
         saveSnapshot(of: card, "update-card-failed")
         center.resetForTests()
 
