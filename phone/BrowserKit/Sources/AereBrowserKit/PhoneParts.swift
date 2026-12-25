@@ -193,7 +193,8 @@ public nonisolated struct PhoneParts: Codable, Equatable, Sendable {
         return seen && seen !== document.body && seen !== document.documentElement ? seen : null;
       };
       const pressed = event => {
-        if (!glass) { return; }
+        // (What the page presses by itself isn't the person's finger.)
+        if (!glass || !event.isTrusted) { return; }
         // (Not of a touch: there would be no click then, and no scrolling.)
         if (!event.type.startsWith("touch") && !event.type.startsWith("pointer")) { event.preventDefault(); }
         event.stopImmediatePropagation();
@@ -207,6 +208,8 @@ public nonisolated struct PhoneParts: Codable, Equatable, Sendable {
         const node = document.createElement("div"), shadow = node.attachShadow({ mode: "closed" });
         node.style.cssText = "all:initial!important;position:fixed!important;inset:0!important;width:100%!important;height:100%!important;margin:0!important;padding:0!important;border:0!important;background:transparent!important;z-index:2147483647!important;touch-action:manipulation!important;-webkit-tap-highlight-color:transparent!important;-webkit-user-select:none!important;overflow:visible!important";
         node.setAttribute("aria-hidden", "true");
+        // WebKit on a phone makes a click of a touch only where somebody listens for one: the window doesn't count.
+        node.addEventListener("click", () => {});
         // (Over what is over everything, and in a dialog that keeps the rest of the page still.)
         ([...document.querySelectorAll("dialog[open]")].filter(open => open.matches(":modal")).pop() ?? document.documentElement).append(node);
         try { node.popover = "manual"; node.showPopover(); } catch {}

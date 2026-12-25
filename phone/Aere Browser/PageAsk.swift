@@ -266,6 +266,8 @@ struct AskFace: View {
                 .frame(minHeight: 56)
             Button {
                 isWriting = false
+                // (The address has its "…" there.)
+                model.turn()
                 model.page?.stopAsking()
             } label: { PenMark(.close).frame(width: 48, height: 52) }.buttonStyle(.press).accessibilityLabel("Close")
         }

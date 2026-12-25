@@ -8,6 +8,7 @@
 import AereBrowserKit
 import Foundation
 import SwiftUI
+import UIKit
 
 struct SearchFace: View {
     /// As high as it may be.

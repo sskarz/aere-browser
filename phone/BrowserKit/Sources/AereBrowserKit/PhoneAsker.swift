@@ -12,7 +12,7 @@ import FoundationModels
 
 @MainActor
 public enum PhoneAsker {
-    public struct Page: Sendable {
+    public nonisolated struct Page: Sendable {
         let text: String
         let language: String?
         /// Nil: there is too little to read. `language`: as `NLLanguage` calls it, nil when that isn't sure.
@@ -32,18 +32,18 @@ public enum PhoneAsker {
         #endif
     }
 
-    public struct Turn: Sendable {
+    public nonisolated struct Turn: Sendable {
         let question: String, answer: String
         public init(question: String, answer: String) { (self.question, self.answer) = (question, answer) }
     }
 
-    public enum Answer: Equatable, Sendable {
+    public nonisolated enum Answer: Equatable, Sendable {
         /// `quotes`: the page's own words, one at least.
         case found(String, quotes: [String])
         case notOnPage
     }
 
-    public struct Trouble: Error, Equatable, Sendable {
+    public nonisolated struct Trouble: Error, Equatable, Sendable {
         public let words: String
         public init(words: String) { self.words = words }
     }

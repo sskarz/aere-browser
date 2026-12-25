@@ -868,7 +868,7 @@ final class BrowserModel {
     var isFolded: Bool { sidebar.space.selected.flatMap { folds[$0] }.map { !$0.isLeaving && !$0.isGrowing && sidebar[$0.under] != nil } ?? false }
     /// One is coming or going: the second press of a quick double one isn't for what stands there now.
     private(set) var isTurning = false
-    private func turn() {
+    func turn() {
         isTurning = true
         turning?.cancel()
         turning = Task { [weak self] in

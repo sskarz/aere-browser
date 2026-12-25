@@ -19,7 +19,7 @@ final class TabPage: NSObject {
     /// Whose cookies and sign-ins it uses.
     let website: UUID
     @ObservationIgnored let web: WKWebView
-    @ObservationIgnored private weak var model: BrowserModel?
+    @ObservationIgnored private(set) weak var model: BrowserModel?
     @ObservationIgnored var used = Date()
     /// The tab whose page opened this one.
     @ObservationIgnored var opener: UUID?
@@ -262,11 +262,11 @@ final class TabPage: NSObject {
         // The address of the page that is there, never of one that was only asked for (`web.url` says that one at once): a page could
         // otherwise show itself under an address that never answers.
         guard !isOnItsWay, let item = web.backForwardList.currentItem else { return }
-        let isElsewhere = url != item.url
+        let isElsewhere = url != item.url, isAnother = !PhonePageRules.isSamePage(url, item.url)
         url = item.url
         // (A site can go from page to page without loading one. What is hidden on one of them only is another thing there.)
-        if isElsewhere, !isLoading {
-            stopAsking()
+        if isElsewhere {
+            if isAnother { stopAsking() }
             writeParts()
         }
         guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""), let model else { return }
@@ -517,6 +517,7 @@ final class TabPage: NSObject {
     /// The tab is closed or its page isn't kept.
     func end() {
         answer(nil)
+        stopAsking()
         isOver = true
         translation.reset()
         if model?.listener.tab == id { model?.listener.stop() }
