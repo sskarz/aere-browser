@@ -4,7 +4,7 @@
 //
 //  (Managing things) What Aere itself remembers about the agents' chats, beside the few saved ones
 //  (`AgentPaneRecentChats`). All are kept in Aere's defaults, per agent and bounded, and hold only the agent's id of the
-//  chat (and the name the person gave it, or its mode), never anything said in it:
+//  chat (and the name the person gave it, its mode or its profile), never anything said in it:
 //
 //  - `AgentDeletedChats`: the chats the person deleted. An agent that can't delete its sessions (Antigravity) goes on listing
 //    them, so every list in Aere leaves these out, also after a relaunch. Written when the delete is final: until then
@@ -13,6 +13,7 @@
 //    agent's title for it).
 //  - `AgentChatModes`: the permission mode each chat was in last (`AgentPaneChat.keepMode`). An agent starts a reopened
 //    session in its own default, so a chat that only planned would come back in Settings' mode for new chats, and act.
+//  - `AgentChatProfiles`: whose logins each chat browses with (#2415). The agent's own list of its chats doesn't know.
 //
 
 import Foundation
@@ -88,32 +89,58 @@ enum AgentChatNames {
     static func clear() { AereSettings.shared.defaults.removeObject(forKey: defaultsKey) }
 }
 
+/// One word per chat, the newest `maxKept` chats per agent.
 @MainActor
-enum AgentChatModes {
-    static let defaultsKey = "aere.agentPane.chatModes"
-    /// The ones used last, this many per agent.
-    static let maxKept = 300
+private struct AgentChatFacts {
+    let defaultsKey: String
+    let maxKept: Int
 
-    /// Per agent, the one used last first: a chat's id and the agent's own value for its mode.
-    private static func load() -> [String: [[String]]] {
+    /// Per agent, the one used last first: a chat's id and the word.
+    private func load() -> [String: [[String]]] {
         AereSettings.shared.defaults.dictionary(forKey: defaultsKey) as? [String: [[String]]] ?? [:]
     }
 
-    static func mode(of sessionID: String, kind: AgentPaneAgentKind) -> String? {
+    func value(of sessionID: String, kind: AgentPaneAgentKind) -> String? {
         load()[kind.rawValue]?.first { $0.count == 2 && $0[0] == sessionID }?[1]
     }
 
     /// nil forgets it (the chat was deleted).
-    static func set(_ mode: String?, of sessionID: String, kind: AgentPaneAgentKind) {
+    func set(_ value: String?, of sessionID: String, kind: AgentPaneAgentKind) {
         guard !sessionID.isEmpty else { return }
         var all = load()
         let old = all[kind.rawValue] ?? []
         var list = old.filter { $0.first != sessionID }
-        if let mode { list.insert([sessionID, mode], at: 0) }
+        if let value { list.insert([sessionID, value], at: 0) }
         guard list != old else { return }
         all[kind.rawValue] = Array(list.prefix(maxKept))
         AereSettings.shared.defaults.set(all, forKey: defaultsKey)
     }
 
-    static func clear() { AereSettings.shared.defaults.removeObject(forKey: defaultsKey) }
+    func clear() { AereSettings.shared.defaults.removeObject(forKey: defaultsKey) }
+}
+
+@MainActor
+enum AgentChatModes {
+    static let defaultsKey = "aere.agentPane.chatModes"
+    static let maxKept = 300
+    private static let facts = AgentChatFacts(defaultsKey: defaultsKey, maxKept: maxKept)
+
+    /// The agent's own value for the mode.
+    static func mode(of sessionID: String, kind: AgentPaneAgentKind) -> String? { facts.value(of: sessionID, kind: kind) }
+    static func set(_ mode: String?, of sessionID: String, kind: AgentPaneAgentKind) { facts.set(mode, of: sessionID, kind: kind) }
+    static func clear() { facts.clear() }
+}
+
+@MainActor
+enum AgentChatProfiles {
+    static let defaultsKey = "aere.agentPane.chatProfiles"
+    private static let facts = AgentChatFacts(defaultsKey: defaultsKey, maxKept: 1_000)
+
+    static func profile(of sessionID: String, kind: AgentPaneAgentKind) -> UUID? {
+        facts.value(of: sessionID, kind: kind).flatMap(UUID.init(uuidString:))
+    }
+    static func set(_ profileID: UUID?, of sessionID: String, kind: AgentPaneAgentKind) {
+        facts.set(profileID?.uuidString, of: sessionID, kind: kind)
+    }
+    static func clear() { facts.clear() }
 }

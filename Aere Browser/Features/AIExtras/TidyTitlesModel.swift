@@ -43,6 +43,9 @@ final class TabTitleCenter {
     private(set) weak var workspace: Workspace?
     private(set) var stored: [UUID: Stored] = [:]
     private(set) var loadedProfiles: Set<UUID> = []
+    /// Their file couldn't be read, so that a tab has no name here says nothing until sync asked iCloud for it.
+    private(set) var profilesWithLostNames: Set<UUID> = []
+    func lostNamesWereAsked(_ profiles: Set<UUID>) { profilesWithLostNames.subtract(profiles) }
     private var loadingProfiles: Set<UUID> = []
     private var dirtyProfiles: Set<UUID> = []
     private var saveWork: DispatchWorkItem?
@@ -206,8 +209,8 @@ final class TabTitleCenter {
         for profile in known where !loadedProfiles.contains(profile) && !loadingProfiles.contains(profile) {
             loadingProfiles.insert(profile)
             TabTitleIO.queue.async { [weak self] in
-                let entries = TabTitleFile.read(root: root, profile: profile)
-                Task { @MainActor in self?.finishLoad(profile: profile, entries: entries) }
+                let loaded = TabTitleFile.load(root: root, profile: profile)
+                Task { @MainActor in self?.finishLoad(profile: profile, loaded) }
             }
         }
         // Files of profiles that no longer exist go away (one deleted just before a crash): once per launch.
@@ -221,10 +224,12 @@ final class TabTitleCenter {
         }
     }
 
-    private func finishLoad(profile: UUID, entries: [UUID: TabTitleFile.Entry]) {
+    private func finishLoad(profile: UUID, _ loaded: (entries: [UUID: TabTitleFile.Entry], isUnreadable: Bool)) {
+        let entries = loaded.entries
         loadingProfiles.remove(profile)
         if let workspace, workspace.profile(profile) == nil { return }  // deleted while its file was read
         loadedProfiles.insert(profile)
+        if loaded.isUnreadable { profilesWithLostNames.insert(profile) }
         for (id, entry) in entries where stored[id] == nil {
             // Another profile's tab id in this profile's file (damaged or edited): not ours to apply.
             if let item = workspace?.items[id], item.profileID != profile { continue }
@@ -284,8 +289,8 @@ final class TabTitleCenter {
         // A profile whose file hasn't been read yet is read now (waiting for the queue), so nothing is overwritten.
         if let root = storageRoot {
             for profile in dirtyProfiles where !loadedProfiles.contains(profile) {
-                let entries = TabTitleIO.queue.sync { TabTitleFile.read(root: root, profile: profile) }
-                finishLoad(profile: profile, entries: entries)
+                let loaded = TabTitleIO.queue.sync { TabTitleFile.load(root: root, profile: profile) }
+                finishLoad(profile: profile, loaded)
             }
         }
         saveWork?.cancel()

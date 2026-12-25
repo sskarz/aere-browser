@@ -108,8 +108,10 @@ final class AgentSessionManager: AgentSessionProviding {
     }
 
     /// (2026-12-12) `homeWindow`: the Agent pane's window; the session's pages open as tabs there.
-    func openSession(for agent: AgentIdentity, homeWindow: BrowserWindowController?) async throws -> any AgentSessionHandle {
-        try open(for: agent, homeWindow: homeWindow)
+    /// (#2415) `profileID`: the chat's own profile, whose logins it uses; nil for the one that window shows.
+    func openSession(for agent: AgentIdentity, homeWindow: BrowserWindowController?,
+                     profileID: UUID? = nil) async throws -> any AgentSessionHandle {
+        try open(for: agent, homeWindow: homeWindow, profileID: profileID)
     }
 
     /// (Your Machines, step 4b) For an agent of another Mac (`RemoteGuests`): with cookies of its own, neither the person's nor
@@ -118,7 +120,8 @@ final class AgentSessionManager: AgentSessionProviding {
         try open(for: agent, homeWindow: homeWindow, guestOf: machine)
     }
 
-    private func open(for agent: AgentIdentity, homeWindow: BrowserWindowController?, guestOf: UUID? = nil) throws -> AgentSession {
+    private func open(for agent: AgentIdentity, homeWindow: BrowserWindowController?, profileID wanted: UUID? = nil,
+                      guestOf: UUID? = nil) throws -> AgentSession {
         let settings = AereSettings.shared
         guard settings.agentsEnabled else {
             throw AgentError.make(.agentsOff, "Agents are switched off in Aere.",
@@ -127,12 +130,14 @@ final class AgentSessionManager: AgentSessionProviding {
         guard let workspace = AereAppController.shared.workspace, !workspace.isIncognito else {
             throw AgentError.make(.internalError, "Aere isn't ready yet.", "Try again in a moment.")
         }
-        let signedIn = settings.agentsMayUseSignedInSessions && guestOf == nil
+        let home = homeWindow.flatMap { $0.isIncognito || windows.isAgentWindow($0) ? nil : $0 }
+        // A chat whose profile is gone gets no other's logins.
+        let isGone = wanted.map { id in !(home?.workspace ?? workspace).spaces.contains { $0.profileID == id } } ?? false
+        let signedIn = settings.agentsMayUseSignedInSessions && guestOf == nil && !isGone
         let profileID: UUID
         let agentProfile = try AgentProfile.ensure(in: workspace)
-        let home = homeWindow.flatMap { $0.isIncognito || windows.isAgentWindow($0) ? nil : $0 }
         if signedIn {
-            profileID = (home ?? userBrowser())?.currentSpace.profileID ?? workspace.visibleProfiles.first?.id ?? agentProfile.profile.id
+            profileID = wanted ?? (home ?? userBrowser())?.currentSpace.profileID ?? workspace.visibleProfiles.first?.id ?? agentProfile.profile.id
         } else {
             profileID = agentProfile.profile.id
         }

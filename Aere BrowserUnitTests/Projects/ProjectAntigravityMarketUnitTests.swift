@@ -76,7 +76,7 @@ final class ProjectAntigravityMarketUnitTests: AereUnitTestCase {
         let cards = ProjectPluginCatalog.merged([list([entry("acme", sum: sum), entry("more", sum: sum)]), [claude]])
         XCTAssertEqual(cards.map(\.id), ["acme", "more"])
         XCTAssertEqual(cards[0].markets, [.claude, .antigravity])
-        XCTAssertEqual(cards[0].from, "From Claude Code, Antigravity")
+        XCTAssertEqual(cards[0].from, "From Claude Code · also in Antigravity")
     }
 
     // MARK: Its zips

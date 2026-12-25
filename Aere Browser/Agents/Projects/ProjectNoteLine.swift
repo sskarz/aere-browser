@@ -169,6 +169,9 @@ struct ProjectNoteLine: Equatable {
 
     // MARK: What it says
 
+    /// `AgentPaneCard.Kind.ended`'s `how` for a thread whose plan the person declined.
+    static let planDeclined = "Plan declined"
+
     var pieces: [Piece] {
         let one = threads.count == 1
         switch kind {
@@ -184,6 +187,8 @@ struct ProjectNoteLine: Equatable {
             return [.text("Forwarded your message to ")] + names()
         case .reported:
             return names() + [.text(" reported back")]
+        case .ended(how: Self.planDeclined):
+            return names() + [.text(one ? " waits for you: you declined its plan" : " wait for you: you declined their plans")]
         case .ended(let how):
             guard how == "Failed" else { return names() + [.text(" \(how.lowercased()) without a report")] }
             // Why, when there's one: nobody else says it here.

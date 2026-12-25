@@ -164,6 +164,11 @@ enum AgentPaneMarkdownStyle {
                                   range: NSRange(location: 0, length: line.length))
                 out.append(line)
             case .list(let items):
+                // Room for the widest number: past its tab stop, "100." would stand alone on a line.
+                let numberFont = AereTheme.nsBodyFont(size: bodySize, weight: .semibold)
+                let digits = items.map { $0.number?.count ?? 0 }.max() ?? 0
+                let numberWidth = digits < 3 ? 26 : max(26, ceil((String(repeating: "0", count: digits - 1) + "." as NSString)
+                    .size(withAttributes: [.font: numberFont]).width) + 6)
                 for (i, item) in items.enumerated() {
                     newline()
                     let indent = CGFloat(item.depth) * 16
@@ -171,9 +176,9 @@ enum AgentPaneMarkdownStyle {
                     if let checked = item.checked { marker = checked ? "☑" : "☐" }
                     else if let number = item.number { marker = number }
                     else { marker = item.depth == 0 ? "•" : "◦" }
-                    let markerWidth: CGFloat = item.number != nil ? 26 : 20
+                    let markerWidth: CGFloat = item.number != nil ? numberWidth : 20
                     let line = NSMutableAttributedString(string: marker + "\t", attributes: [
-                        .font: item.number != nil ? AereTheme.nsBodyFont(size: bodySize, weight: .semibold) : bodyFont,
+                        .font: item.number != nil ? numberFont : bodyFont,
                         .foregroundColor: AereTheme.Swatch.ink.nsColor,
                     ])
                     let body = inline(item.text, font: bodyFont, color: item.checked == true ? .inkSecondary : .ink, style: style)
@@ -211,6 +216,9 @@ enum AgentPaneSyntax {
         "super", "void", "int", "string", "bool", "select", "insert", "update", "delete", "create", "table", "echo",
     ]
 
+    /// Blocks of words, not code: "for" and "in" are no keywords there. (No language named: as GitHub, plain.)
+    static let plainLanguages: Set<String> = ["", "text", "txt", "plaintext", "plain", "markdown", "md", "mdx", "output", "log"]
+
     /// Longer blocks (UTF-16 units) are drawn in plain ink.
     static let maxColouredLength = 40_000
 
@@ -235,7 +243,7 @@ enum AgentPaneSyntax {
     static func highlight(_ code: String, language: String, font: NSFont = AgentPaneStyle.side.codeFont) -> NSAttributedString {
         let out = NSMutableAttributedString(string: code, attributes: [.font: font, .foregroundColor: AereTheme.Swatch.ink.nsColor])
         // Very long blocks keep plain ink (colouring is a nicety, never a stall).
-        guard code.utf16.count <= maxColouredLength else { return out }
+        guard code.utf16.count <= maxColouredLength, !plainLanguages.contains(language.lowercased()) else { return out }
         let hashComments = ["py", "python", "sh", "bash", "zsh", "shell", "rb", "ruby", "yaml", "yml", "toml", "r", "perl", "make",
                             "dockerfile", "conf", "ini"].contains(language.lowercased())
         let ns = code as NSString
@@ -290,6 +298,36 @@ enum AgentPaneSyntax {
 
 // MARK: - Views
 
+/// Shades inline code behind its words only. By itself the shade of code that wraps runs on to the end of the line.
+@MainActor
+final class AgentPaneLayoutManager: NSLayoutManager {
+    override func fillBackgroundRectArray(_ rectArray: UnsafePointer<NSRect>, count rectCount: Int,
+                                          forCharacterRange charRange: NSRange, color: NSColor) {
+        guard let storage = textStorage, let container = textContainers.first, NSMaxRange(charRange) <= storage.length, charRange.length > 0,
+              storage.attribute(AgentPaneInlineLinks.codeKey, at: charRange.location, effectiveRange: nil) != nil,
+              // The person's selection keeps its own shape.
+              !(firstTextView?.selectedRanges.contains { NSIntersectionRange($0.rangeValue, charRange) == charRange } ?? false) else {
+            return super.fillBackgroundRectArray(rectArray, count: rectCount, forCharacterRange: charRange, color: color)
+        }
+        let origin = firstTextView?.textContainerOrigin ?? .zero
+        let rects = (0..<rectCount).map { index -> NSRect in
+            var rect = rectArray[index]
+            guard rect.height > 0 else { return rect }
+            let point = NSPoint(x: rect.minX - origin.x, y: rect.midY - origin.y)
+            let used = lineFragmentUsedRect(forGlyphAt: glyphIndex(for: point, in: container), effectiveRange: nil)
+            // (In a list the next line starts at the item's words, not at the list's edge.)
+            let start = max(rect.minX, used.minX + origin.x), end = min(rect.maxX, used.maxX + origin.x)
+            rect.origin.x = start
+            rect.size.width = max(0, end - start)
+            return rect
+        }
+        rects.withUnsafeBufferPointer { buffer in
+            guard let start = buffer.baseAddress else { return }
+            super.fillBackgroundRectArray(start, count: rectCount, forCharacterRange: charRange, color: color)
+        }
+    }
+}
+
 /// Selectable, non-editable rich text; links open in a new tab (`onOpenLink`).
 final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
     var onOpenLink: ((URL) -> Void)?
@@ -303,7 +341,7 @@ final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
 
     init() {
         let storage = NSTextStorage()
-        let layout = NSLayoutManager()
+        let layout = AgentPaneLayoutManager()
         storage.addLayoutManager(layout)
         let container = NSTextContainer(size: NSSize(width: 300, height: CGFloat.greatestFiniteMagnitude))
         container.lineFragmentPadding = 0
@@ -940,10 +978,9 @@ final class AgentPaneTableBlockView: FlippedDrawnView {
             y += h
         }
         grid.frame = NSRect(x: 0, y: 0, width: max(bounds.width, columnWidths.reduce(0, +)), height: y + 1)
-        let edge = AgentPaneTableEdge.width
-        for (hint, x) in [(moreLeft, 0), (moreRight, bounds.width - edge)] {
+        for hint in [moreLeft, moreRight] {
             hint.headerHeight = rowHeights.first ?? 0
-            hint.frame = NSRect(x: x, y: 2, width: edge, height: max(0, y - 3))
+            hint.frame = NSRect(x: 0, y: 2, width: AgentPaneTableEdge.width, height: max(0, y - 3))
         }
         scrolled()
         needsDisplay = true
@@ -956,6 +993,17 @@ final class AgentPaneTableBlockView: FlippedDrawnView {
         let x = scroll.contentView.bounds.minX
         moreLeft.isHidden = x <= 1
         moreRight.isHidden = x + bounds.width >= grid.frame.width - 1
+        // A column that is whole on show keeps its first (or last) letters: the fade ends where its words start.
+        var toFirst = AgentPaneTableEdge.width, toLast = AgentPaneTableEdge.width
+        var line: CGFloat = 0
+        for width in columnWidths {
+            if line >= x - 0.5 { toFirst = min(toFirst, line - x + Self.cellPadding) }
+            line += width
+            if line <= x + bounds.width + 0.5 { toLast = min(toLast, x + bounds.width - line + Self.cellPadding) }
+        }
+        moreLeft.frame.size.width = max(AgentPaneTableEdge.least, toFirst)
+        moreRight.frame.size.width = max(AgentPaneTableEdge.least, toLast)
+        moreRight.frame.origin.x = bounds.width - moreRight.frame.width
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -990,6 +1038,8 @@ final class AgentPaneTableBlockView: FlippedDrawnView {
 /// The edge of a table that has more columns that way: its cells fade into the paper under a small arrow. Never takes a click.
 final class AgentPaneTableEdge: FlippedDrawnView {
     static let width: CGFloat = 26
+    /// Room for the arrow.
+    static let least: CGFloat = 10
     private let pointsRight: Bool
     var headerHeight: CGFloat = 0 { didSet { if headerHeight != oldValue { needsDisplay = true } } }
 

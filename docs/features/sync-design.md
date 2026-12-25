@@ -24,6 +24,8 @@ A profile that is deleted on one Mac stays on the others: its sign-ins, history 
 - **No connection, iCloud full, signed out:** everything goes on working, the page says what waits, and it goes out later. Another Apple Account signed in: sync stops until the person chooses, and nothing of one account goes to the other.
 - **A restored backup** turns sync off on that Mac. Otherwise iCloud would undo the restore, or the restore would bring back what was deleted since.
 - **The second Mac:** "Keep everything from both" matches Spaces by name, folders by name and place, and tabs by address, and shows each once. For what both have, iCloud's version counts, but a tab's name or a Space's icon that only this Mac has is kept. "Use what's in iCloud" replaces this Mac's. A backup is made first either way, and also when sync is turned on again later; without one, nothing starts. The first one stays for 30 days: later backups of the same day or week don't take its place.
+- **A sign-in inside an address** (`https://name:password@…`), of a pinned tab or a search keyword, stays on its Mac. An Aere from before beta 50 still sends a keyword's, and loses its own once when a newer one sends the keyword without it.
+- **The names given to tabs can't be read on one Mac:** it takes iCloud's instead of deleting them everywhere, and the unreadable file is kept (lesson 2412).
 - **A new Mac:** after the welcome screens, when iCloud has something, a card offers to bring it in.
 
 ## How it is made (`Features/Sync/`)

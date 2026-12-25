@@ -181,7 +181,7 @@ nonisolated enum AgentPaneMarkdownParser {
 
         func flushParagraph() {
             guard !paragraph.isEmpty else { return }
-            blocks.append(.paragraph(joinSoftBreaks(paragraph)))
+            blocks.append(.paragraph(joinSoftBreaks(paragraph, keepsLines: !wholeTables)))
             paragraph = []
         }
         func flushList() {
@@ -191,7 +191,7 @@ nonisolated enum AgentPaneMarkdownParser {
         }
         func flushQuote() {
             guard !quote.isEmpty else { return }
-            blocks.append(.quote(joinSoftBreaks(quote)))
+            blocks.append(.quote(quoteText(quote, keepsLines: !wholeTables)))
             quote = []
         }
         func flushAll() { flushParagraph(); flushList(); flushQuote() }
@@ -393,16 +393,41 @@ nonisolated enum AgentPaneMarkdownParser {
         return out
     }
 
+    /// GitHub's alerts ("> [!WARNING]" on a line of its own) start with their name in bold.
+    private static func quoteText(_ lines: [String], keepsLines: Bool) -> String {
+        let text = joinSoftBreaks(lines, keepsLines: keepsLines)
+        guard let first = lines.first?.trimmingCharacters(in: .whitespaces), first.hasPrefix("[!"), first.hasSuffix("]"),
+              case let name = first.dropFirst(2).dropLast().lowercased(),
+              ["note", "tip", "important", "warning", "caution"].contains(name) else { return text }
+        let rest = joinSoftBreaks(Array(lines.dropFirst()), keepsLines: keepsLines).trimmingCharacters(in: .whitespacesAndNewlines)
+        return "**\(name.capitalized)**" + (rest.isEmpty ? "" : "\n" + rest)
+    }
+
+    /// A text whose longest line is shorter than this wasn't wrapped to fit a width.
+    private static let shortestWrap = 60
+
     /// Soft line breaks become spaces; a hard break (two trailing spaces or a backslash) stays a new line.
-    private static func joinSoftBreaks(_ lines: [String]) -> String {
+    /// `keepsLines` (an agent's answer): so does a break nobody needed. Agents put lists without bullets on lines of
+    /// their own, as a terminal shows them; a text wrapped at some width breaks where the next word had little or no room.
+    private static func joinSoftBreaks(_ lines: [String], keepsLines: Bool) -> String {
         var out = ""
+        let widths = keepsLines ? lines.map { $0.trimmingCharacters(in: .whitespaces).count } : []
+        let widest = widths.max() ?? 0
+        func isMeant(after i: Int) -> Bool {
+            guard keepsLines, widths[i] > 0, widths[i + 1] > 0 else { return false }
+            guard widest >= shortestWrap else { return true }
+            let next = lines[i + 1].trimmingCharacters(in: .whitespaces).prefix { !$0.isWhitespace }.count
+            let room = widest - widths[i] - 1 - next
+            // (Models wrap by feel, some words short of the widest line.)
+            return room >= 16 || lines[i].trimmingCharacters(in: .whitespaces).hasSuffix(":")
+        }
         for (i, raw) in lines.enumerated() {
             var line = raw
             var hard = false
             if line.hasSuffix("  ") { hard = true }
             if line.hasSuffix("\\") { hard = true; line.removeLast() }
             out += line.trimmingCharacters(in: .whitespaces)
-            if i < lines.count - 1 { out += hard ? "\n" : " " }
+            if i < lines.count - 1 { out += hard || isMeant(after: i) ? "\n" : " " }
         }
         return out
     }

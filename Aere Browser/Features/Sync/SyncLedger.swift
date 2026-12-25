@@ -177,6 +177,14 @@ nonisolated struct SyncLedger: Sendable {
                         // A profile deleted on another Mac stays here with its sign-ins until it is used again (`plan`).
                         if entity.kind == .profile, !profilesInUse.contains(entity.id) { continue }
                         record.payload.set(SyncPayload.backField, "1", clock.stamp(after: record.payload, now: now))
+                        // (#2412) Pinned again after iCloud forgot what it was called and where it goes (`forgetOldWords`): it
+                        // says so again. This Mac's values are as they were, so comparing alone wouldn't find that.
+                        for field in SyncPayload.words where record.payload.fields[field] != nil && record.payload[field] == nil {
+                            guard let value = entity[field] else { continue }
+                            let stamp = clock.stamp(after: record.payload, now: now)
+                            record.payload.set(field, value, stamp)
+                            record.applied[field] = .init(stamp: stamp, value: value)
+                        }
                         record.needsUpload = true
                     }
                     record.isHere = true
@@ -215,7 +223,7 @@ nonisolated struct SyncLedger: Sendable {
         for (field, value) in entity.fields {
             if let applied = record.applied[field] {
                 guard applied.value != value else { continue }
-            } else if record.payload.fields[field] != nil {
+            } else if let shared = record.payload.fields[field], shared.value != nil || value == nil || !entity.kind.given.contains(field) {
                 // iCloud has one that never got here: it comes with the next plan.
                 record.applied[field] = .init(stamp: .zero, value: value)
                 continue
@@ -561,6 +569,16 @@ nonisolated struct SyncLedger: Sendable {
         }
     }
 
+    /// (#2412) This Mac lost what it had for a field (the file of the tabs' names can't be read): that isn't the person taking it
+    /// away. The next plan brings iCloud's value again.
+    mutating func lost(_ field: String, of kind: SyncKind, ids: [String]) {
+        for id in ids {
+            guard var record = record(kind, id: id), record.applied[field]?.value != nil else { continue }
+            record.applied[field] = nil
+            put(record)
+        }
+    }
+
     // MARK: Putting back
 
     /// What was deleted together with a Space, by the same Mac at about the same time, and the Space.
@@ -594,8 +612,7 @@ nonisolated struct SyncLedger: Sendable {
         record.localID = entity.id
         record.isHere = true
         record.applied = entity.fields.mapValues { .init(stamp: .zero, value: $0) }
-        let given: [String] = switch entity.kind { case .item: ["name"]; case .space: ["icon"]; default: [] }
-        for field in given where !record.payload.needsNewerAere {
+        for field in entity.kind.given where !record.payload.needsNewerAere {
             guard let now, record.payload[field] == nil, let own = entity[field] else { continue }
             record.payload.set(field, own, clock.stamp(after: record.payload, now: now))
             record.needsUpload = true

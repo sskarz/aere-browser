@@ -1604,6 +1604,13 @@ nonisolated final class AereStore: @unchecked Sendable {
         }
     }
 
+    /// Only its Space: a drawing that couldn't be read keeps its bytes (`EaselRecord.damagedDocument`), which `saveEasel` would replace.
+    func moveEasel(_ id: UUID, to spaceID: UUID) {
+        write("moveEasel") { db in
+            try db.run("UPDATE easels SET space_id = ? WHERE id = ?", [.uuid(spaceID), .uuid(id)])
+        }
+    }
+
     /// (Managing things) Renames an Easel that is in the archive: its archive row says its name too.
     func renameArchivedEasel(_ id: UUID, title: String) {
         write("renameArchivedEasel") { db in

@@ -32,6 +32,7 @@ class AgentPanePermissionCard: ScribbleDrawnView {
     private var lastPlace: NSRect?
     private let titleLabel = NSTextField(wrappingLabelWithString: "")
     private let detailLabel = NSTextField(wrappingLabelWithString: "")
+    private var detailIsProse = false
     /// The plan it asks to approve, when it does.
     let planView: AgentPaneApprovalPlanView?
     /// The agent's options, in its order (a question's choices, then Skip: `AgentPaneQuestionCard` sets them).
@@ -65,14 +66,16 @@ class AgentPanePermissionCard: ScribbleDrawnView {
         titleLabel.stringValue = title
         titleLabel.font = AereTheme.nsBodyFont(size: 15, weight: .semibold)
         titleLabel.textColor = AereTheme.Swatch.ink.nsColor
-        titleLabel.maximumNumberOfLines = 3
-        // (Review R3-1) The whole title: the card may show less of it (a long command, or three lines of it).
+        // (Play-test) Three lines hid the end of an ordinary command, the part that may matter most.
+        titleLabel.maximumNumberOfLines = Self.mostLines
+        // (Review R3-1) The whole title: the card may show less of it (a very long command).
         let fullTitle = AgentAttentionCaption.singleLine(request.toolCall.title, limit: 4000)
         titleLabel.toolTip = fullTitle.isEmpty || title.contains(fullTitle) ? title : fullTitle
         detailLabel.stringValue = shown.detail
+        detailIsProse = shown.isProse
         detailLabel.font = shown.isProse ? AereTheme.nsBodyFont(size: 13.5) : NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         detailLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
-        detailLabel.maximumNumberOfLines = shown.isProse ? 5 : 3
+        detailLabel.maximumNumberOfLines = shown.isProse ? 5 : Self.mostLines
         // (Play-test) What doesn't fit ends in "…", so it shows that there is more (the tooltip has all of it).
         [titleLabel, detailLabel].forEach { $0.cell?.truncatesLastVisibleLine = true }
         detailLabel.isHidden = detailLabel.stringValue.isEmpty
@@ -88,7 +91,7 @@ class AgentPanePermissionCard: ScribbleDrawnView {
             used[base, default: 0] += 1
             let id = "aere.agentPane.permission.\(base)\(used[base]! > 1 ? ".\(used[base]!)" : "")"
             let button = ScribbleNSButton(frame: .zero)
-            button.title = AgentAttentionCaption.singleLine(option.name, limit: 32)
+            button.title = AgentAttentionCaption.singleLine(option.name, limit: 90)
             // (Play-test) All of a longer one ("Yes, allow all edits in kettle-notes").
             let fullName = AgentAttentionCaption.singleLine(option.name, limit: 4000)
             if fullName != button.title { button.toolTip = fullName }
@@ -171,9 +174,13 @@ class AgentPanePermissionCard: ScribbleDrawnView {
         return Self.margins.top + 14 + titleHeight + detailHeight + 14 + placedButtons(inner: inner).height + 14 + Self.margins.bottom
     }
 
+    /// The most lines of a command, and the fewest in a chat too low for them.
+    private static let mostLines = 8, leastLines = 3
+
     /// Its frame at the bottom of `room`: the sheet as wide as `room`, the margins outside it.
     func frame(over room: NSRect) -> NSRect {
         let margins = Self.margins, width = room.width + margins.left + margins.right
+        if request.question == nil, planView == nil { fitLines(width: width, height: room.height + margins.bottom) }
         var tall = height(forWidth: width)
         // Never past the top of the chat: a question's rows, or a plan, scroll then.
         if request.question != nil { tall = min(tall, max(120, room.height) + margins.bottom) }
@@ -196,6 +203,15 @@ class AgentPanePermissionCard: ScribbleDrawnView {
             rowHeight = max(rowHeight, size.height)
         }
         return (frames, frames.isEmpty ? 28 : y + rowHeight)
+    }
+
+    /// As many lines as the chat has room for: the beginning of a command never goes past its top. The tooltips have the rest.
+    private func fitLines(width: CGFloat, height: CGFloat) {
+        let labels = [(titleLabel, Self.mostLines), (detailLabel, detailIsProse ? 5 : Self.mostLines)]
+        for lines in stride(from: Self.mostLines, through: Self.leastLines, by: -1) {
+            for (label, most) in labels where label.maximumNumberOfLines != min(lines, most) { label.maximumNumberOfLines = min(lines, most) }
+            if self.height(forWidth: width) <= height { return }
+        }
     }
 
     override func layout() {
@@ -418,9 +434,13 @@ enum AgentPanePermissionText {
         // (PR agent commands) A file's path reads as people know it ("~/Documents/notes.md"), not as Antigravity writes
         // it from its own folder ("../../../../../../../Users/…"); the raw title stays in the tooltip. (Review) Only a
         // file's call: a command's title is the command that runs, word for word.
-        let what = AgentAttentionCaption.singleLine(isFileCall(call) ? readablePaths(rawTitle, cwd: cwd) : rawTitle, limit: 120)
+        let what = AgentAttentionCaption.singleLine(isFileCall(call) ? readablePaths(rawTitle, cwd: cwd) : rawTitle, limit: 240)
         let title = "\(agentName) asks: \(what.isEmpty ? "may it go on?" : what)"
-        if let arguments, !arguments.isEmpty, jsonObject(in: call.detail ?? "") != nil {
+        if var arguments, !arguments.isEmpty, jsonObject(in: call.detail ?? "") != nil {
+            // The command isn't said twice, when the title has all of it.
+            if AgentPaneToolText.inputRepeats(what, detail: call.detail) {
+                for key in ["command", "CommandLine"] { arguments[key] = nil }
+            }
             return Shown(title: title, detail: readable(arguments, limit: 240), isProse: false)
         }
         // (PR agent commands) No arguments ("{}", "[]", "null") show as nothing, not as code.

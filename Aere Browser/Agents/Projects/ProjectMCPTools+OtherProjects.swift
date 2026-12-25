@@ -16,8 +16,7 @@
 //    - at most `ProjectMessageGuard.maxExchanges` messages between two projects, both ways together, until the person
 //      writes in one of them;
 //    - a project nobody has written in has no coordinator yet, and another agent doesn't start one;
-//    - one that is asleep starts only in a window that shows its own profile: a chat browses with the profile its window
-//      shows when it starts.
+//    - one that is asleep starts only in a window that shows its own profile, so that the person sees where it works.
 //
 
 import AereAgentKit
