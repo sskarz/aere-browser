@@ -174,6 +174,7 @@ final class RemoteHost {
         mayRegister.remove(device)
         setDevices(devices.filter { $0.id != device })
         RemoteSetupHost.shared.forget(device: device)
+        RemoteHostFiles.shared.forget(device: device)
     }
 
     func changed() {

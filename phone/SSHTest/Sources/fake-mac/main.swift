@@ -47,7 +47,7 @@ while let text = readLine(strippingNewline: true) {
         let entries = (0..<200).map { RemoteEntry(id: $0, kind: "agent", text: String(repeating: "é👩‍👩‍👧x", count: 750)) }
         let whole = RemoteChat(id: id, project: project, revision: 1, state: RemoteChatState(title: "Fix export", agent: "claude", agentName: "Claude Code"), entries: entries)
         event(.chat(most.map { whole.ending($0) } ?? whole))
-    case .send(let id, _, _, let text): note("sent \(text.count)"); event(.done(id: id, problem: nil))
+    case .send(let id, _, _, let text, _): note("sent \(text.count)"); event(.done(id: id, problem: nil))
     case .register(let id, let key):
         let home = NSHomeDirectory()
         let file = home + "/.ssh/authorized_keys"

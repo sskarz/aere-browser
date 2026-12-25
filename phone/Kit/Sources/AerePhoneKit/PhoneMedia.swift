@@ -181,6 +181,14 @@ public final class PhoneMediaItem {
     /// How large it is, said with the chat.
     func take(_ size: CGSize) { if self.size == nil, state == .looking { self.size = size } }
 
+    /// The person sent it from here a moment ago.
+    func has(_ picture: Data?, size: CGSize?) {
+        if let size { take(size) }
+        guard self.picture == nil, let picture else { return }
+        version += 1
+        self.picture = picture
+    }
+
     // MARK: Its picture
 
     /// About to be seen at `place`, or no longer.

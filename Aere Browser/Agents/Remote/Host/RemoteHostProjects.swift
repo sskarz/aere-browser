@@ -134,16 +134,15 @@ enum RemoteHostProjects {
 
     // MARK: A chat outside projects
 
-    static func newChat(_ key: UUID, folder: String?, agent: String?, text: String, setup: RemoteChatSetup? = nil) async -> String? {
-        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return "Write a message first." }
-        guard text.count <= RemoteWire.maxMessageCharacters else { return "That message is too long." }
+    static func newChat(_ key: UUID, folder: String?, agent: String?, message: AgentPaneAfar, setup: RemoteChatSetup? = nil) async -> String? {
+        guard !message.text.isEmpty else { return "Write a message first." }
+        guard message.text.count <= RemoteWire.maxMessageCharacters else { return "That message is too long." }
         guard key != RemoteWire.noProject else { return nil }
         switch RemoteHostChats.find(key) {
         case nil: break
         // It is there already. The same message was only sent again; another one (changed there after the line dropped) is for that chat.
-        case .live(let chat)?: return isFirst(text, of: chat) && chat.unsentFromAfar.isEmpty ? nil : RemoteHostActions.write(text, to: chat)
-        case .asleep(let saved)?: return await wake(saved, for: text)
+        case .live(let chat)?: return isFirst(message, of: chat) && chat.unsentFromAfar.isEmpty ? nil : RemoteHostActions.write(message, to: chat)
+        case .asleep(let saved)?: return await wake(saved, for: message)
         case .saved?: return nil
         }
         var source: AgentPaneChat?
@@ -177,11 +176,12 @@ enum RemoteHostProjects {
         guard let chat = pane.startChat(choice, workplace: place, shows: false, profileID: source?.profileID) else { return RemoteHostActions.couldNotStart }
         // Nothing went out under its first key yet: it starts with the next turn of the main loop.
         chat.keepGivenKey(key)
-        if let source {
-            chat.openingNote = (BrowserWindowController.handOffNote(for: source, messageFollows: true), EarlierChats.switchSource + source.choice.displayName)
-            EarlierChats.carry(from: source, to: chat)
+        if let source { chat.openingNote = (BrowserWindowController.handOffNote(for: source, messageFollows: true), EarlierChats.switchSource + source.choice.displayName) }
+        guard chat.takeFromAfar(message) else {
+            pane.closeChat(chat, ask: false, reselect: false)
+            return RemoteHostActions.cantTake
         }
-        _ = chat.takeFromAfar([text])
+        if let source { EarlierChats.carry(from: source, to: chat) }
         // As picked in the box before the agent said what it has: only what it offered last time.
         RemoteHostOptions.setUp(chat, with: picks, from: offered)
         ProjectSpaces.changed()
@@ -210,21 +210,25 @@ enum RemoteHostProjects {
         return (nil, "The earlier chat is still being opened. Try again in a moment.")
     }
 
-    private static func isFirst(_ text: String, of chat: AgentPaneChat) -> Bool {
-        let said = chat.entries.lazy.compactMap { if case .user(let text, _) = $0.kind, $0.from == nil { text } else { nil } }.first
-        return (said ?? chat.personQueue.items.first?.text).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) == text } ?? !chat.hasFailed
+    private static func isFirst(_ message: AgentPaneAfar, of chat: AgentPaneChat) -> Bool {
+        let said = chat.entries.lazy.compactMap { if case .user(let text, _) = $0.kind, $0.from == nil { AgentPaneAfar(text, files: $0.attachments) } else { nil } }.first
+        // (Its files keep the ids they had on the phone: with another photo it is another one, whatever it says.)
+        return (said ?? chat.personQueue.items.first.map { AgentPaneAfar($0.text, files: $0.files) }).map { $0.text == message.text && $0.files.map(\.id) == message.files.map(\.id) } ?? !chat.hasFailed
     }
 
     /// A chat that isn't open here any more, for a message to it: its agent brings it back.
-    static func wake(_ saved: AgentPaneLastChat, for text: String) async -> String? {
+    static func wake(_ saved: AgentPaneLastChat, for message: AgentPaneAfar) async -> String? {
         guard let pane = RemoteHostActions.pane(for: nil) else { return RemoteHostActions.noWindow }
         guard await pane.findAgents(within: 15) else { return "That Mac is still looking for its agents. Try again in a moment." }
         // Opened meanwhile, by a look at it from there (`open`) or by the person here.
-        if case .live(let chat) = RemoteHostChats.find(saved.wireKey) { return RemoteHostActions.write(text, to: chat) }
+        if case .live(let chat) = RemoteHostChats.find(saved.wireKey) { return RemoteHostActions.write(message, to: chat) }
         guard !AgentPaneController.all.contains(where: { $0.chatHolding(saved.sessionID) != nil }) else { return "That chat is being opened. Try again in a moment." }
         guard let choice = pane.readyChoices.first(where: { $0.kind == saved.kind }) else { return "\(AereAgent(kind: saved.kind).displayName) isn't set up on that Mac any more." }
         guard let chat = pane.startChat(choice, resume: saved.resume, shows: false, profileID: saved.profileID) else { return RemoteHostActions.couldNotStart }
-        _ = chat.takeFromAfar([text])
+        guard chat.takeFromAfar(message) else {
+            pane.closeChat(chat, ask: false, reselect: false)
+            return RemoteHostActions.cantTake
+        }
         return nil
     }
 

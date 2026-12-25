@@ -83,8 +83,8 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     case unwatch(chat: UUID)
     /// The person here looked at this chat after its turn ended (`RemoteChatState.isUnseen`).
     case seen(chat: UUID)
-    /// `chat` nil: the project's coordinator, started if the project has none yet.
-    case send(id: String, project: UUID, chat: UUID?, text: String)
+    /// `chat` nil: the project's coordinator, started if the project has none yet. `files`: what goes with it, given with `file` before.
+    case send(id: String, project: UUID, chat: UUID?, text: String, files: [UUID]? = nil)
     case stop(id: String, chat: UUID)
     /// The person's answer to a question on screen: one of its options, or their own words / several choices.
     case answer(id: String, chat: UUID, request: String, option: String?, words: [String]?)
@@ -102,9 +102,11 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     /// One of the pictures, videos and sounds of a chat this device looks at. Answered once with `RemoteEvent.media`, never sent again by
     /// itself. Only where `RemoteProjects.showsMedia` is said.
     case media(id: String, chat: UUID, RemoteMediaAsk)
+    /// (A phone) A part of a file for its next message. Answered with `RemoteEvent.file`. Only where `RemoteProjects.takesFiles` is said.
+    case file(id: String, RemoteFilePart)
     /// A chat of its own there, outside projects. `chat`: its key, made here, so that it is made once and can be opened at once.
     /// Only where `RemoteProjects.chats` is said. `setup`: only where `RemoteProjects.takesPicks` is.
-    case newChat(id: String, chat: UUID, folder: String?, agent: String?, text: String, setup: RemoteChatSetup? = nil)
+    case newChat(id: String, chat: UUID, folder: String?, agent: String?, text: String, setup: RemoteChatSetup? = nil, files: [UUID]? = nil)
     /// Another model, mode or amount of thinking for a chat: one of the choices `RemoteEvent.options` said it has, and not `onlyThere`.
     case option(id: String, chat: UUID, option: String, value: String)
     /// A thread, or a chat outside projects, is renamed, settled or taken away. Only where `RemoteProjects.takesEdits` is said.
@@ -145,10 +147,10 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     /// The press this is, for the ones that do something.
     public var pressID: String? {
         switch self {
-        case .send(let id, _, _, _), .stop(let id, _), .answer(let id, _, _, _, _), .card(let id, _, _, _, _), .move(let id, _, _, _),
-             .register(let id, _), .project(let id, _), .newChat(let id, _, _, _, _, _), .option(let id, _, _, _), .edit(let id, _, _), .alerts(let id, _, _), .tryAlert(let id),
+        case .send(let id, _, _, _, _), .stop(let id, _), .answer(let id, _, _, _, _), .card(let id, _, _, _, _), .move(let id, _, _, _),
+             .register(let id, _), .project(let id, _), .newChat(let id, _, _, _, _, _, _), .option(let id, _, _, _), .edit(let id, _, _), .alerts(let id, _, _), .tryAlert(let id),
              .changeNote(let id, _): id
-        case .watch, .unwatch, .seen, .folders, .media, .usage, .notes, .note, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: nil
+        case .watch, .unwatch, .seen, .folders, .media, .file, .usage, .notes, .note, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: nil
         }
     }
 }
@@ -299,6 +301,7 @@ nonisolated public enum RemoteEvent: Codable, Equatable, Sendable {
     case done(id: String, problem: String?)
     case folders(id: String, RemoteFolders)
     case media(id: String, RemoteMedia)
+    case file(id: String, RemoteFileState)
     /// (To a phone) What this chat's pictures wait for may have changed: one was pressed there or on another device, or a step made a file.
     case mediaChanged(chat: UUID)
     /// (To a phone) What can be picked for an agent's next chat, or for one that is there. Said again when it changed.
@@ -396,10 +399,12 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     public var changedChats: [RemoteThread]?
     /// A chat's folder, model, mode and thinking can be picked from a phone (`RemoteChatSetup`, `RemoteRequest.option`).
     public var takesPicks: Bool?
-    /// A phone gets the pictures, videos and sounds of a chat (`RemoteRequest.media`).
-    public var showsMedia: Bool?
     /// Threads and chats can be renamed, resolved, closed and deleted from afar (`RemoteRequest.edit`).
     public var takesEdits: Bool?
+    /// A phone's message can bring files (`RemoteRequest.file`).
+    public var takesFiles: Bool?
+    /// A phone gets the pictures, videos and sounds of a chat (`RemoteRequest.media`).
+    public var showsMedia: Bool?
     /// It says to a phone what its agents say about their usage (`RemoteUsage`).
     public var saysUsage: Bool?
     /// A phone can read and change what its agents remember across chats (`RemoteNotes`).
@@ -408,7 +413,8 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     public var switchesAgents: Bool?
     public init(_ projects: [RemoteProject], opensPorts: Bool? = nil, agents: [RemoteAgent]? = nil, linuxProgram: String? = nil, looksForAgents: Bool? = nil,
                 about: RemoteAbout? = nil, chats: [RemoteThread]? = nil, addresses: [String]? = nil, takesPicks: Bool? = nil, showsMedia: Bool? = nil, saysUsage: Bool? = nil,
-                keepsNotes: Bool? = nil, switchesAgents: Bool? = nil, takesEdits: Bool? = nil) {
+                keepsNotes: Bool? = nil, switchesAgents: Bool? = nil, takesEdits: Bool? = nil, takesFiles: Bool? = nil) {
+        self.takesFiles = takesFiles
         self.takesEdits = takesEdits
         self.keepsNotes = keepsNotes
         self.switchesAgents = switchesAgents

@@ -3326,7 +3326,7 @@ final class AgentPaneController {
                     EarlierChats.drop(oldKey)
                     next.restoredEntries = ProjectChatStore.kinds(earlier)
                     next.earlierSessions = sessions
-                    _ = next.takeFromAfar(afar, afterNote: true)
+                    next.goOnFromAfar(afar, afterNote: true)
                     ProjectChatStore.remove(oldKey)
                     AgentPaneMediaDesk.move(from: oldKey, to: next.projectKey)
                     if let files { next.attachments.adopt(files) }
@@ -3387,7 +3387,7 @@ final class AgentPaneController {
         fillBox(nil)  // (2026-12-22) they go with this chat, and are no other's unsent words
         guard let next = startAgain(failed, words: words, shows: true) else { return refreshChips() }
         // What was written on another device goes first, as a message of its own.
-        _ = next.takeFromAfar(failed.takeUnsentFromAfar())
+        next.goOnFromAfar(failed.takeUnsentFromAfar())
         if !words.isEmpty || !next.attachments.pending.isEmpty {
             // (Pasted text chips go in as the message's words: not counted as files.)
             let realFiles = next.attachments.pending.filter { !AgentPastedText.goesInline($0) }.count
@@ -3401,7 +3401,7 @@ final class AgentPaneController {
     /// (iPhone, 2026-12-24) A message from another device goes to a chat that failed: it starts again for it. This Mac's screen shows it
     /// where it showed the failed one, and the keyboard stays where it is. What was written there before and never went goes along. Nil:
     /// it can't start, and stays as it was.
-    func startAgain(_ failed: AgentPaneChat, forRemote text: String) -> Bool? {
+    func startAgain(_ failed: AgentPaneChat, forRemote message: AgentPaneAfar) -> Bool? {
         let wasHere = failed === chat, wasInPanel = !isThreadPane && failed === threadPane?.chat
         // What the person wrote here and didn't go: queued, waiting for a start, or only typed (the panel keeps its own by the thread's key).
         let queued = failed.takeDraftToRestore()
@@ -3414,7 +3414,9 @@ final class AgentPaneController {
         // Before it shows: an empty one would take the new chat box's words and files.
         let unsent = next == nil ? [] : failed.takeUnsentFromAfar()
         // (The same one again: only once.)
-        let isTaken = next?.takeFromAfar(unsent + (unsent.contains(text) ? [] : [text]))
+        let isAgain = unsent.contains { $0.text == message.text && $0.files.map(\.id) == message.files.map(\.id) }
+        next?.goOnFromAfar(unsent)
+        let isTaken = isAgain ? next.map { _ in true } : next?.takeFromAfar(message)
         shown.usedInSpace = failed.usedInSpace
         if wasHere { selectByItself(shown) } else if wasInPanel, let next {
             setPanelThread(next)

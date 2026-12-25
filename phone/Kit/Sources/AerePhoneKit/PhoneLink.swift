@@ -28,14 +28,18 @@ public struct PhoneWorld: Sendable {
     public var direct: @MainActor @Sendable (PhoneDirectPlace) -> any PhonePipe
     /// How long a second of waiting takes.
     public var second: Double
+    /// Where the files of messages are kept.
+    public var files: URL
 
     public init(keys: any PhoneKeys, alertKeys: any PhoneKeys = InMemoryPhoneKeys(), name: String, second: Double = 1,
+                files: URL = FileManager.default.temporaryDirectory.appendingPathComponent("message-files", isDirectory: true),
                 pipe: @escaping @Sendable (PhoneRoute, Data) -> any PhonePipe = { PhoneSSHPipe($0, key: $1) },
                 direct: @escaping @MainActor @Sendable (PhoneDirectPlace) -> any PhonePipe = PhoneWorld.dial) {
         self.keys = keys
         self.alertKeys = alertKeys
         self.name = name
         self.second = second
+        self.files = files
         self.pipe = pipe
         self.direct = direct
     }
@@ -66,11 +70,15 @@ public final class PhoneLink: Identifiable {
         public let project: UUID
         /// Nil: the project's coordinator, which it may not have yet.
         public let chat: UUID?
+        /// Of one with files alone: `RemoteWire.filesOnly`.
         public let text: String
+        public var files: [PhoneFile]?
         /// Why it isn't there. Nil: on its way.
         public var problem: String?
         /// That Mac has it, and the chat with it is about to come.
         public internal(set) var isThere = false
+        /// And has had it for a moment.
+        var isSettled = false
         /// It is the first one of a new chat outside projects, which has the id `chat` there too.
         public internal(set) var startsChat: Bool?
         /// How that chat starts.
@@ -78,9 +86,14 @@ public final class PhoneLink: Identifiable {
         /// Another one may have started that chat before: that the chat is there says nothing about this one.
         var isChanged: Bool?
         /// Sending it again as it is can't work.
-        public var isTooLong: Bool { text.count > RemoteWire.maxMessageCharacters }
+        /// Sending it again as it is would change nothing.
+        public var isTooLong: Bool { tooMuch != nil }
+        var tooMuch: String? {
+            if text.count > RemoteWire.maxMessageCharacters { return "It\u{2019}s too long for one message." }
+            return (files?.count ?? 0) > RemoteWire.maxSentFiles ? "One message takes \(RemoteWire.maxSentFiles) files." : nil
+        }
 
-        private enum CodingKeys: String, CodingKey { case id, project, chat, text, problem, startsChat, start, isChanged }
+        private enum CodingKeys: String, CodingKey { case id, project, chat, text, files, problem, startsChat, start, isChanged }
     }
 
     /// What a new chat was given besides its first message.
@@ -129,6 +142,8 @@ public final class PhoneLink: Identifiable {
     public private(set) var outgoing: [Outgoing] { didSet { onKeep?() } }
     /// What is written and not sent yet, by chat.
     private var drafts: [String: String] { didSet { onKeep?() } }
+    /// The files that go with it.
+    private var draftFiles: [String: [PhoneFile]] { didSet { onKeep?() } }
     /// The same for questions. Not kept with the app closed: some are secrets.
     @ObservationIgnored private var answers: [UUID: [String: Answers]] = [:]
     /// Those of one form, by question, so that going back and on again loses none.
@@ -256,12 +271,14 @@ public final class PhoneLink: Identifiable {
         id = mac.id
         var own = mac
         own.drafts = nil
+        own.draftFiles = nil
         own.unsent = nil
         own.unstarted = nil
         unstarted = mac.unstarted ?? [:]
         self.mac = own
         self.world = world
         drafts = mac.drafts ?? [:]
+        draftFiles = mac.draftFiles ?? [:]
         // The app was ended before that Mac said a word about it.
         outgoing = (mac.unsent ?? []).map { message in
             var message = message
@@ -279,6 +296,7 @@ public final class PhoneLink: Identifiable {
         self.mac = mac
         self.world = world
         drafts = [:]
+        draftFiles = [:]
         outgoing = []
         unstarted = [:]
         setupKey = link.secret
@@ -293,6 +311,7 @@ public final class PhoneLink: Identifiable {
         self.mac = mac
         self.world = world
         drafts = [:]
+        draftFiles = [:]
         outgoing = []
         unstarted = [:]
         newKey = nil
@@ -326,7 +345,9 @@ public final class PhoneLink: Identifiable {
         }
         let started = outgoing.reversed().compactMap { message in message.startsChat == true ? message.chat.map { row($0, message.text, message.start, isOnItsWay: message.problem == nil) } : nil }
         let changed = unstarted.sorted { $0.key < $1.key }.compactMap { key, start in
-            UUID(uuidString: key).flatMap { id in drafts[key].map { row(id, $0, start, isOnItsWay: false) } }
+            UUID(uuidString: key).flatMap { id in
+                (drafts[key] ?? draftFiles[key].map { RemoteWire.filesOnly($0.count) }).map { row(id, $0, start, isOnItsWay: false) }
+            }
         }
         return (started + changed).filter { new in !there.contains { $0.id == new.id } } + edited(there)
     }
@@ -341,9 +362,10 @@ public final class PhoneLink: Identifiable {
             return option
         } }
         kept.drafts = drafts.isEmpty ? nil : drafts
+        kept.draftFiles = draftFiles.isEmpty ? nil : draftFiles
         let unsent = outgoing.filter { !$0.isThere }
         kept.unsent = unsent.isEmpty ? nil : unsent
-        let changed = unstarted.filter { drafts[$0.key] != nil }
+        let changed = unstarted.filter { drafts[$0.key] != nil || draftFiles[$0.key] != nil }
         kept.unstarted = changed.isEmpty ? nil : changed
         return kept
     }
@@ -352,7 +374,9 @@ public final class PhoneLink: Identifiable {
     func takeOver(_ old: PhoneLink) {
         // What was on its way there hears that it may not have arrived.
         old.sleep()
+        old.stopUploads()
         drafts = old.drafts
+        draftFiles = old.draftFiles
         outgoing = old.undelivered + outgoing
         unstarted = old.unstarted
         unsavedNotes = old.unsavedNotes.map { draft in
@@ -697,8 +721,10 @@ public final class PhoneLink: Identifiable {
             // The first list of a connection is whole: an older Aere there says none.
             mac.chats = new.chats(after: isFresh ? mac.chats : nil)
             startedChatsAreThere()
+            if !isFresh { dropFilesOfGoneChats() }
             takesEdits = new.takesEdits ?? false
             forgetEditsThatAreThere()
+            mac.takesFiles = new.takesFiles
             mac.agents = new.agents
             looksForAgents = new.looksForAgents ?? false
             if showsMedia != (new.showsMedia == true) { showsMedia = new.showsMedia == true }
@@ -756,6 +782,7 @@ public final class PhoneLink: Identifiable {
         case .note(let id, let text): readings.removeValue(forKey: id)?.resume(returning: text.map(PhoneNoteText.text) ?? .gone)
         case .folders(let id, let folders): lookings.removeValue(forKey: id)?.resume(returning: folders)
         case .media(let id, let one): mediaAsks.removeValue(forKey: id)?.answer.resume(returning: one)
+        case .file(let id, let state): fileAsks.removeValue(forKey: id)?.resume(returning: state)
         case .mediaChanged(let chat): media.changed(chat)
         // For Macs only.
         case .port, .browse, .stopBrowsing, .browsingDone, .browsingOpen, .pong: break
@@ -884,10 +911,11 @@ public final class PhoneLink: Identifiable {
     }
 
     private func endLookings() {
-        let waiting = lookings.values, media = mediaAsks.values
-        (lookings, mediaAsks) = ([:], [:])
+        let waiting = lookings.values, media = mediaAsks.values, files = fileAsks.values
+        (lookings, mediaAsks, fileAsks) = ([:], [:], [:])
         waiting.forEach { $0.resume(returning: nil) }
         media.forEach { $0.answer.resume(returning: nil) }
+        files.forEach { $0.resume(returning: nil) }
     }
 
     /// Nil: no answer. (That Mac may have to ask a slow website first.)
@@ -929,7 +957,8 @@ public final class PhoneLink: Identifiable {
         }
         if what == .delete {
             drafts[chat.uuidString] = nil
-            outgoing.removeAll { $0.chat == chat }
+            if let written = draftFiles.removeValue(forKey: chat.uuidString) { files.remove(written) }
+            letGo { $0.chat == chat }
         }
         // Its list says so any moment. If it never does, that Mac knows better.
         let seconds = 5 * world.second
@@ -1038,7 +1067,7 @@ public final class PhoneLink: Identifiable {
 
     private var unsent: String { "It wasn\u{2019}t sent: \(name) can\u{2019}t be reached now." }
     var unsure: String { "The connection dropped, so it may not have arrived. Look at the chat before you try again." }
-    public var hasPresses: Bool { !order.isEmpty }
+    public var hasPresses: Bool { !order.isEmpty || !queue.isEmpty }
 
     private func finish(_ id: String, _ problem: String?) {
         order.removeAll { $0 == id }
@@ -1069,10 +1098,14 @@ public final class PhoneLink: Identifiable {
 
     // MARK: Messages
 
-    public func send(_ text: String, project: UUID, chat: UUID?) {
-        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    public func send(_ text: String, files: [PhoneFile] = [], project: UUID, chat: UUID?) {
+        let text = Self.said(text, with: files)
         guard !text.isEmpty else { return }
-        send(Outgoing(id: UUID(), project: project, chat: chat, text: text))
+        send(Outgoing(id: UUID(), project: project, chat: chat, text: text, files: files.isEmpty ? nil : files))
+    }
+    private static func said(_ text: String, with files: [PhoneFile]) -> String {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty && !files.isEmpty ? RemoteWire.filesOnly(files.count) : text
     }
     /// `PhoneMac.unstarted`.
     private var unstarted: [String: Start] { didSet { onKeep?() } }
@@ -1087,15 +1120,15 @@ public final class PhoneLink: Identifiable {
         return (before, name)
     }
 
-    /// Starts a chat outside projects with its first message, which mustn't be empty. Returns the id it has from now on, here and there, so
+    /// Starts a chat outside projects with its first message, which mustn't be empty (it may have only files). Returns the id it has from now on, here and there, so
     /// that its page can be opened at once. `agent`: one of `agents`; nil: that Mac picks. `folder`: a path there (`folders`); nil: none.
     /// `ownCopy`: for a git folder (`RemoteFolders.Folder.isGit`); nil: as that Mac did last. `picks`: what the person changed in
     /// `options(for:)`, by `RemoteOption.id`. All but the agent only where `takesPicks` is true. `goesOnFrom`: a chat of that Mac outside
     /// projects that this one goes on from, where that one worked: only where `mayGoOn(from:)`.
     @discardableResult
-    public func startChat(agent: String?, text: String, folder: String? = nil, ownCopy: Bool? = nil, picks: [String: String] = [:], goesOnFrom: UUID? = nil) -> UUID {
+    public func startChat(agent: String?, text: String, files: [PhoneFile] = [], folder: String? = nil, ownCopy: Bool? = nil, picks: [String: String] = [:], goesOnFrom: UUID? = nil) -> UUID {
         let chat = UUID(), setup = picks.isEmpty && ownCopy == nil && goesOnFrom == nil ? nil : RemoteChatSetup(picks: picks, ownCopy: ownCopy, goesOnFrom: goesOnFrom)
-        send(Outgoing(id: UUID(), project: RemoteWire.noProject, chat: chat, text: text.trimmingCharacters(in: .whitespacesAndNewlines), startsChat: true,
+        send(Outgoing(id: UUID(), project: RemoteWire.noProject, chat: chat, text: Self.said(text, with: files), files: files.isEmpty ? nil : files, startsChat: true,
                       start: Start(agent: agent, folder: folder, setup: setup)))
         return chat
     }
@@ -1135,14 +1168,178 @@ public final class PhoneLink: Identifiable {
 
     private func send(as message: Outgoing) {
         outgoing.append(message)
-        guard message.text.count <= RemoteWire.maxMessageCharacters else { return note("It\u{2019}s too long for one message.", for: message.id) }
+        if let problem = message.tooMuch { return note(problem, for: message.id) }
+        queue.append(message.id)
+        goOn()
+    }
+
+    /// Those that weren't said to that Mac yet, in the order they were written.
+    private var queue: [UUID] = []
+    /// Their files are there.
+    @ObservationIgnored private var given: Set<UUID> = []
+    @ObservationIgnored private var upload: Task<Void, Never>?
+
+    /// Says those that can go. One whose files are still on their way holds up what was written after it in the same chat.
+    private func goOn() {
+        var held: Set<String> = []
+        for id in queue {
+            guard let message = outgoing.first(where: { $0.id == id }), message.problem == nil else {
+                queue.removeAll { $0 == id }
+                continue
+            }
+            // What starts its chat didn't get there.
+            if message.startsChat != true, let chat = message.chat, outgoing.contains(where: { $0.startsChat == true && $0.chat == chat && $0.problem != nil }) {
+                queue.removeAll { $0 == id }
+                note("It wasn\u{2019}t sent: the message before it wasn\u{2019}t either.", for: id)
+                continue
+            }
+            let place = draftKey(message.project, message.chat)
+            if message.files?.isEmpty == false, !given.contains(id) {
+                held.insert(place)
+                if upload == nil { give(message) }
+            } else if !held.contains(place) {
+                queue.removeAll { $0 == id }
+                say(message)
+            }
+        }
+    }
+
+    private func say(_ message: Outgoing) {
+        let files = message.files?.map(\.id)
         press({ id in
-            if message.startsChat == true, let chat = message.chat { return .newChat(id: id, chat: chat, folder: message.start?.folder, agent: message.start?.agent, text: message.text, setup: message.start?.setup) }
-            return .send(id: id, project: message.project, chat: message.chat, text: message.text)
+            if message.startsChat == true, let chat = message.chat { return .newChat(id: id, chat: chat, folder: message.start?.folder, agent: message.start?.agent, text: message.text, setup: message.start?.setup, files: files) }
+            return .send(id: id, project: message.project, chat: message.chat, text: message.text, files: files)
         }) { [weak self] problem in
+            self?.given.remove(message.id)
             if let problem { self?.note(problem, for: message.id) } else { self?.arrived(message.id) }
         }
     }
+
+    // MARK: Files
+
+    /// That Mac takes files with a message from here.
+    public var takesFiles: Bool { mac.takesFiles == true }
+    public nonisolated var files: PhoneFiles { PhoneFiles(folder: world.files) }
+    @ObservationIgnored private var fileAsks: [String: CheckedContinuation<RemoteFileState?, Never>] = [:]
+    /// How much of a message's files is there, from 0 to 1.
+    private var progress: [UUID: Double] = [:]
+    /// Nil: its files aren't on their way (any more).
+    public func progress(of message: UUID) -> Double? { progress[message] ?? (queue.contains(message) && outgoing.contains { $0.id == message && $0.files?.isEmpty == false } ? 0 : nil) }
+
+    private func give(_ message: Outgoing) {
+        upload = Task { [weak self] in
+            let problem = await self?.giveFiles(of: message)
+            guard let self, !Task.isCancelled else { return }
+            self.upload = nil
+            self.progress[message.id] = nil
+            if let problem { self.note(problem, for: message.id) } else { self.given.insert(message.id) }
+            self.goOn()
+        }
+    }
+
+    /// Nil: that Mac has them all. While the app is away it only waits.
+    private func giveFiles(of message: Outgoing) async -> String? {
+        let all = message.files ?? [], total = max(1, all.reduce(0) { $0 + $1.bytes })
+        var before = 0, size = PhonePartSize()
+        for file in all {
+            guard let handle = try? FileHandle(forReadingFrom: files.url(of: file)) else { return "\(file.name) isn\u{2019}t on this iPhone any more." }
+            defer { try? handle.close() }
+            var have = 0, tries = 0, isThere = false, silent: Date?
+            while !isThere {
+                // (Taken back or removed meanwhile.)
+                guard !Task.isCancelled, outgoing.contains(where: { $0.id == message.id }) else { return unsent }
+                guard isOn, isFresh else {
+                    if !isAwake { silent = nil } else if let since = silent {
+                        if Date().timeIntervalSince(since) > Self.pressLifetime * world.second { return unsent }
+                    } else { silent = Date() }
+                    try? await Task.sleep(for: .seconds(0.2 * world.second))
+                    continue
+                }
+                guard takesFiles else { return "Aere on \(name) is too old to take files." }
+                guard (try? handle.seek(toOffset: UInt64(have))) != nil, let data = try? handle.read(upToCount: min(size.bytes, file.bytes - have)) ?? Data(),
+                      data.count > 0 || file.bytes == have else { return "\(file.name) couldn\u{2019}t be read." }
+                let asked = Date()
+                guard let answer = await ask(for: RemoteFilePart(file: file.id, name: file.name, total: file.bytes, from: have, data: data)) else {
+                    // The line dropped, or nothing came back over it.
+                    if isOn { tries += 1 }
+                    if tries > 4 { return unsent }
+                    size.took(10)
+                    continue
+                }
+                silent = nil
+                if let problem = answer.problem { return problem }
+                size.took(Date().timeIntervalSince(asked))
+                tries = answer.have > have ? 0 : tries + 1
+                have = min(max(0, answer.have), file.bytes)
+                isThere = have == file.bytes
+                if !isThere, tries > 4 { return "\(name) didn\u{2019}t take \(file.name)." }
+                progress[message.id] = Double(before + have) / Double(total)
+            }
+            before += file.bytes
+        }
+        return nil
+    }
+
+    private func ask(for part: RemoteFilePart) async -> RemoteFileState? {
+        let id = UUID().uuidString, seconds = 45 * world.second
+        return await withCheckedContinuation { continuation in
+            fileAsks[id] = continuation
+            ask(.file(id: id, part))
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(seconds))
+                self?.fileAsks.removeValue(forKey: id)?.resume(returning: nil)
+            }
+        }
+    }
+
+    /// This one goes: what was on its way there isn't.
+    func stopUploads() {
+        upload?.cancel()
+        upload = nil
+        for id in queue { note(unsent, for: id) }
+        (queue, progress) = ([], [:])
+    }
+
+    /// Out of the list, with their files.
+    private func letGo(where isOne: (Outgoing) -> Bool) {
+        let gone = outgoing.filter(isOne)
+        guard !gone.isEmpty else { return }
+        outgoing.removeAll { one in gone.contains { $0.id == one.id } }
+        gone.forEach { files.remove($0.files ?? []) }
+    }
+
+    /// Those that were picked for a chat that has been deleted there. (What was written for it is only a few words.) It may only be too far
+    /// down for that Mac's list, so they stay for a while.
+    private func dropFilesOfGoneChats() {
+        guard !draftFiles.isEmpty, let chats = mac.chats else { return }
+        let there = Set((mac.projects.flatMap { [$0.id] + $0.chats.map(\.id) } + chats.map(\.id) + outgoing.compactMap(\.chat)).map(\.uuidString)).union(unstarted.keys)
+        for (key, gone) in draftFiles where !there.contains(key) && gone.allSatisfy(files.isOld) {
+            draftFiles[key] = nil
+            files.remove(gone)
+        }
+    }
+
+    /// What is kept for messages here.
+    var keptFiles: [PhoneFile] { draftFiles.values.flatMap { $0 } + outgoing.flatMap { $0.files ?? [] } }
+
+    public func draftFiles(project: UUID, chat: UUID?) -> [PhoneFile] { draftFiles[draftKey(project, chat)] ?? [] }
+    /// Those that are left out stay on the phone until they are removed (`PhoneFiles.remove`).
+    public func setDraftFiles(_ files: [PhoneFile], project: UUID, chat: UUID?) {
+        let key = draftKey(project, chat), new = files.isEmpty ? nil : files
+        if draftFiles[key] != new { draftFiles[key] = new }
+    }
+
+    /// What was written for a chat outside projects that isn't there goes before what is in the box of the one it went on from.
+    public func moveDraft(from chat: UUID, to before: UUID) {
+        let project = RemoteWire.noProject
+        setDraft([draft(project: project, chat: chat), draft(project: project, chat: before)].filter { !$0.isEmpty }.joined(separator: "\n\n"), project: project, chat: before)
+        setDraftFiles(draftFiles(project: project, chat: chat) + draftFiles(project: project, chat: before), project: project, chat: before)
+        setDraft("", project: project, chat: chat)
+        setDraftFiles([], project: project, chat: chat)
+        unstarted[chat.uuidString] = nil
+    }
+
+    // MARK: Messages on their way
 
     /// It stays until the chat shows it, so that it doesn't go and come back.
     private func arrived(_ message: UUID) {
@@ -1151,8 +1348,23 @@ public final class PhoneLink: Identifiable {
         let seconds = 2 * world.second
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
-            self?.discard(message)
+            guard let self, let index = outgoing.firstIndex(where: { $0.id == message }) else { return }
+            outgoing[index].isSettled = true
+            // (Its pictures stand on the page until the chat has them.)
+            if !isInLine(outgoing[index]) { discard(message) }
         }
+    }
+
+    /// Its Mac has it, and the agent will get it after its turn.
+    public func isInLine(_ message: Outgoing) -> Bool {
+        message.isThere && message.files?.isEmpty == false && chats.values.contains { belongs(message, to: $0.id) && $0.state.waiting.contains(message.text) }
+    }
+
+    /// What waits in line there and isn't on the page as a message from here.
+    public func waiting(in chat: RemoteChat) -> [String] {
+        var waiting = chat.state.waiting
+        for message in outgoing where belongs(message, to: chat.id) && isInLine(message) { if let index = waiting.firstIndex(of: message.text) { waiting.remove(at: index) } }
+        return waiting
     }
 
     /// `chat` came or changed: what it shows now isn't on its way any more, and an answer to an earlier question is over.
@@ -1162,38 +1374,58 @@ public final class PhoneLink: Identifiable {
             for (form, one) in kept where Date().timeIntervalSince(one.asked) > 5 * 60 { answers[chat.id]?[form] = nil }
         }
         guard outgoing.contains(where: \.isThere) else { return }
-        let shown = chat.state.waiting + chat.entries.suffix(6).filter { $0.kind == "user" }.map(\.text)
-        outgoing.removeAll { $0.isThere && $0.project == chat.project && belongs($0, to: chat.id) && shown.contains($0.text) }
+        let last = chat.entries.suffix(6).filter { $0.kind == "user" }
+        letGo { message in
+            guard message.isThere, message.project == chat.project, belongs(message, to: chat.id) else { return false }
+            let files = message.files ?? []
+            func name(of file: PhoneFile) -> RemoteMediaName? {
+                last.lazy.flatMap { $0.media ?? [] }.first { $0.target.lowercased() == (RemoteMediaName.sentScheme + file.id.uuidString).lowercased() }
+            }
+            let isShown = files.isEmpty ? chat.state.waiting.contains(message.text) || last.contains { $0.text == message.text }
+                : files.contains { name(of: $0) != nil } || last.contains { $0.text == message.text && $0.media?.isEmpty != false && $0.files?.count == files.count }
+                    || (message.isSettled && !chat.state.waiting.contains(message.text))
+            guard isShown else { return false }
+            // (What it had is on the page at once, not only when that Mac has given it back.)
+            for file in files {
+                guard let name = name(of: file) else { continue }
+                media.item(PhoneMediaName(name), in: chat.id).has(try? Data(contentsOf: self.files.smallURL(of: file)), size: file.size)
+            }
+            return true
+        }
     }
 
     public func sendAgain(_ message: UUID) {
         guard let old = outgoing.first(where: { $0.id == message }), old.problem != nil else { return }
         outgoing.removeAll { $0.id == message }
-        send(Outgoing(id: UUID(), project: old.project, chat: old.chat, text: old.text, startsChat: old.startsChat, start: old.start, isChanged: old.isChanged))
+        send(Outgoing(id: UUID(), project: old.project, chat: old.chat, text: old.text, files: old.files, startsChat: old.startsChat, start: old.start, isChanged: old.isChanged))
     }
 
-    /// Back in the box, to be changed: for one that is too long, or that was meant for something else.
+    /// Back in the box, to be changed: for one that is too long, or that was meant for something else. Also one whose files are still on
+    /// their way.
     public func edit(_ message: UUID) {
-        guard let old = outgoing.first(where: { $0.id == message }), old.problem != nil else { return }
-        let written = draft(project: old.project, chat: old.chat)
-        setDraft(written.isEmpty ? old.text : old.text + "\n\n" + written, project: old.project, chat: old.chat)
-        if let chat = old.chat, old.startsChat == true {
-            var start = old.start ?? Start()
-            // That Mac would refuse it for ever: it starts by itself.
-            if let before = start.setup?.goesOnFrom, !isThere(before) { start.setup?.goesOnFrom = nil }
-            unstarted[chat.uuidString] = start
-        }
+        guard var old = outgoing.first(where: { $0.id == message }), old.problem != nil || progress(of: message) != nil else { return }
+        // That Mac would refuse it for ever: it starts by itself.
+        if let before = old.start?.setup?.goesOnFrom, !isThere(before) { old.start?.setup?.goesOnFrom = nil }
+        let mine = old.files ?? [], said = mine.isEmpty || old.text != RemoteWire.filesOnly(mine.count) ? [old.text] : []
+        setDraft((said + [draft(project: old.project, chat: old.chat)].filter { !$0.isEmpty }).joined(separator: "\n\n"), project: old.project, chat: old.chat)
+        setDraftFiles(mine + draftFiles(project: old.project, chat: old.chat), project: old.project, chat: old.chat)
         outgoing.removeAll { $0.id == message }
+        if !passOn(old), let chat = old.chat, old.startsChat == true { unstarted[chat.uuidString] = old.start ?? Start() }
     }
 
     public func discard(_ message: UUID) {
         guard let old = outgoing.first(where: { $0.id == message }) else { return }
-        outgoing.removeAll { $0.id == message }
-        // One written after it starts the chat then.
-        if old.startsChat == true, old.problem != nil, mac.chats?.contains(where: { $0.id == old.chat }) != true,
-           let next = outgoing.firstIndex(where: { $0.chat == old.chat && $0.problem != nil }) {
-            (outgoing[next].startsChat, outgoing[next].start, outgoing[next].isChanged) = (true, old.start, true)
-        }
+        letGo { $0.id == message }
+        if old.problem != nil { passOn(old) }
+    }
+
+    /// The first message of a chat that isn't there yet is gone from the list: one written after it starts the chat then.
+    @discardableResult
+    private func passOn(_ old: Outgoing) -> Bool {
+        guard old.startsChat == true, mac.chats?.contains(where: { $0.id == old.chat }) != true,
+              let next = outgoing.firstIndex(where: { $0.chat == old.chat && ($0.problem != nil || queue.contains($0.id)) }) else { return false }
+        (outgoing[next].startsChat, outgoing[next].start, outgoing[next].isChanged) = (true, old.start, true)
+        return true
     }
 
     /// Those that didn't arrive.

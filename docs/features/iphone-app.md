@@ -30,7 +30,7 @@ Both use the iCloud container of the Mac app, each a zone of its own.
 | The sidebar (`Sidebar`) | All projects and chats, and a search over them and the threads |
 | Projects, Needs you (`ProjectsScreen`, `NeedsScreen`) | The other two tabs. What needs them is answered right there where it is short |
 | A project (`ProjectScreen`, `ThreadsScreen`) | Its coordinator's chat, and its threads in the Mac's groups |
-| A chat (`ChatView`) | The newest 40 entries, "Show earlier", steps that open, a message box. Stop asks first |
+| A chat (`ChatView`) | The newest 40 entries, "Show earlier", steps that open, a message box that takes photos and files. Stop asks first |
 | A question (`AskStage`, `AskScreen`) | Over the page it was opened from: the exact command or change, where and why. Allow Once needs Face ID or the passcode |
 | An alert (`Alerts`, `AlertService`) | On the locked phone: which thread, and what it wants or asks. Don't Allow is there too; a tap opens the question |
 | The first run, and another Mac (`AgentsFirstRunView`, `SetUpScreen`) | The Mac shows up by itself; the same six digits on both; Allow on the Mac. Or its code ([more](iphone-first-run.md)) |
@@ -74,6 +74,7 @@ What is new in iOS 27.1 is behind `#available`, and needs Xcode 27.1 to build. A
 The Mac holds it to this, whatever the app shows (`RemotePhoneLimits`, `RemoteHostActions`):
 
 - It reads and writes in every chat, also outside projects, starts new ones there in any folder or none, picks their model, thinking and mode, stops a turn, answers questions, starts what a plan proposes, and allows something **once**.
+- It sends files with a message, which only that message's chat gets ([limits](chat-media.md#from-the-iphone)). It can't say where on the Mac they go.
 - It renames, resolves, reopens and deletes a project's threads, and renames, closes and deletes chats outside projects (`RemoteHostEdits`). A project's own chat goes with its project, which only the Mac deletes.
 - It reads, writes, deletes and puts back the notes chats outside projects share, and turns them on and off ([more](earlier-chat-and-memory.md#aere-agents-on-iphone)). Never a project's.
 - "Always allow", a rule for a whole project, tools an agent didn't have, a mode that isn't known to ask (`RemoteOption.Choice.onlyThere`), any other option of an agent's, making projects or folders, sign-ins and letting devices in: only at the Mac.
@@ -230,6 +231,7 @@ Wi-Fi keeps devices apart: `defaults write com.sanskarthapa.Aere-Browser aere.ma
 | The line, the state, the texts (no screens; builds on Linux) | `phone/Kit/Sources/AerePhoneKit/` |
 | Protocol and handshake, shared with the Mac | `Aere AgentKit/Remote/` and `AgentChatQuestion.swift`, linked into `phone/Kit/Sources/AereAgentKit/` |
 | Pictures, videos and sounds of a chat ([how](chat-media.md#on-the-iphone)) | `Chat/MediaView.swift`, `PhoneMedia`; on the Mac `RemoteHostMedia` |
+| Photos and files with a message ([how](chat-media.md#from-the-iphone)) | `Chat/MessageFiles.swift`, `PhoneFiles`; on the Mac `RemoteHostFiles` |
 | Markdown of a chat, shared | `Aere Browser/Agents/Pane/UI/AgentPaneMarkdownParser.swift`, linked too |
 
 A file is shared by a relative link in `phone/Kit/Sources`, never by a copy. A shared file may import only Foundation and
@@ -246,4 +248,4 @@ digits, a wrong machine at the Mac's address, large chats, new session keys in t
 setup keys. The Mac's side: `RemoteHostUnitTests`, `RemoteKitUnitTests`, `RemoteSetupUnitTests`, `RemoteCardUnitTests`.
 
 Pictures of one page without touching the screen (Debug builds): `xcrun simctl launch <device> com.sanskarthapa.Aere-Agents -demo YES -page
-ask`; also `projects`, `needs`, `side`, `search`, `who`, `mac`, `folder`, `project`, `threads`, `thread`, `chat`, `media` (a chat with every picture, video and sound there can be, `PhoneDemoKinds`), `question`, `write`, `usage`, `setUp`, `macs`.
+ask`; also `projects`, `needs`, `side`, `search`, `add`, `who`, `mac`, `folder`, `project`, `threads`, `thread`, `chat`, `media` (a chat with every picture, video and sound there can be, `PhoneDemoKinds`), `question`, `write`, `usage`, `setUp`, `macs`.

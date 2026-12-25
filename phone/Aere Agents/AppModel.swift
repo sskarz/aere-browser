@@ -75,7 +75,9 @@ struct NewMessage: Codable, Equatable {
     var folderMac: UUID?
     /// Only for this chat: as in the one it is like. Nil: as `AppModel.ownsCopy`.
     var ownCopy: Bool?
-    var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    /// What goes along (`AppModel.add`). Never an empty list.
+    var files: [PhoneFile]?
+    var isEmpty: Bool { files == nil && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 }
 
 @Observable
@@ -141,7 +143,14 @@ final class AppModel {
     @ObservationIgnored var nameWas = ""
     /// And in which field.
     @ObservationIgnored var nameField: NamedField?
-    /// Why a thread or chat couldn't be renamed, resolved, closed or deleted.
+    /// Which of iOS's pages to pick files on is open, and for which box.
+    var picksFrom: FileSource?
+    var picksFor: MessageBox?
+    /// Picked files that are still being copied, by the box they are for.
+    var coming: [MessageBox: [UUID]] = [:]
+    /// Those that are done and wait for one before them.
+    @ObservationIgnored var copied: [UUID: Result<PhoneFile, PhoneFiles.Problem>] = [:]
+    /// Why a thread or chat couldn't be renamed, resolved, closed or deleted, or a file not be taken.
     var editProblem: String?
     /// The box of a new chat has the keyboard.
     private(set) var isWriting = false
@@ -165,12 +174,13 @@ final class AppModel {
     var showsCoach: Bool { asking == nil ? path.isEmpty : coach.isRunning && coach.move?.id != "write" }
 
     @ObservationIgnored private var leaving: Task<Void, Never>?
+    @ObservationIgnored private var isTidied = false
     @ObservationIgnored private var extraTime = UIBackgroundTaskIdentifier.invalid
 
     private init() {
         let folder = URL.applicationSupportDirectory.appending(path: "Aere Agents", directoryHint: .isDirectory)
         let keys = KeychainPhoneKeys(service: (Bundle.main.bundleIdentifier ?? "AereAgents") + ".macs")
-        macs = PhoneMacs(file: folder.appending(path: "macs.json"), world: PhoneWorld(keys: keys, alertKeys: KeychainPhoneKeys(service: PhoneAlertKeys.service, group: PhoneAlertKeys.accessGroup), name: UIDevice.current.name))
+        macs = PhoneMacs(file: folder.appending(path: "macs.json"), world: PhoneWorld(keys: keys, alertKeys: KeychainPhoneKeys(service: PhoneAlertKeys.service, group: PhoneAlertKeys.accessGroup), name: UIDevice.current.name, files: folder.appending(path: "Files", directoryHint: .isDirectory)))
         if UserDefaults.standard.bool(forKey: "demo") {
             var everyKind = false
             #if DEBUG
@@ -197,6 +207,11 @@ final class AppModel {
         leaving = nil
         endExtraTime()
         shown.wake()
+        guard !isTidied, demo == nil else { return }
+        // (Once, before anything is picked: what is being copied belongs to no message yet.)
+        isTidied = true
+        bringMessageBack()
+        macs.tidyFiles(but: message.files ?? [])
     }
 
     /// iOS stops the app a moment after this. What the person just pressed gets the time to arrive.
@@ -223,7 +238,7 @@ final class AppModel {
     // MARK: A message that is being written
 
     private func keepMessage() {
-        UserDefaults.standard.set(message.text.isEmpty ? nil : try? JSONEncoder().encode(message), forKey: Self.messageKey)
+        UserDefaults.standard.set(message.text.isEmpty && message.files == nil ? nil : try? JSONEncoder().encode(message), forKey: Self.messageKey)
     }
 
     /// Whoever a new message can go to on this Mac. While it hasn't said, only whoever got the last one. One whose Aere doesn't let a phone
@@ -279,7 +294,7 @@ final class AppModel {
     }
 
     /// From now on it is for this one, whoever comes or goes meanwhile.
-    private func holdAddressee() { if message.addressee == nil { message.addressee = addressee } }
+    func holdAddressee() { if message.addressee == nil { message.addressee = addressee } }
 
     // MARK: How a new chat works
 
@@ -357,7 +372,9 @@ final class AppModel {
     /// The message goes to the agent that was picked, in a new chat that takes this one's place. That one stays as it is.
     func goOn(from chat: UUID, with text: String) {
         guard let next = nextAgents[chat], case .agent(let mac, let kind) = next, let link = shown[mac] else { return }
-        let old = Page.chat(mac: mac, project: RemoteWire.noProject, chat), new = link.startChat(agent: kind, text: text, picks: picked(of: next), goesOnFrom: chat)
+        let old = Page.chat(mac: mac, project: RemoteWire.noProject, chat), files = link.draftFiles(project: RemoteWire.noProject, chat: chat)
+        let new = link.startChat(agent: kind, text: text, files: files, picks: picked(of: next), goesOnFrom: chat)
+        link.setDraftFiles([], project: RemoteWire.noProject, chat: chat)
         nextAgents[chat] = nil
         goingOn = (chat, new)
         Task {
@@ -375,23 +392,25 @@ final class AppModel {
             return edits ? link.edit(message.id) : link.discard(message.id)
         }
         // Its chat is nowhere without it: back to the one it went on from, with what is still in the box.
-        let page = Page.chat(mac: link.id, project: project, chat), written = link.draft(project: project, chat: chat)
+        let page = Page.chat(mac: link.id, project: project, chat), written = link.draft(project: project, chat: chat), picked = link.draftFiles(project: project, chat: chat)
+        let box = MessageBox.chat(mac: link.id, project: project, chat), isMore = !written.isEmpty || !picked.isEmpty || coming[box]?.isEmpty == false
         if let before = message.start?.setup?.goesOnFrom, link.isThere(before) {
             Keyboard.putAway()
-            let words = [edits ? message.text : "", written, link.draft(project: project, chat: before)].filter { !$0.isEmpty }.joined(separator: "\n\n")
-            link.discard(message.id)
-            link.setDraft("", project: project, chat: chat)
-            link.setDraft(words, project: project, chat: before)
+            if edits { link.edit(message.id) } else { link.discard(message.id) }
+            link.moveDraft(from: chat, to: before)
+            if let still = coming.removeValue(forKey: box) { coming[.chat(mac: link.id, project: project, before), default: []] += still }
             // (Not for words that were in the earlier chat's box all along.)
-            if let kind = message.start?.agent, edits || !written.isEmpty { nextAgents[before] = .agent(mac: link.id, kind) }
+            if let kind = message.start?.agent, edits || isMore { nextAgents[before] = .agent(mac: link.id, kind) }
             replace(page, with: .chat(mac: link.id, project: project, before))
-        } else if edits { link.edit(message.id) } else if written.isEmpty {
+        } else if edits { link.edit(message.id) } else if !isMore {
             link.discard(message.id)
             replace(page, with: nil)
         } else {
             // What was written on starts it.
             link.edit(message.id)
             link.setDraft(written, project: project, chat: chat)
+            link.setDraftFiles(picked, project: project, chat: chat)
+            link.files.remove(message.files ?? [])
         }
     }
 
@@ -418,15 +437,15 @@ final class AppModel {
     func sendMessage() {
         // First: a correction that iOS still has for the last word belongs to it, not to the empty box afterwards.
         Keyboard.putAway()
-        guard let to = addressee, !message.isEmpty, let link = shown[to.mac] else { return }
+        guard let to = addressee, !message.isEmpty, coming[.new]?.isEmpty != false, let link = shown[to.mac] else { return }
         let page: Page
         switch to {
         case .agent(let mac, let kind):
             let folder = message.folderMac == mac ? message.folder : nil
-            page = .chat(mac: mac, project: RemoteWire.noProject, link.startChat(agent: kind, text: message.text, folder: folder?.path, ownCopy: folder == nil ? nil : folder?.isGit == true ? takesOwnCopy : message.ownCopy, picks: picked(of: to)))
+            page = .chat(mac: mac, project: RemoteWire.noProject, link.startChat(agent: kind, text: message.text, files: message.files ?? [], folder: folder?.path, ownCopy: folder == nil ? nil : folder?.isGit == true ? takesOwnCopy : message.ownCopy, picks: picked(of: to)))
         case .project(let mac, let id):
             guard let project = link.project(id) else { return }
-            link.send(message.text, project: id, chat: project.coordinator?.id)
+            link.send(message.text, files: message.files ?? [], project: id, chat: project.coordinator?.id)
             page = .project(mac: mac, id)
         }
         last = to
@@ -439,7 +458,7 @@ final class AppModel {
     func bringMessageBack() {
         guard demo == nil else { return }
         if last == nil, let data = UserDefaults.standard.data(forKey: Self.lastKey), let kept = try? JSONDecoder().decode(Addressee.self, from: data) { last = kept }
-        guard message.text.isEmpty, let data = UserDefaults.standard.data(forKey: Self.messageKey), let kept = try? JSONDecoder().decode(NewMessage.self, from: data) else { return }
+        guard message.text.isEmpty, message.files == nil, let data = UserDefaults.standard.data(forKey: Self.messageKey), let kept = try? JSONDecoder().decode(NewMessage.self, from: data) else { return }
         message = kept
     }
 
@@ -470,6 +489,7 @@ final class AppModel {
         isWriting = false
         setup = nil
         nextAgents = [:]
+        coming = [:]
         coach.stop()
         deck.clear()
     }
@@ -496,6 +516,7 @@ final class AppModel {
         case "side": toggleSide()
         case "project": show([.project(mac: link.id, project.id)])
         case "search": search()
+        case "add": setup = .add
         case "who": setup = .who
         case "mac": setup = .mac
         case "folder": setup = .folder

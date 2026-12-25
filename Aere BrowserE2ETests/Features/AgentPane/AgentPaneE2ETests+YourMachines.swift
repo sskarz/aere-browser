@@ -2207,7 +2207,7 @@ extension AgentPaneE2ETests {
         let panes = controller.agentPaneController
         let phone = try await allowedPhone()
         func live(_ key: UUID) -> AgentPaneChat? { panes.chats.first { $0.projectKey == key } }
-        func waiting(_ key: UUID) -> String? { live(key).flatMap { $0.hasFailed ? $0.unsentFromAfar.joined(separator: "\n\n") : nil } }
+        func waiting(_ key: UUID) -> String? { live(key).flatMap { $0.hasFailed ? $0.unsentFromAfar.map(\.text).joined(separator: "\n\n") : nil } }
         func said(_ key: UUID) -> [String] { live(key)?.entries.compactMap { if case .user(let text, _) = $0.kind { text } else { nil } } ?? [] }
 
         // Two messages before the agent fails: the second one waits in the chat's own queue.
@@ -2324,9 +2324,9 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { coordinator.hasFailed }
         rig.launcher.startErrorsByKind[.claude] = .timedOut("session/load")
         phone.ask(.send(id: "p1", project: space, chat: coordinator.projectKey, text: "Add a map"))
-        _ = await waitUntil(timeout: 8) { ProjectSpaces.coordinator(in: space)?.unsentFromAfar == ["Add a map"] }
+        _ = await waitUntil(timeout: 8) { ProjectSpaces.coordinator(in: space)?.unsentFromAfar.map(\.text) == ["Add a map"] }
         let failed = try XCTUnwrap(ProjectSpaces.coordinator(in: space))
-        XCTAssertEqual(failed.unsentFromAfar, ["Add a map"])
+        XCTAssertEqual(failed.unsentFromAfar.map(\.text), ["Add a map"])
         rig.launcher.startErrorsByKind = [:]
         let again = try XCTUnwrap(rig.launcher.choiceList.first { $0.kind == .claude })
         panes.switchAgent(of: failed, to: again)

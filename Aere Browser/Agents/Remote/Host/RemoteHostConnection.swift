@@ -145,6 +145,9 @@ final class RemoteHostConnection {
                 self?.lookings -= 1
                 self?.send(.media(id: id, media))
             }
+        case .file(let id, let part):
+            guard isPhone, id.count <= 100, let device, host?.isStillAllowed(device) == true else { return }
+            send(.file(id: id, RemoteHostFiles.shared.take(part, from: device)))
         case .usage:
             guard isPhone else { return }
             askedForUsage = Date()
@@ -200,7 +203,7 @@ final class RemoteHostConnection {
             carryOut(request, id, after: [host.work[device], host.picks[key]]) { host.picks[key] = $0 }
         case .send, .answer, .card, .move, .register, .project, .newChat, .edit, .alerts, .tryAlert, .changeNote:
             guard let id = request.pressID, let device, let host else { return }
-            let pick: Task<Void, Never>? = if case .send(_, _, let chat?, _) = request { host.picks[chat] } else { nil }
+            let pick: Task<Void, Never>? = if case .send(_, _, let chat?, _, _) = request { host.picks[chat] } else { nil }
             carryOut(request, id, after: [host.work[device], pick]) { host.work[device] = $0 }
         }
     }

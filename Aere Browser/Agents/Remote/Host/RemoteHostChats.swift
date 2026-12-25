@@ -32,7 +32,7 @@ enum RemoteHostChats {
                 return thread
             })
         }, opensPorts: true, agents: RemoteHostProjects.agents ?? [], looksForAgents: RemoteHostProjects.agents == nil ? true : nil,
-           about: RemoteDirectCenter.shared.about, chats: plain(), takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true)
+           about: RemoteDirectCenter.shared.about, chats: plain(), takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true)
     }
 
     /// Another Mac shows the first few and has the rest behind "Show more"; to it about 40 KB with every change. A phone gets only what changed
@@ -170,7 +170,7 @@ enum RemoteHostChats {
         let status = ProjectSpaces.status(of: chat)
         let started = chat.turnStartedAt
         let waiting = chat.personQueue.items.map(\.text) + chat.queuedMessages.filter { AgentPaneChat.isThePersons($0.from) }.map(\.text)
-            + chat.unsentFromAfar
+            + chat.unsentFromAfar.map(\.text)
         var closed: String?
         // A message starts it again (`RemoteHostActions.write`), as long as its agent is there.
         if case .failed(let why) = chat.phase, ProjectSpaces.controller(of: chat)?.canOpen(chat.choice.kind) != true { closed = why }

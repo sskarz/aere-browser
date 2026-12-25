@@ -24,17 +24,19 @@ struct Composer: View {
         VStack(alignment: .leading, spacing: 5) {
             InkBar {
                 VStack(alignment: .leading, spacing: 0) {
+                    FileTiles(box: .new)
                     TextField("Ask, or describe a job", text: $app.message.text, prompt: Text("Ask, or describe a job").foregroundStyle(Color.inkSoft), axis: .vertical).lineLimit(1...(height == .compact ? 2 : 6)).focused($isFocused).accessibilityLabel("Message")
                         // Made anew for another size of letters: it kept the height it had for larger ones.
                         .id(textSize)
                         .padding(.horizontal, 17).padding(.top, 14).padding(.bottom, 6).frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(.rect).onTapGesture { isFocused = true }
                     HStack(alignment: .bottom, spacing: 0) {
+                        if link?.takesFiles == true { AddButton(setup: $app.setup, height: 48).transition(.opacity) }
                         SetupChips(name: to == nil ? looks ? "" : link.map(app.isWithoutAgents) == true ? "Sign in on your Mac" : "Pick an agent" : app.isSignedOut(to) ? "Sign in to \(app.name(of: to))" : app.name(of: to), options: options, setup: $app.setup) { if let to { WhoMark(to: to) } else if looks { LoopMark(side: 17) } }
                             .disabled(to == nil && (looks || link.map { app.addressees(on: $0).isEmpty } != false))
-                            .padding(.leading, 7)
+                            .padding(.leading, link?.takesFiles == true ? 0 : 7)
                         Spacer(minLength: 4)
-                        SendButton(isOn: !app.message.isEmpty && to != nil, height: 48) { withAnimation(.fade) { app.sendMessage() } }
+                        SendButton(isOn: !app.message.isEmpty && to != nil && app.coming[.new]?.isEmpty != false, height: 48) { withAnimation(.fade) { app.sendMessage() } }
                     }
                 }
             }

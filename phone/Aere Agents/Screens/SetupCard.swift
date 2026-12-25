@@ -13,6 +13,8 @@ import SwiftUI
 
 /// What the card asks.
 enum Setup: Hashable {
+    /// What goes with the message.
+    case add
     /// Which agent, and how it works.
     case who
     case mac, folder
@@ -42,6 +44,23 @@ extension RemoteOption {
 }
 
 // MARK: - In the box
+
+/// What goes with the message. It turns into a cross while its card is open.
+struct AddButton: View {
+    @Binding var setup: Setup?
+    let height: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    var body: some View {
+        Button { setup = setup == .add ? nil : .add } label: {
+            PenMark(.plus, side: 20, weight: 2.6).rotationEffect(.degrees(setup == .add ? 45 : 0)).frame(width: 48, height: height).contentShape(.rect)
+                .animation(Feel.quiet.moving(isCalm), value: setup == .add)
+        }
+        .buttonStyle(.press)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .accessibilityLabel("Add")
+    }
+}
 
 /// Who does it and how: the model with how much it thinks, and what it may do by itself.
 struct SetupChips<Mark: View>: View {
@@ -192,6 +211,8 @@ struct SetupCard: View {
     let link: PhoneLink?
     /// Nil: the next new chat.
     var chat: UUID?
+    /// The one it stands on.
+    let box: MessageBox
     /// How high it can be.
     let room: CGFloat
 
@@ -344,6 +365,7 @@ struct SetupCard: View {
         case .folder(let path, _)?: folders(in: path)
         case nil:
             switch asks {
+            case .add: add
             case .who: who
             case .mac: macs
             case .folder: places
@@ -355,6 +377,29 @@ struct SetupCard: View {
                     if let link { app.newChat(on: link, like: chat) }
                 }
             }
+        }
+    }
+
+    // MARK: What goes along
+
+    private var nextKind: String? { if case .agent(_, let kind)? = app.nextAgent(of: chat) { kind } else { nil } }
+
+    @ViewBuilder private var add: some View {
+        // (In a new one its chip is beside the button.)
+        let next = app.nextAgent(of: chat)
+        if let chat, let link, !options.isEmpty || next != nil || link.mayGoOn(from: chat), let agent = nextKind ?? link.chats[chat]?.state.agent ?? link.thread(chat)?.agent {
+            Button { setup = .who } label: { deeper(options.first { $0.kind == "model" }?.choice.map { RemoteOption.short($0.name) } ?? (next == nil ? link.chats[chat]?.state.agentName ?? agent : app.name(of: next))) { AgentMark(kind: agent, side: 22) } }
+                .buttonStyle(.pressRow)
+                .disabled(!link.isOn)
+        }
+        if link?.takesFiles == true {
+            ForEach(FileSource.all, id: \.self) { source in
+                row(source.name, isPicked: false) { PenMark(source.icon, side: 21) } action: {
+                    setup = nil
+                    app.pickFiles(from: source, for: box)
+                }
+            }
+            .disabled(app.room(in: box) == 0)
         }
     }
 
@@ -725,7 +770,7 @@ struct ModeLine: View {
 
 extension View {
     /// The card over a message box. It grows out of where it was pressed.
-    func setupCard(_ setup: Binding<Setup?>, link: PhoneLink?, chat: UUID? = nil) -> some View { modifier(WithSetupCard(setup: setup, link: link, chat: chat)) }
+    func setupCard(_ setup: Binding<Setup?>, link: PhoneLink?, chat: UUID? = nil, box: MessageBox = .new) -> some View { modifier(WithSetupCard(setup: setup, link: link, chat: chat, box: box)) }
 }
 
 extension EnvironmentValues {
@@ -737,6 +782,7 @@ private struct WithSetupCard: ViewModifier {
     @Binding var setup: Setup?
     let link: PhoneLink?
     let chat: UUID?
+    let box: MessageBox
     /// Where the box begins, on the screen.
     @State private var top: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var isCalm
@@ -750,7 +796,7 @@ private struct WithSetupCard: ViewModifier {
                 ZStack {
                     if let asks = setup {
                         // Below the clock and the buttons at the top, where they are not in the strip at the side.
-                        SetupCard(asks: asks, setup: $setup, link: link, chat: chat, room: min(380, max(130, top - 11 - (strip == nil ? clock + 52 : 12)))).id("\(asks) \(link?.id.uuidString ?? "")")
+                        SetupCard(asks: asks, setup: $setup, link: link, chat: chat, box: box, room: min(380, max(130, top - 11 - (strip == nil ? clock + 52 : 12)))).id("\(asks) \(link?.id.uuidString ?? "")")
                             .transition(isCalm ? .opacity : .scale(scale: 0.3, anchor: UnitPoint(x: start(of: asks), y: 1)).combined(with: .opacity))
                     }
                 }
@@ -763,6 +809,7 @@ private struct WithSetupCard: ViewModifier {
 
     private func start(of asks: Setup) -> CGFloat {
         switch asks {
+        case .add: 0.06
         case .who, .mac, .again: 0.12
         case .folder: 0.45
         case .own: 0.75

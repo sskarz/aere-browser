@@ -38,6 +38,7 @@ public final class PhoneDemo: @unchecked Sendable {
     private var tries: [String: Int] = [:]
     private var answers = 0
     #endif
+    private var files: [UUID: (name: String, data: Data)] = [:]
 
     /// `everyKind`: with the chat that has every picture, video and sound there can be (`PhoneDemoKinds`, only in Debug builds).
     @MainActor public static func macs(everyKind: Bool = false) -> PhoneMacs {
@@ -191,7 +192,7 @@ public final class PhoneDemo: @unchecked Sendable {
             guard let state = streams[one.id]?.chat.state, var row = thread(one.id, state.title, minutes: 0) else { return nil }
             (row.agent, row.agentName, row.since) = (state.agent, state.agentName, one.since)
             return row
-        }, takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true)
+        }, takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true)
     }
 
     // MARK: Notes
@@ -289,16 +290,21 @@ public final class PhoneDemo: @unchecked Sendable {
                 }
             }
             #endif
-            let answer = PhoneDemoPictures.answer(ask, isPressed: pressed.contains(ask.target))
+            let answer = sent(ask) ?? PhoneDemoPictures.answer(ask, isPressed: pressed.contains(ask.target))
             // As long as a website takes.
             queue.asyncAfter(deadline: .now() + (ask.press == nil ? 0 : 0.8)) { [weak self] in self?.line?.send(.media(id: id, answer)) }
+        case .file(let id, let part):
+            var one = files[part.file] ?? (part.name, Data())
+            if part.from == one.data.count { one.data.append(part.data) }
+            files[part.file] = one
+            line?.send(.file(id: id, RemoteFileState(have: one.data.count)))
         case .option(let press, let chat, let option, let value):
             var options = options(of: chat)
             if let index = options.firstIndex(where: { $0.id == option && $0.takes(value) && RemotePhoneLimits.mayPick(value, for: $0) }) { options[index].value = value }
             picked[chat] = options
             sayOptions(of: chat)
             done(press)
-        case .send(let press, let project, let chat, let text):
+        case .send(let press, let project, let chat, let text, let files):
             done(press)
             if let chat, let index = plain.firstIndex(where: { $0.id == chat }) {
                 plain.remove(at: index)
@@ -310,12 +316,12 @@ public final class PhoneDemo: @unchecked Sendable {
                 streams[key] = RemoteStream(RemoteChat(id: key, project: project, revision: 1, state: RemoteChatState(title: "Home server", agent: "claude", agentName: "Claude Code", isCoordinator: true), entries: []))
                 sayProjects()
             }
-            say(text, kind: "user", in: key)
+            say(text, kind: "user", with: files, in: key)
             #if DEBUG
             if key == PhoneDemoKinds.chat { return write(in: key) }
             #endif
             work(in: key, step: "Reading your message", then: "Got it. This Mac is only here to look around with: on yours, an agent would start now.")
-        case .newChat(let press, let chat, let folder, let agent, let text, let setup):
+        case .newChat(let press, let chat, let folder, let agent, let text, let setup, let files):
             done(press)
             guard streams[chat] == nil else { return }
             var state = RemoteChatState(title: RemoteNames.oneLine(text, limit: 60), agent: agent ?? "claude", agentName: agent == "codex" ? "Codex" : "Claude Code")
@@ -334,7 +340,7 @@ public final class PhoneDemo: @unchecked Sendable {
             // As on a real Mac: the next one starts the same, but the mode is each chat's own.
             usual[state.agent] = zip(usual[state.agent] ?? [], options).map { $0.kind == "mode" ? $0 : $1 }
             sayUsual()
-            var entries = [Self.entry(1, "user", text)]
+            var entries = [with(files, Self.entry(1, "user", text))]
             if let before {
                 var note = Self.entry(0, "user", "Picking up from \"\(before.state.title)\" (\(before.state.agentName)).")
                 note.from = "your chat with " + before.state.agentName
@@ -393,8 +399,27 @@ public final class PhoneDemo: @unchecked Sendable {
         sayProjects()
     }
 
-    private func say(_ text: String, kind: String, in id: UUID) {
-        change(id) { $0.entries.append(Self.entry(($0.entries.last?.id ?? 0) + 1, kind, text)) }
+    private func say(_ text: String, kind: String, with files: [UUID]? = nil, in id: UUID) {
+        change(id) { $0.entries.append(with(files, Self.entry(($0.entries.last?.id ?? 0) + 1, kind, text))) }
+    }
+
+    private func with(_ sent: [UUID]?, _ entry: RemoteEntry) -> RemoteEntry {
+        let all = (sent ?? []).compactMap { id in files[id].map { (id, $0.name) } }
+        guard !all.isEmpty else { return entry }
+        var entry = entry
+        entry.files = all.map(\.1)
+        entry.media = all.filter { AgentMediaType(fileName: $0.1) != nil }.map { RemoteMediaName(target: RemoteMediaName.sentScheme + $0.0.uuidString, words: $0.1) }
+        return entry
+    }
+
+    /// What the person sent here, as it came.
+    private func sent(_ ask: RemoteMediaAsk) -> RemoteMedia? {
+        guard ask.target.hasPrefix(RemoteMediaName.sentScheme), let id = UUID(uuidString: String(ask.target.dropFirst(RemoteMediaName.sentScheme.count))),
+              let (name, data) = files[id], let type = AgentMediaType(fileName: name) else { return nil }
+        var media = RemoteMedia(.here, type: type)
+        media.bytes = data.count
+        if let part = ask.part { media.part = .init(from: part.from, total: data.count, mark: "1", type: type, data: Data(data.dropFirst(part.from).prefix(RemoteWire.maxPartBytes))) }
+        return media
     }
 
     #if DEBUG

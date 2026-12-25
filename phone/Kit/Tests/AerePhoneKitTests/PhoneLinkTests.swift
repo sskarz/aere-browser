@@ -555,7 +555,7 @@ final class PhoneLinkTests: XCTestCase {
         XCTAssertEqual(link.plainChats?.map(\.id), [id, old.id])
         XCTAssertEqual(link.thread(id)?.agentName, "Codex")
         XCTAssertEqual(link.thread(id)?.group, "working")
-        await wait("asked") { mac.requests.contains { if case .newChat(_, id, nil, "codex", "Water the ferns\nevery day", nil) = $0 { true } else { false } } }
+        await wait("asked") { mac.requests.contains { if case .newChat(_, id, nil, "codex", "Water the ferns\nevery day", nil, _) = $0 { true } else { false } } }
         try? await Task.sleep(for: .milliseconds(30))
         XCTAssertFalse(link.gone.contains(id), "it is only on its way")
 
@@ -569,7 +569,7 @@ final class PhoneLinkTests: XCTestCase {
         mac[\.plain] = []
         link.wake()
         await wait("on") { link.isFresh }
-        func starts() -> [String] { mac.requests.compactMap { if case .newChat(_, _, _, _, let text, _) = $0 { text } else { nil } } }
+        func starts() -> [String] { mac.requests.compactMap { if case .newChat(_, _, _, _, let text, _, _) = $0 { text } else { nil } } }
         mac[\.refusal] = "No agent is ready on that Mac."
         let id = link.startChat(agent: nil, text: "Hello", folder: "~/code/fern")
         await wait("refused") { link.undelivered.first?.problem == "No agent is ready on that Mac." }
@@ -584,7 +584,7 @@ final class PhoneLinkTests: XCTestCase {
         link.send("Hello there", project: RemoteWire.noProject, chat: id)
         await wait("it has it") { starts() == ["Hello", "Hello", "Hello there"] }
         link.send("And more", project: RemoteWire.noProject, chat: id)
-        await wait("a message like any other") { mac.requests.contains { if case .send(_, RemoteWire.noProject, id, "And more") = $0 { true } else { false } } }
+        await wait("a message like any other") { mac.requests.contains { if case .send(_, RemoteWire.noProject, id, "And more", _) = $0 { true } else { false } } }
         XCTAssertEqual(starts().count, 3)
     }
 
@@ -614,7 +614,7 @@ final class PhoneLinkTests: XCTestCase {
         await wait("they are there") { again.isFresh && again.undelivered.isEmpty }
         XCTAssertEqual(again.plainChats?.map(\.title), ["Two", "One"])
         again.send("Two, but better", project: RemoteWire.noProject, chat: two)
-        await wait("a message like any other") { mac.requests.contains { if case .send(_, RemoteWire.noProject, two, "Two, but better") = $0 { true } else { false } } }
+        await wait("a message like any other") { mac.requests.contains { if case .send(_, RemoteWire.noProject, two, "Two, but better", _) = $0 { true } else { false } } }
         XCTAssertEqual(mac.requests.filter { if case .newChat = $0 { true } else { false } }.count, 2)
     }
 
@@ -624,7 +624,7 @@ final class PhoneLinkTests: XCTestCase {
         mac[\.plain] = []
         link.wake()
         await wait("on") { link.isFresh }
-        func starts() -> [String] { mac.requests.compactMap { if case .newChat(_, _, _, let agent, let text, _) = $0 { "\(agent ?? "any"): \(text)" } else { nil } } }
+        func starts() -> [String] { mac.requests.compactMap { if case .newChat(_, _, _, let agent, let text, _, _) = $0 { "\(agent ?? "any"): \(text)" } else { nil } } }
         mac[\.refusal] = "No agent is ready on that Mac."
         let id = link.startChat(agent: "codex", text: "Hello")
         await wait("refused") { link.undelivered.count == 1 }
@@ -681,7 +681,7 @@ final class PhoneLinkTests: XCTestCase {
 
         // It keeps how it was to start, however often it is tried, also with the app ended in between.
         let setup = RemoteChatSetup(picks: ["model": "haiku"], ownCopy: false)
-        func starts() -> Int { mac.requests.filter { if case .newChat(_, _, "/Users/me/app", "claude", _, setup) = $0 { true } else { false } }.count }
+        func starts() -> Int { mac.requests.filter { if case .newChat(_, _, "/Users/me/app", "claude", _, setup, _) = $0 { true } else { false } }.count }
         mac[\.refusal] = "Not now."
         let chat = link.startChat(agent: "claude", text: "Hello", folder: "/Users/me/app", ownCopy: false, picks: ["model": "haiku"])
         await wait("refused") { link.undelivered.count == 1 }
@@ -1058,7 +1058,7 @@ final class PhoneLinkTests: XCTestCase {
         let new = link.startChat(agent: "codex", text: "Go on", picks: ["model": "small"], goesOnFrom: old.id)
         XCTAssertEqual(link.thread(new)?.title, "Trip", "it keeps the name from the start")
         XCTAssertEqual(link.earlier(of: new)?.agentName, old.agentName)
-        func starts() -> Int { mac.requests.filter { if case .newChat(_, new, nil, "codex", "Go on", RemoteChatSetup(picks: ["model": "small"], goesOnFrom: old.id)) = $0 { true } else { false } }.count }
+        func starts() -> Int { mac.requests.filter { if case .newChat(_, new, nil, "codex", "Go on", RemoteChatSetup(picks: ["model": "small"], goesOnFrom: old.id), nil) = $0 { true } else { false } }.count }
         await wait("refused") { link.undelivered.count == 1 }
         link.sendAgain(link.undelivered[0].id)
         await wait("the same start") { starts() == 2 && link.undelivered.isEmpty }
