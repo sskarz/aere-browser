@@ -158,27 +158,6 @@ final class BackupHistoryUnitTests: AereUnitTestCase {
         XCTAssertEqual(try Data(contentsOf: database), junk)
     }
 
-    /// The next backup must not get the words of cleared pages from the search index.
-    func testABackupMadeAfterClearingHasNoneOfItsWords() async throws {
-        _ = try await makeBackup(at: day(-1))
-        await (try XCTUnwrap(store)).deleteHistory(profileID: profile, since: nil)
-        let next = try await makeBackup(at: now)
-        let bytes = try Data(contentsOf: next.url.appendingPathComponent(BackupFiles.databaseName))
-        XCTAssertNil(bytes.range(of: Data("marmot".utf8)))
-    }
-
-    /// What a restore set aside: no manifest, removed 30 days after its date.
-    func testWhatARestoreSetAsideLosesItAndKeepsItsDate() async throws {
-        let replaced = root.appendingPathComponent(BackupFiles.replacedPrefix + BackupFiles.timestampName(day(-2)), isDirectory: true)
-        try FileManager.default.createDirectory(at: replaced, withIntermediateDirectories: true)
-        _ = try await makeDatabase(at: replaced.appendingPathComponent(BackupFiles.databaseName))
-        try FileManager.default.setAttributes([.modificationDate: day(-2)], ofItemAtPath: replaced.path)
-        XCTAssertTrue(clear(.since(nil)))
-        XCTAssertEqual(try pages(in: replaced), [])
-        let date = try XCTUnwrap(try FileManager.default.attributesOfItem(atPath: replaced.path)[.modificationDate] as? Date)
-        XCTAssertEqual(date.timeIntervalSince(day(-2)), 0, accuracy: 1)
-    }
-
     /// (Sync) What is open on the person's other devices is in no backup, and goes from what a restore set aside.
     func testWhatIsOpenOnOtherDevicesIsNotKept() async throws {
         _ = try await makeBackup(at: day(-1))
@@ -209,6 +188,27 @@ final class BackupHistoryUnitTests: AereUnitTestCase {
         XCTAssertTrue(clear(.site("nowhere.test")))
         XCTAssertFalse(try holds("wombat", replaced))
         XCTAssertTrue(try holds("Garden", replaced))
+    }
+
+    /// The next backup must not get the words of cleared pages from the search index.
+    func testABackupMadeAfterClearingHasNoneOfItsWords() async throws {
+        _ = try await makeBackup(at: day(-1))
+        await (try XCTUnwrap(store)).deleteHistory(profileID: profile, since: nil)
+        let next = try await makeBackup(at: now)
+        let bytes = try Data(contentsOf: next.url.appendingPathComponent(BackupFiles.databaseName))
+        XCTAssertNil(bytes.range(of: Data("marmot".utf8)))
+    }
+
+    /// What a restore set aside: no manifest, removed 30 days after its date.
+    func testWhatARestoreSetAsideLosesItAndKeepsItsDate() async throws {
+        let replaced = root.appendingPathComponent(BackupFiles.replacedPrefix + BackupFiles.timestampName(day(-2)), isDirectory: true)
+        try FileManager.default.createDirectory(at: replaced, withIntermediateDirectories: true)
+        _ = try await makeDatabase(at: replaced.appendingPathComponent(BackupFiles.databaseName))
+        try FileManager.default.setAttributes([.modificationDate: day(-2)], ofItemAtPath: replaced.path)
+        XCTAssertTrue(clear(.since(nil)))
+        XCTAssertEqual(try pages(in: replaced), [])
+        let date = try XCTUnwrap(try FileManager.default.attributesOfItem(atPath: replaced.path)[.modificationDate] as? Date)
+        XCTAssertEqual(date.timeIntervalSince(day(-2)), 0, accuracy: 1)
     }
 
     /// A new checksum must not make a damaged backup look sound.
