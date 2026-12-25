@@ -1790,6 +1790,16 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(other, .some("There is a note on this already: \u{201C}Metric units\u{201D}. Add it there."))
         XCTAssertEqual(notes()?.count, 1)
 
+        // An agent changed it since the phone read it: said once, then the person's goes there.
+        let old = "# Metric units\nNever inches.", mine = RemoteNoteChange.save(owner: owner, file: note.file, name: "Metric units", text: "Metric, always.", was: "Older")
+        let held = await change("c1d", mine)
+        XCTAssertEqual(held, .some("It was changed here meanwhile. Open it to put yours in its place."))
+        phone.ask(.note(id: "r1b", owner: owner, file: note.file))
+        _ = await waitUntil(timeout: 5) { text("r1b") != nil }
+        XCTAssertEqual(text("r1b"), .some(old), "nothing was lost")
+        let sure = await change("c1e", .save(owner: owner, file: note.file, name: "Metric units", text: "Metric, always."))
+        XCTAssertEqual(sure, .some(nil))
+
         // Nothing but notes, and only a profile's.
         for (id, whose, file) in [("r2", UUID(), note.file), ("r3", owner, "../../secret.md"), ("r4", owner, "MEMORY.md")] {
             phone.ask(.note(id: id, owner: whose, file: file))

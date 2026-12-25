@@ -49,8 +49,8 @@ enum RemoteHostNotes {
         case .remember(let on):
             AereSettings.shared.setAgentsRemember(on)
             return nil
-        case .save(let owner, let file, let name, let text):
-            return save(name, text, as: file, of: owner)
+        case .save(let owner, let file, let name, let text, let was):
+            return save(name, text, as: file, of: owner, was: was)
         case .delete(let owner, let file):
             // Deleted here already: that is what was asked.
             guard let found = find(file, of: owner) else { return nil }
@@ -63,7 +63,7 @@ enum RemoteHostNotes {
         }
     }
 
-    private static func save(_ name: String, _ text: String, as file: String?, of owner: UUID) -> String? {
+    private static func save(_ name: String, _ text: String, as file: String?, of owner: UUID, was: String?) -> String? {
         guard let root = root(of: owner) else { return "That profile isn\u{2019}t there any more." }
         // Only a name is a note too ("Kelvin, never Celsius"): it is what the note says.
         let written = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -72,24 +72,22 @@ enum RemoteHostNotes {
         // The store counts it too, but after reading all of it.
         guard text.utf8.count <= ProjectMemoryStore.maxNoteBytes else { return "That note is too long. Split it into two." }
         let typed = AgentAttentionCaption.singleLine(name, limit: ProjectMemoryStore.maxNameCharacters)
-        let title = typed.isEmpty ? firstLine(of: text, limit: 40) : typed
+        let title = typed.isEmpty ? ProjectMemoryStore.startLine(of: text, limit: 40) : typed
         let old = file.flatMap { find($0, of: owner) }
         // The phone shows no field for it. An agent's own line stays, one that came from the text follows it.
         let front = old.flatMap { ProjectMemoryStore.frontMatter($0.text) }, before = old.map { ProjectMemoryStore.body(of: $0.text) }
-        let wasFromText = before.map { firstLine(of: $0, limit: ProjectMemoryStore.maxDescriptionCharacters) == front?.description } ?? true
+        // An agent changed it since the phone read it. What the phone sends once more (no `was`) takes its place.
+        if let was, let before, before.trimmingCharacters(in: .whitespacesAndNewlines) != was, before.trimmingCharacters(in: .whitespacesAndNewlines) != text {
+            return "It was changed here meanwhile. Open it to put yours in its place."
+        }
+        let wasFromText = before.map { ProjectMemoryStore.startLine(of: $0) == front?.description } ?? true
         let line = wasFromText ? nil : front?.description
-        let whole = ProjectMemoryStore.compose(name: title, description: line ?? firstLine(of: text, limit: ProjectMemoryStore.maxDescriptionCharacters),
+        let whole = ProjectMemoryStore.compose(name: title, description: line ?? ProjectMemoryStore.startLine(of: text),
                                                isRule: old?.note.isRule ?? false, body: text, keeping: old?.text)
         // Saved already, and the phone didn't hear of it.
         if old == nil, ProjectMemoryTool.items(for: owner).contains(where: { $0.name == title && self.text(of: $0.file, owner: owner) == text }) { return nil }
         if let old { return end(ProjectMemoryStore.write(old.note.file, text: whole, asRule: old.note.isRule, in: root), owner) }
         return end(ProjectMemoryStore.create(ProjectMemoryStore.fileName(for: title, in: root), text: whole, by: .person, in: root), owner)
-    }
-
-    /// Without the marks of a heading or a list.
-    private static func firstLine(of text: String, limit: Int) -> String {
-        let line = text.split(whereSeparator: \.isNewline).lazy.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "#-*> \t")) }.first { !$0.isEmpty }
-        return AgentAttentionCaption.singleLine(line ?? text, limit: limit)
     }
 
     private static func end(_ result: Result<ProjectMemoryStore.Saved, ProjectMemoryRefusal>, _ owner: UUID) -> String? {

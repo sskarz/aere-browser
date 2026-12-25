@@ -336,7 +336,7 @@ struct NoteScreen: View {
         switch await link.text(of: file, owner: start.owner) {
         case .text(let text):
             guard there == nil else { return }
-            draft.text = text
+            (draft.text, draft.was) = (text, text)
             there = draft
         case let other: if !Task.isCancelled { problem = other }
         }
@@ -354,6 +354,7 @@ struct NoteScreen: View {
         guard !isDone, let there, draft != there else { return }
         if draft.file == nil { KeptNote.keep(draft, on: link.id) } else {
             link.save(draft)
+            draft.was = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
             self.there = draft
         }
     }

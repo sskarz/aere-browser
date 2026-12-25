@@ -52,6 +52,8 @@ profile, in `<storage>/Project Memory/<profile id>/`. A profile that is deleted 
 - **Rules** (`type: rule`) need the person's words from a chat as it runs. What an agent tells again when an old chat is opened
   doesn't count: pasted text and Aere's own notes look typed there.
 - **No background tidy.** Nothing here runs by itself.
+- **Nothing written is lost.** A note that an agent changed while its card (or its page on the phone) was open isn't overwritten without a word: saving
+  once more puts the person's in its place. Esc or a click beside a card with something written in it only says so the first time.
 - `view /memories` also shows what the short notes say (≤ 1 KB each, ≤ 6 KB together), and a description says the thing itself ("In Kelvin, never
   Celsius"). On the Mini Codex read only an index line like "read before stating a temperature", and answered in Celsius. Antigravity sees nothing of
   the server's instructions, so the skill's description carries "before your first answer".

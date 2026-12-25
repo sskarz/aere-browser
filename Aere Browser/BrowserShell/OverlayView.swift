@@ -122,6 +122,8 @@ class OverlayCardView: ScribbleDrawnView, NSTextFieldDelegate {
     /// Esc while the card has something half typed in its form (a rename, an edit): leaves the form and answers true; the card
     /// stays. The window asks this first, because its Esc comes before the field's.
     func leaveForm() -> Bool { false }
+    /// A click beside the card doesn't close it this time.
+    var staysForClickBeside: Bool { false }
 
     override func cancelOperation(_ sender: Any?) { if !leaveForm() { onCancel?() } }
 
@@ -203,7 +205,7 @@ final class OverlayView: ScribbleDrawnView {
         // A ⌃-click is a right-click on a Mac: beside the card it does nothing either (see `rightMouseDown`).
         if event.modifierFlags.contains(.control), card.controlClickIsRightClick { return }
         let point = convert(event.locationInWindow, from: nil)
-        if !card.frame.contains(point) { onDismiss?() }
+        if !card.frame.contains(point), !card.staysForClickBeside { onDismiss?() }
     }
     override func mouseUp(with event: NSEvent) {}
 

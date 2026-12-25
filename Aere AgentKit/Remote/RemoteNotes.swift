@@ -60,7 +60,8 @@ nonisolated public struct RemoteNote: Codable, Equatable, Sendable, Identifiable
 /// What the person does with them from a phone.
 nonisolated public enum RemoteNoteChange: Codable, Equatable, Sendable {
     /// `file` nil: a new one. One that was deleted there meanwhile is made again, so that nothing written is lost.
-    case save(owner: UUID, file: String?, name: String, text: String)
+    /// `was`: its text as the phone read it. When it isn't that any more it is not saved, and the person asked. Nil: whatever is there.
+    case save(owner: UUID, file: String?, name: String, text: String, was: String? = nil)
     case delete(owner: UUID, file: String)
     /// The one that was just deleted, as it was.
     case putBack(owner: UUID, file: String)

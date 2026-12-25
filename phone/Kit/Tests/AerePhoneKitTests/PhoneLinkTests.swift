@@ -897,7 +897,7 @@ final class PhoneLinkTests: XCTestCase {
         XCTAssertEqual(link.unsavedNotes.first?.text, "A long story")
         draft.text = "Short"
         link.save(draft)
-        await wait("saved") { mac.requests.contains { if case .changeNote(_, .save(owner, "bike.md", "Bike", "Short")) = $0 { true } else { false } } }
+        await wait("saved") { mac.requests.contains { if case .changeNote(_, .save(owner, "bike.md", "Bike", "Short", _)) = $0 { true } else { false } } }
         await wait("there") { link.unsavedNotes.isEmpty }
         XCTAssertEqual(mac.requests.filter { if case .changeNote = $0 { true } else { false } }.count, 2, "an empty one goes nowhere")
     }

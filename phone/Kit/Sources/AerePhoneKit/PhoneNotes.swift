@@ -18,6 +18,8 @@ public struct PhoneNoteDraft: Codable, Equatable, Hashable, Identifiable, Sendab
     public var file: String?
     public var name: String
     public var text: String
+    /// Its text as that Mac had it when it was opened.
+    public var was: String?
     /// Why it isn't on that Mac. Nil in `PhoneLink.unsavedNotes`: it is on its way.
     public var problem: String?
 
@@ -83,10 +85,11 @@ extension PhoneLink {
         draft.problem = nil
         unsavedNotes.append(draft)
         Task { [draft] in
-            let problem = await change(.save(owner: draft.owner, file: draft.file, name: draft.name, text: draft.text))
+            let problem = await change(.save(owner: draft.owner, file: draft.file, name: draft.name, text: draft.text, was: draft.was))
             // (Written again meanwhile: that one's to say.)
             guard let at = unsavedNotes.firstIndex(of: draft) else { return }
-            if let problem { unsavedNotes[at].problem = problem } else { unsavedNotes.remove(at: at) }
+            // Written on or sent once more, it is what the person wants there.
+            if let problem { (unsavedNotes[at].problem, unsavedNotes[at].was) = (problem, nil) } else { unsavedNotes.remove(at: at) }
         }
     }
 

@@ -206,7 +206,7 @@ public final class PhoneDemo: @unchecked Sendable {
             binned[file] = notes.remove(at: index)
         case .putBack(_, let file):
             if let old = binned.removeValue(forKey: file) { notes.append(old) }
-        case .save(_, let file, let name, let text):
+        case .save(_, let file, let name, let text, _):
             let name = name.isEmpty ? RemoteNames.oneLine(Self.line(of: text), limit: 40) : name
             notes.removeAll { $0.note.file == file }
             notes.append((RemoteNote(file: file ?? UUID().uuidString.lowercased() + ".md", name: name, line: Self.line(of: text), by: "Saved by you", changed: Date()), text))

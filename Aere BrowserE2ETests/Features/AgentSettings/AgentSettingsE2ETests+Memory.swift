@@ -57,6 +57,37 @@ extension AgentSettingsE2ETests {
             XCTAssertFalse(isShown("aere.settings.agents.notesEmpty", in: window))
         }
 
+        try scenario("what is written isn't lost") {
+            let row = try XCTUnwrap(memory.rows.first { $0.item.file == "units.md" })
+            row.onOpen?()
+            let card = try XCTUnwrap(memory.cardLayer?.card as? ProjectMemoryEditorCard)
+            XCTAssertFalse(card.leaveForm(), "nothing was written")
+            card.bodyBox.text = "Metric, never inches."
+            XCTAssertTrue(card.leaveForm(), "Esc says that it isn't saved")
+            XCTAssertFalse(card.leaveForm(), "the second one closes it")
+            // An agent changes it meanwhile.
+            let claude = ProjectMemoryAuthor(label: ProjectMemoryAuthor.chatLabel, agent: "Claude Code")
+            _ = try ProjectMemoryStore.replace("units.md", old: "Metric.", new: "Metric, and Celsius.", by: claude, in: root, personTexts: []).get()
+            card.saveClicked()
+            XCTAssertNotNil(memory.cardLayer, "asked first")
+            XCTAssertTrue(ProjectMemoryStore.read("units.md", in: root)?.contains("Celsius") ?? false)
+            card.saveClicked()
+            XCTAssertNil(memory.cardLayer)
+            XCTAssertTrue(ProjectMemoryStore.read("units.md", in: root)?.contains("never inches") ?? false)
+        }
+
+        try scenario("a note without a line says what it starts with") {
+            press("aere.settings.agents.noteAdd")
+            let card = try XCTUnwrap(memory.cardLayer?.card as? ProjectMemoryEditorCard)
+            card.nameBox.field.stringValue = "Paper"
+            card.bodyBox.text = "# A4\nNot Letter."
+            card.saveClicked()
+            XCTAssertNil(memory.cardLayer)
+            XCTAssertEqual(ProjectMemoryStore.note("paper.md", in: root)?.note.description, "A4")
+            _ = ProjectMemoryStore.delete("paper.md", by: .person, in: root)
+            ProjectMemoryTool.changed(owner)
+        }
+
         try await scenario("an agent's note shows who saved it; deleting has Undo") {
             let claude = ProjectMemoryAuthor(label: ProjectMemoryAuthor.chatLabel, agent: "Claude Code")
             _ = try ProjectMemoryStore.create("tone.md", text: "---\nname: Tone\ndescription: How the person writes\n---\nPlain.\n",

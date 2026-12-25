@@ -800,6 +800,12 @@ nonisolated enum ProjectMemoryStore {
         return write(file, text: String(decoding: data, as: UTF8.self), in: root, now: now)
     }
 
+    /// What a note starts with, without the marks of a heading or a list: its line in the index when nobody wrote one.
+    static func startLine(of text: String, limit: Int = maxDescriptionCharacters) -> String {
+        let line = text.split(whereSeparator: \.isNewline).lazy.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "#-*> \t")) }.first { !$0.isEmpty }
+        return AgentAttentionCaption.singleLine(line ?? text, limit: limit)
+    }
+
     /// A note's text after its front matter.
     static func body(of raw: String) -> String {
         let text = raw.replacingOccurrences(of: "\r\n", with: "\n")
