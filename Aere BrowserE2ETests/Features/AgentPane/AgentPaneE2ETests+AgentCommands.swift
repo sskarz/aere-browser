@@ -6,8 +6,8 @@ import XCTest
 
 /// (PR agent commands, from the slash-command / MCP audit 2026-12-17) In a real window with real keys and clicks, a fake
 /// agent behind the chat: the "/" menu lists every command and the keys move through it, a command that shows nothing
-/// says it ran, a start that fails keeps the person's message (Try again sends it), a full window says so and makes
-/// room, and an agent installed while Aere runs shows in the picker.
+/// says it ran, a start that fails keeps the person's message (Try again sends it), one chat more than run at once
+/// just opens, and an agent installed while Aere runs shows in the picker.
 extension AgentPaneE2ETests {
     private func paneArrow(_ up: Bool, in window: NSWindow) {
         let key = up ? NSUpArrowFunctionKey : NSDownArrowFunctionKey
@@ -402,7 +402,7 @@ extension AgentPaneE2ETests {
         let busy = try await talk("[slow] keep going")
         _ = await waitUntil(timeout: 5) { busy.isRunning }
         let asking = try await talk("[ask] may I?")
-        _ = await waitUntil(timeout: 5) { asking.pendingPermission != nil && first.phase == .resting }
+        _ = await waitUntil(timeout: 10) { asking.pendingPermission != nil && first.phase == .resting }
         XCTAssertEqual(first.phase, .resting, "the idle one sleeps")
         XCTAssertFalse(first.entries.isEmpty, "and keeps what it shows")
         let last = try await talk("Last chat")
@@ -417,7 +417,7 @@ extension AgentPaneE2ETests {
         paneShowChat(controller, first)
         XCTAssertTrue(paneTranscriptText(controller).contains("First chat"))
         try await paneSend("Back again", controller: controller, window: window)
-        _ = await waitUntil(timeout: 8) { first.phase == .ready && last.phase == .resting }
+        _ = await waitUntil(timeout: 12) { first.phase == .ready && last.phase == .resting }
         XCTAssertTrue(paneTranscriptText(controller).contains("You said: Back again"))
         XCTAssertEqual(last.phase, .resting)
         XCTAssertTrue(busy.isRunning)

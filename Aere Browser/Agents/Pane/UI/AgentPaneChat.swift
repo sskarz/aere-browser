@@ -1320,6 +1320,8 @@ final class AgentPaneChat {
     /// A turn runs or waits for its slot (Stop shows).
     var isBusy: Bool { phase == .running || phase == .waiting }
 
+    /// When it last became ready.
+    private(set) var idleSince = Date.distantPast
     /// Its agent's program runs, or is about to.
     var isAwake: Bool { [.starting, .ready, .waiting, .running].contains(phase) }
 
@@ -4166,7 +4168,7 @@ final class AgentPaneChat {
             endStreamingReply()
         }
         self.phase = phase
-        if phase == .ready { scheduleRest() } else { cancelRest() }
+        if phase == .ready { idleSince = Date(); scheduleRest() } else { cancelRest() }
         keepMode()
         onChange?(.phase)
         if takesProjectModelLater, phase == .ready || phase == .running {

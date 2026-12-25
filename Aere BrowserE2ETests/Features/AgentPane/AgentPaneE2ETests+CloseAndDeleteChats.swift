@@ -89,7 +89,7 @@ extension AgentPaneE2ETests {
 
     func testEveryChatIsListedHoweverOldAndNoneOfAProject() async throws {
         let rig = paneRig()
-        rig.launcher.historyByKind[.claude] = []
+        rig.launcher.historyByKind[.claude] = [AgentChatSessionSummary(id: "old-119", title: "Chat 119", cwd: nil, updatedAt: nil)]
         let (controller, window) = try paneWindow()
         plainAgentsSide(controller)
         let count = 120

@@ -187,7 +187,7 @@ final class AgentPaneController {
         }
         chat = thread
         // (Review) A thread nobody wrote in has no row to come back to: it ends when it leaves the panel, as an empty new
-        // chat does. A saved one that was only read goes back to being saved (it would keep one of the window's 8 places).
+        // chat does. A saved one that was only read goes back to being saved (its agent needn't run).
         // So does one resolved while it was read: it only stayed to be read.
         if let old, !isMoving, old.phase != .closed, Self.endsWhenLeft(old) { host?.closeChat(old, ask: false, reselect: false) }
         view?.closeMenu()
@@ -1519,30 +1519,34 @@ final class AgentPaneController {
     /// More agents run than `maxAwake`: the idle chats used longest ago go to sleep, as they do by themselves after a while
     /// (what they show stays, and a message wakes them). Never one on screen, at work or waiting for the person: then more
     /// run for now. Looked at again whenever a chat starts or becomes idle.
-    private func makeRoom() {
+    private func makeRoom(after wait: TimeInterval = 0) {
         guard !makesRoom, chats.count > Self.maxAwake else { return }
         makesRoom = true
-        // (Not within the change that is being told: a message may be about to go.)
         Task { @MainActor [weak self] in
+            if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
             guard let self else { return }
             self.makesRoom = false
-            var extra = self.chats.filter(\.isAwake).count - Self.maxAwake
-            guard extra > 0 else { return }
-            for chat in self.chats.sorted(by: { $0.lastUsedAt < $1.lastUsedAt }) where extra > 0 && chat.isAwake && chat !== self.chat && chat !== self.panelThread {
-                if chat.isNewCoordinatorBox, chat.resume == nil, chat.restoredEntries?.isEmpty ?? true, !chat.hasMessageWaiting,
-                   chat.attachments.pending.isEmpty {
+            var extra = self.chats.filter(\.isAwake).count - Self.maxAwake, looksAgain = false
+            for chat in self.chats.sorted(by: { $0.lastUsedAt < $1.lastUsedAt })
+            where extra > 0 && chat.isAwake && chat !== self.chat && chat !== self.panelThread && !chat.isAtWork && !self.needsYou(chat) {
+                if chat.isNewCoordinatorBox, chat.resume == nil, chat.restoredEntries?.isEmpty ?? true, chat.attachments.pending.isEmpty {
                     // (2026-12-16, review) A coordinator nobody wrote to, left behind by looking at another project: it has
                     // nothing to come back to.
                     self.closeChat(chat, ask: false, reselect: false)
                     extra -= 1
-                } else if !chat.isAtWork, !self.needsYou(chat), chat.rest() {
+                } else if Date().timeIntervalSince(chat.idleSince) < Self.settles {
+                    looksAgain = true
+                } else if chat.rest() {
                     extra -= 1
                 }
             }
+            if extra > 0, looksAgain { self.makeRoom(after: Self.settles) }
         }
     }
 
     private var makesRoom = false
+    /// (Review) A chat that just became idle may be awaited: comments on their way to it, a thread about to be resolved.
+    private static let settles: TimeInterval = 2
 
     /// (Managing things) A plain chat that was deleted, while its Undo shows: it leaves the window and stops what it does, but
     /// its agent and its own copy of the folder stay, so Undo (`takeBack`) really brings it back, also one its agent couldn't

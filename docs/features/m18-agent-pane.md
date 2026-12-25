@@ -444,7 +444,7 @@ another OpenCode chat busy, switching the coordinator to OpenCode, two OpenCode 
 `session/new` answered in under 0.3 s), so no cause on Aere's side was found; the message it lost is what's fixed.
 
 Tests: `AgentPaneAgentCommandsUnitTests` (unit), `AgentPaneE2ETests+AgentCommands.swift` (every command and the keys, a
-command that shows nothing, a failed start and Try again, a full window, a new agent in the picker) and
+command that shows nothing, a failed start and Try again, one chat more than run at once, a new agent in the picker) and
 `testASlashCommandInAThreadDoesNotReachTheCoordinator`, `testAThreadCommandWithWorkInItStillReachesTheCoordinator`,
 `testAThreadFromThePlanSaysSo`, `testAQuietCommandDoesNotSwallowWorkWaitingInTheBackground`,
 `testACoordinatorTriedAgainTwiceKeepsOneRecordAndOneTryAgain` (`+CoordinatorInbox`). Pictures:

@@ -519,7 +519,8 @@ enum ProjectSpaces {
         }
         let onItsWay = previewsPage || showsRemote || !browser.isAgentPaneOpen ? nil : browser.agentPaneController.chatOnItsWay?.sessionID
         // (PR 3 review) Only this profile's (records from before profiles were saved aren't listed).
-        for saved in savedChats() where saved.profileID == space.profileID {
+        // (Perf) The Tabs side doesn't show them.
+        for saved in model.side == .agents ? savedChats() : [] where saved.profileID == space.profileID {
             chats.append(.init(id: .recent(saved), kind: saved.kind, title: recentTitle(saved), at: saved.savedAt ?? .distantPast,
                                needsYou: false, isSelected: onItsWay == saved.sessionID))
         }
