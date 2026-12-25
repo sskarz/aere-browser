@@ -322,12 +322,15 @@ private struct StageParts: View {
         let shown = isBeside ? 1 : min(1, max(0, lift * 1.6 - 0.2)), behind = room > 0 ? 0 : (1 - lift) * 60
         // Put away, they go a little to the side while the page comes over them.
         let aside = room > 0 && !isBeside && !isCalm ? -room * 0.25 : 0
+        // The search covers the tabs it came from. Between it and the keyboard a slice of them would be left.
+        let isSearched = kind == .search && room == 0
         ZStack(alignment: .topLeading) {
             SpaceGround()
             // Between the parts of the tabs, and around them.
             Color.clear.contentShape(.rect).frame(width: list.width).offset(x: list.minX).allowsHitTesting(hasTabs).gesture(swipe)
             SpaceLists(width: list.width, clip: list.height)
                 .frame(width: list.width, height: list.height)
+                .mask(alignment: .top) { Rectangle().frame(height: isSearched ? min(list.height, max(0, bar.midY - list.minY)) : list.height) }
                 .offset(x: list.minX + aside, y: list.minY + behind)
                 .opacity(shown)
                 .allowsHitTesting(shown > 0.5 && !isCovered)
@@ -337,7 +340,7 @@ private struct StageParts: View {
                 Tray(width: tray.width)
                     .frame(width: tray.width, height: StageLayout.tray)
                     .offset(x: tray.minX + aside, y: tray.minY + behind * 1.5)
-                    .opacity(shown)
+                    .opacity(isSearched ? 0 : shown)
                     .allowsHitTesting(shown > 0.5 && !isCovered)
                     .accessibilityHidden(!hasTabs || isCovered)
                     .gesture(swipe)
@@ -358,7 +361,8 @@ private struct StageParts: View {
             PageCard(layout: layout, corner: camera, frame: card, lift: lift, isBeside: isBeside, hasTabsBeside: room > 0, drag: pull, edge: edge)
                 .accessibilityHidden(isCovered)
             Veil(isOn: isCovered) { model.leaveSearch() }
-            Notes(bottom: layout.size.height - bar.minY + 12 + (model.isLifted && side == 0 && layout.hasTray && !layout.isLow ? StageLayout.tray + 14 : 0), bar: bar, size: layout.size)
+            // (Over the tray too, where that is above the bar. A search from the tabs covers it.)
+            Notes(bottom: layout.size.height - bar.minY + 12 + (kind == .tabs && layout.hasTray && !layout.isLow ? StageLayout.tray + 14 : 0), bar: bar, size: layout.size)
             TheBar(layout: layout, kind: kind, frame: bar)
                 .gesture(pull)
             Lesson(layout: layout, bar: bar, card: card)
