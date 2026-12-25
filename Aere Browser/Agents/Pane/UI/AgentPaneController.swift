@@ -1794,6 +1794,10 @@ final class AgentPaneController {
     /// one that started the folder it works in, if any. A project's chats have none: the project's settings say where they work.
     private func refreshFolderLine() {
         guard let pane = view else { return }
+        // (A saved chat that waits for its agent has its line already: the box would jump up when it comes.)
+        if chat == nil, let saved = chatOnItsWay, saved.spaceID == nil, !isThreadPane {
+            return pane.folderContent = Self.startedFolderLine(Self.workplace(forResumedFolder: saved.cwd))
+        }
         guard let chat, chat.projectSpaceID == nil, !isThreadPane else { return pane.folderContent = nil }
         if isNewChatBox {
             // (The chat that works there already knows its copy's branch.)
@@ -1819,13 +1823,17 @@ final class AgentPaneController {
             }
             return
         }
+        pane.folderContent = Self.startedFolderLine(chat.workplace)
+    }
+
+    /// The line of a chat that started in `place`.
+    private static func startedFolderLine(_ place: AgentChatWorkplace) -> AgentPaneFolderLine.Content? {
         // (2026-12-18) A project thread reopened from history comes back as a plain chat in the project's scratch
         // folder, whose name is only an id ("project-bf05bd2b-…"): it shows no folder either.
-        let place = chat.workplace
         guard let line = place.line, let name = place.folderName,
-              place.folder.map({ AereProjects.isScratchFolder($0) || AereProjects.isThreadScratch($0) }) != true else { return pane.folderContent = nil }
+              place.folder.map({ AereProjects.isScratchFolder($0) || AereProjects.isThreadScratch($0) }) != true else { return nil }
         // (The files the person has open aren't the ones that change.)
-        pane.folderContent = .init(folder: place.mode == .ownCopy ? "\(name) · own copy" : name, detail: line)
+        return .init(folder: place.mode == .ownCopy ? "\(name) · own copy" : name, detail: line)
     }
 
     /// The new chat box, outside a project: only there the folder can still be picked.
