@@ -26,6 +26,13 @@ public nonisolated enum PhonePageRules {
         return isTouched ? .ask(url) : .refuse
     }
 
+    /// Only another place on the page that is there (`#section`): nothing is loaded for it.
+    public static func isWithinPage(to url: URL?, from page: URL?) -> Bool {
+        guard let url, let page, url.fragment() != nil else { return false }
+        func bare(_ url: URL) -> Substring { url.absoluteString.prefix { $0 != "#" } }
+        return bare(url) == bare(page)
+    }
+
     /// "Open Mail?": who would take it, as far as that is known.
     public static func question(for url: URL, from page: URL?) -> (title: String, detail: String) {
         let site = page.map { URLDisplay.host(of: $0) } ?? "This page"

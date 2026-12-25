@@ -29,6 +29,7 @@ One stage (`BrowserStage`) has everything on it, and one number says how far the
 - **Favorites are a tray** of one row above the thumb, not a grid.
 - What stands on the Space's color is dark or light with the Space (`SpaceInk`), the page's own boxes with the phone (`phoneScheme`).
 - **iPhone Duo.** The page has the whole screen, without a clock ([the rules](iphone-browser.md)). Open, the tabs stand beside the page until the bar's first button puts them away.
+  The page is as wide as its card in every frame of that: WebKit gets the new width once, at the start, a picture of the old page covers it until it is drawn, and both are scaled with the card (`WebRoom.keepPicture`, `AsWideAs`).
 
 ## Aere Agents
 
