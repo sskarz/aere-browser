@@ -41,7 +41,7 @@ messaging, certificate handling, private-window storage and the Sparkle wiring h
 | BR-3 | Low | Unverified or denied MCP clients can hold all 16 bridge slots | Flagged |
 | EX-4 | Low | Optional-only shimmed APIs usable without a grant | Flagged |
 | EX-5 | Low | Filter-list regexes run on the main thread (UI freeze with a hostile list) | Patched 2026-12-24 (20 ms a match, then the pattern is dropped; lesson 2414) |
-| EN-5 | Low | Downloads start without a gesture, including from iframes | Flagged (policy / UX call; EN-4 removes most risk) |
+| EN-5 | Low | Downloads start without a gesture, including from iframes | Patched 2026-12-24: one a page starts by itself asks first (`PageDownloadStarts`) |
 | AG-7 | Low–Medium (unconfirmed) | Page could move an iframe under the pointer between hit-test and click | Flagged (needs a run on a Mac) |
 | Info | Info | BR-4/5/6, AG-8/9/10, EN-7/8/9, EX-7, JS-2/3/4, SC-7/8 | See the per-area notes below |
 

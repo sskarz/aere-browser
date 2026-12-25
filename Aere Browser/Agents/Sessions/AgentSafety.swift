@@ -68,11 +68,6 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
 
     static func isRunAllowed(for session: AgentSessionID) -> Bool { shared?.runAllowed.contains(session) == true }
 
-    static func setStrictMode(_ on: Bool, for session: AgentSessionID) async {
-        guard let safety = shared, let context = AgentSessionDirectory.session(session) else { return }
-        await safety.setStrictMode(on, for: context)
-    }
-
     // MARK: State
 
     let grants = AgentGrants()
@@ -312,6 +307,12 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
     func setStrictMode(_ on: Bool, for session: any AgentSessionContext) async {
         await grants.ensureFolderLoaded()
         await strict.setEnabled(on, session: session, grantedOrigins: grants.strictOrigins(session: session))
+    }
+
+    /// Before a session's next step: the switch in Settings (`AereSettings.agentsStrict`), on or off since the last one.
+    func followStrictSetting(_ session: any AgentSessionContext) async {
+        let on = AereSettings.shared.agentsStrict
+        if strict.isEnabled(session.id) != on { await setStrictMode(on, for: session) }
     }
 
     func userTyped(_ url: URL, in tab: WebKitTab) {
