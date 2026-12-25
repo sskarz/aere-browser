@@ -61,6 +61,12 @@ private struct BrowserView: View {
         return (["Delete \u{201C}\(item.shownTitle)\u{201D}?"] + after).joined(separator: " ")
     }
 
+    private var deletesSpace: String {
+        guard let space = model.deletingSpace else { return "" }
+        let hasPins = !model.sidebar.pinned(in: space.id).isEmpty, name = "\u{201C}\(space.name)\u{201D}"
+        return ["Delete \(name)\(hasPins ? " and its pinned tabs" : "")?", model.browser.sync.isOn ? hasPins ? "They go from your Macs too." : "It goes from your Macs too." : nil].compactMap { $0 }.joined(separator: " ")
+    }
+
     var body: some View {
         @Bindable var model = model
         BrowserStageView()
@@ -69,6 +75,13 @@ private struct BrowserView: View {
         .background {
             Color.clear.alert(deletes, isPresented: Binding { model.deleting != nil } set: { if !$0 { model.deleting = nil } }, presenting: model.deleting) { item in
                 Button(item.kind == .folder ? "Delete Folder" : "Delete") { model.delete(item.id) }
+                Button("Cancel", role: .cancel) {}
+            }
+            .inkButtons()
+        }
+        .background {
+            Color.clear.alert(deletesSpace, isPresented: Binding { model.deletingSpace != nil } set: { if !$0 { model.deletingSpace = nil } }, presenting: model.deletingSpace) { space in
+                Button("Delete Space") { model.deleteSpace(space.id) }
                 Button("Cancel", role: .cancel) {}
             }
             .inkButtons()

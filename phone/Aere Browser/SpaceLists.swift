@@ -9,6 +9,7 @@
 import AereBrowserKit
 import Foundation
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The Spaces lie side by side: a finger pulls the next one in (`BrowserStage.across`).
 struct SpaceLists: View {
@@ -59,6 +60,8 @@ nonisolated private struct AcrossNow: ViewModifier, Animatable {
 /// One Space: what stays, then Today. What is on screen lies on a card that glides from row to row.
 private struct SpaceList: View {
     let space: PhoneSpace
+    /// Where it is on the screen: rows are found by that.
+    @State private var corner = CGPoint.zero
     @Environment(BrowserModel.self) private var model
     @Environment(BrowserStage.self) private var stage
     @Environment(\.accessibilityReduceMotion) private var isCalm
@@ -74,7 +77,7 @@ private struct SpaceList: View {
                         ListHeading(text: "Pinned") { EmptyView() }.rises(0)
                         PinnedList(items: pinned, space: space.id, start: 1)
                     }
-                    if !today.isEmpty || !devices.isEmpty { TodayHeading(space: space.id, hasTabs: !today.isEmpty).rises(pinned.count + 1).transition(.opacity) }
+                    if !today.isEmpty || !devices.isEmpty { TodayHeading(space: space.id, hasTabs: !today.isEmpty).onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { stage.noteRow(space.id, $0) }.rises(pinned.count + 1).transition(.opacity) }
                     if !today.isEmpty { TodayList(items: today, space: space.id, start: pinned.count + 2) }
                     if !devices.isEmpty {
                         VStack(alignment: .leading, spacing: 0) { DeviceLists(devices: devices, space: space.id, start: pinned.count + today.count + 2) }.padding(.top, today.isEmpty ? 0 : 10).transition(.opacity)
@@ -83,6 +86,7 @@ private struct SpaceList: View {
                 .padding(.horizontal, 14)
                 .padding(.bottom, 14)
                 .backgroundPreferenceValue(ShownRow.self) { Slab(row: $0) }
+                .overlay { if space.id == sidebar.current { DropMark().transition(.opacity) } }
                 .environment(\.rowShown, space.selected)
                 .animation(Feel.panel.moving(isCalm), value: Rows(items: sidebar.items.filter { $0.space == space.id }))
                 .animation(Feel.panel.moving(isCalm), value: space.selected)
@@ -93,6 +97,9 @@ private struct SpaceList: View {
             }
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize)
+            .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { corner = $0 }
+            .onDrop(of: [.aereTab], delegate: RowDrop(space: space.id, corner: corner, hasHeading: !today.isEmpty || !devices.isEmpty, model: model, stage: stage))
+            .sensoryFeedback(.selection, trigger: stage.place) { _, new in new != nil }
             // Where the person is, in a long list. (No further than it takes: the headings stay whole.)
             .onAppear { reveal(in: reader) }
             .onChange(of: stage.rises) { reveal(in: reader) }
@@ -112,6 +119,97 @@ private struct SpaceList: View {
     private struct Rows: Equatable {
         let ids: [UUID], open: [Bool]
         init(items: [PhoneItem]) { (ids, open) = (items.map(\.id), items.map(\.isExpanded)) }
+    }
+}
+
+// MARK: - Carrying a row to another place
+
+extension UTType {
+    /// A row on its way. Only this app gets to see it.
+    nonisolated static let aereTab = UTType(exportedAs: "com.sanskarthapa.aere-browser.tab")
+}
+
+private extension View {
+    /// Held and moved it comes along, held alone it has its menu.
+    func carried(_ item: PhoneItem) -> some View { modifier(Carried(item: item)) }
+}
+
+private struct Carried: ViewModifier {
+    let item: PhoneItem
+    @Environment(BrowserModel.self) private var model
+    @Environment(BrowserStage.self) private var stage
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { stage.noteRow(item.id, $0) }
+            .contentShape(.dragPreview, .rect(cornerRadius: 13, style: .continuous))
+            .onDrag {
+                stage.carried = item.id
+                let row = NSItemProvider()
+                row.registerDataRepresentation(forTypeIdentifier: UTType.aereTab.identifier, visibility: .ownProcess) { done in
+                    done(Data(), nil)
+                    return nil
+                }
+                return row
+            }
+            .accessibilityActions {
+                if model.sidebar.canNudge(item.id, by: -1) { Button("Move Up") { model.browser.change { $0.nudge(item.id, by: -1) } } }
+                if model.sidebar.canNudge(item.id, by: 1) { Button("Move Down") { model.browser.change { $0.nudge(item.id, by: 1) } } }
+            }
+    }
+}
+
+private struct RowDrop: DropDelegate {
+    let space: UUID
+    let corner: CGPoint
+    let hasHeading: Bool
+    let model: BrowserModel
+    let stage: BrowserStage
+
+    func validateDrop(info: DropInfo) -> Bool { stage.carried != nil && info.hasItemsConforming(to: [.aereTab]) }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        let place = place(info)
+        if stage.place != place { withAnimation(.easeOut(duration: 0.14)) { stage.place = place } }
+        // (Never forbidden: back where it was is a good place too.)
+        return DropProposal(operation: .move)
+    }
+
+    func dropExited(info: DropInfo) { withAnimation(.fade) { stage.place = nil } }
+
+    func performDrop(info: DropInfo) -> Bool {
+        let place = place(info), id = stage.carried
+        withAnimation(.fade) { stage.place = nil }
+        stage.carried = nil
+        guard let id, let place else { return false }
+        model.drop(id, place.drop)
+        return true
+    }
+
+    private func place(_ info: DropInfo) -> PhoneSidebar.DropPlace? {
+        guard let id = stage.carried else { return nil }
+        let frames = stage.rows.mapValues { Double($0.minY)...Double($0.maxY) }
+        return model.sidebar.dropPlace(of: id, at: Double(corner.y + info.location.y), in: space, frames: frames, heading: hasHeading ? frames[space] : nil)
+    }
+}
+
+/// Where the row would go: a line between two others, or around the folder that takes it.
+private struct DropMark: View {
+    @Environment(BrowserStage.self) private var stage
+
+    var body: some View {
+        GeometryReader { space in
+            if let place = stage.place {
+                let list = space.frame(in: .global), inset = CGFloat(min(place.depth, 4)) * 20
+                if let folder = place.folder, let row = stage.rows[folder] {
+                    InkOutline(corner: 13).frame(width: row.width, height: row.height).offset(x: row.minX - list.minX, y: row.minY - list.minY).transition(.opacity)
+                } else {
+                    Capsule().fill(Color.ink).frame(width: max(20, space.size.width - 40 - inset), height: 3).offset(x: 20 + inset, y: place.line - list.minY - 1.5).transition(.opacity)
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -302,6 +400,7 @@ private struct FolderRow: View {
         }
         .buttonStyle(.pressRow)
         .accessibilityLabel(item.shownTitle)
+        .carried(item)
         .accessibilityValue([item.isExpanded ? "Open" : "Closed", count == 0 ? nil : item.feed == nil ? "\(count) tabs" : "\(count) new", item.feed?.trouble].compactMap { $0 }.joined(separator: ", "))
         .contextMenu {
             if let feed = item.feed {
@@ -364,7 +463,7 @@ private struct TabRow: View {
         }
         .motion(value: [item.entry?.isNew == true, item.isAway, model.pages[item.id] != nil])
         .anchorPreference(key: ShownRow.self, value: .bounds) { isShown ? $0 : nil }
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { stage.noteRow(item.id, $0) }
+        .carried(item)
         .contextMenu { TabActions(item: item) }
     }
 

@@ -27,6 +27,7 @@ struct TheBar: View {
             if kind == .address || kind == .name { AddressFace(isName: kind == .name).frame(width: frame.width, height: frame.height).modifier(Grounded()).transition(face) }
             if kind == .tabs { SpacesRow(width: frame.width).frame(width: frame.width, height: frame.height).modifier(Grounded()).transition(face) }
             if kind == .menu { MenuFace(most: layout.mostMenu).frame(width: frame.width).modifier(Grounded()).transition(face) }
+            if kind == .space { SpaceFace(most: frame.height).frame(width: frame.width).modifier(Grounded()).transition(face) }
             // It is there at once, on paper of its own: the address would shine through it while it goes.
             if kind == .search { SearchFace(most: frame.maxY - layout.searchTop).frame(width: frame.width).background(Color.card).modifier(Grounded()).transition(isCalm ? .opacity : .asymmetric(insertion: .identity, removal: face)) }
         }
@@ -157,6 +158,7 @@ struct SpacesRow: View {
             Menu {
                 Button("Settings", systemImage: "gearshape") { model.sheet = .settings }
                 Button("History", systemImage: "clock") { model.sheet = .history }
+                Button("New Space", systemImage: "plus.square.on.square") { model.newSpace() }
                 if !model.sidebar.isPrivate { Button("New Feed Folder", systemImage: "dot.radiowaves.up.forward") { model.sheet = .feed } }
                 if model.canSort { Button("Sort Tabs", systemImage: "wand.and.stars") { model.sortTabs() } }
             } label: { PenMark(.gear).foregroundStyle(Color.ink).frame(width: 46, height: 48).contentShape(.rect) }
@@ -257,7 +259,13 @@ private struct SpaceTile: View {
         }
         .buttonStyle(.press)
         .background { Text(space.name).font(.system(size: size, weight: .heavy, design: .rounded)).lineLimit(1).fixedSize().hidden().onGeometryChange(for: CGFloat.self) { $0.size.width } action: { name = $0 } }
-        .contextMenu { if model.sidebar.isPrivate(space: space.id) { Button("Close Private Tabs", systemImage: "xmark") { model.closePrivateTabs() } } }
+        .contextMenu {
+            if model.sidebar.isPrivate(space: space.id) { Button("Close Private Tabs", systemImage: "xmark") { model.closePrivateTabs() } } else {
+                Button("Edit Space", systemImage: "pencil") { model.editSpace(space.id) }
+                Button("New Space", systemImage: "plus.square.on.square") { model.newSpace() }
+                if model.sidebar.keptSpaces.count > 1 { Button("Delete Space", systemImage: "trash", role: .destructive) { model.deletingSpace = space } }
+            }
+        }
         .id(space.id)
         .accessibilityLabel(space.name)
         .accessibilityAddTraits(amount > 0.5 ? .isSelected : [])
@@ -267,12 +275,91 @@ private struct SpaceTile: View {
 /// Its icon. One that has none shows its first letter: nobody has to know it by its color.
 private struct SpaceMark: View {
     let space: PhoneSpace
+    /// While it is being written.
+    var name: String?
     var body: some View {
         switch space.look.icon {
         case .symbol(let name): Image(systemName: name).font(.system(size: 17, weight: .bold))
         case .emoji(let text): Text(text).font(.system(size: 19))
-        case nil: Text(String(space.name.prefix(1)).uppercased()).font(.system(size: 19, weight: .bold, design: .serif).italic())
+        case nil: Text(String((name ?? space.name).prefix(1)).uppercased()).font(.system(size: 19, weight: .bold, design: .serif).italic())
         }
+    }
+}
+
+/// A Space's name, color and icon. The whole phone shows at once what is chosen.
+private struct SpaceFace: View {
+    /// As high as it may be: on a phone on its side, with the keyboard, it scrolls.
+    let most: CGFloat
+    @FocusState private var isWriting: Bool
+    @Environment(BrowserModel.self) private var model
+    @Environment(BrowserStage.self) private var stage
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 2) {
+                if let space = model.editing.flatMap(model.sidebar.space) {
+                    name(space)
+                    HStack(spacing: 0) { ForEach(PhoneSpaceColor.allCases) { swatch($0, space) } }
+                    HStack(spacing: 0) { ForEach(PhoneSpace.icons, id: \.self) { icon($0, space) } }
+                }
+            }
+            .padding(8)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stage.editHeight = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollIndicators(.hidden)
+        .frame(height: max(0, most))
+        .onAppear { isWriting = model.isNewSpace }
+    }
+
+    private func name(_ space: PhoneSpace) -> some View {
+        @Bindable var model = model
+        let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
+        return HStack(spacing: 11) {
+            SpaceMark(space: space, name: model.editingName.isEmpty ? nil : model.editingName).foregroundStyle(Color.ink).frame(width: 42, height: 40)
+                .modifier(SpaceInk(look: space.look))
+                .background { SpacePaper(look: space.look).clipShape(shape) }
+                .overlay { InkOutline(corner: 13) }
+                .accessibilityHidden(true)
+            TextField("Name", text: $model.editingName, prompt: Text("Name").foregroundStyle(Color.inkSoft))
+                .font(.title3.weight(.semibold)).autocorrectionDisabled().textInputAutocapitalization(.words).submitLabel(.done)
+                .focused($isWriting)
+                .onSubmit { model.leaveSearch() }
+                .frame(minHeight: 52)
+            Button { model.leaveSearch() } label: { PenMark(.check, weight: 2.8).frame(width: 46, height: 48) }.buttonStyle(.press).accessibilityLabel("Done")
+        }
+        .padding(.leading, 6)
+    }
+
+    private func swatch(_ paint: PhoneSpaceColor, _ space: PhoneSpace) -> some View {
+        let isOn = space.paint == paint
+        return Button { model.browser.change { $0.paintSpace(space.id, paint) } } label: {
+            SpacePaper(look: paint.look).clipShape(.circle)
+                .overlay { Circle().strokeBorder(Color.ink.opacity(0.14), lineWidth: 1.5) }
+                .overlay { InkOutline(corner: 14).opacity(isOn ? 1 : 0) }
+                .frame(width: 28, height: 28)
+                .frame(maxWidth: .infinity, minHeight: 46)
+                .contentShape(.rect)
+        }
+        .buttonStyle(InkPress(scale: 0.86))
+        .animation(.fade, value: isOn)
+        .accessibilityLabel(paint.name)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+
+    /// The one it has, pressed again, goes: then its first letter stands there.
+    private func icon(_ name: String, _ space: PhoneSpace) -> some View {
+        let isOn = space.look.icon == .symbol(name)
+        return Button { model.browser.change { $0.setIcon(isOn ? nil : name, ofSpace: space.id) } } label: {
+            Image(systemName: name).font(.system(size: 17, weight: .bold)).foregroundStyle(Color.ink)
+                .frame(width: 34, height: 34)
+                .overlay { InkOutline(corner: 11).opacity(isOn ? 1 : 0) }
+                .frame(maxWidth: .infinity, minHeight: 46)
+                .contentShape(.rect)
+        }
+        .buttonStyle(InkPress(scale: 0.86))
+        .animation(.fade, value: isOn)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
 

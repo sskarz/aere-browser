@@ -18,8 +18,8 @@ import WebKit
 final class BrowserModel {
     static let shared = BrowserModel()
 
-    /// The search and the menu come up over one of the other two (`isLifted`).
-    enum Screen: Equatable { case page, tabs, search, menu }
+    /// The search, the menu and what a Space looks like (`editing`) come up over one of the other two (`isLifted`).
+    enum Screen: Equatable { case page, tabs, search, menu, space }
     enum Sheet: String, Identifiable {
         case settings, history, join, feed
         var id: Self { self }
@@ -42,17 +42,25 @@ final class BrowserModel {
             if screen == .page || screen == .tabs { under = screen }
             // The keyboard goes at once, in one movement: the field is still there while the search fades, and would hold it until then.
             // (Not in `willSet`: SwiftUI draws while the keyboard is let go, and would never hear that this is another screen.)
-            if oldValue == .search, screen != .search { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+            if oldValue == .space, screen != .space, let editing, !editingName.isEmpty { browser.change { $0.renameSpace(editing, to: editingName) } }
+            if oldValue == .search && screen != .search || oldValue == .space && screen != .space { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
         }
     }
     /// What the search or the menu is over, and goes back to.
     private var under = Screen.page
     /// During a search only the list beside it opens Settings: the search is over then.
-    var sheet: Sheet? { didSet { if sheet == .settings, screen == .search { leaveSearch() } } }
+    var sheet: Sheet? { didSet { if sheet == .settings, screen == .search || screen == .space { leaveSearch() } } }
     /// A file that arrived, to be kept or sent on.
     var file: DownloadedFile?
     /// A pinned tab, Favorite or folder, while the person is asked whether it may go from the Macs too.
     var deleting: PhoneItem?
+    /// The same with a Space.
+    var deletingSpace: PhoneSpace?
+    /// The Space that gets another name, color or icon. Its name is written down when the person is done.
+    private(set) var editing: UUID?
+    var editingName = ""
+    /// It was just made: the keyboard is there for its name.
+    private(set) var isNewSpace = false
     /// A tab or folder that gets another name. Here, since the list it was pressed in goes when the phone is opened or closed.
     var renaming: PhoneItem?
     /// It is a folder that was just made: the box asks for its first name.
@@ -79,7 +87,7 @@ final class BrowserModel {
     /// A page's own box would be seen: it is on screen with nothing before it.
     var canAsk: Bool { !isBusy && !isOnTabs }
     /// The person writes, or has something open. (A page's own box: `isFree`.)
-    private var isBusy: Bool { screen == .search || screen == .menu || sheet != nil || file != nil || deleting != nil || renaming != nil }
+    private var isBusy: Bool { screen == .search || screen == .menu || screen == .space || sheet != nil || file != nil || deleting != nil || deletingSpace != nil || renaming != nil }
     /// Something new may come up by itself.
     var isFree: Bool { !isBusy && page?.question == nil && firstRun?.run == nil }
 
@@ -430,6 +438,29 @@ final class BrowserModel {
         if isWide { screen = page == nil ? .tabs : .page }
     }
 
+    func editSpace(_ id: UUID) { edit(id, isNew: false) }
+
+    /// It is there at once, and the whole phone has its color.
+    func newSpace() {
+        if isBesideTabs { showsSidebar = true }
+        let id = browser.change { $0.makeSpace() }
+        showSelected()
+        edit(id, isNew: true)
+    }
+
+    private func edit(_ id: UUID, isNew: Bool) {
+        if id != sidebar.current { go(to: id) }
+        guard let space = sidebar.space(id) else { return }
+        (editing, editingName, isNewSpace) = (id, isNew ? "" : space.name, isNew)
+        screen = .space
+    }
+
+    func deleteSpace(_ id: UUID) {
+        dismissNote()
+        browser.change { $0.deleteSpace(id) }
+        tidyPages()
+    }
+
     /// Back: in the page, then to the page that opened this one.
     func back() {
         guard let page else { return }
@@ -603,11 +634,20 @@ final class BrowserModel {
     }
 
     /// Back to Today, which takes it from the Macs' lists too.
-    func unpin(_ id: UUID) {
+    func unpin(_ id: UUID) { unpin(id) { $0.unpin(id) } }
+
+    /// A row was let go there (`PhoneSpaces`).
+    func drop(_ id: UUID, _ place: PhoneSidebar.Drop) {
+        var new = sidebar
+        guard new.drop(id, place) else { return }
+        if sidebar[id]?.section == .pinned, new[id]?.section == .today { unpin(id) { _ = $0.drop(id, place) } } else { browser.change { _ = $0.drop(id, place) } }
+    }
+
+    private func unpin(_ id: UUID, _ how: (inout PhoneSidebar) -> Void) {
         guard let old = sidebar[id], old.section != .today else { return }
         let list = old.section == .favorite ? old.profile.map { sidebar.favorites(of: $0) } : old.space.map { sidebar.pinned(in: $0, folder: old.parent) }
         let neighbor = list.flatMap { list in list.firstIndex { $0.id == id }.flatMap { $0 > 0 ? list[$0 - 1].id : nil } }
-        browser.change { $0.unpin(id) }
+        browser.change(how)
         say("\(old.shownTitle) is in Today now", detail: browser.sync.isOn && old.entry == nil ? "On your Macs it isn\u{2019}t pinned any more" : nil, button: "Undo") { [weak self] in
             self?.browser.change { $0.pinAgain(old, after: neighbor) }
         }
@@ -619,7 +659,7 @@ final class BrowserModel {
         // It comes up by itself, as soon as nothing is in front.
         if isFree { dismissNote() } else {
             say("\(PhonePageRules.title(file.url.lastPathComponent)) is here", button: "Show") { [weak self] in
-                if self?.screen == .search || self?.screen == .menu { self?.leaveSearch() }
+                if self?.screen == .search || self?.screen == .menu || self?.screen == .space { self?.leaveSearch() }
             }
         }
     }
@@ -763,6 +803,8 @@ final class BrowserModel {
         openers = openers.filter { known.contains($0.key) }
         browser.store.forgetPlaces(but: known)
         browser.icons.forget(but: Set(sidebar.profiles.map(\.id)))
+        // (A Mac deleted it meanwhile.)
+        if screen == .space, editing.flatMap(sidebar.space) == nil { leaveSearch() }
         showSelected()
         if sidebar.selected == nil, screen == .page || screen == .menu { screen = .tabs }
     }
@@ -834,6 +876,7 @@ final class BrowserModel {
         switch name {
         case "tabs", "work", "folders", "sorted": screen = .tabs
         case "private": newPrivateTab(); open(URL(string: "https://example.com")!)
+        case "space": screen = .tabs; newSpace()
         case "closed": screen = .tabs; clearToday()
         case "feed": screen = .tabs; sheet = .feed
         case "search": screen = .search

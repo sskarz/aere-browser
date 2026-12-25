@@ -41,12 +41,17 @@ final class BrowserStage {
     /// The search with its rows, and the menu.
     var searchHeight: CGFloat = 130
     var menuHeight: CGFloat = 314
+    var editHeight: CGFloat = 168
     /// The site's name, which is all that stays while the person reads.
     var nameWidth: CGFloat = 120
     /// The Spaces that are drawn. More than the neighbors only while it goes past them.
     private(set) var drawn = 0...1
 
-    /// Where the rows are, for the finger that points at one.
+    /// The row the finger carries, and where it would go.
+    var carried: UUID?
+    var place: PhoneSidebar.DropPlace?
+
+    /// Where the rows are, and each Space's heading of Today under the Space's id: for the finger that points at one, or carries one.
     @ObservationIgnored private(set) var rows: [UUID: CGRect] = [:]
 
     func rise() { rises += 1 }
@@ -163,9 +168,9 @@ struct StageLayout: Equatable {
         return (x, end - x)
     }
 
-    enum Bar: Equatable { case address, name, tabs, search, menu }
+    enum Bar: Equatable { case address, name, tabs, search, menu, space }
 
-    func bar(_ kind: Bar, search: CGFloat, menu: CGFloat, name: CGFloat) -> CGRect {
+    func bar(_ kind: Bar, search: CGFloat, menu: CGFloat, name: CGFloat, edit: CGFloat) -> CGRect {
         let pane = pane
         func middle(_ width: CGFloat, _ height: CGFloat, _ bottom: CGFloat) -> CGRect {
             let width = min(width, pane.width - 16)
@@ -180,6 +185,9 @@ struct StageLayout: Equatable {
         case .search:
             let bottom = max(low, keyboard + 8)
             return middle(min(pane.width - 16, 620), min(search, size.height - bottom - searchTop), bottom)
+        case .space:
+            let bottom = max(low, keyboard + 8)
+            return middle(min(pane.width - 28, 460), min(edit, size.height - bottom - searchTop), bottom)
         case .menu:
             let width = min(pane.width - 28, 300)
             let height = min(menu, mostMenu)
@@ -253,7 +261,7 @@ struct BrowserStageView: View {
                 if model.coach.isNow("drop") { model.coach.did("drop") }
             case .tabs: model.coach.did("pull")
             case .search: model.coach.did("type")
-            case .menu: break
+            case .menu, .space: break
             }
         }
         .sensoryFeedback(.selection, trigger: model.sidebar.current)
@@ -369,7 +377,9 @@ private struct StageParts: View {
             }
             PageCard(layout: layout, corner: camera, frame: card, lift: lift, isBeside: isBeside, hasTabsBeside: room > 0, drag: pull, edge: edge)
                 .accessibilityHidden(isCovered)
-            Veil(isOn: isCovered) { model.leaveSearch() }
+            // (The Space's new color is seen as it is.)
+            Veil(isOn: isCovered && model.screen != .space) { model.leaveSearch() }
+            Veil(isOn: model.screen == .space, dark: 0) { model.leaveSearch() }
             // (Over the tray too, where that is above the bar. A search from the tabs covers it.)
             Notes(bottom: layout.size.height - bar.minY + 12 + (kind == .tabs && layout.hasTray && !layout.isLow ? StageLayout.tray + 14 : 0), bar: bar, size: layout.size)
             TheBar(layout: layout, kind: kind, frame: bar)
@@ -392,17 +402,18 @@ private struct StageParts: View {
     }
 
     private var hasTabs: Bool { side > 0 || model.isOnTabs }
-    private var isCovered: Bool { model.screen == .search || model.screen == .menu }
+    private var isCovered: Bool { model.screen == .search || model.screen == .menu || model.screen == .space }
 
     private var kind: StageLayout.Bar {
         switch model.screen {
         case .search: .search
         case .menu: .menu
+        case .space: .space
         case .tabs where !model.isWide: .tabs
         case .page, .tabs: model.page?.isReading == true && model.page?.problem == nil ? .name : .address
         }
     }
-    private var bar: CGRect { layout.bar(kind, search: stage.searchHeight, menu: stage.menuHeight, name: stage.nameWidth) }
+    private var bar: CGRect { layout.bar(kind, search: stage.searchHeight, menu: stage.menuHeight, name: stage.nameWidth, edit: stage.editHeight) }
 
     /// Between two Spaces: between the heights of their tabs.
     private var tabsHeight: CGFloat {
@@ -508,10 +519,11 @@ struct SpaceGround: View {
 
 private struct Veil: View {
     let isOn: Bool
+    var dark = 0.3
     let close: () -> Void
     var body: some View {
         ZStack {
-            if isOn { Button(action: close) { Color.black.opacity(0.3).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("Close").transition(.opacity) }
+            if isOn { Button(action: close) { Color.black.opacity(dark).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("Close").transition(.opacity) }
         }
         .animation(.easeOut(duration: 0.22), value: isOn)
     }
@@ -547,7 +559,7 @@ private struct Lesson: View {
     var body: some View {
         let x = layout.side + 14, width = min(440, layout.size.width - layout.side - 28), top = layout.safe.top + 4
         ZStack(alignment: .topLeading) {
-            if let move = model.coach.move, !model.coach.isDone, model.sheet == nil, model.screen != .search, model.screen != .menu, let way = way(move.id) { DrawnFinger(from: way.from, to: way.to).id(move.id).transition(.opacity) }
+            if let move = model.coach.move, !model.coach.isDone, model.sheet == nil, model.screen != .search, model.screen != .menu, model.screen != .space, let way = way(move.id) { DrawnFinger(from: way.from, to: way.to).id(move.id).transition(.opacity) }
             CoachCard(coach: model.coach).frame(width: width).offset(x: x + (layout.size.width - layout.side - 28 - width) / 2, y: top)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
