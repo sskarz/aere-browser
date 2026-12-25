@@ -312,7 +312,7 @@ private struct StageParts: View {
             Lesson(layout: layout, bar: bar)
         }
         .animation(Feel.panel.moving(isCalm), value: side)
-        .animation(Feel.panel.moving(isCalm), value: layout.strip)
+        .animation(Feel.page.moving(isCalm), value: layout.strip)
         .animation(Feel.far.moving(isCalm), value: kind)
         .animation(Feel.quiet.moving(isCalm), value: stage.heights)
         .animation(Feel.quiet.moving(isCalm), value: layout.hasTray)

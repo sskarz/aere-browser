@@ -135,7 +135,7 @@ private struct RowView: View {
             }
             .padding(.horizontal, 10)
             .frame(minHeight: 50)
-            .background { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.ink.opacity(0.07)).opacity(isFirst ? 1 : 0).animation(.fade, value: isFirst) }
+            .background { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.ink.opacity(0.07)).animation(.fade) { $0.opacity(isFirst ? 1 : 0) } }
         }
         .buttonStyle(.pressRow)
         .accessibilityLabel(row.kind == .suggestion ? row.title : "\(row.title), \(row.detail)")

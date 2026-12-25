@@ -22,6 +22,9 @@ struct HomeScreen: View {
             .toolbar(.hidden, for: .navigationBar)
     }
 
+    /// (Also behind a page that lies over it: it would move while that one comes.)
+    private var isUnderCoach: Bool { app.coach.move != nil && (app.showsCoach || !app.path.isEmpty) }
+
     private var list: some View {
         let macs = app.shown, deck = app.deck
         return ScrollView {
@@ -40,10 +43,10 @@ struct HomeScreen: View {
             .padding(.horizontal, 14)
             .padding(.top, row?.taken == 0 ? 14 : 6)
             // Under the card that shows a move.
-            .padding(.top, app.coach.move != nil && app.showsCoach ? 66 : 0)
+            .padding(.top, isUnderCoach ? 66 : 0)
             .padding(.bottom, 22)
             .animation(Feel.far.moving(isCalm) ?? .fade, value: deck.cards)
-            .animation(Feel.far.moving(isCalm) ?? .fade, value: app.coach.move != nil && app.showsCoach)
+            .animation(Feel.far.moving(isCalm) ?? .fade, value: isUnderCoach)
             .motion(value: macs.links.map { "\($0.trouble == nil)\($0.projects.count)\($0.undelivered.count)" })
         }
         .startsAtTop(row)

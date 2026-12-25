@@ -173,14 +173,22 @@ public final class PhoneIcons {
         let start = await read(page), isOwn = start.map { isSameSite($0.address, page) } ?? true
         let own = await fetch(icons(isOwn ? start.map { links(in: $0.html, at: $0.address) } ?? [] : [], origin: origin))
         guard own == .none else { return own }
+        // (A connection that goes meanwhile is no answer: it is asked again soon.)
+        var last = own
+        func found(_ icons: [URL]) async -> Bool {
+            let answer = await fetch(icons)
+            if answer != .none { last = answer }
+            if case .icon = answer { return true }
+            return false
+        }
         // Behind a sign-in. Google's all lead to one page with Google's own "G", so its apps' icons are known here.
-        if let app = googleApp(page), case .icon(let png) = await fetch([app]) { return .icon(png) }
+        if let app = googleApp(page), await found([app]) { return last }
         // Sent on within the family (app.example.com to login.example.com): its icon is the right one. Any other site's isn't.
-        if let start, !isOwn, isSameFamily(start.address, page), let its = Self.origin(start.address), case .icon(let png) = await fetch(icons(links(in: start.html, at: start.address), origin: its)) { return .icon(png) }
+        if let start, !isOwn, isSameFamily(start.address, page), let its = Self.origin(start.address), await found(icons(links(in: start.html, at: start.address), origin: its)) { return last }
         // Or that of the site it belongs to.
-        guard let host = host(of: page), let whole = family(host), whole != site(host), let home = URL(string: "https://\(whole)/"), let its = await read(home), isSameFamily(its.address, page),
-              let there = Self.origin(its.address), case .icon(let png) = await fetch(icons(links(in: its.html, at: its.address), origin: there)) else { return .none }
-        return .icon(png)
+        if let host = host(of: page), let whole = family(host), whole != site(host), let home = URL(string: "https://\(whole)/"), let its = await read(home), isSameFamily(its.address, page),
+           let there = Self.origin(its.address), await found(icons(links(in: its.html, at: its.address), origin: there)) { return last }
+        return last
     }
 
     /// Where Google itself keeps the icon of an app that shows nothing without an account.
@@ -362,6 +370,7 @@ public final class PhoneIcons {
     private nonisolated static let strangers: Set<String> = [
         "github.io", "gitlab.io", "vercel.app", "netlify.app", "pages.dev", "workers.dev", "herokuapp.com", "web.app", "firebaseapp.com", "appspot.com", "onrender.com", "fly.dev", "replit.app",
         "blogspot.com", "wordpress.com", "tumblr.com", "substack.com", "notion.site", "webflow.io", "wixsite.com", "squarespace.com", "myshopify.com", "itch.io", "neocities.org", "amazonaws.com", "cloudfront.net", "ngrok.io", "ngrok.app",
+        "weebly.com", "azurewebsites.net", "sharepoint.com", "zendesk.com", "duckdns.org", "r2.dev", "hf.space", "glitch.me", "framer.app", "framer.website", "trycloudflare.com", "ngrok-free.app", "translate.goog", "medium.com", "atlassian.net",
     ]
 
     private nonisolated static func isSameFamily(_ one: URL, _ other: URL) -> Bool {

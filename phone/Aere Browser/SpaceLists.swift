@@ -61,13 +61,13 @@ private struct SpaceList: View {
                         TodayList(items: today, space: space.id, start: pinned.count + 2)
                     }
                 }
-                .motion(value: notes)
                 .padding(.horizontal, 14)
                 .padding(.bottom, 14)
                 .backgroundPreferenceValue(ShownRow.self) { Slab(row: $0) }
                 .environment(\.rowShown, space.selected)
                 .animation(Feel.panel.moving(isCalm), value: Rows(items: sidebar.items.filter { $0.space == space.id }))
                 .animation(Feel.panel.moving(isCalm), value: space.selected)
+                .animation(Feel.panel.moving(isCalm), value: notes)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stage.measured($0, of: space.id) }
             }
             .scrollIndicators(.hidden)
