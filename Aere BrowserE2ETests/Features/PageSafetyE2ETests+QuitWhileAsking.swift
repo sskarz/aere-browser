@@ -22,6 +22,7 @@ extension PageSafetyE2ETests {
 
     /// Delete asks about each page once, however late the page or whoever else asked.
     func testDeleteAsksEachPageOnce() async throws {
+        try await scenario("a slow page is waited for") { try await caseSlowPageIsWaitedFor() }
         try await scenario("a hung page wakes up") { try await caseHungPageIsAskedOnce() }
         try await scenario("⌘Q while a folder's Delete asks") { try await caseQuitWhileAFolderDeleteAsks() }
     }
@@ -214,6 +215,42 @@ extension PageSafetyE2ETests {
         XCTAssertTrue(browser.undoToasts.isEmpty)
     }
 
+    /// WebKit gives a page half a second and then says it may go. A page that needs longer still asks, and one that has nothing
+    /// to ask goes as soon as it has answered.
+    private func caseSlowPageIsWaitedFor() async throws {
+        let limit = WebKitTab.closeAnswerTimeout
+        WebKitTab.closeAnswerTimeout = 60
+        defer { WebKitTab.closeAnswerTimeout = limit }
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let (folder, slow, other) = try await askingFolder(hang: 1_500, in: window)
+        let browser = try browser, workspace = browser.workspace
+        try chooseMenuItem("aere.menu.deleteFolder", for: .item(folder), in: browser)
+        let asks = await waitUntil(timeout: 10) { slow.state.pendingPrompt?.kind == .beforeUnload && self.promptShown(in: window) }
+        XCTAssertTrue(asks)
+        XCTAssertEqual(other.closeRequestsAsked, 0, "The first page hasn't answered")
+        try realPress("aere.leavePageStayButton", in: window)
+        let stayed = await waitUntil(timeout: 5) { slow.pendingCloseRequest == nil && !self.promptShown(in: window) }
+        XCTAssertTrue(stayed)
+        XCTAssertNotNil(workspace.items[folder])
+        XCTAssertFalse(slow.isClosed)
+
+        fixtureServer.registerRoute("/unload-slow-yes") { _ in
+            .html("""
+            <!doctype html><title>Slow</title><input id=f autocomplete=off>
+            <script>
+            addEventListener('beforeunload', () => { const end = performance.now() + 1500; while (performance.now() < end) {} });
+            </script>
+            """)
+        }
+        let opened = try await openTabAndWait(fixtureURL("/unload-slow-yes"))
+        let agrees = try XCTUnwrap(opened as? WebKitTab)
+        try await touch(agrees, in: window)
+        driver.sendKeyEquivalent(characters: "w", modifierFlags: .command, keyCode: 13, in: window)
+        let closed = await waitUntil(timeout: 10) { agrees.isClosed }
+        XCTAssertTrue(closed)
+        XCTAssertEqual(agrees.leaveQuestionsShown, 0)
+    }
+
     /// A folder with two pages, both typed in; the first one hangs for `hang` ms when it is first asked.
     private func askingFolder(hang: Int = 0, in window: NSWindow) async throws -> (folder: UUID, first: WebKitTab, second: WebKitTab) {
         fixtureServer.registerRoute("/unload-late") { _ in
@@ -253,10 +290,10 @@ extension PageSafetyE2ETests {
         for typesAgain in [false, true] {
             let name = typesAgain ? "typed again" : "left alone"
             let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
-            let (folder, hung, other) = try await askingFolder(hang: 1_500, in: window)
+            let (folder, hung, other) = try await askingFolder(hang: Int(WebKitTab.closeAnswerTimeout * 1000) + 1_500, in: window)
             let browser = try browser, workspace = browser.workspace
             try chooseMenuItem("aere.menu.deleteFolder", for: .item(folder), in: browser)
-            let otherAsks = await waitUntil(timeout: 5) { other.state.pendingPrompt?.kind == .beforeUnload }
+            let otherAsks = await waitUntil(timeout: WebKitTab.closeAnswerTimeout + 5) { other.state.pendingPrompt?.kind == .beforeUnload }
             XCTAssertTrue(otherAsks, name)
             XCTAssertEqual(hung.leaveQuestionsShown, 0, "\(name): the first one timed out")
             let wokeUp = await waitUntil(timeout: 5) { hung.state.pendingPrompt?.kind == .beforeUnload }

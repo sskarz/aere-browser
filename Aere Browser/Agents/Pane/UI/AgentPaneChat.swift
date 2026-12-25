@@ -2596,6 +2596,9 @@ final class AgentPaneChat {
                     return
                 }
                 guard isInItsMode else {
+                    if chat.modeToStartIn != nil {
+                        throw AgentChatError.notReady("\(chat.choice.displayName) hasn’t said which modes it has, so your message wasn’t sent. Start a new chat to go on without the mode you picked.")
+                    }
                     throw AgentChatError.notReady("\(chat.choice.displayName) didn't switch to this chat's mode, so your message wasn't sent. Send it again, or pick a mode first.")
                 }
                 chat.sessionOnDisk = true
