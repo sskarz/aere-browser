@@ -37,6 +37,8 @@
 
 import AereAgentKit
 import Foundation
+import Network
+import OSLog
 
 @MainActor
 final class AgentPaneLauncher: AgentPaneLaunching {
@@ -102,6 +104,8 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         loginEnvironment = nil
         AgentWorktrees.loginEnvironment = nil
         detectionRuns = 0
+        didClearClaudeCopies = false
+        lastClaudeLook = .distantPast
     }
 
     // MARK: Choices
@@ -271,7 +275,10 @@ final class AgentPaneLauncher: AgentPaneLaunching {
     }
 
     private func cachedDetection() async -> AgentDetection {
-        if let detection { return detection }
+        if let detection {
+            keepClaudeCodeCurrent(detection)
+            return detection
+        }
         detectionRuns += 1
         let environment = AgentSettingsHooks.resolvedDetectorEnvironment
         // Both read the login shell; they run side by side, once per pane life (and again after a setup).
@@ -279,9 +286,61 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         let result = await AgentDetector.detect(environment)
         loginEnvironment = await login
         AgentWorktrees.loginEnvironment = loginEnvironment
+        clearOldClaudeCopies()
         detection = result
+        keepClaudeCodeCurrent(result)
         return result
     }
+
+    // MARK: Aere's own copy of Claude Code
+
+    /// (Tests) Off there, so that no test downloads anything it didn't ask for.
+    static var movesClaudeCodeInTests = false
+    private static var movesClaudeCode: Bool { movesClaudeCodeInTests || !AereBuildIdentity.isTestProcess }
+    private var didClearClaudeCopies = false
+    private var lastClaudeLook = Date.distantPast
+
+    /// A little after Aere started, so that an update of Aere brings the new models without an agent being opened first.
+    func moveClaudeCodeOn() async {
+        guard AereSettings.shared.agentsEnabled, AgentAdapterInstaller.claudeCopies.isBehind else { return }
+        _ = await cachedDetection()
+    }
+
+    /// The copy Aere installed for Claude Code's chats decides which models they can pick, so it follows the version Aere has checked. The
+    /// person's own Claude Code and their own adapter are never touched. A chat that runs keeps its copy, the next one gets the new.
+    private func keepClaudeCodeCurrent(_ found: AgentDetection) {
+        guard Self.movesClaudeCode, Date().timeIntervalSince(lastClaudeLook) > 3600 else { return }
+        lastClaudeLook = Date()
+        guard found.program(AgentAdapterInstaller.claudeProgram)?.path == nil, AgentAdapterInstaller.claudeCopies.isBehind else { return }
+        Task {
+            // 160 MB nobody asked for: not over a phone's connection.
+            guard await Self.isOnAnOpenConnection() else { return }
+            do {
+                try await setUp(.claude)
+                await RemoteHostOptions.askAgain(.claude)
+            } catch {
+                Self.log.error("Claude Code stays on its older copy: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
+    /// Online, and not over a phone or in Low Data Mode.
+    private static func isOnAnOpenConnection() async -> Bool {
+        if movesClaudeCodeInTests { return true }
+        for await path in NWPathMonitor() { return path.status == .satisfied && !path.isExpensive && !path.isConstrained }
+        return false
+    }
+
+    /// Once, before this Aere's first chat can start: nothing runs the older copies then.
+    private func clearOldClaudeCopies() {
+        guard Self.movesClaudeCode, !didClearClaudeCopies else { return }
+        didClearClaudeCopies = true
+        let copies = AgentAdapterInstaller.claudeCopies, old = copies.leftovers()
+        guard !old.isEmpty else { return }
+        Task.detached(priority: .utility) { copies.delete(old) }
+    }
+
+    private static let log = Logger(subsystem: "com.aere.browser", category: "agent-setup")
 
     /// What an agent runs with: the person's own login environment (as their Terminal has it), else, when that
     /// couldn't be read, this app's own environment with the login PATH. Never trimmed (owner: "1:1 parity" with the

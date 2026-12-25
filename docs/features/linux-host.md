@@ -34,6 +34,8 @@ the same and lets it in. Someone who installs an agent afterwards presses **Look
 - **Agents:** Claude Code, Codex, Antigravity, OpenCode and GitHub Copilot, found on the login shell's PATH and started with the
   person's whole login environment, each with its own sign-in (`HostAgents`). Claude Code is talked to through its adapter: where it
   is missing it goes into Aere's own folder with the machine's npm (Node.js 22 or newer).
+  When a new version of `aere` brings another one, it is downloaded beside the old one and used once it has started; running chats keep
+  theirs, and older copies go at the next start (`AgentAdapterCopies`, shared with the Mac).
 - **Limits:** an agent sleeps after 15 minutes without work and picks its session up again; at most 40 turns of a chat start without
   the person; 10 messages a minute from each agent to others; the last 400 entries of a chat are kept; 20 messages of the person's wait
   for one agent, and other agents' never take their place.
