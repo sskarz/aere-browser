@@ -49,18 +49,29 @@ nonisolated enum PageLookScript {
       const SLICE = 6;
       let target = 'off', mode = 'off', sheet = null, markSheet = null, watcher = null, watched = '', frame = 0, rescan = false;
       let shadows = new Set(), roomFor = 200;
-      const logos = new Map(), grounds = new Map(), inks = new Map();
+      const logos = new Map(), grounds = new Map(), inks = new Map(), others = new Map();
+      let pen = null;
       let stack = [], switches = 0, settled = false;
       const queue = new Set(), restyled = new Set();
       const isElement = (node) => node && node.nodeType === 1;
       // ---- Colours
       const parse = (value) => {
-        const m = /^(rgba?|color)\(([^)]*)\)/.exec(value || '');
-        if (!m) { return null; }
-        const n = m[2].replace(/^\s*(srgb-linear|srgb|display-p3)/, '').split(/[\s,\/]+/).filter(Boolean).map(Number);
-        if (n.length < 3 || n.some(Number.isNaN)) { return null; }
-        const k = m[1] === 'color' ? 1 : 1 / 255;
-        return { r: n[0] * k, g: n[1] * k, b: n[2] * k, a: n.length > 3 ? n[3] : 1 };
+        const m = /^rgba?\(([^)]*)\)/.exec(value || '');
+        if (!m) { return value ? cached(others, value, () => drawn(value)) : null; }
+        const n = m[1].split(/[\s,\/]+/).filter(Boolean).map(Number);
+        return { r: n[0] / 255, g: n[1] / 255, b: n[2] / 255, a: n.length > 3 ? n[3] : 1 };
+      };
+      /// A colour written another way (`oklch()`, `lab()`, `color()`) is reported that way: drawn once to read it.
+      const drawn = (value) => {
+        try {
+          pen = pen || new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
+          pen.clearRect(0, 0, 1, 1);
+          pen.fillStyle = 'transparent';
+          pen.fillStyle = value;
+          pen.fillRect(0, 0, 1, 1);
+          const [r, g, b, a] = pen.getImageData(0, 0, 1, 1).data;
+          return { r: r / 255, g: g / 255, b: b / 255, a: a / 255 };
+        } catch (e) { return null; }
       };
       const linear = (v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
       /// Perceived lightness, 0...1 (L* of CIELAB).
@@ -230,8 +241,8 @@ nonisolated enum PageLookScript {
         // Light words on a ground that turns dark stand on something we can't see: a picture behind them.
         return kept || hasPhoto(style) || (color !== ink && inkState(color)) || overPicture(el, style);
       };
-      /// The first picture in an element; looked up once (`undefined`: not yet).
-      const pictures = new WeakMap();
+      /// The first picture in an element; looked up once until the page adds something.
+      let pictures = new WeakMap();
       const pictureIn = (el) => {
         let picture = pictures.get(el);
         if (picture === undefined || (picture && !picture.isConnected)) {
@@ -324,6 +335,7 @@ nonisolated enum PageLookScript {
       };
       const note = (r) => {
         if (r.type === 'childList') {
+          if (r.addedNodes.length) { pictures = new WeakMap(); }
           for (const n of r.addedNodes) { if (isElement(n)) { queue.add(n); } }
         } else if (r.target === document.documentElement || r.target === document.body) {
           // A theme switch of the page's own.
@@ -375,7 +387,13 @@ nonisolated enum PageLookScript {
         [...document.querySelectorAll('link[rel~="stylesheet" i]')].some((l) => !l.sheet && !l.disabled && matchMedia(l.media || 'all').matches);
       const loaded = (event) => {
         if (event.target.tagName === 'LINK') { again(); }
-        else if (mode === 'turned' && event.target.tagName === 'IMG') { queue.add(event.target); plan(); }
+        else if (mode === 'turned' && event.target.tagName === 'IMG') {
+          const img = event.target, holder = (img.offsetParent || img).parentElement;
+          queue.add(img);
+          // Words beside it may lie on it now.
+          if (img.clientWidth > 300 && img.clientHeight > 150 && holder && !holder.contains(document.body)) { queue.add(holder); }
+          plan();
+        }
       };
       const again = () => { if (target !== 'off') { rescan = true; plan(); } };
       /// A page that needs nothing is only watched for its makers' own switch (a class or style on html or body).
@@ -408,7 +426,7 @@ nonisolated enum PageLookScript {
         document.removeEventListener('load', loaded, true);
         if (frame) { cancelAnimationFrame(frame); frame = 0; }
         clear();
-        for (const map of [logos, grounds, inks]) { map.clear(); }
+        for (const map of [logos, grounds, inks, others]) { map.clear(); }
         switches = 0;
         settled = false;
       };
