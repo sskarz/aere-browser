@@ -64,7 +64,7 @@ extension AgentSettingsE2ETests {
             XCTAssertFalse(card.leaveForm(), "nothing was written")
             card.bodyBox.text = "Metric, never inches."
             // (Esc in the text itself went past it.)
-            XCTAssertTrue(card.bodyBox.control(card.bodyBox.field, textView: NSTextView(), doCommandBy: #selector(NSResponder.cancelOperation(_:))))
+            XCTAssertTrue(card.bodyBox.control(card.bodyBox.field, textView: NSTextView(frame: .zero), doCommandBy: #selector(NSResponder.cancelOperation(_:))))
             XCTAssertNotNil(memory.cardLayer, "Esc says that it isn't saved")
             XCTAssertFalse(card.leaveForm(), "the second one closes it")
             // An agent changes it meanwhile.
