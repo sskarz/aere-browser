@@ -120,15 +120,13 @@ final class ReadmeClipRecorder {
     /// Captures the window now and appends it as the next frame.
     func frame(_ window: NSWindow, panels: [NSWindow] = []) async throws {
         if let image = await capturer.capture(window: window, panels: panels) { lastWindow = image }
-        while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(2)) }
-        try append()
+        try await append()
     }
 
     /// `seconds` of the last captured window (the camera keeps moving).
     func hold(_ seconds: TimeInterval) async throws {
         for _ in 0..<max(1, Int((seconds * Double(Self.fps)).rounded())) {
-            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(2)) }
-            try append()
+            try await append()
         }
     }
 
@@ -137,7 +135,8 @@ final class ReadmeClipRecorder {
         while cameraIsMoving { try await hold(1 / Double(Self.fps)) }
     }
 
-    private func append() throws {
+    private func append() async throws {
+        while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(2)) }
         guard let window = lastWindow else { throw SmoothnessDemoRecorder.RecorderError.writer("no picture yet") }
         advanceCamera()
         guard let pool = adaptor.pixelBufferPool else { throw SmoothnessDemoRecorder.RecorderError.writer("no pixel buffer pool") }

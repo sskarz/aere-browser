@@ -750,12 +750,13 @@ final class ExtensionSiteAccessCard: OverlayCardView {
         if window != nil, shownAt == nil { shownAt = ProcessInfo.processInfo.systemUptime }
     }
 
+    /// Whether a press counts by now.
+    var takesAnswers: Bool { shownAt.map { ProcessInfo.processInfo.systemUptime - $0 >= Self.answerDelay } ?? false }
+
     private var acceptsPress: Bool {
-        guard let shownAt, ProcessInfo.processInfo.systemUptime - shownAt >= Self.answerDelay else {
-            ignoredEarlyPresses += 1
-            return false
-        }
-        return true
+        let isTaken = takesAnswers
+        if !isTaken { ignoredEarlyPresses += 1 }
+        return isTaken
     }
 
     @objc private func alwaysClicked() { guard acceptsPress else { return }; answer(.allowAlways); onCancel?() }

@@ -122,7 +122,7 @@ final class NotificationsE2ETests: AereE2ETestCase {
 
     /// Presses a prompt button once the prompt has been up long enough to take answers.
     func answer(_ identifier: String, in window: NSWindow) async throws {
-        try await Task.sleep(for: .milliseconds(Int(TabNoticeView.answerDelay * 1000) + 120))
+        await waitUntilTakesAnswers(identifier, in: window)
         try button(identifier, in: window).performClick(nil)
     }
 
@@ -626,7 +626,7 @@ final class NotificationsE2ETests: AereE2ETestCase {
         XCTAssertTrue(window.firstResponder === web, "The prompt never took focus: \(String(describing: window.firstResponder))")
         XCTAssertFalse(window.firstResponder is NSButton)
 
-        try await Task.sleep(for: .milliseconds(Int(TabNoticeView.answerDelay * 1000) + 100))
+        await waitUntilTakesAnswers("aere.notificationDenyButton", in: window)
         realClick(try button("aere.notificationDenyButton", in: window))
         let denied = await waitUntil { (try? self.decision(self.origin(), profileID: profileID)) == false }
         XCTAssertTrue(denied, "A real click after the delay answers")
@@ -819,7 +819,7 @@ final class NotificationsE2ETests: AereE2ETestCase {
         let again = try XCTUnwrap(prompt(in: window))
         realClick(try button("aere.notificationAllowButton", in: window))
         XCTAssertEqual(again.ignoredEarlyPresses, 1, "Shown again: the delay starts again")
-        try await Task.sleep(for: .milliseconds(Int(TabNoticeView.answerDelay * 1000) + 100))
+        await waitUntilTakesAnswers("aere.notificationAllowButton", in: window)
         realClick(try button("aere.notificationAllowButton", in: window))
         let all = await waitForAnswers(20, in: tab)
         XCTAssertEqual(all.filter { $0.hasSuffix("granted") }.count, 8, "The prompt and seven waiting got the answer: \(all)")

@@ -34,7 +34,6 @@ extension SidebarLayoutE2ETests {
         XCTAssertEqual(root.bounds.width - dockedCard.maxX, 8, accuracy: 0.5)
         XCTAssertEqual(root.bounds.height - dockedCard.maxY, 8, accuracy: 0.5)
         XCTAssertEqual(FloatingSidebarController.edgeWidth, BrowserRootView.outerEdge, "The reveal strip is as wide as the gap")
-        try await Task.sleep(for: .milliseconds(120))
         await saveComposedSnapshot(window: window, "B2-docked")
 
         pressCommandS(in: window)
@@ -62,7 +61,6 @@ extension SidebarLayoutE2ETests {
         let pageView = try webView(of: second)
         let grown = await waitUntil { pageView.convert(pageView.bounds, to: root).width >= rect.width - 40 }
         XCTAssertTrue(grown, "The web view fills the wider card")
-        try await Task.sleep(for: .milliseconds(120))
         await saveComposedSnapshot(window: window, "B2-collapsed-zen-edge")
 
         // The window's sidebar edge brings the floating sidebar in over the page, with the chrome.
@@ -77,7 +75,6 @@ extension SidebarLayoutE2ETests {
         XCTAssertEqual(card(root), rect, "The page does not reflow")
         XCTAssertTrue(root.sidebar.isFloating)
         XCTAssertTrue(isVisible(try handle(in: window)), "The floating sidebar resizes too")
-        try await Task.sleep(for: .milliseconds(120))
         await saveComposedSnapshot(window: window, "B2-collapsed-revealed")
 
         // The revealed toggle docks it again. (Leaving hides it after the delay, coming back keeps it:
@@ -205,7 +202,6 @@ extension SidebarLayoutE2ETests {
         drag(from: centre, through: [NSPoint(x: centre.x + 300, y: centre.y), NSPoint(x: centre.x + 900, y: centre.y)], in: root)
         XCTAssertEqual(root.sidebar.frame.width, SidebarWidth.maximum, accuracy: 0.5, "Clamped at the maximum")
         XCTAssertEqual(AereSettings.shared.sidebarWidth, SidebarWidth.maximum, accuracy: 0.5)
-        try await Task.sleep(for: .milliseconds(120))
         await saveComposedSnapshot(window: window, "B-after-sidebar-max-width")
 
         // The minimum: a drag to 100 (above the fold-away threshold) clamps at the minimum.
@@ -213,7 +209,6 @@ extension SidebarLayoutE2ETests {
         drag(from: centre, through: [NSPoint(x: centre.x - 200, y: centre.y), NSPoint(x: centre.x - 400, y: centre.y)], in: root)
         XCTAssertEqual(root.sidebar.frame.width, SidebarWidth.minimum, accuracy: 0.5, "Clamped at the minimum")
         XCTAssertFalse(root.isSidebarCollapsed)
-        try await Task.sleep(for: .milliseconds(120))
         await saveComposedSnapshot(window: window, "B-after-sidebar-min-width")
 
         // Double click resets to the default.
@@ -384,7 +379,6 @@ extension SidebarLayoutE2ETests {
         XCTAssertEqual(root.sidebar.frame.maxX, root.bounds.width - bezel, accuracy: 0.5)
         XCTAssertLessThanOrEqual(root.container.frame.maxX, root.sidebar.frame.minX + 0.5)
         XCTAssertEqual(AereSettings.shared.sidebarWidth, SidebarWidth.default + 90, accuracy: 0.5)
-        try await Task.sleep(for: .milliseconds(120))
         await saveComposedSnapshot(window: window, "B-after-right-sidebar-resized")
 
         // Dragging right narrows it, down to the minimum.
@@ -406,7 +400,6 @@ extension SidebarLayoutE2ETests {
         XCTAssertEqual(root.sidebar.frame.width, 340, accuracy: 0.5, "The floating sidebar uses the saved width")
         XCTAssertGreaterThan(root.sidebar.frame.minX, root.bounds.midX)
         XCTAssertEqual(root.resizeHandle.frame.midX, root.sidebar.frame.minX, accuracy: 0.5)
-        try await Task.sleep(for: .milliseconds(120))
         await saveComposedSnapshot(window: window, "B-after-right-collapsed-revealed")
 
         // Resizing the revealed floating sidebar keeps it up and saves.

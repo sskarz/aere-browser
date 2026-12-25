@@ -133,7 +133,7 @@ final class ArtifactListsUnitTests: AereUnitTestCase {
         shelf.layoutSubtreeIfNeeded()
         XCTAssertEqual(shelf.titles, ["Pricing page", "Map"], "it moved to the front")
         XCTAssertEqual(shelf.shownCards.first?.tick, "v4")
-        for _ in 0..<100 where !shelf.ticks.isEmpty { try? await Task.sleep(for: .milliseconds(20)) }
+        _ = await waitUntil { shelf.ticks.isEmpty }
         XCTAssertNil(shelf.shownCards.first?.tick, "the tick goes")
     }
 

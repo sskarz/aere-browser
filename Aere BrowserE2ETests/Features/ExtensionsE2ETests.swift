@@ -898,10 +898,10 @@ final class ExtensionsE2ETests: AereE2ETestCase {
                     XCTAssertTrue(driver.findView(identifier: "aere.extensionSiteAccessCard", in: window) === siteCard,
                                   "A press in the card's first 0.5 s is ignored: still asking (#344)")
                     XCTAssertEqual(siteCard.ignoredEarlyPresses, 1, "The early press was counted as ignored (#344)")
-                    try await Task.sleep(for: .seconds(ExtensionSiteAccessCard.answerDelay + 0.1))
+                    await waitUntilTakesAnswers(answer, in: window)
                     ExtensionSiteAccessCard.answerDelay = 0.05   // the rest only needs to wait past a short guard
                 } else {
-                    try await Task.sleep(for: .seconds(ExtensionSiteAccessCard.answerDelay + 0.1))
+                    await waitUntilTakesAnswers(answer, in: window)
                 }
                 XCTAssertTrue(driver.pressElement(identifier: answer, in: window))
             }
@@ -2084,7 +2084,7 @@ final class ExtensionsE2ETests: AereE2ETestCase {
             XCTAssertLessThanOrEqual(driver.findViews(identifier: "aere.extensionSiteAccessCard", in: window).count, 1)
             cards.append(card.summaryText)
             if cards.count == 1 { saveSnapshot(window: window, "m15bqa-site-access-queued") }
-            try await Task.sleep(for: .seconds(ExtensionSiteAccessCard.answerDelay + 0.1))
+            await waitUntilTakesAnswers("aere.extensionSiteAccessAlways", in: window)
             let pressed = driver.pressElement(identifier: "aere.extensionSiteAccessAlways", in: window)
             XCTAssertTrue(pressed, "\(cards) still shown: \(card.window != nil), now \(String(describing: siteCard(in: window)?.summaryText)), queued \(browser.queuedSiteAccess.count), log \(browser.siteAccessLog)")
             _ = await waitUntil(timeout: 3) { self.siteCard(in: window) !== card }
@@ -2131,7 +2131,7 @@ final class ExtensionsE2ETests: AereE2ETestCase {
             XCTAssertTrue(driver.pressElement(identifier: "aere.extensionAction.\(solo.id.uuidString)", in: window))
             let asked = await waitUntil(timeout: 10) { self.siteCard(in: window) != nil }
             XCTAssertTrue(asked, host)
-            try await Task.sleep(for: .seconds(ExtensionSiteAccessCard.answerDelay + 0.1))
+            await waitUntilTakesAnswers(answer, in: window)
             XCTAssertTrue(driver.pressElement(identifier: answer, in: window))
             let first = try await popupResult(in: window)
             browser.dismissOverlay()
@@ -2167,7 +2167,7 @@ final class ExtensionsE2ETests: AereE2ETestCase {
         let summary = privateCard.subviews.compactMap { ($0 as? NSTextField)?.stringValue }.joined(separator: " ")
         XCTAssertTrue(summary.contains("private windows close"), summary)
         saveSnapshot(window: privateWindow, "m15bqa-site-access-private")
-        try await Task.sleep(for: .seconds(ExtensionSiteAccessCard.answerDelay + 0.1))
+        await waitUntilTakesAnswers("aere.extensionSiteAccessAlways", in: privateWindow)
         XCTAssertTrue(driver.pressElement(identifier: "aere.extensionSiteAccessAlways", in: privateWindow))
         let privateResult = try await popupResult(in: privateWindow)
         XCTAssertEqual(privateResult?.first?.hasPrefix("localhost"), true, "\(String(describing: privateResult))")

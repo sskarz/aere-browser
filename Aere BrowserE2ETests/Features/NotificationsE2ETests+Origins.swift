@@ -213,7 +213,7 @@ extension NotificationsE2ETests {
         try await press("#ask", in: workTab)
         let asked = await waitUntil { self.prompt(in: window) != nil }
         XCTAssertTrue(asked, "It asks for itself")
-        try await Task.sleep(for: .milliseconds(Int(TabNoticeView.answerDelay * 1000) + 100))
+        await waitUntilTakesAnswers("aere.notificationDenyButton", in: window)
         realClick(try button("aere.notificationDenyButton", in: window))
         _ = await waitUntil { workspace.permissionDecision(.notifications, origin: first, profileID: work.id) == false }
         let stillGranted = try await jsString("Notification.permission", in: tab)
@@ -406,7 +406,7 @@ extension NotificationsE2ETests {
         try await press("#ask", in: other)
         _ = await waitUntil { self.prompt(in: window) != nil }
         let stale = try button("aere.notificationAllowButton", in: window)
-        try await Task.sleep(for: .milliseconds(Int(TabNoticeView.answerDelay * 1000) + 100))
+        await waitUntilTakesAnswers("aere.notificationAllowButton", in: window)
         other.load(fixtureURL("/qa12e/page?to=primary"))
         _ = await waitForLoad(of: other, title: "QA Notify")
         XCTAssertNil(prompt(in: window), "The new page doesn't inherit the question")
