@@ -199,7 +199,7 @@ private final class WebRoom: UIView {
         guard asked == turn, let cover, cover.layer.animationKeys()?.isEmpty != false else { return }
         // While the card grows, the new page isn't as high as the card before the end.
         let wait = isCalm ? 0 : max(0, (isGrowing ? 0.16 : 0.04) + began.timeIntervalSinceNow)
-        UIView.animate(withDuration: isCalm ? 0.14 : 0.2, delay: wait, options: [.curveEaseInOut, .allowUserInteraction]) { cover.alpha = 0 } completion: { [weak self] _ in
+        UIView.animate(withDuration: 0.14, delay: wait, options: [.curveEaseInOut, .allowUserInteraction]) { cover.alpha = 0 } completion: { [weak self] _ in
             if let self, asked == turn { forgetPicture() }
         }
     }
