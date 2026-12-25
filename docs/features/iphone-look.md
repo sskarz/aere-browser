@@ -38,7 +38,8 @@ From a [playable mockup](https://claude.ai/artifact/Gj4sctq7Njt8X4WFn2eQvS) (202
 - **One page of cards** (`SettingsCard`): Sync, Search, Privacy. The stamps have the colors these things have in the Mac's Settings.
 - **The picture on top** (`SettingsPicture`) acts out what was touched last, on or off as it is now. It plays once and stays as it ends, so nothing runs while nobody does anything; a tap plays it again.
   It is there instead of words below the rows. A new row brings its scene (`SettingsScene`), worked out from the time, on 340 by 140 points. It gives way to the keyboard and to the largest text.
-- **The heading and the picture stay** while pages change below them (`SettingsSheet`, `SettingsPlace`). On an open iPhone Duo they are a column of their own with Sync below.
+- **The heading and the picture stay** while pages change below them (`SettingsSheet`, `SettingsPlace`). On an open iPhone Duo they are a column of their own with Sync below. As the left of two apps
+  iOS keeps room for a strip only inside the `NavigationStack` (`iphone-app.md`). Nothing is in that strip, so the pages use it and start where the heading does (`settingsPlace`).
 - Search engines are told apart by marks the app draws itself (`EngineMark`). None of them is asked for its icon.
 
 ## Aere Agents

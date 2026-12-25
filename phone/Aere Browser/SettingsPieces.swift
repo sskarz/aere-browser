@@ -64,8 +64,10 @@ struct SettingsSheet<Beside: View, Root: View>: View {
                     }
                 }
                 .frame(width: isWide ? min(372, screen.size.width * 0.46) : nil)
+                // (Beside the picture they start in the middle of the sheet.)
+                let edge = isWide ? 0 : screen.safeAreaInsets.leading
                 NavigationStack(path: $path) {
-                    root(isWide).settingsPlace(isFirst: true).navigationDestination(for: SettingsPlace.self) { $0.page.settingsPlace() }
+                    root(isWide).settingsPlace(isFirst: true, edge: edge).navigationDestination(for: SettingsPlace.self) { $0.page.settingsPlace(edge: edge) }
                 }
                 .fadesAtTop()
             }
@@ -154,9 +156,12 @@ private extension View {
         overlay(alignment: .top) { LinearGradient(colors: [.paper, .paper.opacity(0)], startPoint: .top, endPoint: .bottom).frame(height: 10).allowsHitTesting(false).accessibilityHidden(true) }
     }
 
-    func settingsPlace(isFirst: Bool = false) -> some View {
+    /// `edge`: what the heading keeps clear at its start, for an iPhone on its side. As the left of two apps on an iPhone Duo iOS keeps another 84 points
+    /// clear, for a strip with nothing in it, but only inside a `NavigationStack`: a page would start further in than the heading.
+    func settingsPlace(isFirst: Bool = false, edge: CGFloat) -> some View {
+        safeAreaPadding(.leading, edge).ignoresSafeArea(.container, edges: .leading)
         // (Also behind the keyboard, whose corners are round.)
-        background { Color.paper.ignoresSafeArea() }.toolbar(.hidden, for: .navigationBar).background { SwipeBack(isOn: !isFirst).accessibilityHidden(true) }
+        .background { Color.paper.ignoresSafeArea() }.toolbar(.hidden, for: .navigationBar).background { SwipeBack(isOn: !isFirst).accessibilityHidden(true) }
     }
 }
 
