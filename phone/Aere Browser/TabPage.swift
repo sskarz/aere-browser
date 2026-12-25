@@ -103,6 +103,8 @@ final class TabPage: NSObject {
         let answer: (String?) -> Void
     }
 
+    /// What it gets against ads and cookie banners.
+    @ObservationIgnored private var blocking: PhonePageBlocking?
     @ObservationIgnored private var corner: PageCorner?
     @ObservationIgnored private var width: CGFloat = 0
     @ObservationIgnored private let band = UIView()
@@ -182,6 +184,7 @@ final class TabPage: NSObject {
         scripts.add(VideoMessages(page: self), contentWorld: .corner, name: PhoneVideoScript.name)
         scripts.add(PageTranslation.Messages(translation), contentWorld: .corner, name: PageTranslation.name)
         translation.page = self
+        blocking = PhonePageBlocking(model.browser.blocking, controller: scripts) { [weak model] in model?.sidebar[id].flatMap { model?.sidebar.profile(of: $0) }?.id }
         web.navigationDelegate = self
         web.uiDelegate = self
         web.allowsBackForwardNavigationGestures = true
@@ -675,6 +678,7 @@ final class TabPage: NSObject {
 
     private func fail(_ error: any Error) {
         isOnItsWay = false
+        settle()
         let error = error as NSError
         // (WebKit's own errors have the same numbers in another domain; those are "it became a download" and "stopped by us".)
         let isNetwork = error.domain == NSURLErrorDomain
@@ -689,6 +693,9 @@ final class TabPage: NSObject {
         self.problem = problem
         refreshStateOnly()
     }
+
+    /// What was on its way didn't come. (Unless the next is already: that one has its rules.)
+    fileprivate func settle() { if !web.isLoading { blocking?.settle(at: web.backForwardList.currentItem?.url) } }
 
     private func refreshStateOnly() {
         isLoading = web.isLoading
@@ -806,9 +813,8 @@ extension TabPage: WKNavigationDelegate {
         case .load:
             let request = action.request
             // (Only for another page: the one that is there keeps what it began with.)
-            if action.targetFrame?.isMainFrame == true, isRestoring || action.navigationType == .reload || !PhonePageRules.isWithinPage(to: request.url, from: web.backForwardList.currentItem?.url) {
-                web.customUserAgent = isDesktop ? Self.desktopAgent : nil
-            }
+            let isPage = action.targetFrame?.isMainFrame == true && (isRestoring || action.navigationType == .reload || !PhonePageRules.isWithinPage(to: request.url, from: web.backForwardList.currentItem?.url))
+            if isPage { web.customUserAgent = isDesktop ? Self.desktopAgent : nil }
             // What a form led to is only sent again when the person asks for it, never because the app started. (The Mac's lesson 312.)
             // One that the person sends off meanwhile, from the page that is still there, does go.
             if isRestoring, action.targetFrame?.isMainFrame == true, action.navigationType != .formSubmitted, action.navigationType == .formResubmitted || request.httpMethod?.uppercased() == "POST", let url = request.url {
@@ -819,6 +825,17 @@ extension TabPage: WKNavigationDelegate {
                PhonePageRules.isLeft(to: request.url, from: web.backForwardList.currentItem?.url) {
                 webView.load(request)
                 return (.cancel, preferences)
+            }
+            if isPage, let blocking {
+                await model?.browser.blocking.ready()
+                // (Only what is asked for anew: not Back, and nothing a form sends.)
+                if !isRestoring, ![.backForward, .formSubmitted, .formResubmitted].contains(action.navigationType), request.httpMethod ?? "GET" == "GET", let url = request.url, let cleaned = blocking.cleaned(url) {
+                    var request = request
+                    request.url = cleaned
+                    webView.load(request)
+                    return (.cancel, preferences)
+                }
+                blocking.prepare(for: request.url)
             }
             return (.allow, preferences)
         case .refuse: return (.cancel, preferences)
@@ -904,6 +921,7 @@ extension TabPage: WKNavigationDelegate {
         isArriving = true
         hasAsked = false
         if isFile { arrive(isLate: true) }
+        blocking?.arrived(at: web.url)
         // A box of the page that is gone.
         answer(nil)
         let host = web.backForwardList.currentItem?.url.host()
@@ -948,6 +966,7 @@ extension TabPage: WKNavigationDelegate {
 extension TabPage {
     private func becameFile(_ download: WKDownload) {
         isOnItsWay = false
+        settle()
         model?.downloads.take(download)
         refresh()
         guard web.backForwardList.currentItem == nil else { return }

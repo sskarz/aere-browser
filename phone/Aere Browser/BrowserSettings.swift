@@ -102,29 +102,3 @@ private struct EnginePicker: View {
         .accessibilityLabel("Search engine")
     }
 }
-
-private struct PrivacyCard: View {
-    @Environment(BrowserModel.self) private var model
-    @Environment(SettingsShow.self) private var show
-    @State private var isClearing = false
-
-    var body: some View {
-        let profile = model.sidebar.profile(model.sidebar.keptSpace.profile)?.name ?? ""
-        SettingsCard("Privacy") {
-            SettingsButton(.broom, "Clear Website Data", stamp: .web) {
-                show.play(.clear([false, true, true], isSwept: false), touched: "Clear Website Data")
-                isClearing = true
-            }
-        }
-        .background {
-            Color.clear.alert("Clear website data? You\u{2019}ll be signed out of the sites you use in \u{201C}\(profile)\u{201D} on this iPhone.", isPresented: $isClearing) {
-                Button("Clear") {
-                    show.play(.clear([false, true, true], isSwept: true), touched: "Clear Website Data")
-                    Task { await model.clearWebsiteData() }
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: { Text("Your Macs keep theirs.") }
-            .inkButtons()
-        }
-    }
-}

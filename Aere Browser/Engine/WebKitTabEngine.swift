@@ -194,18 +194,10 @@ final class WebKitTabEngine: TabEngine {
 
     // MARK: Clearing website data (M12a)
 
-    /// The cache types "Cached files" removes.
-    static let cacheDataTypes: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache,
-                                              WKWebsiteDataTypeOfflineWebApplicationCache, WKWebsiteDataTypeFetchCache]
-
-    /// Everything else WebKit keeps for a site ("Cookies and site data"): cookies, local and session storage,
-    /// IndexedDB, WebSQL, service workers, file system, media keys, hash salts…
-    static var siteDataTypes: Set<String> { WKWebsiteDataStore.allWebsiteDataTypes().subtracting(cacheDataTypes) }
-
     func clearWebsiteData(for profile: TabProfile, siteData: Bool, cache: Bool, since: Date?) async {
         var types: Set<String> = []
-        if siteData { types.formUnion(Self.siteDataTypes) }
-        if cache { types.formUnion(Self.cacheDataTypes) }
+        if siteData { types.formUnion(WKWebsiteDataStore.siteDataTypes) }
+        if cache { types.formUnion(WKWebsiteDataStore.cachedFileTypes) }
         guard !types.isEmpty else { return }
         let store = dataStore(for: profile)
         // (M12e) Never a date in the future: WebKit aborts the process for one on a persistent data store

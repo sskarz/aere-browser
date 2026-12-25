@@ -479,6 +479,14 @@ nonisolated public enum AgentChatUsageParsing {
         }
     }
 
+    /// Codex says its balance with ten decimals ("120.5000000000").
+    private static func twoDigits(_ number: String) -> String {
+        guard number.contains("."), let value = Double(number), value.isFinite else { return number }
+        var text = String(format: "%.2f", value)
+        while text.hasSuffix("0") { text.removeLast() }
+        return text.hasSuffix(".") ? String(text.dropLast()) : text
+    }
+
     /// One Codex `RateLimitSnapshot` as a pool (nil when it carries nothing to show).
     public static func codexPool(_ snapshot: [String: Any], fallbackID: String = "codex") -> AgentChatUsage.Pool? {
         let id = line(snapshot["limitId"]) ?? fallbackID
@@ -491,7 +499,7 @@ nonisolated public enum AgentChatUsageParsing {
                                                resetsAt: resets, status: percent >= 100 ? "exceeded" : nil))
         }
         if let credits = snapshot["credits"] as? [String: Any], (credits["hasCredits"] as? Bool) == true {
-            let text = (credits["unlimited"] as? Bool) == true ? "Unlimited" : line(credits["balance"], limit: 20)
+            let text = (credits["unlimited"] as? Bool) == true ? "Unlimited" : line(credits["balance"], limit: 20).map(twoDigits)
             if let text { meters.append(AgentChatUsage.Meter(id: "credits", label: "Credits", text: text)) }
         }
         guard !meters.isEmpty else { return nil }

@@ -41,6 +41,10 @@ final class TextSizes {
         hidden = [:]
         keep()
     }
+    func forget(where isOne: (String) -> Bool) {
+        kept = kept.filter { !isOne($0.key) }
+        keep()
+    }
     func forgetPrivate() { hidden = [:] }
 
     private func keep() { if !isDemo { UserDefaults.standard.set(kept, forKey: Self.key) } }

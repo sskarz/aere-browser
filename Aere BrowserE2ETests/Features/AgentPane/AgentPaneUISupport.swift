@@ -84,6 +84,8 @@ final class FakePaneChatClient: AgentChatClient {
     /// usage they report then (nil: none).
     var silentCommands: Set<String> = []
     var usageAfterCommand: AgentChatUsage?
+    /// What it says about its plan right after a new session (nil: nothing).
+    var usageOnStart: AgentChatUsage?
     /// (Second review) Its program ends right after it made a new session (nothing written to it yet).
     var exitsAfterNewSession = false
     /// (Second review) A reopened session lists its settings (Claude Code's adapter does).
@@ -152,6 +154,7 @@ final class FakePaneChatClient: AgentChatClient {
         sessionOptions = options
         if !offeredOptions.isEmpty { emit(.configOptions(offeredOptions)) }
         if !offeredCommands.isEmpty { emit(.commands(offeredCommands)) }
+        if let usageOnStart { emit(.usage(usageOnStart)) }
         Self.sessionCounter += 1
         if exitsAfterNewSession { emit(.exited(1)) }
         return history == nil ? "fake-session-1" : "fake-\(kind.rawValue)-new-\(Self.sessionCounter)"
@@ -673,6 +676,7 @@ final class FakePaneLauncher: AgentPaneLaunching {
     var silentCommands: Set<String> = []
     var usageAfterCommand: AgentChatUsage?
     var startErrorsByKind: [AgentPaneAgentKind: AgentChatError] = [:]
+    var usageOnStartByKind: [AgentPaneAgentKind: AgentChatUsage] = [:]
     /// (Second review) Reopened sessions list their settings.
     var listsOptionsOnLoad = false
     /// (Second review) Agents whose new clients end right after making a session.
@@ -717,6 +721,7 @@ final class FakePaneLauncher: AgentPaneLaunching {
         client.listsOptionsOnLoad = listsOptionsOnLoad
         client.silentCommands = silentCommands
         client.usageAfterCommand = usageAfterCommand
+        client.usageOnStart = usageOnStartByKind[kind]
         client.offeredOptions = optionsByKind[kind] ?? []
         client.acceptsImages = imagesByKind.contains(kind)
         client.offeredCommands = commandsByKind[kind] ?? []

@@ -484,7 +484,7 @@ final class RemoteHost {
     /// Looks at the chat as it is now and tells every device on it what changed.
     private func refresh(_ key: UUID) {
         let watching = connections.filter { $0.watches(key) }
-        defer { watching.forEach { $0.sayOptions(of: key) } }
+        defer { watching.forEach { $0.sayOptions(of: key); $0.sayUsage(of: key) } }
         let had = streams[key]?.chat
         guard var chat = RemoteHostChats.chat(key) else {
             streams[key] = nil
@@ -594,7 +594,7 @@ final class RemoteHost {
                 MainActor.assumeIsolated { if !on { RemoteHost.shared.endAll(.agentsOff) } }
             },
         ] + [AgentPaneSignInMemory.didChange, AgentPaneSignInMemory.didOfferAgain].map { name in
-            center.addObserver(forName: name, object: nil, queue: .main) { _ in MainActor.assumeIsolated { RemoteHostOptions.signInsChanged() } }
+            center.addObserver(forName: name, object: nil, queue: .main) { _ in MainActor.assumeIsolated { RemoteHostUsage.signInsChanged(); RemoteHostOptions.signInsChanged() } }
         }
     }
 
@@ -611,6 +611,7 @@ final class RemoteHost {
         mayRegister = []
         RemoteHostProjects.resetForTests()
         RemoteHostOptions.resetForTests()
+        RemoteHostUsage.resetForTests()
         refusals = 0
         tries = []
         unaskedNos = 0

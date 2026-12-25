@@ -48,6 +48,8 @@ names in code; plain-language settings; anything missing is set up for the perso
 - **A chat without a folder** works in an empty one of its own (`AgentChatFolders`, `~/.aere/chats/aere-agent-chat-<uuid>`), never among
   the person's files. What its agent makes there stays until the chat is deleted (it was gone with every close before); an empty
   folder goes when the chat closes. Its right-click menu in the sidebar has "Show Files in Finder" once there are some.
+  Chats that Aere starts out of sight to ask an agent something (`RemoteHostOptions.startUnseen`) share one that stays
+  (`AgentChatFolders.unseen`): Claude Code keeps a folder for every folder it was started in. The list of an agent's earlier chats leaves them out.
 - **The pane's ×, ⇧⌘A and the chat tab's ×** put the pane away: chats that were talked in go on (and rest when idle);
   empty ones end. A new chat with something written and not sent is what opens again, else the chat used last. Closing the window, switching Agents off, or `close(animated:)` ends every chat.
 - **Settings ▸ AI Agents ▸ Agent chat pane ▸ "Agents working at once"**: Automatic (by this Mac's memory) or 1–8.

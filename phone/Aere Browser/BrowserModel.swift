@@ -720,6 +720,7 @@ final class BrowserModel {
     private func loadWaitingPages() {
         guard network.currentPath.status == .satisfied else { return }
         browser.icons.askAgain()
+        browser.blocking.askAgain()
         for page in pages.values where page.problem?.waitsForInternet == true { page.reload() }
     }
 
@@ -833,41 +834,93 @@ final class BrowserModel {
         browser.icons.forget(but: Set(sidebar.profiles.map(\.id)))
         // (A Mac deleted it meanwhile.)
         if screen == .space, editing.flatMap(sidebar.space) == nil { leaveSearch() }
+        browser.blocking.forget(but: Set(sidebar.profiles.map(\.id)))
         showSelected()
         if sidebar.selected == nil, screen == .page || screen == .menu { screen = .tabs }
     }
 
-    /// Everything sites kept on this phone for the Space's profile: cookies, sign-ins, caches.
-    func clearWebsiteData() async {
-        let profile = sidebar.keptSpace.profile, website = sidebar.profile(profile)?.website
-        guard let website else { return }
-        let shown = pages.values.filter { $0.website == website }
+    // MARK: What sites and History left here, for the Space's profile
+
+    private var profile: PhoneProfile? { sidebar.profile(sidebar.keptSpace.profile) }
+
+    /// Counts up whenever something of it was taken away.
+    private(set) var siteDataChanges = 0
+
+    func sitesWithData() async -> [String] {
+        guard let profile else { return [] }
+        return await PhoneSiteData.sites(of: profile.website)
+    }
+
+    /// Cookies, sign-ins, caches and all else of these sites.
+    func forgetData(of sites: Set<String>) async {
+        guard let profile else { return }
+        func isOne(_ url: URL?) -> Bool { sites.contains { PhonePageRules.isHost(url?.host(), within: $0) } }
         dismissNote()
-        await WKWebsiteDataStore(forIdentifier: website).removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
-        browser.icons.forget(profile: profile)
-        textSizes.forget()
-        forgetPlaces(of: website)
-        shown.forEach { $0.reloadByItself() }
+        await PhoneSiteData.forget(sites, of: profile.website)
+        siteDataChanges += 1
+        textSizes.forget(where: { host in sites.contains { PhonePageRules.isHost(host, within: $0) } })
+        browser.icons.forget(profile: profile.id, sites.compactMap { URL(string: "https://\($0)") }, tabs: tabs(of: profile))
+        forgetPlaces(of: profile.website, where: isOne)
+        for page in pages.values where page.website == profile.website && isOne(page.url) { page.reloadByItself() }
+    }
+
+    func clear(_ range: PhoneSiteData.Range, history: Bool, cookies: Bool, files: Bool) async {
+        guard let profile else { return }
+        let since = range.since
+        if history {
+            // (Only those of that time: another day's pages keep their icons.)
+            if let since { await forgetHistory(browser.store.pages(since: since, profile: profile.id)) } else { forgetHistory() }
+        }
+        guard cookies || files else { return }
+        dismissNote()
+        await PhoneSiteData.clear(cookies: cookies, files: files, since: since, of: profile.website)
+        siteDataChanges += 1
+        if since == nil { browser.icons.forget(profile: profile.id) }
+        if since == nil { textSizes.forget() }
+        guard cookies else { return }
+        // (All of it: then what was typed into a page goes too. A tab of last week isn't part of the last hour.)
+        if since == nil { forgetPlaces(of: profile.website) }
+        for page in pages.values where page.website == profile.website { page.reloadByItself() }
     }
 
     /// `urls`: nil is all of it. What is behind Back is History too, so it isn't kept: on a page that is ready it stays until that one is put to rest.
     func forgetHistory(_ urls: [URL]? = nil) {
-        guard let profile = sidebar.profile(sidebar.keptSpace.profile) else { return }
+        guard let profile else { return }
         // (Undo of a tab closed a moment ago would bring its Back list with it.)
         dismissNote()
         browser.store.forgetHistory(profile: profile.id, urls)
         browser.change { $0.forgetClosed(of: profile.id, urls) }
-        // (A site the person still has a tab of keeps its icon.)
-        let tabs = sidebar.items.filter { sidebar.profile(of: $0)?.id == profile.id }.flatMap { [$0.url, $0.address] }.compactMap { $0 }
-        browser.icons.forget(profile: profile.id, urls, tabs: tabs)
+        browser.icons.forget(profile: profile.id, urls, tabs: tabs(of: profile))
         // (They are named after sites.)
         if urls == nil { textSizes.forget() }
         forgetPlaces(of: profile.website)
     }
 
-    private func forgetPlaces(of website: UUID) {
-        for item in sidebar.items where sidebar.profile(of: item)?.website == website { browser.store.forgetPlace(of: item.id) }
-        for page in pages.values where page.website == website { page.forgetsPlace = true }
+    /// A site the person still has a tab of keeps its icon.
+    private func tabs(of profile: PhoneProfile) -> [URL] { sidebar.items.filter { sidebar.profile(of: $0)?.id == profile.id }.flatMap { [$0.url, $0.address] }.compactMap { $0 } }
+
+    // MARK: One site
+
+    func blocksAds(on page: TabPage) -> Bool { profile(of: page).map { browser.blocking.blocksAds(on: page.url, profile: $0) } ?? false }
+    func rejectsBanners(on page: TabPage) -> Bool { profile(of: page).map { browser.blocking.rejectsBanners(on: page.url, profile: $0) } ?? false }
+
+    func setBlocksAds(_ blocks: Bool, on page: TabPage) {
+        guard let profile = profile(of: page) else { return }
+        browser.blocking.setBlocksAds(blocks, on: page.url, profile: profile)
+        page.reloadByItself()
+    }
+
+    func setRejectsBanners(_ rejects: Bool, on page: TabPage) {
+        guard let profile = profile(of: page) else { return }
+        browser.blocking.setRejectsBanners(rejects, on: page.url, profile: profile)
+        page.reloadByItself()
+    }
+
+    private func profile(of page: TabPage) -> UUID? { sidebar[page.id].flatMap { sidebar.profile(of: $0) }?.id }
+
+    private func forgetPlaces(of website: UUID, where isOne: (URL?) -> Bool = { _ in true }) {
+        for item in sidebar.items where sidebar.profile(of: item)?.website == website && isOne(item.address) { browser.store.forgetPlace(of: item.id) }
+        for page in pages.values where page.website == website && isOne(page.url) { page.forgetsPlace = true }
     }
 
     // MARK: A word at the bottom

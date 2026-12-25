@@ -2490,28 +2490,7 @@ final class Workspace {
     // MARK: History and browsing data (M12a)
 
     /// How far back "Clear Browsing Data" goes.
-    enum ClearRange: String, CaseIterable, Sendable {
-        case lastHour, today, todayAndYesterday, all
-
-        var title: String {
-            switch self {
-            case .lastHour: "Last Hour"
-            case .today: "Today"
-            case .todayAndYesterday: "Today and Yesterday"
-            case .all: "All History"
-            }
-        }
-
-        /// The earliest moment cleared (nil: everything).
-        func since(now: Date = Date(), calendar: Calendar = .current) -> Date? {
-            switch self {
-            case .lastHour: now.addingTimeInterval(-3600)
-            case .today: calendar.startOfDay(for: now)
-            case .todayAndYesterday: calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: now))
-            case .all: nil
-            }
-        }
-    }
+    typealias ClearRange = BrowsingDataRange
 
     /// The profile's history for the History card, newest first (incognito keeps none).
     func historyEntries(profileID: UUID, text: String = "", limit: Int = 200) async -> [HistoryHit] {

@@ -94,4 +94,14 @@ import Testing
         #expect(sidebar.kept == before)
         #expect(sidebar.kept.withPrivate(of: sidebar) == sidebar)
     }
+
+    @Test func whatIsChosenForASiteIsNotWrittenDown() {
+        let mine = UUID(), hidden = UUID(), one = URL(string: "https://shop.example/"), two = URL(string: "https://secret.example/")
+        var sites = PhoneSites()
+        sites[one, mine].ads = false
+        sites[two, hidden].ads = false
+        let kept = sites.without(hidden)
+        #expect(kept[one, mine].ads == false && kept[two, hidden].ads == nil && sites[two, hidden].ads == false)
+        #expect(sites.without(nil) == sites)
+    }
 }

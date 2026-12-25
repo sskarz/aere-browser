@@ -23,11 +23,17 @@ enum AgentChatFolders {
             .appendingPathComponent(name, isDirectory: true).appendingPathComponent("chats", isDirectory: true)
     }
 
+    /// The one that all chats share which nobody sees (`AgentPaneChat.isUnseen`): Claude Code keeps a folder for every folder it was started
+    /// in, so one of its own for each left another behind every time. It always stays, for several of them can be there at once.
+    static var unseen: URL { root.appendingPathComponent(AgentChatResumeFolder.aereChatPrefix + "00000000-0000-0000-0000-000000000000", isDirectory: true) }
+
+    static func isUnseen(_ cwd: String?) -> Bool { cwd.map { ($0 as NSString).lastPathComponent } == unseen.lastPathComponent }
+
     /// The folder of a chat without one: the one it had (`cwd`, a chat opened again), made again when it is gone, else a new one.
     /// nil: it couldn't be made (the agent then has a temporary one).
-    static func folder(for cwd: String?) -> URL? {
+    static func folder(for cwd: String?, isUnseen: Bool = false) -> URL? {
         guard AgentPaneServices.testLaunchOverride == nil || rootOverride != nil else { return nil }
-        let earlier = cwd.map { URL(fileURLWithPath: $0, isDirectory: true).standardizedFileURL }.flatMap { isOurs($0) ? $0 : nil }
+        let earlier = isUnseen ? unseen : cwd.map { URL(fileURLWithPath: $0, isDirectory: true).standardizedFileURL }.flatMap { isOurs($0) && !self.isUnseen($0.path) ? $0 : nil }
         let folder = earlier ?? root.appendingPathComponent(AgentChatResumeFolder.aereChatPrefix + UUID().uuidString.lowercased(), isDirectory: true)
         sweep(except: folder)
         let isThere = AgentWorkplaceMemory.isFolder(folder.path)
@@ -55,7 +61,7 @@ enum AgentChatFolders {
 
     /// The chat that worked in `folder` closed: an empty one goes (the chat gets it again when it is opened again).
     static func closed(_ folder: URL) {
-        guard isOurs(folder), !isInUse(folder.path) else { return }
+        guard isOurs(folder), !isUnseen(folder.path), !isInUse(folder.path) else { return }
         rmdir(folder.path)  // (Only ever removes an empty one.)
     }
 
@@ -64,7 +70,7 @@ enum AgentChatFolders {
         for path in paths {
             let folder = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
             // (A chat that goes on from another can share its folder.)
-            guard isOurs(folder), !isInUse(folder.path), !isSaved(folder.path) else { continue }
+            guard isOurs(folder), !isUnseen(folder.path), !isInUse(folder.path), !isSaved(folder.path) else { continue }
             try? FileManager.default.removeItem(at: folder)
         }
     }
@@ -89,7 +95,7 @@ enum AgentChatFolders {
         guard !hasSwept else { return }
         hasSwept = true
         let root = root
-        let kept = Set(([folder.path] + AgentPaneRecentChats.load().compactMap(\.cwd)).map { ($0 as NSString).lastPathComponent })
+        let kept = Set(([folder.path, unseen.path] + AgentPaneRecentChats.load().compactMap(\.cwd)).map { ($0 as NSString).lastPathComponent })
         Task.detached(priority: .utility) {
             let old = Date().addingTimeInterval(-24 * 3600)
             let folders = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
