@@ -90,6 +90,41 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(try paneView(controller).composerCard.fileChips.count, 1)
     }
 
+    /// (2026-12-25) The folder picked for what is written comes back with it, and only with it.
+    func testTheFolderPickedForUnsentWordsComesBackWithThem() async throws {
+        let rig = paneRig()
+        let folder = try makePlainFolder("Trip Folder")
+        AgentPaneController.testFolderPanelResult = folder
+        addTeardownBlock { MainActor.assumeIsolated { AgentPaneController.testFolderPanelResult = nil } }
+        let (controller, window) = try paneWindow()
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let panes = controller.agentPaneController
+        func worksInFolder() -> Bool {
+            panes.chat?.phase == .ready && panes.chat?.workplace.folder?.standardizedFileURL == folder.standardizedFileURL
+        }
+        func hideAndShow() async throws {
+            paneClick(try paneFind("aere.agentPane.close", in: window), in: window)
+            _ = await waitUntil(timeout: 3) { !controller.isAgentPaneOpen }
+            XCTAssertTrue(panePressShortcut(in: window))
+        }
+        panes.chooseFolder()
+        _ = await waitUntil(timeout: 5) { worksInFolder() }
+        try write("Plan the trip", controller, window)
+        try await hideAndShow()
+        let isBack = await waitUntil(timeout: 5) { worksInFolder() }
+        XCTAssertTrue(isBack, "\(String(describing: panes.chat?.workplace))")
+        XCTAssertEqual(box(controller), "Plan the trip")
+        XCTAssertEqual(try paneView(controller).workplaceButton.title, "Trip Folder")
+
+        // Nothing written any more: the next new chat has no folder.
+        try paneView(controller).composer.string = ""
+        try paneView(controller).composerDidChange()
+        try await hideAndShow()
+        _ = await waitUntil(timeout: 5) { panes.chat?.phase == .ready }
+        XCTAssertNil(panes.chat?.workplace.folder)
+        XCTAssertEqual(try paneView(controller).workplaceButton.title, "Add folder")
+    }
+
     /// (2026-12-22, seen while testing PR 242) Beside a page, a chat that was talked in: the pane hidden and shown again, with
     /// its × and with the shortcut.
     func testHidingAndShowingThePaneKeepsUnsentWords() async throws {

@@ -36,7 +36,8 @@ names in code; plain-language settings; anything missing is set up for the perso
 - **No state in the header** *(2026-12-25)*: "ready", "working" and the clock are gone. The working line in the chat, Cue and the
   sidebar say it; VoiceOver has it as the pane's value.
 - **The folder line** *(2026-12-25; it was under the chat's name)* is under the message box (`AgentPaneFolderLine`). A new chat says
-  "Add folder"; Aere never picks one by itself, and the last one isn't used again unless it is picked. Its menu has "No folder", the
+  "Add folder"; Aere never picks one by itself, and the last one isn't used again unless it is picked (one picked
+  for words that aren't sent yet comes back with them). Its menu has "No folder", the
   recent folders, "Open a Folder…" and a search of the folders on this Mac (Spotlight, `AgentFolderFinder`). For a git project a
   second choice stands beside it: **Own copy** ("You merge it", the default) or **Your files** ("Changes them"); without Apple's
   developer tools it offers them. Only how the agent works there is remembered.
