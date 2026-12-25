@@ -6767,3 +6767,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** `select` asks too, in the policy and right before it writes. Without a list the step is refused. A date with a day in it that only says "expires" (a passport) isn't a card field any more.
 - **Verification:** `testSelectNeverSetsACardsEndDate`, `testStrictModeBlocksThirdPartyRequestsExceptGrantedOrigins`.
 - **Lesson:** A rule about what may be written belongs to every tool that writes. A protection that can't start must stop the work, not the protection.
+
+### 2445. A slow page was closed without "Leave this page?" (2026-12-25)
+- **Area:** Closing tabs, Delete, closing a window, quitting
+- **Symptom:** A page with something typed in it could close without its question when it needed more than half a second to answer (a heavy editor, a busy Mac). Probably also why `testDeleteAsksEachPageOnce` failed once: its folder was gone before the second page had asked.
+- **Root Cause:** WebKit waits 500 ms after `_tryClose` and then calls `webViewDidClose`, just as when the page agreed. Aere took that as the page's yes, so its own 3 s never counted.
+- **Files / Symbols:** `WebKitTab.closeRequestDidSucceed`, `TabCloseRequest.isChecked`.
+- **Fix / Mitigation:** On a page the person used, Aere sends it an empty script first. The page takes that up after its handlers, so when it answers it has asked or never will. A hung page still goes after 3 s.
+- **Verification:** `testDeleteAsksEachPageOnce` ("a slow page is waited for").
+- **Lesson:** A callback that says "yes" may also mean "no answer". Look up what the engine does when its own time runs out.

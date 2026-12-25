@@ -11,7 +11,9 @@
 //    is never shown (browsers stopped showing it: it was used to scare people into staying).
 //  • Closing a tab goes through `requestClose`: WebKit's private `-[WKWebView _tryClose]` runs the page's handlers;
 //    without one it answers at once, otherwise WebKit asks the panel above and then calls `webViewDidClose` when the
-//    page may go. A page that doesn't answer in `closeAnswerTimeout` (hung) doesn't keep its tab.
+//    page may go. A page that doesn't answer in `closeAnswerTimeout` (hung) doesn't keep its tab. WebKit itself waits only
+//    half a second and then calls `webViewDidClose` too, so a page the person used is asked whether it has got that far
+//    (`closeRequestDidSucceed`).
 //  • Closing a window and quitting ask each live tab in turn (`LeavePageGate`), showing the tab that asks.
 //  • (Decisions 2026-12-13) A tab already asking (⌘W, reload, closing its window) when the person quits: the quit joins
 //    that question instead of being cancelled. The tab and its window come forward; Leave lets the quit go on (the
@@ -49,6 +51,8 @@ final class TabCloseRequest {
     private var answer: LeaveAnswer?
     fileprivate var timeout: Task<Void, Never>?
     fileprivate(set) var askedPerson = false
+    /// WebKit said the page may go; it is being checked that the page itself did.
+    fileprivate var isChecked = false
 
     fileprivate init(reveal: (() -> Void)?, completion: @escaping (LeaveAnswer) -> Void) {
         self.reveal = reveal
@@ -161,9 +165,23 @@ extension WebKitTab {
         cancelPendingPrompt()
     }
 
-    /// WebKit's `webViewDidClose` after `_tryClose`: the page agreed. True when it was ours (nothing else to do).
+    /// WebKit's `webViewDidClose` after `_tryClose`: the page agreed, or it didn't answer within WebKit's half second. WebKit
+    /// doesn't say which, and a slow page may still ask about what was typed in it. True when it was ours (nothing else to do).
     func closeRequestDidSucceed() -> Bool {
         guard awaitingTryClose else { return false }
+        if let request = pendingCloseRequest, !request.askedPerson, !request.isChecked, let webView = webView as? AereWebView,
+           webView.lastUserInputAt != nil {
+            request.isChecked = true
+            // The page takes this up after its handlers: by then it has asked, or never will. `closeAnswerTimeout` still counts.
+            webView.evaluateJavaScript("0", in: nil, in: .defaultClient) { [weak self, weak request] _ in
+                guard let self, self.pendingCloseRequest == nil || self.pendingCloseRequest === request else { return }
+                if request?.askedPerson != true { self.awaitingTryClose = false }
+                guard let request, self.pendingCloseRequest === request, !request.askedPerson else { return }
+                self.pendingCloseRequest = nil
+                request.finish(.leave)
+            }
+            return true
+        }
         awaitingTryClose = false
         if let request = pendingCloseRequest {
             pendingCloseRequest = nil
