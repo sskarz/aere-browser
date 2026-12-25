@@ -29,7 +29,7 @@ struct ChatsHome: View {
         .defaultScrollAnchor(.center, for: .alignment)
         .scrollDismissesKeyboard(.interactively)
         .refreshable { app.shown.wake(); try? await Task.sleep(for: .seconds(1)) }
-        .overlay { ComposerVeil() }
+        .overlay { SetupVeil(isDark: app.setup != nil, isOn: app.setup != nil || app.isWriting) { app.setup = nil; app.stopWriting() } }
         .safeAreaInset(edge: .top, spacing: 0) { TopRoom() }
         .safeAreaInset(edge: .bottom, spacing: 0) { Composer() }
         .background { PaperDots().ignoresSafeArea() }

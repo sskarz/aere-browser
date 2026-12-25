@@ -33,6 +33,8 @@ struct ChatView: View {
     @State private var isAway = false
     /// Counts the presses that lead there.
     @State private var jumps = 0
+    /// The card over the box.
+    @State private var setup: Setup?
     /// Not observed: it changes with every frame of a scroll.
     private final class Seen {
         var top: CGFloat = 0
@@ -102,12 +104,13 @@ struct ChatView: View {
             .id(shown == nil)
         }
         .scrollDismissesKeyboard(.interactively)
+        .overlay { SetupVeil(isDark: setup != nil, isOn: setup != nil) { setup = nil } }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             Group {
                 if let closed = shown?.state.closed { InkBar { Text(closed).font(.subheadline).soft().padding(.horizontal, 16).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading) }.standsAtBottom() }
-                else { WriteBox(link: link, chat: chat, placeholder: placeholder, draft: Binding { link.draft(project: project, chat: chat) } set: { link.setDraft($0, project: project, chat: chat) }) { link.send($0, project: project, chat: chat) } }
+                else { WriteBox(link: link, chat: chat, placeholder: placeholder, setup: $setup, draft: Binding { link.draft(project: project, chat: chat) } set: { link.setDraft($0, project: project, chat: chat) }) { link.send($0, project: project, chat: chat) } }
             }
-            .overlay(alignment: .top) { jump }
+            .overlay(alignment: .top) { if setup == nil { jump.transition(.opacity) } }
         }
         .background { PaperDots().ignoresSafeArea() }
         .onPaper()
@@ -177,11 +180,15 @@ private struct WriteBox: View {
     /// Nil: as `ChatView.chat`.
     let chat: UUID?
     let placeholder: String
+    @Binding var setup: Setup?
     /// Kept by the link: this view comes and goes with the page.
     @Binding var draft: String
     let send: (String) -> Void
     @FocusState private var isWriting: Bool
+    /// The card's search has the keyboard.
+    @State private var isFinding = false
     @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.verticalSizeClass) private var height
     @Environment(\.dynamicTypeSize) private var textSize
     /// One line of writing: what is beside it is as high, so that it stands in its middle at any size of letters.
@@ -192,38 +199,64 @@ private struct WriteBox: View {
 
     var body: some View {
         let state = chat.flatMap { link.chats[$0]?.state }, agent = state?.agent ?? chat.flatMap { link.thread($0)?.agent }
+        let options = chat.flatMap { link.options(in: $0) } ?? [], folder = state?.folder.map { RemoteFolders.Folder(path: $0, name: ($0 as NSString).lastPathComponent) }
+        // How it works, once there is something to send, or it was asked for.
+        let hasChips = !options.isEmpty && (isWriting || !isEmpty || setup == .who)
         VStack(alignment: .leading, spacing: 5) {
             InkBar {
-                if let agent { AgentMark(kind: agent).frame(height: tall).padding(.leading, 15).contentShape(.rect).onTapGesture { isWriting = true } }
-                TextField(placeholder, text: $draft, prompt: Text(placeholder).foregroundStyle(Color.inkSoft), axis: .vertical).lineLimit(1...(height == .compact ? 3 : 8)).focused($isWriting)
-                    // Made anew for another size of letters: it kept the height it had for larger ones.
-                    .id(textSize)
-                    .onChange(of: textSize) { if isWriting { Task { isWriting = true } } }
-                    .padding(.vertical, 14).frame(maxWidth: .infinity, minHeight: Floating.height, alignment: .leading).padding(.leading, agent == nil ? 18 : 11)
-                    // Above and below the line too.
-                    .contentShape(.rect).onTapGesture { isWriting = true }
-                ZStack {
-                    // What is written while it works waits in line: then it can be sent.
-                    if let chat, let state, PhoneText.canStop(state), isEmpty { StopButton(link: link, chat: chat, height: tall).transition(.scale(scale: 0.6).combined(with: .opacity)) }
-                    else {
-                        SendButton(isOn: !isEmpty, height: tall) {
-                            send(draft)
-                            draft = ""
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(alignment: .bottom, spacing: 0) {
+                        if let agent, !hasChips {
+                            Button { if options.isEmpty { isWriting = true } else { setup = .who } } label: { AgentMark(kind: agent).frame(height: tall).padding(.leading, 15).padding(.trailing, 5).contentShape(.rect) }
+                                .buttonStyle(.press).accessibilityLabel(state?.agentName ?? agent).accessibilityHidden(options.isEmpty).transition(.opacity)
                         }
-                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                        TextField(placeholder, text: $draft, prompt: Text(placeholder).foregroundStyle(Color.inkSoft), axis: .vertical).lineLimit(1...(height == .compact ? 3 : 8)).focused($isWriting)
+                            // Made anew for another size of letters: it kept the height it had for larger ones.
+                            .id(textSize)
+                            .onChange(of: textSize) { if isWriting { Task { isWriting = true } } }
+                            .padding(.top, 14).padding(.bottom, hasChips ? 6 : 14).frame(maxWidth: .infinity, minHeight: hasChips ? nil : Floating.height, alignment: .leading)
+                            .padding(.leading, agent == nil || hasChips ? 18 : 6)
+                            // (Send is there.)
+                            .padding(.trailing, hasChips ? 17 : 52)
+                            // Above and below the line too.
+                            .contentShape(.rect).onTapGesture { isWriting = true }
+                    }
+                    if hasChips {
+                        SetupChips(name: state?.agentName ?? "", options: options, setup: $setup) { if let agent { AgentMark(kind: agent, side: 19) } }
+                            .disabled(!link.isOn).padding(.leading, 7).padding(.trailing, 52).transition(.opacity)
                     }
                 }
-                .animation(.fade, value: isEmpty)
-                .animation(.fade, value: state.map { PhoneText.canStop($0) })
+                .overlay(alignment: .bottomTrailing) {
+                    ZStack {
+                        // What is written while it works waits in line: then it can be sent.
+                        if let chat, let state, PhoneText.canStop(state), isEmpty { StopButton(link: link, chat: chat, height: hasChips ? 48 : tall).transition(.scale(scale: 0.6).combined(with: .opacity)) }
+                        else {
+                            SendButton(isOn: !isEmpty, height: hasChips ? 48 : tall) {
+                                send(draft)
+                                draft = ""
+                            }
+                            .transition(.scale(scale: 0.6).combined(with: .opacity))
+                        }
+                    }
+                    .animation(.fade, value: isEmpty)
+                    .animation(.fade, value: state.map { PhoneText.canStop($0) })
+                }
             }
-            if !isWriting { WhereLine(link: link).transition(.opacity) }
+            .setupCard($setup, isFinding: $isFinding, link: link, chat: chat)
+            if !isWriting, !isFinding { WhereLine(link: link, folder: folder, isOwnCopy: state?.isOwnCopy == true ? true : nil, setup: $setup).transition(.opacity) }
         }
-        .standsAtBottom(isWriting: isWriting)
+        .standsAtBottom(isWriting: isWriting || isFinding)
+        .animation(Feel.quiet.moving(isCalm) ?? .fade, value: hasChips)
+        .animation(Feel.panel.moving(isCalm) ?? .fade, value: setup)
         .animation(.fade, value: isWriting)
+        .animation(.fade, value: isFinding)
+        // The card has the room of the keyboard.
+        .onChange(of: setup) { if setup != nil { isWriting = false } }
+        .onChange(of: isWriting) { if isWriting { setup = nil } }
         // Left in the field, iOS brings the keyboard back with this page, but over the bar: nothing makes room for it then.
-        .onChange(of: app.path) { isWriting = false }
+        .onChange(of: app.path) { (isWriting, setup) = (false, nil) }
         // A question opened over this page.
-        .onChange(of: app.asking) { if app.asking != nil { isWriting = false } }
+        .onChange(of: app.asking) { if app.asking != nil { (isWriting, setup) = (false, nil) } }
     }
 }
 

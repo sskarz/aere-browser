@@ -1,0 +1,669 @@
+//
+//  SetupCard.swift
+//  Aere Agents
+//
+//  How an agent works, and where: chips in the message box, a line below it, and one card over the box for whatever is pressed there. A press
+//  counts at once, there is nothing to save. All of it is what that Mac says its agents offer (`RemoteOption`), nothing here knows a model.
+//
+
+import AereAgentKit
+import AerePhoneKit
+import Foundation
+import SwiftUI
+
+/// What the card asks.
+enum Setup: Hashable {
+    /// Which agent, and how it works.
+    case who
+    case mac, folder
+    /// The agent works in a copy of its own, or in the person's files.
+    case own
+    /// Where a chat runs can't be changed: a new one there instead.
+    case again
+}
+
+extension RemoteOption {
+    /// What can be picked from here, and what is picked now.
+    var offered: [Choice] { choices.filter { $0.onlyThere != true || $0.value == value } }
+    var now: Choice? { choices.first { $0.value == value } }
+    func takes(_ value: String) -> Bool { isSwitch ? value == "true" || value == "false" : choices.contains { $0.value == value && $0.onlyThere != true } }
+
+    /// "Claude Opus 5 (recommended)" and "OpenCode / Big Pickle": without what is said around the name.
+    static func short(_ name: String) -> String {
+        let last = name.range(of: " / ", options: .backwards).map { name[$0.upperBound...] } ?? name[...]
+        return String(last.range(of: " (").map { last[..<$0.lowerBound] } ?? last)
+    }
+}
+
+// MARK: - In the box
+
+/// Who does it and how: the model with how much it thinks, and what it may do by itself.
+struct SetupChips<Mark: View>: View {
+    /// Without a model to show.
+    let name: String
+    let options: [RemoteOption]
+    @Binding var setup: Setup?
+    @ViewBuilder var mark: Mark
+
+    var body: some View {
+        let model = options.first { $0.kind == "model" }?.now, mode = options.first { $0.kind == "mode" }?.now
+        let think = options.first { $0.kind == "thought_level" && !$0.isSwitch }
+        HStack(spacing: 0) {
+            chip("Picks who does it") {
+                mark
+                Text(verbatim: model.map { RemoteOption.short($0.name) } ?? name).lineLimit(1).contentTransition(.opacity)
+                if let think { ThinkBars(option: think) }
+            }
+            if let mode {
+                chip("Picks what it may do") { Text(verbatim: RemoteOption.short(mode.name)).lineLimit(1).contentTransition(.opacity) }.layoutPriority(1)
+            }
+        }
+        .animation(.fade, value: options)
+        .animation(.fade, value: name)
+    }
+
+    private func chip(_ hint: String, @ViewBuilder label: () -> some View) -> some View {
+        Button { setup = setup == .who ? nil : .who } label: {
+            HStack(spacing: 8) {
+                label()
+                PenMark(.down, side: 11, weight: 3).rotationEffect(.degrees(setup == .who ? 180 : 0)).opacity(0.7)
+            }
+            .font(.system(.subheadline, design: .rounded, weight: .heavy))
+            .padding(.horizontal, 10)
+            .frame(minHeight: 36)
+            .background { RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.ink.opacity(setup == .who ? 0.1 : 0)) }
+            .frame(minHeight: 48)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.press)
+        .accessibilityHint(hint)
+    }
+}
+
+/// How much it thinks, of what it could.
+private struct ThinkBars: View {
+    let option: RemoteOption
+    var body: some View {
+        let all = option.offered, now = all.firstIndex { $0.value == option.value } ?? 0
+        HStack(alignment: .bottom, spacing: 2) {
+            ForEach(all.indices, id: \.self) { index in
+                Capsule().fill(Color.ink.opacity(index <= now ? 1 : 0.22)).frame(width: 3, height: 5 + 9 * CGFloat(index) / CGFloat(max(1, all.count - 1)))
+            }
+        }
+        .accessibilityElement()
+        .accessibilityLabel("Thinking: \(option.now?.name ?? option.value)")
+    }
+}
+
+// MARK: - Below the box
+
+/// Where it runs: the Mac, the folder, and whose files.
+struct WhereLine: View {
+    let link: PhoneLink?
+    var folder: RemoteFolders.Folder?
+    /// Nil: there is nothing to choose.
+    var isOwnCopy: Bool?
+    /// The next new chat: all of it can be picked.
+    var isNew = false
+    @Binding var setup: Setup?
+
+    var body: some View {
+        if let link {
+            HStack(spacing: 0) {
+                part(isNew ? .mac : .again, hint: isNew ? "Picks the Mac it runs on" : "Offers a new chat here") {
+                    MacMark(link: link)
+                    Text(verbatim: link.name)
+                }
+                .foregroundStyle(link.isOn ? Color.ink : .inkSoft)
+                .accessibilityLabel("On \(link.name)\(link.isOn ? "" : link.trouble == nil ? ", connecting" : ", away")")
+                .layoutPriority(1)
+                if folder != nil || (isNew && link.takesPicks) {
+                    part(isNew ? .folder : .again, hint: isNew ? "Picks the folder it works in" : "Offers a new chat here") {
+                        PenMark(.folder, side: 16, weight: 2.4)
+                        Text(verbatim: folder?.name ?? "Add folder").truncationMode(.middle)
+                    }
+                    .foregroundStyle(folder == nil ? Color.inkSoft : .ink)
+                    .id(folder?.path)
+                    .transition(.opacity)
+                }
+                if folder != nil, let isOwnCopy {
+                    part(isNew ? .own : .again, hint: isNew ? "Picks whose files it changes" : "Offers a new chat here") {
+                        PenMark(isOwnCopy ? .copy : .here, side: 16, weight: 2.4)
+                        Text(isOwnCopy ? "Own copy" : "Your files").contentTransition(.opacity)
+                    }
+                    .foregroundStyle(Color.ink)
+                    .layoutPriority(1)
+                    .transition(.opacity)
+                }
+            }
+            .padding(.leading, 4)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .animation(.fade, value: link.id)
+            .animation(.fade, value: folder)
+            .animation(.fade, value: isOwnCopy)
+        }
+    }
+
+    private func part(_ asks: Setup, hint: String, @ViewBuilder label: () -> some View) -> some View {
+        Button { setup = setup == asks ? nil : asks } label: {
+            HStack(spacing: 7) { label() }
+                .font(.system(.footnote, design: .rounded, weight: .heavy))
+                .lineLimit(1)
+                .padding(.horizontal, 8)
+                .frame(minHeight: 30)
+                // More to press than there is to see, down to the tabs.
+                .contentShape(Rectangle().inset(by: -7))
+        }
+        .buttonStyle(.press)
+        .accessibilityHint(hint)
+    }
+}
+
+// MARK: - The card
+
+struct SetupCard: View {
+    let asks: Setup
+    @Binding var setup: Setup?
+    /// One of its fields has the keyboard.
+    @Binding var isFinding: Bool
+    let link: PhoneLink?
+    /// Nil: the next new chat.
+    var chat: UUID?
+    /// How high it can be.
+    let room: CGFloat
+
+    /// A page further in: the choices of an option with many, or a folder.
+    private enum Deep: Hashable {
+        case option(String)
+        /// `path` nil: where to begin.
+        case folder(path: String?, name: String)
+    }
+    @State private var deep: [Deep] = []
+    @State private var isGoingBack = false
+    @State private var words = ""
+    /// What that Mac said is in each folder, "" where to begin. One that didn't answer has a nil in it.
+    @State private var looks: [String: RemoteFolders?] = [:]
+    @State private var tall: CGFloat = 0
+    @State private var headTall: CGFloat = 0
+    @FocusState private var hasKeyboard: Bool
+    @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    private var options: [RemoteOption] { chat.map { link?.options(in: $0) ?? [] } ?? app.options(of: app.addressee) }
+    private var wanted: String { words.trimmingCharacters(in: .whitespaces) }
+    private func isWanted(_ name: String) -> Bool { wanted.isEmpty || name.localizedStandardContains(wanted) }
+
+    var body: some View {
+        let away: CGFloat = isCalm ? 0 : isGoingBack ? -50 : 50
+        VStack(spacing: 0) {
+            head.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headTall = $0 }
+            // As high as what is in it. A long list scrolls.
+            ScrollView {
+                ZStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 0) { page }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(7)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tall = $0 }
+                        .id(deep)
+                        .transition(.asymmetric(insertion: .offset(x: away).combined(with: .opacity), removal: .offset(x: -away).combined(with: .opacity)))
+                }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollDismissesKeyboard(.interactively)
+            .frame(height: min(tall, max(80, room - headTall)))
+        }
+        .frame(maxWidth: 410)
+        .clipShape(.rect(cornerRadius: 19, style: .continuous))
+        .onInk(corner: 19, shadow: 5)
+        .animation(Feel.quiet.moving(isCalm) ?? .fade, value: deep)
+        .animation(Feel.quiet.moving(isCalm) ?? .fade, value: tall)
+        .onChange(of: hasKeyboard) { isFinding = hasKeyboard }
+        .onDisappear { isFinding = false }
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape) { if deep.isEmpty { setup = nil } else { back() } }
+    }
+
+    // MARK: Its top
+
+    @ViewBuilder private var head: some View {
+        if let page = deep.last {
+            HStack(spacing: 4) {
+                Button { back() } label: { PenMark(.back, side: 19).frame(width: 44, height: 46).contentShape(.rect) }.buttonStyle(.press).accessibilityLabel("Back")
+                Text(verbatim: name(of: page)).font(.system(.callout, design: .rounded, weight: .heavy)).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
+                if case .folder(let path?, let name) = page {
+                    Button("Choose") { take(RemoteFolders.Folder(path: path, name: name, isGit: isGit(path))) }.buttonStyle(.inkSmall)
+                }
+            }
+            .padding(.leading, 5)
+            .padding(.trailing, 10)
+            .padding(.top, 5)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        }
+        if hasSearch {
+            HStack(spacing: 8) {
+                PenMark(.search, side: 17).soft()
+                TextField("Search", text: $words, prompt: Text(asks == .folder ? "Search folders" : "Search").foregroundStyle(Color.inkSoft)).focused($hasKeyboard).submitLabel(.search).autocorrectionDisabled().textInputAutocapitalization(.never)
+            }
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .padding(.horizontal, 16)
+            .frame(height: 48)
+            .contentShape(.rect)
+            .onTapGesture { hasKeyboard = true }
+            .overlay(alignment: .bottom) { Rectangle().fill(Color.line).frame(height: 1.5) }
+        }
+    }
+
+    private var hasSearch: Bool {
+        switch deep.last {
+        case .option(let id)?: (options.first { $0.id == id }?.offered.count ?? 0) > 9
+        case .folder(let path, _)?: (looks[path ?? ""]??.folders.count ?? 0) > 9
+        case nil: asks == .folder
+        }
+    }
+
+    private func name(of page: Deep) -> String {
+        switch page {
+        case .option(let id): options.first { $0.id == id }?.name ?? ""
+        case .folder(_, let name): name
+        }
+    }
+
+    private func go(_ page: Deep) {
+        (isGoingBack, words, hasKeyboard) = (false, "", false)
+        deep.append(page)
+    }
+
+    private func back() {
+        (isGoingBack, words, hasKeyboard) = (true, "", false)
+        deep.removeLast()
+    }
+
+    /// The tick is seen before the card goes.
+    private func close() {
+        Task {
+            try? await Task.sleep(for: .milliseconds(190))
+            if setup == asks { setup = nil }
+        }
+    }
+
+    // MARK: What is in it
+
+    @ViewBuilder private var page: some View {
+        switch deep.last {
+        case .option(let id)?: if let option = options.first(where: { $0.id == id }) { choices(of: option) }
+        case .folder(let path, _)?: folders(in: path)
+        case nil:
+            switch asks {
+            case .who: who
+            case .mac: macs
+            case .folder: places
+            case .own: own
+            case .again:
+                row("New chat here", isPicked: false) { PenMark(.write, side: 21) } action: {
+                    setup = nil
+                    if let link { app.newChat(on: link, like: chat) }
+                }
+            }
+        }
+    }
+
+    // MARK: Who, and how
+
+    @ViewBuilder private var who: some View {
+        let all = chat == nil ? app.addressedMac.map { app.addressees(on: $0) } ?? [] : [], options = options
+        if all.count > 1 || options.isEmpty {
+            // Agents beside each other, projects (an older Aere there) and very large letters below each other.
+            if !options.isEmpty {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 4) { ForEach(all, id: \.self) { tile($0) } }
+                    VStack(spacing: 0) { ForEach(all, id: \.self) { line($0) } }
+                }
+                .padding(.bottom, 5)
+            } else { ForEach(all, id: \.self) { line($0) } }
+        }
+        ForEach(options.sorted { Self.place(of: $0) < Self.place(of: $1) }) { option in
+            if option.isSwitch { row(option.name, isPicked: option.value == "true") { EmptyView() } action: { pick(option.value == "true" ? "false" : "true", for: option) } }
+            else if option.kind == "thought_level", option.offered.count > 1 { ThinkLine(option: option) { pick($0, for: option) } }
+            else if option.kind == "model", option.offered.count <= 5 { choices(of: option) }
+            else if option.kind == "mode" {
+                ViewThatFits(in: .horizontal) {
+                    ModeLine(option: option) { pick($0, for: option) }
+                    further(option)
+                }
+            } else { further(option) }
+        }
+        if let chat, let problem = link?.pickProblem(in: chat) { Text(verbatim: problem).font(.footnote).foregroundStyle(Color.signal).padding(9).transition(.opacity) }
+    }
+
+    /// The model first, what it may do last, as they are read on the chips.
+    private static func place(of option: RemoteOption) -> Int {
+        switch option.kind {
+        case "model": 0
+        case "thought_level": 2
+        case "mode": 3
+        default: 1
+        }
+    }
+
+    private func pick(_ value: String, for option: RemoteOption) {
+        guard value != option.value else { return }
+        if let chat { link?.pick(value, for: option.id, in: chat) } else { app.pick(value, for: option.id) }
+    }
+
+    private func tile(_ to: Addressee) -> some View {
+        let isPicked = app.addressee == to
+        return Button { withAnimation(.fade) { app.address(to) } } label: {
+            VStack(spacing: 5) {
+                WhoMark(to: to, side: 22)
+                Text(verbatim: app.name(of: to)).font(.system(.caption, design: .rounded, weight: .bold)).lineLimit(1).fixedSize()
+            }
+            .padding(.horizontal, 5)
+            .frame(maxWidth: .infinity, minHeight: 62)
+            .background { RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color.ink.opacity(isPicked ? 0.09 : 0)).strokeBorder(Color.ink.opacity(isPicked ? 1 : 0), lineWidth: 2) }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.press)
+        .animation(.fade, value: isPicked)
+        .accessibilityAddTraits(isPicked ? .isSelected : [])
+    }
+
+    private func line(_ to: Addressee) -> some View {
+        row(app.name(of: to), isPicked: app.addressee == to) { WhoMark(to: to, side: 22) } action: {
+            app.address(to)
+            if app.options(of: to).isEmpty { close() }
+        }
+    }
+
+    /// An option with many choices: its page.
+    private func further(_ option: RemoteOption) -> some View {
+        Button { go(.option(option.id)) } label: {
+            HStack(spacing: 8) {
+                Text(verbatim: option.name).bold().lineLimit(1)
+                Spacer(minLength: 4)
+                Text(verbatim: option.now.map { RemoteOption.short($0.name) } ?? option.value).soft().lineLimit(1).contentTransition(.opacity)
+                PenMark(.next, side: 13, weight: 2.8).soft()
+            }
+            .padding(.horizontal, 9)
+            .frame(minHeight: 46)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.pressRow)
+    }
+
+    private func choices(of option: RemoteOption) -> some View {
+        let all = option.offered.filter { isWanted($0.name) || isWanted($0.group ?? "") && !wanted.isEmpty }
+        return LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(all.enumerated()), id: \.element.value) { index, choice in
+                if let group = choice.group, !group.isEmpty, index == 0 || all[index - 1].group != group {
+                    Text(verbatim: group).font(.system(.footnote, design: .rounded, weight: .heavy)).soft().padding(.horizontal, 9).padding(.top, index == 0 ? 4 : 12).padding(.bottom, 2)
+                }
+                // What it is for: only where there is a page for it.
+                row(choice.name, below: deep.isEmpty ? nil : choice.line, isPicked: choice.value == option.value) { EmptyView() } action: { pick(choice.value, for: option) }
+            }
+            if all.isEmpty { nothing("Nothing found") }
+        }
+    }
+
+    // MARK: Where
+
+    private var macs: some View {
+        ForEach(app.shown.links) { link in
+            row(link.name, note: link.isOn ? nil : link.trouble == nil ? "Connecting" : "Away", isPicked: app.addressedMac?.id == link.id) { MacMark(link: link, side: 26, hasLamp: false) } action: {
+                app.address(link)
+                close()
+            }
+            .disabled(app.addressees(on: link).isEmpty)
+        }
+    }
+
+    private var own: some View {
+        ForEach([true, false], id: \.self) { isOwn in
+            row(isOwn ? "Own copy" : "Your files", note: isOwn ? "You merge it" : "Changes them", isPicked: app.ownsCopy == isOwn) { PenMark(isOwn ? .copy : .here, side: 21) } action: {
+                app.ownsCopy = isOwn
+                close()
+            }
+        }
+    }
+
+    /// The folders used last, and the way to all others.
+    @ViewBuilder private var places: some View {
+        let start = looks[""] ?? nil, recent = start?.recent ?? []
+        if wanted.isEmpty {
+            if app.message.folder != nil { row("No folder", isPicked: false) { PenMark(.none, side: 21) } action: { take(nil) } }
+            if recent.isEmpty { folders(in: nil) } else {
+                ForEach(recent.prefix(6)) { folder in
+                    row(folder.name, isPicked: app.message.folder?.path == folder.path) { PenMark(.folder, side: 21) } action: { take(folder) }
+                }
+                if let link {
+                    Button { go(.folder(path: nil, name: link.name)) } label: { deeper(link.name) { MacMark(link: link, side: 26, hasLamp: false) } }.buttonStyle(.pressRow)
+                }
+            }
+        } else {
+            let known = recent + (start?.folders ?? []).filter { folder in !recent.contains { $0.path == folder.path } }, hits = known.filter { isWanted($0.name) }
+            ForEach(hits) { folder in row(folder.name, isPicked: app.message.folder?.path == folder.path) { PenMark(.folder, side: 21) } action: { take(folder) } }
+            if hits.isEmpty { nothing("Nothing found") }
+        }
+    }
+
+    @ViewBuilder private func folders(in path: String?) -> some View {
+        ZStack(alignment: .topLeading) {
+            if let look = looks[path ?? ""] {
+                if let look {
+                    let all = look.folders.filter { isWanted($0.name) }
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(all) { folder in
+                            Button { go(.folder(path: folder.path, name: folder.name)) } label: { deeper(folder.name) { PenMark(.folder, side: 21) } }.buttonStyle(.pressRow)
+                        }
+                        if let problem = look.problem { nothing(problem) } else if all.isEmpty { nothing(look.folders.isEmpty ? "Empty" : "Nothing found") }
+                    }
+                } else { nothing("\(link?.name ?? "The Mac") isn\u{2019}t answering") }
+            } else { LoopMark(side: 24).frame(maxWidth: .infinity, minHeight: 92) }
+        }
+        .task(id: path) { await look(in: path) }
+    }
+
+    private func look(in path: String?) async {
+        // One that didn't answer is asked again.
+        if case .some(.some) = looks[path ?? ""] { return }
+        guard let found = await link?.folders(path) else {
+            if !Task.isCancelled { looks[path ?? ""] = .some(nil) }
+            return
+        }
+        withAnimation(.fade) { looks[path ?? ""] = found }
+    }
+
+    /// As the list it was found in said.
+    private func isGit(_ path: String) -> Bool? {
+        looks.values.lazy.compactMap { $0 }.flatMap { ($0.recent ?? []) + $0.folders }.first { $0.path == path }?.isGit
+    }
+
+    private func take(_ folder: RemoteFolders.Folder?) {
+        app.message.folder = folder
+        hasKeyboard = false
+        close()
+    }
+
+    // MARK: Rows
+
+    private func row(_ name: String, note: String? = nil, below: String? = nil, isPicked: Bool, @ViewBuilder mark: () -> some View, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                mark().frame(width: 28)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: name).bold().lineLimit(1)
+                    if let below, !below.isEmpty { Text(verbatim: below).font(.footnote).soft().lineLimit(2).multilineTextAlignment(.leading) }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                if let note { Text(note).font(.small).soft() }
+                DrawnTick(isOn: isPicked, side: 20)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, below == nil ? 0 : 6)
+            .frame(minHeight: 46)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.pressRow)
+        .accessibilityAddTraits(isPicked ? .isSelected : [])
+    }
+
+    private func deeper(_ name: String, @ViewBuilder mark: () -> some View) -> some View {
+        HStack(spacing: 12) {
+            mark().frame(width: 28)
+            Text(verbatim: name).bold().lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
+            PenMark(.next, side: 13, weight: 2.8).soft()
+        }
+        .padding(.horizontal, 9)
+        .frame(minHeight: 46)
+        .contentShape(.rect)
+    }
+
+    private func nothing(_ words: String) -> some View { Text(verbatim: words).font(.subheadline).soft().padding(.horizontal, 9).frame(minHeight: 46) }
+}
+
+// MARK: - How it works
+
+/// How much it thinks: a drawn line from little to much, with a stop for each step the agent has.
+private struct ThinkLine: View {
+    let option: RemoteOption
+    let pick: (String) -> Void
+    @GestureState private var held: Int? = nil
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+    private static let knob: CGFloat = 24
+
+    var body: some View {
+        let all = option.offered, now = min(held ?? all.firstIndex { $0.value == option.value } ?? 0, all.count - 1)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Text("Think").soft()
+                Text(verbatim: RemoteOption.short(all[now].name)).contentTransition(.opacity)
+            }
+            .font(.system(.subheadline, design: .rounded, weight: .heavy))
+            .animation(.fade, value: now)
+            GeometryReader { space in
+                let width = space.size.width - Self.knob, at = width * CGFloat(now) / CGFloat(max(1, all.count - 1))
+                ZStack(alignment: .leading) {
+                    Drawn().stroke(Color.line, style: .init(lineWidth: 4, lineCap: .round)).padding(.horizontal, Self.knob / 2)
+                    Drawn().stroke(Color.ink, style: .init(lineWidth: 4, lineCap: .round)).padding(.horizontal, Self.knob / 2)
+                        .mask(alignment: .leading) { Rectangle().frame(width: at + Self.knob / 2) }
+                    Circle().fill(Color.card).strokeBorder(Color.ink, lineWidth: 2.4).frame(width: Self.knob, height: Self.knob).scaleEffect(held == nil || isCalm ? 1 : 1.18).offset(x: at)
+                }
+                .frame(maxHeight: .infinity)
+                .contentShape(.rect)
+                .gesture(DragGesture(minimumDistance: 0).updating($held) { value, held, _ in held = step(value.location.x, width, all.count) }.onEnded { pick(all[step($0.location.x, width, all.count)].value) })
+                .animation(Feel.quiet.moving(isCalm) ?? .fade, value: now)
+            }
+            .frame(height: 44)
+        }
+        .padding(.horizontal, 9)
+        .padding(.top, 9)
+        .sensoryFeedback(.selection, trigger: now)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Thinking")
+        .accessibilityValue(all[now].name)
+        .accessibilityAdjustableAction { way in
+            let next = way == .increment ? now + 1 : now - 1
+            if all.indices.contains(next) { pick(all[next].value) }
+        }
+    }
+
+    private func step(_ x: CGFloat, _ width: CGFloat, _ count: Int) -> Int {
+        let part = (x - Self.knob / 2) / max(1, width)
+        return min(count - 1, max(0, Int((part * CGFloat(count - 1)).rounded())))
+    }
+
+    /// By hand: it isn't quite straight.
+    private struct Drawn: Shape {
+        nonisolated func path(in rect: CGRect) -> Path {
+            var path = Path()
+            path.move(to: CGPoint(x: rect.minX, y: rect.midY + 0.5))
+            path.addCurve(to: CGPoint(x: rect.midX, y: rect.midY - 0.4), control1: CGPoint(x: rect.minX + rect.width * 0.18, y: rect.midY - 1.8), control2: CGPoint(x: rect.minX + rect.width * 0.36, y: rect.midY + 1.6))
+            path.addCurve(to: CGPoint(x: rect.maxX, y: rect.midY), control1: CGPoint(x: rect.minX + rect.width * 0.7, y: rect.midY - 1.7), control2: CGPoint(x: rect.minX + rect.width * 0.88, y: rect.midY + 1.2))
+            return path
+        }
+    }
+}
+
+/// What it may do by itself, where all of it fits beside each other. A blot of ink runs to the one that is picked.
+private struct ModeLine: View {
+    let option: RemoteOption
+    let pick: (String) -> Void
+    @Namespace private var blot
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(option.offered, id: \.value) { choice in
+                let isPicked = choice.value == option.value
+                Button { pick(choice.value) } label: {
+                    Text(verbatim: RemoteOption.short(choice.name)).font(.system(.subheadline, design: .rounded, weight: .heavy)).lineLimit(1).fixedSize()
+                        .foregroundStyle(isPicked ? Color.card : .ink)
+                        .padding(.horizontal, 10)
+                        .frame(maxWidth: .infinity, minHeight: 38)
+                        .background { if isPicked { RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Color.ink).matchedGeometryEffect(id: "blot", in: blot) } }
+                        .frame(minHeight: 44)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.press)
+                .accessibilityAddTraits(isPicked ? .isSelected : [])
+            }
+        }
+        .padding(.horizontal, 3)
+        .background { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.ink.opacity(0.07)) }
+        .padding(.top, 6)
+        .animation(Feel.panel.moving(isCalm) ?? .fade, value: option.value)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(option.name)
+    }
+}
+
+// MARK: - Around it
+
+extension View {
+    /// The card over a message box. It grows out of where it was pressed.
+    func setupCard(_ setup: Binding<Setup?>, isFinding: Binding<Bool>, link: PhoneLink?, chat: UUID? = nil) -> some View { modifier(WithSetupCard(setup: setup, isFinding: isFinding, link: link, chat: chat)) }
+}
+
+private struct WithSetupCard: ViewModifier {
+    @Binding var setup: Setup?
+    @Binding var isFinding: Bool
+    let link: PhoneLink?
+    let chat: UUID?
+    /// Where the box begins, on the screen.
+    @State private var top: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+    @Environment(\.clockStrip) private var strip
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { top = $0 }
+            .overlay(alignment: .topLeading) {
+                ZStack {
+                    if let asks = setup {
+                        // Below the clock and the buttons at the top, where they are not in the strip at the side.
+                        SetupCard(asks: asks, setup: $setup, isFinding: $isFinding, link: link, chat: chat, room: min(380, max(130, top - 11 - (strip == nil ? 112 : 12)))).id(asks)
+                            .transition(isCalm ? .opacity : .scale(scale: 0.3, anchor: UnitPoint(x: start(of: asks), y: 1)).combined(with: .opacity))
+                    }
+                }
+                .alignmentGuide(.top) { $0[.bottom] + 11 }
+            }
+            .zIndex(1)
+    }
+
+    private func start(of asks: Setup) -> CGFloat {
+        switch asks {
+        case .who, .mac, .again: 0.12
+        case .folder: 0.45
+        case .own: 0.75
+        }
+    }
+}
+
+/// What is behind a card steps back. A press there closes it, or puts the keyboard away.
+struct SetupVeil: View {
+    let isDark: Bool
+    let isOn: Bool
+    let close: () -> Void
+    var body: some View {
+        Color.black.opacity(isDark ? 0.22 : 0).ignoresSafeArea().contentShape(.rect).allowsHitTesting(isOn).onTapGesture(perform: close).animation(.fade, value: isDark).accessibilityHidden(true)
+    }
+}

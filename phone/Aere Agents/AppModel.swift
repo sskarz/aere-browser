@@ -67,6 +67,8 @@ struct NewMessage: Codable, Equatable {
     var text = ""
     /// Nil: the person picks.
     var addressee: Addressee?
+    /// Where the agent works. Nil: in none of the person's folders. Never picked for them.
+    var folder: RemoteFolders.Folder?
     var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 }
 
@@ -94,7 +96,6 @@ final class AppModel {
     /// Its search has the keyboard.
     var isSearching = false
     /// The card over the message box of a new chat (`SetupCard`).
-    enum Setup { case who, mac }
     var setup: Setup?
     /// The threads on screen are searched.
     var searchesThreads = false
@@ -109,7 +110,7 @@ final class AppModel {
     private(set) var opened = 0
     /// An alert may take its page away, and iOS may end the app in the middle of a word. What is written to the pretend Mac isn't kept.
     var message = NewMessage() { didSet { if demo == nil, message != oldValue { keepMessage() } } }
-    private static let messageKey = "newMessage", lastKey = "newMessage.last", sideKey = "sidebarBeside"
+    private static let messageKey = "newMessage", lastKey = "newMessage.last", sideKey = "sidebarBeside", picksKey = "newMessage.picks", ownKey = "newMessage.ownCopy"
 
     var shown: PhoneMacs { demo ?? macs }
     var hasProjects: Bool { shown.links.contains { !$0.projects.isEmpty } }
@@ -178,7 +179,7 @@ final class AppModel {
     /// start chats has only its projects.
     func addressees(on link: PhoneLink) -> [Addressee] {
         if let agents = link.agents, !agents.isEmpty { return agents.map { .agent(mac: link.id, $0.kind) } }
-        if link.isFresh, link.agents == nil { return link.projects.map { .project(mac: link.id, $0.id) } }
+        if link.isFresh, !link.looksForAgents { return link.projects.map { .project(mac: link.id, $0.id) } }
         return last.map { $0.mac == link.id ? [$0] : [] } ?? []
     }
 
@@ -196,6 +197,8 @@ final class AppModel {
     private var last: Addressee? { didSet { if demo == nil { UserDefaults.standard.set(last.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.lastKey) } } }
 
     func address(_ to: Addressee) {
+        // Its folders are other ones.
+        if to.mac != addressedMac?.id { message.folder = nil }
         message.addressee = to
         last = to
     }
@@ -206,6 +209,47 @@ final class AppModel {
         var kind: String?
         if case .agent(_, let picked)? = addressee { kind = picked }
         if let to = all.first(where: { $0 == .agent(mac: link.id, kind ?? "") }) ?? all.first { address(to) }
+    }
+
+    // MARK: How a new chat works
+
+    /// What was picked for each agent on each Mac. The next chat has it too.
+    private var picks = UserDefaults.standard.dictionary(forKey: AppModel.picksKey) as? [String: [String: String]] ?? [:] {
+        didSet { if demo == nil { UserDefaults.standard.set(picks, forKey: Self.picksKey) } }
+    }
+    /// In a git project's folder the agent has a copy of its own.
+    var ownsCopy = UserDefaults.standard.object(forKey: AppModel.ownKey) as? Bool ?? true { didSet { if demo == nil { UserDefaults.standard.set(ownsCopy, forKey: Self.ownKey) } } }
+
+    /// What that agent offers there, as it was picked here. Empty: its Mac hasn't said.
+    func options(of to: Addressee?) -> [RemoteOption] {
+        guard case .agent(let mac, let kind)? = to, let there = shown[mac]?.options(for: kind) else { return [] }
+        let mine = picks["\(mac) \(kind)"] ?? [:]
+        return there.map { option in
+            var option = option
+            if let value = mine[option.id], option.takes(value) { option.value = value }
+            return option
+        }
+    }
+
+    func pick(_ value: String, for option: String) {
+        guard case .agent(let mac, let kind)? = addressee else { return }
+        picks["\(mac) \(kind)", default: [:]][option] = value
+    }
+
+    /// Only what was picked here, and is still offered: the rest is as that agent has it.
+    private func picked(of to: Addressee) -> [String: String] {
+        guard case .agent(let mac, let kind) = to, let mine = picks["\(mac) \(kind)"] else { return [:] }
+        return mine.filter { pick in options(of: to).contains { $0.id == pick.key && $0.value == pick.value } }
+    }
+
+    /// Another one where `chat` runs, with the same agent.
+    func newChat(on link: PhoneLink, like chat: UUID?) {
+        let state = chat.flatMap { link.chats[$0]?.state }
+        if let kind = state?.agent, link.agents?.contains(where: { $0.kind == kind }) == true { address(.agent(mac: link.id, kind)) } else { address(link) }
+        if let chat { for option in link.options(in: chat) ?? [] where option.takes(option.value) { pick(option.value, for: option.id) } }
+        message.folder = state?.folder.map { RemoteFolders.Folder(path: $0, name: ($0 as NSString).lastPathComponent, isGit: state?.isOwnCopy != nil) }
+        if let isOwn = state?.isOwnCopy { ownsCopy = isOwn }
+        newChat()
     }
 
     func write() {
@@ -220,14 +264,14 @@ final class AppModel {
     /// What was written stays, and is there the next time.
     func stopWriting() {
         isWriting = false
-        if message.isEmpty { message = NewMessage() }
+        if message.isEmpty { message.addressee = nil }
     }
 
     func sendMessage() {
         guard let to = addressee, !message.isEmpty, let link = shown[to.mac] else { return }
         let page: Page
         switch to {
-        case .agent(let mac, let kind): page = .chat(mac: mac, project: RemoteWire.noProject, link.startChat(agent: kind, text: message.text))
+        case .agent(let mac, let kind): page = .chat(mac: mac, project: RemoteWire.noProject, link.startChat(agent: kind, text: message.text, folder: message.folder?.path, ownCopy: message.folder?.isGit == true ? ownsCopy : nil, picks: picked(of: to)))
         case .project(let mac, let id):
             guard let project = link.project(id) else { return }
             link.send(message.text, project: id, chat: project.coordinator?.id)
@@ -296,7 +340,9 @@ final class AppModel {
         case "side": toggleSide()
         case "project": show([.project(mac: link.id, project.id)])
         case "search": search()
-        case "who", "mac": setup = name == "who" ? .who : .mac
+        case "who": setup = .who
+        case "mac": setup = .mac
+        case "folder": setup = .folder
         case "threads": show([.project(mac: link.id, project.id), .threads(mac: link.id, project.id)])
         case "thread": if let thread = project.threads.first { show([.project(mac: link.id, project.id), .threads(mac: link.id, project.id), .chat(mac: link.id, project: project.id, thread.id)]) }
         case "chat": if let chat = link.plainChats?.first { show([.chat(mac: link.id, project: RemoteWire.noProject, chat.id)]) }
@@ -382,6 +428,8 @@ final class AppModel {
         guard pages != old else { return }
         // With the project its threads go too.
         paths[tab] = pages
+        // (Swiped back.)
+        if tab == self.tab, !pages.contains(where: \.isThreads) { searchesThreads = false }
     }
 
     /// `pages`: those after the threads themselves.
