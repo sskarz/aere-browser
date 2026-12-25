@@ -231,14 +231,17 @@ enum RemoteHostProjects {
         opening += 1
         defer { opening -= 1 }
         guard let pane = RemoteHostActions.pane(for: nil, opensWindow: false) else { return RemoteHostActions.noWindow }
-        // A look must not put macOS' Touch ID question on this Mac's screen. A message may: then somebody waits for the answer.
-        if saved.kind == .opencode, let profile = saved.profileID ?? pane.browser?.currentSpace.profileID, await AgentPaneLauncher.readsSavedKeys(profileID: profile) {
-            return "\(RemoteMac.name) may ask for Touch ID to open this chat, because a key for it is saved in Aere there. Write a message to open it anyway."
-        }
         guard await pane.findAgents(within: 15) else { return "That Mac is still looking for its agents. Try again in a moment." }
         guard isWanted() else { return nil }
         guard let choice = pane.readyChoices.first(where: { $0.kind == saved.kind }) else { return "\(AereAgent(kind: saved.kind).displayName) isn\u{2019}t set up on that Mac any more." }
-        guard let chat = pane.startChat(choice, resume: saved.resume, shows: false, profileID: saved.profileID) else { return RemoteHostActions.couldNotStart }
+        // As `startChat` finds it.
+        let profile = saved.profileID ?? AgentChatProfiles.profile(of: saved.sessionID, kind: saved.kind) ?? pane.browser?.currentSpace.profileID
+        // A look must not put macOS' Touch ID question on this Mac's screen. A message may: then somebody waits for the answer.
+        if saved.kind == .opencode, let profile, await AgentPaneLauncher.readsSavedKeys(profileID: profile) {
+            return "\(RemoteMac.name) asks for Touch ID to open this chat, because a key for it is saved in Aere there. Write a message to open it, and confirm it on that Mac."
+        }
+        guard isWanted() else { return nil }
+        guard let chat = pane.startChat(choice, resume: saved.resume, shows: false, profileID: profile) else { return RemoteHostActions.couldNotStart }
         // It starts with the next turn of the main loop.
         chat.isOnlyRead = true
         let end = Date().addingTimeInterval(60)

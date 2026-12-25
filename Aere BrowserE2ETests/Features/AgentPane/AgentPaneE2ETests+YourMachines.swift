@@ -1721,22 +1721,37 @@ extension AgentPaneE2ETests {
     func testALookFromThePhoneNeverAsksForTouchID() async throws {
         let (rig, controller, _, _, _, _) = try await machinesRig()
         let panes = controller.agentPaneController, profile = controller.currentSpace.profileID
-        rig.launcher.historyByKind[.opencode] = [AgentChatSessionSummary(id: "old", title: "", cwd: nil, updatedAt: nil)]
+        rig.launcher.historyByKind[.opencode] = ["old", "older"].map { AgentChatSessionSummary(id: $0, title: "", cwd: nil, updatedAt: nil) }
         rig.launcher.replay["old"] = [("Water the ferns", "Done")]
+        rig.launcher.replay["older"] = [("Feed the cat", "Fed")]
         rig.launcher.choiceList = rig.launcher.choiceList.filter { $0.kind != .opencode }
             + [AgentPaneAgentChoice(kind: .opencode, displayName: "OpenCode", isAvailable: true, unavailableReason: nil, models: [])]
         panes.forgetChoicesForTests()
         _ = await panes.findAgents(within: 5)
         AgentCredentials.shared.resetForTests()
         addTeardownBlock { @MainActor in AgentCredentials.shared.resetForTests() }
-        let isSaved = await AgentCredentials.shared.store.save(AgentCredential(secret: "sk-test-1234567890abcd"), provider: .openai, account: "default", profileID: profile)
-        XCTAssertTrue(isSaved)
-        var old = AgentPaneLastChat(kind: .opencode, sessionID: "old", cwd: nil, title: "Ferns")
-        old.profileID = profile
-        old.savedAt = Date(timeIntervalSinceNow: -86_400)
-        AgentPaneRecentChats.record(old)
-        let key = old.wireKey, phone = try await allowedPhone(), before = rig.launcher.clients.count
+        func save(_ secret: String, expires: Date?) async {
+            let isSaved = await AgentCredentials.shared.store.save(AgentCredential(secret: secret, expiresAt: expires), provider: .openrouter, account: AgentAccountCatalog.keyAccounts(for: .openrouter)[0], profileID: profile)
+            XCTAssertTrue(isSaved)
+        }
+        func chat(_ session: String) -> UUID {
+            var old = AgentPaneLastChat(kind: .opencode, sessionID: session, cwd: nil, title: session)
+            old.profileID = profile
+            old.savedAt = Date(timeIntervalSinceNow: -86_400)
+            AgentPaneRecentChats.record(old)
+            return old.wireKey
+        }
+        let key = chat("old"), older = chat("older"), phone = try await allowedPhone()
 
+        // A key that has expired isn't read.
+        await save("sk-test-0000", expires: Date(timeIntervalSinceNow: -60))
+        phone.ask(.watch(chat: older, have: nil, most: 10))
+        _ = await waitUntil(timeout: 8) { phone.chatNow?.entries.contains { $0.text.contains("Fed") } == true }
+        XCTAssertEqual(phone.chatNow?.entries.contains { $0.text.contains("Fed") }, true, "a look opens it")
+        phone.ask(.unwatch(chat: older))
+
+        await save("sk-test-1234", expires: nil)
+        let before = rig.launcher.clients.count
         phone.ask(.watch(chat: key, have: nil, most: 10))
         _ = await waitUntil(timeout: 8) { phone.chatNow?.entries.first?.text.contains("Touch ID") == true }
         XCTAssertEqual(phone.chatNow?.entries.first?.text.contains("Touch ID"), true, phone.chatNow?.entries.first?.text ?? "nothing")
@@ -1746,6 +1761,7 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 8) { phone.chatNow?.entries.contains { $0.text.contains("You said: And the roses") } == true }
         XCTAssertEqual(phone.answer(to: "go"), .some(nil))
         XCTAssertEqual(rig.launcher.clients.count, before + 1)
+        XCTAssertEqual(rig.launcher.profiles.last, profile)
     }
 
     /// (iPhone, 2026-12-25) Model, mode, thinking and folder are picked on the phone: the agent's own lists, and never the mode that asks nobody.

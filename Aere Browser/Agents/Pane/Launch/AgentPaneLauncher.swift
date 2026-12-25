@@ -456,11 +456,8 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         let store = await MainActor.run { AgentCredentials.shared.store }
         let accounts = await store.accounts(profileID: profile)
         var keys: [AgentProvider: String] = [:]
-        let now = Date()
-        reading: for provider in AgentOpenCodeEnvironment.missingKeyProviders(inherited: inherited) {
-            for account in AgentAccountCatalog.keyAccounts(for: provider) {
-                guard let info = accounts.first(where: { $0.provider == provider && $0.account == account }),
-                      info.expiresAt.map({ $0 > now }) ?? true else { continue }
+        reading: for (provider, names) in savedKeys(in: accounts, inherited: inherited) {
+            for account in names {
                 // Listed but not readable: the person cancelled the confirmation (or the Keychain refused). Ask no more.
                 guard let credential = await store.credential(provider: provider, account: account, profileID: profile) else {
                     break reading
@@ -482,9 +479,23 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         return AgentOpenCodeEnvironment.additions(inherited: inherited, keys: keys, localModel: local, localModelKey: localKey)
     }
 
-    /// Whether starting OpenCode may read a saved key, which asks the person to confirm it. Finding out asks nothing.
+    /// The saved keys OpenCode gets, in the order they are tried: none for a variable that is set already, and none that has expired.
+    nonisolated private static func savedKeys(in accounts: [AgentAccountInfo], inherited: [String: String]) -> [(AgentProvider, [String])] {
+        let now = Date()
+        return AgentOpenCodeEnvironment.missingKeyProviders(inherited: inherited).compactMap { provider in
+            let names = AgentAccountCatalog.keyAccounts(for: provider).filter { name in
+                accounts.contains { $0.provider == provider && $0.account == name && ($0.expiresAt.map { $0 > now } ?? true) }
+            }
+            return names.isEmpty ? nil : (provider, names)
+        }
+    }
+
+    /// Whether starting OpenCode reads a saved key (`openCodeAdditions`), which asks the person to confirm it. Finding out asks nothing. Once
+    /// the agents have been looked for: before that the person's own environment isn't known.
     static func readsSavedKeys(profileID: UUID) async -> Bool {
-        await AgentCredentials.shared.store.accounts(profileID: profileID).contains { $0.provider != .localModel || $0.metadata["hasKey"] == "1" }
+        let inherited = agentEnvironment(login: shared.loginEnvironment, loginPath: shared.detection?.loginPath)
+        let accounts = await AgentCredentials.shared.store.accounts(profileID: profileID)
+        return !savedKeys(in: accounts, inherited: inherited).isEmpty || accounts.first { $0.provider == .localModel }?.metadata["hasKey"] == "1"
     }
 
     nonisolated static func client(for launch: AgentChatLaunch, projectFolder: URL?) -> any AgentChatClient {
