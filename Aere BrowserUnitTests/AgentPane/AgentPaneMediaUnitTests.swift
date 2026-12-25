@@ -7,6 +7,7 @@
 //
 
 import AppKit
+import os
 import XCTest
 @testable import AereAgentKit
 @testable import Aere_Browser
@@ -234,6 +235,62 @@ final class AgentPaneMediaUnitTests: AereUnitTestCase {
         XCTAssertTrue(isFound)
         XCTAssertEqual(tile.toolTip, "Song   music.apple.com\nsound-aere-test.com")
         XCTAssertEqual(tile.accessibilityLabel(), "Song   music.apple.com, sound-aere-test.com")
+        let linked = AgentPaneMediaTile(item: item("https://pictures-aere-test.com/a.png", "Photo", link: "https://shop-aere-test.com/"), desk: chat.media)
+        XCTAssertEqual(linked.toolTip, "Photo\nshop-aere-test.com")
+        linked.load()
+        let asks = await waitUntil(timeout: 5, pollIntervalMilliseconds: 20) { linked.found == .asks }
+        XCTAssertTrue(asks)
+        XCTAssertEqual(linked.toolTip, "Photo\npictures-aere-test.com", "a press asks the picture's host, not the link's")
+    }
+
+    /// An agent that takes messages and says nothing.
+    private final class QuietAgent: AgentChatClient, @unchecked Sendable {
+        let events = AsyncStream<AgentChatEvent> { _ in }
+        let sendsTurnEnded = false
+        func start() async throws -> AgentChatAgentInfo { .init(name: "quiet", version: nil, acceptsImages: false, acceptsEmbeddedContext: false) }
+        func newSession(_ options: AgentChatSessionOptions) async throws -> String { "s" }
+        func prompt(_ content: [AgentChatContent]) async throws -> AgentChatStopReason { .endTurn }
+        func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async {}
+        func cancel() async {}
+        func close() async {}
+    }
+
+    func testAPictureItsSiteSendsElsewhereIsAskedForOnceAndThenWaitsForAPress() async {
+        let chat = makeChat(), asked = OSAllocatedUnfairLock(initialState: [String]()), png = png
+        chat.becomeReadyForTests(QuietAgent(), info: AgentChatAgentInfo(name: "quiet", version: nil, acceptsImages: false, acceptsEmbeddedContext: false))
+        let read = "https://shop-aere-test.com/k.png", written = "https://photos-aere-test.com/me.png"
+        chat.media.fetch = { url, want in
+            asked.withLock { $0.append(url.absoluteString) }
+            let next = URL(string: url.absoluteString == read ? "https://elsewhere-aere-test.com/k.png" : "https://photos-aere-test.com/me.png?signature=abc")!
+            return want.follows(next) ? .page(png, contentType: "image/png", finalURL: next, truncated: false) : .refused(.notWeb)
+        }
+        XCTAssertTrue(chat.send("Look at \(written)", context: [], contextNames: nil))
+        for _ in 0..<3 {
+            chat.handle(.toolCallUpdate(fetch("https://shop-aere-test.com/", read)))
+            for address in [read, written] {
+                let found = await chat.media.find(item(address))
+                XCTAssertEqual(found, .asks, address)
+            }
+        }
+        XCTAssertEqual(asked.withLock { $0 }, [read, written], "a finished step asks for nothing again")
+        for address in [read, written] {
+            chat.media.allow(item(address))
+            guard case .file(_, .png) = await chat.media.find(item(address)) else { XCTFail(address); continue }
+        }
+        XCTAssertEqual(asked.withLock { $0.count }, 4)
+    }
+
+    func testWhatTookTooLongIsLookedAtAgainOnlyAfterAPress() async throws {
+        try png.write(to: folder.appendingPathComponent("a.png"))
+        let chat = makeChat(), slow = item("a.png")
+        chat.media.gaveUp(on: slow)
+        for _ in 0..<2 {
+            chat.handle(.toolCallUpdate(AgentChatToolCall(id: UUID().uuidString, title: "Look", kind: "other", status: .completed)))
+            let found = await chat.media.find(slow)
+            XCTAssertEqual(found, .missing)
+        }
+        chat.media.lookAfresh(slow)
+        guard case .file(_, .png) = await chat.media.find(slow) else { return XCTFail("not found after a press") }
     }
 
     func testWhatThePersonWroteCountsButNotAnAgentsReplayOrPastedText() {
@@ -463,9 +520,9 @@ final class AgentPaneMediaUnitTests: AereUnitTestCase {
 
     func testWorkThatNeverEndsGivesItsPlaceBack() async {
         let gate = AgentPaneMediaGate(1)
-        let late = await gate.run(atMost: 0.05, orElse: "late") { try? await Task.sleep(for: .seconds(30)); return "never" }
-        let next = await gate.run(atMost: 5, orElse: "late") { "done" }
-        XCTAssertEqual([late, next], ["late", "done"])
+        let late = await gate.run(atMost: 0.05) { try? await Task.sleep(for: .seconds(30)); return "never" }
+        let next = await gate.run(atMost: 5) { "done" }
+        XCTAssertEqual([late, next], [nil, "done"])
     }
 
     func testAgentsAreToldWhatAChatShows() {
