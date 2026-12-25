@@ -80,7 +80,8 @@ extension AgentPaneE2ETests {
             if case .user(let text, _) = entry.kind { text } else { nil }
         })
         XCTAssertTrue(note.contains("What it was asked:\nrename the export button"), note)
-        XCTAssertEqual(note.components(separatedBy: "Picking up from").count, 2, note)
+        // (The stand-in agent repeats what it got, so the note's first line can come again further down.)
+        XCTAssertTrue(note.hasPrefix("Picking up from \"rename the export button\" (Codex)."), note)
         XCTAssertEqual(back.title, first.title)
         let backMCP = try projectMCP(back)
         let all = await projectCall(backMCP, EarlierChatTool.name)
