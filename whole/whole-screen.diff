@@ -1,0 +1,98 @@
+diff --git a/phone/Aere Browser/BrowserModel.swift b/phone/Aere Browser/BrowserModel.swift
+index 8f639fd3..1a1b3dbf 100644
+--- a/phone/Aere Browser/BrowserModel.swift	
++++ b/phone/Aere Browser/BrowserModel.swift	
+@@ -666,6 +666,7 @@ final class BrowserModel {
+                 $0.open(URL(string: address), title: title)
+             }
+         }
++        if let site = UserDefaults.standard.string(forKey: "site") { browser.change { _ = $0.open(URL(string: "https://" + site), title: site) } }
+         if name == "folders" || name == "sorted" {
+             for (title, address) in [("Sourdough", "https://en.wikipedia.org/wiki/Sourdough"), ("Teapot", "https://en.wikipedia.org/wiki/Teapot")] { browser.change { _ = $0.open(URL(string: address), title: title) } }
+             _ = await browser.feeds.add("https://news.example/feed.xml", in: sidebar.current)
+diff --git a/phone/Aere Browser/BrowserRoot.swift b/phone/Aere Browser/BrowserRoot.swift
+index 5e61f8cc..49d7d4a1 100644
+--- a/phone/Aere Browser/BrowserRoot.swift	
++++ b/phone/Aere Browser/BrowserRoot.swift	
+@@ -19,6 +19,7 @@ struct BrowserRoot: View {
+             .accessibilityHidden(isFirstRun)
+             .overlay { if let firstRun = model.firstRun { BrowserFirstRunView(firstRun: firstRun) } }
+             .environment(model)
++            .modifier(WholeScreen())
+             .findsHomeRoom()
+             .findsClockCorner()
+             // A Mac changed something, or the person did.
+@@ -129,3 +130,56 @@ extension View {
+     /// Said less loudly, on a Space's color. (`soft` is for paper.)
+     func softOnSpace() -> some View { foregroundStyle(Color.ink.opacity(0.8)) }
+ }
++
++// MARK: - A try: the page across the whole screen (iPhone Duo)
++
++/// `-whole 1`: no clock, and no strip. `2`: only no clock. `3`: only no strip. `4`: as 1, and the clock comes back while the tabs are up or no page is open.
++enum Whole {
++    nonisolated static var kind: Int { UserDefaults.standard.integer(forKey: "whole") }
++    static var hidesClock: Bool {
++        let model = BrowserModel.shared
++        return kind == 1 || kind == 2 || kind == 4 && !model.isLifted && model.page != nil
++    }
++}
++
++private struct WholeScreen: ViewModifier {
++    func body(content: Content) -> some View {
++        let kind = Whole.kind, hides = Whole.hidesClock
++        if #available(iOS 27.1, *) {
++            content.statusBarHidden(hides)
++                .toolbarVerticalBehavior(kind == 1 || kind == 3 || kind == 4 ? .disabled : .automatic)
++                .modifier(WholeNumbers())
++                .onChange(of: hides) { NotificationCenter.default.post(name: .wholeChanged, object: nil) }
++        } else {
++            content.statusBarHidden(hides)
++        }
++    }
++}
++
++/// Writes down what iOS says of the screen.
++@available(iOS 27.1, *)
++private struct WholeNumbers: ViewModifier {
++    @Environment(\.toolbarVerticalEdge) private var edge
++    func body(content: Content) -> some View {
++        content.background {
++            // The safe area is seen from outside of `ignoresSafeArea`, the places from inside.
++            GeometryReader { outer in
++                let safe = outer.safeAreaInsets
++                Color.clear.onGeometryChange(for: String.self) { all in
++                    func place(_ frame: CGRect) -> String { "(\(Int(frame.minX)),\(Int(frame.minY)) \(Int(frame.width))x\(Int(frame.height)))" }
++                    return "size \(Int(all.size.width))x\(Int(all.size.height)) occlusion \(all.reservedRegions(kind: .occlusion).map { place($0.frame) }) division \(all.reservedRegions(kind: .division).map { place($0.frame) })"
++                } action: { words in
++                    write("kind \(Whole.kind) \(words) safe t\(Int(safe.top)) l\(Int(safe.leading)) b\(Int(safe.bottom)) r\(Int(safe.trailing)) edge \(edge.map { "\($0)" } ?? "none")")
++                }
++                .ignoresSafeArea()
++            }
++            .accessibilityHidden(true)
++        }
++    }
++    private func write(_ line: String) {
++        let url = URL(filePath: "/tmp/aere-phone-look-dd/whole.log"), old = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
++        try? (old + line + "\n").write(to: url, atomically: true, encoding: .utf8)
++    }
++}
++
++extension Notification.Name { static let wholeChanged = Notification.Name("wholeChanged") }
+diff --git a/phone/Aere Browser/ClockWindow.swift b/phone/Aere Browser/ClockWindow.swift
+index c4663bff..1d49453c 100644
+--- a/phone/Aere Browser/ClockWindow.swift	
++++ b/phone/Aere Browser/ClockWindow.swift	
+@@ -51,5 +51,12 @@ final class ClockHolder: UIView {
+ private final class ClockAnswer: UIViewController {
+     var style = UIStatusBarStyle.default
+     override var preferredStatusBarStyle: UIStatusBarStyle { style }
++    override var prefersStatusBarHidden: Bool { Whole.hidesClock }
++    override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
++    override func viewDidLoad() {
++        super.viewDidLoad()
++        NotificationCenter.default.addObserver(self, selector: #selector(wholeChanged), name: .wholeChanged, object: nil)
++    }
++    @objc private func wholeChanged() { UIView.animate(withDuration: 0.25) { self.setNeedsStatusBarAppearanceUpdate() } }
+     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .allButUpsideDown }
+ }
