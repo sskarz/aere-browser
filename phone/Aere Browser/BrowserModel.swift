@@ -956,9 +956,14 @@ final class BrowserModel {
             if name == "sorted" { sortTabs() }
         }
         if name == "work" { go(to: sidebar.spaces[1].id) }
+        if name == "many" {
+            browser.change { for number in 1...100 { $0.open(URL(string: "https://example.com/\(number)"), title: number % 10 == 0 ? "\(number) " + String(repeating: "A very long title that goes on. ", count: 8) : number % 10 == 5 ? "\(number) \u{0645}\u{0642}\u{0627}\u{0644} \u{0637}\u{0648}\u{064A}\u{0644}" : "Tab \(number)", behind: true) } }
+        }
+        // Any page there is: `-open <address>`.
+        if let url = UserDefaults.standard.string(forKey: "open").flatMap(URL.init(string:)) { browser.change { _ = $0.open(url) } }
         showSelected()
         switch name {
-        case "tabs", "work", "folders", "sorted": screen = .tabs
+        case "tabs", "work", "folders", "sorted", "many": screen = .tabs
         case "private": newPrivateTab(); open(URL(string: "https://example.com")!)
         case "space": screen = .tabs; newSpace()
         case "closed": screen = .tabs; clearToday()
