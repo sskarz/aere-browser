@@ -18,6 +18,11 @@ final class FakeMac: @unchecked Sendable {
         /// It does what it is asked but says nothing back.
         var isMute = false
         var projects: [RemoteProject] = []
+        /// Outside projects. Nil: an Aere that says none to a phone.
+        var plain: [RemoteThread]? = nil
+        var agents: [RemoteAgent]? = nil
+        /// What it says to the next press instead of doing it.
+        var refusal: String? = nil
         var chats: [UUID: RemoteChat] = [:]
         /// Nil: an Aere from before alerts.
         var offer: RemoteAlertOffer? = nil
@@ -78,6 +83,11 @@ final class FakeMac: @unchecked Sendable {
             case .watch(let id, _, let most): if let chat = kept.chats[id] { line.send(.chat(most.map { chat.ending($0) } ?? chat)) } else { line.send(.gone(chat: id)) }
             default:
                 guard let id = request.pressID else { return }
+                if let refusal = kept.refusal {
+                    kept.refusal = nil
+                    line.send(.done(id: id, problem: refusal))
+                    return
+                }
                 if done[id] == nil {
                     actions.append(id)
                     if case .register(_, let key) = request { kept.keys = [key] }
@@ -132,7 +142,7 @@ final class FakeMac: @unchecked Sendable {
                     }
                     device = id
                     say(.line(RemoteWire.line(RemoteGreeting.welcome(app: "1"))))
-                    send(.projects(RemoteProjects(mac.kept.projects)))
+                    send(.projects(RemoteProjects(mac.kept.projects, agents: mac.kept.agents, chats: mac.kept.plain)))
                     mac.kept.offer.map { send(.alerts($0)) }
                 }
             }

@@ -100,7 +100,7 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     /// `path`: nil: where to begin. Only where `RemoteProjects.agents` is said.
     case folders(id: String, path: String?)
     /// A chat of its own there, outside projects. `chat`: its key, made here, so that it is made once and can be opened at once.
-    /// Only where `RemoteProjects.chats` is said.
+    /// Only where `RemoteProjects.chats` is said. A phone starts it without a folder.
     case newChat(id: String, chat: UUID, folder: String?, agent: String?, text: String)
     /// (A phone) Tell it, or not any more, when an agent needs the person while the app is closed. `account`: whose iCloud the phone
     /// uses (`RemoteAlertAccount`), since an alert only gets to the same person's. Only after `RemoteEvent.alerts` said it is possible.
@@ -273,7 +273,9 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     /// What that Mac is and where it is to be found. Nil: an Aere from before the direct connection.
     public var about: RemoteAbout?
     /// The chats there outside projects, the newest first (`RemoteWire.noProject`). Nil: an Aere from before that.
+    /// To a phone only when one came, went or moved: otherwise nil is as before, and `changedChats` has the rows that say something else now.
     public var chats: [RemoteThread]?
+    public var changedChats: [RemoteThread]?
     public init(_ projects: [RemoteProject], opensPorts: Bool? = nil, agents: [RemoteAgent]? = nil, linuxProgram: String? = nil, looksForAgents: Bool? = nil,
                 about: RemoteAbout? = nil, chats: [RemoteThread]? = nil, addresses: [String]? = nil) {
         self.addresses = addresses
@@ -284,6 +286,22 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
         self.agents = agents
         self.linuxProgram = linuxProgram
         self.looksForAgents = looksForAgents
+    }
+
+    /// What a phone that knows `known` still has to hear of the chats.
+    public mutating func leaveOutChats(known: [RemoteThread]?) {
+        guard let known, let now = chats, known.map(\.id) == now.map(\.id) else { return }
+        let changed = zip(known, now).filter { $0 != $1 }.map(\.1)
+        chats = nil
+        changedChats = changed.isEmpty ? nil : changed
+    }
+
+    /// The chats after this was said to one that had `known`.
+    public func chats(after known: [RemoteThread]?) -> [RemoteThread]? {
+        if let chats { return chats }
+        guard let changedChats else { return known }
+        let new = Dictionary(changedChats.map { ($0.id, $0) }) { $1 }
+        return known?.map { new[$0.id] ?? $0 }
     }
 }
 

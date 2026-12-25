@@ -195,7 +195,8 @@ final class RemoteHostConnection {
         if isPhone {
             offerAlerts()
             sayWhereThisMacIs()
-        } else { Task { await RemoteHostProjects.lookForAgents() } }
+        }
+        Task { await RemoteHostProjects.lookForAgents() }
         host?.followPullStates()
     }
 
@@ -255,16 +256,19 @@ final class RemoteHostConnection {
 
     func show(_ projects: RemoteProjects) {
         guard projects != lastProjects || addresses != nil else { return }
-        let had = lastProjects?.projects.reduce(into: [UUID: String?]()) { $0[$1.id] = $1.icon } ?? [:]
+        let hadChats = lastProjects?.chats, had = lastProjects?.projects.reduce(into: [UUID: String?]()) { $0[$1.id] = $1.icon } ?? [:]
         lastProjects = projects
-        guard isPhone else { return send(.projects(projects)) }
+        guard isPhone else {
+            var some = projects
+            some.chats = projects.chats.map { Array($0.prefix(RemoteHostChats.maxChatsForMacs)) }
+            return send(.projects(some))
+        }
         // The list goes out with every change of a thread: a phone on the road gets each picture once.
         var light = projects
         light.opensPorts = nil
         light.addresses = addresses
         addresses = nil
-        light.agents = nil
-        light.chats = nil
+        light.leaveOutChats(known: hadChats)
         // One that comes directly has to find this Mac again, also from elsewhere.
         if !isDirect { light.about = nil }
         for index in light.projects.indices where had[light.projects[index].id] == .some(light.projects[index].icon) { light.projects[index].icon = nil }

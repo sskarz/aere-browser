@@ -35,7 +35,8 @@ enum RemoteHostChats {
            about: RemoteDirectCenter.shared.about, chats: plain())
     }
 
-    static let maxChats = 20
+    /// The chats outside projects that travel: to a phone, which has no other list of them, and to a Mac (`RemoteHostConnection.show`).
+    static let maxChats = 200, maxChatsForMacs = 20
 
     /// The chats outside projects: those that are open here, then those that were lately.
     private static func plain() -> [RemoteThread] {
@@ -50,7 +51,7 @@ enum RemoteHostChats {
         }
         let rest = ProjectSpaces.savedChats().prefix(maxChats).map { saved in
             let name = AereAgent(kind: saved.kind).displayName
-            return RemoteThread(id: saved.wireKey, title: saved.title ?? name, agent: saved.kind.rawValue, agentName: name, since: saved.savedAt)
+            return RemoteThread(id: saved.wireKey, title: ProjectSpaces.recentTitle(saved), agent: saved.kind.rawValue, agentName: name, since: saved.savedAt)
         }
         return Array((open.sorted { ($0.since ?? .distantPast) > ($1.since ?? .distantPast) } + rest).prefix(maxChats))
     }
@@ -103,7 +104,7 @@ enum RemoteHostChats {
     enum Found {
         case live(AgentPaneChat)
         case saved(ProjectChatRecord)
-        /// Outside projects, and not open here now. Its messages are with its agent.
+        /// Outside projects, and not open here now. Its messages are with its agent, which brings them back.
         case asleep(AgentPaneLastChat)
     }
 
@@ -141,10 +142,12 @@ enum RemoteHostChats {
             return RemoteChat(id: key, project: record.projectID, revision: 1, state: state, entries: entries).fitted()
         case .asleep(let saved):
             let agentName = AereAgent(kind: saved.kind).displayName
-            let state = RemoteChatState(title: saved.title ?? agentName, agent: saved.kind.rawValue, agentName: agentName, status: RemoteOut.status(.resting),
-                                        line: "Asleep \u{00B7} a message wakes it")
+            // Whoever looks at it gets it opened (`RemoteHost.watch`): what was said comes with that.
+            let problem = RemoteHostProjects.openProblem(of: key)
+            let state = RemoteChatState(title: ProjectSpaces.recentTitle(saved), agent: saved.kind.rawValue, agentName: agentName,
+                                        status: RemoteOut.status(problem == nil ? .starting : .resting), line: problem == nil ? "Opening\u{2026}" : "Asleep")
             return RemoteChat(id: key, project: RemoteWire.noProject, revision: 1, state: state,
-                              entries: [RemoteEntry(id: 0, kind: "notice", text: "What was said here comes back when you write to it.")])
+                              entries: problem.map { [RemoteEntry(id: 0, kind: "notice", text: $0)] } ?? [])
         case nil: return nil
         }
     }

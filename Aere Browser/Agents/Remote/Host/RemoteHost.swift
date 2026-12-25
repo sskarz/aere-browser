@@ -64,7 +64,7 @@ final class RemoteHost {
 
         /// What an Allow lets it do.
         @MainActor var powers: String {
-            isPhone ? "It can then read chats, send messages, stop agents and answer their questions. Allowing something for good still happens only here."
+            isPhone ? "It can then read and start chats, send messages, stop agents and answer their questions. Allowing something for good still happens only here."
                 : isDirect ? "Each Mac can then open the other\u{2019}s projects and chats, look through its folders, start projects, answer agents and open sites that run there."
                 : "It can then open this Mac\u{2019}s projects and chats, look through its folders, start projects, answer agents and open sites that run here."
         }
@@ -502,6 +502,7 @@ final class RemoteHost {
     /// `connection` looks at `key` from now on. `mark`: what it has of it already.
     func watch(_ key: UUID, from mark: RemoteMark?, on connection: RemoteHostConnection) {
         unwatchedSince[key] = nil
+        if case .asleep(let saved) = RemoteHostChats.find(key) { RemoteHostProjects.open(saved) }
         // First everyone is brought up to now; `connection` isn't among them yet.
         refresh(key)
         connection.startWatching(key)

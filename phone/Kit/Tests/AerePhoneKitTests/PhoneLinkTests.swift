@@ -474,4 +474,98 @@ final class PhoneLinkTests: XCTestCase {
         link.wake()
         await wait("no key") { link.state == .trouble(.keyRefused) }
     }
+
+    // MARK: Chats outside projects
+
+    private func plain(_ title: String, _ group: String = "idle", id: UUID = UUID()) -> RemoteThread { RemoteThread(id: id, title: title, agent: "claude", agentName: "Claude Code", group: group) }
+
+    /// They are kept like projects, and only what changed is said again.
+    @MainActor func testChatsOutsideProjects() async throws {
+        let mac = FakeMac(), link = known(mac), trip = plain("Trip"), taxes = plain("Taxes")
+        mac[\.plain] = [trip, taxes]
+        XCTAssertNil(link.plainChats, "not said yet")
+        link.wake()
+        await wait("chats") { link.plainChats?.map(\.title) == ["Trip", "Taxes"] }
+        XCTAssertEqual(link.thread(taxes.id)?.title, "Taxes")
+        XCTAssertTrue(link.needs.isEmpty)
+
+        var asks = taxes
+        (asks.group, asks.line) = ("needsYou", "Asks: rm receipts")
+        var news = RemoteProjects([site()], chats: [trip, asks])
+        news.leaveOutChats(known: [trip, taxes])
+        XCTAssertNil(news.chats)
+        XCTAssertEqual(news.changedChats, [asks])
+        mac.send(.projects(news))
+        await wait("asks") { link.needs.map(\.id) == [taxes.id] }
+        XCTAssertNil(link.needs[0].project)
+        XCTAssertEqual(link.needs[0].projectID, RemoteWire.noProject)
+        XCTAssertEqual(link.plainChats, [trip, asks])
+
+        news = RemoteProjects([site()], chats: [trip, asks])
+        news.leaveOutChats(known: [trip, asks])
+        XCTAssertNil(news.changedChats)
+        mac.send(.projects(news))
+        news = RemoteProjects([site()], chats: [asks])
+        news.leaveOutChats(known: [trip, asks])
+        XCTAssertEqual(news.chats, [asks], "one went: the whole list")
+        mac.send(.projects(news))
+        await wait("one less") { link.plainChats == [asks] }
+
+        link.sleep()
+        let kept = try JSONDecoder().decode(PhoneMac.self, from: JSONEncoder().encode(link.kept))
+        XCTAssertEqual(PhoneLink(kept, world: mac.world()).plainChats?.map(\.id), [taxes.id], "there while the Mac is away")
+    }
+
+    /// An Aere from before that: the app can tell it from a Mac without chats.
+    @MainActor func testAnOlderMacSaysNoChats() async {
+        let mac = FakeMac(), link = known(mac)
+        link.wake()
+        await wait("projects") { link.isFresh }
+        XCTAssertNil(link.plainChats)
+        XCTAssertNil(link.agents)
+    }
+
+    /// It is in the list at once under the id it keeps, also when its page is opened before that Mac has it.
+    @MainActor func testANewChatIsThereAtOnce() async {
+        let mac = FakeMac(), link = known(mac), old = plain("Trip")
+        mac[\.plain] = [old]
+        mac[\.agents] = [RemoteAgent(kind: "codex", name: "Codex")]
+        link.wake()
+        await wait("agents") { link.agents?.count == 1 }
+        mac[\.isMute] = true
+        let id = link.startChat(agent: "codex", text: " Water the ferns\nevery day ")
+        link.watch(id)
+        XCTAssertEqual(link.plainChats?.map(\.id), [id, old.id])
+        XCTAssertEqual(link.thread(id)?.agentName, "Codex")
+        XCTAssertEqual(link.thread(id)?.group, "working")
+        await wait("asked") { mac.requests.contains { if case .newChat(_, id, nil, "codex", "Water the ferns\nevery day") = $0 { true } else { false } } }
+        try? await Task.sleep(for: .milliseconds(30))
+        XCTAssertFalse(link.gone.contains(id), "it is only on its way")
+
+        mac.send(.projects(RemoteProjects([site()], chats: [plain("Water the ferns", "working", id: id), old])))
+        await wait("listed once") { link.plainChats?.map(\.title) == ["Water the ferns", "Trip"] }
+    }
+
+    /// It didn't start: its message can be sent again or changed, and still starts that chat.
+    @MainActor func testANewChatThatDidntStart() async {
+        let mac = FakeMac(), link = known(mac)
+        mac[\.plain] = []
+        link.wake()
+        await wait("on") { link.isFresh }
+        func starts() -> [String] { mac.requests.compactMap { if case .newChat(_, _, _, _, let text) = $0 { text } else { nil } } }
+        mac[\.refusal] = "No agent is ready on that Mac."
+        let id = link.startChat(agent: nil, text: "Hello")
+        await wait("refused") { link.undelivered.first?.problem == "No agent is ready on that Mac." }
+        XCTAssertEqual(link.plainChats?.map(\.line), ["Not sent"])
+        mac[\.refusal] = "Still none."
+        link.sendAgain(link.undelivered[0].id)
+        await wait("refused again") { link.undelivered.first?.problem == "Still none." }
+        link.edit(link.undelivered[0].id)
+        XCTAssertEqual(link.draft(project: RemoteWire.noProject, chat: id), "Hello")
+        link.send("Hello there", project: RemoteWire.noProject, chat: id)
+        await wait("it has it") { starts() == ["Hello", "Hello", "Hello there"] }
+        link.send("And more", project: RemoteWire.noProject, chat: id)
+        await wait("a message like any other") { mac.requests.contains { if case .send(_, RemoteWire.noProject, id, "And more") = $0 { true } else { false } } }
+        XCTAssertEqual(starts().count, 3)
+    }
 }

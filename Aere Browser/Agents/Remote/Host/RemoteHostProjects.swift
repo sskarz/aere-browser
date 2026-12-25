@@ -147,13 +147,43 @@ enum RemoteHostProjects {
     static func wake(_ saved: AgentPaneLastChat, for text: String) async -> String? {
         guard let pane = RemoteHostActions.pane(for: nil) else { return RemoteHostActions.noWindow }
         guard await pane.findAgents(within: 15) else { return "That Mac is still looking for its agents. Try again in a moment." }
+        // Opened meanwhile, by a look at it from there (`open`) or by the person here.
+        if case .live(let chat) = RemoteHostChats.find(saved.wireKey) { return RemoteHostActions.write(text, to: chat) }
         guard !AgentPaneController.all.contains(where: { $0.chatHolding(saved.sessionID) != nil }) else { return "That chat is being opened. Try again in a moment." }
         guard let choice = pane.readyChoices.first(where: { $0.kind == saved.kind }) else { return "\(AereAgent(kind: saved.kind).displayName) isn't set up on that Mac any more." }
         return pane.startChat(choice, resume: saved.resume, firstMessage: (text, nil), shows: false, profileID: saved.profileID) == nil ? RemoteHostActions.couldNotStart : nil
     }
 
+    /// Being opened, or why it can't be.
+    private enum Opening { case underWay, failed(String) }
+    private static var openings: [UUID: Opening] = [:]
+    static func openProblem(of key: UUID) -> String? { if case .failed(let why)? = openings[key] { why } else { nil } }
+
+    /// Somebody looks at it from afar. As a press on its row here: its agent brings back what was said, and no window comes forward.
+    static func open(_ saved: AgentPaneLastChat) {
+        let key = saved.wireKey
+        if case .underWay? = openings[key] { return }
+        openings[key] = .underWay
+        Task { @MainActor in
+            let problem = await start(saved)
+            openings[key] = problem.map { .failed($0) }
+            // Those who look at it hear why. (A chat that opens says so itself.)
+            if problem != nil { RemoteHost.shared.projectsChanged() }
+        }
+    }
+
+    private static func start(_ saved: AgentPaneLastChat) async -> String? {
+        guard let pane = RemoteHostActions.pane(for: nil) else { return RemoteHostActions.noWindow }
+        guard await pane.findAgents(within: 15) else { return "That Mac is still looking for its agents. Try again in a moment." }
+        // Opened, deleted or closed there meanwhile.
+        guard case .asleep = RemoteHostChats.find(saved.wireKey), !AgentPaneController.all.contains(where: { $0.chatHolding(saved.sessionID) != nil }) else { return nil }
+        guard let choice = pane.readyChoices.first(where: { $0.kind == saved.kind }) else { return "\(AereAgent(kind: saved.kind).displayName) isn\u{2019}t set up on that Mac any more." }
+        return pane.startChat(choice, resume: saved.resume, shows: false, profileID: saved.profileID) == nil ? RemoteHostActions.couldNotStart : nil
+    }
+
     static func resetForTests() {
         agents = nil
+        openings = [:]
         homeOverride = nil
     }
 }

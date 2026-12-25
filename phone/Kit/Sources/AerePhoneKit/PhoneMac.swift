@@ -21,6 +21,8 @@ public struct PhoneMac: Codable, Equatable, Identifiable, Sendable {
     public var kind: String?
     /// As it last said, to show while it can't be reached.
     public var projects: [RemoteProject]
+    /// Its chats outside projects, the one used last first. Nil: its Aere doesn't say them to a phone yet.
+    var chats: [RemoteThread]?
     /// When that was last true.
     public var seen: Date?
     /// The name of the key its alerts open with (`RemoteAlertKey.name`). Nil: it sends this phone none.
@@ -71,12 +73,15 @@ public struct PhoneMac: Codable, Equatable, Identifiable, Sendable {
     var keyName: String { "ssh:" + id.uuidString.lowercased() }
 }
 
-/// A thread (or a project's coordinator) that waits for the person.
+/// A thread, a project's coordinator or a chat outside projects that waits for the person.
 public struct PhoneNeed: Equatable, Identifiable, Sendable {
     public var mac: UUID
-    public var project: RemoteProject
+    /// Nil: outside projects.
+    public var project: RemoteProject?
     public var thread: RemoteThread
     public var id: UUID { thread.id }
+    /// What its chat is sent to and watched with.
+    public var projectID: UUID { project?.id ?? RemoteWire.noProject }
     /// It has a page of its own to answer on. Otherwise (it stopped with an error, or its browser waits for a site) the chat says more.
     public var isQuestion: Bool { thread.question != nil }
 }

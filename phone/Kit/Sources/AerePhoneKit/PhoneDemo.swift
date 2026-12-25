@@ -14,6 +14,7 @@ import Foundation
 public final class PhoneDemo: @unchecked Sendable {
     private static let project = UUID(), bakery = UUID(), server = UUID()
     private static let lead = UUID(), t3 = UUID(), t4 = UUID(), bakeryLead = UUID(), serverLead = UUID()
+    private static let trip = UUID(), taxes = UUID(), fonts = UUID()
 
     private let queue = DispatchQueue(label: "aere.phone.demo")
     private let identity = RemoteIdentity()
@@ -22,6 +23,8 @@ public final class PhoneDemo: @unchecked Sendable {
     private var line: Line?
     private var isInstalled = false
     private let start = Date()
+    /// Those outside projects, the one used last first, and since when.
+    private var plain: [(id: UUID, since: Date)] = [(trip, 25.0), (taxes, 1_560), (fonts, 8_640)].map { ($0.0, Date().addingTimeInterval(-60 * $0.1)) }
     private var said: RemoteProjects?
 
     @MainActor public static func macs() -> PhoneMacs {
@@ -85,6 +88,20 @@ public final class PhoneDemo: @unchecked Sendable {
                 entry(3, "agent", "The test compared with a fixed date. It takes today\u{2019}s now:\n\n```ts\nconst today = new Date().toISOString().slice(0, 10)\nexpect(session.day).toBe(today)\n```\n\nAll 42 tests pass."),
             ]),
             Self.t4: t4, bakeryLead: bakery,
+            trip: chat(trip, RemoteWire.noProject, "A weekend in Porto", status: "ready", [
+                entry(1, "user", "Plan two days in Porto, mostly on foot, with one rainy afternoon."),
+                activity(2, "Searched the web", "Read 5 pages"),
+                entry(3, "agent", "**Saturday:** Ribeira in the morning, then over the bridge to Gaia.\n\n**Sunday:** Foz by the sea. If it rains, the Soares dos Reis museum is open until 18:00."),
+            ]),
+            taxes: chat(taxes, RemoteWire.noProject, "Sort the receipts folder", status: "ready", [
+                entry(1, "user", "Name the receipts in Downloads by date and shop."),
+                activity(2, "Read 31 files", "Renamed 31 files"),
+                entry(3, "agent", "All 31 have a name like `2026-03-14 Bakery.pdf` now. Two had no date, so I left them as they were."),
+            ]),
+            fonts: chat(fonts, RemoteWire.noProject, "Which font is on this poster?", status: "ready", [
+                entry(1, "user", "Which font is in poster.png on the desktop?"),
+                entry(2, "agent", "It looks like **Cooper Black**. The low, round lowercase letters give it away."),
+            ]),
         ]
     }
 
@@ -106,7 +123,11 @@ public final class PhoneDemo: @unchecked Sendable {
                     [thread(Self.t4, "New photo grid", label: "t4", asks: "Asks: npm install sharp", minutes: 2), thread(Self.t3, "Fix the login test", label: "t3", rests: "review", minutes: 50)]),
             project(Self.bakery, "Bakery app", "stamp:heart:ochre", "bakery", thread(Self.bakeryLead, "Bakery app", asks: "How should orders be paid?", minutes: 9)),
             project(Self.server, "Home server", "stamp:bolt:blue", "home-server", thread(Self.serverLead, "Home server", minutes: 0)),
-        ])
+        ], agents: [RemoteAgent(kind: "claude", name: "Claude Code"), RemoteAgent(kind: "codex", name: "Codex")], chats: plain.compactMap { one in
+            guard let state = streams[one.id]?.chat.state, var row = thread(one.id, state.title, minutes: 0) else { return nil }
+            (row.agent, row.agentName, row.since) = (state.agent, state.agentName, one.since)
+            return row
+        })
     }
 
     /// The list goes out when something in it changed.
@@ -127,6 +148,10 @@ public final class PhoneDemo: @unchecked Sendable {
             line?.send(.chat(most.map { chat.ending($0) } ?? chat))
         case .send(let press, let project, let chat, let text):
             done(press)
+            if let chat, let index = plain.firstIndex(where: { $0.id == chat }) {
+                plain.remove(at: index)
+                plain.insert((chat, Date()), at: 0)
+            }
             let key = chat ?? [Self.project: Self.lead, Self.bakery: Self.bakeryLead][project] ?? Self.serverLead
             if streams[key] == nil {
                 streams[key] = RemoteStream(RemoteChat(id: key, project: project, revision: 1, state: RemoteChatState(title: "Home server", agent: "claude", agentName: "Claude Code", isCoordinator: true), entries: []))
@@ -134,6 +159,15 @@ public final class PhoneDemo: @unchecked Sendable {
             }
             say(text, kind: "user", in: key)
             work(in: key, step: "Reading your message", then: "Got it. This Mac is only here to look around with: on yours, an agent would start now.")
+        case .newChat(let press, let chat, _, let agent, let text):
+            done(press)
+            guard streams[chat] == nil else { return }
+            let state = RemoteChatState(title: RemoteNames.oneLine(text, limit: 60), agent: agent ?? "claude", agentName: agent == "codex" ? "Codex" : "Claude Code")
+            streams[chat] = RemoteStream(RemoteChat(id: chat, project: RemoteWire.noProject, revision: 1, state: state, entries: [Self.entry(1, "user", text)]))
+            plain.insert((chat, Date()), at: 0)
+            // It may be on screen already.
+            streams[chat].map { line?.send(.chat($0.chat)) }
+            work(in: chat, step: "Reading your message", then: "Hello! This Mac is only here to look around with: on yours, an agent would start now.")
         case .answer(let press, let chat, _, let option, _):
             done(press)
             guard streams[chat]?.chat.state.ask != nil else { return }
