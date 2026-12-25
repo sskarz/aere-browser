@@ -9,8 +9,8 @@
 //
 //    • a chat that was talked in keeps its own words (`AgentPaneChat.unsentDraft`), also while its Undo shows. Closed and
 //      opened again (⇧⌘T, Recent, History), it has them back (`closed`, by the agent's id of the chat);
-//    • the new chat box ends when the pane is put away, so its words and files wait in the window for the next one: one
-//      place for plain chats, one for each project's new thread;
+//    • the new chat box ends when the pane is put away, so its words and files wait in the window for the next one (a plain
+//      chat's picked folder with them): one place for plain chats, one for each project's new thread;
 //    • a project's coordinator is one per project, whichever chat it is now (another agent, a new one, an Undo).
 //
 //  Only in memory, never on disk: what isn't sent goes when Aere quits. A thread in the project's panel has a box of its own
@@ -47,6 +47,10 @@ final class AgentPaneDrafts {
 
     private var words: [Box: String] = [:]
     private var files: [Box: [AgentPaneCarriedFiles]] = [:]
+    /// The folder picked for what waits in the plain new chat box.
+    var folder: (url: URL, mode: AgentChatWorkplace.Mode)?
+
+    func hasDraft(in box: Box) -> Bool { words[box] != nil || files[box]?.isEmpty == false }
 
     /// `text` as a draft: nil when there is nothing in it.
     nonisolated static func draft(_ text: String) -> String? {
@@ -91,6 +95,7 @@ final class AgentPaneDrafts {
         files.values.joined().forEach { $0.discard() }
         files = [:]
         words = [:]
+        folder = nil
     }
 
     // MARK: Closed chats

@@ -470,6 +470,34 @@ extension AgentPaneE2ETests {
         XCTAssertNil(panes.chat?.projectSpaceID)
     }
 
+    /// (2026-12-25, review) An empty new chat in a picked folder beside a page, then the project's page and back: the line under
+    /// its box said "Add folder" (the picker still had the project's), while the chat worked in the folder.
+    func testANewChatsFolderIsStillSaidAfterAProjectsPage() async throws {
+        _ = paneRig()
+        let folder = try makePlainFolder("Picked Folder")
+        AgentPaneController.testFolderPanelResult = folder
+        addTeardownBlock { MainActor.assumeIsolated { AgentPaneController.testFolderPanelResult = nil } }
+        let (controller, window, space) = try coordinatorPageProject("line-after-page")
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Remember the plan")
+        controller.setProjectSide(.tabs)
+        let panes = controller.agentPaneController
+        if !panes.isOpen { XCTAssertTrue(panePressShortcut(in: window)) }
+        _ = await waitUntil(timeout: 8) { panes.chat?.isNewChat == true && panes.chat?.phase == .ready }
+        panes.chooseFolder()
+        _ = await waitUntil(timeout: 8) { panes.chat?.phase == .ready && panes.chat?.workplace.folder?.lastPathComponent == "Picked Folder" }
+        let box = try XCTUnwrap(panes.chat)
+        XCTAssertEqual(box.workplace.folder?.lastPathComponent, "Picked Folder")
+
+        controller.setProjectSide(.agents)
+        _ = await waitUntil(timeout: 8) { panes.isDesk && panes.chat === coordinator }
+        panes.projectContextChanged()
+        controller.setProjectSide(.tabs)
+        _ = await waitUntil(timeout: 8) { panes.chat === box }
+        XCTAssertTrue(panes.chat === box)
+        XCTAssertEqual(panes.nextWorkplace.folder?.standardizedFileURL, folder.standardizedFileURL)
+        XCTAssertEqual(try paneView(controller).workplaceButton.title, "Picked Folder")
+    }
+
     /// (Review) Two windows on one Space: the other one flips it to Agents with the project open. This one's pane is still
     /// beside its page, so its empty box and its + stay plain.
     func testAPaneBesideAPageStaysPlainWhenAnotherWindowOpensTheProject() async throws {

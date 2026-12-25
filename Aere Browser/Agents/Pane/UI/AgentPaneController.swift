@@ -651,6 +651,8 @@ final class AgentPaneController {
         root.agentPaneWidth = AereSettings.shared.agentPaneWidth
         root.setAgentPane(pane, animated: false)
         giveBackChat()
+        // (The chat can have stayed the same: the line under its box still says the project's folder then.)
+        if view != nil, pickerProjectSpaceID != nil { refreshWorkplace() }
     }
 
     /// (2026-12-16, review) The pane is the person's again after the desk: a project's chat that came on screen there gives
@@ -1348,11 +1350,12 @@ final class AgentPaneController {
         }
         // (Review) The picker still has a project's folder after a switch to an ordinary Space: it goes first, so a chat here never works in the project without being one of its threads.
         if workplace == nil, resume == nil { leaveProjectFolderOutsideProjects() }
+        if workplace == nil, resume == nil, project == nil, currentProject == nil, isNewChatBox { bringFolderBack() }
         if project == nil, currentProject == nil { threadBoxRequested = false }  // (2026-12-16, review) no project to be a thread of
         // (Review) Picked while "Work in" is still looking at its folder: wait for the answer, so a chat meant to have
         // its own copy never starts in the project itself. (The mode is remembered only when the person presses it.)
         if workplace == nil, resume == nil, workplacePickerIsChecking, let folder = nextWorkplace.folder {
-            let wanted = AgentWorkplaceMemory.mode
+            let wanted = nextMode
             pendingStarts += 1
             Task { [weak self] in
                 let kind = await AgentWorktrees.kind(of: folder)
@@ -1889,6 +1892,7 @@ final class AgentPaneController {
         // (Project Spaces, step 2) On a project's page new chats are its threads: they work in the project's folder (once
         // per Space it is set for; the person can still pick another mode). Anywhere else there is none until one is picked.
         if let project = currentProject {
+            keepFolderWithDraft()
             // (Nightly review B10) This runs on every project change in every window: a folder the picker already shows
             // is looked at off the main thread (`ProjectFolderPresence`); only a new one, or one seen missing, is stat'ed.
             if let folder = project.singleFolder,
@@ -1918,12 +1922,8 @@ final class AgentPaneController {
                 }
                 return
             }
-        } else if pickerProjectSpaceID != nil {
-            pickerProjectSpaceID = nil
-            pickerProjectFolder = nil
-            pickerProjectMode = nil
-            setNextFolder(nil, remember: false)
-            return
+        } else if leaveProjectPicker(), let chat, chat.isNewChat {
+            showFolder(ofNew: chat)
         }
         if nextWorkplace.folder == nil || (ProjectFolderPresence.isMissing(nextWorkplace.folder?.path ?? "")
             && !AgentWorkplaceMemory.isFolder(nextWorkplace.folder?.path ?? "")) {
@@ -1969,6 +1969,7 @@ final class AgentPaneController {
     private func forgetPickedFolder() {
         guard !keepsPickedFolder else { return }
         sendWaitingForFolder = nil
+        keepFolderWithDraft()
         guard pickerProjectSpaceID == nil, currentProject == nil, nextWorkplace.folder != nil else { return }
         folderCheckGeneration += 1
         restartsNewChatForWorkplace = false
@@ -1977,14 +1978,36 @@ final class AgentPaneController {
         pickedFolder = nil
     }
 
+    /// What is written in the new chat box and not sent waits for the next one (`AgentPaneDrafts`): so does the folder picked for it.
+    private func keepFolderWithDraft() {
+        guard pickerProjectSpaceID == nil, nextWorkplace.folder != nil, let folder = pickedFolder else { return }
+        kept.folder = newChatBoxHasDraft ? (folder, nextFolderKind == nil ? nextMode : nextWorkplace.mode) : nil
+    }
+
+    private func bringFolderBack() {
+        guard let folder = kept.folder else { return }
+        kept.folder = nil
+        guard newChatBoxHasDraft, nextWorkplace.folder == nil, AgentWorkplaceMemory.isFolder(folder.url.path) else { return }
+        setNextFolder(folder.url, mode: folder.mode, remember: false)
+    }
+
+    private var newChatBoxHasDraft: Bool {
+        let box = AgentPaneDrafts.Box.newChat(project: nil)
+        if kept.hasDraft(in: box) || !(carriedAttachments == nil || carriedBox != box) { return true }
+        guard draftPlace == .box(box), !boxIsNew, let pane = view else { return false }
+        return AgentPaneDrafts.draft(pane.composer.string) != nil
+    }
+
     /// The very folder that was picked: for an own copy `nextWorkplace` has the top folder of its project.
     private var pickedFolder: URL?
 
     /// A new chat that already works in a folder ("/new" in a chat with one): the line under the box says that one.
     private func showFolder(ofNew chat: AgentPaneChat) {
         let place = chat.workplace
-        guard chat.projectSpaceID == nil, pickerProjectSpaceID == nil, currentProject == nil,
-              place.folder != nextWorkplace.folder || place.mode != nextWorkplace.mode else { return }
+        guard chat.projectSpaceID == nil, currentProject == nil else { return }
+        // (The picker can still have the folder of the project whose page was left.)
+        leaveProjectPicker()
+        guard place.folder != nextWorkplace.folder || place.mode != nextWorkplace.mode else { return }
         folderCheckGeneration += 1
         restartsNewChatForWorkplace = false
         nextFolderKind = nil
@@ -2013,6 +2036,7 @@ final class AgentPaneController {
             return
         }
         let wanted = mode ?? AgentWorkplaceMemory.mode
+        nextMode = wanted
         nextWorkplace = .sameFolder(folder)
         nextFolderKind = nil
         if remember { AgentWorkplaceMemory.remember(folder: folder, mode: nil) }
@@ -2033,12 +2057,26 @@ final class AgentPaneController {
     /// Whether the picker has found out what its folder is (tests).
     /// (Review) Outside a project Space, a project's folder isn't the next chat's.
     func leaveProjectFolderOutsideProjects() {
-        guard pickerProjectSpaceID != nil, currentProject == nil else { return }
+        if leaveProjectPicker() { refreshWorkplace() }
+    }
+
+    /// The picker still has the folder of a project whose page isn't on screen any more: it has none again.
+    @discardableResult
+    private func leaveProjectPicker() -> Bool {
+        guard pickerProjectSpaceID != nil, currentProject == nil else { return false }
         pickerProjectSpaceID = nil
         pickerProjectFolder = nil
         pickerProjectMode = nil
-        setNextFolder(nil, remember: false)
+        folderCheckGeneration += 1
+        restartsNewChatForWorkplace = false
+        nextWorkplace = .none
+        nextFolderKind = nil
+        pickedFolder = nil
+        return true
     }
+
+    /// How the agent is to work in the folder that is still being looked at.
+    private var nextMode = AgentChatWorkplace.Mode.ownCopy
 
     /// (Play-test) The window switched Space, or a Space became / stopped being / changed its project: a picker on
     /// screen follows at once (it used to keep showing the last Space's folder until the pane was reopened).
