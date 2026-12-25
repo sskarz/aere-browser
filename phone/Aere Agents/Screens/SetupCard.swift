@@ -269,32 +269,41 @@ struct SetupCard: View {
 
     // MARK: Its top
 
-    @ViewBuilder private var head: some View {
-        if let page = deep.last {
-            HStack(spacing: 4) {
-                Button { back() } label: { PenMark(.back, side: 19).frame(width: 44, height: 46).contentShape(.rect) }.buttonStyle(.press).accessibilityLabel("Back")
-                Text(verbatim: name(of: page)).font(.system(.callout, design: .rounded, weight: .heavy)).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
-                if case .folder(let path?, let name) = page {
-                    Button("Choose") { take(RemoteFolders.Folder(path: path, name: name, isGit: isGit(path))) }.buttonStyle(.inkSmall)
+    /// One row: a search field says itself what is searched, so it stands where the page's name would.
+    private var head: some View {
+        VStack(spacing: 0) {
+            if !deep.isEmpty || hasSearch {
+                HStack(spacing: 4) {
+                    if !deep.isEmpty { Button { back() } label: { PenMark(.back, side: 19).frame(width: 44, height: 46).contentShape(.rect) }.buttonStyle(.press).accessibilityLabel("Back") }
+                    ZStack(alignment: .leading) {
+                        if hasSearch { search.transition(.inTurn) } else if let page = deep.last {
+                            Text(verbatim: name(of: page)).font(.system(.callout, design: .rounded, weight: .heavy)).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader).transition(.inTurn)
+                        }
+                    }
+                    if case .folder(let path?, let name)? = deep.last {
+                        Button("Choose") { take(RemoteFolders.Folder(path: path, name: name, isGit: isGit(path))) }.buttonStyle(.inkSmall)
+                    }
                 }
+                .padding(.leading, deep.isEmpty ? 16 : 5)
+                .padding(.trailing, 10)
+                .frame(height: 52)
+                .overlay(alignment: .bottom) { if hasSearch { Rectangle().fill(Color.line).frame(height: 1.5).transition(.opacity) } }
+                .transition(.inTurn)
             }
-            .padding(.leading, 5)
-            .padding(.trailing, 10)
-            .padding(.top, 5)
-            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         }
-        if hasSearch {
-            HStack(spacing: 8) {
-                PenMark(.search, side: 17).soft()
-                TextField("Search", text: $words, prompt: Text(asks == .folder ? "Search folders" : "Search").foregroundStyle(Color.inkSoft)).focused($hasKeyboard).accessibilityLabel(asks == .folder ? "Search folders" : "Search").submitLabel(.search).autocorrectionDisabled().textInputAutocapitalization(.never)
-            }
-            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            .padding(.horizontal, 16)
-            .frame(height: 48)
-            .contentShape(.rect)
-            .onTapGesture { hasKeyboard = true }
-            .overlay(alignment: .bottom) { Rectangle().fill(Color.line).frame(height: 1.5) }
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+
+    private var search: some View {
+        let isModel = if case .option(let id)? = deep.last { options.first { $0.id == id }?.kind == "model" } else { false }
+        let hint = isModel ? "Search models" : deep.last.map { "Search \(name(of: $0))" } ?? "Search folders"
+        return HStack(spacing: 8) {
+            PenMark(.search, side: 17).soft()
+            TextField(hint, text: $words, prompt: Text(verbatim: hint).foregroundStyle(Color.inkSoft)).focused($hasKeyboard).accessibilityLabel(hint).submitLabel(.search).autocorrectionDisabled().textInputAutocapitalization(.never)
         }
+        .frame(maxHeight: .infinity)
+        .contentShape(.rect)
+        .onTapGesture { hasKeyboard = true }
     }
 
     private var hasSearch: Bool {
