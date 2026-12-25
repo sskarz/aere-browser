@@ -1866,6 +1866,7 @@ extension WebKitTab: WKWebExtensionTab {
     func isSelected(for context: WKWebExtensionContext) -> Bool { extensionWindow?.selectedTab === self }
 
     func activate(for context: WKWebExtensionContext, completionHandler: @escaping ((any Error)?) -> Void) {
+        extensionWindow?.showTabsSide(forOwnTab: id)
         extensionWindow?.selectTab(id: id)
         completionHandler(nil)
     }

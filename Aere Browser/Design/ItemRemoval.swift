@@ -98,6 +98,8 @@ extension BrowserWindowController {
         // (Tidy Tabs' and the other toasts with an Undo sit in the first place.)
         let taken = Set(rootView.subviews.compactMap { $0 as? UndoToastView }.map { ($0 as? ItemUndoToast)?.row ?? 0 })
         toast.row = (0...).first { !taken.contains($0) } ?? 0
+        // (A message box can have grown or shrunk since the others came.)
+        for other in undoToasts { other.frame.origin.y = (anchor.maxY - CGFloat(other.row) * ItemUndoToast.rowHeight - other.frame.height - 16).rounded() }
         anchor.size.height -= CGFloat(toast.row) * ItemUndoToast.rowHeight
         toast.offer(message, in: rootView, anchor: anchor)
         return toast

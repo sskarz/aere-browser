@@ -3300,7 +3300,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             guard let self else { return }
             let item = await self.workspace.restoreArchived(id, into: space)
             self.dismissOverlay()
-            if let item, self.currentSpaceID == space.id { self.selectTab(id: item.id) }
+            guard let item, self.currentSpaceID == space.id else { return }
+            self.showTabsSide(forOwnTab: item.id)
+            self.selectTab(id: item.id)
         }
     }
 

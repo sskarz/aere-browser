@@ -820,7 +820,8 @@ final class AgentPaneView: ScribbleDrawnView {
         let composerWidth = min(shownWidth - 2 * side, boxWidth)
         let composerX = isBox ? floor(shownMidX - composerWidth / 2) : left + side
         // Where the chat works, under the box: in a new chat right below it, else in the margin at the bottom.
-        let hasFolderLine = folderLine.content != nil && mode == .chat && !onPage && showsComposer
+        // (`opening`: a saved chat that waits for its agent.)
+        let hasFolderLine = folderLine.content != nil && (mode == .chat || opening == .chat) && !onPage && showsComposer
         folderLine.isHidden = !hasFolderLine
         let lineX = composerX + 6, lineWidth = max(0, composerWidth - 12)
         if hasFolderLine, !isBox {

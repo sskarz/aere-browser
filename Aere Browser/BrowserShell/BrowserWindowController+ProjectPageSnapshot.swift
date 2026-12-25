@@ -48,6 +48,8 @@ extension BrowserWindowController {
         guard hasAgentPaneController, let space = workspace.space(spaceID) else { return nil }
         let project = openProject(in: space)?.id
         let plain = agentPaneController.deskChat(in: space).flatMap { $0.isNewChat ? nil : $0 }
+        // (The new chat box: its words and its Recent list change from other Spaces too. The landing fades it in.)
+        guard project != nil || plain != nil else { return nil }
         var chats: [String] = []
         for chat in ProjectSpaces.allChats where project == nil ? chat === plain : chat.projectSpaceID == project {
             switch chat.phase {

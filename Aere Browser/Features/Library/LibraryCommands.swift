@@ -675,7 +675,9 @@ extension BrowserWindowController {
                 return
             }
             self.dismissOverlay()
-            if self.currentSpaceID == space.id { self.selectTab(id: item.id) }
+            guard self.currentSpaceID == space.id else { return }
+            self.showTabsSide(forOwnTab: item.id)
+            self.selectTab(id: item.id)
         }
     }
 

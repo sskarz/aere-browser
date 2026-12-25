@@ -713,7 +713,8 @@ final class AgentPaneController {
         // Over the chat the person had beside a page: that one comes back, with the page.
         if isDesk, deskSwappedChat, let browser, browser.projectSide == .agents { return browser.setProjectSide(.tabs) }
         // (Not one that only came back beside the page after the Space's own.)
-        if let space = browser?.currentSpace, let chat, chat.projectSpaceID == nil, !chat.isNewChat, isDesk || !opensOwnChat(in: space) {
+        if let space = browser?.currentSpace, let chat, chat.projectSpaceID == nil, !chat.isNewChat, (chat.profileID ?? space.profileID) == space.profileID,
+           isDesk || !opensOwnChat(in: space) {
             deskChats[space.id] = DeskChat(chat: chat)
         }
         // (Play-test) Words that weren't sent show again when the pane opens, not the chat used before.
