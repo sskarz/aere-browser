@@ -89,17 +89,23 @@ final class AgentCopyEndUnitTests: AereUnitTestCase {
         XCTAssertEqual(root.resolvingSymlinksInPath(), project.resolvingSymlinksInPath())
 
         try fm.moveItem(at: project.appendingPathComponent(".git"), to: base.appendingPathComponent("away"))
+        try fm.createDirectory(at: project.appendingPathComponent(".git"), withIntermediateDirectories: true)
         let plain = await AgentWorktrees.kind(of: inside)
-        XCTAssertEqual(plain, .plainFolder)
+        XCTAssertEqual(plain, .plainFolder, "an empty .git is none")
+        try fm.removeItem(at: project.appendingPathComponent(".git"))
 
         try write("gitdir: /nowhere\n", to: project.appendingPathComponent(".git"))
-        let unread = await AgentWorktrees.kind(of: inside)
+        let link = base.appendingPathComponent("link")
+        try fm.createSymbolicLink(at: link, withDestinationURL: inside)
+        let unread = await AgentWorktrees.kind(of: link)
         guard case .project(let top) = unread else { return XCTFail("\(unread)") }
         XCTAssertEqual(top.resolvingSymlinksInPath(), project.resolvingSymlinksInPath())
         do {
             _ = try await AgentWorktrees.makeCopy(of: top, agent: "Codex")
             XCTFail("a copy of what git can't read")
-        } catch {}
+        } catch AgentWorktrees.Failure.git(_) {
+            // Not `noCommits`, which sends the person to the real folder.
+        }
     }
 
     // MARK: A chat that can still come back
