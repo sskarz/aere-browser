@@ -1,0 +1,192 @@
+@testable import Aere_Browser
+import AppKit
+import XCTest
+
+/// (docs/features/cue-mascot.md) Cue's states: the sidebar's button and the one in a chat. Nothing moves here (the test host has
+/// no motion), so each state is there at once; how he gets there is play-tested.
+@MainActor
+final class CueFigureUnitTests: AereUnitTestCase {
+    // MARK: The Agents button
+
+    func testTheButtonShowsThePointerAPressAndTheOpenPane() {
+        let cue = CueButtonView()
+        XCTAssertEqual(cue.figure.up, CuePeek.resting)
+        cue.isHovered = true
+        XCTAssertEqual(cue.figure.up, CuePeek.raised, "he comes up")
+        cue.isPressed = true
+        XCTAssertEqual(cue.figure.up, CuePeek.ducked, "he ducks")
+        cue.isPressed = false
+        cue.isHovered = false
+        XCTAssertEqual(cue.figure.up, CuePeek.resting)
+        cue.isSelected = true
+        XCTAssertEqual(cue.figure.up, CuePeek.standing)
+        cue.isHovered = true
+        XCTAssertGreaterThan(cue.figure.up, CuePeek.standing, "also over the open pane's button")
+    }
+
+    func testTheButtonShowsWhatTheAgentsDo() {
+        let button = AgentPaneButton()
+        button.show(.init(isWorking: true))
+        XCTAssertEqual(button.peek.agents, .working)
+        XCTAssertEqual(button.peek.figure.loop, .followPen)
+
+        button.show(.init(isWorking: true, needYou: 2))
+        XCTAssertEqual(button.peek.agents, .needYou, "a question goes before work")
+        XCTAssertEqual(button.peek.figure.face.mark, .bang)
+        XCTAssertEqual(button.accessibilityHelp(), "2 waiting for you")
+        XCTAssertNil(button.peek.figure.loop)
+
+        let end = Date()
+        button.show(.init(lastFinish: end))
+        XCTAssertEqual(button.peek.figure.face, .init(eyes: .happy, tilt: -2, isStamped: true))
+        XCTAssertEqual(button.accessibilityHelp(), button.toolTip, "nothing waits any more")
+    }
+
+    func testAnOldFinishIsNoNews() {
+        let button = AgentPaneButton()
+        button.show(.init(lastFinish: Date().addingTimeInterval(-60)))
+        XCTAssertFalse(button.peek.isHappy, "a window that opens later")
+        let end = Date()
+        button.show(.init(lastFinish: end))
+        XCTAssertTrue(button.peek.isHappy)
+    }
+
+    // MARK: In a chat
+
+    private let chat = AnyHashable("chat")
+
+    private func perch(isNew: Bool = false) -> CuePerchView {
+        let cue = CuePerchView()
+        cue.show(.ready, finish: nil, chat: chat)
+        cue.stand(on: .init(point: CGPoint(x: 100, y: 400), isNew: isNew), feel: nil, isResized: false)
+        return cue
+    }
+
+    func testEachStateHasItsFace() {
+        let cue = perch()
+        XCTAssertEqual(cue.mood, .rest)
+        XCTAssertEqual(cue.figure.up, 36)
+        for (status, mood, mark) in [(AgentPaneChatStatus.Kind.working, CuePerchView.Mood.work, nil), (.needsYou, .ask, .bang),
+                                     (.failed, .stuck, .question), (.waiting, .work, nil), (.resting, .rest, nil)] as [(_, _, CueFigure.Mark?)] {
+            cue.show(status, finish: nil, chat: chat)
+            XCTAssertEqual(cue.mood, mood, status.rawValue)
+            XCTAssertEqual(cue.figure.face.mark, mark, status.rawValue)
+        }
+    }
+
+    func testATurnThatEndedWellMakesHimHappyOnceAndOnlyInItsChat() {
+        let cue = perch()
+        cue.show(.working, finish: nil, chat: chat)
+        let end = Date()
+        cue.show(.ready, finish: end, chat: chat)
+        XCTAssertEqual(cue.mood, .done)
+        XCTAssertTrue(cue.figure.face.isStamped)
+        // The next message goes out before that is over.
+        cue.show(.working, finish: end, chat: chat)
+        XCTAssertEqual(cue.mood, .work)
+        cue.show(.ready, finish: end, chat: chat)
+        XCTAssertEqual(cue.mood, .rest, "stopped: the same finish is no news")
+        // Another chat that finished a moment ago.
+        cue.show(.ready, finish: Date(), chat: AnyHashable("other"))
+        XCTAssertEqual(cue.mood, .rest)
+    }
+
+    func testHeGoesOutOfSightWithNothingToLookOver() {
+        let cue = perch(isNew: true)
+        XCTAssertEqual(cue.figure.up, 64)
+        cue.stand(on: nil, feel: nil, isResized: false)
+        XCTAssertLessThan(cue.figure.up, 0)
+        cue.show(.needsYou, finish: nil, chat: chat)
+        XCTAssertLessThan(cue.figure.up, 0, "nor does a state bring him back")
+        cue.stand(on: .init(point: CGPoint(x: 100, y: 400)), feel: nil, isResized: false)
+        XCTAssertEqual(cue.figure.up, 52)
+    }
+
+    /// A thread's panel, an archived project and agents turned off never give him a place.
+    func testNothingOfHimShowsBeforeHeHasAPlace() throws {
+        let cue = CuePerchView()
+        cue.show(.ready, finish: nil, chat: chat)
+        cue.stand(on: nil, feel: nil, isResized: false)
+        XCTAssertNil(cue.ledge)
+        XCTAssertGreaterThan(-cue.figure.up, try XCTUnwrap(cue.figure.cutOff) + 8)
+    }
+
+    /// A new chat without a box shows all of him: he sinks out of sight too, not down onto what is under him.
+    func testAllOfHimSinksBehindHisFootLine() throws {
+        let cue = CuePerchView()
+        cue.show(nil, finish: nil, chat: nil)
+        cue.stand(on: .init(point: CGPoint(x: 100, y: 200), isNew: true, isWhole: true), feel: nil, isResized: false)
+        XCTAssertGreaterThan(cue.figure.up, CueArt.size.height * 0.9)
+        let cut = try XCTUnwrap(cue.figure.cutOff)
+        XCTAssertGreaterThan(cut, CueArt.shadowOffset, "his foot and shadow show")
+        cue.stand(on: nil, feel: nil, isResized: false)
+        XCTAssertGreaterThan(-cue.figure.up, try XCTUnwrap(cue.figure.cutOff) + 8, "also the corner of a tilted card is under it")
+    }
+
+    /// The box comes a moment after the heading: he stays out of sight until it is there, and comes up once, behind it. (The
+    /// window isn't on screen: so it is with a pane that is about to slide in.)
+    func testHeWaitsForANewChatsBox() async {
+        let old = AereMotion.durationOverride
+        AereMotion.durationOverride = 1
+        defer { AereMotion.durationOverride = old }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 600), styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let cue = CuePerchView()
+        window.contentView?.addSubview(cue)
+        cue.show(nil, finish: nil, chat: nil)
+        cue.stand(on: .init(point: CGPoint(x: 100, y: 200), isNew: true, isWhole: true), feel: nil, isResized: false)
+        XCTAssertLessThan(cue.figure.up, 0, "no box yet")
+        let box = CuePerchView.Ledge(point: CGPoint(x: 100, y: 260), isNew: true)
+        cue.stand(on: box, feel: nil, isResized: false)
+        XCTAssertLessThan(cue.figure.up, 0, "he doesn't jump there")
+        let isUp = await waitUntil { cue.figure.up == box.up }
+        XCTAssertTrue(isUp, "then he comes up behind it")
+    }
+
+    func testAFinishHeardWhileHeStillWorksIsNews() {
+        let cue = perch(), end = Date()
+        cue.show(.working, finish: nil, chat: chat)
+        cue.show(.working, finish: end, chat: chat)
+        XCTAssertEqual(cue.mood, .work)
+        cue.show(.ready, finish: end, chat: chat)
+        XCTAssertEqual(cue.mood, .done)
+    }
+
+    func testHeLooksAtTheQuestionThePenAndTheTyping() {
+        let cue = perch()
+        cue.pen = { CGPoint(x: 20, y: 300) }
+        cue.caret = { CGPoint(x: 400, y: 440) }
+        cue.typed()
+        XCTAssertGreaterThan(cue.figure.look.x, 0.5, "at the caret")
+        cue.show(.working, finish: nil, chat: chat)
+        XCTAssertLessThan(cue.figure.look.x, 0, "at the pen")
+        cue.show(.needsYou, finish: nil, chat: chat)
+        XCTAssertGreaterThan(cue.figure.look.y, 0.8, "down at the question")
+    }
+
+    func testHeTakesNoClicksAndSaysNothing() {
+        let cue = perch()
+        cue.frame = NSRect(x: 0, y: 0, width: 600, height: 600)
+        XCTAssertNil(cue.hitTest(NSPoint(x: 100, y: 380)))
+        XCTAssertFalse(cue.isAccessibilityElement())
+    }
+
+    // MARK: The voice helper
+
+    func testTheVoiceHelperIsTheSameCue() {
+        let cue = CueMascotView(frame: NSRect(x: 0, y: 0, width: 44, height: 44))
+        XCTAssertEqual(cue.figure.face.eyes, .shut)
+        cue.pose = .listening
+        XCTAssertTrue(cue.figure.face.hasWords)
+        cue.pose = .happy
+        XCTAssertTrue(cue.figure.face.isStamped)
+        cue.pose = .puzzled
+        XCTAssertEqual(cue.figure.face.mark, .question)
+        XCTAssertFalse(cue.figure.isLooping, "nothing runs in the test host")
+        var pressed = 0
+        cue.onPress = { pressed += 1 }
+        XCTAssertTrue(cue.hitTest(NSPoint(x: 20, y: 20)) === cue)
+        XCTAssertTrue(cue.accessibilityPerformPress())
+        XCTAssertEqual(pressed, 1)
+    }
+}

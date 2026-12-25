@@ -1205,7 +1205,7 @@ final class LibraryCard: OverlayCardView {
         }
     }
 
-    /// The title's short red ink wave (the Ink tap stroke, stretched along the title).
+    /// The title's short red ink wave.
     static func wavePath(in rect: CGRect, seed: Int) -> CGPath {
         let path = CGMutablePath()
         let y = rect.midY

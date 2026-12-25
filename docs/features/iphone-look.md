@@ -28,7 +28,7 @@ One stage (`BrowserStage`) has everything on it, and one number says how far the
 - **Every Space is a tile in its own color**, the one the person is in has an outline and its name. No button stands for "the next one" without saying so.
 - **Favorites are a tray** of one row above the thumb, not a grid.
 - What stands on the Space's color is dark or light with the Space (`SpaceInk`), the page's own boxes with the phone (`phoneScheme`).
-- **iPhone Duo.** Closed, and open on its side, the buttons are in iOS's strip below the clock (`StripButtons`). Open, the tabs stand beside the page.
+- **iPhone Duo.** The page has the whole screen, without a clock ([the rules](iphone-browser.md)). Open, the tabs stand beside the page until the bar's first button puts them away.
 
 ## Aere Agents
 

@@ -14,7 +14,7 @@
 //  Everything is Core Animation on shape layers, so the render server runs it at the display's rate.
 //
 //  `AgentNib` holds the cursor nib's geometry, also drawn by the monitor's cursor. (2026-12-13) The sidebar's agent
-//  mark (`ScribbleGlyph.agent`) is no longer a nib: it is "Ink tap", the dot and stroke this pen leaves.
+//  mark is no longer a nib: since 2026-12-24 it is Cue (`CuePeek`).
 //
 
 import AppKit
