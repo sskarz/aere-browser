@@ -48,6 +48,7 @@ extension BrowserWindowController {
     private func showProjectPage(_ id: UUID?) {
         leaveRemoteProject()
         AereProjects.setOpenProject(id, in: currentSpace.id)
+        if id != nil { MachineFolds.unfold(MachineFolds.thisMac) }
         if projectSide == .tabs { ProjectSides.set(.agents, for: currentSpace.id) }
         let pane = agentPaneController
         pane.openAsDesk()

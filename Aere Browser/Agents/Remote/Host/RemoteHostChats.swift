@@ -35,7 +35,8 @@ enum RemoteHostChats {
            about: RemoteDirectCenter.shared.about, chats: plain())
     }
 
-    static let maxChats = 20
+    /// Another Mac shows the first few and has the rest behind "Show more" (a phone gets none). About 40 KB with every change.
+    static let maxChats = 200
 
     /// The chats outside projects: those that are open here, then those that were lately.
     private static func plain() -> [RemoteThread] {

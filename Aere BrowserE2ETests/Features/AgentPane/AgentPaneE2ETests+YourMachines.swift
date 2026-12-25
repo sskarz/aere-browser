@@ -1714,6 +1714,62 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(carrier.sent.count, 1)
     }
 
+    /// Projects and chats stand under the machine they are on, this Mac's too: the four chats used last, the others behind
+    /// "Show more", and all of it folds under the name.
+    func testWhatIsOnAMachineStandsUnderItAndFolds() async throws {
+        let (_, controller, window, space, _, _) = try await machinesRig()
+        let (machine, link) = try await addMachine()
+        for index in 0..<7 {
+            var chat = AgentPaneLastChat(kind: .claude, sessionID: "machine-\(index)", cwd: nil, title: "Chat \(index)")
+            chat.profileID = controller.currentSpace.profileID
+            chat.savedAt = Date(timeIntervalSinceNow: -Double(index + 1) * 3_600)
+            AgentPaneRecentChats.record(chat)
+        }
+        ProjectSpaces.changed()
+        let section = controller.rootView.sidebar.projectSection, own = MachineFolds.thisMac
+        _ = await waitUntil(timeout: 5) { link.chatList?.count == 7 && section.machineViews.first?.rows.count == 5 }
+        window.layoutIfNeeded()
+        func there() throws -> [String] { try XCTUnwrap(section.machineViews.first).rows.map(\.title) }
+        let few = (0..<4).map { "Chat \($0)" }, all = (0..<7).map { "Chat \($0)" }
+        XCTAssertEqual(section.chatRows.map(\.title), few)
+        XCTAssertEqual(try there(), ["Field Notes"] + few)
+        XCTAssertNotNil(driver.findView(identifier: "aere.agents.thisMac.more", in: window))
+        XCTAssertNotNil(driver.findView(identifier: "aere.agents.machine.0.more", in: window))
+        XCTAssertEqual(section.moreRows[own]?.title, "Show 3 more")
+        XCTAssertEqual(section.lines.count, 2 * 6, "a piece of the line beside every row")
+        XCTAssertGreaterThan(section.projectRows[0].frame.minX, try XCTUnwrap(section.thisMacHeading).frame.minX)
+        await paneSnapshot(window, "machines-line-light")
+
+        // Each machine has its own "Show more".
+        paneClick(try XCTUnwrap(section.moreRows[own]), in: window)
+        window.layoutIfNeeded()
+        XCTAssertEqual(section.chatRows.map(\.title), all)
+        XCTAssertEqual(section.moreRows[own]?.title, "Show less")
+        XCTAssertEqual(try there().count, 5)
+        paneClick(try XCTUnwrap(section.moreRows[machine.id]), in: window)
+        XCTAssertEqual(try there(), ["Field Notes"] + all)
+        window.layoutIfNeeded()
+        paneClick(try XCTUnwrap(section.moreRows[own]), in: window)
+        window.layoutIfNeeded()
+        XCTAssertEqual(section.chatRows.map(\.title), few)
+
+        // The names fold them.
+        paneClick(try XCTUnwrap(section.machineViews.first).heading, in: window)
+        XCTAssertTrue(MachineFolds.contains(machine.id))
+        XCTAssertEqual(try there(), [])
+        XCTAssertEqual(section.machineViews.first?.heading.accessibilityValue() as? String, "connected, collapsed")
+        paneClick(try XCTUnwrap(section.thisMacHeading), in: window)
+        XCTAssertTrue(section.projectRows.isEmpty && section.chatRows.isEmpty && section.lines.isEmpty)
+        XCTAssertEqual(section.targets, [], "the arrow keys don't go to what doesn't show")
+        XCTAssertNil(section.row(for: .project(space)))
+        await paneSnapshot(window, "machines-folded-light")
+
+        // What is opened there is to be seen.
+        controller.openProjectPage(space)
+        XCTAssertEqual(section.projectRows.count, 1)
+        XCTAssertEqual(try there(), [])
+    }
+
     /// (iPhone) The code for the phone's camera is the link itself.
     func testTheSetupCodeReadsAsTheLink() throws {
         let text = "aere-setup:" + String(repeating: "aB3-_", count: 130)

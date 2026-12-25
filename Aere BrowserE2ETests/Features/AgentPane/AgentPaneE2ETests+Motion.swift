@@ -238,4 +238,68 @@ extension AgentPaneE2ETests {
             assertAtRest(window, "projects")
         }
     }
+    /// (Your Machines) A machine's rows close and open behind a curtain whose edge goes with what stands under them, so no row is
+    /// ever drawn over another.
+    func testAMachinesRowsFoldBehindACurtain() async throws {
+        _ = paneRig()
+        let (controller, window) = try await projectPage("motion-machines")
+        let section = controller.rootView.sidebar.projectSection
+        try await withHeldMotion {
+            var model = try XCTUnwrap(section.model)
+            let icon = try XCTUnwrap(model.projects.first).icon
+            func project(_ name: String) -> ProjectSectionModel.ProjectRow { .init(id: UUID(), name: name, icon: icon, needsYou: 0, isOpen: false) }
+            model.projects = [project("One"), project("Two")]
+            (model.chats, model.archivedCount, model.thisMac) = ([], 0, "MacBook Pro")
+            let chats = (0..<6).map { ProjectSectionModel.MachineChat(id: UUID(), title: "Chat \($0)", agent: "claude", at: nil, needsYou: false, isOpen: false) }
+            model.machines = [.init(id: UUID(), name: "Mac mini", isOn: true, status: "", projects: [project("There")], chats: chats, hasPlus: true)]
+            section.apply(model)
+            window.layoutIfNeeded()
+            AereMotion.finishAll()
+            let step = ProjectSectionView.rowStep, body = 2 * step
+            func heading() throws -> MachineHeadingView { try XCTUnwrap(section.machineViews.first).heading }
+            let place = try heading().frame.minY, first = section.projectRows[0].frame.minY
+
+            model.isThisMacFolded = true
+            section.apply(model, settles: true)
+            XCTAssertTrue(section.projectRows.isEmpty)
+            XCTAssertEqual(try heading().frame.minY, place - body, "in its new place at once")
+            XCTAssertEqual(try start(heading()).y, body, accuracy: 0.5)
+            let shuts = try XCTUnwrap(ghosts(in: section).first)
+            XCTAssertEqual(ghosts(in: section).count, 1)
+            XCTAssertEqual(try start(shuts).y, body, accuracy: 0.5, "its edge goes with the heading")
+            XCTAssertEqual(try start(try XCTUnwrap(shuts.subviews.first)).y, -body, accuracy: 0.5, "and what is in it stands still")
+
+            // Opened again before anything moved: everything is where it was.
+            model.isThisMacFolded = false
+            section.apply(model, settles: true)
+            AereMotion.finishAll()
+            XCTAssertEqual(section.projectRows.map(\.alphaValue), [1, 1])
+            assertAtRest(window, "folded and opened")
+
+            model.isThisMacFolded = true
+            section.apply(model, settles: true)
+            AereMotion.finishAll()
+            model.isThisMacFolded = false
+            section.apply(model, settles: true)
+            XCTAssertEqual(section.projectRows[0].frame.minY, first)
+            XCTAssertEqual(section.projectRows.map(\.alphaValue), [0, 0], "their picture shows until the curtain is up")
+            XCTAssertEqual(try start(heading()).y, -body, accuracy: 0.5)
+            XCTAssertEqual(try start(try XCTUnwrap(ghosts(in: section).first)).y, -body, accuracy: 0.5)
+            AereMotion.finishAll()
+            XCTAssertEqual(section.projectRows.map(\.alphaValue), [1, 1])
+
+            // "Show more" goes down with the edge, and the four that were there stay.
+            model.machines[0].showsAll = true
+            section.apply(model, settles: true)
+            let machine = model.machines[0].id, rows = section.machineViews[0].rows
+            XCTAssertEqual(rows.count, 7)
+            XCTAssertEqual(section.moreRows[machine]?.title, "Show less")
+            XCTAssertEqual(try start(try XCTUnwrap(section.moreRows[machine])).y, -2 * step, accuracy: 0.5)
+            XCTAssertEqual(rows.map(\.alphaValue), [1, 1, 1, 1, 1, 0, 0])
+            for row in rows { XCTAssertFalse(glides(row) || fades(row)) }
+            AereMotion.finishAll()
+            XCTAssertEqual(rows.map(\.alphaValue), Array(repeating: 1, count: 7))
+            assertAtRest(window, "machines")
+        }
+    }
 }
