@@ -50,8 +50,11 @@ final class CookieBannersE2ETests: AereE2ETestCase {
             ("pay", CookieBannerFixtures.sourcepointPayFrame),
             ("purposes", CookieBannerFixtures.sourcepointPurposesFrame(second: "Reject")),
             ("purposes-trap", CookieBannerFixtures.sourcepointPurposesFrame(second: "Reject: allow partners to profile you")),
+            ("purposes-agree", CookieBannerFixtures.sourcepointPurposesFrame(second: "Reject", save: "Agree to the selected")),
+            ("empty", CookieBannerFixtures.sourcepointEmptySettingsFrame),
         ] {
-            let page = CookieBannerFixtures.page("Sourcepoint \(name)", CookieBannerFixtures.sourcepoint(frameURL: "\(frame)/cb/sp-frame-\(name)"))
+            let lock = name == "purposes-agree" ? CookieBannerFixtures.sourcepointScrollLock : ""
+            let page = CookieBannerFixtures.page("Sourcepoint \(name)", lock + CookieBannerFixtures.sourcepoint(frameURL: "\(frame)/cb/sp-frame-\(name)"))
             fixtureServer.registerRoute("/cb/sourcepoint-\(name)") { _ in .html(page) }
             fixtureServer.registerRoute("/cb/sp-frame-\(name)") { _ in .html(html) }
         }
@@ -205,7 +208,9 @@ final class CookieBannersE2ETests: AereE2ETestCase {
             XCTAssertTrue(hidden)
         }
         for (name, title, pressed) in [("pay", "Yes or pay, settings that can't be saved without a yes", ["settings", "a", "b"]),
-                                       ("purposes-trap", "One of the Rejects says something else: nothing is saved", ["a"])] {
+                                       ("purposes-trap", "One of the Rejects says something else: nothing is saved", ["a"]),
+                                       ("purposes-agree", "Saving would say yes (zeit.de): nothing is pressed, and the page scrolls again", []),
+                                       ("empty", "Nothing to refuse has loaded: nothing is saved", [])] {
             try await scenario(title) {
                 let (tab, web) = try await open("/cb/sourcepoint-\(name)")
                 let outcome = try await handled(tab)
@@ -215,6 +220,8 @@ final class CookieBannersE2ETests: AereE2ETestCase {
                 XCTAssertEqual(log, pressed)
                 let hidden = try await gone(web, selector: "#sp_message_container_9")
                 XCTAssertTrue(hidden)
+                let position = try await evaluateJavaScript("getComputedStyle(document.body).position", in: web) as? String
+                XCTAssertEqual(position, "static")
             }
         }
         try await scenario("A Reject for every purpose: all of them, what is switched on beside them, then saved") {

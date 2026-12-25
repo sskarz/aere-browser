@@ -150,14 +150,27 @@ enum CookieBannerFixtures {
 
     /// Settings in a frame of their own, with a "Reject" for every purpose and one more switched on: nothing is answered
     /// before they are saved. `second` is what the second one is called for a screen reader.
-    static func sourcepointPurposesFrame(second: String) -> String { """
+    static func sourcepointPurposesFrame(second: String, save: String = "Save &amp; Exit") -> String { """
     <!doctype html><html><head><meta charset="utf-8"><title>sp purposes</title></head><body>
     <button title="Reject" onclick="say({click: 'a'})">Reject</button> <button title="\(second)" onclick="say({click: 'b'})">Reject</button>
     <label><input type="checkbox" id="ads" checked> Legitimate interest</label>
     <button class="sp_choice_type_11" onclick="say({click: 'acc', result: 'ACCEPTED'})">Accept all</button>
-    <button class="sp_choice_type_SAVE_AND_EXIT" onclick="say({click: 'save ' + document.getElementById('ads').checked, result: 'rejected'})">Save &amp; Exit</button>
+    <button class="sp_choice_type_SAVE_AND_EXIT" onclick="say({click: 'save ' + document.getElementById('ads').checked, result: 'rejected'})">\(save)</button>
     <script>function say(m) { parent.postMessage(m, '*'); }</script></body></html>
     """ }
+
+    /// spiegel.de's settings before what they are about has loaded: only the button that saves is there.
+    static let sourcepointEmptySettingsFrame = """
+    <!doctype html><html><head><meta charset="utf-8"><title>sp empty</title></head><body>
+    <button class="sp_choice_type_SAVE_AND_EXIT" onclick="parent.postMessage({click: 'save', result: 'saved'}, '*')">Apply settings</button>
+    </body></html>
+    """
+
+    /// zeit.de's lock: the class on `html`, the lock on `body`.
+    static let sourcepointScrollLock = """
+    <style>html.sp-message-open body { position: fixed; overflow: hidden; }</style>
+    <script>document.documentElement.className = 'js sp-message-open';</script>
+    """
 
     // MARK: Settings paths (no reject button: settings → untick → save)
 
