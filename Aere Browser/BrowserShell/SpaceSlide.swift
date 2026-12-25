@@ -387,7 +387,7 @@ final class SpaceSlideController: NSObject {
             owner.videoPushTarget = []  // the landing's own update decides from here
             owner.performSwitch(to: id)
             // (2026-12-17) A project's page comes up now, under the picture of it that slid in.
-            owner.showProjectPageNow()
+            owner.showAgentsPageNow()
             if owner.hasAgentPaneController, let pane = owner.agentPaneController.view, pane.window != nil {
                 (pane.superview ?? pane).layoutSubtreeIfNeeded()
                 pane.cue.arrive()

@@ -65,7 +65,8 @@ extension BrowserWindowController {
 
     /// Shows `side` of the current Space. Leaving the Agents side puts its chat away (it keeps working); (PR 3) the
     /// Agents side fills the window with the chat in front, or the open project's page.
-    func setProjectSide(_ side: ProjectSide) {
+    /// `arriving`: its Space just came on screen, on this side.
+    func setProjectSide(_ side: ProjectSide, arriving: Bool = false) {
         guard projectSide != nil else { return }
         let space = currentSpace.id
         // (Your Machines) ⌘J and back shows another Mac's project again.
@@ -80,7 +81,11 @@ extension BrowserWindowController {
             }
         } else {
             let pane = agentPaneController
-            pane.openAsDesk()
+            if openProject == nil, arriving || pane.holdsChatGivenBack(in: currentSpace) {
+                pane.openAsDesk(for: currentSpace)
+            } else {
+                pane.openAsDesk()
+            }
             showOpenProjectOnAgentsSide()
         }
         reloadSidebar()
@@ -106,29 +111,35 @@ extension BrowserWindowController {
         refreshProjectDesk()
     }
 
-    /// (2026-12-16) Aere opened, a new window, or another Space: with a project open on the Agents side its page comes up
-    /// (it used to be a web page, or the start page, under the project's lit row). On the next turn of the run loop: a
-    /// switch that goes on to show a tab (a link, a search result) shows that tab instead.
-    func showProjectPageSoon() {
-        guard projectSide == .agents, openProjectID != nil else { return }
+    /// The window an agent works in behind the person's shows its tabs, and never starts a chat of its own.
+    private var opensOnAgentsPage: Bool {
+        showsAgentsPage(currentSpace) && !AgentSessionManager.shared.windows.isAgentWindow(self)
+    }
+
+    /// (2026-12-16) Aere opened, a new window, or another Space: on the Agents side the open project's page comes up, or
+    /// (2026-12-24) with none the chat the Space had last, else a new one (it used to be a web page, or the start page,
+    /// beside the list of chats). On the next turn of the run loop: a switch that goes on to show a tab (a link, a search
+    /// result) shows that tab instead.
+    func showAgentsPageSoon() {
+        guard opensOnAgentsPage else { return }
         projectPageRequests += 1
         let request = projectPageRequests, space = currentSpace.id, selected = selectedItemID
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, !self.isClosingWindow, self.projectPageRequests == request,
                       self.currentSpace.id == space, self.selectedItemID == selected,
-                      self.projectSide == .agents, self.openProject != nil, !self.isShowingAgentChat else { return }
-                self.setProjectSide(.agents)
+                      self.opensOnAgentsPage, !self.isShowingAgentChat else { return }
+                self.setProjectSide(.agents, arriving: true)
             }
         }
     }
 
-    /// (2026-12-17, no pop-in) A Space slide has landed and nothing goes on to show a tab: the project's page comes up in
+    /// (2026-12-17, no pop-in) A Space slide has landed and nothing goes on to show a tab: the agents' page comes up in
     /// the landing frame, not a turn later (one frame of the Space's selected tab in between).
-    func showProjectPageNow() {
-        guard projectSide == .agents, openProject != nil, !isShowingAgentChat else { return }
-        projectPageRequests += 1  // what `showProjectPageSoon` queued is done here
-        setProjectSide(.agents)
+    func showAgentsPageNow() {
+        guard opensOnAgentsPage, !isShowingAgentChat else { return }
+        projectPageRequests += 1  // what `showAgentsPageSoon` queued is done here
+        setProjectSide(.agents, arriving: true)
     }
 
     /// (2026-12-16) A chat came on screen on the Agents side: the sidebar's selection follows it. A plain chat (or another

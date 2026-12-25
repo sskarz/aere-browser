@@ -497,6 +497,7 @@ extension BrowserWindowController {
                     // (Review) The slide lands on the Space's saved selection: make that the restored tab first, and
                     // put the tab list back at once so the outgoing list doesn't slide out empty.
                     self.workspace.setSelectedItem(item.id, in: space)
+                    ProjectSides.set(.tabs, for: space.id)  // or the slide would land on its chats
                     self.dismissOverlay()
                     card?.landMotion()
                     self.switchToSpace(space.id, animated: true)

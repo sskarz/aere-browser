@@ -49,7 +49,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     var removedRules: [UUID: RemovedPlaces<String>] = [:]
     /// (2026-12-16) This window had its look at whether it opened on a project's page.
     var showedFirstProjectPage = false
-    /// (2026-12-16) Which wait to show a project's page is the newest (`showProjectPageSoon`; selecting a tab ends it).
+    /// (2026-12-16) Which wait to show a project's page is the newest (`showAgentsPageSoon`; selecting a tab ends it).
     var projectPageRequests = 0
     /// (2026-12-17, no pop-in) Pictures of project pages as they were when their Space was left, for the slide back
     /// (BrowserWindowController+ProjectPageSnapshot.swift).
@@ -224,7 +224,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             }
         }
         if record.isSidebarCollapsed != isSidebarCollapsed { rootView.setSidebarCollapsed(record.isSidebarCollapsed, animated: false) }
-        showProjectPageSoon()  // (2026-12-16, review) restoring the selection above ended the wait for it
+        showAgentsPageSoon()  // (2026-12-16, review) restoring the selection above ended the wait for it
     }
     var browserWindow: BrowserWindow { window as! BrowserWindow }
 
@@ -1356,7 +1356,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         refreshSelection()
         scheduleNeighbourWarming()
         if hasAgentPaneController { agentPaneController.projectContextChanged() }  // (Project Spaces) "Work in" follows
-        showProjectPageSoon()
+        showAgentsPageSoon()
     }
 
     private func toggleFolder(_ id: UUID) {

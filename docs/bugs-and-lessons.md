@@ -6705,6 +6705,15 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `testTheChatListKeepsItsPlaceWhileTabsAreInFront`.
 - **Lesson:** Two lists in one scroll view need a place each.
 
+### 2427. A Space on its Agents side showed a web page (2026-12-24)
+- **Area:** Agents side, switching Spaces, reopening Aere
+- **Symptom:** With no project open, switching to a Space on its Agents side showed its web page beside the list of chats, and no chat was lit.
+- **Root Cause:** Only a Space with a project open brought its page up on arrival (`showProjectPageSoon`, 2026-12-16). Plain chats were left out, and nothing remembered which chat a Space had shown.
+- **Files / Symbols:** `BrowserWindowController.showAgentsPageSoon`, `showsAgentsPage`; `AgentPaneController.openAsDesk(for:)`, `deskChat(in:)`.
+- **Fix / Mitigation:** Each window remembers the plain chat every Space had on its Agents side and shows it on arrival, else a new chat. A chat that was beside a page comes back there afterwards. An agent's own window is left alone.
+- **Verification:** `testASpaceOnItsAgentsSideShowsItsLastChat`, `testASpaceNewToItsAgentsSideShowsANewChat`, `testAChatBesideAPageComesBackAfterAnotherSpacesAgentsSide`, `testALinkOpenedInASpaceOnItsAgentsSideShowsThePage`.
+- **Lesson:** When a page comes up by itself for projects, ask what the same place shows without one.
+
 ### 2428. Back to a dark site showed it white (2026-12-24)
 - **Area:** Light and dark pages, back and forward
 - **Symptom:** With Aere in Light, one site was set to dark. After a visit to another site, Back showed it white. The other way round, a page left dark could come back dark in Light.

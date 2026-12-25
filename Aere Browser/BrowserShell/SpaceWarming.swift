@@ -72,7 +72,7 @@ extension BrowserWindowController {
         guard space.id != currentSpaceID, let selected = space.selectedItemID,
               let group = workspace.splitGroup(containing: selected), group.spaceID == space.id, group.itemIDs.count > 1,
               let item = workspace.items[selected], item.isSelectable, workspace.isItem(item, visibleIn: space),
-              !showsProjectPage(space) else { return [] }
+              !showsAgentsPage(space) else { return [] }
         return group.itemIDs
     }
 
@@ -121,7 +121,7 @@ extension BrowserWindowController {
         // The live page when the target has one, else the paper face (Easel, Note, Split View, start page): the push
         // always has something to bring in.
         // (2026-12-17) A project's page shows there, not its selected tab: no page comes in (and none is woken for it).
-        let tab = showsProjectPage(space) ? nil : warmSelectedTab(of: space)
+        let tab = showsAgentsPage(space) ? nil : warmSelectedTab(of: space)
         // (Round 3 QA) An Easel's canvas and the start page (an empty Space) are drawn on the paper, not the card: the
         // blank face that comes in is that colour, so landing swaps nothing but the content.
         let kind = space.selectedItemID.flatMap { workspace.items[$0] }?.kind
@@ -130,7 +130,7 @@ extension BrowserWindowController {
         // note, the start page), so the card changes nothing when the slide lands.
         let split = tab == nil ? splitLayout(of: space) : nil
         let rest = tab != nil || split != nil ? nil
-            : showsProjectPage(space) ? projectPageSnapshotView(for: space) : restView(of: space, creating: false)
+            : showsAgentsPage(space) ? projectPageSnapshotView(for: space) : restView(of: space, creating: false)
         let videoTarget = split.map { Set($0.tabs.map(\.id)) } ?? Set(tab.map { [$0.id] } ?? [])
         // (2026-12-17) WebKit's video-only presentation leaves the web view out of any window, so the page goes into the
         // card first and the video comes back to a web view already in place (given back first, WebKit placed it for
@@ -150,7 +150,7 @@ extension BrowserWindowController {
     /// it out, its panes' tabs woken (as selecting it wakes them). nil: not a Split View, or the Space shows its project's
     /// page.
     func splitLayout(of space: Space) -> SplitContainerView.Layout? {
-        guard SpaceWarming.isEnabled, space.id != currentSpaceID, !showsProjectPage(space), let selected = space.selectedItemID,
+        guard SpaceWarming.isEnabled, space.id != currentSpaceID, !showsAgentsPage(space), let selected = space.selectedItemID,
               let item = workspace.items[selected], item.isSelectable, workspace.isItem(item, visibleIn: space),
               let group = workspace.splitGroup(containing: selected), group.spaceID == space.id else { return nil }
         let tabs = group.itemIDs.compactMap { workspace.items[$0] }.compactMap { workspace.tab(for: $0) }
@@ -186,7 +186,7 @@ extension BrowserWindowController {
     func hideMiniplayerBeforeSlide(to space: Space, commitsNow: Bool) {
         guard SpaceWarming.isEnabled, !isAwayFromScreen, AereSettings.shared.autoPictureInPicture,
               let active = autoPictureInPicture.miniplayer.activeOrPendingItemID, space.id != currentSpaceID else { return }
-        let target: [UUID] = showsProjectPage(space) ? [] : previewableItem(in: space).map { [$0.id] } ?? splitPaneIDs(of: space)
+        let target: [UUID] = showsAgentsPage(space) ? [] : previewableItem(in: space).map { [$0.id] } ?? splitPaneIDs(of: space)
         guard target.contains(active), autoPictureInPicture.miniplayer.hideBeforeReturn(of: active) else { return }
         spaceWarmingLog.debug("slide claim: miniplayer hidden first, committed=\(commitsNow)")
         if commitsNow { CATransaction.flush() }
@@ -201,11 +201,11 @@ extension BrowserWindowController {
                                     enabled: AereSettings.shared.autoPictureInPicture)
     }
 
-    /// (2026-12-17) `space` opens on its Agents side with a project open: switching there shows the project's page.
-    func showsProjectPage(_ space: Space) -> Bool {
-        guard !isIncognito, AereSettings.shared.agentsEnabled, ProjectSides.side(of: space.id) == .agents,
-              let project = AereProjects.project(AereProjects.openProject(in: space.id)) else { return false }
-        return project.profileID == space.profileID
+    /// (2026-12-17) `space` opens on its Agents side: switching there shows the open project's page, or a chat, not its tab.
+    /// (Until the projects are read, whether one is open isn't known.)
+    func showsAgentsPage(_ space: Space) -> Bool {
+        !isIncognito && AereSettings.shared.agentsEnabled && ProjectSides.side(of: space.id) == .agents
+            && (AereProjects.isLoaded || openProject(in: space) != nil)
     }
 
     /// (2026-12-17) The view `space` shows in the card at rest when that isn't a page: its selected Sketchbook's canvas,
