@@ -412,7 +412,7 @@ nonisolated enum PageLookScript {
           const c = parse(color);
           if (!c || c.a < 0.5) { return false; }
           const by = 1 - Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b), turned = (v) => Math.min(1, Math.max(0, v + by));
-          return lightness({ r: turned(c.r), g: turned(c.g), b: turned(c.b) }) > 0.62;
+          return lightness({ r: turned(c.r), g: turned(c.g), b: turned(c.b) }) > 0.52;
         }) && !!el.textContent.trim();
       const edits = (style) => /write/.test(style.webkitUserModify);
       const inEditor = (el) => { const up = el.parentElement; return !!up && edits(getComputedStyle(up)); };
