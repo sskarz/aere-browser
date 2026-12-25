@@ -53,11 +53,12 @@ struct SettingsSheet<Beside: View, Root: View>: View {
 
     var body: some View {
         GeometryReader { screen in
-            let isWide = screen.size.width >= 640, layout = isWide ? AnyLayout(HStackLayout(alignment: .top, spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+            // (The keyboard takes from the height: the picture is what gives way.)
+            let isWide = screen.size.width >= 640, hasPicture = !textSize.isAccessibilitySize && (isWide || screen.size.height >= 480), layout = isWide ? AnyLayout(HStackLayout(alignment: .top, spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
             layout {
                 VStack(spacing: 0) {
                     heading
-                    if !show.isTyping || isWide, !textSize.isAccessibilitySize { picture(high: isWide ? min(190, screen.size.height * 0.36) : screen.size.height > 700 ? 146 : 116) }
+                    if hasPicture { picture(high: isWide ? min(190, screen.size.height * 0.36) : screen.size.height > 700 ? 146 : 116) }
                     if isWide {
                         ScrollView { beside.padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 24) }.scrollBounceBehavior(.basedOnSize).scrollIndicators(.hidden).fadesAtTop()
                     }
@@ -68,7 +69,6 @@ struct SettingsSheet<Beside: View, Root: View>: View {
                 }
                 .fadesAtTop()
             }
-            .animation(isCalm ? .fade : Feel.page.animation, value: show.isTyping)
         }
         .background(Color.paper.ignoresSafeArea())
         .environment(show)
@@ -81,7 +81,11 @@ struct SettingsSheet<Beside: View, Root: View>: View {
         let words = path.last?.title ?? title
         return HStack(spacing: 14) {
             if !path.isEmpty {
-                RoundButton(icon: .back, name: "Back") { path.removeLast() }.transition(isCalm ? .opacity : .offset(x: -16).combined(with: .opacity))
+                RoundButton(icon: .back, name: "Back") {
+                    // (A field that leaves with the focus takes it back.)
+                    Keyboard.putAway()
+                    _ = path.popLast()
+                }.transition(isCalm ? .opacity : .offset(x: -16).combined(with: .opacity))
             }
             ZStack(alignment: .leading) {
                 PenHeading(text: words, size: 28).minimumScaleFactor(0.6).id(words).transition(isCalm ? .opacity : .asymmetric(insertion: .offset(y: 10).combined(with: .opacity), removal: .opacity))
@@ -146,12 +150,13 @@ struct SettingsPage<Content: View>: View {
     }
 }
 
-/// A page that is one long list, with a field to search it. Its rows can be swiped away (`onDelete`).
-struct SettingsList<Rows: View>: View {
+/// A page that is one long list, with a field to search it. Its rows can be swiped away (`onDelete`). `end` stays below them while nobody writes.
+struct SettingsList<Rows: View, End: View>: View {
     let prompt: String
     @Binding var text: String
     let scene: SettingsScene
     @ViewBuilder var rows: Rows
+    @ViewBuilder var end: End
     @Environment(SettingsShow.self) private var show
     @FocusState private var isTyping: Bool
 
@@ -174,10 +179,9 @@ struct SettingsList<Rows: View>: View {
                 .contentMargins(.horizontal, 18, for: .scrollContent)
                 .contentMargins(.top, 12, for: .scrollContent)
                 .scrollDismissesKeyboard(.immediately)
+                .safeAreaInset(edge: .bottom, spacing: 0) { if !isTyping { BottomBar { end } } }
         }
-        .onChange(of: isTyping) { show.isTyping = isTyping }
         .onAppear { show.play(scene) }
-        .onDisappear { show.isTyping = false }
     }
 }
 

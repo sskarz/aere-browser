@@ -11,16 +11,33 @@ import SwiftUI
 
 struct BrowserSettings: View {
     @Environment(BrowserModel.self) private var model
+    // (Not in the card, which stands in another column once an iPhone Duo is opened.)
+    @State private var isTurningOff = false
+    @State private var isLeaving = false
 
     var body: some View {
+        let sync = SyncCard(isTurningOff: $isTurningOff, isLeaving: isLeaving)
         SettingsSheet(title: "Settings", scene: model.browser.sync.scene) {
-            SyncCard()
+            sync
         } root: { isWide in
             SettingsPage {
-                if !isWide { SyncCard() }
+                if !isWide { sync }
                 SearchCard()
                 PrivacyCard()
             }
+        }
+        .background {
+            Color.clear.alert("Turn sync off on this iPhone?", isPresented: $isTurningOff) {
+                Button("Turn Off") {
+                    isLeaving = true
+                    Task {
+                        await model.browser.sync.turnOff()
+                        isLeaving = false
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { Text("Everything here stays, and so does everything on your Macs.") }
+            .inkButtons()
         }
     }
 }

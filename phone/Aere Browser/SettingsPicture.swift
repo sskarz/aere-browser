@@ -11,7 +11,7 @@ import Foundation
 import SwiftUI
 
 /// What there is to see. The numbers are how things are now: a switch that is off shows what happens without it.
-enum SettingsScene: Equatable {
+enum SettingsScene: Hashable {
     case sync(isOn: Bool, tabs: Bool, isBusy: Bool)
     case search(engine: String, suggests: Bool)
     case history
@@ -39,7 +39,9 @@ enum SettingsScene: Equatable {
     /// Whether only something in the picture changes, which then goes over into it.
     fileprivate func goesOver(into next: SettingsScene) -> Bool {
         switch (self, next) {
-        case (.lists, .lists), (.clear, .clear): true
+        case (.lists, .lists): true
+        // What was swept away comes in again from the start.
+        case let (.clear(_, wasSwept), .clear(_, isSwept)): isSwept || !wasSwept
         case let (.sync(isOn, tabs, _), .sync(nextIsOn, nextTabs, _)): isOn == nextIsOn && tabs == nextTabs
         default: false
         }
@@ -48,7 +50,7 @@ enum SettingsScene: Equatable {
     /// What stands there already doesn't come in again.
     fileprivate func start(after last: SettingsScene) -> Double {
         switch (last, self) {
-        case (.ads(false), .ads(true)): 0.28
+        case (.ads(false), .ads(true)): 0.19
         case (.cookies(false), .cookies(true)): 0.18
         default: 0
         }
@@ -60,8 +62,6 @@ enum SettingsScene: Equatable {
 @Observable final class SettingsShow {
     /// The row that was touched last.
     private(set) var touched: String?
-    /// Somebody writes in a page's field: the picture makes room for the keyboard.
-    var isTyping = false
 
     fileprivate private(set) var scene: SettingsScene
     fileprivate private(set) var last: SettingsScene
@@ -98,7 +98,8 @@ enum SettingsScene: Equatable {
     fileprivate func again() {
         last = scene
         began = .now
-        changed = .distantPast
+        // (The broom counts from there.)
+        changed = if case .clear(_, true) = scene { .now } else { .distantPast }
         isResting = false
         turn += 1
     }
@@ -115,10 +116,12 @@ struct SettingsPicture: View {
 
     var body: some View {
         let look = model.sidebar.space.look, shape = RoundedRectangle(cornerRadius: 20, style: .continuous)
+        // With less motion whatever changes is another picture, which fades in.
+        let playing = Playing(turn: show.turn, scene: isCalm ? show.scene : nil)
         ZStack {
-            Moment(scene: show.scene, last: show.last, began: show.began, changed: show.changed, isStill: show.isResting || isCalm, sites: sites).id(show.turn).transition(.opacity)
+            Moment(scene: show.scene, last: show.last, began: show.began, changed: show.changed, isStill: show.isResting || isCalm, sites: sites).id(playing).transition(.opacity)
         }
-        .animation(.fade, value: show.turn)
+        .animation(.fade, value: playing)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .modifier(SpaceInk(look: look))
         .background { ZStack { SpacePaper(look: look); PaperDots().modifier(SpaceInk(look: look)) } }
@@ -133,6 +136,11 @@ struct SettingsPicture: View {
             try? await Task.sleep(for: .seconds(show.rest))
             if !Task.isCancelled { show.isResting = true }
         }
+    }
+
+    private struct Playing: Hashable {
+        let turn: Int
+        let scene: SettingsScene?
     }
 
     /// The person's own: their essential tabs first.

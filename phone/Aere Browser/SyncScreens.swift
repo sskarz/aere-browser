@@ -13,8 +13,8 @@ import SwiftUI
 struct SyncCard: View {
     @Environment(BrowserModel.self) private var model
     @Environment(SettingsShow.self) private var show
-    @State private var isTurningOff = false
-    @State private var isLeaving = false
+    @Binding var isTurningOff: Bool
+    let isLeaving: Bool
 
     var body: some View {
         let sync = model.browser.sync
@@ -31,19 +31,6 @@ struct SyncCard: View {
         }
         .onChange(of: sync.scene) { show.follow(sync.scene) }
         .onChange(of: sync.isOn) { show.play(sync.scene) }
-        .background {
-            Color.clear.alert("Turn sync off on this iPhone?", isPresented: $isTurningOff) {
-                Button("Turn Off") {
-                    isLeaving = true
-                    Task {
-                        await sync.turnOff()
-                        isLeaving = false
-                    }
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: { Text("Everything here stays, and so does everything on your Macs.") }
-            .inkButtons()
-        }
     }
 
     private func status(of sync: PhoneSync) -> some View {
@@ -53,6 +40,7 @@ struct SyncCard: View {
                 if isMoving { LoopMark(side: 20).transition(.opacity) } else if sync.trouble != nil { NeedDot().transition(.opacity) } else { PenMark(.check, side: 24, weight: 2.8).foregroundStyle(Color.moss).transition(.scale(scale: 0.4).combined(with: .opacity)) }
             }
             .frame(width: 30)
+            .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(words).bold().contentTransition(.opacity)
                 if let detail = sync.trouble?.words.detail, !isLeaving { Text(detail).font(.subheadline).soft() }

@@ -48,9 +48,8 @@ struct HistoryList: View {
                     }
                 } header: { Text(Self.name(of: day.day)).font(.small).soft().textCase(nil) }
             }
-            if text.isEmpty, visits?.isEmpty == false {
-                Section { Button("Clear All") { isClearing = true }.bold().foregroundStyle(Color.signal).frame(maxWidth: .infinity) }
-            }
+        } end: {
+            Button("Clear All") { isClearing = true }.buttonStyle(.ink).disabled(visits?.isEmpty != false)
         }
         .overlay { if visits?.isEmpty == true { Text(text.isEmpty ? "Nothing yet" : "Nothing found").soft() } }
         .background {
