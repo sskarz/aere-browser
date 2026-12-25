@@ -72,7 +72,7 @@ struct BrowserFirstRunView: View {
             if let run = firstRun.run {
                 SpacesPage(run: run, done: firstRun.finish).onPreferenceChange(GrowsFrom.self) { frame in MainActor.assumeIsolated { if frame != .zero { firstRun.origin = frame } } }.transition(.identity)
             }
-            if let flood = firstRun.flood { FloodView(flood: flood).transition(.opacity.animation(.easeOut(duration: 0.28))) }
+            if let flood = firstRun.flood { FloodView(flood: flood).transition(.asymmetric(insertion: .identity, removal: .opacity.animation(.easeOut(duration: 0.28)))) }
         }
         .animation(.easeOut(duration: 0.28), value: firstRun.flood)
     }
@@ -131,17 +131,22 @@ struct JoinScreen: View {
 private struct SpacesPage: View {
     let run: PhoneSpacesRun
     let done: () -> Void
+    /// It stays while the color grows out of its small phone.
+    @State private var wasOwn = false
     @Environment(\.scenePhase) private var phase
 
+    private var isOwn: Bool { run.page == .own || (run.page == .done && wasOwn) }
+
     var body: some View {
-        FirstRunPage(content: run.page == .done ? nil : content, isBusy: run.isBusy, canLeave: !run.isBusy || run.takesLong, hidesDrawing: run.page == .own, belowStays: run.page != .own, press: run.press, pressOther: run.pressOther) { below } instead: { SmallPhone(start: run.start) }
+        FirstRunPage(content: run.page == .done ? nil : content, isBusy: run.isBusy, canLeave: !run.isBusy || run.takesLong, hidesDrawing: isOwn, belowStays: !isOwn, press: run.press, pressOther: run.pressOther) { below } instead: { SmallPhone(start: run.start) }
             .onChange(of: phase, initial: true) { _, phase in if phase == .active { run.active() } }
+            .onChange(of: run.page, initial: true) { _, page in if page != .done { wasOwn = page == .own } }
             .onChange(of: run.page) { _, page in if page == .done { done() } }
     }
 
     /// What only this phone has goes to the Macs as well, or makes room.
     @ViewBuilder private var below: some View {
-        if run.page == .own { Picks(run: run) } else if let words = run.ownWords {
+        if isOwn { Picks(run: run) } else if let words = run.ownWords {
             @Bindable var run = run
             Toggle(isOn: $run.keepsOwn) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -230,7 +235,7 @@ private struct SmallPhone: View {
 
     var body: some View {
         GeometryReader { space in
-            let height = min(space.size.height - 8, space.size.width * 1.9), scale = height / 340
+            let height = min(space.size.height - 28, space.size.width * 1.9), scale = height / 340
             ZStack {
                 SpacePaper(look: start.paint.look).overlay { PaperDots() }
                 VStack(spacing: 10) {
