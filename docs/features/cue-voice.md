@@ -1,8 +1,9 @@
 # Cue: voice control (experimental, 2026-12-18)
 
 The mascot is Cue, a little index card with eyes. Since 2026-12-24 he is drawn as on the Aere Agents icon, the same Cue as in
-the agents' chats ([cue-mascot.md](cue-mascot.md)); before that the voice helper had a wider card of its own, which the stills
-in [`cue-mascot/`](cue-mascot/poses.png) still show.
+the agents' chats ([cue-mascot.md](cue-mascot.md)). [His poses](cue-mascot/voice.png), light and dark: resting, listening,
+thinking, done, puzzled, and last the teacher of Learn Aere's cards. Before that the voice helper had a wider card of its own,
+which the pictures in [`cue-mascot/playtest/`](cue-mascot/playtest/README.md) still show.
 
 Cue is Aere's voice helper: hold ⌃⌥ (or click the little index card at the page card's bottom-left corner), say a command,
 let go. It is experimental, off by default, and only on while **Settings ▸ AI ▸ Use on-device AI** and
