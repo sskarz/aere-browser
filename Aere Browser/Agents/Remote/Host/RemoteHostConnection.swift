@@ -212,7 +212,7 @@ final class RemoteHostConnection {
         }
         Task {
             await RemoteHostProjects.lookForAgents()
-            if isPhone { await RemoteHostOptions.askAgents() }
+            await RemoteHostOptions.askAgents()
         }
         host?.followPullStates()
     }

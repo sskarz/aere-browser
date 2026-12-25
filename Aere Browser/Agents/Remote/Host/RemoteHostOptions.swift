@@ -41,54 +41,91 @@ enum RemoteHostOptions {
 
     // MARK: An agent nobody opened here yet
 
-    /// Being asked what they offer.
+    /// Being asked what they offer, or about to be.
     private(set) static var asking: Set<AgentPaneAgentKind> = []
-    private static var asked: [AgentPaneAgentKind: Date] = [:]
+    private static var toAsk: [AgentPaneAgentChoice] = []
+    private static var tries: [AgentPaneAgentKind: (times: Int, last: Date)] = [:]
+    /// Those that said they aren't signed in.
+    private static var signedOut: Set<AgentPaneAgentKind> = []
     /// (Tests) Off there, so that no agent starts that the test didn't start.
     static var asksInTests = false
 
     /// Aere knows what an agent offers from its last chat here. One that never had a chat on this Mac left the phone with nothing to pick, so it
-    /// is started once for its list, one after the other, and closed again with nothing said.
+    /// is started once for its list, two at a time, and closed again with nothing said.
     static func askAgents() async {
-        guard asksInTests || !AereBuildIdentity.isTestProcess else { return }
-        let new = RemoteHostProjects.ready.filter { choice in
-            AgentPaneOptionsMemory.last(for: choice.kind).isEmpty && !asking.contains(choice.kind) && (asked[choice.kind].map { Date().timeIntervalSince($0) > 600 } ?? true)
-        }
+        guard asksInTests || !AereBuildIdentity.isTestProcess, let profile = RemoteHostProjects.profile, isAPhoneHere else { return }
+        // Reading a saved key puts macOS' Touch ID question on this Mac's screen, where nobody may be. OpenCode's list without it would be
+        // another one, so that is left to its first chat.
+        let readsKeys = await AgentPaneLauncher.readsSavedKeys(profileID: profile)
+        let new = RemoteHostProjects.ready.filter { shouldAsk($0.kind) && !asking.contains($0.kind) && !($0.kind == .opencode && readsKeys) }
         guard !new.isEmpty else { return }
         asking.formUnion(new.map(\.kind))
+        toAsk += new
         RemoteHost.shared.projectsChanged()
-        for choice in new {
-            // Nobody waits for it any more: the next time a phone comes.
-            if RemoteHost.shared.connections.contains(where: \.isPhone) {
-                asked[choice.kind] = Date()
-                await ask(choice)
-            }
+        let second = Task { await askNext(profile) }
+        await askNext(profile)
+        await second.value
+    }
+
+    private static var isAPhoneHere: Bool { RemoteHost.shared.connections.contains(where: \.isPhone) }
+
+    /// A list without models is one that came incomplete (Codex' just after the Mac woke). Three tries: some agent may have none to list.
+    private static func shouldAsk(_ kind: AgentPaneAgentKind) -> Bool {
+        guard !AgentPaneOptionsMemory.last(for: kind).contains(where: \.isModel) else { return false }
+        return tries[kind].map { $0.times < 3 && Date().timeIntervalSince($0.last) > 60 } ?? true
+    }
+
+    private static func askNext(_ profile: UUID) async {
+        while !toAsk.isEmpty {
+            let choice = toAsk.removeFirst()
+            // Nobody waits for it any more, or somebody opened a chat with it meanwhile.
+            if isAPhoneHere, shouldAsk(choice.kind) { await ask(choice, profile: profile) }
             asking.remove(choice.kind)
             RemoteHost.shared.projectsChanged()
         }
-        // One that turned out to be signed out isn't offered any more.
-        await RemoteHostProjects.lookForAgents()
     }
 
-    private static func ask(_ choice: AgentPaneAgentChoice) async {
-        guard let browser = RemoteHostActions.pane(for: nil, opensWindow: false)?.browser else { return }
+    private static func ask(_ choice: AgentPaneAgentChoice, profile: UUID) async {
+        tries[choice.kind] = ((tries[choice.kind]?.times ?? 0) + 1, Date())
         // In no window's list: nobody here sees it.
         let chat = AgentPaneChat(choice: choice, model: choice.models.first)
-        chat.homeWindow = browser
-        chat.profileID = browser.currentSpace.profileID
+        chat.homeWindow = RemoteHostActions.pane(for: nil, opensWindow: false)?.browser
+        chat.profileID = profile
         chat.isOnlyRead = true
         Task { await chat.start() }
         var end = Date().addingTimeInterval(60)
         while [.idle, .starting].contains(chat.phase), Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
-        // The list comes right behind, if it has one.
+        // The list comes right behind, if it has one, and the modes may come after the models.
         end = Date().addingTimeInterval(5)
-        while chat.phase == .ready, AgentPaneOptionsMemory.last(for: choice.kind).isEmpty, Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
+        while chat.phase == .ready, Date() < end {
+            if chat.configOptions.contains(where: \.isModel) {
+                if AgentPanePermissionDefault.option(in: chat.configOptions) != nil { break }
+                end = min(end, Date().addingTimeInterval(1.5))
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        if AgentPaneSignInMemory.signedOutInSettings.contains(choice.kind) { signedOut.insert(choice.kind) }
         chat.close()
+    }
+
+    /// Who is signed in changed on this Mac: the phones hear which agents there are, and one that is signed in now is asked at once.
+    static func signInsChanged() {
+        for kind in signedOut.subtracting(AgentPaneSignInMemory.signedOutInSettings) {
+            signedOut.remove(kind)
+            tries[kind] = nil
+        }
+        guard !RemoteHost.shared.connections.isEmpty else { return }
+        Task {
+            await RemoteHostProjects.lookForAgents()
+            await askAgents()
+        }
     }
 
     static func resetForTests() {
         asking = []
-        asked = [:]
+        toAsk = []
+        tries = [:]
+        signedOut = []
         asksInTests = false
     }
 

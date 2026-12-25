@@ -2238,7 +2238,7 @@ final class AgentPaneChat {
             // starts again (or Settings ▸ AI Agents is opened), the agent menu leaves it out.
             let why: String
             if case .notSignedIn = error as? AgentChatError {
-                AgentPaneSignInMemory.set(choice.kind, needsSignIn: true)
+                if isOnlyRead, resume == nil, !hasMessageWaiting { AgentPaneSignInMemory.foundSignedOut(choice.kind) } else { AgentPaneSignInMemory.set(choice.kind, needsSignIn: true) }
                 why = Self.signedOutLine(choice.displayName)
             } else {
                 why = Self.describe(error, agent: choice.displayName)

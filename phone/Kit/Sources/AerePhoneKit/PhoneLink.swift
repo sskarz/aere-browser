@@ -879,6 +879,10 @@ public final class PhoneLink: Identifiable {
     }
     /// `PhoneMac.unstarted`.
     private var unstarted: [String: Start] { didSet { onKeep?() } }
+    /// How a chat that isn't on its Mac yet is to start: its first message is on its way, or back in the box. Nil: it is there, or isn't one.
+    public func start(of chat: UUID) -> Start? {
+        unstarted[chat.uuidString] ?? outgoing.first { $0.startsChat == true && $0.chat == chat }?.start
+    }
 
     /// Starts a chat outside projects with its first message, which mustn't be empty. Returns the id it has from now on, here and there, so
     /// that its page can be opened at once. `agent`: one of `agents`; nil: that Mac picks. `folder`: a path there (`folders`); nil: none.

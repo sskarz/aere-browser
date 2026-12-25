@@ -571,14 +571,16 @@ final class PhoneLinkTests: XCTestCase {
         await wait("on") { link.isFresh }
         func starts() -> [String] { mac.requests.compactMap { if case .newChat(_, _, _, _, let text, _) = $0 { text } else { nil } } }
         mac[\.refusal] = "No agent is ready on that Mac."
-        let id = link.startChat(agent: nil, text: "Hello")
+        let id = link.startChat(agent: nil, text: "Hello", folder: "~/code/fern")
         await wait("refused") { link.undelivered.first?.problem == "No agent is ready on that Mac." }
+        XCTAssertEqual(link.start(of: id)?.folder, "~/code/fern")
         XCTAssertEqual(link.plainChats?.map(\.line), ["Not sent"])
         mac[\.refusal] = "Still none."
         link.sendAgain(link.undelivered[0].id)
         await wait("refused again") { link.undelivered.first?.problem == "Still none." }
         link.edit(link.undelivered[0].id)
         XCTAssertEqual(link.draft(project: RemoteWire.noProject, chat: id), "Hello")
+        XCTAssertEqual(link.start(of: id)?.folder, "~/code/fern", "also while its message is being changed")
         link.send("Hello there", project: RemoteWire.noProject, chat: id)
         await wait("it has it") { starts() == ["Hello", "Hello", "Hello there"] }
         link.send("And more", project: RemoteWire.noProject, chat: id)
