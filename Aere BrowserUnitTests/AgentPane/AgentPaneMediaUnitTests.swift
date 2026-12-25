@@ -443,11 +443,12 @@ final class AgentPaneMediaUnitTests: AereUnitTestCase {
         for name in ["Documents", "work"] { try files.createDirectory(at: home.appendingPathComponent(name), withIntermediateDirectories: true) }
         try png.write(to: home.appendingPathComponent("work/a.png"))
         try files.createSymbolicLink(at: home.appendingPathComponent("work/there"), withDestinationURL: home.appendingPathComponent("Documents"))
-        for path in ["Documents/a.png", "work/../Documents/a.png", "Library/a.png", "Downloads/x/a.png", "Desktop%2Fa.png", "work/there/a.png"] {
+        try files.createSymbolicLink(atPath: home.appendingPathComponent("work/round").path, withDestinationPath: "round")
+        for path in ["Documents/a.png", "work/../Documents/a.png", "Library/a.png", "Downloads/x/a.png", "Desktop%2Fa.png", "documents/a.png", "work/there/a.png", "work/there/b/c.png", "work/round/a.png"] {
             XCTAssertTrue(AgentPaneMediaPlaces.needsItsMac(home.path + "/" + path, home: home), path)
         }
         XCTAssertTrue(AgentPaneMediaPlaces.needsItsMac("/Volumes/Disk/a.png", home: home))
-        XCTAssertFalse(AgentPaneMediaPlaces.needsItsMac(home.path + "/work/a.png", home: home))
+        for path in ["work/a.png", "work/none.png", "documents-of-mine/a.png"] { XCTAssertFalse(AgentPaneMediaPlaces.needsItsMac(home.path + "/" + path, home: home), path) }
     }
 
     /// What goes to a phone: a small jpeg, unless one can see through the picture.

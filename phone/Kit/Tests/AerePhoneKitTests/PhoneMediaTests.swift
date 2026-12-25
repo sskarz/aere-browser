@@ -6,7 +6,7 @@ import XCTest
 
 /// Pictures, videos and sounds of a chat (docs/features/chat-media.md, "On the iPhone").
 final class PhoneMediaTests: XCTestCase {
-    private let chat = UUID(), project = UUID()
+    private let chat = UUID(), project = UUID(), here = UUID()
     private let photo = "aere-media:a.jpg", shop = "https://shop.example/k.png"
 
     @MainActor private func wait(_ what: String, _ isSo: () -> Bool, line: UInt = #line) async {
@@ -121,7 +121,7 @@ final class PhoneMediaTests: XCTestCase {
         XCTAssertEqual(one.size, CGSize(width: 640, height: 480))
         XCTAssertNil(one.picture)
         XCTAssertEqual(asks(mac, photo).count, 1, "nothing of it came before it was near")
-        one.comes(near: true)
+        one.comes(near: true, at: here)
         await wait("picture") { one.picture != nil }
         XCTAssertEqual(one.picture, bytes, "part by part")
         XCTAssertEqual(asks(mac, photo).compactMap(\.part?.from), [0, 1_000, 2_000])
@@ -136,7 +136,7 @@ final class PhoneMediaTests: XCTestCase {
         mac[\.data] = [shop: Data([1, 2, 3])]
         let link = await known(mac), one = link.media.item(PhoneMediaName(target: shop), in: chat)
         one.look()
-        one.comes(near: true)
+        one.comes(near: true, at: here)
         await wait("asks") { one.state == .known(.asks) }
         // A step ended there, or another chat page came: it is asked about again, never pressed.
         mac.send(.mediaChanged(chat: chat))
@@ -160,7 +160,7 @@ final class PhoneMediaTests: XCTestCase {
         var pressed = RemoteMedia(.web, type: .mp4)
         pressed.address = clip
         let link = await known(mac), one = link.media.item(PhoneMediaName(target: clip), in: chat)
-        one.comes(near: true)
+        one.comes(near: true, at: here)
         one.look()
         await wait("web") { one.state == .known(.web) }
         XCTAssertEqual(asks(mac, clip).count, 1)
@@ -245,6 +245,114 @@ final class PhoneMediaTests: XCTestCase {
         XCTAssertEqual(asks(mac, photo).last?.press, .again)
     }
 
+    /// The agent wrote the file at the same path again.
+    @MainActor func testANewAnswerShowsWhatTheFileIsByNow() async throws {
+        let mac = FakeMac(), chart = "out/chart.png"
+        mac[\.media] = [chart: here(.png), photo: here(.jpeg)]
+        mac[\.data] = [chart: Data([1]), photo: Data([1])]
+        let link = await known(mac), one = link.media.item(PhoneMediaName(target: chart), in: chat), kept = link.media.item(PhoneMediaName(target: photo), in: chat)
+        for item in [one, kept] {
+            item.comes(near: true, at: here)
+            item.look()
+        }
+        await wait("first") { one.picture == Data([1]) && kept.picture != nil }
+        let first = await one.whole(), before = asks(mac, photo).count
+        (mac[\.data], mac[\.mark]) = ([chart: Data([2]), photo: Data([1])], "2")
+        let version = one.version
+        one.comes(near: true, at: UUID())
+        try? await Task.sleep(for: .milliseconds(20))
+        for item in [one, kept] { item.look() }
+        await wait("second") { one.picture == Data([2]) }
+        XCTAssertGreaterThan(one.version, version)
+        XCTAssertEqual(asks(mac, photo).count, before, "what Aere keeps is never written again")
+        let file = await one.whole(), second = try XCTUnwrap(file)
+        XCTAssertNotEqual(second, first)
+        XCTAssertEqual(try Data(contentsOf: second), Data([2]))
+    }
+
+    /// In a step and in the answer.
+    @MainActor func testOneSeenAtTwoPlacesStaysWhileOneOfThemIsNear() async {
+        let mac = FakeMac(), step = UUID()
+        mac[\.media] = [shop: RemoteMedia(.asks)]
+        mac[\.pressed] = [shop: here(.png)]
+        mac[\.data] = [shop: Data([1])]
+        let link = await known(mac), one = link.media.item(PhoneMediaName(target: shop), in: chat)
+        one.look()
+        one.comes(near: true, at: here)
+        one.comes(near: true, at: step)
+        one.comes(near: false, at: step)
+        await wait("asks") { one.state == .known(.asks) }
+        one.press()
+        await wait("shown") { one.picture != nil }
+    }
+
+    @MainActor func testSlowOnesHoldUpNeitherAnotherChatNorAPress() async {
+        let mac = FakeMac()
+        let link = await known(mac)
+        mac[\.isMute] = true
+        for number in 0..<12 { link.media.item(PhoneMediaName(target: "https://slow.example/\(number).png"), in: chat).look() }
+        await wait("asked") { mac.requests.filter { if case .media = $0 { true } else { false } }.count == 10 }
+        link.unwatch(chat)
+        mac[\.isMute] = false
+        mac[\.media] = [photo: here(.jpeg)]
+        link.watch(chat)
+        await wait("chat") { link.chats[chat] != nil }
+        let one = link.media.item(PhoneMediaName(target: photo), in: chat)
+        one.look()
+        await wait("here") { one.state == .known(.here) }
+    }
+
+    @MainActor func testOneThatDoesntComeSaysSo() async {
+        let mac = FakeMac()
+        mac[\.media] = [photo: here(.jpeg)]
+        let link = await known(mac), one = link.media.item(PhoneMediaName(target: photo), in: chat)
+        mac[\.data] = [:]
+        one.comes(near: true, at: here)
+        one.look()
+        await wait("said") { one.state == .known(.offline) }
+        mac[\.data] = [photo: Data([1])]
+        one.press()
+        await wait("shown") { one.picture == Data([1]) }
+        one.gaveUp()
+        XCTAssertEqual(one.state, .known(.offline), "it can't be drawn")
+        XCTAssertNil(one.picture)
+    }
+
+    @MainActor func testPlayPressedAgainAfterAStopStillPlays() async {
+        let mac = FakeMac(), clip = "https://a.example/clip.mp4"
+        mac[\.media] = [clip: RemoteMedia(.web, type: .mp4)]
+        let link = await known(mac), one = link.media.item(PhoneMediaName(target: clip), in: chat)
+        one.look()
+        await wait("web") { one.state == .known(.web) }
+        var pressed = RemoteMedia(.web, type: .mp4)
+        pressed.address = clip
+        mac[\.pressed] = [clip: pressed]
+        async let first = one.source()
+        await Task.yield()
+        one.stop()
+        let again = await one.source(), before = await first
+        XCTAssertEqual(again?.absoluteString, clip)
+        XCTAssertEqual(before, again)
+        XCTAssertEqual(asks(mac, clip).filter { $0.press == .show }.count, 1)
+    }
+
+    @MainActor func testTheFileThatPlaysIsNotTheOneThatGoes() async throws {
+        let mac = FakeMac(), names = (0..<8).map { "aere-media:\($0).mp3" }
+        mac[\.media] = Dictionary(uniqueKeysWithValues: names.map { ($0, here(.mp3, nil, nil)) })
+        mac[\.data] = Dictionary(uniqueKeysWithValues: names.map { ($0, Data([1])) })
+        let link = await known(mac)
+        var files: [URL] = []
+        for name in names {
+            let one = link.media.item(PhoneMediaName(target: name), in: chat)
+            one.look()
+            await wait("here") { one.state == .known(.here) }
+            let file = await one.whole()
+            files.append(try XCTUnwrap(file))
+            if files.count == 1 { one.holds(true, at: here) }
+        }
+        XCTAssertEqual(files.map { FileManager.default.fileExists(atPath: $0.path) }, [true, false, false, true, true, true, true, true])
+    }
+
     @MainActor func testTheMacToLookAroundWithHasPictures() async throws {
         let macs = PhoneDemo.macs(), link = macs.links[0]
         macs.wake()
@@ -256,7 +364,7 @@ final class PhoneMediaTests: XCTestCase {
         let names = PhoneBlock.read(text, findsMedia: true).flatMap { if case .media(let some) = $0 { some } else { [PhoneMediaName]() } }
         XCTAssertEqual(names.map(\.name), ["The bridge", "The museum\u{2019}s garden"])
         let items = names.map { link.media.item($0, in: trip) }
-        items.forEach { $0.comes(near: true); $0.look() }
+        items.forEach { $0.comes(near: true, at: here); $0.look() }
         await wait("the first") { items[0].picture != nil }
         await wait("the second waits") { items[1].state == .known(.asks) }
         items[1].press()

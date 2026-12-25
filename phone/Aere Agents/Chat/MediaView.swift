@@ -26,6 +26,10 @@ struct ChatMedia {
     var isShown: Bool { link.showsMedia }
 }
 
+/// Pictures further up than the reader got another height: the chat keeps their place (`ChatView`).
+final class MediaHeights { var changed: ((_ old: CGRect, _ new: CGRect) -> Void)? }
+extension EnvironmentValues { @Entry var mediaHeights: MediaHeights? }
+
 struct MediaView: View {
     let names: [PhoneMediaName]
     let from: ChatMedia
@@ -33,6 +37,7 @@ struct MediaView: View {
     var isTrailing = false
     @ScaledMetric(relativeTo: .subheadline) private var line = 46.0
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.mediaHeights) private var heights
 
     var body: some View {
         let items = names.map { from.link.media.item($0, in: from.chat) }
@@ -41,6 +46,7 @@ struct MediaView: View {
         }
         .frame(maxWidth: .infinity)
         .font(.subheadline)
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { old, new in if old.width == new.width, old.height != new.height { heights?.changed?(old, new) } }
     }
 }
 
@@ -82,7 +88,7 @@ private struct MediaTile: View {
     let item: PhoneMediaItem
     let mac: String
     /// How far it is from what the person sees.
-    private enum Place { case seen, near, far }
+    nonisolated private enum Place { case seen, near, far }
     @State private var id = UUID()
     @State private var place = Place.far
     @State private var image: UIImage?
@@ -126,25 +132,29 @@ private struct MediaTile: View {
             return seen.intersects(own) ? .seen : seen.insetBy(dx: 0, dy: -seen.height).intersects(own) ? .near : .far
         } action: {
             place = $0
-            item.comes(near: $0 != .far)
+            item.comes(near: $0 != .far, at: id)
             if $0 == .far { stop() }
         }
-        .onAppear { item.look(); item.comes(near: place != .far) }
-        .onDisappear { item.comes(near: false); stop() }
-        .task(id: Drawn(data: item.picture, isNear: place != .far)) {
+        .onAppear { item.comes(near: place != .far, at: id); item.look() }
+        .onDisappear {
+            item.comes(near: false, at: id)
+            stop()
+            item.holds(false, at: id)
+        }
+        .task(id: Drawn(version: item.picture == nil ? nil : item.version, isNear: place != .far)) {
             guard place != .far, let data = item.picture else { return image = nil }
             let drawn = await UIImage(data: data)?.byPreparingForDisplay()
-            if !Task.isCancelled { image = drawn }
+            guard !Task.isCancelled else { return }
+            if let drawn { image = drawn } else { item.gaveUp() }
         }
         .task(id: moves) { if moves { await move() } }
         .quickLookPreview($preview)
+        .onChange(of: source ?? preview) { _, file in item.holds(file != nil, at: id) }
     }
 
     private struct Drawn: Equatable {
-        var data: Data?
+        var version: Int?
         var isNear: Bool
-        // (Only another picture has another size, or none.)
-        static func == (a: Drawn, b: Drawn) -> Bool { a.isNear == b.isNear && a.data?.count == b.data?.count }
     }
 
     // MARK: How it looks
@@ -249,7 +259,7 @@ private struct MediaTile: View {
             let found = plays ? await item.source() : await item.whole()
             guard !Task.isCancelled else { return }
             opens = nil
-            guard let found else { return }
+            guard let found else { return item.gaveUp() }
             // The page would be laid out for it once more behind the picture.
             Keyboard.putAway()
             guard plays else { return preview = found }
@@ -271,7 +281,9 @@ private struct MediaTile: View {
 
     private func move() async {
         guard let file = await item.whole(), !Task.isCancelled else { return }
-        let run = Run()
+        let run = Run(), playing = UUID()
+        item.holds(true, at: playing)
+        defer { item.holds(false, at: playing) }
         _ = CGAnimateImageAtURLWithBlock(file as CFURL, nil) { _, frame, stop in
             MainActor.assumeIsolated { if run.isOver { stop.pointee = true } else { image = UIImage(cgImage: frame) } }
         }

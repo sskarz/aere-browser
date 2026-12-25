@@ -169,7 +169,7 @@ public final class PhoneLink: Identifiable {
     /// That Mac gives the pictures, videos and sounds of its chats.
     public private(set) var showsMedia = false
     @ObservationIgnored public private(set) lazy var media = PhoneMedia(self)
-    @ObservationIgnored private var mediaAsks: [String: CheckedContinuation<RemoteMedia?, Never>] = [:]
+    @ObservationIgnored private var mediaAsks: [String: (chat: UUID, answer: CheckedContinuation<RemoteMedia?, Never>)] = [:]
     var second: Double { world.second }
 
     @ObservationIgnored private let world: PhoneWorld
@@ -706,7 +706,7 @@ public final class PhoneLink: Identifiable {
                 onKeep?()
             }
         case .folders(let id, let folders): lookings.removeValue(forKey: id)?.resume(returning: folders)
-        case .media(let id, let one): mediaAsks.removeValue(forKey: id)?.resume(returning: one)
+        case .media(let id, let one): mediaAsks.removeValue(forKey: id)?.answer.resume(returning: one)
         case .mediaChanged(let chat): media.changed(chat)
         // For Macs only.
         case .port, .browse, .stopBrowsing, .browsingDone, .browsingOpen, .pong: break
@@ -738,6 +738,10 @@ public final class PhoneLink: Identifiable {
         pickProblems[chat] = nil
         gone.remove(chat)
         media.leaves(chat)
+        for (id, one) in mediaAsks where one.chat == chat {
+            mediaAsks[id] = nil
+            one.answer.resume(returning: nil)
+        }
         ask(.unwatch(chat: chat))
     }
 
@@ -834,7 +838,7 @@ public final class PhoneLink: Identifiable {
         let waiting = lookings.values, media = mediaAsks.values
         (lookings, mediaAsks) = ([:], [:])
         waiting.forEach { $0.resume(returning: nil) }
-        media.forEach { $0.resume(returning: nil) }
+        media.forEach { $0.answer.resume(returning: nil) }
     }
 
     /// Nil: no answer. (That Mac may have to ask a slow website first.)
@@ -842,11 +846,11 @@ public final class PhoneLink: Identifiable {
         guard isOn else { return nil }
         let id = UUID().uuidString, seconds = 70 * world.second
         return await withCheckedContinuation { continuation in
-            mediaAsks[id] = continuation
+            mediaAsks[id] = (chat, continuation)
             ask(.media(id: id, chat: chat, one))
             Task { [weak self] in
                 try? await Task.sleep(for: .seconds(seconds))
-                self?.mediaAsks.removeValue(forKey: id)?.resume(returning: nil)
+                self?.mediaAsks.removeValue(forKey: id)?.answer.resume(returning: nil)
             }
         }
     }

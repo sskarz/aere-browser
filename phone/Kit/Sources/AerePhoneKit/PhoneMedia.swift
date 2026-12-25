@@ -83,15 +83,30 @@ public final class PhoneMediaItem {
         }
     }
 
+    /// Counts the pictures it had: another one is drawn anew.
+    public private(set) var version = 0
+
     @ObservationIgnored private weak var media: PhoneMedia?
-    @ObservationIgnored private(set) var isNear = false
+    /// Where it stands about to be seen. (The same one can stand in a step and in the answer.)
+    @ObservationIgnored private var near: Set<UUID> = []
+    var isNear: Bool { !near.isEmpty }
     @ObservationIgnored private(set) var used = Date()
     @ObservationIgnored private var isAsking = false
     @ObservationIgnored private var asksAgain = false
     @ObservationIgnored private var isLoading = false
+    @ObservationIgnored private var asked = Date.distantPast
+    /// The version of the file as that Mac last said, and the one `picture` was made of.
+    @ObservationIgnored private var mark: String?
+    @ObservationIgnored private var shownMark: String?
     /// The whole file, once it is here.
     @ObservationIgnored private(set) var file: URL?
     @ObservationIgnored private var loading: Task<URL?, Never>?
+    /// How many wait for it.
+    @ObservationIgnored private var waiters = 0
+    /// Where it plays or is open: it isn't deleted under them.
+    @ObservationIgnored private var holders: Set<UUID> = []
+    var isHeld: Bool { !holders.isEmpty }
+    @ObservationIgnored private var asking: Task<URL?, Never>?
 
     init(_ name: PhoneMediaName, in chat: UUID, of media: PhoneMedia) {
         self.name = name
@@ -101,15 +116,21 @@ public final class PhoneMediaItem {
 
     // MARK: What it is
 
-    /// Asks what it is, unless that is known.
+    /// An agent can write the file at a path again. (What Aere keeps, what was sent and what the web gave stays as it is.)
+    private var mayChange: Bool {
+        name.address == nil && ![AgentPaneMediaItem.keptScheme, RemoteMediaName.sentScheme, "data:"].contains { name.target.hasPrefix($0) }
+    }
+
+    /// Asks what it is, unless that is known. A new answer that names a file again may mean a new one.
     public func look() {
-        if state == .looking { Task { await ask() } } else { load() }
+        if state == .looking || state == .known(.here) && mayChange && !isAsking && Date().timeIntervalSince(asked) > (media?.second ?? 1) { Task { await ask() } } else { load() }
     }
 
     /// That Mac may say something else now.
     func lookAgain() {
         switch state {
         case .looking, .known(.asks): break
+        case .known(.here) where mayChange: break
         // (An address that led nowhere doesn't lead anywhere because a step ended.)
         case .known(.missing) where name.address == nil: break
         default: return load()
@@ -130,6 +151,7 @@ public final class PhoneMediaItem {
     private func ask(_ press: RemoteMediaAsk.Press? = nil) async {
         guard let media, press != nil || !isAsking else { return }
         isAsking = true
+        asked = Date()
         if press != nil { isWaiting = true }
         let answer = await media.ask(.init(name.target, press: press, part: isNear && kind != .audio ? .init(of: .small) : nil), in: chat)
         isAsking = false
@@ -145,6 +167,10 @@ public final class PhoneMediaItem {
         if let width = new.width, let height = new.height, width >= 1, height >= 1, width.isFinite, height.isFinite { size = CGSize(width: width, height: height) }
         moves = new.moves == true
         bytes = new.bytes
+        if new.mark != mark {
+            mark = new.mark
+            forgetFile()
+        }
         if new.state != .here { (picture, isSeeThrough) = (nil, false) }
         if new.state != .here, new.state != .web { size = nil }
         if state != .known(new.state) { state = .known(new.state) }
@@ -157,29 +183,39 @@ public final class PhoneMediaItem {
 
     // MARK: Its picture
 
-    /// About to be seen, or no longer.
-    public func comes(near isNear: Bool) {
-        self.isNear = isNear
-        guard isNear else { return }
+    /// About to be seen at `place`, or no longer.
+    public func comes(near isNear: Bool, at place: UUID) {
+        guard isNear else { return _ = near.remove(place) }
+        near.insert(place)
         used = Date()
         load()
     }
 
+    func leaves() {
+        near = []
+        cancel()
+    }
+
     /// `first`: what came with the answer to what it is.
     private func load(_ first: RemoteMedia.Part? = nil) {
-        guard state == .known(.here), isNear, picture == nil, !isLoading, kind != .audio, kind == .picture || size != nil else { return }
+        guard state == .known(.here), isNear, picture == nil || mark.map { shownMark?.hasPrefix($0) == false } == true, !isLoading, kind != .audio, kind == .picture || size != nil else { return }
         isLoading = true
         Task {
             let whole = await parts(of: .small, first: first, atMost: 8 * 1024 * 1024) { data, part in data.append(part.data) }
             isLoading = false
-            if let whole { show(whole.data, whole.type) }
+            if let whole {
+                (isSeeThrough, shownMark) = (whole.type == AgentMediaType.png.rawValue, whole.mark)
+                version += 1
+                picture = whole.data
+                media?.trim()
+            } else if kind == .picture, picture == nil { gaveUp() }
         }
     }
 
-    private func show(_ data: Data, _ type: String) {
-        isSeeThrough = type == AgentMediaType.png.rawValue
-        picture = data
-        media?.trim()
+    /// It is there, and still it didn't come or can't be drawn: a press tries again.
+    public func gaveUp() {
+        guard media?.isOn(chat) == true, state == .known(.here) || state == .known(.web) else { return }
+        (picture, state) = (nil, .known(.offline))
     }
 
     func forgetPicture() { picture = nil }
@@ -187,10 +223,10 @@ public final class PhoneMediaItem {
     /// One part after the other; anew when the file became another one. Nil: it didn't come.
     /// `first`: the one that is here already.
     private func parts(of size: RemoteMediaAsk.Size, first: RemoteMedia.Part? = nil, atMost most: Int, _ add: (inout Data, RemoteMedia.Part) -> Void,
-                       restart: () -> Void = {}) async -> (data: Data, type: String)? {
+                       restart: () -> Void = {}) async -> (data: Data, type: String, mark: String)? {
         var data = Data(), from = 0, mark: String?, tries = 0
         if let first, first.from == 0, first.total <= most {
-            if first.data.count == first.total { return (first.data, first.type) }
+            if first.data.count == first.total { return (first.data, first.type, first.mark) }
             (data, from, mark) = (first.data, first.data.count, first.mark)
         }
         while true {
@@ -212,7 +248,7 @@ public final class PhoneMediaItem {
             add(&data, part)
             from += part.data.count
             if progress != nil { progress = Double(from) / Double(part.total) }
-            if from >= part.total { return (data, part.type) }
+            if from >= part.total { return (data, part.type, part.mark) }
         }
     }
 
@@ -220,7 +256,12 @@ public final class PhoneMediaItem {
 
     /// The file, brought here first. Nil: it didn't come, or `stop` was called.
     public func whole() async -> URL? {
-        if let file, FileManager.default.fileExists(atPath: file.path) { return file }
+        if let file, FileManager.default.fileExists(atPath: file.path) {
+            media?.keeps(self)
+            return file
+        }
+        waiters += 1
+        defer { waiters -= 1 }
         if let loading { return await loading.value }
         let task = Task { await self.bring() }
         loading = task
@@ -232,15 +273,25 @@ public final class PhoneMediaItem {
     /// Where a video or sound plays from: its file, or the web, which a press alone may ask. Nil: from nowhere here.
     public func source() async -> URL? {
         guard state == .known(.web) else { return await whole() }
-        guard let media, !isWaiting else { return nil }
-        isWaiting = true
-        defer { isWaiting = false }
-        guard let answer = await media.ask(.init(name.target, press: .show), in: chat) else { return nil }
-        if answer.state != .web { take(answer) }
-        return answer.address.flatMap(AgentPaneMediaItem.webAddress)
+        // (Pressed again after a stop: that Mac still looks.)
+        if let asking { return await asking.value }
+        let task = Task { () -> URL? in
+            guard let answer = await media?.ask(.init(name.target, press: .show), in: chat) else { return nil }
+            if answer.state != .web { take(answer) }
+            return answer.address.flatMap(AgentPaneMediaItem.webAddress)
+        }
+        asking = task
+        defer { if asking == task { asking = nil } }
+        return await task.value
     }
 
-    public func stop() {
+    /// One who waited for the file doesn't any more.
+    public func stop() { if waiters < 2 { cancel() } }
+
+    /// Its file plays or is open at `place`, or no longer.
+    public func holds(_ isHeld: Bool, at place: UUID) { if isHeld { holders.insert(place) } else { holders.remove(place) } }
+
+    private func cancel() {
         loading?.cancel()
         loading = nil
         progress = nil
@@ -272,7 +323,8 @@ public final class PhoneMediaItem {
     }
 
     func forgetFile() {
-        if let file { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        // (One that plays stays until the app starts again.)
+        if let file, !isHeld { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
         file = nil
     }
 
@@ -295,8 +347,13 @@ public final class PhoneMedia {
     private weak var link: PhoneLink?
     private var files: [PhoneMediaItem] = []
     /// A few are asked for at once, so that what is said comes through. The one asked last goes first: it is nearest to the reader.
-    private var places = 4
-    private var waiting: [CheckedContinuation<Void, Never>] = []
+    private final class Lane {
+        var places: Int
+        var waiting: [CheckedContinuation<Void, Never>] = []
+        init(_ places: Int) { self.places = places }
+    }
+    /// Bytes. And what each one is: that Mac may have to ask a slow website first, which must not hold up the rest.
+    private let parts = Lane(4), looks = Lane(10)
     private var changed: [UUID: Task<Void, Never>] = [:]
 
     /// Of all pictures that aren't near.
@@ -338,7 +395,7 @@ public final class PhoneMedia {
     /// Steps can end quickly one after the other.
     func changed(_ chat: UUID) {
         guard changed[chat] == nil else { return }
-        let seconds = 0.5 * (link?.second ?? 1)
+        let seconds = 0.5 * second
         changed[chat] = Task { [weak self] in
             try? await Task.sleep(for: .seconds(seconds))
             self?.changed[chat] = nil
@@ -351,17 +408,19 @@ public final class PhoneMedia {
     /// Nobody looks at it any more. What is known of its pictures stays, for the next time.
     func leaves(_ chat: UUID) {
         for (key, item) in items where key.chat == chat {
-            item.stop()
-            item.comes(near: false)
+            item.leaves()
         }
         trim()
     }
 
+    var second: Double { link?.second ?? 1 }
     func isOn(_ chat: UUID) -> Bool { link?.isOn == true && link?.isWatching(chat) == true }
 
     func ask(_ ask: RemoteMediaAsk, in chat: UUID) async -> RemoteMedia? {
-        if places > 0 { places -= 1 } else { await withCheckedContinuation { waiting.append($0) } }
-        defer { if let next = waiting.popLast() { next.resume() } else { places += 1 } }
+        // (What the person pressed waits for nothing.)
+        let lane = ask.press != nil ? nil : (ask.part?.from ?? 0) > 0 || ask.part?.of == .whole ? parts : looks
+        if let lane { if lane.places > 0 { lane.places -= 1 } else { await withCheckedContinuation { lane.waiting.append($0) } } }
+        defer { if let lane { if let next = lane.waiting.popLast() { next.resume() } else { lane.places += 1 } } }
         guard isOn(chat) else { return nil }
         let answer = await link?.media(ask, in: chat)
         // (Left meanwhile: that Mac answers nothing about a chat nobody looks at.)
@@ -381,7 +440,7 @@ public final class PhoneMedia {
     func keeps(_ item: PhoneMediaItem) {
         files.removeAll { $0 === item }
         files.append(item)
-        while files.count > Self.maxFiles { files.removeFirst().forgetFile() }
+        while files.count > Self.maxFiles, let oldest = files.firstIndex(where: { !$0.isHeld && $0 !== item }) { files.remove(at: oldest).forgetFile() }
     }
 }
 

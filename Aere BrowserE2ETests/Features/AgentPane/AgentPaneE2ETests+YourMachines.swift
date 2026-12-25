@@ -1840,8 +1840,6 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(panes.chats.count, held)
     }
 
-    /// (iPhone, 2026-12-25) The phone's Usage page: agents nobody used are asked out of sight, once, and what a chat's agent says later goes there
-    /// by itself. Never the account.
     /// (Media in chats) A phone gets what the chat names and nothing else, and a website is asked only after a press.
     func testThePhoneGetsTheChatsPicturesAndNothingElse() async throws {
         let (_, _, _, _, coordinator, _) = try await machinesRig()
@@ -1912,13 +1910,15 @@ extension AgentPaneE2ETests {
         guard case .file = here else { return XCTFail("a press there counts here: \(here)") }
     }
 
-    private final class MediaAskLog: @unchecked Sendable {
+    nonisolated private final class MediaAskLog: @unchecked Sendable {
         private let lock = NSLock()
         private var asked: [String] = []
         func add(_ address: String) { lock.withLock { asked.append(address) } }
         var all: [String] { lock.withLock { asked } }
     }
 
+    /// (iPhone, 2026-12-25) The phone's Usage page: agents nobody used are asked out of sight, once, and what a chat's agent says later goes there
+    /// by itself. Never the account.
     func testThePhoneHearsEachAgentsUsage() async throws {
         let (rig, controller, _, _, _, _) = try await machinesRig()
         let panes = controller.agentPaneController, chats = panes.chats.count

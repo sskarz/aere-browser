@@ -67,6 +67,8 @@ final class AgentPaneMediaDesk {
     /// Pictures already drawn: a row made again shows them at once.
     private let pictures = NSCache<NSString, AgentPanePicture>()
     private var sizes: [String: NSSize] = [:]
+    /// Kept files that say no size before they are drawn (a video, a drawing): not opened again to ask.
+    private var sizeless: Set<String> = []
     /// Bytes on their way into the chats' folders, off the main thread and in order (`forget` waits its turn too).
     private static var writing: Task<Void, Never>?
     /// A file an answer names wasn't there, or no step had worked with it.
@@ -82,6 +84,16 @@ final class AgentPaneMediaDesk {
     init(savedChat key: UUID) {
         savedKey = key
         pictures.totalCostLimit = 32 * 1024 * 1024
+    }
+
+    private static let savedDesks = NSMapTable<NSUUID, AgentPaneMediaDesk>.strongToWeakObjects()
+
+    /// The one desk of a saved chat, on this Mac's screen and on a phone's: a press on either counts for both.
+    static func ofSaved(_ key: UUID) -> AgentPaneMediaDesk {
+        if let desk = savedDesks.object(forKey: key as NSUUID) { return desk }
+        let desk = AgentPaneMediaDesk(savedChat: key)
+        savedDesks.setObject(desk, forKey: key as NSUUID)
+        return desk
     }
 
     // MARK: The chat's folder
@@ -176,8 +188,9 @@ final class AgentPaneMediaDesk {
     func knownSize(of item: AgentPaneMediaItem) -> NSSize? {
         if let size = sizes[item.target] { return size }
         // (Only what Aere keeps itself is opened here. Anything else goes through `find`.)
-        let size = (keptFile(item.target) ?? item.webAddress.flatMap { keptWebPictures[Self.webName($0)] }).flatMap { AgentPanePicture.size(of: $0) }
-        sizes[item.target] = size
+        guard !sizeless.contains(item.target), let file = keptFile(item.target) ?? item.webAddress.flatMap({ keptWebPictures[Self.webName($0)] }) else { return nil }
+        let size = AgentPanePicture.size(of: file)
+        if let size { sizes[item.target] = size } else { sizeless.insert(item.target) }
         return size
     }
 
@@ -652,13 +665,38 @@ nonisolated enum AgentPaneMediaPlaces {
     private static let personsFolders = ["Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music", "Library"]
 
     /// In a folder macOS asks the person about, on another disk or only in iCloud. Nothing there is opened to find out.
+    /// Links are followed one at a time, so nothing behind one that leads there is looked at.
     static func needsItsMac(_ path: String, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Bool {
-        let places = personsFolders.map { home.appendingPathComponent($0, isDirectory: true) } + [URL(fileURLWithPath: "/Volumes", isDirectory: true)]
+        func real(_ path: String) -> String {
+            guard let found = realpath(path, nil) else { return path }
+            defer { free(found) }
+            return String(cString: found)
+        }
+        // (macOS tells big letters from small ones in no name.)
+        let places = Set([home.path, real(home.path)]).flatMap { home in personsFolders.map { (home + "/" + $0).lowercased() } } + ["/volumes"]
+        func isThere(_ path: String) -> Bool {
+            let path = path.precomposedStringWithCanonicalMapping.lowercased()
+            return places.contains { path == $0 || path.hasPrefix($0 + "/") }
+        }
         return Set([path, path.removingPercentEncoding ?? path]).contains { spelling in
-            let plain = URL(fileURLWithPath: spelling).standardizedFileURL
-            guard !places.contains(where: { ArtifactFiles.isInside(plain, $0) }) else { return true }
-            let file = plain.resolvingSymlinksInPath()
-            return places.contains { ArtifactFiles.isInside(file, $0) || ArtifactFiles.isInside(file, $0.resolvingSymlinksInPath()) } || isFar(file)
+            var left = spelling.split(separator: "/").map(String.init), at: [String] = [], links = 0
+            while !left.isEmpty {
+                let name = left.removeFirst()
+                if name == "." { continue }
+                if name == ".." {
+                    _ = at.popLast()
+                    continue
+                }
+                at.append(name)
+                let here = "/" + at.joined(separator: "/")
+                if isThere(here) { return true }
+                guard let end = try? FileManager.default.destinationOfSymbolicLink(atPath: here) else { continue }
+                links += 1
+                if links > 40 { return true }
+                if end.hasPrefix("/") { at = [] } else { at.removeLast() }
+                left = end.split(separator: "/").map(String.init) + left
+            }
+            return isFar(URL(fileURLWithPath: "/" + at.joined(separator: "/")))
         }
     }
 

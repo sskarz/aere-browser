@@ -13,13 +13,13 @@ import Foundation
 
 extension RemoteWire {
     /// Of one part, before it is written as text for the line.
-    public static let maxPartBytes = 256 * 1024
+    nonisolated public static let maxPartBytes = 256 * 1024
     /// Bigger files stay on their Mac.
-    public static let maxFileBytes = 200 * 1024 * 1024
+    nonisolated public static let maxFileBytes = 200 * 1024 * 1024
     /// Those of one step or message that travel by name.
-    public static let maxMedia = 40
+    nonisolated public static let maxMedia = 40
     /// An address longer than this isn't asked for (a `data:` one has the picture in it).
-    public static let maxTargetBytes = 256 * 1024
+    nonisolated public static let maxTargetBytes = 256 * 1024
 }
 
 /// One that a step or a message has. (Those in an agent's answer stand in its text.)
@@ -114,6 +114,8 @@ nonisolated public struct RemoteMedia: Codable, Equatable, Sendable {
     public var height: Double?
     /// The file's.
     public var bytes: Int?
+    /// Which version of the file it is: another one is another picture.
+    public var mark: String?
     /// It has more than one frame.
     public var moves: Bool?
     public var address: String?

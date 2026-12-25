@@ -17,10 +17,12 @@ import UniformTypeIdentifiers
 final class RemoteHostMedia {
     static let shared = RemoteHostMedia()
 
-    /// A chat whose agent doesn't run has no desk of its own.
+    /// A chat whose agent doesn't run has no desk of its own. Kept while a phone looks at it.
     private var savedDesks: [UUID: AgentPaneMediaDesk] = [:]
     /// What a target of a chat is, once it was found in there.
     private var named: [UUID: [String: Named]] = [:]
+    /// The answers whose pictures are all in there: each is read once.
+    private var read: [UUID: [Int: Int]] = [:]
     private let pictures = NSCache<NSString, RemoteHostPicture>()
 
     private init() { pictures.totalCostLimit = 48 * 1024 * 1024 }
@@ -37,8 +39,11 @@ final class RemoteHostMedia {
         case .live(let chat): return chat.media
         case .saved:
             if let desk = savedDesks[chat] { return desk }
-            if savedDesks.count >= 8 { savedDesks = [:] }
-            let desk = AgentPaneMediaDesk(savedChat: chat)
+            if savedDesks.count >= 8 {
+                let watched = RemoteHost.shared.watchedOnPhones
+                savedDesks = savedDesks.filter { watched.contains($0.key) }
+            }
+            let desk = AgentPaneMediaDesk.ofSaved(chat)
             savedDesks[chat] = desk
             return desk
         case .asleep, nil: return nil
@@ -50,34 +55,44 @@ final class RemoteHostMedia {
     /// Nil: nothing in the chat has this address, whoever asks for it.
     private func find(_ target: String, in chat: UUID) -> Named? {
         if let known = named[chat]?[target] { return known }
-        let found: Named? = switch RemoteHostChats.find(chat) {
-        case .live(let chat): Self.find(target, in: chat.entries)
-        case .saved(let record): Self.find(target, in: ProjectChatStore.kinds(record.entries).enumerated().map { AgentPaneEntry(id: $0.offset, kind: $0.element.kind) })
-        case .asleep, nil: nil
+        let entries: [AgentPaneEntry] = switch RemoteHostChats.find(chat) {
+        case .live(let chat): chat.entries
+        case .saved(let record): ProjectChatStore.kinds(record.entries).enumerated().map { AgentPaneEntry(id: $0.offset, kind: $0.element.kind) }
+        case .asleep, nil: []
         }
-        guard let found else { return nil }
-        if named.count >= 32, named[chat] == nil { named = [:] }
-        named[chat, default: [:]][target] = found
-        return found
-    }
-
-    private static func find(_ target: String, in entries: [AgentPaneEntry]) -> Named? {
+        makeRoom(for: chat)
         for entry in entries.reversed() {
+            var found: [(String, Named)] = []
             switch entry.kind {
-            case .agent(let text) where text.contains(target):
-                if let item = items(in: text).first(where: { $0.target == target }) { return .item(item) }
+            case .agent(let text) where text.contains("!["):
+                guard read[chat]?[entry.id] != text.hashValue else { continue }
+                read[chat, default: [:]][entry.id] = text.hashValue
+                found = Self.items(in: text).map { ($0.target, .item($0)) }
             case .activity(let activity):
-                for call in activity.tools where !call.media.isEmpty {
-                    if let item = items(of: call).first(where: { $0.target == target }) { return .item(item) }
-                }
+                found = activity.tools.filter { !$0.media.isEmpty }.flatMap(Self.items(of:)).map { ($0.target, .item($0)) }
             case .user where target.hasPrefix(RemoteMediaName.sentScheme):
-                if let file = entry.attachments.first(where: { self.target(of: $0) == target }), let type = type(of: file) {
-                    return .sent(AgentPaneMediaItem(target: target, words: file.name), file.fileURL, type)
+                found = entry.attachments.compactMap { file in
+                    let target = Self.target(of: file)
+                    return Self.type(of: file).map { (target, .sent(AgentPaneMediaItem(target: target, words: file.name), file.fileURL, $0)) }
                 }
             default: break
             }
+            guard !found.isEmpty else { continue }
+            named[chat, default: [:]].merge(found) { old, _ in old }
+            if let known = named[chat]?[target] { return known }
         }
         return nil
+    }
+
+    private func makeRoom(for chat: UUID) { if named.count >= 32, named[chat] == nil { (named, read) = ([:], [:]) } }
+
+    /// The chat is being opened, so what it names isn't here yet.
+    private static func isComing(_ chat: UUID) -> Bool {
+        switch RemoteHostChats.find(chat) {
+        case .asleep: true
+        case .live(let chat): chat.phase == .starting
+        case .saved, nil: false
+        }
     }
 
     private static func items(in text: String) -> [AgentPaneMediaItem] {
@@ -112,12 +127,15 @@ final class RemoteHostMedia {
     /// How large the chat's pictures are, as far as this is known without looking for them.
     func sizes(in chat: RemoteChat) -> [String: [Double]]? {
         guard let desk = desk(of: chat.id) else { return nil }
+        makeRoom(for: chat.id)
         var sizes: [String: [Double]] = [:]
         for entry in chat.entries {
             let items = entry.kind == "agent" ? Self.items(in: entry.text)
                 : ((entry.media ?? []) + (entry.activity?.tools ?? []).flatMap { $0.media ?? [] }).map { AgentPaneMediaItem(target: $0.target, words: $0.words) }
-            for item in items where item.kind != .audio {
-                if let size = desk.knownSize(of: item) { sizes[item.target] = [size.width, size.height] }
+            for item in items {
+                // (Read already: a phone asks for each of them next.)
+                if entry.kind == "agent" { named[chat.id, default: [:]][item.target] = .item(item) }
+                if item.kind != .audio, let size = desk.knownSize(of: item) { sizes[item.target] = [size.width, size.height] }
             }
         }
         return sizes.isEmpty ? nil : sizes
@@ -126,7 +144,15 @@ final class RemoteHostMedia {
     // MARK: Answering
 
     func answer(_ ask: RemoteMediaAsk, in chat: UUID) async -> RemoteMedia {
-        guard ask.target.utf8.count <= RemoteWire.maxTargetBytes, let desk = desk(of: chat), let named = find(ask.target, in: chat) else { return RemoteMedia(.missing) }
+        guard ask.target.utf8.count <= RemoteWire.maxTargetBytes else { return RemoteMedia(.missing) }
+        var tries = 0
+        while Self.isComing(chat), find(ask.target, in: chat) == nil {
+            tries += 1
+            // (The phone asks again when the chat is there.)
+            guard tries < 60 else { return RemoteMedia(.asks) }
+            try? await Task.sleep(for: .milliseconds(300))
+        }
+        guard let desk = desk(of: chat), let named = find(ask.target, in: chat) else { return RemoteMedia(.missing) }
         switch named {
         case .sent(let item, let file, let type): return await give(item, file, type, part: ask.part, from: desk)
         case .item(let item):
@@ -167,21 +193,21 @@ final class RemoteHostMedia {
         guard let stamp = await RemoteHostStamp.of(file) else { return RemoteMedia(.missing) }
         guard type.kind == .picture || stamp.bytes <= RemoteWire.maxFileBytes else { return RemoteMedia(.there, type: type) }
         var out = RemoteMedia(.here, type: type)
-        out.bytes = stamp.bytes
+        (out.bytes, out.mark) = (stamp.bytes, stamp.mark)
         let wantsFile = part?.of == .whole && (type.kind != .picture || RemoteHostPicture.opensOnAPhone(type) && stamp.bytes <= AgentPaneMediaDesk.maxPictureBytes)
+        if wantsFile { return await add(part, of: file, type, stamp, to: out) }
         if type.kind != .audio {
-            let key = "\(file.path)|\(stamp.mark)|\(part?.of == .whole && !wantsFile ? "large" : "small")" as NSString
+            let key = "\(file.path)|\(stamp.mark)|\(part?.of == .whole ? "large" : "small")" as NSString
             var made = pictures.object(forKey: key)
             if made == nil {
                 guard let picture = await desk.picture(of: item, in: file, type) else {
                     // (WebM: there is no first picture before it is played.)
-                    guard type.kind == .video else { return RemoteMedia(Self.state(of: desk.unshown(item))) }
-                    return wantsFile ? await add(part, of: file, type, stamp, to: out) : out
+                    return type.kind == .video ? out : RemoteMedia(Self.state(of: desk.unshown(item)))
                 }
                 // Only what it is: nothing is made for that.
-                guard part != nil, !wantsFile else {
+                guard part != nil else {
                     say(picture.size, moves: picture.moves, in: &out)
-                    return wantsFile ? await add(part, of: file, type, stamp, to: out) : out
+                    return out
                 }
                 let isLarge = part?.of == .whole
                 made = await AgentPaneMediaGate.drawing.run(atMost: 30) {
@@ -193,10 +219,10 @@ final class RemoteHostMedia {
             }
             if let made {
                 say(made.size, moves: made.moves, in: &out)
-                if let part, !wantsFile { out.part = made.part(from: part.from) }
+                if let part { out.part = made.part(from: part.from) }
             }
         }
-        return wantsFile ? await add(part, of: file, type, stamp, to: out) : out
+        return out
     }
 
     private func say(_ size: NSSize, moves: Bool, in out: inout RemoteMedia) {
@@ -214,7 +240,7 @@ final class RemoteHostMedia {
 
     func resetForTests() {
         savedDesks = [:]
-        named = [:]
+        (named, read) = ([:], [:])
         pictures.removeAllObjects()
     }
 }

@@ -100,8 +100,9 @@ final class FakeMac: @unchecked Sendable {
             case .media(let id, _, let ask):
                 if ask.press != nil, let new = kept.pressed[ask.target] { kept.media[ask.target] = new }
                 var one = kept.media[ask.target] ?? RemoteMedia(.missing)
+                if one.state == .here { one.mark = kept.mark }
                 if let part = ask.part, let all = kept.data[ask.target], one.state == .here {
-                    one.part = .init(from: part.from, total: all.count, mark: kept.mark, type: one.mediaType ?? .jpeg, data: Data(all.dropFirst(part.from).prefix(kept.partBytes)))
+                    one.part = .init(from: part.from, total: all.count, mark: kept.mark + (part.of == .small ? "s" : ""), type: one.mediaType ?? .jpeg, data: Data(all.dropFirst(part.from).prefix(kept.partBytes)))
                 }
                 if !kept.isMute { line.send(.media(id: id, one)) }
             case .folders(let id, _): if let folders = kept.folders { line.send(.folders(id: id, folders)) }

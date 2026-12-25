@@ -519,6 +519,8 @@ final class RemoteHost {
         }
     }
 
+    var watchedOnPhones: Set<UUID> { connections.reduce(into: []) { if $1.isPhone { $0.formUnion($1.watched) } } }
+
     private static func wasSaid(_ entry: RemoteEntry) -> Bool { entry.kind != "notice" }
 
     /// `connection` looks at `key` from now on. `mark`: what it has of it already.

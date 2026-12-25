@@ -29,6 +29,7 @@ struct ChatView: View {
     private struct Place: Equatable { var y: CGFloat = 0, number = 0 }
     @State private var place = Place()
     @State private var seen = Seen()
+    @State private var heights = MediaHeights()
     /// The newest line is far below.
     @State private var isAway = false
     /// Counts the presses that lead there.
@@ -40,6 +41,10 @@ struct ChatView: View {
     /// Not observed: it changes with every frame of a scroll.
     private final class Seen {
         var top: CGFloat = 0
+        /// Where the page begins, on screen.
+        var start: CGFloat = 0
+        /// The lowest of the pictures above the reader that just got another height, and how far that pushed what is below it.
+        var pushed: (end: CGFloat, by: CGFloat)?
         /// Where the page ended before it last grew, and the lowest there was to see: without the keyboard.
         var end: CGFloat = 0, bottom: CGFloat = 0
         /// Where the newest line ends.
@@ -77,6 +82,7 @@ struct ChatView: View {
                     .background(alignment: .top) { Color.clear.frame(height: 1).id(Self.place).padding(.top, place.y).accessibilityHidden(true) }
                     .id(Self.all)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { old, new in
+                        seen.start = new.minY
                         seen.end = new.height == old.height ? new.maxY : old.maxY
                         seen.newest = new.maxY
                         // While it only scrolls nothing came, or it isn't laid out yet.
@@ -130,8 +136,24 @@ struct ChatView: View {
         }
         .background { PaperDots().ignoresSafeArea() }
         .onPaper()
+        .environment(\.mediaHeights, heights)
+        .onAppear { heights.changed = keepPlace }
         .watching(chat, on: link)
         .onChange(of: shown?.state.isUnseen, initial: true) { if let chat { link.saySeen(chat) } }
+    }
+
+    /// What the reader looks at stays where it is. (Where iOS held the end of the page itself, the row's end didn't move.)
+    private func keepPlace(_ old: CGRect, _ new: CGRect) {
+        guard old.height > 0, old.maxY <= seen.top, abs(new.maxY - old.maxY) >= 1, new.maxY > seen.pushed?.end ?? -.infinity else { return }
+        let isFirst = seen.pushed == nil
+        seen.pushed = (new.maxY, new.maxY - old.maxY)
+        guard isFirst else { return }
+        // Once all of them have said so.
+        Task {
+            guard let pushed = seen.pushed else { return }
+            seen.pushed = nil
+            place = Place(y: max(0, seen.top - seen.start + pushed.by), number: place.number + 1)
+        }
     }
 
     private var jump: some View {

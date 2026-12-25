@@ -48,8 +48,8 @@ final class RemoteHostConnection {
     private var saidComing: Set<String> = []
     /// Pictures it asked for that are on their way.
     private var lookings = 0
-    /// A phone asks for a few at once.
-    static let maxLookings = 16
+    /// A phone asks for up to 14 at once, those pressed aside, and leaves some behind when it goes to another chat.
+    static let maxLookings = 32
     /// And of usage, the same way.
     private var saidUsage: [String: RemoteUsage] = [:]
     /// It asked for it, so it hears of every agent, also that there is nothing to say.
