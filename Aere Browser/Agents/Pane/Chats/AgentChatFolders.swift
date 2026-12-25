@@ -27,9 +27,9 @@ enum AgentChatFolders {
     /// nil: it couldn't be made (the agent then has a temporary one).
     static func folder(for cwd: String?) -> URL? {
         guard AgentPaneServices.testLaunchOverride == nil || rootOverride != nil else { return nil }
-        sweep()
         let earlier = cwd.map { URL(fileURLWithPath: $0, isDirectory: true).standardizedFileURL }.flatMap { isOurs($0) ? $0 : nil }
         let folder = earlier ?? root.appendingPathComponent(AgentChatResumeFolder.aereChatPrefix + UUID().uuidString.lowercased(), isDirectory: true)
+        sweep(except: folder)
         let isThere = AgentWorkplaceMemory.isFolder(folder.path)
         do {
             if !isThere { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]) }
@@ -75,15 +75,17 @@ enum AgentChatFolders {
 
     private static var hasSwept = false
 
-    /// Once a run: empty ones left behind when Aere ended before its chats had closed.
-    private static func sweep() {
+    /// Once a run: empty ones left behind when Aere ended before its chats had closed. Never `folder` or a listed chat's: that
+    /// chat may be opening right now.
+    private static func sweep(except folder: URL) {
         guard !hasSwept else { return }
         hasSwept = true
         let root = root
+        let kept = Set(([folder.path] + AgentPaneRecentChats.load().compactMap(\.cwd)).map { ($0 as NSString).lastPathComponent })
         Task.detached(priority: .utility) {
             let old = Date().addingTimeInterval(-24 * 3600)
             let folders = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-            for folder in folders where folder.lastPathComponent.hasPrefix(AgentChatResumeFolder.aereChatPrefix) {
+            for folder in folders where folder.lastPathComponent.hasPrefix(AgentChatResumeFolder.aereChatPrefix) && !kept.contains(folder.lastPathComponent) {
                 let changed = try? folder.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
                 if let changed, changed < old { rmdir(folder.path) }
             }

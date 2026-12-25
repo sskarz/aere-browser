@@ -344,17 +344,23 @@ extension AgentPaneE2ETests {
         // No folder: an empty folder of its own (the empty chat starts again there).
         paneClick(try paneFind("aere.agentPane.workIn.none", in: window), in: window)
         XCTAssertEqual(panes.nextWorkplace, .none)
-        _ = await waitUntil(timeout: 5) { rig.launcher.folders.last == .some(nil) && panes.chat?.phase == .ready }
-        XCTAssertEqual(rig.launcher.folders.last, .some(nil))
+        _ = await waitUntil(timeout: 5) { panes.chat?.workplace == AgentChatWorkplace.none && panes.chat?.phase == .ready }
+        let own = try XCTUnwrap(rig.launcher.folders.last ?? nil)
+        XCTAssertTrue(AgentChatFolders.isOurs(own), "a folder of the chat's own: \(own.path)")
         XCTAssertEqual(panes.chats.count, 1, "the folder chat had no message: it gave way")
         XCTAssertEqual(pane.workplaceButton.title, "Add folder")
 
-        // Picked from the recent ones, then the first message: the folder stays the chat's.
+        // Picked from the recent ones, and Return at once, while the folder is still being looked at: the message goes to
+        // the chat that works there. The folder then stays the chat's.
         _ = try paneOpenMenu("workIn", in: window)
+        pane.composer.string = "hello"
+        pane.composerDidChange()
         paneClick(try paneFind("aere.agentPane.workIn.recent.0", in: window), in: window)
-        _ = await waitUntil(timeout: 5) { panes.chat?.phase == .ready && panes.chat?.workplace.folder != nil }
-        try await paneSend("hello", controller: controller, window: window)
-        _ = await paneWaitTurn(controller)
+        XCTAssertTrue(panes.workplacePickerIsChecking)
+        panes.sendFromComposer()
+        let answered = await waitUntil(timeout: 10) { panes.chat?.phase == .ready && self.paneTranscriptText(controller).contains("You said: hello") }
+        XCTAssertTrue(answered, paneTranscriptText(controller))
+        XCTAssertEqual(panes.chat?.workplace.folder?.standardizedFileURL, folder.standardizedFileURL, "it didn't go to the chat without a folder")
         window.layoutIfNeeded()
         let started = try XCTUnwrap(panes.chat)
         XCTAssertEqual(pane.workplaceButton.title, "Notes Folder")

@@ -78,6 +78,17 @@ final class AgentChatTitleUnitTests: AereUnitTestCase {
         XCTAssertEqual(chat.title, "My export chat", "the person's own name stays")
     }
 
+    /// A chat opened again knows its first message from what it shows.
+    func testAnEchoOfTheFirstMessageDoesNotNameAChatOpenedAgain() {
+        let chat = AgentPaneChat(choice: claude, resume: AgentPaneResume(id: "s1", cwd: "/tmp/site", title: "Login page error"))
+        defer { chat.close() }
+        let message = "please have a look at the login page, it shows an error"
+        chat.restoredEntries = [(kind: .user(text: message, context: nil), from: nil, note: nil, typed: nil)]
+        chat.showSavedEntries(drawn: false)
+        chat.handle(.title(message))
+        XCTAssertEqual(chat.title, "Login page error")
+    }
+
     // MARK: Folders
 
     /// Everything here stays inside a temporary folder of the test's own.

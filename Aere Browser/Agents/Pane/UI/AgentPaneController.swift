@@ -1233,7 +1233,7 @@ final class AgentPaneController {
         // (Review) Never a coordinator or a project's thread, or a chat with messages waiting to go. (PR 2 review) A new chat
         // box nothing was written in gives way whatever its Space.
         if shows, let current = chat, (current.isDisposableWhenEmpty && current.projectSpaceID == nil) || current.isNewChat {
-            closeChat(current, ask: false, reselect: false)
+            keepingPickedFolder { closeChat(current, ask: false, reselect: false) }
         }
         // (Project Spaces, step 2) A new chat on a project's page is a thread of the project: it works in the project's
         // folder, or (a git project, unless the picker says "In this folder") its own copy of it.
@@ -1459,6 +1459,7 @@ final class AgentPaneController {
         if let chat, chat.isNewChat {
             if changed { showFolder(ofNew: chat) }
         } else {
+            if chat != nil { opensFolderMenu = false }
             forgetPickedFolder()
         }
         // One chat, one view: what comes here leaves the panel.
@@ -1725,7 +1726,9 @@ final class AgentPaneController {
         guard let pane = view else { return }
         guard let chat, chat.projectSpaceID == nil, !isThreadPane else { return pane.folderContent = nil }
         if isNewChatBox {
-            var content = AgentPaneFolderLine.Content(folder: nextWorkplace.folderName, detail: nextWorkplace.line ?? "")
+            // (The chat that works there already knows its copy's branch.)
+            let place = chat.workplace.folder == nextWorkplace.folder && chat.workplace.mode == nextWorkplace.mode ? chat.workplace : nextWorkplace
+            var content = AgentPaneFolderLine.Content(folder: place.folderName, detail: place.line ?? "")
             content.isChecking = workplacePickerIsChecking
             switch nextFolderKind {
             case .project?: content.mode = nextWorkplace.mode == .ownCopy ? Self.ownCopyWords : Self.yourFilesWords
@@ -1885,8 +1888,15 @@ final class AgentPaneController {
         if restartsNewChatForWorkplace, !workplacePickerIsChecking {
             restartsNewChatForWorkplace = false
             restartNewChat()
+            if let key = sendWaitingForFolder {
+                sendWaitingForFolder = nil
+                sendFromComposer(key)
+            }
         }
     }
+
+    /// Return was pressed while the folder just picked was still being looked at: the message goes once the chat works there.
+    private var sendWaitingForFolder: AgentPaneQueueKey?
 
     /// A folder or copy the person picked waits to restart the new chat box until the folder is checked.
     private var restartsNewChatForWorkplace = false
@@ -1900,14 +1910,29 @@ final class AgentPaneController {
         if isNewChatBox { reopenMenu(name) } else { view?.closeMenu() }
     }
 
+    /// The new chat box gives way to one that starts in the picked folder: `body` closes it, and the folder stays picked.
+    private func keepingPickedFolder(_ body: () -> Void) {
+        let earlier = keepsPickedFolder
+        keepsPickedFolder = true
+        body()
+        keepsPickedFolder = earlier
+    }
+    private var keepsPickedFolder = false
+
     /// A folder is picked for one chat: the next one has none again.
     private func forgetPickedFolder() {
+        guard !keepsPickedFolder else { return }
+        sendWaitingForFolder = nil
         guard pickerProjectSpaceID == nil, currentProject == nil, nextWorkplace.folder != nil else { return }
         folderCheckGeneration += 1
         restartsNewChatForWorkplace = false
         nextWorkplace = .none
         nextFolderKind = nil
+        pickedFolder = nil
     }
+
+    /// The very folder that was picked: for an own copy `nextWorkplace` has the top folder of its project.
+    private var pickedFolder: URL?
 
     /// A new chat that already works in a folder ("/new" in a chat with one): the line under the box says that one.
     private func showFolder(ofNew chat: AgentPaneChat) {
@@ -1917,6 +1942,7 @@ final class AgentPaneController {
         folderCheckGeneration += 1
         restartsNewChatForWorkplace = false
         nextFolderKind = nil
+        pickedFolder = place.folder
         guard let folder = place.folder else { return nextWorkplace = .none }
         nextWorkplace = place.mode == .ownCopy ? .ownCopy(of: folder) : .sameFolder(folder)
         let generation = folderCheckGeneration
@@ -1933,6 +1959,7 @@ final class AgentPaneController {
         folderCheckGeneration += 1
         // (Agents redesign PR 2) Picked by the person: the new chat box on screen starts again there once it is known.
         if remember, chat?.isNewChat == true { restartsNewChatForWorkplace = true }
+        pickedFolder = folder
         guard let folder else {
             nextWorkplace = .none
             nextFolderKind = nil
@@ -1989,7 +2016,7 @@ final class AgentPaneController {
 
     /// "Its own copy" / "In this folder".
     func setNextMode(_ mode: AgentChatWorkplace.Mode) {
-        guard case .project(let root)? = nextFolderKind, let folder = nextWorkplace.folder else { return }
+        guard case .project(let root)? = nextFolderKind, let folder = pickedFolder ?? nextWorkplace.folder else { return }
         nextWorkplace = mode == .ownCopy ? .ownCopy(of: root) : .sameFolder(folder)
         AgentWorkplaceMemory.remember(folder: folder, mode: mode)
         if chat?.isNewChat == true { restartsNewChatForWorkplace = true }
@@ -2398,6 +2425,10 @@ final class AgentPaneController {
         // (Agent experience PR A) An archived project's composer is off.
         guard view?.composerCard.isArchivedOff != true else { return }
         guard let pane = view, let chat, let browser, !isSending else { return }
+        if isNewChatBox, workplacePickerIsChecking || restartsNewChatForWorkplace {
+            sendWaitingForFolder = key
+            return
+        }
         var text = pane.composer.string.trimmingCharacters(in: .whitespacesAndNewlines)
         // (PR 2, agent commands) One of the agent's terminal commands that is Aere's control here runs here, whatever
         // the chat is doing (as in its terminal); it never goes to the agent.
@@ -2942,7 +2973,7 @@ final class AgentPaneController {
         }
         // (PR 97 review) A project's thread box stays a thread box with the other agent (not the coordinator's page).
         let wasThreadBox = current.projectSpaceID != nil
-        closeChat(current, ask: false, reselect: false)
+        keepingPickedFolder { closeChat(current, ask: false, reselect: false) }
         if wasThreadBox { threadBoxRequested = true }
         startChat(choice, isNewChatBox: true)
     }
@@ -2962,7 +2993,7 @@ final class AgentPaneController {
     func replaceEmptyNewChat() {
         guard let current = chat, current.isNewChat,
               view?.composer.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true else { return }
-        closeChat(current, ask: false, reselect: false)
+        keepingPickedFolder { closeChat(current, ask: false, reselect: false) }
     }
 
     /// Files of a new chat box that is starting again, for the box that replaces it.
@@ -3136,7 +3167,9 @@ final class AgentPaneController {
         let session = failed.writtenSessionID ?? failed.resume?.id
         let resume = session.map { AgentPaneResume(id: $0, cwd: failed.sessionWorkingFolder ?? failed.resume?.cwd, title: failed.title) }
         var place: AgentChatWorkplace = .none
-        if let folder = failed.workplace.workingFolder, AgentWorkplaceMemory.isFolder(folder.path),
+        if failed.workplace.needsCopy {
+            place = failed.workplace  // (Its copy couldn't be made: that is what is tried again.)
+        } else if let folder = failed.workplace.workingFolder, AgentWorkplaceMemory.isFolder(folder.path),
            !AgentChatResumeFolder.isAereChatFolder(folder.standardizedFileURL) {
             place = failed.workplace.mode == .ownCopy ? failed.workplace.folder.map { .ownCopy(of: $0) } ?? .sameFolder(folder)
                 : .sameFolder(folder)

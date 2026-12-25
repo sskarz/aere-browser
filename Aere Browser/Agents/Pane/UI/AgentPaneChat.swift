@@ -2654,6 +2654,11 @@ final class AgentPaneChat {
 
     /// The message the chat was named by (an agent's title that only repeats it says nothing new).
     private var namingMessage: String?
+    /// The first message, in a chat opened again.
+    private var firstWords: String? {
+        for entry in entries { if case .user(let text, _) = entry.kind { return text } }
+        return nil
+    }
 
     private func endNaming() {
         isNaming = false
@@ -3767,7 +3772,7 @@ final class AgentPaneChat {
             startSkillWatch()
             onChange?(.options)
         case .title(let raw):
-            guard let name = AgentChatTitle.fromAgent(raw, agentName: choice.displayName, message: namingMessage) else { break }
+            guard let name = AgentChatTitle.fromAgent(raw, agentName: choice.displayName, message: namingMessage ?? firstWords) else { break }
             AgentChatTitles.named(choice.kind)
             take(name, from: .agent)
         case .turnEnded:

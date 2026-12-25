@@ -783,9 +783,14 @@ extension AgentPaneE2ETests {
         let savedKeys = AgentPaneServices.keys
         AgentPaneServices.launcher = launcher
         AgentPaneServices.keys = keys
+        // The folders of chats without one: never among the real ones of this Mac.
+        let chatFolders = FileManager.default.temporaryDirectory.appendingPathComponent("aere-test-chats-\(UUID().uuidString)", isDirectory: true)
+        AgentChatFolders.rootOverride = chatFolders
         addTeardownBlock {
             MainActor.assumeIsolated {
                 AgentPaneFeature.resetForTests()
+                AgentChatFolders.rootOverride = nil
+                try? FileManager.default.removeItem(at: chatFolders)
                 AgentPaneServices.launcher = savedLauncher
                 AgentPaneServices.keys = savedKeys
                 agentRig.restore()

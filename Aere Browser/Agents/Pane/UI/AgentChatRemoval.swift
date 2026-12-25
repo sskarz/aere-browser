@@ -269,7 +269,9 @@ enum AgentChatRemoval {
         let folders = Set([entry.saved?.cwd].compactMap { $0 } + closing.compactMap { $0.sessionWorkingFolder ?? $0.resume?.cwd })
         // (2026-12-25) Its folder of its own goes with it, once nothing writes there any more.
         defer {
-            if isQuitting || closing.isEmpty {
+            if isQuitting {
+                foldersToRemoveAtQuit.formUnion(folders)
+            } else if closing.isEmpty {
                 AgentChatFolders.deleted(folders)
             } else {
                 Task { @MainActor in
@@ -419,6 +421,14 @@ enum AgentChatRemoval {
         isQuitting = true
         for key in Array(pending.keys) { finish(key, askAgent: false) }
     }
+
+    /// The folders of the chats deleted then: called once every agent has ended, so nothing writes there again.
+    static func removeFoldersAtQuit() {
+        AgentChatFolders.deleted(foldersToRemoveAtQuit)
+        foldersToRemoveAtQuit = []
+    }
+
+    private static var foldersToRemoveAtQuit: Set<String> = []
 
     /// Aere ends: nothing starts an agent any more.
     private static var isQuitting = false
