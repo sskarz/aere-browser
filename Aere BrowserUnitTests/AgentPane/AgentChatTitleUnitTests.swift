@@ -48,6 +48,10 @@ final class AgentChatTitleUnitTests: AereUnitTestCase {
                       "Let's Encrypt certificate renewal fails on staging"] {
             XCTAssertEqual(name(title), title, "a title the agent made stays as it is")
         }
+        // Aere's own name for it comes first, looked up here or by the menu for its whole list.
+        let record = AgentPaneLastChat(kind: .codex, sessionID: "listed", cwd: nil, title: "Rain haiku")
+        let session = AgentChatSessionSummary(id: "listed", title: "Can you please write a haiku", cwd: nil, updatedAt: nil)
+        XCTAssertEqual(AgentPaneChat.reopenedTitle(AgentPaneResume(session), kind: .codex, agentName: "Codex", saved: ["listed": record]), "Rain haiku")
         for title in ["New session - 2026-12-25T08:50:01.910Z", "New chat", "Untitled thread 3", ""] { XCTAssertNil(name(title), title) }
     }
 

@@ -182,6 +182,16 @@ extension AgentPaneE2ETests {
         try paneView(controller).composerDidChange()
         try await closeAndOpen()
         XCTAssertTrue(panes.chat === talkedIn)
+
+        // One added since (the phone opened it to read) isn't the chat used last.
+        try await newChat()
+        rig.launcher.replay["read-elsewhere"] = [(user: "a question", agent: "An answer")]
+        let choice = try XCTUnwrap(panes.chat?.choice)
+        let read = panes.startChat(choice, resume: AgentPaneResume(id: "read-elsewhere", cwd: nil, title: "Read elsewhere"), shows: false)
+        try XCTUnwrap(read).isOnlyRead = true
+        XCTAssertTrue(panes.chats.last === read)
+        try await closeAndOpen()
+        XCTAssertTrue(panes.chat === talkedIn)
     }
 
     /// Words typed for one chat never show in another's box, by ⌘Z either.
