@@ -134,26 +134,30 @@ enum CookieBannerFixtures {
         """
     }
 
-    /// spiegel.de's: yes, pay, or settings without a no.
+    /// spiegel.de's: yes, pay, or settings that can't be saved without a yes.
     static let sourcepointPayFrame = """
     <!doctype html><html><head><meta charset="utf-8"><title>sp pay</title></head><body>
-    <button class="sp_choice_type_11" onclick="parent.postMessage({click: 'acc', result: 'ACCEPTED'}, '*')">Consent and continue</button>
-    <button class="sp_choice_type_9" onclick="parent.postMessage({click: 'pay'}, '*')">Subscribe now</button>
-    <button class="sp_choice_type_12" title="Preferences" onclick="parent.postMessage({click: 'settings'}, '*')">Preferences</button>
-    </body></html>
+    <button class="sp_choice_type_11" onclick="say({click: 'acc', result: 'ACCEPTED'})">Consent and continue</button>
+    <button class="sp_choice_type_9" onclick="say({click: 'pay'})">Subscribe now</button>
+    <button class="sp_choice_type_12" title="Preferences" onclick="say({click: 'settings'}); document.getElementById('settings').hidden = false">Preferences</button>
+    <div id="settings" hidden>
+      <button onclick="say({click: 'yes'})">Accept</button>
+      <button onclick="say({click: 'a'})">Reject</button> <button onclick="say({click: 'b'})">Reject</button>
+      <button class="sp_choice_type_SAVE_AND_EXIT" disabled onclick="say({click: 'save', result: 'saved'})">Apply settings</button>
+    </div>
+    <script>function say(m) { parent.postMessage(m, '*'); }</script></body></html>
     """
 
-    /// Settings in a frame of their own, with a "Reject" for every purpose: nothing is answered before they are saved.
-    static let sourcepointPurposesFrame = """
+    /// Settings in a frame of their own, with a "Reject" for every purpose and one more switched on: nothing is answered
+    /// before they are saved. `second` is what the second one is called for a screen reader.
+    static func sourcepointPurposesFrame(second: String) -> String { """
     <!doctype html><html><head><meta charset="utf-8"><title>sp purposes</title></head><body>
-    <button onclick="no('a')">Reject</button> <button onclick="no('b')">Reject</button>
-    <button class="sp_choice_type_11" onclick="parent.postMessage({click: 'acc', result: 'ACCEPTED'}, '*')">Accept all</button>
-    <button id="save" class="sp_choice_type_SAVE_AND_EXIT" disabled onclick="parent.postMessage({click: 'save', result: 'rejected'}, '*')">Apply settings</button>
-    <script>
-    var said = {};
-    function no(p) { said[p] = 1; parent.postMessage({click: p}, '*'); document.getElementById('save').disabled = !(said.a && said.b); }
-    </script></body></html>
-    """
+    <button title="Reject" onclick="say({click: 'a'})">Reject</button> <button title="\(second)" onclick="say({click: 'b'})">Reject</button>
+    <label><input type="checkbox" id="ads" checked> Legitimate interest</label>
+    <button class="sp_choice_type_11" onclick="say({click: 'acc', result: 'ACCEPTED'})">Accept all</button>
+    <button class="sp_choice_type_SAVE_AND_EXIT" onclick="say({click: 'save ' + document.getElementById('ads').checked, result: 'rejected'})">Save &amp; Exit</button>
+    <script>function say(m) { parent.postMessage(m, '*'); }</script></body></html>
+    """ }
 
     // MARK: Settings paths (no reject button: settings → untick → save)
 

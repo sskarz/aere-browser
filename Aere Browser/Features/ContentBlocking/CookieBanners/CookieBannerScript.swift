@@ -63,7 +63,6 @@ nonisolated enum CookieBannerScript {
       const REJECT = /\b(reject\w*|refus\w*|decline\w*|deny|denied|disagree\w*|do not (accept|consent|agree)|don't (accept|consent|agree)|only (necessary|essential|required)|(necessary|essential|required) only|use necessary|continue without|without accepting|ablehn\w*|nur notwendige|nur erforderliche|nur essenzielle|weiter ohne|continuer sans|uniquement necessaires|seulement necessaires|rechaz\w*|solo necesarias|solo esenciales|rifiut\w*|solo necessari|recus\w*|apenas necessarios|weiger\w*|alleen noodzakelijke|avvisa|endast nodvandiga|afvis\w*|kun nodvendige)\b/;
       const SAVE = /\b(save|confirm|apply|submit|speichern|bestatigen|enregistrer|valider|confirmer|guardar|confirmar|salva|conferma|opslaan|bevestig\w*|spara|tallenna)\b/;
       const OPEN = /\b(manage|options|settings|preferences|customi[sz]e|configur\w*|more info\w*|einstellung\w*|optionen|verwalten|gerer|personnaliser|parametr\w*|opciones|ajustes|impostazioni|personalizza|instellingen|alternativ\w*)\b/;
-      const PAY = /\b(subscribe|abonn\w*|abo|suscri\w*|abbona\w*|pur)\b/;
       const ESSENTIAL = /necessar|essential|required|strictly|mandatory|notwendig|erforderlich|essenziell|necessaire|essentiel|obligatoire|esencial|essenzial|noodzakelijk|nodvandig|nodvendig/;
       const textsOf = (el) => {
         const out = [el.innerText, el.textContent, el.getAttribute('aria-label'), el.getAttribute('title'), el.value];
@@ -141,19 +140,20 @@ nonisolated enum CookieBannerScript {
         el.click();
         return true;
       };
-      const pressFirst = (areas, sels) => {
+      const says = (el, re) => textsOf(el).some((t) => re.test(t));
+      const pressFirst = (areas, sels, not) => {
         for (const sel of sels) {
           for (const area of areas) {
-            for (const el of all(area, sel)) { if (press(el)) { return true; } }
+            for (const el of all(area, sel)) { if (!(not && says(el, not)) && press(el)) { return true; } }
           }
         }
         return false;
       };
       const CLICKABLE = 'button,[role="button"],a,input[type="button"],input[type="submit"]';
-      const pressByLabel = (areas, re) => {
+      const pressByLabel = (areas, re, not) => {
         for (const area of areas) {
           for (const el of all(area, CLICKABLE)) {
-            if (shown(el) && textsOf(el).some((t) => re.test(t)) && press(el)) { return true; }
+            if (shown(el) && says(el, re) && !(not && says(el, not)) && press(el)) { return true; }
           }
         }
         return false;
@@ -228,8 +228,9 @@ nonisolated enum CookieBannerScript {
           hide: ['.cky-consent-container', '.cky-modal', '.cky-overlay'] },
         { id: 'Iubenda', box: ['#iubenda-cs-banner'], area: ['#iubenda-cs-banner'],
           reject: ['.iubenda-cs-reject-btn'], open: ['.iubenda-cs-customize-btn'], save: [], hide: ['#iubenda-cs-banner'] },
-        // (Its buttons' ids say only first, second and third, so their words decide.)
-        { id: 'Ketch', box: ['#ketch-consent-banner'], area: ['#ketch-consent-banner'], reject: [], open: [], save: [], hide: ['#lanyard_root'] },
+        // (Its buttons' ids say only first, second and third, so their words decide. Its settings take the banner's place:
+        // without a reject they aren't opened, and the banner is hidden.)
+        { id: 'Ketch', box: ['#ketch-consent-banner'], area: ['#ketch-consent-banner'], reject: [], keepShut: true, open: [], save: [], hide: ['#lanyard_root'] },
         // IKEA's own, in all its shops.
         { id: 'IKEA', scope: () => { const h = document.querySelector('ikea-cookie-consent'); return h && h.shadowRoot; },
           box: ['#consent-banner'], reject: ['#consent-banner-reject-optional'], open: [], save: [], hide: ['ikea-cookie-consent'] },
@@ -244,29 +245,50 @@ nonisolated enum CookieBannerScript {
         return c.box.flatMap((sel) => all(scope, sel));
       };
 
+      // Settings with a "Reject" for every purpose (Sourcepoint's have a frame of their own): one of them answers nothing.
+      // All of them, what is switched on beside them, then save; if one can't be pressed, nothing is saved.
+      // Undefined: these are no such settings.
+      const refuseEach = async (areas, c, st) => {
+        const button = () => areas.flatMap((a) => c.save.flatMap((sel) => all(a, sel))).find((el) => shown(el) && says(el, SAVE) && safe(el));
+        if (!st.refused) {
+          if (!button()) { return undefined; }
+          const alike = {};
+          for (const el of areas.flatMap((a) => all(a, 'button,[role="button"]'))) {
+            if (shown(el) && says(el, REJECT)) { const name = textsOf(el)[0]; (alike[name] || (alike[name] = [])).push(el); }
+          }
+          const each = Object.values(alike).find((els) => els.length > 1);
+          if (!each) { return undefined; }
+          // (One that went away with the press before it was a second "Reject all" of a banner that is gone now.)
+          st.refused = each.every((el) => press(el) || !shown(el)) ? 'all' : 'some';
+          await sleep(120);
+          if (st.refused === 'all') { untick(areas); await sleep(120); }
+        }
+        if (st.refused === 'some') { return null; }
+        const save = button();
+        return save ? (press(save) ? 'rejected' : null) : (areas.some((a) => all(a, 'button,[role="button"]').some(shown)) ? null : 'rejected');
+      };
+
       // reject path: direct buttons, the platform's own words, then settings → untick → save
       const attempt = async (c, scope, st) => {
         const areas = areasOf(c, scope);
+        const refused = await refuseEach(areas, c, st);
+        if (refused !== undefined) { return refused; }
         if (pressFirst(areas, c.reject)) { return 'rejected'; }
-        // Settings with a "Reject" for every purpose (in a frame of their own): one of them answers nothing before they are saved.
-        const saves = () => first(scope, c.save.join(',') || 'x-none');
-        const each = saves() ? areas.flatMap((a) => all(a, 'button,[role="button"]')).filter((el) => shown(el) && textsOf(el).some((t) => REJECT.test(t))) : [];
-        if (each.length > 1) {
-          // once: every press changes the page, and that brings the next look
-          if (!st.refused) { st.refused = each.filter(press).length > 0; await sleep(120); }
-          return pressFirst(areas, c.save) || (st.refused && !saves()) ? 'rejected' : null;
-        }
         if (pressByLabel(areas, REJECT)) { return 'rejected'; }
-        // Accept or pay (spiegel.de): there is no "no" behind its settings either, so they aren't opened.
-        const isPaid = areas.some((a) => all(a, CLICKABLE).some((el) => shown(el) && textsOf(el).some((t) => PAY.test(t))));
-        if (!st.opened && !isPaid && (pressFirst(areas, c.open) || pressByLabel(areas, OPEN))) {
-          st.opened = true;
-          await waitFor(() => first(scope, c.reject.concat(c.save).join(',') || 'x-none') || null, 1800);
-          await sleep(120);
-          if (!(await permitted(c.id))) { return 'denied'; }
+        if (!st.opened && !c.keepShut) {
+          if (pressFirst(areas, c.open, SAVE) || pressByLabel(areas, OPEN, SAVE)) {
+            st.opened = true;
+            await waitFor(() => first(scope, c.reject.concat(c.save).join(',') || 'x-none') || null, 1800);
+            await sleep(120);
+            if (!(await permitted(c.id))) { return 'denied'; }
+          } else if (areas.some((a) => all(a, CLICKABLE).some((el) => shown(el) && says(el, OPEN) && says(el, SAVE)))) {
+            st.opened = true; // "Apply settings": these are the settings already, in a frame of their own
+          }
         }
         if (st.opened) {
           const panel = areasOf(c, scope);
+          const each = await refuseEach(panel, c, st);
+          if (each !== undefined) { return each; }
           if (pressFirst(panel, c.reject) || pressByLabel(panel, REJECT)) { return 'rejected'; }
           untick(panel);
           await sleep(120);
