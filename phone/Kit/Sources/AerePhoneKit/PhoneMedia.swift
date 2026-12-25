@@ -196,9 +196,15 @@ public final class PhoneMediaItem {
         cancel()
     }
 
+    /// The file is another one by now.
+    private var isOld: Bool {
+        guard let mark, let shownMark else { return false }
+        return !shownMark.hasPrefix(mark)
+    }
+
     /// `first`: what came with the answer to what it is.
     private func load(_ first: RemoteMedia.Part? = nil) {
-        guard state == .known(.here), isNear, picture == nil || mark.map { shownMark?.hasPrefix($0) == false } == true, !isLoading, kind != .audio, kind == .picture || size != nil else { return }
+        guard state == .known(.here), isNear, picture == nil || isOld, !isLoading, kind != .audio, kind == .picture || size != nil else { return }
         isLoading = true
         Task {
             let whole = await parts(of: .small, first: first, atMost: 8 * 1024 * 1024) { data, part in data.append(part.data) }
