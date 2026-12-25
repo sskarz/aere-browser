@@ -58,6 +58,7 @@ struct FirstRunPage<Below: View, Instead: View>: View {
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.dynamicTypeSize) private var size
     @Environment(\.duoCamera) private var camera
+    @Environment(\.clockStrip) private var strip
     /// The page whose title has it: the next page's title is another one.
     @AccessibilityFocusState private var titleInFocus: String?
     @ScaledMetric(relativeTo: .largeTitle) private var titleSize = 36.0
@@ -74,8 +75,8 @@ struct FirstRunPage<Below: View, Instead: View>: View {
             }
             .frame(width: space.size.width, height: space.size.height)
         }
-        // A closed iPhone Duo is low, and beside its camera is room for the drawing.
-        .padding(.top, camera?.isLeading == false ? -44 : 0)
+        // A closed iPhone Duo is low, and beside its camera is room for the drawing. (With iOS's strip the page starts at the top anyway.)
+        .padding(.top, strip == nil && camera?.isLeading == false ? -44 : 0)
         .background { DottedPaper().ignoresSafeArea() }
         .animation(isCalm ? .easeInOut(duration: 0.2) : .easeOut(duration: 0.45), value: page)
         .animation(.easeInOut(duration: 0.25), value: text)

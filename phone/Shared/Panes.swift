@@ -18,8 +18,8 @@ struct Panes<Side: View, Main: View>: View {
     @ViewBuilder let side: Side
     @ViewBuilder let main: Main
     @Environment(\.dynamicTypeSize) private var textSize
-    @Environment(\.duoCamera) private var camera
-    @Environment(\.isDuo) private var isDuo
+    @Environment(\.clockCorner) private var corner
+    @Environment(\.clockStrip) private var strip
 
     var body: some View {
         GeometryReader { space in
@@ -31,17 +31,14 @@ struct Panes<Side: View, Main: View>: View {
                         .padding(.trailing, fold?.width ?? 0)
                         // What is written is on the other side.
                         .ignoresSafeArea(sideClearsKeyboard ? [] : .keyboard, edges: .bottom)
-                        .environment(\.topRow, row { $0.isLeading })
+                        .environment(\.topRow, strip != nil ? .free : corner.map { TopRow(corner: $0, isInPane: $0.isLeading) })
                         .transition(.move(edge: .leading).combined(with: .opacity))
                 }
                 main.frame(maxWidth: .infinity, maxHeight: .infinity).environment(\.bend, showsSide ? nil : space.upright)
-                    .environment(\.topRow, row { !showsSide || !$0.isLeading })
+                    .environment(\.topRow, strip != nil ? .free : corner.map { TopRow(corner: $0, isInPane: !showsSide || !$0.isLeading) })
             }
         }
     }
-
-    /// Beside the camera of a closed iPhone Duo. An open one has nothing at the top.
-    private func row(isInPane: (ClockCorner) -> Bool) -> TopRow? { isDuo ? camera.map { TopRow(corner: $0, isInPane: isInPane($0)) } ?? .free : nil }
 }
 
 extension GeometryProxy {
@@ -59,7 +56,7 @@ nonisolated struct ClockCorner: Equatable {
     let isLeading: Bool
 }
 
-/// The row beside a corner, which is free for a page or a list. `taken`: how much of its width the corner has, none in a pane that is beside it.
+/// The row beside that corner, which is free for a page or a list. `taken`: how much of its width the corner has, none in a pane that is beside it.
 struct TopRow: Equatable {
     let height: CGFloat
     let taken: CGFloat
@@ -71,7 +68,7 @@ struct TopRow: Equatable {
         isLeading = corner.isLeading
     }
 
-    /// Nothing is at the top.
+    /// Beside iOS's strip nothing is at the top.
     static let free = TopRow(corner: ClockCorner(size: .zero, isLeading: false), isInPane: false)
 }
 
@@ -102,17 +99,17 @@ private struct FindsClockCorner: ViewModifier {
     /// Once one of its corners was seen: without the clock an open one has none.
     @State private var isDuo = false
     func body(content: Content) -> some View {
-        content.environment(\.clockCorner, corner).environment(\.duoCamera, camera).environment(\.isDuo, isDuo)
+        content.findsClockStrip().environment(\.clockCorner, corner).environment(\.duoCamera, camera).environment(\.isDuo, isDuo)
             .onChange(of: corner != nil || camera != nil, initial: true) { _, isSeen in if isSeen { isDuo = true } }
             // (Measured inside, where it is as large as the screen. Outside of `ignoresSafeArea` it is only as large as the safe area.)
             .background { Color.clear.onGeometryChange(for: ClockCorner?.self) { $0.clockCorner } action: { corner = $0 }.onGeometryChange(for: ClockCorner?.self) { $0.duoCamera } action: { camera = $0 }.ignoresSafeArea().accessibilityHidden(true) }
     }
 }
 
-private struct WithoutDuoClock: ViewModifier {
-    @Environment(\.isDuo) private var isDuo
-    @Environment(\.verticalSizeClass) private var height
-    func body(content: Content) -> some View { content.statusBarHidden(isDuo || height == .compact) }
+@available(iOS 27.1, *)
+private struct FindsClockStrip: ViewModifier {
+    @Environment(\.toolbarVerticalEdge) private var edge
+    func body(content: Content) -> some View { content.environment(\.clockStrip, edge) }
 }
 
 extension EnvironmentValues {
@@ -121,6 +118,9 @@ extension EnvironmentValues {
     /// The corner with the camera of a closed iPhone Duo. It stays the same whether the clock is there or not.
     @Entry var duoCamera: ClockCorner?
     @Entry var isDuo = false
+    /// The side with iOS's strip: closed, and open on its side, an iPhone Duo has the clock, Wi-Fi and battery one below the other there. iOS keeps the
+    /// app's screens clear of it, as of any edge, so all there is to do is to paint what is behind it.
+    @Entry var clockStrip: HorizontalEdge?
     @Entry var topRow: TopRow?
     /// The bend, where one page runs across it.
     @Entry var bend: CGRect?
@@ -129,17 +129,17 @@ extension EnvironmentValues {
 extension View {
     func findsClockCorner() -> some View { modifier(FindsClockCorner()) }
 
-    /// Up to the edge of an iPhone Duo, for what scrolls: its first line keeps clear of the camera itself.
-    func startsAtTop(_ row: TopRow?) -> some View { ignoresSafeArea(.container, edges: row == nil ? [] : .top) }
+    /// Up into the row beside the clock, for what scrolls. In a pane that has the clock, only as far as the clock.
+    func startsAtTop(_ row: TopRow?) -> some View { ignoresSafeArea(.container, edges: row?.taken == 0 ? .top : []) }
 
-    /// No strip with the clock at the side of an iPhone Duo, as iOS has it: the width is the app's. The clock would lie over the app then, so it is
-    /// hidden too (here, or in Aere Browser by `BrowserStageView.wantsClock`).
+    /// No strip with the clock at the side of an iPhone Duo, as iOS has it: the width is the app's. The clock lies over the app then, unless it is hidden too.
     @ViewBuilder func withoutStrip() -> some View {
         if #available(iOS 27.1, *) { toolbarVerticalBehavior(.disabled) } else { self }
     }
 
-    /// No clock on an iPhone Duo. (Every other iPhone has it as ever: none on its side.)
-    func withoutDuoClock() -> some View { modifier(WithoutDuoClock()) }
+    @ViewBuilder fileprivate func findsClockStrip() -> some View {
+        if #available(iOS 27.1, *) { modifier(FindsClockStrip()) } else { self }
+    }
 }
 
 /// iOS turns the swipe from the edge off where a page has no bar at the top. This turns it on again. It belongs on every page of a `NavigationStack`: the one that appears takes over.

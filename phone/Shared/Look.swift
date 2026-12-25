@@ -165,11 +165,12 @@ struct TitleLine<Mark: View, Trailing: View>: View {
     @ViewBuilder var mark: Mark
     @ViewBuilder var trailing: Trailing
     @Environment(\.topRow) private var row
+    @Environment(\.clockStrip) private var strip
     private static var height: CGFloat { 52 }
 
     var body: some View {
-        // Beside the clock, where there is room: as high as that, and the page starts right below it. With nothing at the top it is there already.
-        let isFree = row?.height == 0, up = isFree ? 0 : row.map { ($0.height + Self.height) / 2 } ?? 0
+        // Beside the clock, where there is room: as high as that, and the page starts right below it. Beside iOS's strip it is at the top already.
+        let hasStrip = strip != nil, up = hasStrip ? 0 : row.map { ($0.height + Self.height) / 2 } ?? 0
         HStack(spacing: 11) {
             mark
             Text(verbatim: title).font(.headline2).fontDesign(.serif).lineLimit(1).minimumScaleFactor(0.75)
@@ -186,7 +187,7 @@ struct TitleLine<Mark: View, Trailing: View>: View {
         .overlay(alignment: .bottom) { Line().stroke(Color.line, style: .init(lineWidth: 2, lineCap: .round, dash: [0.1, 6])).frame(height: 2) }
         .background(Color.paper.padding(.bottom, up == 0 ? 0 : -(up - Self.height)).ignoresSafeArea(edges: [.top, .horizontal]))
         // (A view can't give away more height than it has.)
-        .padding(.top, isFree ? 6 : -min(up, Self.height))
+        .padding(.top, hasStrip ? 6 : -min(up, Self.height))
         .offset(y: -max(0, up - Self.height))
     }
 }
