@@ -71,6 +71,7 @@ struct SettingsSheet<Beside: View, Root: View>: View {
             }
         }
         .background(Color.paper.ignoresSafeArea())
+        .background { SheetWidth().accessibilityHidden(true) }
         .environment(show)
         .presentationSizing(SettingsSizing())
         .presentationDragIndicator(.visible)
@@ -105,9 +106,34 @@ struct SettingsSheet<Beside: View, Root: View>: View {
     }
 }
 
-/// On an open iPhone Duo: wide enough for two columns.
+/// On an open iPhone Duo: wide enough for two columns, and just clear of the time and battery at its edge. (Its height is the screen's: iOS keeps the sheet at the lower edge.)
 private struct SettingsSizing: PresentationSizing {
-    func proposedSize(for root: PresentationSizingRoot, context: PresentationSizingContext) -> ProposedViewSize { ProposedViewSize(width: 820, height: 620) }
+    func proposedSize(for root: PresentationSizingRoot, context: PresentationSizingContext) -> ProposedViewSize { ProposedViewSize(width: 790, height: 620) }
+}
+
+/// iOS gives a sheet at the lower edge the width it asks for only when told to, and SwiftUI has no word for it.
+private struct SheetWidth: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> SheetWidthController { SheetWidthController() }
+    func updateUIViewController(_ controller: SheetWidthController, context: Context) {}
+}
+
+private final class SheetWidthController: UIViewController {
+    override func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
+        follow()
+    }
+
+    override func viewIsAppearing(_ animated: Bool) {
+        super.viewIsAppearing(animated)
+        follow()
+    }
+
+    private func follow() {
+        var top: UIViewController = self
+        while let next = top.parent { top = next }
+        guard top.presentingViewController != nil else { return }
+        top.sheetPresentationController?.widthFollowsPreferredContentSizeWhenEdgeAttached = true
+    }
 }
 
 private struct RoundButton: View {
