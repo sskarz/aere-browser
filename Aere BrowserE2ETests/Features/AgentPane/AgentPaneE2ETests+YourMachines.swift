@@ -1662,6 +1662,120 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(hears("set up on that Mac any more", in: gone.wireKey))
     }
 
+    /// (iPhone, 2026-12-25) Another agent takes over a chat from the phone: in the same place, with the note and the message in one turn, and it can look up the whole chat.
+    func testAChatGoesOnWithAnotherAgentFromThePhone() async throws {
+        let records = FileManager.default.temporaryDirectory.appendingPathComponent("earlier-phone-\(UUID().uuidString)", isDirectory: true)
+        EarlierChats.resetForTests()
+        EarlierChats.folderOverride = records
+        addTeardownBlock {
+            MainActor.assumeIsolated { EarlierChats.resetForTests(); EarlierChats.folderOverride = nil }
+            try? FileManager.default.removeItem(at: records)
+        }
+        _ = try await machinesRig()
+        let phone = try await allowedPhone()
+        func now(_ id: UUID) -> RemoteChat? {
+            phone.events.reduce(nil) { chat, event in
+                if case .chat(let new) = event, new.id == id { return new }
+                guard case .changed(let change) = event, change.chat == id, var next = chat else { return chat }
+                next.apply(change)
+                return next
+            }
+        }
+        func hears(_ text: String, in id: UUID) -> Bool { now(id)?.entries.contains { $0.text.contains(text) } == true }
+        func live(_ id: UUID) -> AgentPaneChat? { ProjectSpaces.allChats.first { $0.projectKey == id } }
+        XCTAssertTrue(phone.projects.contains { $0.switchesAgents == true })
+
+        let first = UUID(), second = UUID(), third = UUID()
+        phone.ask(.watch(chat: first, have: nil, most: 40))
+        phone.ask(.newChat(id: "n1", chat: first, folder: nil, agent: "claude", text: "Water the ferns"))
+        _ = await waitUntil(timeout: 8) { phone.answer(to: "n1") != nil && hears("You said: Water the ferns", in: first) && live(first)?.isBusy == false }
+        XCTAssertNil(now(first)?.state.earlier)
+
+        phone.ask(.watch(chat: second, have: nil, most: 40))
+        phone.ask(.newChat(id: "n2", chat: second, folder: nil, agent: "codex", text: "And the moss?", setup: RemoteChatSetup(goesOnFrom: first)))
+        _ = await waitUntil(timeout: 8) { phone.answer(to: "n2") != nil && hears("And the moss?", in: second) && live(second)?.isBusy == false }
+        XCTAssertEqual(phone.answer(to: "n2"), .some(nil))
+        let state = try XCTUnwrap(now(second)?.state), entries = now(second)?.entries ?? []
+        XCTAssertEqual(state.agent, "codex")
+        XCTAssertEqual(state.earlier, first, "the way back")
+        let said = entries.filter { $0.kind == "user" }
+        XCTAssertEqual(said.count, 2, "\(said.map(\.text))")
+        XCTAssertEqual(said.first?.from, "your chat with Claude Code")
+        XCTAssertTrue(said.first?.text.contains("Water the ferns") == true, "the note says what was asked")
+        XCTAssertNil(said.last?.from)
+        XCTAssertEqual(said.last?.text, "And the moss?")
+        XCTAssertEqual(entries.filter { $0.kind == "agent" }.count, 1, "one turn, not one for the note and one for the message")
+        XCTAssertNotNil(live(first), "the earlier chat stays")
+        XCTAssertTrue(EarlierChats.has(second))
+
+        // Not one that is there no more, nor a project's.
+        phone.ask(.newChat(id: "n3", chat: third, folder: nil, agent: "claude", text: "Hello", setup: RemoteChatSetup(goesOnFrom: UUID())))
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "n3") != nil }
+        XCTAssertEqual(phone.answer(to: "n3"), .some(RemoteHostActions.gone))
+        XCTAssertNil(live(third))
+    }
+
+    /// (iPhone, 2026-12-25) The notes chats outside projects share, read and changed from the phone. Never anything beside them.
+    func testThePhoneReadsAndChangesTheNotes() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("notes-phone-\(UUID().uuidString)", isDirectory: true)
+        ProjectMemoryTool.resetForTests()
+        ProjectMemoryTool.folderOverride = folder
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                AereSettings.shared.setAgentsRemember(true)
+                ProjectMemoryTool.folderOverride = nil
+                ProjectMemoryTool.resetForTests()
+            }
+            try? FileManager.default.removeItem(at: folder)
+        }
+        _ = try await machinesRig()
+        let phone = try await allowedPhone()
+        func notes() -> RemoteNotes? { phone.events.lazy.compactMap { if case .notes(let notes) = $0 { notes } else { nil } }.last }
+        func text(_ id: String) -> String?? { phone.events.lazy.compactMap { if case .note(id, let text) = $0 { text as String?? } else { nil } }.first }
+        func change(_ id: String, _ change: RemoteNoteChange) async -> String?? {
+            phone.ask(.changeNote(id: id, change))
+            _ = await waitUntil(timeout: 5) { phone.answer(to: id) != nil }
+            return phone.answer(to: id)
+        }
+        XCTAssertNil(notes(), "only when it asks")
+        phone.ask(.notes(true))
+        _ = await waitUntil(timeout: 5) { notes() != nil }
+        XCTAssertEqual(notes()?.isOn, true)
+        XCTAssertEqual(notes()?.count, 0)
+        let owner = try XCTUnwrap(notes()?.groups.first?.id)
+
+        let saved = await change("c1", .save(owner: owner, file: nil, name: "", text: "# Metric units\nNever inches."))
+        XCTAssertEqual(saved, .some(nil))
+        _ = await waitUntil(timeout: 5) { notes()?.count == 1 }
+        let note = try XCTUnwrap(notes()?.groups.first?.notes.first)
+        XCTAssertEqual(note.name, "Metric units", "named by its first line")
+        phone.ask(.note(id: "r1", owner: owner, file: note.file))
+        _ = await waitUntil(timeout: 5) { text("r1") != nil }
+        XCTAssertEqual(text("r1"), .some("# Metric units\nNever inches."))
+
+        // Nothing but notes, and only a profile's.
+        for (id, whose, file) in [("r2", UUID(), note.file), ("r3", owner, "../../secret.md"), ("r4", owner, "MEMORY.md")] {
+            phone.ask(.note(id: id, owner: whose, file: file))
+            _ = await waitUntil(timeout: 5) { text(id) != nil }
+            XCTAssertEqual(text(id), .some(nil), file)
+        }
+
+        let deleted = await change("c2", .delete(owner: owner, file: note.file))
+        XCTAssertEqual(deleted, .some(nil))
+        _ = await waitUntil(timeout: 5) { notes()?.count == 0 }
+        XCTAssertEqual(notes()?.count, 0)
+        let back = await change("c3", .putBack(owner: owner, file: note.file))
+        XCTAssertEqual(back, .some(nil))
+        _ = await waitUntil(timeout: 5) { notes()?.count == 1 }
+        XCTAssertEqual(notes()?.groups.first?.notes.first?.name, "Metric units")
+
+        let off = await change("c4", .remember(false))
+        XCTAssertEqual(off, .some(nil))
+        _ = await waitUntil(timeout: 5) { notes()?.isOn == false }
+        XCTAssertFalse(AereSettings.shared.agentsRemember)
+        XCTAssertEqual(notes()?.count, 1, "the notes stay")
+    }
+
     /// (iPhone, 2026-12-25) A look from afar isn't a use: it leaves nothing behind that can't be opened, and changes no choice made here.
     func testALookFromThePhoneChangesNothingHere() async throws {
         let (rig, controller, _, _, _, _) = try await machinesRig()
