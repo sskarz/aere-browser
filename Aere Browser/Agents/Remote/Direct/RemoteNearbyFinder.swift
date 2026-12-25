@@ -28,10 +28,17 @@ final class RemoteNearbyFinder {
         var id: String { sign ?? "tailscale \(route.addresses.first ?? name)" }
         var isReady: Bool { sign != nil }
 
-        /// The same machine, which didn't answer then or doesn't now.
+        /// The same machine, which didn't answer then. Its name alone doesn't say so: colleagues have a "MacBook Pro" too.
         func isSame(as other: Found) -> Bool {
             if let sign, let theirs = other.sign { return sign == theirs }
-            return route.addresses.contains(where: other.route.addresses.contains) || name.caseInsensitiveCompare(other.name) == .orderedSame
+            return route.addresses.contains(where: other.route.addresses.contains)
+        }
+
+        /// The same name, and nothing that says it is another machine.
+        fileprivate func mayBe(_ other: Found) -> Bool {
+            guard name.caseInsensitiveCompare(other.name) == .orderedSame else { return false }
+            let mine = route.addresses.filter(RemoteWhere.isTailscale), theirs = other.route.addresses.filter(RemoteWhere.isTailscale)
+            return mine.isEmpty || theirs.isEmpty || mine.contains(where: theirs.contains)
         }
     }
 
@@ -234,8 +241,8 @@ final class RemoteNearbyFinder {
                 }
                 continue
             }
-            // Not ready over Tailscale, but found on this network under the same name.
-            if one.sign == nil, out.contains(where: { $0.name.caseInsensitiveCompare(one.name) == .orderedSame }) { continue }
+            // Not ready over Tailscale, but found on this network.
+            if one.sign == nil, out.contains(where: { $0.isReady && ($0.isSame(as: one) || $0.mayBe(one)) }) { continue }
             out.append(one)
         }
         return out.sorted { $0.isReady != $1.isReady ? $0.isReady : ($0.name, $0.id) < ($1.name, $1.id) }

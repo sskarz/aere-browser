@@ -154,7 +154,7 @@ final class RemoteSettingsView: SettingsFormView {
     override func refresh() {
         followWindow()
         rowSet.refresh()
-        thisMacRow.notes.first?.stringValue = AereSettings.shared.agentsEnabled ? "Your other machines can see it while \(RemoteDirectCenter.shared.waitsOnTailscale ? "Aere" : "this page") is open."
+        thisMacRow.notes.first?.stringValue = AereSettings.shared.agentsEnabled ? "Your other machines can see it while this page is open."
             : "This Mac. Your other machines can\u{2019}t see it while AI agents are off. Turn them on below."
         thisMacRow.needsLayout = true
         let wasAsking = !pairingGroup.isHidden

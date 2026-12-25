@@ -43,6 +43,7 @@ final class RemoteDirectCenter {
     private var place: Place?
     /// The old listener is on its way out, and the new one wants its port.
     private var isMoving = false
+    private var moves = 0
     /// The port this Mac is reached on now. Nil: it isn't listening.
     private(set) var port: UInt16?
     private var portsLeft: [UInt16] = []
@@ -93,9 +94,6 @@ final class RemoteDirectCenter {
         return Self.mayWaitOnTailscale ? RemoteMac.tailscaleAddresses.first.map(Place.tailscale) : nil
     }
 
-    /// The person's own machines on Tailscale find this Mac without its page.
-    var waitsOnTailscale: Bool { Self.mayUseTheNetwork && Self.mayWaitOnTailscale && RemoteMac.isOnTailscale }
-
     /// Not a Dev build beside the person's own Aere, unless it is told to: their other Macs would find the wrong one.
     private static let mayWaitOnTailscale = !AereBuildIdentity.current.isDev || ProcessInfo.processInfo.arguments.contains("--waits-on-tailscale")
 
@@ -112,6 +110,7 @@ final class RemoteDirectCenter {
         guard let wanted else {
             tryAgain?.cancel()
             tryAgain = nil
+            port = nil
             guard listener != nil else { return }
             stopListening()
             // Those that are connected stay: they are let go when they are removed or switched off.
@@ -143,19 +142,21 @@ final class RemoteDirectCenter {
         guard let old = listener else { return }
         let before = port
         isMoving = true
+        moves += 1
+        let move = moves
         stopListening()
         // What is said of this Mac meanwhile (`about`).
         port = before
         old.stateUpdateHandler = { state in
             guard case .cancelled = state else { return }
-            MainActor.assumeIsolated { RemoteDirectCenter.shared.hasMoved() }
+            MainActor.assumeIsolated { RemoteDirectCenter.shared.hasMoved(move) }
         }
         // It always says so. If it ever didn't, this Mac would be deaf until Aere is opened again.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { MainActor.assumeIsolated { RemoteDirectCenter.shared.hasMoved() } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { MainActor.assumeIsolated { RemoteDirectCenter.shared.hasMoved(move) } }
     }
 
-    private func hasMoved() {
-        guard isMoving else { return }
+    private func hasMoved(_ move: Int) {
+        guard isMoving, move == moves else { return }
         isMoving = false
         follow()
     }
@@ -293,15 +294,15 @@ final class RemoteDirectCenter {
 
     private var ownMachines: (numbers: Set<String>, at: TimeInterval)?
     private var askingTailscale: Task<Set<String>, Never>?
+    /// (Tests) What Tailscale says. Nil: nothing.
+    static var tailscaleStatus: () async -> Data? = { await RemoteCommand.tailscale(["status", "--json"])?.output }
 
-    /// Whether Tailscale says that this number is another machine of the same person. The number itself can't be forged: Tailscale takes a
-    /// packet only from the machine whose number it has.
-    private func isOwnMachine(_ number: String) async -> Bool {
-        // One that was just added may not be in it yet, and one that was removed doesn't get this far.
-        if let known = ownMachines, ProcessInfo.processInfo.systemUptime - known.at < (known.numbers.contains(number) ? 60 : 2) { return known.numbers.contains(number) }
-        let asking = askingTailscale ?? Task {
-            await RemoteCommand.tailscale(["status", "--json"]).map { RemoteSSH.tailscaleOwnNumbers(inStatus: $0.output) } ?? []
-        }
+    /// Whether Tailscale says that this number is another machine of the same person. The number itself can't be forged while Tailscale is on:
+    /// it takes a packet only from the machine whose number it has, and what is answered goes only there.
+    func isOwnMachine(_ number: String) async -> Bool {
+        // Whoever knocks again and again starts a program here only twice a minute. A machine that was just added waits that long at most.
+        if let known = ownMachines, ProcessInfo.processInfo.systemUptime - known.at < 30 { return known.numbers.contains(number) }
+        let asking = askingTailscale ?? Task { await Self.tailscaleStatus().map(RemoteSSH.tailscaleOwnNumbers) ?? [] }
         askingTailscale = asking
         let numbers = await asking.value
         askingTailscale = nil

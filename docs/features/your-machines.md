@@ -228,7 +228,7 @@ made.
   other one is let go without a byte: colleagues on a company's network, machines somebody shared, and all with a tag, which belong to no person.
   Everything else stays: the six digits, Allow on both, five tries in five minutes, the pause after Don't Allow. What it does open: another machine of
   the person that was taken over can raise that question, as it could before with the page open. Aere hears from the system when Tailscale comes on or goes (`watchTunnels`).
-  Without Tailscale's command line tool, which comes with its app, the page is needed as before.
+  Tailscale is asked at most twice a minute, however often somebody knocks. Without Tailscale's command line tool, which comes with its app, the page is needed as before.
 - **Finding it again** (`RemoteDialer`): by its mark over Bonjour, and at every address it said it has, Tailscale's too, all at once; the first
   that proves to be that Mac counts. Over Tailscale all four ports are tried, since Aere there may have another one since it was opened anew.
   A Mac that says where it is with Tailscale off just then keeps its Tailscale addresses here (`RemoteDirectRoute.keepingTailscale`). Then, if it had one, by its SSH address.

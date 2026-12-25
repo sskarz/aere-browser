@@ -769,7 +769,7 @@ extension AgentPaneE2ETests {
         XCTAssertNil(RemoteHost.shared.asking)
 
         await other.come(isOwn: true)
-        _ = await waitUntil(timeout: 5) { RemoteHost.shared.shownCard != nil }
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.shownCard != nil && other.code != nil }
         let card = try XCTUnwrap(RemoteHost.shared.shownCard)
         XCTAssertEqual(card.code, other.code, "both show the same number")
         XCTAssertTrue(card.window === controller.window)
@@ -787,7 +787,7 @@ extension AgentPaneE2ETests {
         _ = page
     }
 
-    /// Don't Allow holds without the page too, and so does the limit on tries.
+    /// The pause after Don't Allow holds without the page too, and so does the limit on tries.
     func testAnOwnMacCantAskOverAndOverWithoutThePage() async throws {
         let (_, window, page, other) = try await connectRig()
         window.contentView = nil
@@ -803,6 +803,7 @@ extension AgentPaneE2ETests {
             XCTAssertEqual(other.refusal, .tryLater)
             XCTAssertNil(RemoteHost.shared.asking)
         }
+        XCTAssertEqual(other.numbersSeen, RemoteHost.maxTries, "the last one wasn't even told the bytes")
         _ = page
     }
 
@@ -871,13 +872,14 @@ extension AgentPaneE2ETests {
         RemoteNearbyFinder.shared.show([mini])
         try pressConnect(page)
         await other.come()
-        _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil }
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil && other.code != nil }
         XCTAssertNotNil(RemoteHost.shared.asking)
         XCTAssertEqual(RemotePairing.shared.state, .idle)
         RemoteHost.shared.answer(allow: false, code: try XCTUnwrap(other.code))
 
         // Closing the page ends the waiting.
         try pressConnect(page)
+        XCTAssertEqual(page.pairingView.shown, .opens(name: mini.name))
         window.contentView = nil
         XCTAssertEqual(RemotePairing.shared.state, .idle)
     }
