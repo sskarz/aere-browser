@@ -68,7 +68,7 @@ final class AgentsFirstRun {
 
     static func world(_ app: AppModel, keep: @escaping (String) -> Void = { _ in }) -> PhoneFirstRunWorld {
         PhoneFirstRunWorld(macs: app.macs, finder: PhoneMacFinder(), canOfferAlerts: { link in
-            guard !link.hasAlerts else { return false }
+            guard Alerts.areOut, !link.hasAlerts else { return false }
             // The Mac says so a moment after it let the phone in.
             for _ in 0..<15 where link.canAlert == nil { try? await Task.sleep(for: .milliseconds(100)) }
             // After a No only the Settings app can change it, and Your Macs says so.

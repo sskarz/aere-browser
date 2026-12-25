@@ -146,9 +146,26 @@ Before a release:
 4. Deploy the schema. It can't be taken back. This is a deploy of its own after Sync's first one, which doesn't wait for alerts: each deploy
    adds what is new in Development. Until step 3 is settled `AereAlert` stays out of Production.
 
+Until step 4 is done a released app doesn't offer alerts (`Alerts.areOut`): turning them on would fail each time. Debug builds do. The switch goes with step 4.
+
 Development and Production share nothing: a TestFlight phone gets alerts only from a released Aere, one built from Xcode only from a Dev one.
 Apple promises neither that a push arrives nor when, and iOS 26.4.0 is reported to lose this kind. If that is too poor in use, a small
 relay can carry the same sealed bytes: only `RemoteAlertCarrier` and the way in on the phone change.
+
+## TestFlight
+
+`tools/phone-testflight.sh` archives both apps and uploads them for the team's own testers (`--dry-run` stops at the signed `.ipa`; `browser` or `agents`
+for one of them). It runs on the build Mac with the account signed in to Xcode, or an App Store Connect key, and looks at what came out: a TestFlight
+build is on iCloud's Production side, so it shares Spaces with a released Aere that has Sync, never with Aere Browser Dev.
+
+Once, by the owner:
+
+1. App Store Connect ▸ Apps ▸ + ▸ New App, for each app. No API can do this. The App IDs have to exist first: the script's first run makes them, with iCloud and push.
+2. In each app, TestFlight ▸ Internal Testing ▸ +, with automatic distribution on and oneself as the tester. Such a build needs no review by Apple.
+3. Answer what Apple asks about encryption. It is the owner's statement. The facts: Aere Browser uses only what is in iOS. Aere Agents uses Apple's CryptoKit for
+   every algorithm, but brings an SSH library of its own (swift-nio-ssh), and the direct connection (`RemoteSecureLine`) is a protocol of Aere's.
+
+`PrivacyInfo.xcprivacy` in each app says why it uses the two kinds of iOS call that Apple wants a reason for: its own settings, and in Aere Browser the dates of its own downloads.
 
 ## Code
 
