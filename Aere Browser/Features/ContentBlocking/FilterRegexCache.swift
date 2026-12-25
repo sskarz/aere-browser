@@ -15,6 +15,7 @@
 //  (EX-5, #2414) A list is a stranger's file, and one pattern that backtracks ("(a+)+$") froze Aere on a long address. So a
 //  pattern has at most `maxPattern` characters, and one search at most `timeLimit`: past either it counts as one ICU refuses.
 //  A list with thousands of such patterns would still add up: after `maxSlow` of them a search has a millisecond.
+//  The iPhone app uses this file too (docs/features/iphone-browser.md).
 //
 
 import Foundation

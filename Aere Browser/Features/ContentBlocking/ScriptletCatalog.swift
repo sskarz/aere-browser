@@ -5,13 +5,15 @@
 //  Vetted static scriptlet catalog for content blocking. Only the built-in static scriptlets below (the original 8,
 //  plus the 2026-12-08 additions that real uBO / AdGuard lists lean on: abort-on-property-write, no-setInterval-if,
 //  no-fetch-if, prevent-addEventListener, prevent-window-open and the YouTube ones json-prune-fetch-response /
-//  json-prune-xhr-response; every other name stays rejected and counted as `unsupported-scriptlet`) are ever
+//  json-prune-xhr-response, and the 2026-12-25 ones against "please allow ads" walls: remove-node-text and
+//  trusted-replace-argument; every other name stays rejected and counted as `unsupported-scriptlet`) are ever
 //  executed in `.page` world at `.atDocumentStart`; raw JS injection rules (`#%#` non-scriptlet) are rejected
 //  and never run, and scriptlet arguments are serialized strictly via JSONSerialization.
+//  The iPhone app uses this file too (docs/features/iphone-browser.md).
 //
 
-import ContentBlockerConverter
 import Foundation
+import PublicSuffixList
 import WebKit
 
 /// Where a scriptlet or extended-CSS rule applies, and whether it is an exception (`#@#`-style) rule.
@@ -48,7 +50,15 @@ nonisolated enum ScriptletCatalog {
         "prevent-window-open",
         "json-prune-fetch-response",
         "json-prune-xhr-response",
+        "remove-node-text",
+        "trusted-replace-argument",
+        "aere-youtube-no-wait",
     ]
+
+    /// Aere's own, beside those of the lists. YouTube's server tells the player to wait for as long as the ad would have been (4 to
+    /// 24 s on 2026-12-25, a black picture), unless the page asks for the video the way uBlock Origin's list has the computer's page
+    /// ask (`"params":"eAFgAQ"`): then it plans no ad. The list has nothing for the phone's page.
+    static let own = [ScriptletRule(name: "aere-youtube-no-wait", args: [], isException: false, permittedDomains: ["m.youtube.com"], restrictedDomains: [], pathRegex: nil)]
 
     /// Lower-cased name → vetted name: every vetted name itself, plus the short and older names lists use for it.
     private static let aliases: [String: String] = Dictionary(uniqueKeysWithValues: vettedNames.map { ($0.lowercased(), $0) })
@@ -69,6 +79,7 @@ nonisolated enum ScriptletCatalog {
             "nowoif": "prevent-window-open",
             "no-window-open-if": "prevent-window-open",
             "window.open-defuser": "prevent-window-open",
+            "rmnt": "remove-node-text",
             // uBO's `abort-current-script` (acs) also aborts external scripts; Aere maps it to the inline-only version,
             // which aborts less, never more.
             "abort-current-script": "abort-current-inline-script",
@@ -78,7 +89,7 @@ nonisolated enum ScriptletCatalog {
     /// (Security audit 2026-12-12) Scriptlets that rewrite what a site's own code receives. uBO and AdGuard run them
     /// only from lists they trust; here only from the built-in lists, never from a list the user subscribed to by
     /// address (a hostile or hijacked custom list could otherwise rewrite, say, a bank's API answers on any site).
-    static let trustedOnlyNames: Set<String> = ["trusted-replace-fetch-response"]
+    static let trustedOnlyNames: Set<String> = ["trusted-replace-fetch-response", "trusted-replace-argument", "aere-youtube-no-wait"]
 
     /// `set-constant` values a custom list may use: the keywords the runtime knows and small numbers (uBO's and
     /// AdGuard's rule for their non-trusted `set-constant`). Any other text would be assigned as a string, so a list
@@ -106,22 +117,6 @@ nonisolated enum ScriptletCatalog {
         if name.hasPrefix("ubo-") || name.hasPrefix("abp-") { name.removeFirst(4) }
         if name.hasSuffix(".js") { name.removeLast(3) }
         return aliases[name]
-    }
-
-    static func parse(_ rule: CosmeticRule) -> ScriptletRule? {
-        guard rule.isScript, rule.isScriptlet else { return nil }
-        guard let parsed = try? ScriptletParser.parse(cosmeticRuleContent: rule.content),
-              let canonical = canonicalName(for: parsed.name) else {
-            return nil
-        }
-        return ScriptletRule(
-            name: canonical,
-            args: parsed.args,
-            isException: rule.isWhiteList,
-            permittedDomains: rule.permittedDomains.map { $0.lowercased() },
-            restrictedDomains: rule.restrictedDomains.map { $0.lowercased() },
-            pathRegex: rule.pathRegExpSource
-        )
     }
 
     /// False only when the rule has a path pattern that is valid and doesn't match the URL's path + query
@@ -166,7 +161,18 @@ nonisolated enum ScriptletCatalog {
             }
             return FilterRegexCache.matches(regex, host) ?? false
         }
-        return DomainUtils.isDomainOrSubdomain(candidate: host, domain: domain)
+        guard domain.hasSuffix(".*") else { return isHost(host, within: domain) }
+        // "google.*": google.com, google.co.uk and what is below them.
+        let name = domain.dropLast(2)
+        guard !name.isEmpty, let suffix = PublicSuffixList.parsePublicSuffix(host)?.0 else { return false }
+        return isHost(host, within: "\(name).\(suffix)")
+    }
+
+    /// `domain` itself or a name below it.
+    private static func isHost(_ host: String, within domain: String) -> Bool {
+        let host = host.utf8, domain = domain.utf8
+        guard host.suffix(domain.count).elementsEqual(domain) else { return false }
+        return host.count == domain.count || host.dropLast(domain.count).last == UInt8(ascii: ".")
     }
 
     @MainActor
@@ -217,6 +223,8 @@ nonisolated enum ScriptletCatalog {
             }
             return false;
           };
+          // (Kept from before a rule or the page changes them.)
+          const { apply } = Reflect, { includes: hasText } = String.prototype, { test: hasMatch } = RegExp.prototype;
           const toRegex = (pattern) => {
             if (!pattern || !pattern.startsWith('/')) return null;
             const last = pattern.lastIndexOf('/');
@@ -230,7 +238,7 @@ nonisolated enum ScriptletCatalog {
             if (s.startsWith('!')) { negated = true; s = s.slice(1); }
             const re = toRegex(s);
             return (text) => {
-              const hit = re ? re.test(text) : text.includes(s);
+              const hit = re ? apply(hasMatch, re, [text]) : apply(hasText, text, [s]);
               return negated ? !hit : hit;
             };
           };
@@ -284,12 +292,19 @@ nonisolated enum ScriptletCatalog {
             if (obj === null || typeof obj !== 'object') return false;
             if (i >= segs.length) return true;
             const seg = segs[i];
-            if (seg === '[]' || seg === '*') {
+            if (seg === '[]' || seg === '[-]' || seg === '*') {
               const vals = Array.isArray(obj) ? obj : Object.values(obj);
               return vals.some((v) => i === segs.length - 1 || hasPath(v, segs, i + 1));
             }
             if (!(seg in obj)) return false;
             return i === segs.length - 1 ? true : hasPath(obj[seg], segs, i + 1);
+          };
+          // `[-]`: the entries of a list that have what follows go as a whole.
+          const dropEntries = (list, segs, i) => {
+            if (!Array.isArray(list)) return false;
+            const before = list.length;
+            for (let k = before - 1; k >= 0; k--) { if (hasPath(list[k], segs, i)) list.splice(k, 1); }
+            return list.length < before;
           };
           const makePruner = (removeSpec, reqSpec) => {
             const split = (spec) => String(spec || '').trim().split(' ').filter(Boolean).map((p) => p.split('.'));
@@ -299,6 +314,7 @@ nonisolated enum ScriptletCatalog {
               if (obj === null || typeof obj !== 'object' || i >= segs.length) return false;
               const seg = segs[i];
               let changed = false;
+              if (seg === '[-]') return dropEntries(obj, segs, i + 1);
               if (seg === '[]' || seg === '*') {
                 const keys = Array.isArray(obj) ? obj.map((_, k) => k) : Object.keys(obj);
                 for (const key of keys) {
@@ -418,6 +434,7 @@ nonisolated enum ScriptletCatalog {
               const deletePath = (obj, segs, i) => {
                 if (obj === null || typeof obj !== 'object' || i >= segs.length) return;
                 const seg = segs[i];
+                if (seg === '[-]') { dropEntries(obj, segs, i + 1); return; }
                 if (seg === '[]') {
                   if (Array.isArray(obj)) {
                     for (let k = 0; k < obj.length; k++) deletePath(obj[k], segs, i + 1);
@@ -805,6 +822,148 @@ nonisolated enum ScriptletCatalog {
                     if (out !== null) return out;
                   }
                   return respDesc.get.call(this);
+                }
+              });
+            },
+
+            // Empties inline scripts (and other nodes) with a certain text before the page runs them; one that the page itself
+            // writes has run by then. It only ever takes text away: scriptlets that put text into a page's scripts (uBO's
+            // rpnt) would run code from a list.
+            'remove-node-text': (args) => {
+              const name = String(args[0] || '').trim().toLowerCase();
+              const pattern = String(args[1] || '');
+              if (!name || !pattern) return;
+              const isHit = parseMatchExpr(pattern);
+              const includes = pairArg(args, 'includes'), excludes = pairArg(args, 'excludes'), condition = pairArg(args, 'condition');
+              const hasMore = [includes, condition].filter(Boolean).map(parseMatchExpr);
+              const isLeftOut = excludes ? parseMatchExpr(excludes) : () => false;
+              // A long script comes in pieces: what was taken away so far counts too, and is put back if the rest says so.
+              const taken = new WeakMap();
+              const check = (node) => {
+                if (!node || String(node.nodeName).toLowerCase() !== name) return;
+                const before = taken.get(node) || '', now = node.textContent || '';
+                if (!now) return;
+                const text = before + now;
+                if (text.length > 2000000 || !isHit(text) || isLeftOut(text) || !hasMore.every((m) => m(text))) {
+                  if (!before) return;
+                  taken.delete(node);
+                  if (node.nodeType === Node.TEXT_NODE) node.data = text;
+                  else node.insertBefore(document.createTextNode(before), node.firstChild);
+                  return;
+                }
+                taken.set(node, text);
+                if (node.nodeType === Node.TEXT_NODE) { node.data = ''; return; }
+                while (node.firstChild) node.removeChild(node.firstChild);
+              };
+              const checkBelow = (root) => {
+                check(root);
+                if (!root || !root.firstChild) return;
+                const isText = name === '#text';
+                const walker = document.createTreeWalker(root, isText ? NodeFilter.SHOW_TEXT : NodeFilter.SHOW_ELEMENT);
+                const found = [];
+                while (walker.nextNode()) { if (isText || String(walker.currentNode.nodeName).toLowerCase() === name) found.push(walker.currentNode); }
+                found.forEach(check);
+              };
+              // The parser tells about a script before it runs.
+              const look = (records) => {
+                for (const record of records) {
+                  if (record.type === 'characterData') { check(record.target); check(record.target.parentNode); continue; }
+                  check(record.target);
+                  record.addedNodes.forEach(checkBelow);
+                }
+              };
+              const observer = new MutationObserver(look);
+              observer.observe(document, { childList: true, characterData: true, subtree: true });
+              checkBelow(document.documentElement);
+              if (args.indexOf('stay') > 1) return;
+              const stop = () => { look(observer.takeRecords()); observer.disconnect(); };
+              if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', stop, { once: true });
+              else stop();
+            },
+
+            // Another value for one argument of a function of the page or of the browser: a piece of text, a number or one of
+            // the words below. It isn't there to bring code, but text can become code in many places of a page, so only the
+            // built-in lists may use it (`trustedOnlyNames`), and what takes code as text never gets any from it.
+            'trusted-replace-argument': (args) => {
+              const parts = String(args[0] || '').split('.').filter(Boolean);
+              const place = String(args[1] ?? '').trim();
+              if (parts.length === 0 || (place !== 'this' && !/^-?\\d+$/.test(place))) return;
+              const raw = String(args[2] ?? '');
+              let replace;
+              if (raw.startsWith('json:')) {
+                let value;
+                try { value = JSON.parse(raw.slice(5)); } catch (e) { return; }
+                if (value !== null && typeof value === 'object') return;
+                replace = () => value;
+              } else if (raw.startsWith('repl:')) {
+                const cut = raw.slice(5).match(/^\\/((?:[^\\\\\\/]|\\\\.)+)\\/((?:[^\\\\\\/]|\\\\.)*)\\/([a-z]*)$/s);
+                if (!cut) return;
+                let from;
+                try { from = new RegExp(cut[1], cut[3]); } catch (e) { return; }
+                const to = cut[2].replace(/\\\\\\//g, '/');
+                replace = (old) => typeof old === 'string' ? old.replace(from, to) : old;
+              } else {
+                const words = { 'undefined': undefined, 'true': true, 'false': false, 'null': null, 'NaN': NaN, "''": '', '""': '', 'emptyStr': '',
+                  'emptyObj': {}, 'emptyArr': [], 'noopFunc': function() {}, 'trueFunc': function() { return true; }, 'falseFunc': function() { return false; } };
+                const value = Object.hasOwn(words, raw) ? words[raw] : /^-?\\d+(\\.\\d+)?$/.test(raw) ? Number(raw) : raw;
+                replace = () => value;
+              }
+              let owner = window;
+              for (let i = 0; i < parts.length - 1; i++) {
+                owner = owner[parts[i]];
+                if (!owner || (typeof owner !== 'object' && typeof owner !== 'function')) return;
+              }
+              const key = parts[parts.length - 1];
+              const original = owner[key];
+              if (typeof original !== 'function') return;
+              const takesCode = [window.eval, window.setTimeout, window.setInterval, Function].includes(original);
+              const isHit = parseMatchExpr(pairArg(args, 'condition'));
+              const offset = place === 'this' ? 0 : Number(place);
+              // (What is replaced may be what this itself uses, such as `String.prototype.includes`.)
+              let isBusy = false;
+              const swapped = (old) => {
+                if (isBusy) return old;
+                isBusy = true;
+                try {
+                  const next = isHit(String(old)) ? replace(old) : old;
+                  return takesCode && typeof next === 'string' ? old : next;
+                } catch (e) { return old; } finally { isBusy = false; }
+              };
+              const changed = (list) => {
+                const index = offset < 0 ? list.length + offset : offset;
+                if (index >= 0 && index < list.length) list[index] = swapped(list[index]);
+                return list;
+              };
+              // (A Proxy still says "[native code]" to a page that looks.)
+              const stand = new Proxy(original, {
+                apply: (target, self, list) => {
+                  if (place === 'this') return Reflect.apply(target, swapped(self), list);
+                  return Reflect.apply(target, self, changed(list));
+                },
+                construct: (target, list, made) => Reflect.construct(target, place === 'this' ? list : changed(list), made === stand ? target : made),
+                get: (target, name) => {
+                  const value = Reflect.get(target, name);
+                  return name === 'toString' && typeof value === 'function' ? value.bind(target) : value;
+                }
+              });
+              try {
+                const old = Object.getOwnPropertyDescriptor(owner, key);
+                Object.defineProperty(owner, key, { value: stand, writable: true, configurable: true, enumerable: old ? old.enumerable : false });
+              } catch (e) {}
+            },
+
+            // (`own`.) What a tap on a video sends: `{ playerRequest: { params, … }, watchNextRequest: … }`.
+            'aere-youtube-no-wait': () => {
+              const asked = (value) => value && value.playerRequest && value.playerRequest.playbackContext && value.playerRequest.videoId
+                ? { ...value, playerRequest: { ...value.playerRequest, params: 'eAFgAQ' } } : value;
+              JSON.stringify = new Proxy(JSON.stringify, {
+                apply: (target, self, list) => {
+                  try { if (list.length > 0) list[0] = asked(list[0]); } catch (e) {}
+                  return Reflect.apply(target, self, list);
+                },
+                get: (target, name) => {
+                  const value = Reflect.get(target, name);
+                  return name === 'toString' && typeof value === 'function' ? value.bind(target) : value;
                 }
               });
             }
