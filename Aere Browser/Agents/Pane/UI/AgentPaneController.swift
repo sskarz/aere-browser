@@ -2193,20 +2193,40 @@ final class AgentPaneController {
     private var folderQuery = ""
     private var foundFolders: [URL] = []
     private var foundNoFolder = false
+    /// The folders of this profile's projects and earlier chats, read once for a menu's search.
+    private var seenFolders: [URL]?
     private let folderFinder = AgentFolderFinder()
 
     private func searchFolders(_ words: String) {
         folderQuery = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        let seen = seenFolders ?? foldersSeen(), home = NSHomeDirectory(), words = folderQuery
+        seenFolders = seen
+        let known = AgentFolderFinder.known(seen, for: words, home: home)
+        func best(with others: [URL]) -> [URL] {
+            guard !known.isEmpty else { return others }
+            let paths = known + others.map(\.standardizedFileURL.path).filter { !known.contains($0) }
+            return AgentFolderFinder.best(paths, for: words, home: home).map { URL(fileURLWithPath: $0, isDirectory: true) }
+        }
         // Until the answer comes, only what still fits: Return picks the first row.
-        foundFolders.removeAll { !$0.lastPathComponent.localizedStandardContains(folderQuery) }
+        foundFolders = best(with: foundFolders.filter { $0.lastPathComponent.localizedStandardContains(words) })
         foundNoFolder = false
-        folderFinder.find(folderQuery) { [weak self] found in
+        folderFinder.find(words) { [weak self] found in
             guard let self, self.openMenuName == "workIn" else { return }
-            self.foundFolders = found
-            self.foundNoFolder = found.isEmpty && self.folderQuery.count > 1
+            self.foundFolders = best(with: found)
+            self.foundNoFolder = self.foundFolders.isEmpty && words.count > 1
             self.reopenMenu("workIn")
         }
         reopenMenu("workIn")
+    }
+
+    /// Of this profile only, as its chats and projects are; a chat in an own copy counts for the folder the copy is of.
+    private func foldersSeen() -> [URL] {
+        guard let profile = chat?.profileID ?? browser?.currentSpace.profileID else { return [] }
+        // (Most chats have a folder of their own, or share one: each is looked up once.)
+        let places = Set(AgentPaneRecentChats.load().filter { $0.profileID == profile }.compactMap(\.cwd))
+        let chats = places.map { URL(fileURLWithPath: $0, isDirectory: true) }.filter { !AgentChatFolders.isOurs($0) }
+            .map { AgentWorkplaceMemory.project(ofCopy: $0) ?? $0 }
+        return AgentWorkplaceMemory.recentFolders + AereProjects.list(profileID: profile).flatMap { $0.folders.map(\.url) } + chats
     }
 
     /// Where a new chat works: "No folder", the folders used last (with words typed: every folder with that name), a panel.
@@ -2952,7 +2972,7 @@ final class AgentPaneController {
         guard let pane = view, chat != nil else { return }
         let items: [AgentPaneMenuItem]
         let anchor: NSView
-        if name == "workIn", openMenuName != name { folderQuery = ""; foundFolders = []; foundNoFolder = false }
+        if name == "workIn", openMenuName != name { folderQuery = ""; foundFolders = []; foundNoFolder = false; seenFolders = nil }
         switch name {
         case "agent": items = agentMenuItems(); anchor = pane.composerCard.agentButton
         case "workIn": items = workInMenuItems(); anchor = pane.folderLine.folderButton

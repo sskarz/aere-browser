@@ -3,7 +3,8 @@
 //  Aere Browser
 //
 //  (2026-12-25) The folders of this Mac with some words in their name, for the search in a new chat's folder menu: asked of
-//  Spotlight, which knows them already, so nothing is walked through and no folder is opened.
+//  Spotlight, which knows them already, so nothing is walked through and no folder is opened. Beside its answer stand the folders
+//  Aere has seen itself (`known`): Spotlight can leave out what is in Documents (hand check of beta 51).
 //
 
 import Foundation
@@ -59,6 +60,24 @@ final class AgentFolderFinder {
             }
         }
         query.start()
+    }
+
+    /// Of `folders` and the folders they are in: those with `words` in their name that are still there. Only their paths are looked
+    /// at, so macOS has nothing to ask the person about.
+    nonisolated static func known(_ folders: [URL], for words: String, home: String) -> [String] {
+        guard !words.isEmpty else { return [] }
+        var seen: Set<String> = [], found: [String] = []
+        for folder in folders {
+            var path = folder.standardizedFileURL.path
+            while path.hasPrefix(home + "/"), seen.insert(path).inserted {
+                let name = (path as NSString).lastPathComponent
+                if name.range(of: words, options: [.caseInsensitive, .diacriticInsensitive]) != nil, AgentWorkplaceMemory.isFolder(path) {
+                    found.append(path)
+                }
+                path = (path as NSString).deletingLastPathComponent
+            }
+        }
+        return found
     }
 
     /// The likeliest first: the nearest folder with exactly that name, then the least deep down, where a name that starts with
