@@ -115,7 +115,14 @@ struct SettingsPicture: View {
         // With less motion whatever changes is another picture, which fades in.
         let playing = Playing(turn: show.turn, scene: isCalm ? show.scene : nil)
         ZStack {
-            Moment(scene: show.scene, last: show.last, began: show.began, changed: show.changed, isStill: show.isResting || isCalm, sites: sites).id(playing).transition(.opacity)
+            // Drawn at one size and scaled: as the keyboard comes the picture gets lower, and a canvas would have its new size at once, before the paper around it.
+            GeometryReader { space in
+                Moment(scene: show.scene, last: show.last, began: show.began, changed: show.changed, isStill: show.isResting || isCalm, sites: sites)
+                    .frame(width: SettingsPen.canvas.width, height: SettingsPen.canvas.height)
+                    .scaleEffect(min(space.size.width / 340, space.size.height / 140) / SettingsPen.sharp)
+                    .position(x: space.size.width / 2, y: space.size.height / 2)
+            }
+            .id(playing).transition(.opacity)
         }
         .animation(.fade, value: playing)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -161,9 +168,8 @@ private struct Moment: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 1 / 60, paused: isStill)) { time in
             Canvas { canvas, size in
-                let scale = min(size.width / 340, size.height / 140)
-                canvas.translateBy(x: (size.width - 340 * scale) / 2, y: (size.height - 140 * scale) / 2)
-                canvas.scaleBy(x: scale, y: scale)
+                canvas.scaleBy(x: SettingsPen.sharp, y: SettingsPen.sharp)
+                canvas.translateBy(x: (size.width / SettingsPen.sharp - 340) / 2, y: (size.height / SettingsPen.sharp - 140) / 2)
                 draw(SettingsPen(canvas: canvas), at: isStill ? nil : time.date)
             } symbols: {
                 ForEach(Array(sites.enumerated()), id: \.offset) { index, url in SiteMark(url: url).environment(model).dynamicTypeSize(.large).tag(index) }
@@ -204,6 +210,11 @@ private extension Color {
 
 /// Draws on 340 by 140 points.
 private struct SettingsPen {
+    /// As large as the picture gets anywhere, so it is never scaled up.
+    static let sharp = 1.05
+    /// With room around it for what comes in from outside, and for a picture of another shape.
+    static let canvas = CGSize(width: 560 * sharp, height: 260 * sharp)
+
     var canvas: GraphicsContext
 
     /// Moved to a place, grown and turned (in degrees) around it.
