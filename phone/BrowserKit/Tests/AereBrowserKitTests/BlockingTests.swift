@@ -276,6 +276,31 @@ private actor Server {
         #expect(await eventually { !blocking.isMissing })
     }
 
+    @Test func rulesThatWereMissingComeWithTheNextStart() async throws {
+        let phone = Phone(), new = plan("ads.example")
+        for failures in 1...3 {
+            let blocking = phone.start()
+            blocking.wake()
+            #expect(await eventually { blocking.isMissing })
+            #expect(try phone.asked().failures == failures)
+            try phone.age { $0.failed = Date(timeIntervalSinceNow: -61) }
+        }
+        // The index is there, but not its parts: that waits longer, and starts to count at one.
+        try await phone.server.put(new)
+        await phone.server.put(new.hashes[0] + ".txt", nil)
+        var blocking = phone.start()
+        blocking.wake()
+        #expect(await eventually { (try? phone.asked())?.hadIndex == true })
+        #expect(await eventually { blocking.isMissing })
+        #expect(try phone.asked().failures == 1)
+        try await phone.server.put(new)
+        try phone.age { $0.failed = Date(timeIntervalSinceNow: -61) }
+        blocking = phone.start()
+        blocking.wake()
+        #expect(await eventually { blocking.rules != nil })
+        #expect(await eventually { (try? phone.asked())?.failures == 0 })
+    }
+
     @Test func nothingIsLoadedInTheBackground() async throws {
         let phone = Phone(), blocking = phone.start()
         try await phone.server.put(plan("ads.example"))
@@ -395,8 +420,8 @@ private actor Server {
 
     @Test func rulesAreAskedForWhenTheyAreOld() {
         let now = Date()
-        func isDue(_ days: Double?, _ failed: Double? = nil, failures: Int = 1, hasRules: Bool = true) -> Bool {
-            PhoneBlocking.isDue(.init(answered: days.map { now.addingTimeInterval(-86400 * $0) }, failed: failed.map { now.addingTimeInterval(-60 * $0) }, failures: failures), hasRules: hasRules, now: now)
+        func isDue(_ days: Double?, _ failed: Double? = nil, failures: Int = 1, hasRules: Bool = true, hadIndex: Bool? = nil) -> Bool {
+            PhoneBlocking.isDue(.init(answered: days.map { now.addingTimeInterval(-86400 * $0) }, failed: failed.map { now.addingTimeInterval(-60 * $0) }, failures: failures, hadIndex: hadIndex), hasRules: hasRules, now: now)
         }
         #expect(isDue(nil))
         #expect(!isDue(0.9))
@@ -408,10 +433,15 @@ private actor Server {
         // Longer each time, with rules or without.
         #expect(!isDue(4, 0.5))
         #expect(isDue(4, 1))
-        #expect(!isDue(nil, 4, failures: 2, hasRules: false))
-        #expect(isDue(nil, 5, failures: 2, hasRules: false))
-        #expect(!isDue(nil, 300, failures: 99, hasRules: false))
-        #expect(isDue(nil, 361, failures: 99, hasRules: false))
+        #expect(!isDue(4, 4, failures: 2))
+        #expect(isDue(4, 5, failures: 2))
+        #expect(!isDue(nil, 4, failures: 2, hasRules: false, hadIndex: true))
+        #expect(isDue(nil, 5, failures: 2, hasRules: false, hadIndex: true))
+        #expect(!isDue(nil, 300, failures: 99, hasRules: false, hadIndex: true))
+        #expect(isDue(nil, 361, failures: 99, hasRules: false, hadIndex: true))
+        // No rules, and the last try didn't even find the index.
+        #expect(!isDue(nil, 0.5, failures: 99, hasRules: false))
+        #expect(isDue(nil, 1, failures: 99, hasRules: false))
         // The phone's clock was wrong.
         #expect(isDue(-2))
     }
@@ -420,7 +450,7 @@ private actor Server {
         let phone = Phone()
         try await phone.server.put(plan("ads.example"))
         try FileManager.default.createDirectory(at: phone.kept, withIntermediateDirectories: true)
-        try JSONEncoder().encode(PhoneBlocking.Asked(failed: Date(), failures: 3)).write(to: phone.kept.appending(path: "asked.json"))
+        try JSONEncoder().encode(PhoneBlocking.Asked(failed: Date(timeIntervalSinceNow: -300), failures: 3, hadIndex: true)).write(to: phone.kept.appending(path: "asked.json"))
         let blocking = phone.start()
         blocking.wake()
         blocking.askAgain()
