@@ -618,10 +618,14 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         guard let tab = workspace.items[id]?.tab as? WebKitTab, workspace.items[id]?.kind == .tab else {
             return closeTab(id: id)
         }
-        tab.requestClose(reveal: { [weak self] in _ = self?.reveal(itemID: id) }) { [weak self, weak tab] answer in
+        let reveal = { [weak self] in _ = self?.reveal(itemID: id) }
+        let completion: @MainActor (LeaveAnswer) -> Void = { [weak self, weak tab] answer in
             guard answer == .leave, let self, let tab, !tab.isClosed, self.workspace.items[id]?.tab === tab else { return }
             self.closeTab(id: id)
         }
+        // Asking already, about a reload or another address: the page can't answer a second question before the person did.
+        if tab.pendingCloseRequest == nil, tab.joinPendingLeaveQuestion(reveal: reveal, completion: completion) { return }
+        tab.requestClose(reveal: reveal, completion: completion)
     }
 
     /// (Pages 2026-12-13) Live tabs whose pages unload when this window closes: all of its workspace's when no other

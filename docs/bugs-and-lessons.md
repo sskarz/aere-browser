@@ -6815,9 +6815,9 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 
 ### 2446. A slow page was closed without "Leave this page?" (2026-12-25)
 - **Area:** Closing tabs, Delete, closing a window, quitting
-- **Symptom:** A page with something typed in it could close without its question when it needed more than half a second to answer (a heavy editor, a busy Mac). Probably also why `testDeleteAsksEachPageOnce` failed once: its folder was gone before the second page had asked.
-- **Root Cause:** WebKit waits 500 ms after `_tryClose` and then calls `webViewDidClose`, just as when the page agreed. Aere took that as the page's yes, so its own 3 s never counted.
-- **Files / Symbols:** `WebKitTab.closeRequestDidSucceed`, `TabCloseRequest.isChecked`.
+- **Symptom:** A page with something typed in it could close without its question when it was slow to answer (a heavy editor, a busy Mac), and even after Stay. ⌘W closed it unasked while ⌘R was asking or the page's own alert was up. Probably also why `testDeleteAsksEachPageOnce` failed once: its folder was gone before the second page had asked.
+- **Root Cause:** WebKit waits 50 ms after `_tryClose` and then calls `webViewDidClose`, just as when the page agreed; it starts those 50 ms again when the question is answered, whatever the answer. Aere took that for the page's yes, or for the page closing itself, so its own 3 s never counted. ⌘W didn't join a question that was already up, and a page behind its own alert can't answer.
+- **Files / Symbols:** `WebKitTab.closeRequestDidSucceed`, `whenPageHasAnswered`, `BrowserWindowController.requestCloseTab`.
 - **Fix / Mitigation:** On a page the person used, Aere sends it an empty script first. The page takes that up after its handlers, so when it answers it has asked or never will. A hung page still goes after 3 s.
-- **Verification:** `testDeleteAsksEachPageOnce` ("a slow page is waited for").
+- **Verification:** `testDeleteAsksEachPageOnce` (its first four scenarios).
 - **Lesson:** A callback that says "yes" may also mean "no answer". Look up what the engine does when its own time runs out.
