@@ -98,6 +98,9 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     private(set) var textFileURL: URL?
     /// Downloads started from WebKit's right-click menu (Download Image / Linked File / Video) in this tab.
     private(set) var contextMenuDownloads = 0
+    /// (EN-5) Whether the person or the page starts a download, and the ones a card asks about.
+    var downloadStarts = PageDownloadStarts()
+    var downloadsWaitingForAnswer: [@MainActor (Bool) -> Void] = []
     /// (Idle tabs) The downloads this page started (newest last, at most 8); see `hasDownloadInProgress`.
     private var pageDownloads: [DownloadItem] = []
     /// (#518) Addresses a restored session must not load: WebKit's `interactionState` also carries the pending
@@ -683,6 +686,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         pendingHTTPLoginSave = nil
         cancelledHTTPAuthSpaces.removeAll()
         userInitiatedURL = url
+        downloadStarts.willLoadAddress(byExtension: fromExtension)
         extensionRequestedURL = fromExtension ? url : nil
         firstLoadHeaderNames = []
         state.navigationFailure = nil
@@ -1545,6 +1549,12 @@ extension WebKitTab: WKNavigationDelegate {
         // The page on screen, not `webView.url`: that is already the new address while a load of Aere's own is on its way.
         if navigationAction.targetFrame?.isMainFrame == true,
            Self.loadsNewDocument(navigationAction, current: webView.backForwardList.currentItem?.url) {
+            if !navigationAction.shouldPerformDownload {
+                downloadStarts.decides(redirect: AgentNavigationHooks.isRedirect(navigationAction),
+                                       history: [.backForward, .reload].contains(navigationAction.navigationType),
+                                       pressed: PopupBlocker.isUserInitiated(navigationAction, in: webView),
+                                       lastPress: (webView as? AereWebView)?.lastUserInputAt)
+            }
             decisionHandler = { [weak self] policy in
                 // A redirect belongs to a load that has started, and no other start follows.
                 self?.allowedLoadWaitsSince = policy == .allow && !AgentNavigationHooks.isRedirect(navigationAction) ? Date() : nil
@@ -1572,6 +1582,7 @@ extension WebKitTab: WKNavigationDelegate {
            AgentNavigationHooks.isRedirect(navigationAction), let url = navigationAction.request.url {
             firstLoadHeaderNames = []
             decisionHandler(.cancel)
+            downloadStarts.carriesOn()
             webView.load(URLRequest(url: url))
             return
         }
@@ -1705,6 +1716,7 @@ extension WebKitTab: WKNavigationDelegate {
         let newTab = engine.makeTab(url: url, profile: profile, spaceID: spaceID)
         if let child = newTab as? WebKitTab {
             child.openerID = id
+            child.downloadStarts.openedByPress()
             inheritAgentControl(to: child)
         }
         host.tab(self, didOpen: newTab, inBackground: isBehind)
@@ -1747,6 +1759,7 @@ extension WebKitTab: WKNavigationDelegate {
                 if isNewTab, let engine = self.engine, let host = self.host {
                     return self.openInNewTab(url, isBehind: !flags.contains(.shift), engine: engine, host: host)
                 }
+                self.downloadStarts.carriesOn()
                 webView?.load(URLRequest(url: url))
             }
         }
@@ -1771,7 +1784,14 @@ extension WebKitTab: WKNavigationDelegate {
                 return
             }
         }
-        if navigationAction.shouldPerformDownload { return decisionHandler(.download) }
+        if navigationAction.shouldPerformDownload {
+            let name = navigationAction.request.url.flatMap { ["http", "https"].contains($0.scheme?.lowercased() ?? "") ? $0.lastPathComponent : nil }
+            let frame: WKFrameInfo? = navigationAction.sourceFrame
+            return mayStartDownload(isMainLoad: false, pressed: PopupBlocker.isUserInitiated(navigationAction, in: webView),
+                                    name: name, from: frame?.securityOrigin.host) {
+                decisionHandler($0 ? .download : .cancel)
+            }
+        }
         if followsToOtherMac(webView, navigationAction, decisionHandler) { return }
         // (#518) A restored session's pending URL that became a download in the old tab: show the committed page.
         if isRestoreLoadPending, !restoreSkipsURLs.isEmpty, navigationAction.targetFrame?.isMainFrame ?? true,
@@ -1888,6 +1908,7 @@ extension WebKitTab: WKNavigationDelegate {
             }
             if isMainFrame, swapWebViewIfExtensionOriginChanged(for: url) {
                 decisionHandler(.cancel)
+                downloadStarts.carriesOn()
                 self.webView?.load(URLRequest(url: url))
                 return
             }
@@ -1908,6 +1929,7 @@ extension WebKitTab: WKNavigationDelegate {
                     // The rewritten load (cleaned / upgraded address) is the restore's, carried on.
                     restoreContinuesAfterCancel = isRestoreLoadPending
                     decisionHandler(.cancel)
+                    downloadStarts.carriesOn()
                     privacyNavigation.perform(request, replacing: url, in: self)
                     return
                 case .waitForSettings(let settings):
@@ -2039,6 +2061,7 @@ extension WebKitTab: WKNavigationDelegate {
         if !firstLoadHeaderNames.isEmpty, let url = webView.url {
             firstLoadHeaderNames = []
             webView.stopLoading()
+            downloadStarts.carriesOn()
             webView.load(URLRequest(url: url))
             return
         }
@@ -2080,14 +2103,22 @@ extension WebKitTab: WKNavigationDelegate {
         noteResponseForHTTPLogin(navigationResponse.response, isForMainFrame: navigationResponse.isForMainFrame)
         // (Bundle fixes 2026-12-13) A page or frame that asks to always be visited securely (HSTS).
         noteStrictTransport(navigationResponse.response)
-        if !navigationResponse.canShowMIMEType { return decisionHandler(.download) }
+        if Self.becomesDownload(navigationResponse) {
+            let main = navigationResponse.isForMainFrame
+            // (Privacy) An upgraded https load got its answer: no fallback to http while a card waits.
+            if main { privacyNavigation.didReceiveResponse(navigationResponse.response.url) }
+            return mayStartDownload(isMainLoad: main, pressed: false, name: navigationResponse.response.suggestedFilename,
+                                    from: navigationResponse.response.url?.host()) {
+                decisionHandler($0 ? .download : .cancel)
+            }
+        }
         if navigationResponse.isForMainFrame {
             // (M12e) The next document's Notification.permission, before it starts.
             prepareNotificationShim(for: navigationResponse.response.url)
             // (Privacy) An upgraded https load got its answer (no fallback timer any more).
             privacyNavigation.didReceiveResponse(navigationResponse.response.url)
         }
-        decisionHandler(Self.becomesDownload(navigationResponse) ? .download : .allow)
+        decisionHandler(.allow)
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
@@ -2197,6 +2228,7 @@ extension WebKitTab: WKNavigationDelegate {
         engine?.contentConfigurator?.tabDidCommitMainFrame(self)
         // (M12e QA, #160) A gesture belongs to the document it was made on.
         (webView as? AereWebView)?.forgetUserInput()
+        downloadStarts.pageDidCommit()
         // (2026-12-10 round 2) The "Pop-up blocked" notice belongs to the page that opened the windows.
         if popupNotice != nil {
             popupNotice = nil
@@ -2391,10 +2423,12 @@ extension WebKitTab: WKUIDelegate {
         }
         if opensNewWindowsInPlace {
             // Peek / Little Arc have no tab strip: the new window's page replaces this one.
+            if PopupBlocker.isUserInitiated(navigationAction, in: webView) { downloadStarts.openedByPress() }
             webView.load(navigationAction.request)
             return nil
         }
         let child = engine.makeRelatedTab(configuration: configuration, opener: self)
+        if PopupBlocker.isUserInitiated(navigationAction, in: webView) { child.downloadStarts.openedByPress() }
         inheritAgentControl(to: child)
         // (Your Machines) Its first address may mean the other Mac this page comes from.
         if RemotePages.shared.site(of: webView.url) != nil { child.openedByPage = webView.url }

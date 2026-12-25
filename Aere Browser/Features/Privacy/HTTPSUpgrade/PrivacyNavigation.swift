@@ -352,6 +352,7 @@ final class PrivacyNavigation {
         guard !tab.isClosed, let webView = tab.webView else { return }
         lastRewrite = nil
         // Loading the http address also cancels a hanging https load (its -999 failure is ignored).
+        tab.downloadStarts.carriesOn()
         fallbackNavigation = webView.load(URLRequest(url: failed.fallbackURL))
     }
 
