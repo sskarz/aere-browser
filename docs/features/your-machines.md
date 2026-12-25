@@ -70,7 +70,7 @@ can't be reached, the question says that it has to be removed there too.
 `RemoteTroubleText` has words and one button for each case, the same in Settings, in the sidebar and on a project's page: asleep or off, Aere not
 open there, another network, Tailscale off, this Mac offline, a newer Aere needed there or here, agents off, the page not open there, nobody
 answered, Don't Allow, stopped halfway, the line dropped, removed there, another Mac at that address, macOS' local network switch off. What
-Aere can find out it says; what it can't know it doesn't guess.
+Aere can find out it says; what it can't know it doesn't guess. While the words have Try Again or Ask Again, that Mac isn't in the list below as well.
 
 **A Wi-Fi that keeps devices apart** (guest networks, offices, dorms) often lets Bonjour through and nothing else: the Mac is in the list and
 doesn't answer. Then Tailscale on both is the only way, and needs nothing else done. Where it is off, the words say on which of the two
@@ -242,6 +242,9 @@ made.
   counts (`RemoteHost.mayTry`): five in five minutes, over all lines and keys. With both Macs that is 25 pairs, one chance in 40,000. After that the answer is "can't be asked right now", also for the
   person's own new Mac. Known Macs aren't counted, and an Allow clears the count.
 - **It listens** (`RemoteDirectCenter`) to the network only while the page is open, or once a Mac is connected this way.
+  Bonjour can be refused (macOS' question about the local network is open, or was answered with Don't Allow), and that ends the whole listener. Then
+  Aere listens again without Bonjour, so Tailscale still works, and tries Bonjour later: after half a minute, then twice as long each time up to half
+  an hour, or as soon as the page is opened or macOS allows it (`listenWithoutBonjour`).
 - **Without the page, over Tailscale.** With agents and Tailscale on, Aere listens at this Mac's Tailscale number, and nowhere else: no port is open to
   the Wi-Fi, and nothing goes out over Bonjour. A connection there is held, unread, until Tailscale itself has said whose machine it comes from
   (`tailscale status`, `RemoteSSH.tailscaleOwn`). One of the same person hears this Mac's name, and its Connect raises the question here. Every

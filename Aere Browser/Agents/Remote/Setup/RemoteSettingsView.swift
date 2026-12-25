@@ -153,8 +153,8 @@ final class RemoteSettingsView: SettingsFormView {
     override func refresh() {
         followWindow()
         rowSet.refresh()
-        thisMacRow.notes.first?.stringValue = AereSettings.shared.agentsEnabled ? "Your other machines can see it while this page is open."
-            : "Your other machines can\u{2019}t see it while AI agents are off."
+        thisMacRow.notes.first?.stringValue = !AereSettings.shared.agentsEnabled ? "Your other machines can\u{2019}t see it while AI agents are off."
+            : RemoteDirectCenter.shared.answersWithoutThePage ? "Your other machines can connect to it." : "Your other machines can see it while this page is open."
         thisMacRow.needsLayout = true
         let wasAsking = !pairingGroup.isHidden
         refreshPairing()
@@ -367,9 +367,19 @@ final class RemoteSettingsView: SettingsFormView {
         return one.isOverTailscale ? "Ready to connect, over Tailscale" : "Ready to connect"
     }
 
+    private func isTriedAgainAbove(_ one: RemoteNearbyFinder.Found) -> Bool {
+        guard case .failed = RemotePairing.shared.state, let target = RemotePairing.shared.target else { return false }
+        switch problem?.help {
+        case .tryAgain, .askAgain, .connect: return one.id == target.id || one.sign != nil && one.sign == target.sign
+        default: return false
+        }
+    }
+
     private func refreshFound() {
         let finder = RemoteNearbyFinder.shared, isOn = AereSettings.shared.agentsEnabled
-        let list = isOn ? Self.connectable(finder.found, machines: RemoteMachines.shared.list.filter { !Self.hasToBeConnectedAgain($0) }) : []
+        let all = isOn ? Self.connectable(finder.found, machines: RemoteMachines.shared.list.filter { !Self.hasToBeConnectedAgain($0) }) : []
+        // The one that didn't connect stands above, with its reason and a button that does the same.
+        let list = all.filter { !isTriedAgainAbove($0) }
         if list != found || foundRows.count != list.count {
             found = list
             foundRows = list.enumerated().map { index, one in
@@ -402,10 +412,11 @@ final class RemoteSettingsView: SettingsFormView {
         // Then there is one thing to do first.
         notThereButton.isHidden = !lookingSpinner.isSpinning && helpGroup.isHidden
         // With one to connect in sight there is no need to say that Aere goes on looking.
-        lookingRow.isHidden = isOn && !finder.isDenied && !finder.isOffline && list.contains(where: \.isReady)
+        lookingRow.isHidden = isOn && !finder.isDenied && !finder.isOffline && all.contains(where: \.isReady)
         lookingRow.needsLayout = true
         foundGroup.heading = RemoteMachines.shared.list.isEmpty ? "Your other machines" : "Add another machine"
         let blocks = foundRows + [lookingRow!]
+        foundGroup.isHidden = foundRows.isEmpty && lookingRow.isHidden
         if foundGroup.blocks.count != blocks.count || zip(foundGroup.blocks, blocks).contains(where: { $0 !== $1 }) { foundGroup.setBlocks(blocks) }
     }
 

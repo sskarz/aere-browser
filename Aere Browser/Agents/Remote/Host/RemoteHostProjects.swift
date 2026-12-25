@@ -145,10 +145,10 @@ enum RemoteHostProjects {
             place = await ProjectSpaces.workplace(for: url, ownCopy: setup?.ownCopy ?? (AgentWorkplaceMemory.mode == .ownCopy))
             AgentWorkplaceMemory.noteRecent(url)
         }
-        guard let chat = pane.startChat(choice, workplace: place, firstMessage: (text, nil), shows: false) else { return RemoteHostActions.couldNotStart }
+        guard let chat = pane.startChat(choice, workplace: place, shows: false) else { return RemoteHostActions.couldNotStart }
         // Nothing went out under its first key yet: it starts with the next turn of the main loop.
         chat.keepGivenKey(key)
-        chat.noteFromAfar(text)
+        _ = chat.takeFromAfar([text])
         // As picked in the box before the agent said what it has: only what it offered last time.
         RemoteHostOptions.setUp(chat, with: picks, from: offered)
         ProjectSpaces.changed()
@@ -157,7 +157,7 @@ enum RemoteHostProjects {
 
     private static func isFirst(_ text: String, of chat: AgentPaneChat) -> Bool {
         let said = chat.entries.lazy.compactMap { if case .user(let text, _) = $0.kind { text } else { nil } }.first
-        return (said ?? chat.queuedMessages.first?.text).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) == text } ?? !chat.hasFailed
+        return (said ?? chat.personQueue.items.first?.text).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) == text } ?? !chat.hasFailed
     }
 
     /// A chat that isn't open here any more, for a message to it: its agent brings it back.
@@ -168,8 +168,8 @@ enum RemoteHostProjects {
         if case .live(let chat) = RemoteHostChats.find(saved.wireKey) { return RemoteHostActions.write(text, to: chat) }
         guard !AgentPaneController.all.contains(where: { $0.chatHolding(saved.sessionID) != nil }) else { return "That chat is being opened. Try again in a moment." }
         guard let choice = pane.readyChoices.first(where: { $0.kind == saved.kind }) else { return "\(AereAgent(kind: saved.kind).displayName) isn't set up on that Mac any more." }
-        guard let chat = pane.startChat(choice, resume: saved.resume, firstMessage: (text, nil), shows: false, profileID: saved.profileID) else { return RemoteHostActions.couldNotStart }
-        chat.noteFromAfar(text)
+        guard let chat = pane.startChat(choice, resume: saved.resume, shows: false, profileID: saved.profileID) else { return RemoteHostActions.couldNotStart }
+        _ = chat.takeFromAfar([text])
         return nil
     }
 
@@ -221,7 +221,7 @@ enum RemoteHostProjects {
         let end = Date().addingTimeInterval(60)
         while [.idle, .starting].contains(chat.phase), Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
         // Written in, or on this Mac's screen by now: it says itself what went wrong.
-        guard case .failed(let why) = chat.phase, chat.isOnlyRead, !chat.hasMessageWaiting, pane.chat !== chat else { return nil }
+        guard case .failed(let why) = chat.phase, chat.isOnlyRead, !chat.hasMessageWaiting, chat.unsentFromAfar.isEmpty, pane.chat !== chat else { return nil }
         openings[key] = .failed(why, at: Date())
         pane.closeChat(chat, ask: false, reselect: false)
         return why
