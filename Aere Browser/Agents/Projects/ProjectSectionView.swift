@@ -181,10 +181,14 @@ final class ProjectSectionView: FlippedView {
         let next = moves && rebuildsRows ? Self.placeIDs(model) : []
         // (The first machine beside this Mac, or none left: rows only go to other places.)
         let keepsParts = moves && (earlierModel?.isByMachine == model.isByMachine), will = Self.openParts(model)
-        if keepsParts, rebuildsRows, model.isByMachine { cutAbove += MachineCurtain.gone(parts, will: will).reduce(0) { $0 + min($1.height, max(0, seen.minY - $1.minY)) } }
+        let cut = keepsParts && rebuildsRows && model.isByMachine
+            ? MachineCurtain.gone(parts, will: will).reduce(0) { $0 + min($1.height, max(0, seen.minY - $1.minY)) } : 0
+        cutAbove += cut
         if !keepsParts { curtain.finish() } else if rebuildsRows { curtain.begin(in: self, was: parts, will: will, seen: seen) }
         let rolls = moves && rebuildsRows && !curtain.moving.isEmpty
         if rolls { before.removeAll { curtain.covers($0.part) } }
+        // (Where every chat stood, with a row or without: far ones come into sight as something above them closes.)
+        let stood = rolls ? earlierModel.map(chatFrames) ?? [:] : [:], sight = seen
         let moving = moves && rebuildsRows ? InkPlaces(before.map { ($0.id, $0.view) }, in: self, next: next == earlier ? before.map(\.id) : next, earlier: motion,
                                                        moves: rolls) : nil
         if rebuildsRows { rebuild() }
@@ -199,10 +203,20 @@ final class ProjectSectionView: FlippedView {
             // (The rows are pictured: all of them have to be inside.)
             setFrameSize(NSSize(width: bounds.width, height: preferredHeight))
             layoutSubtreeIfNeeded()
-            curtain.settle(in: self, now: parts, seen: seen) { [weak self] in self?.views(of: $0) ?? [] }
+            // What is in sight on the way: the chats that were, and those where the list will be.
+            fillChats(around: 8 * Self.rowStep, width: bounds.width, seen: sight.offsetBy(dx: 0, dy: min(-cut, preferredHeight - sight.maxY)))
+            for (machine, top) in chatsTops {
+                for index in 0..<chatList(on: machine).count where chatViews[machine]?[index] == nil && stood[chatID(index, on: machine, in: model)]?.intersects(sight) == true {
+                    standChat(index, makeChatRow(index, on: machine), on: machine, top: top, width: bounds.width)
+                }
+            }
+            // (The list may still be on its way after the change before this one.)
+            let away = enclosingScrollView?.documentView.map { InkSettle.place(of: $0).shift.dy } ?? 0
+            curtain.settle(in: self, now: parts, seen: seen.offsetBy(dx: 0, dy: -away)) { [weak self] in self?.views(of: $0) ?? [] }
         }
         if let moving {
-            motion = moving.settle(places.filter { !rolls || !curtain.covers($0.part) }.map { ($0.id, $0.view) }, way: rolls ? { [curtain] in curtain.way(from: $0, to: $1) } : nil)
+            motion = moving.settle(places.filter { !rolls || !curtain.covers($0.part) }.map { ($0.id, $0.view) }, known: stood, lifted: rolls ? 0 : cut,
+                                   way: rolls ? { [curtain] in curtain.way(from: $0, to: $1) } : nil)
         }
         turnChevrons(from: chevrons)
         if !answers, !answerCard.isHidden, let run = InkSettle(in: self) {
@@ -240,12 +254,29 @@ final class ProjectSectionView: FlippedView {
         for (machine, row) in moreRows { add("more \(machine)", row, .body(machine)) }
         if !model.isByMachine { places.append(("chats", chatsLabel, nil)) }
         for id in [own] + model.machines.map(\.id) {
-            let chats = model.machines.first { $0.id == id }?.chats
             for (index, row) in (chatViews[id] ?? [:]).sorted(by: { $0.key < $1.key }) {
-                add(chats.map { "machine \(id) chat \($0[index].id)" } ?? "chat \(model.chats[index].key)", row, index < ProjectSectionModel.fewChats ? .body(id) : .rest(id))
+                add(chatID(index, on: id, in: model), row, index < ProjectSectionModel.fewChats ? .body(id) : .rest(id))
             }
         }
         return places
+    }
+
+    private func chatID(_ index: Int, on machine: UUID, in model: ProjectSectionModel) -> AnyHashable {
+        model.machines.first { $0.id == machine }.map { "machine \(machine) chat \($0.chats[index].id)" } ?? "chat \(model.chats[index].key)"
+    }
+
+    /// Where the chats of `model` stand, as last laid out for it, and their pieces of the line.
+    private func chatFrames(_ model: ProjectSectionModel) -> [AnyHashable: NSRect] {
+        var frames: [AnyHashable: NSRect] = [:]
+        for (machine, top) in chatsTops {
+            let count = machine == MachineFolds.thisMac ? model.shownChatCount : model.machines.first { $0.id == machine }?.shownChats.count ?? 0
+            for index in 0..<count {
+                let id = chatID(index, on: machine, in: model), y = top + CGFloat(index) * Self.rowStep
+                frames[id] = NSRect(x: MachineLineView.indent, y: y, width: bounds.width - MachineLineView.indent, height: AgentsSideRowView.height)
+                frames[["line", id] as [AnyHashable]] = NSRect(x: 0, y: y, width: MachineLineView.indent, height: Self.rowStep)
+            }
+        }
+        return frames
     }
 
     private static func placeIDs(_ model: ProjectSectionModel) -> [AnyHashable] {
@@ -487,8 +518,8 @@ final class ProjectSectionView: FlippedView {
     }
 
     /// Makes the rows in view and those up to `margin` above and below. Rows once made stay until the list changes.
-    private func fillChats(around margin: CGFloat, width: CGFloat) {
-        let seen = enclosingScrollView.map { convert($0.contentView.bounds, from: $0.contentView) }
+    private func fillChats(around margin: CGFloat, width: CGFloat, seen sight: NSRect? = nil) {
+        let seen = sight ?? enclosingScrollView.map { convert($0.contentView.bounds, from: $0.contentView) }
         for (machine, top) in chatsTops {
             let count = chatList(on: machine).count
             var wanted = 0..<count
@@ -658,8 +689,14 @@ final class ProjectSectionView: FlippedView {
 
     /// From top to bottom: rows are made as they come into view, so they were added in another order.
     override func accessibilityChildren() -> [Any]? {
-        super.accessibilityChildren()?.map { (child: $0, frame: ($0 as? NSAccessibilityProtocol)?.accessibilityFrame() ?? .zero) }
-            .sorted { ($1.frame.midY, $0.frame.minX) < ($0.frame.midY, $1.frame.minX) }.map(\.child)
+        let children = (super.accessibilityChildren() ?? []).map { (child: $0, frame: ($0 as? NSAccessibilityProtocol)?.accessibilityFrame() ?? .zero) }
+            .sorted { $0.frame.midY > $1.frame.midY }
+        // What stands beside each other (a name and its +) isn't level to the half point.
+        var line = 0, top = children.first?.frame.midY ?? 0
+        return children.map { child, frame in
+            if top - frame.midY > 4 { (line, top) = (line + 1, frame.midY) }
+            return (child: child, line: line, x: frame.minX)
+        }.sorted { ($0.line, $0.x) < ($1.line, $1.x) }.map(\.child)
     }
 
     // MARK: Actions

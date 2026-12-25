@@ -231,8 +231,9 @@ extension BrowserWindowController {
                 ProjectSectionModel.ProjectRow(id: project.id, name: project.name, icon: RemoteIn.icon(project.icon), needsYou: link?.isOn == true ? project.needsYou : 0,
                                                isOpen: open?.machine == machine.id && open?.project == project.id)
             }
-            // Those that wait for the person first, then those used last (it sends the ones open there before the others).
-            let chats = (link?.chatList ?? []).sorted { ($0.group == "needsYou" ? 1 : 0, $0.since ?? .distantPast) > ($1.group == "needsYou" ? 1 : 0, $1.since ?? .distantPast) }.map { chat in
+            // Those that wait for the person first, then those used last (it sends the ones open there before the others; without a
+            // time, from an older Aere: just opened there).
+            let chats = (link?.chatList ?? []).sorted { ($0.group == "needsYou" ? 1 : 0, $0.since ?? .distantFuture) > ($1.group == "needsYou" ? 1 : 0, $1.since ?? .distantFuture) }.map { chat in
                 ProjectSectionModel.MachineChat(id: chat.id, title: chat.title, agent: chat.agent, at: chat.since, needsYou: link?.isOn == true && chat.group == "needsYou",
                                                 isOpen: open?.machine == machine.id && open?.isPlain == true && open?.thread == chat.id)
             }

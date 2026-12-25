@@ -332,6 +332,32 @@ extension AgentPaneE2ETests {
             XCTAssertEqual(section.takeCutAbove() + (try start(left).y), height, accuracy: 0.5, "the list goes back by the rest")
             AereMotion.finishAll()
             assertAtRest(window, "a long list")
+
+            // A machine under one that opens or closes: its chats go with its name, however far that is.
+            model.isThisMacFolded = true
+            model.machines[0].chats = Array(model.machines[0].chats.prefix(80))
+            model.machines.append(.init(id: UUID(), name: "Studio", isOn: true, status: "", projects: [], chats: chats.prefix(4).map {
+                .init(id: UUID(), title: $0.title, agent: "claude", at: nil, needsYou: false, isOpen: false)
+            }, hasPlus: true))
+            @MainActor func show(_ part: NSRect) {
+                sidebar.needsLayout = true
+                window.layoutIfNeeded()
+                section.scrollToVisible(part)
+                AereMotion.finishAll()
+            }
+            section.apply(model)
+            show(NSRect(x: 0, y: 0, width: 10, height: 10))
+            for showsAll in [true, false] {
+                model.machines[0].showsAll = showsAll
+                section.apply(model, settles: true)
+                let under = try XCTUnwrap(section.machineViews.last), way = try start(under.heading).y
+                XCTAssertEqual(under.rows.count, 4, "\(showsAll)")
+                for row in under.rows { XCTAssertEqual(try start(row).y, way, accuracy: 0.5, "\(showsAll)") }
+                AereMotion.finishAll()
+                assertAtRest(window, "a machine under it, \(showsAll)")
+                _ = section.takeCutAbove()
+                show(NSRect(x: 0, y: section.preferredHeight - 10, width: 10, height: 10))
+            }
         }
     }
 }

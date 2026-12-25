@@ -43,7 +43,7 @@ enum RemoteHostChats {
         let open = ProjectSpaces.allChats.filter(isShownPlain).map { chat in
             let status = ProjectSpaces.status(of: chat)
             var row = RemoteThread(id: chat.projectKey, title: ProjectSpaces.title(of: chat), agent: chat.choice.kind.rawValue, agentName: chat.choice.displayName,
-                                   group: group(status.kind), line: status.line, since: chat.turnStartedAt ?? chat.lastTurnEndedAt,
+                                   group: group(status.kind), line: status.line, since: chat.turnStartedAt ?? chat.lastTurnEndedAt ?? chat.lastUsedAt,
                                    question: chat.pendingPermission.map { "\(chat.projectKey.uuidString)|\($0.id)" })
             if chat.hasUnseenFinish { row.isUnseen = true }
             sayProblem(of: chat, in: &row)

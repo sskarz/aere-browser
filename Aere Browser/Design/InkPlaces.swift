@@ -34,16 +34,19 @@ struct InkPlaces {
     }
 
     /// After the change, everything laid out. `rise`: where new ones come in from. `way`: how far a view that was at a place starts
-    /// and ends from its new frame (nil: from there to its frame). Returns the run (kept for the next change).
+    /// and ends from its new frame (nil: from there to its frame). `known`: where some stood that had no view. `lifted`: how far up
+    /// the list itself goes with the change. Returns the run (kept for the next change).
     func settle(_ views: [(id: AnyHashable, view: NSView)], rise: CGVector = CGVector(dx: 0, dy: -InkSettle.T.rise),
-                way: ((InkSettle.Place, NSRect) -> (from: CGFloat, to: CGFloat))? = nil) -> InkSettle {
+                known: [AnyHashable: NSRect] = [:], lifted: CGFloat = 0, way: ((InkSettle.Place, NSRect) -> (from: CGFloat, to: CGFloat))? = nil) -> InkSettle {
         for (id, view) in views where !view.isHidden {
-            if let place = places[id], let way = way?(place, view.frame) {
+            let place = places[id] ?? known[id].map { InkSettle.Place(frame: $0) }
+            if let place, let way = way?(place, view.frame) {
                 run.glide(view, by: CGVector(dx: place.shown.minX - view.frame.minX, dy: way.from), to: way.to, speed: place.speed)
                 run.keepFading(view, from: place)
-            } else if let place = places[id] { run.glide(view, from: place) } else { run.arrive(view, from: rise) }
+            } else if let place { run.glide(view, from: place) } else { run.arrive(view, from: rise) }
         }
         for ghost in ghosts {
+            ghost.frame.origin.y -= lifted
             host.addSubview(ghost, positioned: .below, relativeTo: host.subviews.first)
             run.leave(ghost)
         }
