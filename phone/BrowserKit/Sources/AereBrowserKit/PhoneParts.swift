@@ -81,8 +81,9 @@ public nonisolated struct PhoneParts: Codable, Equatable, Sendable {
         sheet.replaceSync(rules.join("\n"));
         if (!isIn) { document.adoptedStyleSheets = [...all, sheet]; }
       };
-      // A page that sets up its own meanwhile may have put ours out.
-      for (const kind of ["DOMContentLoaded", "load"]) { window.addEventListener(kind, () => draw()); }
+      // A page that sets up its own meanwhile may have put ours out. (Some do it long after they are there: looked at again while they are read.)
+      const again = () => { if (parts.length && !(sheet && document.adoptedStyleSheets.includes(sheet))) { draw(); } };
+      for (const kind of ["DOMContentLoaded", "load", "scroll", "touchend"]) { window.addEventListener(kind, again, { capture: true, passive: true }); }
       const write = list => { parts = list; draw(); };
 
       // ---- which part is meant
