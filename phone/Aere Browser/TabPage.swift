@@ -106,7 +106,7 @@ final class TabPage: NSObject {
     /// What it gets against ads and cookie banners.
     @ObservationIgnored private var blocking: PhonePageBlocking?
     @ObservationIgnored private var corner: PageCorner?
-    @ObservationIgnored private var width: CGFloat = 0
+    @ObservationIgnored private var size = CGSize.zero
     @ObservationIgnored private let band = UIView()
     /// Another page is on its way to the screen, and the old one is still to be seen for a moment: that keeps its place and its colors until the new one says its own.
     @ObservationIgnored private var isArriving = false
@@ -172,6 +172,8 @@ final class TabPage: NSObject {
         }
         // Its own, also in a window that a page opened: that one comes with its opener's.
         let scripts = WKUserContentController()
+        // (The first one: it keeps a wrong size from all the others.)
+        scripts.addUserScript(WKUserScript(source: PhoneSizeScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .corner))
         scripts.addUserScript(WKUserScript(source: PhoneCornerScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .corner))
         scripts.addUserScript(WKUserScript(source: PhonePlaceScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .corner))
         scripts.addUserScript(WKUserScript(source: PhoneIcons.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .corner))
@@ -330,9 +332,14 @@ final class TabPage: NSObject {
     func makeRoom(for new: PageCorner?) {
         var new = new
         new?.page = web.bounds.width
-        // The line that is read stays where it is.
-        if width > 0, web.bounds.width > 0, abs(width - web.bounds.width) >= 1 { web.callAsyncJavaScript("window.aerePlace?.turned()", in: nil, in: .corner) }
-        width = web.bounds.width
+        let old = size, now = web.bounds.size
+        size = now
+        if old.width > 0, now.width > 0, old != now {
+            // WebKit can tell a page a wrong size, and never the right one.
+            web.callAsyncJavaScript("window.aereSize?.watch()", in: nil, in: .corner)
+            // The line that is read stays where it is.
+            if abs(old.width - now.width) >= 1 { web.callAsyncJavaScript("window.aerePlace?.turned()", in: nil, in: .corner) }
+        }
         guard corner != new, web.bounds.width > 0 else { return }
         corner = new
         startCorner()

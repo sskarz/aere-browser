@@ -28,6 +28,8 @@ public enum PhoneCornerScript {
       if (!app || typeof window.aereCorner?.start === "function") return;
       const pressable = "a, button, input, select, textarea, summary, label, [role=button], [role=link], [role=menuitem], [role=tab], [onclick]";
       let corner = null, isFree = true, told = "", shade = null, stood = ["", ""], isDrawn = false, waiting = null, tries = 0, retried = 0, timer = 0, due = 0, next = 0;
+      /** The page's when it was looked at last, and until when it may still be getting another one. */
+      let width = innerWidth, widthDue = 0;
       /** Element to the style it had: what was changed can be put back. */
       let changed = new Map();
 
@@ -462,6 +464,8 @@ public enum PhoneCornerScript {
         timer = 0;
         // (Before it has drawn anything, half a page says nothing about its header.)
         if (!corner || !document.body || (document.readyState === "loading" && !isDrawn)) return;
+        // The phone was folded just now, and the page is still as wide as before: its header isn't where it will be.
+        if (performance.now() < widthDue && Math.abs(outerWidth - corner.page) > 2) return lookIn(30);
         // Somebody zoomed in: they have their own way to every corner.
         if (window.visualViewport && visualViewport.width < pageWidth() * 0.95) return;
         // (It couldn't a moment ago, and more is still coming.)
@@ -507,17 +511,19 @@ public enum PhoneCornerScript {
         isFree = !value?.isKnown;
         told = "";
         next = 0;
+        width = innerWidth;
+        widthDue = performance.now() + 1000;
         look();
         wake();
       }
       function ask() { Promise.resolve(app.postMessage("corner")).then(value => { if (value || corner) start(value ?? null); }, () => {}); }
 
       window.aereCorner = { start };
-      let width = innerWidth, isListening = false;
+      let isListening = false;
       function listen() {
         if (isListening) return;
         isListening = true;
-        addEventListener("resize", () => { if (corner && innerWidth !== width) { width = innerWidth; if (isFree) start(corner); } });
+        addEventListener("resize", () => { if (corner && innerWidth !== width) { if (isFree) start(corner); else width = innerWidth; } });
         addEventListener("scroll", () => lookIn(180), { passive: true });
         // A menu opens over the page, with its own button in the corner.
         addEventListener("click", () => { setTimeout(look, 350); setTimeout(look, 1000); }, true);
