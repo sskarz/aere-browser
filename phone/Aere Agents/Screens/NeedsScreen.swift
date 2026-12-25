@@ -72,8 +72,12 @@ private struct NeedCard: View {
                 VStack(alignment: .leading, spacing: 9) {
                     HStack(spacing: 9) {
                         ProjectMark(stored: need.project?.icon, side: 28)
-                        Text(need.project?.name ?? need.thread.title).font(.subheadline.weight(.heavy)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                        if let since = need.thread.since { TimelineView(.everyMinute) { _ in Text(PhoneText.ago(since)).font(.small).soft() }.opacity(isTicked ? 0 : 1) }
+                        // Under each other in large letters: beside each other the name was cut.
+                        let row = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 9))
+                        row {
+                            Text(need.project?.name ?? need.thread.title).font(.subheadline.weight(.heavy)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                            if let since = need.thread.since { TimelineView(.everyMinute) { _ in Text(PhoneText.ago(since)).font(.small).soft() }.opacity(isTicked ? 0 : 1) }
+                        }
                     }
                     title.multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -119,7 +123,7 @@ private struct NeedCard: View {
             VStack(alignment: .leading, spacing: 9) {
                 Text("Let it \(asked.verb)?").font(.headline)
                 if case .code(let text)? = asked.parts.first {
-                    Text(verbatim: text).font(.code).fontDesign(.monospaced).lineLimit(2).truncationMode(.tail).padding(.horizontal, 10).padding(.vertical, 7).background(Color.ink.opacity(0.08), in: .rect(cornerRadius: 8, style: .continuous))
+                    Text(verbatim: text).font(.code).fontDesign(.monospaced).lineLimit(textSize.isAccessibilitySize ? 4 : 2).truncationMode(.tail).padding(.horizontal, 10).padding(.vertical, 7).background(Color.ink.opacity(0.08), in: .rect(cornerRadius: 8, style: .continuous))
                 }
             }
         } else {

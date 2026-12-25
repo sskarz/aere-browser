@@ -46,25 +46,31 @@ struct SetupChips<Mark: View>: View {
     var body: some View {
         let model = options.first { $0.kind == "model" }?.choice, mode = options.first { $0.kind == "mode" }?.choice
         let think = options.first { $0.kind == "thought_level" }
-        HStack(spacing: 0) {
-            chip("Picks who does it") {
-                mark
-                Text(verbatim: model.map { RemoteOption.short($0.name) } ?? name).lineLimit(1).contentTransition(.opacity)
-                if let think { ThinkBars(option: think) }
-            }
-            if let mode {
-                chip("Picks what it may do") { Text(verbatim: RemoteOption.short(mode.name)).lineLimit(1).contentTransition(.opacity) }.layoutPriority(1)
+        // With large letters the names need all the room.
+        ViewThatFits(in: .horizontal) {
+            ForEach([true, false], id: \.self) { isWhole in
+                HStack(spacing: 0) {
+                    chip("Picks who does it", isWhole: isWhole) {
+                        mark
+                        Text(verbatim: model.map { RemoteOption.short($0.name) } ?? name).lineLimit(1).contentTransition(.opacity)
+                        if isWhole, let think { ThinkBars(option: think) }
+                    }
+                    .accessibilityValue(think.map { "Thinking: \($0.choice?.name ?? $0.value)" } ?? "")
+                    if let mode {
+                        chip("Picks what it may do", isWhole: isWhole) { Text(verbatim: RemoteOption.short(mode.name)).lineLimit(1).contentTransition(.opacity) }.layoutPriority(1)
+                    }
+                }
             }
         }
         .animation(.fade, value: options)
         .animation(.fade, value: name)
     }
 
-    private func chip(_ hint: String, @ViewBuilder label: () -> some View) -> some View {
+    private func chip(_ hint: String, isWhole: Bool, @ViewBuilder label: () -> some View) -> some View {
         Button { setup = setup == .who ? nil : .who } label: {
             HStack(spacing: 8) {
                 label()
-                PenMark(.down, side: 11, weight: 3).rotationEffect(.degrees(setup == .who ? 180 : 0)).opacity(0.7)
+                if isWhole { PenMark(.down, side: 11, weight: 3).rotationEffect(.degrees(setup == .who ? 180 : 0)).opacity(0.7) }
             }
             .font(.system(.subheadline, design: .rounded, weight: .heavy))
             .padding(.horizontal, 10)
@@ -88,8 +94,7 @@ private struct ThinkBars: View {
                 Capsule().fill(Color.ink.opacity(index <= now ? 1 : 0.22)).frame(width: 3, height: 5 + 9 * CGFloat(index) / CGFloat(max(1, all.count - 1)))
             }
         }
-        .accessibilityElement()
-        .accessibilityLabel("Thinking: \(option.choice?.name ?? option.value)")
+        .accessibilityHidden(true)
     }
 }
 

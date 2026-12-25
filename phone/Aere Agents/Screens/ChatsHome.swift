@@ -12,8 +12,9 @@ import SwiftUI
 
 struct ChatsHome: View {
     @Environment(AppModel.self) private var app
-    /// Too low for the drawing: a screen on its side, with the keyboard.
+    /// Too low for the drawing: a screen on its side, or large letters, with the keyboard.
     @State private var isLow = false
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         ScrollView {
@@ -27,7 +28,7 @@ struct ChatsHome: View {
             .padding(.vertical, 10)
             .motion(value: app.shown.links.map { $0.trouble == nil })
         }
-        .onGeometryChange(for: Bool.self) { $0.size.height < 190 } action: { isLow = $0 }
+        .onGeometryChange(for: Bool.self) { [textSize] in $0.size.height < (textSize.isAccessibilitySize ? 300 : 190) } action: { isLow = $0 }
         // In the middle of what the box and the keyboard leave.
         .defaultScrollAnchor(.center, for: .alignment)
         .scrollDismissesKeyboard(.interactively)

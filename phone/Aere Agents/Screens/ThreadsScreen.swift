@@ -72,9 +72,19 @@ private struct ThreadRow: View {
     let project: UUID
     let thread: RemoteThread
     @Environment(AppModel.self) private var app
+    @Environment(\.dynamicTypeSize) private var textSize
 
     /// An agent's last words, without the marks of code and bold ones.
     private static func plain(_ line: String) -> String { line.replacing(/```\w*\s?|`|\*\*/, with: "") }
+
+    private var isLarge: Bool { textSize.isAccessibilitySize }
+
+    @ViewBuilder private var marks: some View {
+        if thread.isUnseen == true { NeedDot().alignmentGuide(.firstTextBaseline) { $0[.bottom] }.accessibilityHidden(false).accessibilityLabel("New") }
+        // What its coordinator calls it.
+        if let label = thread.label { Text(verbatim: label).font(.caption.weight(.semibold)).soft() }
+        if let since = thread.since { TimelineView(.everyMinute) { _ in Text(PhoneText.ago(since)).font(.caption.weight(.semibold)).soft() } }
+    }
 
     var body: some View {
         let pulls = (thread.pulls ?? []).compactMap(URL.init(string:)).filter { PhoneText.mayOpen($0) }
@@ -83,15 +93,14 @@ private struct ThreadRow: View {
                 HStack(alignment: .firstTextBaseline, spacing: 11) {
                     ThreadMark(group: link.isFresh || thread.group != "working" ? thread.group : "idle").alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(verbatim: thread.title).bold().lineLimit(2)
-                        if !thread.line.isEmpty { Text(verbatim: Self.plain(thread.line)).font(.subheadline).soft().lineLimit(2) }
+                        Text(verbatim: thread.title).bold().lineLimit(isLarge ? 4 : 2)
+                        if !thread.line.isEmpty { Text(verbatim: Self.plain(thread.line)).font(.subheadline).soft().lineLimit(isLarge ? 4 : 2) }
+                        // Beside the title they would leave it no room.
+                        if isLarge { HStack(alignment: .firstTextBaseline, spacing: 11) { marks } }
                     }
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    if thread.isUnseen == true { NeedDot().alignmentGuide(.firstTextBaseline) { $0[.bottom] }.accessibilityHidden(false).accessibilityLabel("New") }
-                    // What its coordinator calls it.
-                    if let label = thread.label { Text(verbatim: label).font(.caption.weight(.semibold)).soft() }
-                    if let since = thread.since { TimelineView(.everyMinute) { _ in Text(PhoneText.ago(since)).font(.caption.weight(.semibold)).soft() } }
+                    if !isLarge { marks }
                 }
                 .padding(.horizontal, 6)
                 .padding(.vertical, 9)
