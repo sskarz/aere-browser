@@ -42,7 +42,7 @@ A plan to approve shows its text as written, with no media.
 
 ## On screen
 
-One picture stands alone, at most 520 by 400 points and never blown up. Several stand in rows of one height. A picture is looked for when it is within a screen and a half of what the person sees; its row settles (`unfolding`) and keeps the reader's place (`remeasure`). A click opens Quick Look; the menu has Copy, Save As…, Open in New Tab, Show in Finder. A picture that moves plays while it is seen, and stands still with Reduce Motion.
+One picture stands alone, at most 520 by 400 points and never blown up. Several stand in rows of one height. A picture is looked for when it is within a screen and a half of what the person sees; its row settles (`unfolding`) and keeps the reader's place (`remeasure`). What isn't there, or can't be opened, is a line with its name struck out. A click opens Quick Look; the menu has Copy, Save As…, Open in New Tab, Show in Finder. A picture that moves plays while it is seen, and stands still with Reduce Motion.
 
 A video or sound plays in its tile in WebKit's own player (`AgentPaneMediaPlayer`): a page without scripts that may load only media, with its own store. One plays at a time, and it stops when its row goes, is folded, or the pane closes.
 
@@ -52,5 +52,7 @@ One line in the instructions of Aere's MCP server for its own chats (`AgentMCPSe
 
 ## Not yet
 
+- A shop's picture waits for a press with Codex and Antigravity (tried 2026-12-25): Codex says neither which page its search opened nor what stood in it, so nothing shows that the agent read the picture's address there.
+- A WebM has no first picture before it is played (macOS makes none).
 - The iPhone app and another Mac's chat: the text says where media belongs, but the bytes don't travel. Both show the name; a web picture opens as a link.
 - Pictures an agent writes as HTML (`<img>`).

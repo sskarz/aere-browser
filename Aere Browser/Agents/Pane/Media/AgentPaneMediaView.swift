@@ -435,15 +435,19 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
         return NSAttributedString(string: words, attributes: [.font: AereTheme.nsBodyFont(size: size), .foregroundColor: swatch.nsColor, .paragraphStyle: style])
     }
 
-    /// The line's words: the agent's name for it.
+    /// The line's words: the agent's name for it, struck out when there is no such file or nothing to see in it.
     private var title: NSAttributedString {
-        Self.text(name.isEmpty ? kindName : AgentAttentionCaption.singleLine(name, limit: 120), .inkSecondary, 13, cut: .byTruncatingTail)
+        let words = Self.text(name.isEmpty ? kindName : AgentAttentionCaption.singleLine(name, limit: 120), .inkSecondary, 13, cut: .byTruncatingTail)
+        guard found == .missing else { return words }
+        let struck = NSMutableAttributedString(attributedString: words)
+        struck.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue, range: NSRange(location: 0, length: struck.length))
+        return struck
     }
 
     /// Where it comes from, while nothing of it is here: a press asks there. Its own words in a place of their own, because the
     /// agent's could say any site. (Its end counts most.)
     private var hostName: String? { picture == nil && found != nil ? webAddress?.host() : nil }
-    private var host: NSAttributedString? { hostName.map { Self.text($0, .inkFaint, 12, cut: .byTruncatingHead) } }
+    private var host: NSAttributedString? { hostName.map { Self.text($0, .inkSecondary, 12, cut: .byTruncatingHead) } }
 
     private static let hostGap: CGFloat = 14
 
