@@ -39,8 +39,13 @@ final class CuePerchView: CueStageView {
 
     /// The room he needs over a box in a chat, beside what the chat leaves free under its last line anyway.
     static let room: CGFloat = 36
-    /// The room between a new chat's heading and its box.
-    static func newRoom(isLarge: Bool) -> CGFloat { Ledge(point: .zero, isNew: true, isLarge: isLarge).up + 28 }
+    /// Between a new chat's heading and its box, with `room` left for it, and whether he stands there. It gives way point by
+    /// point as the box grows, so the box doesn't jump when he has to go.
+    static func gap(isLarge: Bool, in room: CGFloat) -> (gap: CGFloat, stands: Bool) {
+        let up = Ledge(point: .zero, isNew: true, isLarge: isLarge).up
+        let gap = min(up + 28, max(24, room - 16))
+        return (gap, gap >= up + 6)
+    }
     static let happyLength: TimeInterval = 2.4
     static let sleepsAfter: TimeInterval = 8
     private static let duckLength: TimeInterval = 0.15
@@ -250,7 +255,7 @@ final class CuePerchView: CueStageView {
     }
 
     private func planBlink() {
-        guard ledge != nil, mood == .work, figure.canMove else { return cancel(.blink) }
+        guard ledge != nil, mood == .work, figure.mayLoop else { return cancel(.blink) }
         guard later[.blink] == nil else { return }
         plan(.blink, in: Self.blinkEvery) { cue in
             cue.figure.blink()
@@ -280,13 +285,12 @@ final class CuePerchView: CueStageView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if window != nil {
-            stir()
-            planBlink()
-        } else {
-            cancel(.sleep)
-            cancel(.blink)
-        }
+        if window != nil { stir() } else { cancel(.sleep) }
+    }
+
+    override func updateMotion() {
+        super.updateMotion()
+        planBlink()
     }
 
     // MARK: The pointer

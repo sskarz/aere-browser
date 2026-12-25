@@ -121,6 +121,24 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertEqual(agent.prompts, ["First"], "nothing more to send")
     }
 
+    /// Cue and the phone's lists tell a turn that went well from one that ended.
+    func testACrashAfterAGoodTurnDidntGoWell() async throws {
+        let agent = FakeAgent()
+        let chat = await runningChat(.codex, steering: .codexTurnSteer, agent: agent)
+        agent.say(.messageChunk("Done."))
+        agent.end(.success(.endTurn))
+        let ready = await until { chat.phase == .ready }
+        XCTAssertTrue(ready)
+        XCTAssertTrue(chat.lastTurnWentWell)
+        XCTAssertTrue(chat.send("Second", context: [], contextNames: nil))
+        let running = await until { agent.prompts.count == 2 && chat.phase == .running }
+        XCTAssertTrue(running)
+        agent.say(.exited(1))
+        let crashed = await until { chat.hasFailed }
+        XCTAssertTrue(crashed)
+        XCTAssertFalse(chat.lastTurnWentWell)
+    }
+
     /// (Play-test, #2354) Two messages in a row, no step between them: two paragraphs. The chunks of one stay together.
     func testTwoMessagesInARowAreTwoParagraphs() async throws {
         let agent = FakeAgent()

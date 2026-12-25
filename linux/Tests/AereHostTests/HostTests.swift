@@ -215,6 +215,7 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(mac.press { .answer(id: $0, chat: chat, request: ask.id, option: "maybe", words: nil) }, "That question was already answered, or the agent moved on.")
         XCTAssertNil(mac.press { .answer(id: $0, chat: chat, request: ask.id, option: ask.options.first { $0.kind == "allow_once" }?.id, words: nil) })
         XCTAssertTrue(mac.until { mac.texts(chat).last == "allowed" && mac.isIdle(chat) && mac.first?.needsYou == 0 })
+        XCTAssertEqual(mac.chats[chat]?.state.wentWell, true)
         XCTAssertNotNil(mac.press { .answer(id: $0, chat: chat, request: ask.id, option: ask.options.first?.id, words: nil) })
 
         XCTAssertNil(mac.press { .send(id: $0, project: project, chat: chat, text: "wait") })
@@ -228,6 +229,7 @@ final class HostTests: XCTestCase {
         XCTAssertNil(mac.press { .send(id: $0, project: project, chat: chat, text: "die") })
         XCTAssertTrue(mac.until { mac.chats[chat]?.state.status == "failed" })
         XCTAssertEqual(mac.chats[chat]?.entries.last?.isProblem, true)
+        XCTAssertNil(mac.chats[chat]?.state.wentWell)
         XCTAssertNil(mac.press { .send(id: $0, project: project, chat: chat, text: "say alive") })
         XCTAssertTrue(mac.until { mac.texts(chat).last?.hasSuffix("alive") == true && mac.isIdle(chat) })
     }
