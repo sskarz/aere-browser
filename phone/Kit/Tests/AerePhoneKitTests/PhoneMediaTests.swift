@@ -353,6 +353,66 @@ final class PhoneMediaTests: XCTestCase {
         XCTAssertEqual(files.map { FileManager.default.fileExists(atPath: $0.path) }, [true, false, false, true, true, true, true, true])
     }
 
+    /// Every state, and from each to the next, against the pretend Mac's chat for trying them out.
+    @MainActor func testEveryKindEndsWhereItShould() async throws {
+        let macs = PhoneDemo.macs(everyKind: true), link = macs.links[0]
+        macs.wake()
+        await wait("chats") { link.plainChats?.isEmpty == false }
+        let id = try XCTUnwrap(link.plainChats?.first).id
+        link.watch(id)
+        await wait("chat") { link.chats[id] != nil }
+        func names() -> [PhoneMediaName] {
+            var names: [PhoneMediaName] = []
+            for entry in link.chats[id]?.entries ?? [] {
+                for name in entry.media ?? [] { names.append(PhoneMediaName(name)) }
+                for tool in entry.activity?.tools ?? [] { for name in tool.media ?? [] { names.append(PhoneMediaName(name)) } }
+                guard entry.kind == "agent" else { continue }
+                for block in PhoneBlock.read(entry.text, isStreaming: entry.isStreaming ?? false, findsMedia: true) { if case .media(let some) = block { names += some } }
+            }
+            return names
+        }
+        func item(_ target: String) -> PhoneMediaItem { link.media.item(PhoneMediaName(target: target), in: id) }
+        let all = names()
+        XCTAssertGreaterThan(all.count, 25)
+        for name in all {
+            let one = link.media.item(name, in: id)
+            one.comes(near: true, at: here)
+            one.look()
+        }
+        let ends: [(String, RemoteMedia.State)] = [
+            ("aere-file:tall", .here), ("aere-media:step.png", .here), ("https://late.example/4.png", .here), ("aere-media:ball.gif", .here), ("https://asks.example/k.png", .asks),
+            ("https://offline.example/a.png", .offline), ("https://gone.example/a.png", .missing), ("/tmp/gone.png", .missing), ("~/Documents/plan.png", .asks), ("https://page.example/", .link),
+            ("aere-media:tone.wav", .here), ("https://web.example/song.mp3", .web), ("https://web.example/film.mp4", .web), ("aere-media:broken.mp4", .here),
+        ]
+        await wait("all of them") { ends.allSatisfy { item($0.0).state == .known($0.1) } }
+        XCTAssertEqual(item("https://never.example/a.png").state, .looking)
+        XCTAssertTrue(item("aere-media:ball.gif").moves)
+        // One press shows both of that website, in the step and in the answer.
+        item("https://asks.example/k.png").press()
+        await wait("both") { item("https://asks.example/k.png").picture != nil && item("https://asks.example/2.png").picture != nil }
+        XCTAssertEqual(item("https://pictures.a-very-long-name-of-a-website.example/3.png").state, .known(.asks))
+        item("~/Documents/plan.png").press()
+        await wait("only there") { item("~/Documents/plan.png").state == .known(.there) }
+        item("https://offline.example/a.png").press()
+        await wait("still offline") { !item("https://offline.example/a.png").isWaiting }
+        item("https://offline.example/a.png").press()
+        await wait("back") { item("https://offline.example/a.png").picture != nil }
+        let address = await item("https://web.example/film.mp4").source()
+        XCTAssertEqual(address?.absoluteString, "https://web.example/film.mp4")
+        let sound = await item("aere-media:tone.wav").whole(), file = try XCTUnwrap(sound)
+        XCTAssertEqual(AgentMediaType.sniffed(try Data(contentsOf: file)), .wav)
+
+        // An answer is written: no picture before its address is whole, and the file it names again is the new one.
+        await wait("chart") { item("out/chart.png").picture != nil }
+        let before = item("out/chart.png").picture
+        try? await Task.sleep(for: .seconds(1))
+        link.send("Again", project: RemoteWire.noProject, chat: id)
+        await wait("written") { link.chats[id]?.entries.last?.text.hasSuffix("all.") == true }
+        XCTAssertTrue(names().suffix(2).map(\.target) == ["out/chart.png", "https://late.example/new1.png"], "\(names().suffix(2))")
+        item("out/chart.png").look()
+        await wait("new chart") { item("out/chart.png").picture != before }
+    }
+
     @MainActor func testTheMacToLookAroundWithHasPictures() async throws {
         let macs = PhoneDemo.macs(), link = macs.links[0]
         macs.wake()

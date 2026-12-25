@@ -21,6 +21,9 @@ enum PhoneDemoPictures {
         return media
     }
 
+    static func bridgeFile() -> Data { Data(base64Encoded: bridgeData, options: .ignoreUnknownCharacters) ?? Data() }
+    static func gardenFile() -> Data { Data(base64Encoded: gardenData, options: .ignoreUnknownCharacters) ?? Data() }
+
     private static let bridgeData = """
         iVBORw0KGgoAAAANSUhEUgAAAoAAAAGkBAMAAABTNomtAAAAGFBMVEX28OLSy7+BeG+nQy4mIx8mIx4lIx4lIh4b2qZdAAATF0lEQVR42u2dT3KjTpbHv6S8mFl0NJK9mcVEYORZ/mawXQeoUtUJ5g5zqrlCz5zAZdcBLBURtbUQy17YoF51
         x0QJZgFISZKC5D+I991UWViW+PB9+V6+TCGARCKRSCQSiUQikUgkEolEIpFIJBKJRCKRSCQSiUQikUgkEolEIpFIJBKJRCKRSCQSiUQikUgkEolEIpFIY5I22TOfa7cAnHBPACvhM5P/eTsCWP6sTf30Q+jUMeFskvwe/on/afH3fxDAcvyE

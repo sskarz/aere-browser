@@ -239,4 +239,4 @@ digits, a wrong machine at the Mac's address, large chats, new session keys in t
 setup keys. The Mac's side: `RemoteHostUnitTests`, `RemoteKitUnitTests`, `RemoteSetupUnitTests`, `RemoteCardUnitTests`.
 
 Pictures of one page without touching the screen (Debug builds): `xcrun simctl launch <device> com.sanskarthapa.Aere-Agents -demo YES -page
-ask`; also `projects`, `needs`, `side`, `search`, `who`, `mac`, `folder`, `project`, `threads`, `thread`, `chat`, `question`, `write`, `usage`, `setUp`, `macs`.
+ask`; also `projects`, `needs`, `side`, `search`, `who`, `mac`, `folder`, `project`, `threads`, `thread`, `chat`, `media` (a chat with every picture, video and sound there can be, `PhoneDemoKinds`), `question`, `write`, `usage`, `setUp`, `macs`.

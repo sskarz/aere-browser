@@ -161,7 +161,13 @@ final class AppModel {
         let folder = URL.applicationSupportDirectory.appending(path: "Aere Agents", directoryHint: .isDirectory)
         let keys = KeychainPhoneKeys(service: (Bundle.main.bundleIdentifier ?? "AereAgents") + ".macs")
         macs = PhoneMacs(file: folder.appending(path: "macs.json"), world: PhoneWorld(keys: keys, alertKeys: KeychainPhoneKeys(service: PhoneAlertKeys.service, group: PhoneAlertKeys.accessGroup), name: UIDevice.current.name))
-        if UserDefaults.standard.bool(forKey: "demo") { demo = PhoneDemo.macs() }
+        if UserDefaults.standard.bool(forKey: "demo") {
+            var everyKind = false
+            #if DEBUG
+            everyKind = UserDefaults.standard.string(forKey: "page") == "media"
+            #endif
+            demo = PhoneDemo.macs(everyKind: everyKind)
+        }
         Task { [weak self] in
             for await _ in NotificationCenter.default.notifications(named: UIApplication.protectedDataDidBecomeAvailableNotification).map({ _ in () }) { self?.macs.readAgain() }
         }
@@ -422,7 +428,7 @@ final class AppModel {
         case "folder": setup = .folder
         case "threads": show([.project(mac: link.id, project.id), .threads(mac: link.id, project.id)])
         case "thread": if let thread = project.threads.first { show([.project(mac: link.id, project.id), .threads(mac: link.id, project.id), .chat(mac: link.id, project: project.id, thread.id)]) }
-        case "chat": if let chat = link.plainChats?.first { show([.chat(mac: link.id, project: RemoteWire.noProject, chat.id)]) }
+        case "chat", "media": if let chat = link.plainChats?.first { show([.chat(mac: link.id, project: RemoteWire.noProject, chat.id)]) }
         case "ask", "question": if let need = shown.needs.first(where: { ($0.projectID == project.id) == (name == "ask") }) { tab = .needs; open(need) }
         case "write": write()
         case "usage": show([.usage(mac: link.id)])

@@ -31,9 +31,20 @@ public final class PhoneDemo: @unchecked Sendable {
     private var picked: [UUID: [RemoteOption]] = [:]
     /// The pictures of websites that the person pressed.
     private var pressed: Set<String> = []
+    #if DEBUG
+    private var tries: [String: Int] = [:]
+    private var answers = 0
+    #endif
 
-    @MainActor public static func macs() -> PhoneMacs {
+    /// `everyKind`: with the chat that has every picture, video and sound there can be (`PhoneDemoKinds`, only in Debug builds).
+    @MainActor public static func macs(everyKind: Bool = false) -> PhoneMacs {
         let demo = PhoneDemo(), keys = InMemoryPhoneKeys(), key = RemoteSSHKey()
+        #if DEBUG
+        if everyKind {
+            demo.streams[PhoneDemoKinds.chat] = RemoteStream(PhoneDemoKinds.talk())
+            demo.plain.insert((PhoneDemoKinds.chat, Date()), at: 0)
+        }
+        #endif
         let route = RemoteOwnKeyRoute(user: "demo", addresses: ["demo.invalid"], hostKey: key.publicLine)
         let mac = PhoneMac(name: "Mac mini", host: demo.identity.id, route: route)
         _ = keys.save(key.secret, as: mac.keyName)
@@ -217,8 +228,18 @@ public final class PhoneDemo: @unchecked Sendable {
             line?.send(.usage(RemoteUsage(agent: "codex", isComing: true)))
             queue.asyncAfter(deadline: .now() + 1.2) { [weak self] in self?.line?.send(.usage(Self.limits(of: "codex"))) }
         case .folders(let id, let path): line?.send(.folders(id: id, Self.folders(path)))
-        case .media(let id, _, let ask):
+        case .media(let id, let chat, let ask):
             if ask.press == .show { pressed.insert(ask.target) }
+            #if DEBUG
+            if chat == PhoneDemoKinds.chat {
+                if ask.press == .again { tries[ask.target, default: 0] += 1 }
+                guard let (media, wait) = PhoneDemoKinds.answer(ask, pressed: pressed, tries: tries[ask.target] ?? 0, answers: answers) else { return }
+                return queue.asyncAfter(deadline: .now() + wait) { [weak self] in
+                    self?.line?.send(.media(id: id, media))
+                    if ask.press == .show { self?.line?.send(.mediaChanged(chat: chat)) }
+                }
+            }
+            #endif
             let answer = PhoneDemoPictures.answer(ask, isPressed: pressed.contains(ask.target))
             // As long as a website takes.
             queue.asyncAfter(deadline: .now() + (ask.press == nil ? 0 : 0.8)) { [weak self] in self?.line?.send(.media(id: id, answer)) }
@@ -240,6 +261,9 @@ public final class PhoneDemo: @unchecked Sendable {
                 sayProjects()
             }
             say(text, kind: "user", in: key)
+            #if DEBUG
+            if key == PhoneDemoKinds.chat { return write(in: key) }
+            #endif
             work(in: key, step: "Reading your message", then: "Got it. This Mac is only here to look around with: on yours, an agent would start now.")
         case .newChat(let press, let chat, let folder, let agent, let text, let setup):
             done(press)
@@ -296,6 +320,26 @@ public final class PhoneDemo: @unchecked Sendable {
     private func say(_ text: String, kind: String, in id: UUID) {
         change(id) { $0.entries.append(Self.entry(($0.entries.last?.id ?? 0) + 1, kind, text)) }
     }
+
+    #if DEBUG
+    /// Word by word, as an agent does.
+    private func write(in id: UUID) {
+        answers += 1
+        let words = PhoneDemoKinds.words(answers), number = (streams[id]?.chat.entries.last?.id ?? 0) + 1
+        change(id) { $0.state.status = "working" }
+        for (index, text) in words.enumerated() {
+            queue.asyncAfter(deadline: .now() + 0.4 * Double(index + 1)) { [weak self] in
+                self?.change(id) { chat in
+                    if index == 0 { chat.entries.append(Self.entry(number, "agent", "")) }
+                    guard let place = chat.entries.firstIndex(where: { $0.id == number }) else { return }
+                    chat.entries[place].text = text
+                    chat.entries[place].isStreaming = index == words.count - 1 ? nil : true
+                    if index == words.count - 1 { chat.state.status = "ready" }
+                }
+            }
+        }
+    }
+    #endif
 
     private func work(in id: UUID, step: String, then text: String) {
         change(id) {
