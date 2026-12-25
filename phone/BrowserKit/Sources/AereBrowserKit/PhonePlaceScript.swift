@@ -9,6 +9,15 @@
 import Foundation
 
 public enum PhonePlaceScript {
+    /// The body of a function that returns once the page is laid out for one of `widths` and drawn. (What can be seen of a page, times how far it is
+    /// zoomed in, is as wide as its view, also for a page made for one width.)
+    public static let laidOut = #"""
+    const end = performance.now() + 1000, view = window.visualViewport, frame = () => new Promise(done => requestAnimationFrame(done));
+    while (view && performance.now() < end && !widths.some(width => Math.abs(view.width * view.scale - width) < 3)) await frame();
+    await frame();
+    await frame();
+    """#
+
     /// The app calls `aerePlace.turned()` when the page got another width, also for pages made for one width, which are only drawn larger then. `aerePlace.stop()`: the person went elsewhere without touching the page.
     public static let source = #"""
     (() => {

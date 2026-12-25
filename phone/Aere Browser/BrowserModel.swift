@@ -36,7 +36,14 @@ final class BrowserModel {
 
     let browser: PhoneBrowser
     let isDemo: Bool
-    var screen: Screen { didSet { if screen == .page || screen == .tabs { under = screen } } }
+    var screen: Screen {
+        didSet {
+            if screen == .page || screen == .tabs { under = screen }
+            // The keyboard goes at once, in one movement: the field is still there while the search fades, and would hold it until then.
+            // (Not in `willSet`: SwiftUI draws while the keyboard is let go, and would never hear that this is another screen.)
+            if oldValue == .search, screen != .search { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+        }
+    }
     /// What the search or the menu is over, and goes back to.
     private var under = Screen.page
     /// During a search only the list beside it opens Settings: the search is over then.
@@ -87,7 +94,7 @@ final class BrowserModel {
         didSet {
             guard wantsDesktop != oldValue else { return }
             if !isDemo { UserDefaults.standard.set(wantsDesktop, forKey: Self.desktopKey) }
-            page?.reload()
+            page?.reloadByItself()
         }
     }
     var canBeDesktop: Bool { isDuo && isWide }

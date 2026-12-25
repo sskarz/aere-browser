@@ -59,6 +59,8 @@ nonisolated enum AereTheme {
         static let inkSecondary = Swatch(light: 0x5B5953, dark: 0xA8A59C)
         /// Dividers and "still tangled" threads. Decorative only, never text.
         static let inkFaint = Swatch(light: 0xBDB9AF, dark: 0x4D4B46)
+        /// (Your Machines) The line beside what is on a machine. Never text.
+        static let thread = Swatch(light: 0xA9A499, dark: 0x6A675F)
         /// The cursor red, ≥ 5:1 on paper.
         static let accent = Swatch(light: 0xC92A2A, dark: 0xFF6B6B)
         /// Warning text, ≥ 4.5:1.

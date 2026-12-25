@@ -19,7 +19,7 @@ extension BrowserWindowController {
     /// What can be done with it, before it is a menu. nil: nothing.
     func itemMenu(for target: SidebarMenuTarget) -> ItemMenu? {
         switch target {
-        case .extensionAction: return nil
+        case .extensionAction, .moreChats: return nil
         case .project(let id): return projectItemMenu(id)
         case .chat(let key):
             let section = rootView.sidebar.projectSection
@@ -41,11 +41,21 @@ extension BrowserWindowController {
     /// What the keys and a double-click do on it: the same as its menu. Open presses it, as a click does. Delete is the menu's last entry (for a folder, with
     /// the tabs in it; for a Today tab, which only closes, Close).
     func rowKeys(for target: SidebarMenuTarget) -> ItemRowKeys {
+        if target == .moreChats { return ItemRowKeys(open: { [weak self] in self?.showMoreChatsByKey() }) }
         let menu = itemMenu(for: target)
         var delete = menu?.delete.last
         if case .item(let id) = target, workspace.items[id]?.section == .today || id == learn.rowID { delete = delete ?? menu?.close }
         return ItemRowKeys(open: { [weak self] in self?.rootView.sidebar.press(target) }, rename: menu?.rename?.handler,
                            delete: delete?.handler)
+    }
+
+    /// The keys go on from the first chat that came, not from below all of them.
+    private func showMoreChatsByKey() {
+        let sidebar = rootView.sidebar, section = sidebar.projectSection
+        sidebar.press(.moreChats)
+        if let model = section.model, model.showsAllChats, model.chats.indices.contains(ProjectSectionModel.fewChats) {
+            sidebar.keyboard.focus(on: .chat(model.chats[ProjectSectionModel.fewChats].key))
+        }
     }
 
     // MARK: Spaces
