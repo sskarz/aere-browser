@@ -35,8 +35,8 @@ nonisolated enum InstallMover {
     /// then swapped in, so a failed copy never costs the app already there; that older app goes to the Trash
     /// (recoverable), never deleted. The copy loses the download quarantine flag: the person already opened this signed,
     /// notarized app, so the copy should open without asking again. Runs on the caller's thread (call it off the main
-    /// thread: the app is large). `isRunning` answers whether the destination is open now (ask `isRunning(at:)` on
-    /// the main thread first); `trash` is a seam for tests.
+    /// thread: the app is large). `isRunning` answers whether the destination is open now (`isRunning(at:)`, on
+    /// the main thread), and is asked again after the copy, which takes a while; `trash` is a seam for tests.
     static func copy(_ app: URL, to destination: URL, fileManager: FileManager = .default,
                      isRunning: (URL) -> Bool = { _ in false },
                      trash: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) })
@@ -63,6 +63,7 @@ nonisolated enum InstallMover {
             try fileManager.copyItem(at: app, to: staging)
             removeQuarantine(under: staging, fileManager: fileManager)
             if fileManager.fileExists(atPath: destination.path) {
+                if isRunning(destination) { throw Failure.inUse }
                 try fileManager.createDirectory(at: aside, withIntermediateDirectories: false)
                 try fileManager.moveItem(at: destination, to: older)
                 isAside = true
@@ -77,6 +78,7 @@ nonisolated enum InstallMover {
                 try? fileManager.moveItem(at: older, to: destination)
             }
             try? fileManager.removeItem(at: staging)
+            if let failure = error as? Failure { throw failure }
             let error = error as NSError
             // (A Trash that refuses says the same, but Applications let Aere in.)
             if !isTrashing, error.domain == NSCocoaErrorDomain,

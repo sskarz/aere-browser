@@ -353,7 +353,10 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(strayed, "the empty box doesn't become a thread")
         XCTAssertTrue(try paneView(second).empty.title.stringValue.hasPrefix("The coordinator is open in another window"))
         panes.close(animated: false)  // (as closing that window does)
-        _ = await waitUntil(timeout: 8) { other.chat?.isCoordinator == true && other.chat?.phase == .ready }
+        // (Opened to read, it rests until it is written to: waiting for `.ready` alone always ran the whole 8 s.)
+        _ = await waitUntil(timeout: 8) {
+            other.chat?.isCoordinator == true && (other.chat?.phase == .resting || other.chat?.phase == .ready)
+        }
         XCTAssertEqual(other.chat?.projectKey, coordinator.projectKey, "its chat carries on here")
     }
 

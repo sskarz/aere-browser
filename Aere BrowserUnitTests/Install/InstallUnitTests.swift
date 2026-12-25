@@ -237,8 +237,14 @@ final class InstallUnitTests: AereUnitTestCase {
             XCTAssertEqual($0 as? InstallMover.Failure, .anotherApp("Slack.app"), "An open Slack isn't called another Aere")
         }
         XCTAssertEqual(InstallMover.bundleIdentifier(at: other), "com.tinyspeck.slackmacgap", "Left as it was")
-        // An older Aere (same identifier) is still replaced.
+        // An older Aere (same identifier) is still replaced, but not one that was opened while the new one was copied.
         let older = try app("Applications/Aere Browser.app", id: "com.sanskarthapa.Aere-Browser")
+        var asked = 0
+        XCTAssertThrowsError(try InstallMover.copy(source, to: older, isRunning: { _ in asked += 1; return asked > 1 },
+                                                   trash: { _ in XCTFail("An open Aere is never trashed") })) {
+            XCTAssertEqual($0 as? InstallMover.Failure, .inUse)
+        }
+        XCTAssertEqual(try fileManager.contentsOfDirectory(atPath: older.deletingLastPathComponent().path).sorted(), ["Aere Browser.app", "Slack.app"])
         var trashed: [URL] = []
         try InstallMover.copy(source, to: older, trash: { trashed.append($0); try fileManager.removeItem(at: $0) })
         XCTAssertEqual(trashed.map(\.lastPathComponent), ["Aere Browser.app"])

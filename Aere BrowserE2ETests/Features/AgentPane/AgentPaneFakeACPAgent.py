@@ -132,6 +132,8 @@ DELETES = HISTORY and "--no-delete" not in args
 # --stuck-mode: the mode can't be set (-32603).
 # --restores-bypass: also lists a mode that never asks, and a reopened session is in it from the start, as with Claude Code.
 RESTORES_BYPASS = "--restores-bypass" in args
+# --modes-late: a reopened session's first list has no modes; the whole one comes right after.
+MODES_LATE = "--modes-late" in args
 # --load-error TEXT: session/load always fails with this message (-32603), as an agent's own trouble would.
 LOAD_ERROR = arg_value("--load-error")
 # (Playtest) --strict-cwd: like Claude Code, which keeps a session under the folder it ran in, session/load of a stored
@@ -783,8 +785,11 @@ def acp_load(msg):
             acp_update({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": turn["agent"]}})
     result = {}
     if CONFIG:
-        result["configOptions"] = config_options()
+        result["configOptions"] = [o for o in config_options() if not MODES_LATE or o["id"] != "mode"]
     send({"id": msg["id"], "result": result})
+    if CONFIG and MODES_LATE:
+        time.sleep(0.2)
+        acp_update({"sessionUpdate": "config_option_update", "configOptions": config_options()})
 
 
 def acp_main():

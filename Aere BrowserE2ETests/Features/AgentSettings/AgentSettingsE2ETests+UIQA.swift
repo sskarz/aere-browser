@@ -76,8 +76,8 @@ extension AgentSettingsE2ETests {
 
     }
 
-    /// A hanging `--version` is killed (no orphan), "Check again" pressed five times while a check runs starts ONE shell,
-    /// and flipping the master switch during a check drops its answer.
+    /// A hanging `--version` is killed (no orphan), "Check again" pressed five times while a check runs starts ONE shell
+    /// (one more press afterwards looks again), and it does nothing while Agents are off.
     ///
     /// Guards: #1518.
     func testQAHangingChildIsKilledAndRapidChecksStartOneShell() async throws {
@@ -103,20 +103,35 @@ extension AgentSettingsE2ETests {
         AgentPaneLauncher.shared.resetForTests()
         AgentPaneServices.launcher = AgentPaneLauncher.shared
         defer { AgentPaneServices.launcher = saved; AgentPaneLauncher.shared.resetForTests() }
-        AereSettings.shared.setAgentsEnabled(true)
         let (window, _) = openAgentsSettings()
+        press("aere.settings.agents.detectRefresh", in: window)   // disabled while off
+        await pause(0.3)
+        XCTAssertEqual(AgentPaneLauncher.shared.detectionRuns, 0, "Nothing runs while Agents are off")
+        press("aere.settings.agents.enabled", in: window)
         let first = await waitUntil(timeout: 15) {
             AgentPaneLauncher.shared.detectionRuns == 1 && !((try? self.page(in: window))?.connect.isLoading ?? true)
         }
         XCTAssertTrue(first, "runs: \(AgentPaneLauncher.shared.detectionRuns)")
+        XCTAssertEqual((driver.findView(identifier: "aere.settings.agents.detectRefresh", in: window) as? NSButton)?.title, "Check again")
         press("aere.settings.agents.detectRefresh", in: window)
         for _ in 0..<4 { _ = driver.pressElement(identifier: "aere.settings.agents.detectRefresh", in: window) }
         let settled = await waitUntil(timeout: 15) { !((try? self.page(in: window))?.connect.isLoading ?? true) }
         XCTAssertTrue(settled)
         XCTAssertEqual(AgentPaneLauncher.shared.detectionRuns, 2, "rapid presses while checking started one detection")
         press("aere.settings.agents.detectRefresh", in: window)
-        let again = await waitUntil(timeout: 15) { AgentPaneLauncher.shared.detectionRuns == 3 }
+        let again = await waitUntil(timeout: 15) {
+            AgentPaneLauncher.shared.detectionRuns == 3 && !((try? self.page(in: window))?.connect.isLoading ?? true)
+        }
         XCTAssertTrue(again)
+
+        // A page opened with Agents already on looks once.
+        closeUIWindows()
+        AgentPaneLauncher.shared.resetForTests()
+        let (reopened, _) = openAgentsSettings()
+        _ = await waitUntil(timeout: 15) {
+            AgentPaneLauncher.shared.detectionRuns > 0 && !((try? self.page(in: reopened))?.connect.isLoading ?? true)
+        }
+        XCTAssertEqual(AgentPaneLauncher.shared.detectionRuns, 1)
     }
 
     // MARK: Connect

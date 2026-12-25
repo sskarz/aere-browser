@@ -762,11 +762,11 @@ extension AgentMonitorE2ETests {
     }
     // MARK: 8. Ended while it needed you (#1640)
 
-    /// The agent hands the tab over and then exits: the monitor stays "needs you" (circle, note, row dot, badge) past the
-    /// done and idle timers; only when the person looks (a real click on Take over) is it done: tick, then gone.
+    /// The agent hands the tab over and then exits: the monitor stays "needs you" (circle, note, row dot, badge; the
+    /// row's agent ring goes) past the done and idle timers; only when the person looks (a real click on Take over) is it
+    /// done: tick, the dot and the row's slot gone, then the monitor.
     func testEndToEndEndedWhileNeedingYouWaitsForTheUser() async throws {
         let bridge = try await e2eRig()
-        AgentAttentionModel.idleDoneDelay = 1
         let system = try recording
         var expanded: [AgentMonitorExpandRequest] = []
         AgentMonitorController.expandHandler = { expanded.append($0) }
@@ -775,20 +775,31 @@ extension AgentMonitorE2ETests {
         let session = try XCTUnwrap(e2eSession("Claude Code"))
         let tab = try XCTUnwrap(session.liveTabs.last)
         let panel = try await monitorViewPanel()
+        // Short only from here on: opening the panel after the navigate must not run into "done". The read arms the idle timer
+        // that the hand-over must stop.
+        AgentAttentionModel.idleDoneDelay = 1
+        _ = try await e2eCall(client, "read")
         _ = client.send("tools/call", ["name": "handoff", "arguments": [:] as [String: Any]])
         _ = await waitUntil(timeout: 5) { self.needsYou(AgentMonitorCenter.shared.entry(for: session.id))?.kind == .handoff }
         XCTAssertNotNil(needsYou(AgentMonitorCenter.shared.entry(for: session.id)))
+        _ = await waitUntil(timeout: 3) { !self.finishRowDots(tab: tab.id).isEmpty }
+        XCTAssertEqual(finishRowDots(tab: tab.id).count, 1, "needs you: the row has the red dot")
+        XCTAssertFalse(finishRowRings().isEmpty, "and the agent ring")
 
         // The agent exits mid hand-over.
         client.helper.closeInput()
         client.helper.terminateIfRunning()
         _ = await waitUntil(timeout: 10) { session.isClosed }
         XCTAssertTrue(session.isClosed, "the session ended")
+        XCTAssertNil(tab.state.agentControl, "the tab left agent control")
+        _ = await waitUntil(timeout: 3) { self.finishRowRings().isEmpty }
+        XCTAssertTrue(finishRowRings().isEmpty, "the ring goes with the agent's control")
         // Past every timer (done 2 s, idle 1 s): still needs you.
         try await Task.sleep(for: .seconds(3.5))
         let need = try XCTUnwrap(needsYou(AgentMonitorCenter.shared.entry(for: session.id)), "still needs you after the agent left")
         XCTAssertEqual(need.kind, .handoff)
         XCTAssertTrue(AgentAttentionModel.shared.isWaitingForLook(session.id))
+        XCTAssertTrue(AgentAttentionModel.shared.isWaitingForLook(tab: tab.id))
         XCTAssertTrue(monitor.panel === panel)
         let marks = e2eVisibleMarks(panel)
         XCTAssertTrue(marks.isSuperset(of: ["aere.agentAttention.circle", "aere.agentAttention.note", "aere.agentAttention.caret"]), "\(marks)")
@@ -797,8 +808,14 @@ extension AgentMonitorE2ETests {
         // (#1641) The tab row keeps its red dot (its slot is kept through `AgentMarkingHooks.keepRowSlot`); the
         // monitor, the badge and the notification stay too.
         XCTAssertEqual(rowDots().count, 1, "the row keeps its red dot")
+        let dots = finishRowDots(tab: tab.id)
+        XCTAssertEqual(dots.count, 1, "it is the ended session's own tab row")
+        XCTAssertEqual(dots.first?.accessibilityValue() as? String, "needs you")
         XCTAssertEqual(system.badge, "1", "the badge stays")
         await e2eSnapshot(panel, "ended-needs-you")
+        if let window = AgentSessionManager.shared.windows.controllers.first?.window {
+            await saveComposedSnapshot(window: window, "agent-monitor-finish-row-dot-ended")
+        }
 
         // The person looks: a real click on Take over.
         await monitorViewWaitForPresses(panel)
@@ -806,11 +823,15 @@ extension AgentMonitorE2ETests {
         XCTAssertEqual(expanded.last, AgentMonitorExpandRequest(sessionID: session.id, tabID: tab.id, fromTakeOver: true))
         XCTAssertEqual(AgentMonitorCenter.shared.entry(for: session.id)?.state, .done, "looking makes it done")
         XCTAssertFalse(AgentAttentionModel.shared.isWaitingForLook(session.id))
+        XCTAssertFalse(AgentAttentionModel.shared.isWaitingForLook(tab: tab.id))
         // The expanded tab is in front of the person, so the monitor hid; they look away and it shows the tick.
         monitor.endExpansionForTests()
         _ = await waitUntil(timeout: 2) { self.e2eVisibleMarks(panel).contains("aere.agentAttention.tick") }
         XCTAssertTrue(e2eVisibleMarks(panel).contains("aere.agentAttention.tick"))
         XCTAssertNil(system.badge, "badge cleared")
+        _ = await waitUntil(timeout: 3) { self.finishRowDots(tab: tab.id).isEmpty && self.finishRowSlots().isEmpty }
+        XCTAssertTrue(finishRowDots(tab: tab.id).isEmpty, "looked: the dot goes")
+        XCTAssertTrue(finishRowSlots().isEmpty, "and the kept row slot with it")
         await e2eSnapshot(panel, "ended-looked-done")
         let gone = await waitUntil(timeout: 6) { self.monitor.panel == nil }
         XCTAssertTrue(gone, "then the normal fade")
@@ -821,7 +842,6 @@ extension AgentMonitorE2ETests {
     /// The same, folded: unfolding the pill (a real click) is looking.
     func testEndToEndEndedWhileNeedingYouUnfoldIsLooking() async throws {
         let bridge = try await e2eRig()
-        AgentAttentionModel.idleDoneDelay = 1
         let client = try await e2eMCP(bridge)
         _ = try await e2eCall(client, "navigate", ["url": e2ePageURL])
         let session = try XCTUnwrap(e2eSession("Claude Code"))
@@ -829,6 +849,10 @@ extension AgentMonitorE2ETests {
         await monitorViewWaitForPresses(panel)
         monitorViewClick(try monitorViewButton("aere.agentMonitor.fold", in: panel), in: panel)
         XCTAssertTrue(monitor.isFolded)
+        // Short only from here on: opening the panel after the navigate must not run into "done". The read arms the idle timer
+        // that the hand-over must stop.
+        AgentAttentionModel.idleDoneDelay = 1
+        _ = try await e2eCall(client, "read")
         _ = client.send("tools/call", ["name": "handoff", "arguments": [:] as [String: Any]])
         _ = await waitUntil(timeout: 5) { self.needsYou(AgentMonitorCenter.shared.entry(for: session.id)) != nil }
         client.helper.terminateIfRunning()

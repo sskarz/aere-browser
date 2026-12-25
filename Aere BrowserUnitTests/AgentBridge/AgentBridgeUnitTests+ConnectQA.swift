@@ -162,17 +162,6 @@ extension AgentBridgeUnitTests {
         }
     }
 
-    func testQAEmptyFileAndWhitespaceFileAreRefusedUntouched() async throws {
-        for content in ["", "  \n\t\n", "\u{FEFF}"] {
-            let home = try qaHome()
-            let file = try qaWrite(home, ".gemini/settings.json", content)
-            let error = await qaRefused(qaConnector(home), .geminiCLI)
-            XCTAssertEqual(error?.code, .invalidArguments)
-            XCTAssertEqual(try Data(contentsOf: file), Data(content.utf8))
-            XCTAssertFalse(FileManager.default.fileExists(atPath: file.path + ".aere-backup"))
-        }
-    }
-
     func testQAFileWithoutFinalNewlineKeepsItsEnding() async throws {
         let home = try qaHome()
         try qaWrite(home, ".gemini/settings.json", "{\n  \"mcpServers\": {\n    \"a\": {}\n  }\n}")
@@ -192,17 +181,6 @@ extension AgentBridgeUnitTests {
         XCTAssertTrue(result.hasPrefix("{\"mcpServers\":{\"first\":{}},\"mcpServers\":{\"second\":{},"), result)
         let again = try await qaConnector(home).preview(.geminiCLI)
         XCTAssertTrue(again.isAlreadyConnected, "the last mcpServers is the one parsers use")
-    }
-
-    func testQAWrongShapesAreRefusedUntouched() async throws {
-        let cases = ["[]", "{\"mcpServers\":[]}", "{\"mcpServers\":null}", "{\"mcpServers\":\"x\"}", "{\"a\":1} {\"b\":2}", "{\"a\":",
-                     "{\"a\":1} // fine\n/* open", "{'a':1}", "{\"a\":01x}", "nul", "{\"a\":\"x\ny\"}"]
-        for original in cases {
-            let home = try qaHome()
-            let file = try qaWrite(home, ".gemini/settings.json", original)
-            _ = await qaRefused(qaConnector(home), .geminiCLI)
-            XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), original, "untouched: \(original)")
-        }
     }
 
     func testQANulAndInvalidUTF8AreRefusedUntouched() async throws {
@@ -267,41 +245,6 @@ extension AgentBridgeUnitTests {
 
     // MARK: TOML shapes
 
-    func testQATOMLHeaderInsideMultilineStringIsNotATable() async throws {
-        let home = try qaHome()
-        let original = "note = \"\"\"\n[mcp_servers.aere]\ncommand = \"trap\"\n\"\"\"\nother = '''\n[mcp_servers.aere]\n'''\n"
-        try qaWrite(home, ".codex/config.toml", original)
-        try await qaApply(qaConnector(home), .codex)
-        let result = try qaText(home, ".codex/config.toml")
-        XCTAssertTrue(result.hasPrefix(original), "everything before stays\n\(result)")
-        XCTAssertTrue(connectMasked(result).hasSuffix("[mcp_servers.aere]\ncommand = \"\(Self.qaHelper)\"\nargs = [\"mcp\"]\n"
-                                                      + "env = { AERE_CLIENT_TOKEN = \"KEY\" }\n"), result)
-        XCTAssertEqual(result.components(separatedBy: "command = \"trap\"").count, 2, "the string's text is intact")
-    }
-
-    func testQATOMLArrayTablesDottedKeysAndInlineFormsAreRefusedUntouched() async throws {
-        let cases = ["[[mcp_servers.aere]]\ncommand = \"x\"\n", "[[mcp_servers]]\nname = \"a\"\n",
-                     "mcp_servers.aere.command = \"x\"\n", "mcp_servers = { aere = { command = \"x\" } }\n",
-                     "[mcp_servers]\naere = { command = \"x\" }\n", "[mcp_servers]\naere.command = \"x\"\n"]
-        for original in cases {
-            let home = try qaHome()
-            let file = try qaWrite(home, ".codex/config.toml", original)
-            _ = await qaRefused(qaConnector(home), .codex)
-            XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), original, original)
-        }
-    }
-
-    func testQATOMLOtherArrayTablesAreFine() async throws {
-        let home = try qaHome()
-        let original = "[[profiles]]\nname = \"a\"\n\n[[profiles]]\nname = \"b\"\n"
-        try qaWrite(home, ".codex/config.toml", original)
-        try await qaApply(qaConnector(home), .codex)
-        let result = try qaText(home, ".codex/config.toml")
-        XCTAssertTrue(result.hasPrefix(original))
-        let again7126 = try await qaConnector(home).preview(.codex)
-        XCTAssertTrue(again7126.isAlreadyConnected)
-    }
-
     func testQATOMLHeaderCommentsCRLFQuotedHeaderAndNoFinalNewline() async throws {
         let home = try qaHome()
         // (#1660) An inline env and an env table together set env twice (invalid TOML): refused, untouched.
@@ -359,7 +302,12 @@ extension AgentBridgeUnitTests {
         try await qaApply(connector, .codex)
         let again9431 = try await connector.preview(.codex)
         XCTAssertTrue(again9431.isAlreadyConnected)
-        XCTAssertTrue(try qaText(home, ".codex/config.toml").contains("\\\"b\\\\c d"))
+        let againJSON = try await connector.preview(.geminiCLI)
+        XCTAssertTrue(againJSON.isAlreadyConnected)
+        let statuses = await connector.targets()
+        XCTAssertTrue(statuses.first { $0.target == .codex }?.isConnected ?? false, "TOML escapes parse back")
+        let toml = try qaText(home, ".codex/config.toml")
+        XCTAssertTrue(toml.contains("command = \"/Users/a\\\"b\\\\c d/\u{E9}\u{1F600}/tab\\there/Aere Browser Dev.app/Contents/Helpers/aere\""), toml)
         let newline = "/x\ny/aere"
         let other = qaConnector(try qaHome(), helper: newline)
         try await qaApply(other, .codex)
@@ -507,6 +455,7 @@ extension AgentBridgeUnitTests {
         let error = await { () -> AgentError? in
             do { try await connector.apply(stale); return nil } catch { return error as? AgentError }
         }()
+        XCTAssertEqual(error?.code, .invalidArguments)
         XCTAssertTrue(error?.message.contains("changed since the preview") ?? false, "\(String(describing: error))")
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "{\"mcpServers\":{}}")
         let fresh = try await connector.preview(.geminiCLI)
@@ -517,6 +466,16 @@ extension AgentBridgeUnitTests {
         try await connector.apply(fresh)
         XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date, mtime)
         XCTAssertEqual(try qaText(home, ".gemini/settings.json").components(separatedBy: "\"aere\"").count, 2)
+        // A file created after a "missing" preview is refused too.
+        let other = qaConnector(try qaHome())
+        let missing = try await other.preview(.codex)
+        try qaWrite(other.home, ".codex/config.toml", "# hi\n")
+        do {
+            try await other.apply(missing)
+            XCTFail("expected a refusal")
+        } catch let error as AgentError {
+            XCTAssertEqual(error.code, .invalidArguments)
+        }
     }
 
     func testQAConcurrentSetupsOfDifferentTargetsAndTheSameTarget() async throws {

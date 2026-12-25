@@ -658,7 +658,6 @@ final class AgentToolsSheetView: FlippedDrawnView, NSTextFieldDelegate {
 
     private func renderSkillRows(_ controller: AgentToolsSheetController) {
         skillRows.forEach { $0.removeFromSuperview() }
-        let name = controller.agentName
         skillsNote.stringValue = controller.skills.isEmpty ? "No skills yet." : ""
         skillRows = controller.skills.map { skill in
             let folderName = skill.folder.lastPathComponent

@@ -16,7 +16,7 @@ extension SidebarLayoutE2ETests {
 
     /// ⌘S collapses to Arc's layout: no header strip, the page card inset the same on all four sides, the traffic
     /// lights, toggle and navigation hidden with the sidebar. The window's edge slides the sidebar in with them,
-    /// leaving hides it, the revealed toggle docks it, and ⌘S brings the docked column back as it was.
+    /// the revealed toggle docks it, and ⌘S brings the docked column back as it was.
     func scenarioCollapsedSidebarFillsTheWindowAndFloatsBackAtTheEdge() async throws {
         let window = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
         let browser = try browser
@@ -80,19 +80,8 @@ extension SidebarLayoutE2ETests {
         try await Task.sleep(for: .milliseconds(120))
         await saveComposedSnapshot(window: window, "B2-collapsed-revealed")
 
-        // Leaving hides it after the delay; coming back first keeps it.
-        movePointer(to: NSPoint(x: root.bounds.midX, y: root.bounds.midY), in: browser)
-        try await Task.sleep(for: .milliseconds(150))
-        movePointer(to: NSPoint(x: 100, y: root.bounds.midY), in: browser)
-        try await Task.sleep(for: .milliseconds(Int(FloatingSidebarController.hideDelay * 1000) + 100))
-        XCTAssertTrue(root.isSidebarRevealed, "Coming back cancelled the hide")
-        movePointer(to: NSPoint(x: root.bounds.midX, y: root.bounds.midY), in: browser)
-        let hidden = await waitUntil(timeout: 3) { !root.isSidebarRevealed }
-        XCTAssertTrue(hidden)
-        XCTAssertTrue(root.header.isHidden)
-
-        // Reveal, then the revealed toggle docks it again.
-        movePointer(to: NSPoint(x: 3, y: root.bounds.midY), in: browser)
+        // The revealed toggle docks it again. (Leaving hides it after the delay, coming back keeps it:
+        // `scenarioCollapsedSidebarRevealsAtTheEdgeHoldsForOverlaysAndMigratesOldCompactMode`.)
         XCTAssertTrue(root.isSidebarRevealed)
         root.layoutSubtreeIfNeeded()
         let toggle = root.header.sidebarToggle

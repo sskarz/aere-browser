@@ -19,7 +19,7 @@ final class CookieBannersE2ETests: AereE2ETestCase {
     /// The cookie-banner script's schedule runs at a fifth of its real speed in the tests that wait it out (the
     /// hide fallback and the "nothing happened" checks); `waitForCookieSchedule` then waits for the script's own
     /// end-of-schedule message. A fifth, not less: the scaled hide grace (0.52 s) and slots must stay well above an
-    /// unscaled page load on a loaded machine. Tests that check the real timing (the late banner) leave it unset.
+    /// unscaled page load on a loaded machine. The late banner is timed for real, in CookieBannersQAE2ETests.
     private static let timeScale = 0.2
 
     override func tearDownWithError() throws {
@@ -55,7 +55,6 @@ final class CookieBannersE2ETests: AereE2ETestCase {
             ("/cb/trap-fake-body", "Trap fake body", "", "id=\"onetrust-banner-sdk\""),
             ("/cb/unknown", "Unknown banner", CookieBannerFixtures.unknownBanner, ""),
             ("/cb/scroll-lock", "Scroll lock", CookieBannerFixtures.acceptOnlyWithScrollLock, "style=\"overflow:hidden\""),
-            ("/cb/late", "Late banner", CookieBannerFixtures.late, ""),
             ("/cb/none", "No banner", "<button id=\"acc\" onclick=\"ACC()\">Accept all cookies</button>", ""),
         ]
         for (path, title, body, attributes) in simple {
@@ -184,6 +183,18 @@ final class CookieBannersE2ETests: AereE2ETestCase {
             let overflow = try await evaluateJavaScript("getComputedStyle(document.body).overflow", in: web) as? String
             XCTAssertNotEqual(overflow, "hidden", "The lock the banner left is lifted")
         }
+        try await scenario("Sourcepoint frame without a reject path: container hidden, accept not pressed") {
+            let (tab, web) = try await open("/cb/sourcepoint-noreject")
+            let outcome = try await handled(tab)
+            XCTAssertEqual(outcome, CookieBannerManager.Result(cmp: "Sourcepoint", outcome: .hidden))
+            // The frame's own run loop can still press after the main frame hid the container: wait until it ended
+            // too, so "nothing pressed" is final.
+            try await waitForCookieSchedule(of: tab)
+            let log = try await clicks(web)
+            XCTAssertEqual(log, [])
+            let hidden = try await gone(web, selector: "#sp_message_container_9")
+            XCTAssertTrue(hidden)
+        }
         try await scenario("Hostile: a page element with a platform id and an accept-only button") {
             let (tab, web) = try await open("/cb/trap-fake-id")
             try await waitForCookieSchedule(of: tab)
@@ -213,35 +224,6 @@ final class CookieBannersE2ETests: AereE2ETestCase {
             let log = try await clicks(web)
             XCTAssertEqual(log, [])
             XCTAssertTrue(try banners.results(for: tab.id).isEmpty)
-        }
-    }
-
-    /// A banner injected 2.2 s after load is still handled; a cross-origin frame banner with no reject button gets its
-    /// container hidden by the main frame.
-    func testLateBannerAndFrameWithoutRejectPath() async throws {
-        registerPages()
-        try await scenario("Late banner") {
-            let (tab, web) = try await open("/cb/late")
-            let outcome = try await handled(tab)
-            XCTAssertEqual(outcome, CookieBannerManager.Result(cmp: "OneTrust", outcome: .rejected))
-            let seen = try await result(web)
-            XCTAssertEqual(seen, "rejected")
-            let log = try await clicks(web)
-            XCTAssertEqual(log.count, 1, "\(log)")
-        }
-        try await scenario("Sourcepoint frame without a reject path: container hidden, accept not pressed") {
-            // Only the wait before the main frame hides the container is shortened (6 s → 1.2 s).
-            useCookieTestSchedule(Self.timeScale)
-            let (tab, web) = try await open("/cb/sourcepoint-noreject")
-            let outcome = try await handled(tab)
-            XCTAssertEqual(outcome, CookieBannerManager.Result(cmp: "Sourcepoint", outcome: .hidden))
-            // The frame's own run loop can still press after the main frame hid the container: wait until it ended
-            // too, so "nothing pressed" is final.
-            try await waitForCookieSchedule(of: tab)
-            let log = try await clicks(web)
-            XCTAssertEqual(log, [])
-            let hidden = try await gone(web, selector: "#sp_message_container_9")
-            XCTAssertTrue(hidden)
         }
     }
 

@@ -179,6 +179,8 @@ extension NotesE2ETests {
 
     }
 
+    /// Every page-only key, menu item and command, and the zoom keys, leave a note as it is: no beep, card, notice, Find bar,
+    /// new or lost item. (The one test of this for notes; it took in the same checks of the Smoke, Adversarial and QA files.)
     func testPageOnlyKeysMenuItemsAndCommandsAreQuietOnANoteLikeOnAnEasel() async throws {
         let window = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
         let browser = try browser
@@ -188,8 +190,10 @@ extension NotesE2ETests {
         XCTAssertTrue(browser.hasNoPageSelected)
         XCTAssertFalse(PageMenuModel.shared.pageActionsEnabled, "The same model as for a Sketchbook")
         if let enabled = PageMenuModel.shared.menuItemIsEnabled("Reload Page") { XCTAssertFalse(enabled) }
+        XCTAssertFalse(NotesMenuModel.shared.isIncognito)
 
         let beeps = AereSound.silencedBeeps
+        let items = browser.workspace.items.count, today = browser.workspace.todayItems(in: browser.currentSpace).map(\.id)
         let bindings = AereSettings.shared.shortcuts
         var count = 0
         for shortcut in BrowserShortcut.all where shortcut.actsOnSelectedPage {
@@ -207,9 +211,26 @@ extension NotesE2ETests {
             browser.run(command)
             XCTAssertEqual(browser.ignoredPageRequests, before + 1)
         }
-        XCTAssertEqual(AereSound.silencedBeeps, beeps)
-        XCTAssertNil(browser.rootView.overlay)
+        // Asked for directly too (also those without a key), and zoom, which is about a page or an Easel.
+        let zoom: [BrowserShortcut] = [.zoomIn, .zoomOut, .zoomReset]
+        for shortcut in BrowserShortcut.all.filter({ $0.actsOnSelectedPage }) + zoom {
+            XCTAssertTrue(browser.perform(shortcut), "\(shortcut.title) is swallowed")
+            XCTAssertEqual(browser.selectedNoteID, note, "\(shortcut.title) leaves the note selected")
+        }
+        for combo in zoom.flatMap({ bindings.combos(for: $0) }) {
+            driver.sendKeyEquivalent(characters: combo.key, modifierFlags: combo.modifiers.eventFlags, in: window)
+        }
+        XCTAssertEqual(AereSound.silencedBeeps, beeps, "No beep")
+        XCTAssertNil(browser.rootView.overlay, "No card opened")
         XCTAssertNil(commandBarPanel())
+        XCTAssertFalse(browser.commandBar.isVisible)
+        XCTAssertTrue(driver.findView(identifier: "aere.pageNotice", in: window)?.isHidden ?? true, "A quiet no-op, no notice")
+        XCTAssertNil(driver.findView(identifier: "aere.findBar", in: window), "Find (a page tool) doesn't open on a note")
+        XCTAssertEqual(browser.refusedNoteRequests, 0)
+        XCTAssertEqual(browser.workspace.items.count, items)
+        XCTAssertEqual(browser.workspace.todayItems(in: browser.currentSpace).map(\.id), today, "No tab appeared or went")
+        XCTAssertEqual(browser.noteEditor(for: note).textView.string, "x")
+        XCTAssertFalse(PageMenuModel.shared.pageActionsEnabled)
         XCTAssertEqual(browser.selectedNoteID, note)
         // Back on a tab the page items are enabled again.
         let tab = try XCTUnwrap(browser.workspace.todayItems(in: browser.currentSpace).first { $0.kind == .tab })

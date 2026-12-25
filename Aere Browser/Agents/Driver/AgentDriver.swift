@@ -343,9 +343,14 @@ final class AgentDriver: AgentDriving {
         // (2026-12-23) Every call may give out refs (a read, but also what is in the way of a click): each starts above the
         // session's count and says where the page's count is now. Frames number their own.
         let floor = refFloor(of: tab)
-        let wrapped = "if (!globalThis.__aereAgent) { return '\\u0001missing'; }\n__aereAgent.count(floor);\nconst __r = await (async () => {\n"
+        // A child frame may have gone on to another site since its hello: the script itself looks where it is.
+        var origins: [String] = []
+        if frame.id != 0, let filter = states[tab.id]?.allowedFrameOrigins,
+           Self.isAllowed(frame.info.flatMap { Self.normalizedOrigin($0.securityOrigin) }, by: filter) { origins = Array(filter) }
+        let wrapped = "if (origins.length && !origins.includes(self.origin)) { return '\\u0001moved'; }\n"
+            + "if (!globalThis.__aereAgent) { return '\\u0001missing'; }\n__aereAgent.count(floor);\nconst __r = await (async () => {\n"
             + body + "\n})();\nreturn JSON.stringify({ r: __r === undefined ? null : __r, n: __aereAgent.count(0) });"
-        let given: [String: Any] = ["args": arguments, "floor": frame.id == 0 ? floor : 0]
+        let given: [String: Any] = ["args": arguments, "floor": frame.id == 0 ? floor : 0, "origins": origins]
         var answer = try await evaluate(wrapped, in: tab, frame: frame, arguments: given)
         if let text = answer as? String, text == "\u{1}missing" {
             try await inject(into: tab, frame: frame)
@@ -354,6 +359,9 @@ final class AgentDriver: AgentDriving {
         guard let text = answer as? String else {
             throw AgentError(code: .internalError, message: "The agent script isn't running in this frame.",
                              nextStep: "Reload the page and read it again.")
+        }
+        if text == "\u{1}moved" {
+            throw AgentError(code: .staleRef, message: "That frame has gone.", nextStep: "Read the page again.")
         }
         if text == "\u{1}missing" {
             throw AgentError(code: .internalError, message: "The agent script couldn't start in this page.",

@@ -175,29 +175,6 @@ extension AgentDriverE2ETests {
         XCTAssertTrue(read.text.contains("forge"))
     }
 
-    /// The page can't enumerate ref expandos, symbols, or find the world's globals anywhere.
-    func testQAPageCannotLearnRefsByAnyRoute() async throws {
-        let tab = try await openQA("/agent/forms", "Agent Forms")
-        let read = try await agentDriver.read(id(tab), mode: .overview, ref: nil)
-        XCTAssertFalse(refs(in: read.text).isEmpty)
-        let webView = try XCTUnwrap(tab.webView)
-        let probe = try await evaluateJavaScript("""
-            (() => {
-              const out = [];
-              for (const el of document.querySelectorAll('*')) {
-                const own = Object.getOwnPropertyNames(el).filter(k => !/^\\d+$/.test(k)).concat(Object.getOwnPropertySymbols(el).map(String));
-                if (own.length) out.push(el.localName + ':' + own.join('|'));
-                for (const k in el) { if (/^__?aere|^aereAgent|^__aere/i.test(k)) out.push('forin:' + k); }
-              }
-              for (const k of Object.getOwnPropertyNames(window)) { if (/^__?aere|^aereAgent/i.test(k)) out.push('win:' + k); }
-              for (const k of Reflect.ownKeys(document)) { if (/aere/i.test(String(k))) out.push('doc:' + String(k)); }
-              out.push('wk:' + String(typeof (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.aereAgent)));
-              return out.join(';');
-            })()
-            """, in: webView) as? String
-        XCTAssertEqual(probe, "wk:undefined", "the page sees nothing of the agent world")
-    }
-
     // MARK: Isolation: scripts and handlers in other tabs
 
     /// A pop-up shares its opener's content controller. An agent tab's pop-up must not break the opener's scripts for

@@ -71,6 +71,36 @@ extension AgentSafetyE2ETests {
         XCTAssertTrue(control.text.contains("Frame secret one"), control.text)
     }
 
+    /// A granted frame goes on to a site that isn't, and a read that still has the old frame in hand reaches it there.
+    func testAFrameThatWentOnToAnotherSiteIsNotReadAsTheOldOne() async throws {
+        let (_, tab) = try await realDriverFrameTab(level: .read)
+        let webView = try XCTUnwrap(tab.webView), state = try XCTUnwrap(AgentDriver.shared.state(of: tab))
+        func frame(from origin: String) -> AgentFrame? {
+            state.frames.values.first { AgentDriver.normalizedOrigin($0.info.securityOrigin) == origin }
+        }
+        func show(_ origin: String) async throws -> AgentFrame {
+            _ = try await evaluateJavaScript("document.getElementById('f').src = '\(origin)/agent/int-frame?again'", in: webView)
+            let there = await waitUntil(timeout: 10) { frame(from: origin) != nil && state.frames.count == 1 }
+            XCTAssertTrue(there, origin)
+            return try XCTUnwrap(frame(from: origin))
+        }
+        let id = AgentTabID(tab.id)
+        let granted = try await show(originA)
+        let read = try await AgentDriver.shared.read(id, mode: .full, ref: nil, allowedFrameOrigins: [originA])
+        XCTAssertTrue(read.text.contains("Frame secret one"), "a granted frame is read:\n\(read.text)")
+
+        // As if the read had begun before the new page said hello.
+        let moved = try await show(originB)
+        state.frames = [moved.id: AgentFrame(id: moved.id, info: granted.info, path: moved.path)]
+        let after = try await AgentDriver.shared.read(id, mode: .full, ref: nil, allowedFrameOrigins: [originA])
+        let told = after.text.split(separator: "\n").filter { $0.contains("Frame secret one") }
+        XCTAssertFalse(told.isEmpty, "what was read before is gone:\n\(after.text)")
+        XCTAssertTrue(told.allSatisfy { $0.hasPrefix("- ") }, after.text)
+        state.frames = [moved.id: AgentFrame(id: moved.id, info: granted.info, path: moved.path)]
+        let found = try await AgentDriver.shared.find(id, query: "secret", allowedFrameOrigins: [originA])
+        XCTAssertFalse(found.text.contains("Frame secret one"), found.text)
+    }
+
     /// `batch` and a single `click` through a session on a tab never read: their diffs leave the frame's new text out.
     func testSessionBatchAndClickDiffsLeaveUngrantedFrameOut() async throws {
         let (session, tab) = try await realDriverFrameTab(level: .act)

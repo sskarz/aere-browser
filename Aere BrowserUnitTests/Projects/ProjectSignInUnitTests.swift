@@ -26,6 +26,20 @@ final class ProjectSignInUnitTests: AereUnitTestCase {
 
     private func url(_ text: String) -> URL { URL(string: text)! }
 
+    /// What a token endpoint may answer (one that fails or redirects: `testConnectingAgainstMisbehavingKeyEndpoints`).
+    func testATokenAnswerIsReadOrRefused() throws {
+        func read(_ text: String) throws -> AgentTokenResponse { try AgentTokenResponse(data: Data(text.utf8)) }
+        for text in ["{not json at all", "[1,2,3]", #"{"refresh_token":"r","expires_in":10}"#, #"{"access_token":""}"#, #"{"access_token":12345}"#] {
+            XCTAssertThrowsError(try read(text), text) { XCTAssertTrue($0 is AgentSignInError) }
+        }
+        XCTAssertEqual(try read(#"{"access_token":"t","expires_in":"120"}"#).expiresIn, 120)
+        XCTAssertEqual(try read(#"{"access_token":"t","expires_in":-50}"#).expiresIn, -50, "already over")
+        XCTAssertEqual(try read(#"{"access_token":"t","expires_in":1e300}"#).expiresIn, 315_360_000)
+        let odd = try read(#"{"access_token":"t","expires_in":null,"refresh_token":""}"#)
+        XCTAssertNil(odd.expiresIn)
+        XCTAssertNil(odd.refreshToken)
+    }
+
     private func makeProject() -> UUID {
         let made = AereProjects.create(name: "Community", icon: .stamp(ProjectStamp.allCases[0], ProjectStampColor.allCases[0]), folders: [],
                                        coordinator: nil, profileID: UUID())

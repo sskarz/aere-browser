@@ -17,8 +17,6 @@ nonisolated public enum AgentSignInError: Error, Equatable, Sendable {
     case denied(String)
     case couldNotListen
     case badResponse(String)
-    case refreshRejected
-    case noRefreshToken
     case secretInArguments
 }
 

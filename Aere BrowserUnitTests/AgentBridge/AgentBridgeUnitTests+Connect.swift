@@ -186,7 +186,16 @@ extension AgentBridgeUnitTests {
             ("{ \"mcpServers\": [] }\n", "servers not an object"),
             ("{ \"mcpServers\": \"nope\" }\n", "servers a string"),
             ("{ \"a\": 1 } trailing\n", "text after"),
-            ("", "empty file"),
+            ("", "empty file"), ("  \n\t\n", "only whitespace"), ("\u{FEFF}", "only a byte order mark"),
+            ("[]", "empty root array"),
+            ("{\"mcpServers\":null}", "servers null"),
+            ("{\"a\":1} {\"b\":2}", "two objects"),
+            ("{\"a\":", "cut short"),
+            ("{\"a\":1} // fine\n/* open", "an open comment"),
+            ("{'a':1}", "single quotes"),
+            ("{\"a\":01x}", "a bad number"),
+            ("nul", "a bad word"),
+            ("{\"a\":\"x\ny\"}", "a line break in a string"),
         ]
         let connector = connectConnector(home)
         for (text, name) in cases {
@@ -237,7 +246,6 @@ extension AgentBridgeUnitTests {
         XCTAssertTrue(FileManager.default.fileExists(atPath: real.path + ".aere-backup"), "backup sits next to the real file")
     }
 
-    /// The first change saves one backup; later changes never overwrite it.
     /// (Antigravity, beta 21) Antigravity leaves its shared MCP config as an empty file: Connect fills it instead of
     /// refusing it as broken JSON.
     func testConnectFillsAnEmptyAntigravityConfig() async throws {
@@ -254,6 +262,7 @@ extension AgentBridgeUnitTests {
         }
     }
 
+    /// The first change saves one backup; later changes never overwrite it.
     func testConnectBackupIsWrittenOnce() async throws {
         let home = try connectTempHome()
         let original = "{ \"keep\": true }\n"
@@ -266,56 +275,28 @@ extension AgentBridgeUnitTests {
         XCTAssertEqual(try String(contentsOf: backup, encoding: .utf8), original, "the backup keeps the first original")
     }
 
-    /// A file that changes between preview and apply is refused; so is applying without a preview.
-    func testConnectRefusesAFileChangedSincePreview() async throws {
-        let home = try connectTempHome()
-        let file = try connectWrite(home, ".gemini/settings.json", "{ \"a\": 1 }\n")
-        let connector = connectConnector(home)
-        let preview = try await connector.preview(.geminiCLI)
-        try Data("{ \"a\": 2 }\n".utf8).write(to: file)
-        await connectExpectError(.invalidArguments) { try await connector.apply(preview) }
-        XCTAssertEqual(try connectRead(home, ".gemini/settings.json"), "{ \"a\": 2 }\n")
-        // A fresh preview works; a second apply of the same preview (a double click) is a quiet no-op.
-        let again = try await connector.preview(.geminiCLI)
-        try await connector.apply(again)
-        try await connector.apply(again)
-        // A file created after a "missing" preview is refused too.
-        let other = connectConnector(try connectTempHome())
-        let missing = try await other.preview(.codex)
-        try connectWrite(other.home, ".codex/config.toml", "# hi\n")
-        await connectExpectError(.invalidArguments) { try await other.apply(missing) }
-    }
-
-    /// A helper path with spaces, quotes, a backslash and Unicode round-trips through JSON and TOML.
-    func testConnectHelperPathWithSpacesAndQuotesRoundTrips() async throws {
-        let helper = "/Users/a b/Aere \"Dev\" \\ caf\u{E9}/Aere Browser Dev.app/Contents/Helpers/aere"
-        let home = try connectTempHome()
-        let connector = connectConnector(home, helper: helper)
-        _ = try await connectApply(connector, .geminiCLI)
-        let entry = try connectEntry(try connectRead(home, ".gemini/settings.json"))
-        XCTAssertEqual(entry.command, helper)
-        _ = try await connectApply(connector, .codex)
-        let toml = try connectRead(home, ".codex/config.toml")
-        XCTAssertTrue(toml.contains("command = \"/Users/a b/Aere \\\"Dev\\\" \\\\ caf\u{E9}/Aere Browser Dev.app/Contents/Helpers/aere\""), toml)
-        let statuses = await connector.targets()
-        let geminiPreview = try await connector.preview(.geminiCLI)
-        XCTAssertTrue(geminiPreview.isAlreadyConnected)
-        XCTAssertTrue(statuses.first { $0.target == .codex }?.isConnected ?? false, "TOML escapes parse back")
-    }
-
     // MARK: TOML (Codex)
 
+    /// A header inside a multi-line string isn't a table, and other arrays of tables are fine.
     func testConnectTOMLAppendsTableKeepingEverythingElse() async throws {
-        let home = try connectTempHome()
-        let original = "# my codex config\nmodel = \"gpt\"\n\n[mcp_servers.other]\ncommand = \"o\" # inline comment\nargs = [\"x\"]\n\n"
-            + "[profiles.fast]\nnote = \"\"\"\n[mcp_servers.aere]\n\"\"\"\n"
-        try connectWrite(home, ".codex/config.toml", original)
-        let connector = connectConnector(home)
-        let preview = try await connectApply(connector, .codex)
-        XCTAssertTrue(preview.changeText.contains("+ [mcp_servers.aere]"))
-        let result = try connectRead(home, ".codex/config.toml")
-        XCTAssertTrue(result.hasPrefix(original + "\n[mcp_servers.aere]\n"), "appended after one blank line:\n\(result)")
-        XCTAssertTrue(connectMasked(result).hasSuffix("args = [\"mcp\"]\nenv = { AERE_CLIENT_TOKEN = \"KEY\" }\n"), result)
+        let originals = [
+            "# my codex config\nmodel = \"gpt\"\n\n[mcp_servers.other]\ncommand = \"o\" # inline comment\nargs = [\"x\"]\n\n"
+                + "[profiles.fast]\nnote = \"\"\"\n[mcp_servers.aere]\n\"\"\"\n",
+            "note = \"\"\"\n[mcp_servers.aere]\ncommand = \"trap\"\n\"\"\"\nother = '''\n[mcp_servers.aere]\n'''\n",
+            "[[profiles]]\nname = \"a\"\n\n[[profiles]]\nname = \"b\"\n",
+        ]
+        for original in originals {
+            let home = try connectTempHome()
+            try connectWrite(home, ".codex/config.toml", original)
+            let connector = connectConnector(home)
+            let preview = try await connectApply(connector, .codex)
+            XCTAssertTrue(preview.changeText.contains("+ [mcp_servers.aere]"), original)
+            XCTAssertEqual(connectMasked(try connectRead(home, ".codex/config.toml")),
+                           original + "\n[mcp_servers.aere]\ncommand = \"\(Self.connectHelper)\"\nargs = [\"mcp\"]\n"
+                               + "env = { AERE_CLIENT_TOKEN = \"KEY\" }\n", "appended after one blank line")
+            let again = try await connector.preview(.codex)
+            XCTAssertTrue(again.isAlreadyConnected, original)
+        }
     }
 
     /// An existing table keeps its other keys, comments and sub-tables; only command / args change, and the key goes
@@ -350,7 +331,8 @@ extension AgentBridgeUnitTests {
         let home = try connectTempHome()
         let connector = connectConnector(home)
         for text in ["mcp_servers = { aere = { command = \"x\" } }\n", "[mcp_servers]\naere = { command = \"x\" }\n",
-                     "mcp_servers.aere.command = \"x\"\n"] {
+                     "mcp_servers.aere.command = \"x\"\n", "[mcp_servers]\naere.command = \"x\"\n",
+                     "[[mcp_servers.aere]]\ncommand = \"x\"\n", "[[mcp_servers]]\nname = \"a\"\n"] {
             try connectWrite(home, ".codex/config.toml", text)
             await connectExpectError(.invalidArguments) { _ = try await connector.preview(.codex) }
             XCTAssertEqual(try connectRead(home, ".codex/config.toml"), text)

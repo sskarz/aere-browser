@@ -4,7 +4,7 @@
 //
 //  (2026-12-24) Settings ▸ AI Agents ▸ `aere.settings.agents.strict` (key `aere.agents.strict`, off by default): the pages in
 //  agents' tabs load nothing from sites the agent may not use (`AgentStrictMode`). A session follows the switch at its next
-//  step (`AgentSafety.followStrictSetting`).
+//  step (`AgentSafety.followStrictSetting`), one that rests at once: its page may be on screen.
 //
 
 import AppKit
@@ -38,5 +38,8 @@ final class AgentsStrictSection: AgentsRowsSection {
 
     override func refresh() { toggle.isOn = AereSettings.shared.agentsStrict }
 
-    @objc private func toggled() { AereSettings.shared.setAgentsStrict(toggle.isOn) }
+    @objc private func toggled() {
+        AereSettings.shared.setAgentsStrict(toggle.isOn)
+        Task { for session in AgentSessionDirectory.sessions() { await AgentSafety.shared?.followStrictSetting(session) } }
+    }
 }

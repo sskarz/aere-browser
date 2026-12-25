@@ -105,7 +105,11 @@ final class RemoteDialer {
     private struct Place {
         let endpoint: NWEndpoint
         let isTailscale: Bool
-        init(_ endpoint: NWEndpoint, isTailscale: Bool = false) { (self.endpoint, self.isTailscale) = (endpoint, isTailscale) }
+        /// A port Aere might have there today: nobody at one of these says nothing about the Mac.
+        let isGuess: Bool
+        init(_ endpoint: NWEndpoint, isTailscale: Bool = false, isGuess: Bool = false) {
+            (self.endpoint, self.isTailscale, self.isGuess) = (endpoint, isTailscale, isGuess)
+        }
     }
 
     /// `sign`: only the Mac with that one will do (`RemoteDirect.sign`), wherever it answers. Nil: whichever Aere answers first.
@@ -118,7 +122,7 @@ final class RemoteDialer {
         if let bonjour { places.append(Place(bonjour)) } else if let sign { places.append(Place(.service(name: sign, type: RemoteDirect.service, domain: "local.", interface: nil))) }
         for one in route.places(everyPort: sign != nil) {
             guard let port = NWEndpoint.Port(rawValue: one.port) else { continue }
-            places.append(Place(.hostPort(host: .init(one.address), port: port), isTailscale: one.isTailscale))
+            places.append(Place(.hostPort(host: .init(one.address), port: port), isTailscale: one.isTailscale, isGuess: one.port != route.port))
         }
         guard !places.isEmpty else { return .failure(.unreachable) }
         let dialer = RemoteDialer(sign: sign, host: host)
@@ -191,7 +195,7 @@ final class RemoteDialer {
     }
 
     private func reach(_ places: [Place]) {
-        let new = places.map { Attempt($0.endpoint, sign: sign, host: host, isTailscale: $0.isTailscale) }
+        let new = places.map { Attempt($0.endpoint, sign: sign, host: host, isTailscale: $0.isTailscale, isGuess: $0.isGuess) }
         attempts += new
         for attempt in new {
             attempt.onDone = { [weak self, weak attempt] result in
@@ -201,7 +205,7 @@ final class RemoteDialer {
                 case .success: self.finish(result)
                 case .failure(let why):
                     // With Tailscale off here its numbers lead to the internet provider, and a "no" from there says nothing about the Mac.
-                    let isNobody = attempt.isTailscale && why == .nothingAnswers && !RemoteMac.isOnTailscale
+                    let isNobody = why == .nothingAnswers && (attempt.isGuess || attempt.isTailscale && !RemoteMac.isOnTailscale)
                     self.troubles.append((isNobody ? .unreachable : why, attempt.isTailscale))
                     if self.attempts.isEmpty { self.finish(.failure(Self.best(self.troubles.map(\.why)))) }
                 }
@@ -235,13 +239,14 @@ final class RemoteDialer {
         private(set) var soFar: RemoteTrouble?
         private let connection: NWConnection
         private let sign: String?, host: String?
-        let isTailscale: Bool
+        let isTailscale: Bool, isGuess: Bool
         private var line: RemoteDirectLine?
         var isAnswered: Bool { line != nil }
 
-        init(_ place: NWEndpoint, sign: String?, host: String?, isTailscale: Bool) {
+        init(_ place: NWEndpoint, sign: String?, host: String?, isTailscale: Bool, isGuess: Bool) {
             self.host = host
             self.isTailscale = isTailscale
+            self.isGuess = isGuess
             connection = NWConnection(to: place, using: RemoteTCP.parameters)
             self.sign = sign
         }

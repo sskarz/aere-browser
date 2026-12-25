@@ -72,6 +72,21 @@ final class AgentPaneOptionsMemoryUnitTests: XCTestCase {
         XCTAssertEqual(kept[0].choices.map(\.value), ["opus", "sonnet", "haiku"], "what it offers is refreshed")
     }
 
+    /// A reopened chat's first list can come without the modes, and the next one in a mode that never asks.
+    func testAReopenedChatsModeNeverBecomesTheAgentsDefault() {
+        var reopened = options
+        reopened[1].choices.append(.init(value: "bypassPermissions", name: "Bypass permissions"))
+        reopened[1].currentValue = "bypassPermissions"
+        for isFirstInAere in [false, true] {
+            clean()
+            if !isFirstInAere { AgentPaneOptionsMemory.remember(options, for: .codex) }
+            AgentPaneOptionsMemory.remember(options.filter { $0.id != "mode" }, for: .codex, asDefaults: false)
+            XCTAssertEqual(AgentPaneOptionsMemory.last(for: .codex).contains { $0.id == "mode" }, !isFirstInAere)
+            AgentPaneOptionsMemory.remember(reopened, for: .codex, asDefaults: false)
+            XCTAssertEqual(AgentPaneOptionsMemory.last(for: .codex).first { $0.id == "mode" }?.currentValue, "default")
+        }
+    }
+
     func testAHugeListIsntKept() {
         let many = AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "m0",
                                          choices: (0..<3000).map { .init(value: "m\($0)", name: "Model number \($0) with a long name") })

@@ -14,6 +14,7 @@
 //
 //  (EX-5, #2414) A list is a stranger's file, and one pattern that backtracks ("(a+)+$") froze Aere on a long address. So a
 //  pattern has at most `maxPattern` characters, and one search at most `timeLimit`: past either it counts as one ICU refuses.
+//  A list with thousands of such patterns would still add up: after `maxSlow` of them a search has a millisecond.
 //
 
 import Foundation
@@ -28,6 +29,8 @@ nonisolated enum FilterRegexCache {
     /// Longest one search may take. An ordinary one takes microseconds.
     static let timeLimit: TimeInterval = 0.02
 
+    static let maxSlow = 10
+
     private struct Key: Hashable {
         let pattern: String
         let options: UInt
@@ -35,6 +38,7 @@ nonisolated enum FilterRegexCache {
 
     nonisolated(unsafe) private static var compiled: [Key: NSRegularExpression] = [:]
     nonisolated(unsafe) private static var refused: Set<Key> = []
+    nonisolated(unsafe) private static var slow = 0
     private static let lock = NSLock()
 
     /// `try? NSRegularExpression(pattern: pattern, options: options)`, compiled once per pattern and options.
@@ -61,6 +65,9 @@ nonisolated enum FilterRegexCache {
     /// Whether `regex` is found in `text`; nil when that took longer than `limit`. Such a pattern is refused from then on (as one ICU
     /// can't read), so the next page doesn't wait for it again.
     static func matches(_ regex: NSRegularExpression, _ text: String, limit: TimeInterval = timeLimit) -> Bool? {
+        lock.lock()
+        let limit = slow < maxSlow ? limit : min(limit, 0.001)
+        lock.unlock()
         let end = ProcessInfo.processInfo.systemUptime + limit
         var isFound = false, ranOut = false
         regex.enumerateMatches(in: text, options: .reportProgress, range: NSRange(text.startIndex..., in: text)) { match, _, stop in
@@ -78,6 +85,7 @@ nonisolated enum FilterRegexCache {
             lock.lock()
             compiled[key] = nil
             refused.insert(key)
+            slow += 1
             lock.unlock()
             return nil
         }
@@ -96,6 +104,7 @@ nonisolated enum FilterRegexCache {
         lock.lock()
         compiled.removeAll()
         refused.removeAll()
+        slow = 0
         lock.unlock()
     }
 }

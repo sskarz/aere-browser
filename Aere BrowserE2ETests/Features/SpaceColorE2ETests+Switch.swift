@@ -194,12 +194,7 @@ extension SpaceColorE2ETests {
         }
     }
 
-    func presetThenCustomSwitchesPaintEveryLayerWithTheCurrentSpace() async throws {
-        for style in ["Light", "Dark"] {
-            try await runSwitching(style, firstColor: nil, firstTheme: .paper, secondColor: purplePink, secondTheme: .paper, tag: "preset-custom")
-        }
-    }
-
+    /// A preset Space and a custom one, whose colour is in each mode (`.light` is `purplePink`).
     func customColourModesAutoAndDark() async throws {
         for style in ["Light", "Dark"] {
             for mode in [SpaceColor.Mode.auto, .dark, .light] {

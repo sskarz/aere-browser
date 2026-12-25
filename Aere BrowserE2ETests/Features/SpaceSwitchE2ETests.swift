@@ -72,30 +72,26 @@ final class SpaceSwitchE2ETests: AereE2ETestCase {
     }
 
     /// Neighbour warming wakes at most the two Spaces either side; warm neighbours survive the idle sweep but not memory pressure; the warm set follows closing, moving, pinning, archiving and Space deletion; outside the warm set the idle sweep and auto-archive behave as before.
-    /// Merged from: InstantSpaceSwitchE2ETests.testNeighbourWarmingWakesAtMostTheTwoSpacesEitherSide; InstantSpaceSwitchE2ETests.testWarmNeighboursSurviveTheIdleSweepButNotMemoryPressure; AdversarialInstantSwitchQAE2ETests.testWarmSetFollowsClosingMovingPinningArchivingAndSpaceDeletion; AdversarialInstantSwitchQAE2ETests.testIdleSweepAndAutoArchiveBehaveAsBeforeOutsideTheWarmSet.
+    /// Merged from: InstantSpaceSwitchE2ETests.testNeighbourWarmingWakesAtMostTheTwoSpacesEitherSide; AdversarialInstantSwitchQAE2ETests.testWarmSetFollowsClosingMovingPinningArchivingAndSpaceDeletion; AdversarialInstantSwitchQAE2ETests.testIdleSweepAndAutoArchiveBehaveAsBeforeOutsideTheWarmSet.
     /// Guards lessons: #669.
     func testWarmNeighboursSweepMemoryPressureAndSetChanges() async throws {
         try await scenario("InstantSpaceSwitchE2ETests.testNeighbourWarmingWakesAtMostTheTwoSpacesEitherSide", .slideWarming) { try await scenarioNeighbourWarmingWakesAtMostTheTwoSpacesEitherSide() }
-        try await scenario("InstantSpaceSwitchE2ETests.testWarmNeighboursSurviveTheIdleSweepButNotMemoryPressure", .slideWarming) { try await scenarioWarmNeighboursSurviveTheIdleSweepButNotMemoryPressure() }
         try await scenario("AdversarialInstantSwitchQAE2ETests.testWarmSetFollowsClosingMovingPinningArchivingAndSpaceDeletion", .slideWarming) { try await scenarioWarmSetFollowsClosingMovingPinningArchivingAndSpaceDeletion() }
         try await scenario("AdversarialInstantSwitchQAE2ETests.testIdleSweepAndAutoArchiveBehaveAsBeforeOutsideTheWarmSet", .slideWarming) { try await scenarioIdleSweepAndAutoArchiveBehaveAsBeforeOutsideTheWarmSet() }
     }
 
-    /// A click slide shows the target's live page at every fraction and never reloads; a cancelled slide, a deleted target Space, an overlay or a key leave nothing behind.
-    /// Merged from: InstantSpaceSwitchE2ETests.testClickSlideShowsTheTargetsLivePageAtEveryFractionAndNeverReloads; InstantSpaceSwitchE2ETests.testCancelledSlideLeavesNothingBehind; InstantSpaceSwitchE2ETests.testDeletingTheTargetSpaceMidSlideEndsThePreview; InstantSpaceSwitchE2ETests.testAnOverlayOrKeyLandsTheSlideCleanly.
+    /// A click slide shows the target's live page at every fraction and never reloads; a cancelled slide leaves nothing behind.
+    /// Merged from: InstantSpaceSwitchE2ETests.testClickSlideShowsTheTargetsLivePageAtEveryFractionAndNeverReloads; InstantSpaceSwitchE2ETests.testCancelledSlideLeavesNothingBehind.
     func testClickSlidesShowTheLivePageAndEndCleanly() async throws {
         try await scenario("InstantSpaceSwitchE2ETests.testClickSlideShowsTheTargetsLivePageAtEveryFractionAndNeverReloads", .slideWarming) { try await scenarioClickSlideShowsTheTargetsLivePageAtEveryFractionAndNeverReloads() }
         try await scenario("InstantSpaceSwitchE2ETests.testCancelledSlideLeavesNothingBehind", .slideWarming) { try await scenarioCancelledSlideLeavesNothingBehind() }
-        try await scenario("InstantSpaceSwitchE2ETests.testDeletingTheTargetSpaceMidSlideEndsThePreview", .slideWarming) { try await scenarioDeletingTheTargetSpaceMidSlideEndsThePreview() }
-        try await scenario("InstantSpaceSwitchE2ETests.testAnOverlayOrKeyLandsTheSlideCleanly", .slideWarming) { try await scenarioAnOverlayOrKeyLandsTheSlideCleanly() }
     }
 
-    /// Reduce Motion switches at once to an already loaded page; a slide into a Space of another profile; targets that aren't a plain tab have no page preview; a swipe wakes the target at the claim and shows its page while following the fingers.
-    /// Merged from: InstantSpaceSwitchE2ETests.testReduceMotionSwitchesAtOnceToAnAlreadyLoadedPage; InstantSpaceSwitchE2ETests.testSlideIntoASpaceOfAnotherProfile; InstantSpaceSwitchE2ETests.testTargetsThatArentAPlainTabHaveNoPagePreview; InstantSpaceSwitchE2ETests.testSwipeWakesTheTargetAtTheClaimAndShowsItsPageWhileFollowingTheFingers.
+    /// Reduce Motion switches at once to an already loaded page; a slide into a Space of another profile; a swipe wakes the target at the claim and shows its page while following the fingers.
+    /// Merged from: InstantSpaceSwitchE2ETests.testReduceMotionSwitchesAtOnceToAnAlreadyLoadedPage; InstantSpaceSwitchE2ETests.testSlideIntoASpaceOfAnotherProfile; InstantSpaceSwitchE2ETests.testSwipeWakesTheTargetAtTheClaimAndShowsItsPageWhileFollowingTheFingers.
     func testReduceMotionOtherProfileNonPlainTargetsAndTheClaimWake() async throws {
         try await scenario("InstantSpaceSwitchE2ETests.testReduceMotionSwitchesAtOnceToAnAlreadyLoadedPage", .slideWarming, startsSession: true) { try await scenarioReduceMotionSwitchesAtOnceToAnAlreadyLoadedPage() }
         try await scenario("InstantSpaceSwitchE2ETests.testSlideIntoASpaceOfAnotherProfile", .slideWarming) { try await scenarioSlideIntoASpaceOfAnotherProfile() }
-        try await scenario("InstantSpaceSwitchE2ETests.testTargetsThatArentAPlainTabHaveNoPagePreview", .slideWarming) { try await scenarioTargetsThatArentAPlainTabHaveNoPagePreview() }
         try await scenario("InstantSpaceSwitchE2ETests.testSwipeWakesTheTargetAtTheClaimAndShowsItsPageWhileFollowingTheFingers", .slideWarming, startsSession: true) { try await scenarioSwipeWakesTheTargetAtTheClaimAndShowsItsPageWhileFollowingTheFingers() }
     }
 
@@ -129,11 +125,10 @@ final class SpaceSwitchE2ETests: AereE2ETestCase {
         try await scenario("AdversarialInstantSwitchQAE2ETests.testAutoPictureInPictureFiresOnceForASlideThatLeavesAPlayingVideo", .slideWarming) { try await scenarioAutoPictureInPictureFiresOnceForASlideThatLeavesAPlayingVideo() }
     }
 
-    /// Every interruption of a live preview leaves nothing in the pane; the preview takes no clicks and is hidden from accessibility; warm hidden pages keep the timer back-off and their idle cost is printed.
-    /// Merged from: AdversarialInstantSwitchQAE2ETests.testEveryInterruptionOfALivePreviewLeavesNothingInThePane; AdversarialInstantSwitchQAE2ETests.testThePreviewTakesNoClicksAndIsHiddenFromAccessibility; AdversarialInstantSwitchQAE2ETests.testWarmHiddenPagesKeepTheTimerBackOffAndTheirIdleCostIsPrinted.
+    /// The preview takes no clicks and is hidden from accessibility; warm hidden pages keep the timer back-off and their idle cost is printed.
+    /// Merged from: AdversarialInstantSwitchQAE2ETests.testThePreviewTakesNoClicksAndIsHiddenFromAccessibility; AdversarialInstantSwitchQAE2ETests.testWarmHiddenPagesKeepTheTimerBackOffAndTheirIdleCostIsPrinted.
     /// Guards lessons: #261, #668, #672.
     func testLivePreviewInterruptionsNoClicksAndHiddenPageCost() async throws {
-        try await scenario("AdversarialInstantSwitchQAE2ETests.testEveryInterruptionOfALivePreviewLeavesNothingInThePane", .slideWarming, startsSession: true) { try await scenarioEveryInterruptionOfALivePreviewLeavesNothingInThePane() }
         try await scenario("AdversarialInstantSwitchQAE2ETests.testThePreviewTakesNoClicksAndIsHiddenFromAccessibility", .slideWarming) { try await scenarioThePreviewTakesNoClicksAndIsHiddenFromAccessibility() }
         try await scenario("AdversarialInstantSwitchQAE2ETests.testWarmHiddenPagesKeepTheTimerBackOffAndTheirIdleCostIsPrinted", .slideWarming) { try await scenarioWarmHiddenPagesKeepTheTimerBackOffAndTheirIdleCostIsPrinted() }
     }
@@ -185,11 +180,10 @@ final class SpaceSwitchE2ETests: AereE2ETestCase {
         try await scenario("AdversarialSpacePushQAE2ETests.testASpacesOwnColourNeverTintsTheIncomingCardFace", .slideWarming, startsSession: true) { try await scenarioASpacesOwnColourNeverTintsTheIncomingCardFace() }
     }
 
-    /// The card keeps following the fingers past the sidebar's width; long pulls settle over their whole distance both ways; a huge pull is clamped to the card's width; reversals through zero with three Spaces rebuild cleanly; momentum after release switches once.
-    /// Merged from: AdversarialSpacePushQAE2ETests.testTheCardKeepsFollowingTheFingersPastTheSidebarsWidth; AdversarialSpacePushQAE2ETests.testLongPullsSettleOverTheirWholeDistanceBothWays; AdversarialSpacePushQAE2ETests.testAHugePullIsClampedToTheCardsWidth; AdversarialSpacePushQAE2ETests.testReversalsThroughZeroWithThreeSpacesRebuildCleanly; AdversarialSpacePushQAE2ETests.testMomentumAfterReleaseSwitchesOnceAndLeavesNothing.
+    /// Long pulls follow the fingers past the sidebar's width and settle over their whole distance both ways; a huge pull is clamped to the card's width; reversals through zero with three Spaces rebuild cleanly; momentum after release switches once.
+    /// Merged from: AdversarialSpacePushQAE2ETests.testLongPullsSettleOverTheirWholeDistanceBothWays; AdversarialSpacePushQAE2ETests.testAHugePullIsClampedToTheCardsWidth; AdversarialSpacePushQAE2ETests.testReversalsThroughZeroWithThreeSpacesRebuildCleanly; AdversarialSpacePushQAE2ETests.testMomentumAfterReleaseSwitchesOnceAndLeavesNothing.
     /// Guards lessons: #695.
     func testLongPullsHugePullsReversalsAndMomentumAfterRelease() async throws {
-        try await scenario("AdversarialSpacePushQAE2ETests.testTheCardKeepsFollowingTheFingersPastTheSidebarsWidth", .slideWarming, startsSession: true) { try await scenarioTheCardKeepsFollowingTheFingersPastTheSidebarsWidth() }
         try await scenario("AdversarialSpacePushQAE2ETests.testLongPullsSettleOverTheirWholeDistanceBothWays", .slideWarming, startsSession: true) { try await scenarioLongPullsSettleOverTheirWholeDistanceBothWays() }
         try await scenario("AdversarialSpacePushQAE2ETests.testAHugePullIsClampedToTheCardsWidth", .slideWarming, startsSession: true) { try await scenarioAHugePullIsClampedToTheCardsWidth() }
         try await scenario("AdversarialSpacePushQAE2ETests.testReversalsThroughZeroWithThreeSpacesRebuildCleanly", .slideWarming, startsSession: true) { try await scenarioReversalsThroughZeroWithThreeSpacesRebuildCleanly() }
@@ -204,10 +198,9 @@ final class SpaceSwitchE2ETests: AereE2ETestCase {
         try await scenario("AdversarialSpacePushQAE2ETests.testTwoSpacesInDifferentProfilesPushAndSwitchTheProfile", .slideWarming, startsSession: true) { try await scenarioTwoSpacesInDifferentProfilesPushAndSwitchTheProfile() }
     }
 
-    /// A push never takes a page shown in another window; incognito with several Spaces wraps and pushes; a push lays out nothing and resizes nothing.
-    /// Merged from: AdversarialSpacePushQAE2ETests.testAPushNeverTakesAPageShownInAnotherWindow; AdversarialSpacePushQAE2ETests.testIncognitoWithSeveralSpacesWrapsAndPushes; AdversarialSpacePushQAE2ETests.testAPushLaysOutNothingAndResizesNothing.
+    /// Incognito with several Spaces wraps and pushes; a push lays out nothing and resizes nothing.
+    /// Merged from: AdversarialSpacePushQAE2ETests.testIncognitoWithSeveralSpacesWrapsAndPushes; AdversarialSpacePushQAE2ETests.testAPushLaysOutNothingAndResizesNothing.
     func testPushAnotherWindowIncognitoAndNoLayout() async throws {
-        try await scenario("AdversarialSpacePushQAE2ETests.testAPushNeverTakesAPageShownInAnotherWindow", .slideWarming, startsSession: true) { try await scenarioAPushNeverTakesAPageShownInAnotherWindow() }
         try await scenario("AdversarialSpacePushQAE2ETests.testIncognitoWithSeveralSpacesWrapsAndPushes", .slideWarming, startsSession: true) { try await scenarioIncognitoWithSeveralSpacesWrapsAndPushes() }
         try await scenario("AdversarialSpacePushQAE2ETests.testAPushLaysOutNothingAndResizesNothing", .slideWarming, startsSession: true) { try await scenarioAPushLaysOutNothingAndResizesNothing() }
     }

@@ -286,34 +286,7 @@ extension SpaceSwitchE2ETests {
 
     // MARK: 2. Gearing: Zen damped ~1:3 preview curve, asymptotic cap, reversals, momentum
 
-    /// Both the sidebar and page card follow Zen's damped ~1:3 preview curve even on long 490 pt pulls (never raw 1:1),
-    /// and settle smoothly from the damped drag position to full card width.
-    func scenarioTheCardKeepsFollowingTheFingersPastTheSidebarsWidth() async throws {
-        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
-        let (browser, _, _) = try await spaces(3)
-        let c = browser.rootView.container
-        let sidebarWidth = browser.rootView.sidebar.bounds.width
-        let point = sidebarPoint(browser)
-        // 24 events of 20 pt = 490 pt (+ the began half step), well past the sidebar's 252 pt.
-        swipeHeld(window, at: point, step: -20, steps: 24)
-        XCTAssertTrue(browser.spaceSwipe.isTracking)
-        let travel = CGFloat(10 + 24 * 20)
-        XCTAssertGreaterThan(travel, sidebarWidth + 50)
-        let expectedProgress = SpaceSwipeModel.dampedPreviewProgress(travel: travel, width: sidebarWidth)
-        let expectedShift = expectedProgress * sidebarWidth
-        XCTAssertEqual(abs(browser.spaceSlide.progress), expectedProgress, accuracy: 0.002)
-        XCTAssertLessThan(expectedProgress, SpaceSwipeModel.previewMaxFraction)
-        XCTAssertEqual(-browser.rootView.sidebar.swipeOffset, expectedShift, accuracy: 1, "the sidebar uses Zen's damped ~1:3 curve")
-        XCTAssertEqual(-c.spaceOutgoingOffset, expectedShift, accuracy: 1,
-                       "the card moves by the same damped ~1:3 shift (\(expectedShift) pt), never raw \(travel) pt")
-        scroll(window, at: point, dx: 0, phase: 4)
-        browser.spaceSlide.advance(toFraction: 0.5)
-        let mid = -c.spaceOutgoingOffset
-        XCTAssertGreaterThan(mid, expectedShift + 10, "the settle continues smoothly from the damped drag position")
-        browser.spaceSlide.advance(toFraction: 1)
-        assertClean(browser, "long swipe landed")
-    }
-
+    /// Both the sidebar and page card follow Zen's damped ~1:3 preview curve even on long 490 pt pulls (never raw 1:1).
     /// A long pull cancelled by the system springs the card and sidebar back smoothly from their damped drag position;
     /// a long pull released settles over the remaining card distance, never in one frame.
     func scenarioLongPullsSettleOverTheirWholeDistanceBothWays() async throws {
@@ -322,11 +295,20 @@ extension SpaceSwitchE2ETests {
         let c = browser.rootView.container
         let sidebarWidth = browser.rootView.sidebar.bounds.width
         let point = sidebarPoint(browser)
-        let expectedShift = SpaceSwipeModel.dampedPreviewProgress(travel: CGFloat(10 + 24 * 20), width: sidebarWidth) * sidebarWidth
+        // 24 events of 20 pt = 490 pt (+ the began half step), well past the sidebar's 252 pt.
+        let travel = CGFloat(10 + 24 * 20)
+        XCTAssertGreaterThan(travel, sidebarWidth + 50)
+        let expectedProgress = SpaceSwipeModel.dampedPreviewProgress(travel: travel, width: sidebarWidth)
+        XCTAssertLessThan(expectedProgress, SpaceSwipeModel.previewMaxFraction)
+        let expectedShift = expectedProgress * sidebarWidth
         for cancel in [true, false] {
             swipeHeld(window, at: point, step: -20, steps: 24)
+            XCTAssertTrue(browser.spaceSwipe.isTracking)
+            XCTAssertEqual(abs(browser.spaceSlide.progress), expectedProgress, accuracy: 0.002)
+            XCTAssertEqual(-browser.rootView.sidebar.swipeOffset, expectedShift, accuracy: 1, "the sidebar uses Zen's damped ~1:3 curve")
             let held = -c.spaceOutgoingOffset
-            XCTAssertEqual(held, expectedShift, accuracy: 1)
+            XCTAssertEqual(held, expectedShift, accuracy: 1,
+                           "the card moves by the same damped ~1:3 shift (\(expectedShift) pt), never raw \(travel) pt")
             XCTAssertGreaterThan(held, 50)
             XCTAssertLessThan(held, 150)
             scroll(window, at: point, dx: 0, phase: cancel ? 8 : 4)
@@ -335,6 +317,10 @@ extension SpaceSwitchE2ETests {
             let early = -c.spaceOutgoingOffset
             if cancel { XCTAssertLessThan(early, held, "springing back") } else { XCTAssertGreaterThan(early, held - 1, "carrying on") }
             XCTAssertGreaterThan(abs(early - held), 1, "the card moves in the first frames")
+            if !cancel {
+                browser.spaceSlide.advance(toFraction: 0.5)
+                XCTAssertGreaterThan(-c.spaceOutgoingOffset, expectedShift + 10, "the settle continues smoothly from the damped drag position")
+            }
             browser.spaceSlide.advance(toFraction: 1)
             assertClean(browser, cancel ? "cancelled long pull" : "released long pull")
             XCTAssertEqual(browser.currentSpaceID, cancel ? all[0].id : all[1].id)
@@ -379,12 +365,19 @@ extension SpaceSwitchE2ETests {
             XCTAssertTrue(isInPreview(wanted, browser), "round \(round): the Space that way is coming")
             XCTAssertFalse(isInPreview(other, browser), "round \(round): the other Space's page went back")
             XCTAssertNil(other.webView?.superview.flatMap { $0.window }, "round \(round): the other page is not in the window")
+            XCTAssertEqual(c.previewPane.subviews.compactMap { $0 as? WKWebView }.count, 1, "round \(round): one page in the pane, never two")
             XCTAssertEqual(c.spacePreviewOffset * (toPrevious ? -1 : 1) >= 0, true, "round \(round): the incoming side")
             XCTAssertEqual(c.previewPane.frame.minX - c.primaryPane.frame.minX, (toPrevious ? -1 : 1) * cardWidth(browser), accuracy: 1)
         }
         scroll(window, at: point, dx: 0, phase: 8)
         browser.spaceSlide.advance(toFraction: 1)
         assertClean(browser, "after reversals")
+        XCTAssertFalse(c.hasSpacePreview, "after reversals: preview tab")
+        XCTAssertTrue(browser.previewedItemIDs.isEmpty, "after reversals: nothing protected as previewed")
+        for tab in tabs {
+            let cleared = await waitUntil(timeout: 2) { tab.webView?.hasBackdrop != true }
+            XCTAssertTrue(cleared, "after reversals: backdrop given back")
+        }
         XCTAssertEqual(browser.currentSpaceID, all[0].id, "cancelled: still here")
         XCTAssertTrue(isInCard(tabs[0], browser))
     }
@@ -476,29 +469,6 @@ extension SpaceSwitchE2ETests {
             browser.switchToSpace(home.id)
             assertClean(browser, "back home")
         }
-    }
-
-    /// Another window on a different Space of the same profile: a page that is shown there is never taken by a push in
-    /// this window; the incoming side is the card face.
-    func scenarioAPushNeverTakesAPageShownInAnotherWindow() async throws {
-        _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
-        let (browser, all, tabs) = try await spaces(3)
-        let other = try XCTUnwrap(AereAppController.shared.openBrowserWindow())
-        try XCTUnwrap(other.window).contentView?.layoutSubtreeIfNeeded()
-        other.switchToSpace(all[1].id)
-        XCTAssertTrue(isInCard(tabs[1], other), "the page is shown in the other window")
-        let web = try XCTUnwrap(tabs[1].webView)
-        browser.switchToSpace(all[1].id, animated: true)
-        let c = browser.rootView.container
-        XCTAssertTrue(c.hasSpacePush)
-        XCTAssertFalse(c.hasSpacePreview, "not taken: the face comes in")
-        XCTAssertTrue(web.isDescendant(of: other.rootView.container.primaryPane), "the other window still shows it")
-        browser.spaceSlide.advance(toFraction: 0.5)
-        XCTAssertTrue(web.isDescendant(of: other.rootView.container.primaryPane))
-        browser.spaceSlide.advance(toFraction: 1)
-        assertClean(browser, "first window")
-        assertClean(other, "other window")
-        try XCTUnwrap(other.window).close()
     }
 
     /// An incognito window with several Spaces wraps like the others and rubber-bands with one.

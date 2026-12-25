@@ -179,6 +179,30 @@ final class BackupHistoryUnitTests: AereUnitTestCase {
         XCTAssertEqual(date.timeIntervalSince(day(-2)), 0, accuracy: 1)
     }
 
+    /// Its name says a time in the zone the Mac was in: hours ahead of now after a flight.
+    func testWhatARestoreSetAsideInAnotherTimeZoneLosesItToo() async throws {
+        let replaced = root.appendingPathComponent(BackupFiles.replacedPrefix + BackupFiles.timestampName(day(0.6)), isDirectory: true)
+        try FileManager.default.createDirectory(at: replaced, withIntermediateDirectories: true)
+        _ = try await makeDatabase(at: replaced.appendingPathComponent(BackupFiles.databaseName))
+        try FileManager.default.setAttributes([.modificationDate: day(-0.01)], ofItemAtPath: replaced.path)
+        XCTAssertTrue(clear(.since(nil)))
+        XCTAssertEqual(try pages(in: replaced), [])
+    }
+
+    /// Aere quit in the middle of a backup: its folder holds the database, and nothing lists it.
+    func testABackupThatNeverGotDoneGoesAndOneBeingWrittenStays() throws {
+        let old = root.appendingPathComponent(BackupFiles.timestampName(day(-1)) + ".partial", isDirectory: true)
+        let new = root.appendingPathComponent(BackupFiles.timestampName(now) + ".partial", isDirectory: true)
+        for (folder, date) in [(old, day(-1)), (new, day(0.001))] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            // (Written to after the clearing: what counts is when it began.)
+            try FileManager.default.setAttributes([.creationDate: date, .modificationDate: day(0.002)], ofItemAtPath: folder.path)
+        }
+        XCTAssertTrue(clear(.since(nil)))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: old.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: new.path))
+    }
+
     /// A new checksum must not make a damaged backup look sound.
     func testADamagedBackupStaysAsItIs() async throws {
         let backup = try await makeBackup(at: now), database = backup.url.appendingPathComponent(BackupFiles.databaseName)

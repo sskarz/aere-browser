@@ -188,7 +188,7 @@ Machine busy (bench windows on the owner's screen, `/tmp/aere-bench/QUIET` held)
 
 | Test | What it proves |
 |---|---|
-| `testBudgetKeepsTheMostRecentBackgroundTabsLoaded` | flags reach the budget; 8 tabs, N = 3: the 4 least recently used sleep, exactly 3 background tabs stay, title and interaction state kept, no check runs while idle |
+| `testRapidSwitchingDoesNotThrash` | flags reach the budget; 6 tabs, N = 3: the 2 least recently used sleep, exactly 3 background tabs stay, title and interaction state kept; switching among those that stay reloads nothing |
 | `testBudgetAndGlanceAreOffByDefaultUnderTheHostAndWithZero` | off under the host by default and with `=0`; real-app defaults are on |
 | `testASleptTabWakesWithItsScrollAndHistory` | woken tab restores scroll (2200) and goBack returns to the earlier page |
 | `testBackgroundTabsThatFinishLoadingAreBudgeted` | six never-shown background tabs, N = 2: the oldest four sleep once loaded |
@@ -199,7 +199,6 @@ Machine busy (bench windows on the owner's screen, `/tmp/aere-bench/QUIET` held)
 | `testTheBudgetCoversIncognitoWindowsAndKeepsTheirHistoryInMemory` | one LRU across a persistent and an incognito workspace; incognito tab wakes from memory, its workspace has no store |
 | `testNeverShownTabsSurviveTheGlanceRuleAndGoLastUnderTheBudget` | a background-opened never-shown tab is not glance-slept; under the budget shown-once tabs go before it |
 | `testAHungPageDoesNotStopTheGlanceTimerAndLateAnswersAreIgnored` | a real stopped content process (SIGSTOP): the glance timer is re-armed anyway; an answer after the rules went off sleeps nothing |
-| `testRapidSwitchingDoesNotThrash` | 40 quick selections: no sleeps, no reloads (load tokens equal), at most one debounced check afterwards |
 
 Run: `tools/e2e.sh --slot 1 -only-testing:"Aere BrowserE2ETests/PerformanceE2ETests"`.
 

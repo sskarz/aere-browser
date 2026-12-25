@@ -16,7 +16,7 @@ nonisolated final class BrowserTrace: @unchecked Sendable {
 }
 
 /// (M18 Phase 4, credentials stream) The browser sign-ins against a fixture authorization server, through the real
-/// loopback listener, the real token exchange over URLSession and the real refresh actor.
+/// loopback listener, the real token exchange over URLSession.
 extension AgentSettingsE2ETests {
     private func makeFixture() -> AgentOAuthFixture {
         let fixture = AgentOAuthFixture(server: fixtureServer)
@@ -196,88 +196,6 @@ extension AgentSettingsE2ETests {
             XCTAssertEqual(right, 200)
             let replay = try await exchange(verifier: pkce.verifier)
             XCTAssertEqual(replay, 400)
-        }
-    }
-
-    func testRefreshTokensRotateOneRequestAtATime() async throws {
-        let fixture = makeFixture()
-        let profile = UUID()
-        let store = InMemoryAgentCredentialStore()
-        let refresher = AgentOAuthRefresher(store: store, config: { fixture.chatGPTConfig })
-        func save(refresh: String, expiresIn: TimeInterval) async {
-            _ = await store.save(AgentCredential(secret: "access-old", refreshToken: refresh, expiresAt: Date().addingTimeInterval(expiresIn),
-                                                 scopes: ["openid"], metadata: ["email": "keep@example.test"]),
-                                 provider: .chatgpt, account: "default", profileID: profile)
-        }
-
-        try await scenario("many callers on an expired token send exactly one refresh and all get the new token") {
-            fixture.refreshDelay = 0.4
-            await save(refresh: AgentOAuthFixture.refreshToken0, expiresIn: -10)
-            let tokens = try await withThrowingTaskGroup(of: String.self) { group -> [String] in
-                for _ in 0..<8 { group.addTask { try await refresher.accessToken(profileID: profile) } }
-                var all: [String] = []
-                for try await token in group { all.append(token) }
-                return all
-            }
-            XCTAssertEqual(Set(tokens), ["access-1"])
-            XCTAssertEqual(tokens.count, 8)
-            XCTAssertEqual(fixture.tokenRequests(grant: "refresh_token").count, 1)
-            XCTAssertEqual(refresher.refreshRequestCount, 1)
-            XCTAssertEqual(fixture.rotations, 1)
-            let stored = await store.credential(provider: .chatgpt, account: "default", profileID: profile)
-            XCTAssertEqual(stored?.refreshToken, "refresh-1", "the rotated refresh token was saved before any caller got its answer")
-            XCTAssertEqual(stored?.secret, "access-1")
-            XCTAssertEqual(stored?.metadata["email"], "keep@example.test", "metadata survives a refresh")
-            XCTAssertGreaterThan(stored?.expiresAt?.timeIntervalSinceNow ?? 0, 3000)
-        }
-
-        try await scenario("a valid token is returned without any request") {
-            let token = try await refresher.accessToken(profileID: profile)
-            XCTAssertEqual(token, "access-1")
-            XCTAssertEqual(fixture.tokenRequests(grant: "refresh_token").count, 1)
-        }
-
-        try await scenario("the next expiry refreshes again with the rotated token (a stale one would be refused)") {
-            await save(refresh: fixture.currentRefreshToken, expiresIn: 5) // inside the 60 s skew
-            let tokens = try await withThrowingTaskGroup(of: String.self) { group -> [String] in
-                for _ in 0..<5 { group.addTask { try await refresher.accessToken(profileID: profile) } }
-                var all: [String] = []
-                for try await token in group { all.append(token) }
-                return all
-            }
-            XCTAssertEqual(Set(tokens), ["access-2"])
-            XCTAssertEqual(fixture.tokenRequests(grant: "refresh_token").count, 2)
-            XCTAssertEqual(fixture.rotations, 2)
-            let stored = await store.credential(provider: .chatgpt, account: "default", profileID: profile)
-            XCTAssertEqual(stored?.refreshToken, "refresh-2")
-        }
-
-        try await scenario("a refused refresh token is reported and nothing is overwritten") {
-            fixture.refreshDelay = 0
-            await save(refresh: "refresh-stale", expiresIn: -10)
-            do {
-                _ = try await refresher.accessToken(profileID: profile)
-                XCTFail("a stale refresh token must be refused")
-            } catch {
-                XCTAssertEqual(error as? AgentSignInError, .refreshRejected)
-            }
-            let stored = await store.credential(provider: .chatgpt, account: "default", profileID: profile)
-            XCTAssertEqual(stored?.refreshToken, "refresh-stale")
-            // After the failure a later call tries again (nothing is stuck in flight).
-            await save(refresh: fixture.currentRefreshToken, expiresIn: -10)
-            let token = try await refresher.accessToken(profileID: profile)
-            XCTAssertEqual(token, "access-3")
-        }
-
-        await scenario("no sign-in or no refresh token") {
-            do { _ = try await refresher.accessToken(profileID: UUID()); XCTFail("no account") } catch {
-                XCTAssertEqual(error as? AgentSignInError, .noRefreshToken)
-            }
-            _ = await store.save(AgentCredential(secret: "access-only", expiresAt: Date().addingTimeInterval(-5)),
-                                 provider: .chatgpt, account: "default", profileID: profile)
-            do { _ = try await refresher.accessToken(profileID: profile); XCTFail("no refresh token") } catch {
-                XCTAssertEqual(error as? AgentSignInError, .noRefreshToken)
-            }
         }
     }
 }
