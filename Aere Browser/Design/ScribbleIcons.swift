@@ -39,8 +39,8 @@ nonisolated enum ScribbleGlyph: String {
     case minimize
     // (M18) The Agents settings tab (a terminal window with a ">_" prompt).
     case terminal
-    // (2026-12-13) Aere's agent mark, "Ink tap": a dot and the wavy stroke it starts (it replaced the 2026-12-12 pen
-    // nib, which stays as the agent's cursor in the page). The stroke is inked red by the button (`agentTip(in:)`).
+    // (2026-12-24) Aere's agent mark in one color: Cue looking over an edge (`CuePeek`). His card's rule can be inked red
+    // (`agentTip(in:)`).
     case agent
     // (2026-12-12) The Agent pane's add menu: a photo (a framed hill and sun) and a screenshot (a frame's four corners).
     case photo, screenshot
@@ -60,53 +60,17 @@ nonisolated enum ScribbleGlyph: String {
     // (Learn Aere) An index card with its red rule's line and two lines of writing.
     case learn
 
-    /// (2026-12-13) The Ink tap mark's stroke inside `rect`: a short wave leaving the dot, in a 24-unit grid centred
-    /// on `rect` (y-down). The `.agent` glyph strokes it in ink; `agentTip(in:)` is its red ink.
-    /// `seed` gives the hand a little wobble (the Agent button's hello redraws it with new seeds: the line boils).
-    static func agentWave(in rect: CGRect, seed: Int = agentMarkSeed) -> CGPath {
+    /// The red rule of Cue's card in the `.agent` glyph, as a filled shape.
+    static func agentTip(in rect: CGRect) -> CGPath {
         let u = min(rect.width, rect.height) / 24
-        let j = CGFloat(((seed % 5) + 5) % 5 - 2) * 0.3
-        func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: rect.midX + x * u, y: rect.midY + y * u) }
-        let path = CGMutablePath()
-        path.move(to: p(-2.2, 1.2))
-        path.addCurve(to: p(3.9, 0.8), control1: p(0.0, -2.6 + j), control2: p(2.0, -2.6 - j))
-        path.addCurve(to: p(10.6, 0.0), control1: p(5.8, 4.2 - j), control2: p(8.0, 4.2 + j))
+        return agentRule(in: rect).copy(strokingWithWidth: 2.6 * u, lineCap: .butt, lineJoin: .miter, miterLimit: 4)
+    }
+
+    private static func agentRule(in rect: CGRect) -> CGPath {
+        let u = min(rect.width, rect.height) / 24, path = CGMutablePath()
+        path.move(to: CGPoint(x: rect.midX - 7 * u, y: rect.midY - 5 * u))
+        path.addLine(to: CGPoint(x: rect.midX + 7 * u, y: rect.midY - 5 * u))
         return path
-    }
-
-    /// (2026-12-13) The Ink tap's red stroke inside `rect` as a filled shape (the wave stroked at a marker's weight),
-    /// filled with the accent by the Agent button and the page's Ask button.
-    static func agentTip(in rect: CGRect, seed: Int = agentMarkSeed) -> CGPath {
-        let u = min(rect.width, rect.height) / 24
-        return agentWave(in: rect, seed: seed).copy(strokingWithWidth: 3.0 * u, lineCap: .round, lineJoin: .round, miterLimit: 4)
-    }
-
-    /// The seed the sidebar's Agent button draws its mark with (`ScribbleIconButton` seeds from its identifier).
-    static var agentMarkSeed: Int { AereTheme.seed(for: "aere.agentPaneButton") }
-
-    /// The box the sidebar's Agent button draws its glyph in: its 28 pt frame inset by `ScribbleIconButton.glyphInset`.
-    static var agentMarkBox: CGRect {
-        let side = ScribbleIconButton.defaultSide - 2 * ScribbleIconButton.glyphInset
-        return CGRect(x: 0, y: 0, width: side, height: side)
-    }
-
-    /// (2026-12-13, owner: "the ask button doesn't match the branding of the AI button ... they should share the same
-    /// asset") Aere's agent mark as inline SVG markup for page UI (the selection popup's Ask button). It is built from
-    /// the very paths the sidebar's Agent button draws (`.agent` + `agentTip(in:)`, same seed, same stroke weight for
-    /// its size), so there is one nib to change. The ink part strokes `currentColor`; the tip has class `tip` so the
-    /// page CSS can fill it with the accent for light and dark. Double quotes only (it sits in a single-quoted JS string).
-    static func agentMarkSVG() -> String {
-        // Drawn in the very box and stroke the sidebar uses (the scribble's step and wobble are in absolute points, so
-        // generating at another size would give a slightly different nib); the viewBox does the scaling.
-        let box = agentMarkBox
-        let stroke = ScribbleIconButton.defaultLineWidth
-        let ink = svgPathData(ScribbleGlyph.agent.path(in: box, seed: agentMarkSeed))
-        let tip = svgPathData(agentTip(in: box))
-        // Cropped to the mark (about 24 × 8 pt of the 24 pt box) so it reads at text size.
-        return "<svg class=\"nib\" viewBox=\"-0.5 7 25 10\" aria-hidden=\"true\" width=\"20\" height=\"8\">"
-            + "<path d=\"\(ink)\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"\(stroke)\" "
-            + "stroke-linecap=\"round\" stroke-linejoin=\"round\"/>"
-            + "<path class=\"tip\" d=\"\(tip)\"/></svg>"
     }
 
     /// A `CGPath` as SVG path data (`d`), two decimals, locale-independent.
@@ -568,15 +532,19 @@ nonisolated enum ScribbleGlyph: String {
             ScribblePen.stroke(path, CGPoint(x: left + box.width * 0.3, y: mid + box.height * 0.2),
                                CGPoint(x: left + box.width * 0.58, y: mid + box.height * 0.2), seed: seed &+ 3)
         case .agent:
-            // (2026-12-13, footer redesign) Ink tap: a dot where the pen lands and the short wavy stroke it starts. The
-            // dot is three rings drawn tight enough to read as solid ink; the stroke is the same wave `agentTip(in:)`
-            // inks red, so where the glyph is drawn in one colour (a sidebar row, the Command Bar) it still reads.
+            // The card down to the edge, its rule, two eyes (rings drawn tight enough to read as solid ink), the edge.
             let u = min(r.width, r.height) / 24
-            for radius in [3.0, 1.8, 0.7] {
-                path.addEllipse(in: CGRect(x: r.midX + (-8 - radius) * u, y: r.midY + (0.3 - radius) * u,
-                                           width: 2 * radius * u, height: 2 * radius * u))
-            }
-            path.addPath(ScribbleGlyph.agentWave(in: r, seed: seed))
+            func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: r.midX + x * u, y: r.midY + y * u) }
+            path.move(to: p(-8, 8))
+            path.addLine(to: p(-8, -6.6))
+            path.addQuadCurve(to: p(-5.6, -9), control: p(-8, -9))
+            path.addLine(to: p(5.6, -9))
+            path.addQuadCurve(to: p(8, -6.6), control: p(8, -9))
+            path.addLine(to: p(8, 8))
+            path.addPath(ScribbleGlyph.agentRule(in: r))
+            for x in [CGFloat(-3.1), 3.1] { path.addEllipse(in: CGRect(origin: p(x - 0.6, -0.4), size: CGSize(width: 1.2 * u, height: 2.6 * u))) }
+            path.move(to: p(-11, 8))
+            path.addLine(to: p(11, 8))
         case .photo:
             let s = min(r.width, r.height)
             let frame = CGRect(x: r.midX - s * 0.34, y: r.midY - s * 0.26, width: s * 0.68, height: s * 0.52)
@@ -739,7 +707,6 @@ class ScribbleIconButton: ScribbleDrawnButton, HoverTipped {
     var glyph: ScribbleGlyph { didSet { if glyph != oldValue { needsDisplay = true } } }
     var seed = 1 { didSet { if seed != oldValue { needsDisplay = true } } }
     var glyphColor: AereTheme.Swatch = .ink { didSet { if glyphColor != oldValue { needsDisplay = true } } }
-    /// Shared with `ScribbleGlyph.agentMarkSVG()` so the page's agent mark matches the button's.
     nonisolated static let defaultSide: CGFloat = 28
     nonisolated static let glyphInset: CGFloat = 2
     nonisolated static let defaultLineWidth: CGFloat = 1.6
@@ -748,7 +715,7 @@ class ScribbleIconButton: ScribbleDrawnButton, HoverTipped {
     var glyphOutset: CGFloat = 0
     /// (M7) A picture drawn instead of the glyph (an extension's own icon).
     var iconImage: NSImage? { didSet { if iconImage !== oldValue { needsDisplay = true } } }
-    private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
+    private(set) var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
     private var trackingArea: NSTrackingArea?
 
     init(glyph: ScribbleGlyph, identifier: String, label: String) {

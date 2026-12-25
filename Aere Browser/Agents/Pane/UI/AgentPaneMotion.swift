@@ -199,11 +199,15 @@ extension AgentPaneView {
         laid = now
         let leaving = pictured.filter { $0.part.isHidden } + leavingParts
         leavingParts = []
+        // (Cue goes with the edge he looks over.)
+        var edgeFeel: CueFigure.Feel?
+        defer { cue.stand(on: cueLedge, feel: edgeFeel, isResized: !settles) }
         guard settles, before.chat == now.chat, before.frames != now.frames, !onlyTypes(from: before, to: now) else { return }
         let box = ObjectIdentifier(composerCard)
         // The box goes from the middle of a new chat to its place: as far as a panel does.
         let far = abs((before.frames[box]?.maxY ?? 0) - (now.frames[box]?.maxY ?? 0)) > 80 && before.frames[box] != nil && now.frames[box] != nil
         guard let run = InkSettle(in: self, feel: far ? .far : .quiet) else { return }
+        edgeFeel = far ? .far : .quiet
         if before.isNew, !transcript.isHidden { run.fadeIn(transcript) }
         for part in parts {
             guard let frame = now.frames[ObjectIdentifier(part)] else { continue }
@@ -217,7 +221,7 @@ extension AgentPaneView {
             }
         }
         for (part, ghost) in leaving where part.isHidden || part.superview !== self {
-            addSubview(ghost, positioned: .above, relativeTo: transcript)
+            addSubview(ghost, positioned: .above, relativeTo: cue)
             run.leave(ghost)
         }
         run.take(over: partMotion)

@@ -2,20 +2,17 @@
 //  AgentPaneButton.swift
 //  Aere Browser
 //
-//  (2026-12-11, owner: "there is no button that is obvious to me on how to spawn the ai agent stuff") The sidebar
-//  footer's Agent button (`aere.agentPaneButton`), at the left end of the footer's one row: Aere's "Ink tap" mark, a
-//  dot and the red wavy stroke it starts (2026-12-13 footer redesign; before that a pen nib, which stays as the
-//  agent's cursor in the page). A click does what ⇧⌘A does. While the pane is open a red hand-drawn underline sits
-//  under it (accessibility value "open" / "closed").
+//  The sidebar footer's Agents button (`aere.agentPaneButton`), at the left end of the footer's one row: Cue looking over an
+//  edge (`CueButtonView` has what he does for the pointer, a press, the open pane and what the agents are doing). A click does
+//  what ⇧⌘A does. Accessibility value "open" / "closed"; what waits for the person is its help.
 //
-//  Until the pane has been opened once (`aere.agentPane.everOpened`), the button says hello once per launch, in the
-//  first window that shows it: the mark boils (its scribble is redrawn with a new seed a few times a second) and pops, for about
-//  two seconds, then it goes still. Reduce Motion and the XCTest host never start it.
+//  (2026-12-11, owner: "there is no button that is obvious to me on how to spawn the ai agent stuff") Until the pane has been
+//  opened once (`aere.agentPane.everOpened`), he says hello once per launch, in the first window that shows him: he comes up,
+//  looks round and goes down again. Reduce Motion and the XCTest host never start it. (2026-12-24, owner) Until then the
+//  mark was "Ink tap", a dot and a red stroke.
 //
 
 import AppKit
-import QuartzCore
-import SwiftUI
 
 final class AgentPaneButton: ScribbleIconButton {
     static let everOpenedKey = "aere.agentPane.everOpened"
@@ -25,26 +22,22 @@ final class AgentPaneButton: ScribbleIconButton {
         didSet {
             guard isPaneOpen != oldValue else { return }
             setAccessibilityValue(isPaneOpen ? "open" : "closed")
-            glyphColor = isPaneOpen ? .ink : .inkSecondary
             if isPaneOpen { stopHello() }
-            needsDisplay = true
+            peek.isSelected = isPaneOpen
         }
     }
 
+    let peek = CueButtonView()
     /// Tests: whether the hello is running.
-    var isSayingHello: Bool { helloTimer != nil }
-    private var helloTimer: Timer?
-    private var helloStart: CFTimeInterval = 0
-    private var baseSeed = 0
+    var isSayingHello: Bool { hello != nil }
+    private var hello: DispatchWorkItem?
     private static var saidHelloThisLaunch = false
-    static let helloDuration: CFTimeInterval = 2.2
 
     init() {
         super.init(glyph: .agent, identifier: "aere.agentPaneButton", label: "Agent")
-        baseSeed = seed
         toolTip = "Ask an agent (⇧⌘A)"
-        glyphColor = .inkSecondary
         setAccessibilityValue("closed")
+        addSubview(peek)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -82,69 +75,65 @@ final class AgentPaneButton: ScribbleIconButton {
         }
     }
 
+    /// Comes up, looks left and right, blinks, and goes down again.
     private func startHello() {
-        guard !Self.saidHelloThisLaunch, helloTimer == nil, window?.isVisible == true, !isHiddenOrHasHiddenAncestor,
-              !isPaneOpen else { return }
+        guard !Self.saidHelloThisLaunch, hello == nil, window?.isVisible == true, !isHiddenOrHasHiddenAncestor, !isPaneOpen else { return }
         Self.saidHelloThisLaunch = true
-        helloStart = CACurrentMediaTime()
-        // Line boil at ~8 fps (hand-drawn animation runs "on twos"), cheaper than a 30 fps clock.
-        let timer = Timer(timeInterval: 1.0 / 8, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.tickHello() }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        helloTimer = timer
-        tickHello()
+        sayHello([(0, { $0.isHovered = true }), (0.5, { $0.figure.look(-1, 0) }), (0.55, { $0.figure.look(1, 0) }),
+                  (0.55, { $0.figure.look(0, 0); $0.figure.blink() }), (0.6, { _ in })])
     }
 
-    private func tickHello() {
-        let t = CACurrentMediaTime() - helloStart
-        guard t < Self.helloDuration, motionAllowed else { stopHello(); return }
-        seed = baseSeed &+ Int(t * 8) &+ 1
-        needsDisplay = true
+    private func sayHello(_ steps: [(wait: TimeInterval, move: (CueButtonView) -> Void)]) {
+        guard let step = steps.first else { return stopHello() }
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.motionAllowed else { self?.stopHello(); return }
+                // (The pointer is there: he is with the person already.)
+                if !self.isHovering { step.move(self.peek) }
+                self.sayHello(Array(steps.dropFirst()))
+            }
+        }
+        hello = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + step.wait, execute: work)
     }
 
     private func stopHello() {
-        helloTimer?.invalidate()
-        helloTimer = nil
-        if seed != baseSeed { seed = baseSeed }
-        needsDisplay = true
+        guard hello != nil else { return }
+        hello?.cancel()
+        hello = nil
+        peek.isHovered = isHovering
     }
 
-    /// The mark's red stroke, in the same box the glyph is drawn in (`ScribbleIconButton.draw`).
-    private func inkTip(_ ctx: CGContext) {
-        let sink: CGFloat = isHighlighted ? 1 : 0
-        let box = bounds.insetBy(dx: Self.glyphInset, dy: Self.glyphInset).offsetBy(dx: sink, dy: sink)
-        ctx.addPath(ScribbleGlyph.agentTip(in: box, seed: seed))
-        let swatch = isEnabled ? AereTheme.Swatch.accent : AereTheme.Swatch.inkFaint
-        ctx.setFillColor(swatch.cgColor(dark: AereTheme.Swatch.isDark(effectiveAppearance)))
-        ctx.fillPath()
+    // MARK: What the agents are doing
+
+    private var lastFinish: Date?
+
+    /// (An agent that has just finished makes him happy for a moment.)
+    func show(_ agents: ProjectSectionModel.Agents) {
+        peek.agents = agents.needYou > 0 ? .needYou : agents.isWorking ? .working : .resting
+        let help = agents.needYou > 0 ? "\(agents.needYou) waiting for you" : nil
+        if accessibilityHelp() != help { setAccessibilityHelp(help) }
+        guard let finish = agents.lastFinish, finish > lastFinish ?? .distantPast else { return }
+        lastFinish = finish
+        if Date().timeIntervalSince(finish) < CueButtonView.happyLength { peek.celebrate() }
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return super.draw(dirtyRect) }
-        if let helloTimer, helloTimer.isValid {
-            // The mark pops: the whole glyph swells a little and settles (scale about the centre).
-            let t = CACurrentMediaTime() - helloStart
-            let wave = sin(min(1, t / Self.helloDuration) * .pi * 3) * (1 - t / Self.helloDuration)
-            let scale = 1 + 0.12 * CGFloat(max(0, wave))
-            ctx.saveGState()
-            ctx.translateBy(x: bounds.midX, y: bounds.midY)
-            ctx.scaleBy(x: scale, y: scale)
-            ctx.translateBy(x: -bounds.midX, y: -bounds.midY)
-            super.draw(dirtyRect)
-            inkTip(ctx)
-            ctx.restoreGState()
-        } else {
-            super.draw(dirtyRect)
-            inkTip(ctx)
-        }
-        guard isPaneOpen else { return }
-        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let mark = NSRect(x: bounds.minX + 6, y: bounds.maxY - 4, width: bounds.width - 12, height: 3)
-        ctx.addPath(ScribblePen.underline(in: mark, seed: baseSeed &+ 5).cgPath)
-        ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
-        ctx.setLineWidth(AereTheme.line)
-        ctx.setLineCap(.round)
-        ctx.strokePath()
+    // MARK: The pointer
+
+    override func refreshHoverForCapture() {
+        super.refreshHoverForCapture()
+        if isHovering { hello?.cancel(); hello = nil }
+        if hello == nil { peek.isHovered = isHovering && isEnabled }
     }
+
+    override var isEnabled: Bool { didSet { peek.isEnabled = isEnabled } }
+
+    override func layout() {
+        super.layout()
+        peek.frame = NSRect(x: ((bounds.width - CuePeek.box.width) / 2).rounded(), y: ((bounds.height - CuePeek.box.height) / 2).rounded(),
+                            width: CuePeek.box.width, height: CuePeek.box.height)
+    }
+
+    /// Cue is the whole of it. (AppKit draws a button again whenever its press begins, ends or leaves it.)
+    override func draw(_ dirtyRect: NSRect) { peek.isPressed = isHighlighted }
 }

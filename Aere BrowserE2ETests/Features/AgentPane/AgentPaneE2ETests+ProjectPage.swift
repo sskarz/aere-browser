@@ -72,11 +72,13 @@ extension AgentPaneE2ETests {
         let pane = try XCTUnwrap(controller.agentPaneController.view)
         XCTAssertTrue(pane.titleLabel.isHidden || pane.titleLabel.stringValue.isEmpty, "the pane's own title row is gone")
 
-        // Empty: the 56 pt stamp, the 28 pt name, "Coordinator · <agent>" and a 640 pt composer.
+        // Empty: the 28 pt heading, Cue on a 640 pt composer.
         XCTAssertFalse(pane.projectHero.isHidden)
-        XCTAssertEqual(pane.projectHero.stamp.frame.width, 56)
         XCTAssertEqual(pane.projectHero.nameLabel.font?.pointSize, 28)
-        XCTAssertEqual(pane.projectHero.agentLabel.stringValue, "Coordinator · Claude Code")
+        XCTAssertEqual(pane.projectHero.nameLabel.stringValue, "What\u{2019}s next for Aere Docs?")
+        let ledge = try XCTUnwrap(pane.cueLedge)
+        XCTAssertEqual(ledge.point, CGPoint(x: pane.composerCard.frame.midX, y: pane.composerCard.frame.minY))
+        XCTAssertGreaterThan(ledge.point.y - ledge.up, pane.projectHero.frame.maxY, "under the heading")
         XCTAssertEqual(pane.composer.placeholder, "What should we work on in Aere Docs?")
         XCTAssertEqual(pane.composerCard.frame.width, 640, accuracy: 1)
         XCTAssertNotNil(driver.findView(identifier: "aere.project.empty.changeInContext", in: window))

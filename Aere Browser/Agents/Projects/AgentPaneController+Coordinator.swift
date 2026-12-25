@@ -200,8 +200,7 @@ extension AgentPaneController {
             return
         }
         guard let chat else {
-            pane.projectPage = .init(name: project.name, icon: project.icon,
-                                     agent: project.coordinator.map { AereAgent(kind: $0).displayName } ?? "", isCoordinator: true,
+            pane.projectPage = .init(name: project.name, icon: project.icon, isCoordinator: true,
                                      folderLine: Self.folderLine(of: project), isArchived: project.isArchived)
             switch openingPage {
             case _ where project.isArchived: pane.composer.placeholder = "This project is archived. Unarchive it to carry on."
@@ -221,9 +220,7 @@ extension AgentPaneController {
             }
             return
         }
-        let agent = chat.isCoordinator ? chat.choice.displayName
-            : (ProjectSpaces.coordinator(in: space)?.choice.displayName ?? project.coordinator.map { AereAgent(kind: $0).displayName } ?? "")
-        pane.projectPage = .init(name: project.name, icon: project.icon, agent: agent, isCoordinator: chat.isCoordinator,
+        pane.projectPage = .init(name: project.name, icon: project.icon, isCoordinator: chat.isCoordinator,
                                  folderLine: Self.folderLine(of: project), isArchived: project.isArchived)
         if project.isArchived {
             pane.composer.placeholder = "This project is archived. Unarchive it to carry on."
@@ -282,7 +279,7 @@ extension AgentPaneController {
 
     private func refreshThreadPage(_ pane: AgentPaneView) {
         guard let chat, let project = AereProjects.project(chat.projectSpaceID) else { return }
-        pane.projectPage = .init(name: project.name, icon: project.icon, agent: "", isCoordinator: false, folderLine: "",
+        pane.projectPage = .init(name: project.name, icon: project.icon, isCoordinator: false, folderLine: "",
                                  isArchived: project.isArchived)
         pane.composer.setAccessibilityLabel("Reply in \(BrowserWindowController.threadTitle(chat))")
         if project.isArchived {

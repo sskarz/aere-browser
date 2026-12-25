@@ -34,6 +34,9 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
     let transcript = AgentPaneTranscriptView(frame: .zero)
     let composerCard = AgentPaneComposerView(frame: .zero)
     private let waitingLabel = ScribbleLabels.body("", size: 11.5)
+    /// Cue, over the box, as in a chat of this Mac's (not in a thread).
+    let cue = CuePerchView()
+    private var lastFinish: Date?
     private let emptyLabel = SettingsText.wrapping(ScribbleLabels.body("", size: 13))
     private(set) var card: AgentPanePermissionCard?
     /// A question takes the message box's place while the box is empty (`AgentPaneView.questionTakesBox`).
@@ -97,7 +100,13 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         transcript.onOpenLink = { [weak self] url in self?.openLink(url) }
         transcript.onCardAction = { [weak self] card, action in self?.pressed(card, action) }
         transcript.onCardWords = { [weak self] card, words in self?.press { id, chat in .card(id: id, chat: chat, card: card.id, action: nil, words: words) } }
-        [transcript, emptyLabel, waitingLabel, composerCard].forEach(addSubview)
+        cue.isHidden = isThread
+        cue.pen = { [weak self] in
+            guard let self, !self.transcript.working.isHidden else { return nil }
+            return self.cue.convert(AgentPaneWorkingView.penPoint, from: self.transcript.working)
+        }
+        cue.caret = { [weak self] in self.flatMap { $0.composerCard.textView.caret(in: $0.cue) } }
+        [transcript, cue, emptyLabel, waitingLabel, composerCard].forEach(addSubview)
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: RemoteMachineLink.chatDidChange, object: nil, queue: .main) { [weak self] note in
             let key = note.userInfo?["chat"] as? UUID, change = note.userInfo?["change"] as? RemoteChatChange
@@ -297,6 +306,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         if isRunning, let state {
             if turn == nil || turn?.number != state.turn { turn = (state.turn, Date().addingTimeInterval(-min(max(0, state.turnSeconds ?? 0), 864_000))) }
         } else {
+            if turn != nil, state.flatMap({ RemoteIn.status($0.status) }) == .ready { lastFinish = Date() }
             turn = nil
         }
         refreshWorking()
@@ -360,6 +370,8 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
     }
 
     private func refreshWorking() {
+        cue.show(isOn ? shown.flatMap { RemoteIn.status($0.state.status) } : nil, finish: lastFinish,
+                 chat: place.map { AnyHashable($0.chat ?? $0.project) })
         let status = shown?.state.status, holds = shown?.state.ask.map { $0.holdsTurn ?? true } ?? false
         if !isOn {
             transcript.setWorking(phrase: nil, seconds: nil)
@@ -520,6 +532,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         composerCard.offersSendWhileRunning = composerCard.isTurnRunning && !composerCard.textView.string.isEmpty
         composerCard.needsLayout = true
         needsLayout = true
+        cue.typed()
         lookedAt()
     }
 
@@ -529,6 +542,20 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
 
     /// Everything under the transcript: the box, a card, what waits.
     var controlsRect: NSRect { NSRect(x: 0, y: transcript.frame.maxY, width: bounds.width, height: max(0, bounds.height - transcript.frame.maxY)) }
+
+    /// Cue looks over the card, else over the box.
+    private func placeCue(x: CGFloat, bottom: inout CGFloat) {
+        guard !isThread else { return }
+        let isResized = cue.frame.size != bounds.size
+        cue.frame = bounds
+        var ledge: CuePerchView.Ledge?
+        if card != nil || !composerCard.isHidden, bottom > 90 + CuePerchView.room {
+            let top = card.map { $0.frame.minY + $0.sheetRect.minY } ?? composerCard.frame.minY
+            ledge = .init(point: CGPoint(x: x, y: top))
+            bottom = min(bottom, top - 8 - CuePerchView.room)
+        }
+        cue.stand(on: ledge, feel: isResized ? nil : .quiet, isResized: isResized)
+    }
 
     override func layout() {
         super.layout()
@@ -546,13 +573,16 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         }
         if !waitingLabel.isHidden {
             let height = AgentPaneRowView.textHeight(waitingLabel, width: width - 12)
-            waitingLabel.frame = NSRect(x: x + 6, y: bottom - height, width: width - 12, height: height)
+            // (Beside Cue.)
+            let left: CGFloat = isThread ? 6 : 96
+            waitingLabel.frame = NSRect(x: x + left, y: bottom - height, width: width - left - 6, height: height)
             bottom -= height + 6
         }
         if let card {
             card.frame = card.frame(over: NSRect(x: x, y: 0, width: width, height: bottom))
             bottom = card.frame.minY
         }
+        placeCue(x: x + 54, bottom: &bottom)
         transcript.column = .init(x: x, width: width)
         transcript.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(0, bottom))
         let lines = AgentPaneRowView.textHeight(emptyLabel, width: min(width, 380))

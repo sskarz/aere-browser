@@ -1,8 +1,8 @@
 # Cue: voice control (experimental, 2026-12-18)
 
-The mascot is Cue, a little index card with a red top rule (owner's pick from the animated mockups, project files
-`voice-mascot/v2/`; it was first drawn as an ink drop with a quill, "Plume", which was dropped). Stills of each pose
-in light and dark, drawn offscreen from `CueMascotView`: [`cue-mascot/`](cue-mascot/poses.png).
+The mascot is Cue, a little index card with eyes. Since 2026-12-24 he is drawn as on the Aere Agents icon, the same Cue as in
+the agents' chats ([cue-mascot.md](cue-mascot.md)); before that the voice helper had a wider card of its own, which the stills
+in [`cue-mascot/`](cue-mascot/poses.png) still show.
 
 Cue is Aere's voice helper: hold ⌃⌥ (or click the little index card at the page card's bottom-left corner), say a command,
 let go. It is experimental, off by default, and only on while **Settings ▸ AI ▸ Use on-device AI** and
@@ -19,7 +19,7 @@ asks before anything that could be final and hands bigger asks to the person's o
 | --- | --- | --- |
 | `resting` | eyes closed, a slow sway (still under Reduce Motion and tests) | none |
 | `listening` | eyes open, the words scribble onto its lines | the words so far, as they are heard |
-| `thinking` | eyes up, the card flips | the words |
+| `thinking` | eyes up, the card turns round | the words |
 | `done` | happy eyes, a red check stamp | what it did ("New Tab", "Switched to Work", "Stopped") |
 | `asking` | eyes open, words on its lines | "Press “Buy now”? Return: yes · Esc: no" |
 | `confused` / `failed` | tilted, a red “?” | why, in plain words |

@@ -1,0 +1,288 @@
+//
+//  AgentPaneCue.swift
+//  Aere Browser
+//
+//  (2026-12-24, docs/features/cue-mascot.md) Cue in a chat: he looks over the top edge of the message box, or of whatever
+//  stands on it (a card that asks something, the plan, what waits). Large in a new chat, between its heading and the box;
+//  the box takes him along when the first message goes. He shows what the agent does:
+//
+//    at rest     looks at what is being typed, or at the pointer when it is near; asleep after a while
+//    at work     looks at the pen of the working line
+//    needs you   comes up with a red "!" and looks at the question
+//    done        happy eyes and a red check, for a moment
+//    stopped     a red "?"
+//    another chat  goes down and comes up again
+//
+//  His view covers the pane under its boxes and takes no clicks. Nothing of him moves by itself: what he does later (sleep,
+//  blink, stop being happy) is one work item each.
+//
+
+import AppKit
+
+final class CuePerchView: CueStageView {
+    enum Mood: String { case rest, work, ask = "needs you", done, stuck }
+
+    /// What he looks over.
+    struct Ledge: Equatable {
+        /// The middle of him, on the edge.
+        var point: CGPoint
+        /// In a new chat; `isLarge`: in one that fills the page.
+        var isNew = false
+        var isLarge = false
+        /// Nothing hides him: he stands under the heading (a new chat with no box yet).
+        var isWhole = false
+
+        var scale: CGFloat { isNew ? (isLarge ? 1.12 : 0.95) : 0.6 }
+        /// How much of him shows over the edge.
+        var up: CGFloat { isWhole ? CueArt.size.height * scale : isLarge ? 75 : 64 }
+    }
+
+    /// The room he needs over a box in a chat, beside what the chat leaves free under its last line anyway.
+    static let room: CGFloat = 30
+    /// The room between a new chat's heading and its box.
+    static func newRoom(isLarge: Bool) -> CGFloat { Ledge(point: .zero, isNew: true, isLarge: isLarge).up + 28 }
+    static let happyLength: TimeInterval = 2.4
+    static let sleepsAfter: TimeInterval = 8
+    private static let duckLength: TimeInterval = 0.15
+    private static let blinkEvery: TimeInterval = 4.2
+    /// Behind the edge, out of sight.
+    private static let under: CGFloat = -14
+
+    private(set) var ledge: Ledge?
+    private(set) var isAsleep = false
+    var mood: Mood { isHappy ? .done : agentMood }
+    private var agentMood = Mood.rest
+    private var isHappy = false
+    private var isDucked = false
+    private var chat: AnyHashable?
+    private var stoodFor: AnyHashable?
+    private var lastFinish: Date?
+
+    /// Where the pen of the working line is, and the caret in a box with words in it (in this view).
+    var pen: () -> CGPoint? = { nil }
+    var caret: () -> CGPoint? = { nil }
+    private var pointer: CGPoint?
+    private var pointerArea: NSTrackingArea?
+
+    private enum Later: Hashable { case calm, sleep, blink, comeUp }
+    private var later: [Later: DispatchWorkItem] = [:]
+    private var lastStir = Date.distantPast
+
+    init() {
+        super.init(castsShadow: true)
+        figure.rise(to: Self.under, feel: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    // MARK: What the agent does
+
+    /// `finish`: when the chat's last turn ended well.
+    func show(_ status: AgentPaneChatStatus.Kind?, finish: Date?, chat: AnyHashable?) {
+        let isSame = chat == self.chat
+        self.chat = chat
+        let new: Mood = switch status {
+        case .working, .waiting: .work
+        case .needsYou: .ask
+        case .failed: .stuck
+        case .starting, .ready, .resting, .ended, nil: .rest
+        }
+        let finished = finish.map { $0 > lastFinish ?? .distantPast } ?? false
+        lastFinish = isSame ? finish ?? lastFinish : finish
+        guard new != agentMood || !isSame || finished else { return }
+        let celebrates = finished && new == .rest && isSame && finish.map { Date().timeIntervalSince($0) < Self.happyLength } == true
+        agentMood = new
+        if celebrates || new != .rest || !isSame { setHappy(celebrates) }
+        stir()
+        pose()
+    }
+
+    private func setHappy(_ on: Bool) {
+        isHappy = on
+        cancel(.calm)
+        guard on else { return }
+        plan(.calm, in: Self.happyLength) { cue in
+            cue.isHappy = false
+            cue.stir()
+            cue.pose()
+        }
+    }
+
+    // MARK: Where he stands
+
+    /// `feel`: how the edge itself goes there (nil: it is there at once).
+    func stand(on new: Ledge?, feel: CueFigure.Feel?, isResized: Bool) {
+        let old = ledge, isOther = stoodFor != chat && !(old?.isNew == true && new?.isNew == true)
+        stoodFor = chat
+        ledge = new
+        guard let new else {
+            if old != nil { pose() }
+            return
+        }
+        // Another chat: he goes down and comes up in it. (Where he can't move, he is just there.)
+        let swaps = isOther && old != nil && feel == nil && !isResized && figure.canMove
+        let isMoved = old.map { $0.point != new.point || $0.scale != new.scale } ?? true
+        if isMoved || old?.isWhole != new.isWhole {
+            if swaps || old == nil { figure.rise(to: Self.under, feel: nil) }
+            figure.cut(at: new.isWhole ? nil : 3)
+            figure.stand(at: new.point, scale: new.scale, feel: old == nil ? nil : feel)
+        }
+        if swaps {
+            isDucked = !isMoved
+            cancel(.comeUp)
+            if isDucked {
+                plan(.comeUp, in: Self.duckLength) { cue in
+                    cue.isDucked = false
+                    cue.pose()
+                    cue.figure.blink()
+                }
+            }
+        }
+        guard old != new || swaps else { return watch() }
+        pose()
+        if swaps, isMoved { figure.blink() }
+    }
+
+    // MARK: Poses
+
+    private func pose() {
+        figure.fadeIfReduced()
+        let mood = mood
+        guard let ledge, !isDucked else { return figure.rise(to: Self.under, feel: .quiet) }
+        let sleeps = isAsleep && mood == .rest && !ledge.isNew
+        let up: CGFloat = switch mood {
+        case .rest: sleeps ? 33 : 36
+        case .work: 41
+        case .ask: 52
+        case .done: 50
+        case .stuck: 44
+        }
+        figure.rise(to: ledge.isNew ? ledge.up : up)
+        let tilt: CGFloat = switch mood {
+        case .rest: sleeps ? -9 : -6
+        case .work: -1
+        case .ask: 3
+        case .done: -4
+        case .stuck: 6
+        }
+        figure.show(.init(eyes: mood == .done ? .happy : sleeps ? .shut : .open, tilt: tilt, isStamped: mood == .done,
+                          mark: mood == .ask ? .bang : mood == .stuck ? .question : nil))
+        planBlink()
+        watch()
+    }
+
+    /// Where he looks.
+    private func watch() {
+        guard let ledge, !isDucked else { return }
+        switch mood {
+        case .work:
+            if let pen = pen() { return figure.look(at: pen) }
+        case .ask:
+            // At the answer under the pointer, else at the question.
+            guard let pointer, pointer.y > ledge.point.y, figure.canMove else { return figure.look(0.35, 0.9) }
+            return figure.look(at: pointer)
+        case .rest where !isAsleep || ledge.isNew:
+            if let caret = caret() { return figure.look(at: caret) }
+            if let pointer, isNear(pointer), figure.canMove { return figure.look(at: pointer) }
+        case .rest, .done, .stuck: break
+        }
+        figure.look(0, 0)
+    }
+
+    private func isNear(_ point: CGPoint) -> Bool {
+        guard let ledge else { return false }
+        return hypot(point.x - ledge.point.x, point.y - ledge.point.y) < (ledge.isNew ? 900 : 190)
+    }
+
+    // MARK: Awake and asleep
+
+    /// Something is going on by him: he is awake, for a while.
+    func stir() {
+        lastStir = Date()
+        if isAsleep {
+            isAsleep = false
+            pose()
+        }
+        if later[.sleep] == nil { planSleep(in: Self.sleepsAfter) }
+    }
+
+    /// Something was typed.
+    func typed() {
+        stir()
+        watch()
+    }
+
+    private func planSleep(in wait: TimeInterval) {
+        guard agentMood == .rest, isOnStage else { return }
+        plan(.sleep, in: wait) { cue in
+            guard cue.agentMood == .rest, !cue.isAsleep else { return }
+            let left = Self.sleepsAfter - Date().timeIntervalSince(cue.lastStir)
+            guard left <= 0.1 else { return cue.planSleep(in: left) }
+            cue.isAsleep = true
+            cue.pose()
+        }
+    }
+
+    private func planBlink() {
+        guard mood == .work, figure.canMove else { return cancel(.blink) }
+        guard later[.blink] == nil else { return }
+        plan(.blink, in: Self.blinkEvery) { cue in
+            cue.figure.blink()
+            cue.planBlink()
+        }
+    }
+
+    /// He may change by himself (not in a test, unless it asks for motion).
+    private var isOnStage: Bool {
+        window != nil && (AereMotion.durationOverride.map { $0 > 0 } ?? !AereLaunchOptions.current.isXCTestHost)
+    }
+
+    private func cancel(_ what: Later) { later.removeValue(forKey: what)?.cancel() }
+
+    private func plan(_ what: Later, in wait: TimeInterval, _ action: @escaping (CuePerchView) -> Void) {
+        cancel(what)
+        let item = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.later[what] = nil
+                action(self)
+            }
+        }
+        later[what] = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + wait, execute: item)
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            stir()
+            planBlink()
+        } else {
+            cancel(.sleep)
+            cancel(.blink)
+        }
+    }
+
+    // MARK: The pointer
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        guard pointerArea == nil else { return }
+        let area = NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil)
+        addTrackingArea(area)
+        pointerArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        pointer = point
+        guard figure.canMove else { return }
+        if isNear(point) { stir() }
+        watch()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        pointer = nil
+        watch()
+    }
+}

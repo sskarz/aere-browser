@@ -574,6 +574,7 @@ final class SidebarView: FlippedDrawnView {
         self.content = content
         favoritesGrid.setTiles(content.favorites, selectedID: content.selectedID, settles: sameSpace && settlesChanges)
         projectSection.apply(content.project, settles: sameSpace && settlesChanges)
+        agentButton.show(content.project?.agents ?? .init())
 
         // Rows are reused by tab identity, so their ObservationLoops survive unrelated changes.
         var existingTabs: [ObjectIdentifier: TabRowView] = [:]

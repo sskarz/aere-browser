@@ -2208,6 +2208,10 @@ final class AgentPaneController {
     /// The working mark under the last row: what the agent does now and the seconds so far.
     private func refreshWorking() {
         guard let pane = view else { return }
+        defer {
+            pane.cue.show(chat.map { status(of: $0).kind }, finish: chat.flatMap { $0.lastTurnWentWell ? $0.lastTurnEndedAt : nil },
+                          chat: chat.map { AnyHashable(ObjectIdentifier($0)) })
+        }
         if let chat, chat.phase == .waiting {
             // (Project Spaces, step 1) The message waits for a slot.
             pane.transcript.setWorking(phrase: AgentRunSlots.shared.isHeldByMemory ? "waiting for memory to free up"

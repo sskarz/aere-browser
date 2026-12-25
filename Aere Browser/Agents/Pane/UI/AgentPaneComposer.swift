@@ -243,6 +243,15 @@ final class AgentPaneComposerTextView: NSTextView {
         super.didChangeText()
         needsDisplay = true
     }
+
+    /// Where something is being typed, in `view`: the caret of a box with words and the keyboard in it.
+    func caret(in view: NSView) -> CGPoint? {
+        guard !string.isEmpty, let window, window.firstResponder === self else { return nil }
+        let onScreen = firstRect(forCharacterRange: NSRange(location: selectedRange().upperBound, length: 0), actualRange: nil)
+        guard onScreen.height > 0 else { return nil }
+        let rect = window.convertFromScreen(onScreen)
+        return view.convert(CGPoint(x: rect.midX, y: rect.midY), from: nil)
+    }
 }
 
 /// A round button with a drawn glyph: + (add), ↑ (send, ink), ■ (stop, red ring).

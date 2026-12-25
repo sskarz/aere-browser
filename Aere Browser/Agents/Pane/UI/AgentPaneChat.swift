@@ -639,6 +639,8 @@ final class AgentPaneChat {
     }
     /// (Project Spaces, step 2) When the last turn ended (the inbox sorts by it).
     private(set) var lastTurnEndedAt: Date?
+    /// It ended because the agent was done, with nothing gone wrong.
+    private(set) var lastTurnWentWell = false
     /// (Project Spaces, step 2) Says whether the person is looking at this chat now (set by the pane).
     var isOnScreen: () -> Bool = { false }
     /// (Project Spaces, step 3) Messages from the coordinator (or a hand-off) waiting until the chat can take them, oldest first.
@@ -3044,6 +3046,7 @@ final class AgentPaneChat {
         lastTurnEndedAt = Date()
         // An agent may also say what went wrong and then end its turn as usual.
         if case .failed(let why) = outcome { turnProblem = why } else if outcome == .finished, case .notice(let why, true)? = entries.last?.kind { turnProblem = why } else { turnProblem = nil }
+        lastTurnWentWell = outcome == .finished && turnProblem == nil
         if outcome == .finished, backgroundTasks > 0, projectSpaceID != nil, !isCoordinator {
             backgroundHold = .waiting
             // What comes out of the background is news of its own, also when this turn reported.

@@ -323,9 +323,14 @@ enum ToastMotion {
     /// A bitmap of `rect` of `view` (its drawing and its subviews).
     static func snapshot(_ view: NSView, rect: NSRect) -> CGImage? {
         guard rect.width >= 1, rect.height >= 1, let rep = view.bitmapImageRepForCachingDisplay(in: rect) else { return nil }
+        isPicturing = true
+        defer { isPicturing = false }
         view.cacheDisplay(in: rect, to: rep)
         return rep.cgImage
     }
+
+    /// A picture is being taken: a view that is only layers draws itself (`CueStageView`).
+    private(set) static var isPicturing = false
 }
 
 // MARK: - Marks
