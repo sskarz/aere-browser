@@ -35,7 +35,8 @@ Reduce Motion: things fade (at most 0.1 s), nothing moves.
 - **Ghosts** are pictures (`InkPicture`), take no clicks and are hidden from accessibility. A web page can't be pictured: its
   live view fades over what comes next, as in the tab blend.
 - **Past its mark** a panel stretches the few points to the card's edge, so no paper shows beside it.
-- **Lists:** `InkRows` for table views, `InkPlaces` for a few views that a change makes anew, known by what they stand for.
+- **Lists:** `InkRows` for table views, `InkPlaces` for a few views that a change makes anew, known by what they stand for,
+  `MachineCurtain` for a block of rows that folds (the sidebar's machines).
 - **Where it is wired:** `ProjectDeskView.settling`, `ProjectThreadsPanel.swapping`, `WebViewHostContainerView.fading`,
   `SidebarMotion.swift` and `AgentPaneMotion.swift` (both compare one layout with the last, so a new part moves without a call).
 - **Gates:** `ToastMotion.plan(for:)`: none in the test host without `AereMotion.durationOverride`, nor in a window out of sight.

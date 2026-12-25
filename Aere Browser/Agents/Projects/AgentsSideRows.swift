@@ -19,6 +19,8 @@ final class AgentsSideRowView: FlippedDrawnView, InlineRenamableRow {
         /// (Your Machines) By its raw kind: another machine may have one this Aere doesn't know.
         case logo(String)
         case archive
+        /// (Your Machines) "Show more": its chevron points down, and up once they are all there.
+        case more(isOpen: Bool)
     }
 
     static let height: CGFloat = 32
@@ -38,6 +40,8 @@ final class AgentsSideRowView: FlippedDrawnView, InlineRenamableRow {
     private let titleLabel: NSTextField
     private let detailLabel = ScribbleLabels.body("", size: 11, swatch: .inkSecondary)
     private let iconView = ProjectIconView()
+    /// (Your Machines) On "Show more".
+    private(set) var chevron: InkChevronView?
     let badge: Int
     let isSelected: Bool
     let faded: Bool
@@ -64,6 +68,11 @@ final class AgentsSideRowView: FlippedDrawnView, InlineRenamableRow {
             iconView.seed = seed
             iconView.faded = faded
             addSubview(iconView)
+        }
+        if case .more(let isOpen) = leading {
+            let mark = InkChevronView(isOpen ? .up : .down, seed: seed)
+            addSubview(mark)
+            chevron = mark
         }
         if showsMore {
             let more = NSButton(title: "···", target: self, action: #selector(morePressed))
@@ -134,9 +143,11 @@ final class AgentsSideRowView: FlippedDrawnView, InlineRenamableRow {
         onMore?(moreButton)
     }
 
-    private var badgeWidth: CGFloat {
-        guard badge > 0 else { return 0 }
-        let text = badge > 99 ? "99+" : String(badge)
+    private var badgeWidth: CGFloat { Self.badgeWidth(badge) }
+
+    static func badgeWidth(_ count: Int) -> CGFloat {
+        guard count > 0 else { return 0 }
+        let text = count > 99 ? "99+" : String(count)
         return max(18, ceil((text as NSString).size(withAttributes: [.font: AereTheme.nsBodyFont(size: 10.5, weight: .heavy)]).width) + 10)
     }
 
@@ -155,22 +166,13 @@ final class AgentsSideRowView: FlippedDrawnView, InlineRenamableRow {
         let box: CGFloat = 26
         rename.box?.frame = NSRect(x: 26, y: (bounds.height - box) / 2, width: max(60, bounds.width - 32), height: box)
         iconView.frame = NSRect(x: 6, y: (bounds.height - 22) / 2, width: 22, height: 22)
+        chevron?.frame = NSRect(x: 10, y: (bounds.height - InkChevronView.side) / 2, width: InkChevronView.side, height: InkChevronView.side)
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        if isSelected || hovering {
-            let face = bounds.insetBy(dx: 1, dy: 1)
-            ctx.addPath(ScribblePen.roughRoundedRect(face, radius: 10, seed: seed, wobble: 0.5, outline: false).cgPath)
-            ctx.setFillColor((isSelected ? AereTheme.Swatch.card : AereTheme.Swatch.paper).cgColor(dark: dark))
-            ctx.fillPath()
-            ctx.addPath(ScribblePen.roughRoundedRect(face, radius: 10, seed: seed, wobble: 0.5, outline: true).cgPath)
-            ctx.setStrokeColor((isSelected ? AereTheme.Swatch.ink : AereTheme.Swatch.inkSecondary).cgColor(dark: dark))
-            ctx.setLineWidth(isSelected ? AereTheme.line : 1)
-            ctx.setLineCap(.round)
-            ctx.strokePath()
-        }
+        if isSelected || hovering { Self.drawFace(bounds.insetBy(dx: 1, dy: 1), isSelected: isSelected, seed: seed, in: ctx, dark: dark) }
         let mark = CGRect(x: 9, y: (bounds.height - 16) / 2, width: 16, height: 16)
         switch leading {
         case .plus:
@@ -199,22 +201,36 @@ final class AgentsSideRowView: FlippedDrawnView, InlineRenamableRow {
             ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))
             ctx.setLineWidth(1.2)
             ctx.strokePath()
-        case .icon:
+        case .icon, .more:
             break
         }
-        if badge > 0 {
-            let text = badge > 99 ? "99+" : String(badge)
-            var right = bounds.width - 8
-            if moreButton != nil { right -= 28 }
-            let pill = CGRect(x: right - badgeWidth, y: (bounds.height - 18) / 2, width: badgeWidth, height: 18)
-            ctx.addPath(ScribblePen.roughRoundedRect(pill, radius: 9, seed: seed &+ 5, wobble: 0.3, outline: false).cgPath)
-            ctx.setFillColor(AereTheme.Swatch.accent.cgColor(dark: dark))
-            ctx.fillPath()
-            let attributes: [NSAttributedString.Key: Any] = [.font: AereTheme.nsBodyFont(size: 10.5, weight: .heavy),
-                                                             .foregroundColor: AereTheme.Swatch.onInk.resolved(dark: dark)]
-            let size = (text as NSString).size(withAttributes: attributes)
-            (text as NSString).draw(at: CGPoint(x: pill.midX - size.width / 2, y: pill.midY - size.height / 2), withAttributes: attributes)
-        }
+        Self.drawBadge(badge, right: bounds.width - (moreButton == nil ? 8 : 36), midY: bounds.midY, seed: seed, in: ctx, dark: dark)
+    }
+
+    /// The card a row is while it is open or under the pointer.
+    static func drawFace(_ face: CGRect, isSelected: Bool, seed: Int, in ctx: CGContext, dark: Bool) {
+        ctx.addPath(ScribblePen.roughRoundedRect(face, radius: 10, seed: seed, wobble: 0.5, outline: false).cgPath)
+        ctx.setFillColor((isSelected ? AereTheme.Swatch.card : AereTheme.Swatch.paper).cgColor(dark: dark))
+        ctx.fillPath()
+        ctx.addPath(ScribblePen.roughRoundedRect(face, radius: 10, seed: seed, wobble: 0.5, outline: true).cgPath)
+        ctx.setStrokeColor((isSelected ? AereTheme.Swatch.ink : AereTheme.Swatch.inkSecondary).cgColor(dark: dark))
+        ctx.setLineWidth(isSelected ? AereTheme.line : 1)
+        ctx.setLineCap(.round)
+        ctx.strokePath()
+    }
+
+    /// How many things wait for the person, in red.
+    static func drawBadge(_ count: Int, right: CGFloat, midY: CGFloat, seed: Int, in ctx: CGContext, dark: Bool) {
+        guard count > 0 else { return }
+        let text = count > 99 ? "99+" : String(count), width = badgeWidth(count)
+        let pill = CGRect(x: right - width, y: midY - 9, width: width, height: 18)
+        ctx.addPath(ScribblePen.roughRoundedRect(pill, radius: 9, seed: seed &+ 5, wobble: 0.3, outline: false).cgPath)
+        ctx.setFillColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+        ctx.fillPath()
+        let attributes: [NSAttributedString.Key: Any] = [.font: AereTheme.nsBodyFont(size: 10.5, weight: .heavy),
+                                                         .foregroundColor: AereTheme.Swatch.onInk.resolved(dark: dark)]
+        let size = (text as NSString).size(withAttributes: attributes)
+        (text as NSString).draw(at: CGPoint(x: pill.midX - size.width / 2, y: pill.midY - size.height / 2), withAttributes: attributes)
     }
 
     /// "now", "5m", "3h", "Tue", "12 Dec", and "Dec 2025" from a year on.
