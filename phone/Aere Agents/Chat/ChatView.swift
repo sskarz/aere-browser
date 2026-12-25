@@ -251,7 +251,8 @@ private struct WriteBox: View {
                     }
                     if hasChips {
                         SetupChips(name: state?.agentName ?? "", options: options, setup: asks) { if let agent { AgentMark(kind: agent, side: 19) } }
-                            .disabled(!link.isOn).padding(.leading, 7).padding(.trailing, ends)
+                            // (Send comes beside Stop with the first letter: the chips have left it its place, so that they keep what they say.)
+                            .disabled(!link.isOn).padding(.leading, 7).padding(.trailing, canStop ? 96 : ends)
                             .modifier(ComesLate(waits: isMine || setup == .who)).transition(.leavesAtOnce)
                     }
                 }

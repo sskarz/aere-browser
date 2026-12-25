@@ -35,7 +35,10 @@ extension RemoteOption {
     }
 
     /// How much it thinks, beside the model's name. Nil for the agent's own default: "Opus Default" says nothing.
-    var level: String? { choice.map { Self.short($0.name) }.flatMap { $0.lowercased() == "default" ? nil : $0 } }
+    var level: String? { choice.map { Self.level($0.name) }.flatMap { ["", "default"].contains($0.lowercased()) ? nil : $0 } }
+
+    /// "high" as "High", however an agent writes it.
+    static func level(_ name: String) -> String { let name = short(name); return name.prefix(1).uppercased() + name.dropFirst() }
 }
 
 // MARK: - In the box
@@ -58,7 +61,7 @@ struct SetupChips<Mark: View>: View {
                     chip("Picks who does it", isWhole: room == 2) {
                         mark
                         Text(verbatim: model.map { RemoteOption.short($0.name) } ?? name).lineLimit(1).contentTransition(.opacity)
-                        if room > 0, let level = think?.level { Text(verbatim: level).soft().lineLimit(1).contentTransition(.opacity) }
+                        if room > 0, let level = think?.level { Text(verbatim: level).soft().lineLimit(1).contentTransition(.opacity).accessibilityHidden(true) }
                     }
                     .accessibilityValue(think.map { "Thinking: \($0.choice?.name ?? $0.value)" } ?? "")
                     if let mode {
@@ -587,7 +590,7 @@ private struct ThinkLine: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 Text("Think").soft()
-                Text(verbatim: RemoteOption.short(all[now].name)).contentTransition(.opacity)
+                Text(verbatim: RemoteOption.level(all[now].name)).contentTransition(.opacity)
             }
             .font(.system(.subheadline, design: .rounded, weight: .heavy))
             .animation(.fade, value: now)
