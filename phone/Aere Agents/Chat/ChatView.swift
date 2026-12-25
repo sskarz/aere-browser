@@ -394,14 +394,15 @@ private struct WriteBox: View {
                         if canStop, let chat { StopButton(link: link, chat: chat, isQuiet: !isEmpty, height: hasChips ? 48 : tall).transition(.scale(scale: 0.6).combined(with: .opacity)) }
                         if !canStop || !isEmpty {
                             SendButton(isOn: !isEmpty && app.coming[box]?.isEmpty != false && (next == nil || mayGoOn), height: hasChips ? 48 : tall) {
+                                if app.runsCommand(in: box, open: { asks.wrappedValue = $0 }) { return }
                                 if let chat, next != nil {
                                     // A correction that iOS still has for the last word belongs to it.
                                     Keyboard.putAway()
-                                    let text = draft
+                                    let text = app.spelled(draft, in: box)
                                     draft = ""
                                     app.goOn(from: chat, with: text)
                                 } else {
-                                    send(draft)
+                                    send(app.spelled(draft, in: box))
                                     draft = ""
                                 }
                             }
@@ -413,6 +414,7 @@ private struct WriteBox: View {
                 }
             }
             .setupCard(asks, link: link, chat: chat, box: box)
+            .offersCommands(in: box, isWriting: isWriting, setup: $setup)
             if !hasKeyboard, !isOverKeyboard || height != .compact { WhereLine(link: link, folder: folder, isOwnCopy: isOwnCopy == true ? true : nil, chat: chat, setup: asks).transition(.leavesAtOnce) }
         }
         // (What comes and goes with the keyboard has no motion of its own: it takes the keyboard's.)
@@ -420,7 +422,8 @@ private struct WriteBox: View {
         .onChange(of: isWriting) {
             guard isWriting else { return }
             // From the box beside it: the keyboard stays, and they have a motion of their own.
-            if keyboard > 0, app.writer != nil, !isMine { withAnimation(Feel.quiet.moving(isCalm)) { (app.writer, setup) = (own, nil) } } else { (app.writer, setup) = (own, nil) }
+            let stays = setup == .commands ? setup : nil
+            if keyboard > 0, app.writer != nil, !isMine { withAnimation(Feel.quiet.moving(isCalm)) { (app.writer, setup) = (own, stays) } } else { (app.writer, setup) = (own, stays) }
         }
         // (It is gone for a moment while the phone is turned.)
         .onChange(of: keyboard > 0) { if keyboard > 0 { if isWriting, app.writer == nil { app.writer = own } } else if isMine { app.writer = nil } }

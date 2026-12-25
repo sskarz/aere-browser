@@ -37,7 +37,7 @@ extension AppModel {
         }
     }
 
-    private func setFiles(_ files: [PhoneFile], in box: MessageBox) {
+    func setFiles(_ files: [PhoneFile], in box: MessageBox) {
         switch box {
         case .new, .thread:
             if !files.isEmpty { holdAddressee(in: box) }

@@ -49,6 +49,7 @@ struct Composer: View {
             }
             .place(thread == nil ? "composer" : "newThread")
             .setupCard($app.setup, link: link, box: box)
+            .offersCommands(in: box, isWriting: isFocused, setup: $app.setup)
             if thread == nil, !isOverKeyboard || height != .compact { WhereLine(link: link, folder: folder, isOwnCopy: folder?.isGit == true ? app.takesOwnCopy : nil, isNew: true, setup: Binding { app.setup } set: { app.ask($0) }) }
         }
         .standsAtBottom()

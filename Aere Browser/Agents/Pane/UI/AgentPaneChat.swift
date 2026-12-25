@@ -4034,6 +4034,7 @@ final class AgentPaneChat {
             if projectSpaceID != nil { ProjectSpaces.changed() }
         case .commands(let list):
             commands = list
+            if projectSpaceID == nil, workplace.mode == .none { AgentPaneCommandsMemory.remember(list, for: choice.kind) }
             startSkillWatch()
             onChange?(.options)
         case .title(let raw):

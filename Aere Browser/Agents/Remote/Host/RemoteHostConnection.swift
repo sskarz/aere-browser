@@ -46,6 +46,7 @@ final class RemoteHostConnection {
     /// What this phone was told can be picked, by agent and by chat.
     private var saidOptions: [String: [AgentChatConfigOption]] = [:]
     private var saidComing: Set<String> = []
+    private var saidCommands: [String: RemoteHostCommands.Source] = [:]
     /// Pictures it asked for that are on their way.
     private var lookings = 0
     /// A phone asks for up to 14 at once, those pressed aside, and leaves some behind when it goes to another chat.
@@ -170,6 +171,7 @@ final class RemoteHostConnection {
             watched.remove(key)
             ends[key] = nil
             saidOptions[key.uuidString] = nil
+            saidCommands[key.uuidString] = nil
             saidUsage[key.uuidString] = nil
             host?.followStreams()
         case .seen(let key):
@@ -324,6 +326,7 @@ final class RemoteHostConnection {
         // Asleep: nothing until it is awake.
         guard case .live(let chat) = RemoteHostChats.find(key) else { return say([], of: "", in: key) }
         say(chat.shownOptions, of: chat.choice.kind.rawValue, in: key)
+        say(RemoteHostCommands.Source(kind: chat.choice.kind, sent: chat.commands, found: chat.watchedSkills), in: key)
     }
 
     /// And for the next chat with each agent that is ready here.
@@ -332,7 +335,15 @@ final class RemoteHostConnection {
         for agent in RemoteHostProjects.agents ?? [] {
             guard let kind = AgentPaneAgentKind(rawValue: agent.kind) else { continue }
             say(AgentPaneOptionsMemory.predicted(for: kind), of: agent.kind, in: nil, isComing: RemoteHostOptions.asking.contains(kind))
+            say(RemoteHostCommands.Source(kind: kind, sent: AgentPaneCommandsMemory.last(for: kind)), in: nil)
         }
+    }
+
+    private func say(_ commands: RemoteHostCommands.Source, in chat: UUID?) {
+        let key = chat?.uuidString ?? commands.kind.rawValue
+        guard commands != saidCommands[key] else { return }
+        saidCommands[key] = commands
+        send(.commands(RemoteAgentCommands(agent: commands.kind.rawValue, chat: chat, commands: commands.wire)))
     }
 
     private func say(_ options: [AgentChatConfigOption], of agent: String, in chat: UUID?, isComing: Bool = false) {

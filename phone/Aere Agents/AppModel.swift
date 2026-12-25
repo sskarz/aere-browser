@@ -121,10 +121,10 @@ final class AppModel {
     private var isSideOutNow = false
     /// Its search has the keyboard.
     var isSearching = false
-    /// The card over the message box of a new chat (`SetupCard`).
+    /// The card over the message box of a new chat (`SetupCard`). It has the room of the keyboard, but what "/" lists is looked for by writing.
     var setup: Setup? {
         get { setupNow }
-        set { if newValue != setupNow, newValue != nil || !isWriting { Keyboard.putAway() }; setupNow = newValue }
+        set { if newValue != setupNow, !isWriting || (newValue != nil && newValue != .commands) { Keyboard.putAway() }; setupNow = newValue }
     }
     private var setupNow: Setup?
     /// The threads on screen are searched.
@@ -484,7 +484,7 @@ final class AppModel {
         asking = nil
         // Before the card goes: the keyboard is this box's from now on.
         writes = box
-        setup = nil
+        if setup != .commands { setup = nil }
         if box == .new { coach.did("write") }
     }
 
@@ -499,12 +499,13 @@ final class AppModel {
     func sendMessage() {
         // First: a correction that iOS still has for the last word belongs to it, not to the empty box afterwards.
         Keyboard.putAway()
+        if runsCommand(in: .new, open: { setup = $0 }) { return }
         guard let to = addressee, !message.isEmpty, coming[.new]?.isEmpty != false, let link = shown[to.mac] else { return }
         let page: Page
         switch to {
         case .agent(let mac, let kind):
             let folder = message.folderMac == mac ? message.folder : nil
-            page = .chat(mac: mac, project: RemoteWire.noProject, link.startChat(agent: kind, text: message.text, files: message.files ?? [], folder: folder?.path, ownCopy: folder == nil ? nil : folder?.isGit == true ? takesOwnCopy : message.ownCopy, picks: picked(in: .new)))
+            page = .chat(mac: mac, project: RemoteWire.noProject, link.startChat(agent: kind, text: spelled(message.text, in: .new), files: message.files ?? [], folder: folder?.path, ownCopy: folder == nil ? nil : folder?.isGit == true ? takesOwnCopy : message.ownCopy, picks: picked(in: .new)))
         case .project(let mac, let id):
             guard let project = link.project(id) else { return }
             link.send(message.text, files: message.files ?? [], project: id, chat: project.coordinator?.id)
@@ -519,9 +520,11 @@ final class AppModel {
     /// Its page takes the place of the one it was written on.
     func startThread(on mac: UUID, of project: UUID) {
         Keyboard.putAway()
-        let box = MessageBox.thread(mac: mac, project: project), message = self[box]
+        let box = MessageBox.thread(mac: mac, project: project)
+        if runsCommand(in: box, open: { setup = $0 }) { return }
+        let message = self[box]
         guard let to = addressee(in: box), case .agent(_, let kind) = to, !message.isEmpty, coming[box]?.isEmpty != false, let link = shown[mac] else { return }
-        let thread = link.startThread(in: project, agent: kind, text: message.text, files: message.files ?? [], picks: picked(in: box))
+        let thread = link.startThread(in: project, agent: kind, text: spelled(message.text, in: box), files: message.files ?? [], picks: picked(in: box))
         last = to
         self[box] = NewMessage()
         writes = nil
@@ -739,6 +742,19 @@ final class AppModel {
         let page = Page.newThread(mac: on.mac, on.project)
         guard on != page else { return }
         path += isWide && !on.isThreads ? [.threads(mac: on.mac, on.project), page] : [page]
+    }
+
+    /// The same from one of its chats.
+    func newThread(of project: UUID, on mac: UUID) {
+        showThreads(of: project, on: mac)
+        path.append(.newThread(mac: mac, project))
+    }
+
+    /// Beside its project's chat, or over it. (From a chat that was opened by itself there is no such page below.)
+    func showThreads(of project: UUID, on mac: UUID) {
+        let threads = Page.threads(mac: mac, project)
+        path = (path.firstIndex(of: threads) ?? path.firstIndex(of: .project(mac: mac, project)).map { $0 + 1 }).map { Array(path[..<$0]) } ?? []
+        path += path.isEmpty ? [.project(mac: mac, project), threads] : [threads]
     }
 
     /// A tap on an alert. The question asks the Mac itself and says so if it is over; its chat is behind it.

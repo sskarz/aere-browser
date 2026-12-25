@@ -1938,6 +1938,46 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(chat.permissionOption?.currentValue, other)
     }
 
+    /// (iPhone, 2026-12-25) What "/" offers here travels to the phone, and with Aere's own controls what they do.
+    func testThePhoneHasTheAgentsCommands() async throws {
+        let (rig, controller, _, _, _, _) = try await machinesRig()
+        let panes = controller.agentPaneController, phone = try await allowedPhone()
+        rig.launcher.commandsByKind[.claude] = [AgentChatCommand(name: "compact", description: "Make it shorter", hint: "[what to keep]"), AgentChatCommand(name: "model", description: "Its own")]
+        func said(_ chat: UUID?) -> [RemoteAgentCommand]? {
+            phone.events.reversed().lazy.compactMap { if case .commands(let said) = $0, said.agent == "claude", said.chat == chat { said.commands } else { nil } }.first
+        }
+        let new = UUID()
+        phone.ask(.watch(chat: new, have: nil, most: 40))
+        phone.ask(.newChat(id: "n1", chat: new, folder: nil, agent: "claude", text: "Hello"))
+        _ = await waitUntil(timeout: 8) { said(new)?.first?.name == "compact" }
+        let all = try XCTUnwrap(said(new))
+        XCTAssertEqual(all.prefix(2), [RemoteAgentCommand(name: "compact", line: "Make it shorter", hint: "[what to keep]"), RemoteAgentCommand(name: "model", line: "Its own")])
+        XCTAssertEqual(all.filter { $0.name == "model" }.count, 1, "the agent's own wins")
+        let clear = try XCTUnwrap(all.first { $0.name == "clear" })
+        XCTAssertEqual(clear.act, "newChat")
+        XCTAssertEqual(clear.aliases, ["reset", "new"])
+        XCTAssertEqual(all.first { $0.name == "mcp" }?.act, "tools")
+
+        // A skill that came since. A new chat has only what the agent listed itself, outside any folder.
+        let chat = try XCTUnwrap(panes.chats.first { $0.projectKey == new })
+        chat.skillsOnDisk([("water-plants", "Every morning")], inNewChat: true)
+        _ = await waitUntil(timeout: 5) { said(new)?.contains { $0.name == "water-plants" && $0.inNewChat == true } == true }
+        XCTAssertEqual(said(new)?.first { $0.name == "water-plants" }?.line, "Every morning")
+        RemoteHost.shared.projectsChanged()
+        _ = await waitUntil(timeout: 5) { said(nil)?.contains { $0.name == "compact" } == true }
+        XCTAssertEqual(said(nil)?.first?.name, "compact")
+        XCTAssertNotEqual(said(nil)?.contains { $0.name == "water-plants" }, true)
+
+        // One of Aere's own never reaches the agent, from a phone that didn't know it yet.
+        _ = await waitUntil(timeout: 5) { chat.phase == .ready }
+        phone.ask(.send(id: "s1", project: RemoteWire.noProject, chat: new, text: "/clear"))
+        phone.ask(.send(id: "s2", project: RemoteWire.noProject, chat: new, text: "/compact the plan"))
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "s2") != nil }
+        XCTAssertNotNil(phone.answer(to: "s1") ?? nil)
+        XCTAssertEqual(phone.answer(to: "s2"), .some(nil))
+        XCTAssertEqual(chat.entries.compactMap { if case .user(let text, _) = $0.kind { text } else { nil } }, ["Hello", "/compact the plan"])
+    }
+
     /// (iPhone, 2026-12-25) A thread that is started on the phone: as Start on the New thread card here, under the id it has there.
     func testThePhoneStartsAThread() async throws {
         let (_, controller, window, space, coordinator, _) = try await machinesRig()

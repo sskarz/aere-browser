@@ -777,6 +777,25 @@ final class PhoneLinkTests: XCTestCase {
         await wait("the same start") { starts() == 2 }
     }
 
+    /// What "/" offers: of a chat on screen, else what its agent offers in any.
+    @MainActor func testCommandsOfAChat() async {
+        let mac = FakeMac(), link = known(mac)
+        link.wake()
+        await wait("on") { link.isFresh }
+        XCTAssertEqual(link.commands(in: chat), [])
+        let any = [RemoteAgentCommand(name: "compact")], own = any + [RemoteAgentCommand(name: "deploy")]
+        mac.send(.commands(RemoteAgentCommands(agent: "claude", commands: any)))
+        await wait("its agent's") { link.commands(for: "claude") == any && link.commands(in: chat) == any }
+        XCTAssertEqual(link.commands(for: "codex"), [])
+        link.watch(chat)
+        await wait("chat") { link.chats[chat] != nil }
+        mac.send(.commands(RemoteAgentCommands(agent: "claude", chat: chat, commands: own)))
+        await wait("its own") { link.commands(in: chat) == own }
+        XCTAssertEqual(link.commands(for: "claude"), any)
+        let again = PhoneLink(link.kept, world: mac.world(InMemoryPhoneKeys()))
+        XCTAssertEqual(again.commands(in: chat), any, "before the line is there")
+    }
+
     @MainActor func testAPickShowsAtOnceAndGoesBackIfRefused() async {
         let mac = FakeMac(), link = known(mac)
         mac[\.options] = [:]

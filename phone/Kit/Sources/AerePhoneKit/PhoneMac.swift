@@ -26,6 +26,8 @@ public struct PhoneMac: Codable, Equatable, Identifiable, Sendable {
     /// Its agents, and what can be picked for a new chat with each, as it last said: the page of a new chat is whole at once.
     var agents: [RemoteAgent]?
     var options: [String: [RemoteOption]]?
+    /// What "/" offers in a new chat with each: known before the line is there, none of them is sent as a message.
+    var commands: [String: [RemoteAgentCommand]]?
     /// What each agent said last about its limits. Nil: its Aere doesn't say that to a phone yet.
     var usage: [String: RemoteUsage]?
     /// Photos and files can go with a message there, as it last said.

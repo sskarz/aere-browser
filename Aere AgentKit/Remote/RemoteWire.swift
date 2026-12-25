@@ -274,6 +274,53 @@ nonisolated public struct RemoteOptions: Codable, Equatable, Sendable {
     }
 }
 
+/// One of an agent's commands and skills, as "/" lists them there.
+nonisolated public struct RemoteAgentCommand: Codable, Equatable, Sendable, Identifiable {
+    /// Without the "/".
+    public var name: String
+    public var line: String
+    /// What to type after it.
+    public var hint: String?
+    /// A skill this agent only takes up in a new chat.
+    public var inNewChat: Bool?
+    /// Never sent to the agent, which doesn't know it: in its terminal the terminal does it, here the app (`Act`). One this version doesn't
+    /// know isn't shown.
+    public var act: String?
+    /// Other names it has.
+    public var aliases: [String]?
+    public var id: String { name }
+
+    public enum Act: String, CaseIterable, Sendable {
+        case newChat, earlierChats, model, permissions, options, usage, rename, attach, copy, accounts, help, close, status
+        /// The agent's servers and skills.
+        case tools
+    }
+
+    public static let maxCommands = 500
+
+    public init(name: String, line: String = "", hint: String? = nil, inNewChat: Bool? = nil, act: Act? = nil, aliases: [String]? = nil) {
+        self.name = name
+        self.line = line
+        self.hint = hint
+        self.inNewChat = inNewChat
+        self.act = act?.rawValue
+        self.aliases = aliases
+    }
+}
+
+nonisolated public struct RemoteAgentCommands: Codable, Equatable, Sendable {
+    /// `RemoteAgent.kind`.
+    public var agent: String
+    /// Nil: for the next chat with that agent.
+    public var chat: UUID?
+    public var commands: [RemoteAgentCommand]
+    public init(agent: String, chat: UUID? = nil, commands: [RemoteAgentCommand]) {
+        self.agent = agent
+        self.chat = chat
+        self.commands = commands
+    }
+}
+
 // MARK: - What the host says
 
 nonisolated public struct RemoteNumbered: Codable, Equatable, Sendable {
@@ -308,6 +355,8 @@ nonisolated public enum RemoteEvent: Codable, Equatable, Sendable {
     case mediaChanged(chat: UUID)
     /// (To a phone) What can be picked for an agent's next chat, or for one that is there. Said again when it changed.
     case options(RemoteOptions)
+    /// (To a phone) What "/" offers in a chat that it looks at, or in an agent's next one. Said again when it changed.
+    case commands(RemoteAgentCommands)
     /// (To a phone) How full a chat is that it looks at, or an agent's limits. Said again when it changed.
     case usage(RemoteUsage)
     /// (To a phone that asked) What the agents here remember across chats.

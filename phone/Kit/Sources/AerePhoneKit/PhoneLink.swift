@@ -174,6 +174,8 @@ public final class PhoneLink: Identifiable {
     public var takesPicks: Bool { mac.options != nil }
     /// Of the chats on screen.
     private var chatOptions: [UUID: [RemoteOption]] = [:]
+    /// What "/" offers in the chats on screen.
+    private var chatCommands: [UUID: [RemoteAgentCommand]] = [:]
     /// How full they are.
     private var fullness: [UUID: Double] = [:]
     /// Picked here, and that Mac hasn't said yet that it is so.
@@ -517,6 +519,7 @@ public final class PhoneLink: Identifiable {
         case .otherHost(let name): stop(.otherMachine(name: name))
         case .welcome(let host, let hostName, _):
             attempt = 0
+            // (What "/" offers stays, somebody may be looking at it: a new list comes with this line.)
             chatOptions = [:]
             fullness = [:]
             mac.name = hostName
@@ -782,6 +785,11 @@ public final class PhoneLink: Identifiable {
                 mac.options?[new.agent] = new.options
                 onKeep?()
             }
+        case .commands(let new):
+            if let chat = new.chat { if watching[chat] != nil { chatCommands[chat] = new.commands } } else {
+                mac.commands = (mac.commands ?? [:]).merging([new.agent: new.commands]) { $1 }
+                onKeep?()
+            }
         case .usage(let new):
             if let chat = new.chat { if watching[chat] != nil { fullness[chat] = new.full } } else {
                 if new.isComing == true { comingUsage.insert(new.agent) } else { comingUsage.remove(new.agent) }
@@ -821,6 +829,7 @@ public final class PhoneLink: Identifiable {
         fetching.remove(chat)
         chats[chat] = nil
         chatOptions[chat] = nil
+        chatCommands[chat] = nil
         fullness[chat] = nil
         pickProblems[chat] = nil
         gone.remove(chat)
@@ -889,6 +898,12 @@ public final class PhoneLink: Identifiable {
             return option
         }
     }
+
+    /// What "/" offers there. Until that chat has said (it may be asleep): what its agent offers anywhere.
+    public func commands(in chat: UUID) -> [RemoteAgentCommand] {
+        chatCommands[chat] ?? commands(for: chats[chat]?.state.agent ?? thread(chat)?.agent ?? "")
+    }
+    public func commands(for agent: String) -> [RemoteAgentCommand] { mac.commands?[agent] ?? [] }
 
     /// Changes a chat that is there. Shown at once; if that Mac refuses, it goes back and `pickProblem` says why.
     public func pick(_ value: String, for option: String, in chat: UUID) {

@@ -24,6 +24,8 @@ enum Setup: Hashable {
     case again
     /// How full a chat is, and what is left of its agent's plan.
     case usage
+    /// What "/" offers.
+    case commands
 }
 
 extension RemoteOption {
@@ -284,7 +286,8 @@ struct SetupCard: View {
         }
         // Asked again when that Mac is back.
         .task(id: "\(link?.isOn == true) \(folderOnScreen ?? "")") { if asks == .folder { await look(in: folderOnScreen) } }
-        .accessibilityAddTraits(.isModal)
+        // (The words that look for a command are written in the box.)
+        .accessibilityAddTraits(asks == .commands ? [] : .isModal)
         .accessibilityAction(.escape) { if deep.isEmpty { setup = nil } else { back() } }
     }
 
@@ -371,6 +374,7 @@ struct SetupCard: View {
             case .folder: places
             case .own: own
             case .usage: if let link, let chat { UsageOfChat(link: link, chat: chat) }
+            case .commands: commands
             case .again:
                 row("New chat here", isPicked: false) { PenMark(.write, side: 21) } action: {
                     setup = nil
@@ -400,6 +404,29 @@ struct SetupCard: View {
                 }
             }
             .disabled(app.room(in: box) == 0)
+        }
+        if !app.offeredCommands(in: box).isEmpty {
+            // (A command is the beginning of a message.)
+            let words = app.words(in: box)
+            row("Commands", isPicked: false) { PenMark(.slash, side: 21) } action: {
+                if words.isEmpty { app.setWords("/", in: box) }
+                setup = .commands
+            }
+            .disabled(!words.isEmpty && PhoneCommands.query(words) == nil)
+        }
+    }
+
+    // MARK: "/"
+
+    private var commands: some View {
+        let found = PhoneCommands.found(PhoneCommands.query(app.words(in: box)) ?? "", in: app.offeredCommands(in: box))
+        return LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(found) { command in
+                row("/" + command.name, note: command.inNewChat == true ? "In a new chat" : nil, below: command.line.isEmpty ? command.hint : command.line, isPicked: false) { EmptyView() } action: {
+                    app.take(command, in: box) { setup = $0 }
+                }
+            }
+            if found.isEmpty { nothing("Nothing by that name") }
         }
     }
 
@@ -810,7 +837,7 @@ private struct WithSetupCard: ViewModifier {
 
     private func start(of asks: Setup) -> CGFloat {
         switch asks {
-        case .add: 0.06
+        case .add, .commands: 0.06
         case .who, .mac, .again: 0.12
         case .folder: 0.45
         case .own: 0.75

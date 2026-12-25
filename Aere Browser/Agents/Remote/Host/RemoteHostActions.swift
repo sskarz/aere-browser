@@ -117,6 +117,14 @@ enum RemoteHostActions {
             guard let isTaken = ProjectSpaces.controller(of: chat)?.startAgain(chat, forRemote: message) else { return "This chat stopped: \(why)" }
             return isTaken ? nil : cantTake
         }
+        if let problem = RemoteHostCommands.problem(with: message, for: chat.choice.kind) { return problem }
+        var message = message
+        if !chat.commands.isEmpty {
+            let kind = chat.choice.kind, listed = chat.listedCommands
+            // The device didn't know yet that this is a control of Aere's: the agent would take it for a message.
+            if let command = AgentPaneAereCommand.match(message.text, kind: kind, besides: listed) { return "/\(command.name) isn\u{2019}t a message for the agent. Write it in the box again." }
+            if let spelled = AgentPaneAereCommand.agentSpelling(message.text, kind: kind, besides: listed) { message.text = spelled }
+        }
         // What was written before it and couldn't go yet.
         chat.goOnFromAfar(chat.takeUnsentFromAfar())
         let isQueued = chat.acceptsQueuedMessage
@@ -137,6 +145,7 @@ enum RemoteHostActions {
         guard await pane.findAgents(within: 15) else { return "That Mac is still looking for its agents. Try again in a moment." }
         // Someone woke it meanwhile.
         if case .live(let chat) = RemoteHostChats.find(record.key) { return write(message, to: chat) }
+        if let problem = RemoteHostCommands.problem(with: message, for: record.kind) { return problem }
         let name = AereAgent(kind: record.kind).displayName
         guard pane.canOpen(record.kind) else { return "\(name) isn't set up on that Mac any more." }
         guard let chat = pane.reopenProjectChat(record, shows: false) else { return couldNotStart }

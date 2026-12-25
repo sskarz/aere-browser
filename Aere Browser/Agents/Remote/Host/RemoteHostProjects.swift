@@ -165,6 +165,7 @@ enum RemoteHostProjects {
             let kind = agent.flatMap(AgentPaneAgentKind.init(rawValue:)), name = kind.map { AereAgent(kind: $0).displayName } ?? "That agent"
             return kind.map { AgentPaneSignInMemory.load().contains($0) } == true ? "\(name) isn\u{2019}t signed in on that Mac. Sign in there first." : "\(name) isn\u{2019}t set up on that Mac any more."
         }
+        if let problem = RemoteHostCommands.problem(with: message, for: choice.kind) { return problem }
         let picks = setup?.picks ?? [:], offered = RemoteHostOptions.wire(AgentPaneOptionsMemory.predicted(for: choice.kind), of: choice.kind)
         if let problem = RemoteHostOptions.problem(with: picks, in: offered, agent: choice.displayName) { return problem }
         if let project {
@@ -234,6 +235,7 @@ enum RemoteHostProjects {
 
     /// A chat that isn't open here any more, for a message to it: its agent brings it back.
     static func wake(_ saved: AgentPaneLastChat, for message: AgentPaneAfar) async -> String? {
+        if let problem = RemoteHostCommands.problem(with: message, for: saved.kind) { return problem }
         guard let pane = RemoteHostActions.pane(for: nil) else { return RemoteHostActions.noWindow }
         guard await pane.findAgents(within: 15) else { return "That Mac is still looking for its agents. Try again in a moment." }
         // Opened meanwhile, by a look at it from there (`open`) or by the person here.

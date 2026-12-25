@@ -398,7 +398,22 @@ public final class PhoneDemo: @unchecked Sendable {
 
     private func options(of chat: UUID) -> [RemoteOption] { picked[chat] ?? usual[streams[chat]?.chat.state.agent ?? "claude"] ?? [] }
     private func sayOptions(of chat: UUID) { if let state = streams[chat]?.chat.state { line?.send(.options(RemoteOptions(agent: state.agent, chat: chat, options: options(of: chat)))) } }
-    private func sayUsual() { for (agent, options) in usual { line?.send(.options(RemoteOptions(agent: agent, options: options))) } }
+    private func sayUsual() {
+        for (agent, options) in usual {
+            line?.send(.options(RemoteOptions(agent: agent, options: options)))
+            line?.send(.commands(RemoteAgentCommands(agent: agent, commands: Self.commands)))
+        }
+    }
+    private static let commands = [
+        RemoteAgentCommand(name: "compact", line: "Shorten the conversation so far", hint: "[what to keep]"),
+        RemoteAgentCommand(name: "review", line: "Review the changes in this folder"),
+        RemoteAgentCommand(name: "release-notes", line: "Write what is new for the people who use it"),
+        RemoteAgentCommand(name: "new", line: "Start a new chat here", act: .newChat, aliases: ["clear"]),
+        RemoteAgentCommand(name: "model", line: "Choose the model", hint: "[model]", act: .model),
+        RemoteAgentCommand(name: "usage", line: "Show your plan\u{2019}s usage", act: .usage),
+        RemoteAgentCommand(name: "rename", line: "Rename this chat", hint: "<name>", act: .rename),
+        RemoteAgentCommand(name: "copy", line: "Copy the last answer", act: .copy),
+    ]
 
     private func done(_ press: String) { line?.send(.done(id: press, problem: nil)) }
 

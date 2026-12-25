@@ -140,6 +140,10 @@ And in the app:
   (`RemoteAgent.isSignedOut`): Settings ▸ AI Agents says so, the phone's chip reads "Sign in to Codex", and it is asked again once it is signed
   in. That can be out of date, so Send stays on. OpenCode isn't asked where a key for it is saved in Aere: reading that would put macOS'
   Touch ID question on a Mac where nobody may be. A chat never starts with another agent than the one picked.
+- **"/" commands and skills** (`RemoteEvent.commands`, `RemoteHostCommands`) are what the Mac lists for a chat, also skills that came since. For a new chat: what its
+  agent listed last in a chat without a folder (`AgentPaneCommandsMemory`), since a folder can have skills of its own; one of those still works when it is typed.
+  A command of the agent's terminal that is [Aere's control](m18-agent-pane.md) on the Mac travels with what it does (`RemoteAgentCommand.Act`), and the phone does it
+  itself (`AppModel.runsCommand`): sent, it would reach the model as a message. What only the Mac can do, signing in or Tools & skills, isn't listed, and says so when typed.
 - **Usage and limits** are the Mac's Inkwell on the phone: [how it works](inkwell.md#on-the-iphone).
 - **Only what Aere understands can be picked from a phone**: model, thinking and mode. Another option of an agent's may be a permission too
   (Copilot has one that allows everything), so the Mac doesn't send those. Of the modes, those whose name says that they ask, and the one new
@@ -232,6 +236,7 @@ Wi-Fi keeps devices apart: `defaults write com.sanskarthapa.Aere-Browser aere.ma
 | Protocol and handshake, shared with the Mac | `Aere AgentKit/Remote/` and `AgentChatQuestion.swift`, linked into `phone/Kit/Sources/AereAgentKit/` |
 | Pictures, videos and sounds of a chat ([how](chat-media.md#on-the-iphone)) | `Chat/MediaView.swift`, `PhoneMedia`; on the Mac `RemoteHostMedia` |
 | Photos and files with a message ([how](chat-media.md#from-the-iphone)) | `Chat/MessageFiles.swift`, `PhoneFiles`; on the Mac `RemoteHostFiles` |
+| "/" in a message box: the agent's commands and skills | `Chat/Commands.swift`, `PhoneCommands`; on the Mac `RemoteHostCommands` |
 | Markdown of a chat, shared | `Aere Browser/Agents/Pane/UI/AgentPaneMarkdownParser.swift`, linked too |
 
 A file is shared by a relative link in `phone/Kit/Sources`, never by a copy. A shared file may import only Foundation and
