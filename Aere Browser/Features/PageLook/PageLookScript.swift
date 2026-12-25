@@ -143,9 +143,10 @@ nonisolated enum PageLookScript {
       const pageFits = () => {
         const c = pageGround();
         if (isStage(c)) { return true; }
-        // Words on a picture that fills the page: turning only the words would lose them.
-        if ([document.documentElement, document.body].some((el) => hasPhoto(getComputedStyle(el)))) { return true; }
         if (c) { return groundFits(c); }
+        // Words on a picture that fills the page: turning only the words would lose them. (With a colour under the
+        // picture there is something to turn: `veil`.)
+        if ([document.documentElement, document.body].some((el) => hasPhoto(getComputedStyle(el)))) { return true; }
         // The canvas is light; light words are for a frame on a dark page. With a sheet of ours on, they may be ours.
         if (sheet) { return null; }
         const ink = parse(getComputedStyle(document.body).color);
@@ -236,10 +237,12 @@ nonisolated enum PageLookScript {
       const keeps = (el, style, color, kept, ink) => {
         // Body's ground is the page's, unless the root has one of its own.
         if (el === document.body && !ground(getComputedStyle(document.documentElement))) { return kept; }
+        // What stands on a picture of its own stays as it was made, whatever colour is under the picture.
+        if (isCovered(style)) { return true; }
         const fits = groundState(style.backgroundColor);
         if (fits !== null) { return fits; }
         // Light words on a ground that turns dark stand on something we can't see: a picture behind them.
-        return kept || hasPhoto(style) || (color !== ink && inkState(color)) || overPicture(el, style);
+        return kept || hasPhoto(style) || (color !== ink && inkState(color)) || overPicture(el, style) || standsOnKept(el, style);
       };
       /// The first picture in an element; looked up once until the page adds something.
       let pictures = new WeakMap();
@@ -267,6 +270,25 @@ nonisolated enum PageLookScript {
         }
         return false;
       };
+      /// What a see-through block lies on when that isn't its parent: a page's header over its first picture.
+      const standsOnKept = (el, style) => {
+        if ((style.position === 'static' && style.zIndex === 'auto') || el.childElementCount === 0) { return false; }
+        const box = el.getBoundingClientRect(), x = box.x + box.width / 2, y = box.y + box.height / 2;
+        if (box.width < 40 || box.height < 16 || x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) { return false; }
+        const below = el.getRootNode().elementsFromPoint(x, y);
+        for (const other of below.slice(below.findLastIndex((e) => e === el || el.contains(e)) + 1)) {
+          // Its own parents: they have said already what it stands on.
+          if (other.contains(el)) { return false; }
+          if (/^(IMG|VIDEO|CANVAS)$/.test(other.tagName)) { return !(other.tagName === 'CANVAS' && isGlow(other)); }
+          const css = getComputedStyle(other);
+          if (isCovered(css)) { return true; }
+          const fits = groundState(css.backgroundColor);
+          if (fits !== null) { return fits; }
+        }
+        return false;
+      };
+      /// A picture that fills its block.
+      const isCovered = (style) => style.backgroundImage.includes('url(') && /cover|100%/.test(style.backgroundSize);
       const hasPhoto = (style) => {
         const image = style.backgroundImage;
         return image !== 'none' && image.includes('url(') && (style.backgroundRepeat !== 'no-repeat' || style.backgroundSize === 'cover');
@@ -360,13 +382,29 @@ nonisolated enum PageLookScript {
         if (pageFits()) { mode = 'scheme'; return; }
         if (!CSS.supports('-apple-color-filter', 'apple-invert-lightness()')) { clear(); mode = 'native'; return; }
         mode = 'turned';
-        sheet.replaceSync(css());
+        sheet.replaceSync(css() + veil());
         markSheet = make('@media screen{' + marks() + '}');
         // A root that shows around body and has the look already.
         const root = ground(getComputedStyle(document.documentElement));
         if (root && groundFits(root)) { mark(document.documentElement, 'keep'); }
         queue.add(document.body);
         plan();
+      };
+      /// The picture under the whole page would stay as it is behind turned words. A veil in the page's own ground colour,
+      /// which turns with it, leaves it as a faint pattern.
+      const veil = () => {
+        let text = '';
+        for (const [name, el] of [['html', document.documentElement], ['body', document.body]]) {
+          const style = getComputedStyle(el), image = style.backgroundImage;
+          const c = image.includes('url(') && (ground(style) || pageGround());
+          if (!c || groundFits(c)) { continue; }
+          const color = 'rgba(' + [c.r, c.g, c.b].map((v) => Math.round(v * 255)).join(',') + ',.9)';
+          const first = (value, layer) => layer + ',' + value + '!important;';
+          text += name + '{background-image:' + first(image, 'linear-gradient(' + color + ',' + color + ')') +
+            'background-size:' + first(style.backgroundSize, 'auto') + 'background-repeat:' + first(style.backgroundRepeat, 'repeat') +
+            'background-position:' + first(style.backgroundPosition, '0 0') + 'background-attachment:' + first(style.backgroundAttachment, 'scroll') + '}';
+        }
+        return text && '@media screen{' + text + '}';
       };
       const clear = () => {
         queue.clear();
