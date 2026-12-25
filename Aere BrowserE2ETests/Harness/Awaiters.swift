@@ -200,7 +200,8 @@ final class MainActorHeartbeat {
         task = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(5))
-                self?.beat()
+                guard let self else { return }
+                self.beat()
             }
         }
     }
