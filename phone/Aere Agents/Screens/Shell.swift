@@ -17,6 +17,8 @@ private struct ShellPlan: Equatable {
     var side: CGFloat
     var page: (x: CGFloat, width: CGFloat)
     var panel: (x: CGFloat, width: CGFloat)
+    /// The tabs are in its middle.
+    var tabs: CGFloat
 
     init(width all: CGFloat, bend: CGRect?, isWide: Bool, hasSide: Bool, hasPanel: Bool, isLarge: Bool) {
         // Half open like a book: one on each half, and nothing in the bend.
@@ -26,9 +28,10 @@ private struct ShellPlan: Equatable {
         side = across
         page = (start, (hasPanel ? middle : all) - start)
         panel = (after, all - after)
+        tabs = hasSide || hasPanel ? page.width : bend?.minX ?? all
     }
 
-    static func == (a: ShellPlan, b: ShellPlan) -> Bool { a.side == b.side && a.page == b.page && a.panel == b.panel }
+    static func == (a: ShellPlan, b: ShellPlan) -> Bool { a.side == b.side && a.page == b.page && a.panel == b.panel && a.tabs == b.tabs }
 }
 
 struct Shell: View {
@@ -304,14 +307,14 @@ private struct ShellMarks: View {
                     .offset(x: shift)
                 }
                 TabMarks(isUpright: false)
-                    .frame(width: plan.page.width)
+                    .frame(width: plan.tabs)
                     .offset(x: plan.page.x + shift, y: space.size.height + safe.bottom - Floating.belowBar(safe.bottom) - TabMarks.height + (hasTabs || isCalm ? 0 : 70))
                     .opacity(hasTabs ? 1 : 0)
                     .allowsHitTesting(hasTabs)
                     .accessibilityHidden(!hasTabs)
             }
             // The sidebar lies over them, or takes their place.
-            .opacity(1 - min(1, out * 1.5))
+            .opacity(Double(1 - min(1, out * 1.5)))
             .allowsHitTesting(out == 0)
             .accessibilityHidden(out > 0)
         }

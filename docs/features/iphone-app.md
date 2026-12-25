@@ -26,8 +26,10 @@ Both use the iCloud container of the Mac app, each a zone of its own.
 
 | Screen | What |
 |---|---|
-| The first page (`HomeScreen`) | What needs them, short questions answered right there, then the projects, or what is wrong with a Mac. The bar at the bottom writes to any project (`Composer`) |
-| A project (`ProjectScreen`) | Its coordinator's chat, and its threads in the Mac's groups |
+| The first page (`ChatsHome`) | How things stand, or what is wrong with a Mac, and the box for a new chat: which agent, on which Mac (`Composer`) |
+| The sidebar (`Sidebar`) | All projects and chats, and a search over them and the threads |
+| Projects, Needs you (`ProjectsScreen`, `NeedsScreen`) | The other two tabs. What needs them is answered right there where it is short |
+| A project (`ProjectScreen`, `ThreadsScreen`) | Its coordinator's chat, and its threads in the Mac's groups |
 | A chat (`ChatView`) | The newest 40 entries, "Show earlier", steps that open, a message box. Stop asks first |
 | A question (`AskStage`, `AskScreen`) | Over the page it was opened from: the exact command or change, where and why. Allow Once needs Face ID or the passcode |
 | An alert (`Alerts`, `AlertService`) | On the locked phone: which thread, and what it wants or asks. Don't Allow is there too; a tap opens the question |
@@ -37,15 +39,15 @@ Both use the iCloud container of the Mac app, each a zone of its own.
 
 ## iPhone Duo
 
-An iPhone Duo shows one page at a time while it is closed. Open, the list of Macs stands beside the project or chat, and in Aere Browser the tabs
-beside the web page when the person asks for them (`Panes`). The rules, for every new page of both apps:
+An iPhone Duo shows one page at a time while it is closed. Open, the sidebar stands beside the project or chat, or a project's threads do (`Shell`), and in
+Aere Browser the tabs beside the web page when the person asks for them. The rules, for every new page of both apps:
 
 - **Layout follows the room there is** (`horizontalSizeClass`), never the device, the screen's size or its orientation. A large iPhone on its
   side gets the same two panes.
-- **Opening, closing and folding keep the page, what is written in it and how far it is scrolled** (a list starts at its top again). `Panes` keeps its `main` view the same with and without the list, and the pages' path is one
-  list for both. A view that exists only in one of the two forgets what was written in it.
+- **Opening, closing and folding keep the page, what is written in it and how far it is scrolled** (a list starts at its top again). `Shell` keeps the page the same view with and without the others, and the pages' path is one
+  list for all. A view that exists only in one of the two forgets what was written in it.
 - **Aere Agents: the clock, Wi-Fi and battery stand in iOS's strip at the side**, one below the other, closed and open on its side (Sanskar on a real one, 2026-12-25).
-  iOS keeps every screen clear of the strip (`clockStrip` in `Panes.swift` says on which side it is), so the app paints what is behind it and puts Back below the clock (`Strip`).
+  iOS keeps every screen clear of the strip (`clockStrip` in `Panes.swift` says on which side it is), so the app paints what is behind it and puts the page's buttons below the clock and, closed, the tabs at its end (`ShellMarks`).
   Open and upright there is no strip: the clock has a corner at the top (`clockCorner`).
 - **Aere Browser: no strip, and no clock over a page.** All of the screen is the page's (`iphone-browser.md`; Sanskar, 2026-12-25). Turning the strip off alone
   (`toolbarVerticalBehavior(.disabled)`) isn't enough: iOS then lays the clock over the page, so it is hidden too.
@@ -112,7 +114,7 @@ And in the app:
   the app's own file, also when that Mac is set up again. (Two Aeres of one account on one Mac, a released and a Dev one, count as the same: the
   newer setup takes the other's place.) Half-given answers are
   kept for as long as the question may come back, but never in the file, and none that must not be seen again (`hidesAnswer`).
-  What is written in the bar of the first page isn't any one Mac's: the app keeps it (`AppModel.message`), also when iOS ends it, until it is sent or deleted.
+  What is written in the box of the first page isn't any one Mac's: the app keeps it (`AppModel.message`), also when iOS ends it, until it is sent or deleted.
   What is written to the pretend Mac is kept nowhere.
 - **Addresses change.** After each start the Mac says where it is now (`RemoteProjects.addresses`), so Tailscale turned on later, or another
   network, needs no new setup. A Mac without Tailscale just then doesn't take its Tailscale names away.
