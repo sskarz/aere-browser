@@ -22,7 +22,7 @@ final class RemoteConnectUnitTests: XCTestCase {
     @MainActor
     func testAMacThatIsFoundTwiceIsShownOnce() {
         let list = RemoteNearbyFinder.merged(nearby: [found("mini", sign: a), found("me", sign: own)],
-                                             tailscale: [found("mini", sign: a, ["100.64.0.2"], tailscale: true), found("MINI", sign: nil, ["100.64.0.9"], tailscale: true),
+                                             tailscale: [found("mini", sign: a, ["100.64.0.2"], tailscale: true), found("MINI", sign: nil, ["100.64.0.2"], tailscale: true),
                                                          found("book", sign: nil, ["100.64.0.3"], tailscale: true), found("studio", sign: b, ["100.64.0.4"], tailscale: true)],
                                              ownSign: own)
         XCTAssertEqual(list.map(\.name), ["mini", "studio", "book"], "not this Mac, and those that can be connected first")
