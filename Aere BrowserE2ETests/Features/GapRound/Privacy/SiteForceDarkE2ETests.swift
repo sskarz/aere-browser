@@ -514,7 +514,7 @@ final class SiteForceDarkByScriptE2ETests: AereE2ETestCase {
             """
         }
         let lightPage = page("Light Page", ground: "#fff", ink: "#222", other: "#1b2a4a", otherInk: "#fff")
-        let darkPage = page("Dark Page", ground: "#121212", ink: "#eee", other: "#f4f4f4", otherInk: "#222")
+        let darkPage = page("Dark Page", ground: "oklch(0.18 0.01 260)", ink: "#eee", other: "#f4f4f4", otherInk: "#222")
         fixtureServer.registerRoute("/look/red.svg") { _ in
             LocalHTTPFixtureServer.HTTPResponse(contentType: "image/svg+xml", body: Data("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"80\" height=\"80\"><rect width=\"80\" height=\"80\" fill=\"#ff0000\"/></svg>".utf8))
         }
