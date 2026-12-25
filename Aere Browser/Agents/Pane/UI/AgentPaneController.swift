@@ -75,8 +75,10 @@ final class AgentPaneController {
     /// (2026-12-16, review) The chat the person had beside the page (or as a tab) when the desk took the pane: it is the
     /// one there again afterwards, not the project's coordinator.
     private weak var chatBeforeDesk: AgentPaneChat?
-    /// The desk took the pane with another chat than the one in it (`openAsDesk(for:)`): that one always comes back.
+    /// The desk came up by itself with its Space's chat (`openAsDesk(for:)`): the chat the pane had always comes back.
     private var deskSwappedChat = false
+    /// The chat that came back so, and the Space whose Agents side was left.
+    private var gaveBack: (space: UUID, chat: DeskChat)?
     private struct DeskChat { weak var chat: AgentPaneChat? }
     /// The plain chat each Space's Agents side showed last in this window.
     private var deskChats: [UUID: DeskChat] = [:]
@@ -568,6 +570,7 @@ final class AgentPaneController {
             isDesk = true
             deskWasBeside = true
             chatBeforeDesk = chat
+            deskSwappedChat = false
         }
         browser.showAgentChatTab()
     }
@@ -585,6 +588,7 @@ final class AgentPaneController {
             isDesk = true
             deskWasTab = true
             chatBeforeDesk = chat
+            deskSwappedChat = false
             browser.showAgentChatTab()
         } else if !browser.isShowingAgentChat {
             browser.showAgentChatTab()
@@ -594,14 +598,20 @@ final class AgentPaneController {
     /// `space`, on its Agents side with no project open, came on screen: the desk with the chat it had last (nil: a new one),
     /// not the one another Space left in the pane.
     func openAsDesk(for space: Space) {
-        let before = chat, last = deskChat(in: space)
+        let before = chat, last = deskChat(in: space), wasDesk = isDesk
         if last !== before { select(last) }
         openAsDesk()
-        if deskWasBeside || deskWasTab, last !== before {
+        if !wasDesk, deskWasBeside || deskWasTab {
             chatBeforeDesk = before
             deskSwappedChat = true
         }
-        chat?.markSeen()
+        if let chat, chat.isOnScreen(), browser?.remote.space != space.id { chat.markSeen() }
+    }
+
+    /// ⌘J back to `space`'s Agents side, the pane still as leaving it gave it back: the side shows its own chat again.
+    func holdsChatGivenBack(in space: Space) -> Bool {
+        guard let gaveBack, gaveBack.space == space.id, let chat else { return false }
+        return gaveBack.chat.chat === chat
     }
 
     /// The plain chat `space`'s Agents side shows, or showed when it was left (nil: none, or it ended since).
@@ -651,6 +661,7 @@ final class AgentPaneController {
         deskSwappedChat = false
         guard chat == nil || chat?.projectSpaceID != nil || swapped else { return }
         if swapped, let box = chat, box !== before, box.isNewChat { closeChat(box, ask: false, reselect: false) }
+        defer { if swapped, let space = browser?.currentSpaceID { gaveBack = (space, DeskChat(chat: chat)) } }
         if let back = chats.first(where: { $0 === before }) ?? chats.last(where: { $0.projectSpaceID == nil }) {
             if back !== chat { select(back) }
         } else if chat != nil {
@@ -695,6 +706,8 @@ final class AgentPaneController {
     /// (Project Spaces, step 1) The pane's × and ⇧⌘A: chats that were talked in stay (they keep working, and rest when
     /// idle); empty ones end. With none left this is `close`.
     func putAway(animated: Bool) {
+        // Over the chat the person had beside a page: that one comes back, with the page.
+        if isDesk, deskSwappedChat, let browser, browser.projectSide == .agents { return browser.setProjectSide(.tabs) }
         for chat in chats where chat.isDisposableWhenEmpty || chat.isNewChat { closeChat(chat, ask: false, reselect: false) }
         guard !chats.isEmpty else { return close(animated: animated) }
         if chat == nil || !chats.contains(where: { $0 === chat }) { chat = chats.last }

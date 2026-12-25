@@ -122,6 +122,16 @@ extension AgentPaneE2ETests {
         controller.switchToSpace(second)
         _ = await waitUntil(timeout: 3) { controller.showsProjectDesk }
         XCTAssertTrue(controller.showsProjectDesk && panes.chat === there, "that Space's own chat")
+        // ⌘J and back: the Space's chat again, not the one beside the page.
+        controller.flipProjectSide()
+        XCTAssertTrue(!panes.isInTab && panes.chat === beside)
+        controller.flipProjectSide()
+        XCTAssertTrue(controller.showsProjectDesk && panes.chat === there)
+        // Its × puts it away as ⌘J does.
+        panes.putAway(animated: false)
+        XCTAssertEqual(controller.projectSide, .tabs)
+        XCTAssertTrue(panes.isOpen && !panes.isInTab && panes.chat === beside)
+        controller.flipProjectSide()
         controller.switchToSpace(first)
         XCTAssertTrue(panes.isOpen && !panes.isInTab, "beside the page again")
         XCTAssertTrue(panes.chat === beside, "with the chat that was there")

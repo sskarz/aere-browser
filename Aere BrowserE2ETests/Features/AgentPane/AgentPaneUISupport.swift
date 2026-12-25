@@ -785,6 +785,8 @@ extension AgentPaneE2ETests {
         AgentPaneServices.keys = keys
         addTeardownBlock {
             MainActor.assumeIsolated {
+                // No Space left on its Agents side starts a chat with the real launcher on the next turn.
+                AereSettings.shared.defaults.removeObject(forKey: ProjectSides.key)
                 AgentPaneFeature.resetForTests()
                 AgentPaneServices.launcher = savedLauncher
                 AgentPaneServices.keys = savedKeys

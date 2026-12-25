@@ -80,7 +80,11 @@ extension BrowserWindowController {
             }
         } else {
             let pane = agentPaneController
-            if arriving, openProject == nil { pane.openAsDesk(for: currentSpace) } else { pane.openAsDesk() }
+            if openProject == nil, arriving || pane.holdsChatGivenBack(in: currentSpace) {
+                pane.openAsDesk(for: currentSpace)
+            } else {
+                pane.openAsDesk()
+            }
             showOpenProjectOnAgentsSide()
         }
         reloadSidebar()
