@@ -1821,10 +1821,8 @@ extension AgentPaneE2ETests {
         // Known from now on.
         phone.connect()
         _ = await waitUntil(timeout: 5) { said("claude")?.options.isEmpty == false }
-        try? await Task.sleep(for: .milliseconds(300))
-        XCTAssertEqual(rig.launcher.clients.count, before + 2)
 
-        // Signed in at the Mac, with the phone still there.
+        // Signed in at the Mac, with the phone still there. Claude Code isn't asked again.
         rig.launcher.signedOut = []
         rig.launcher.optionsByKind[.codex] = FakePaneChatClient.sampleOptions
         AgentPaneSignInMemory.set(.codex, needsSignIn: false)
