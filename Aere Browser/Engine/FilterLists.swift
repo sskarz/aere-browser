@@ -7,6 +7,8 @@
 //  exceptions) powered by AdguardTeam/SafariConverterLib. Everything here is pure and nonisolated:
 //  it runs on a background task, never on the main actor.
 //
+//  The iPhone app uses this file too (docs/features/iphone-browser.md), with the converter as its only package.
+//
 
 import ContentBlockerConverter
 import CryptoKit

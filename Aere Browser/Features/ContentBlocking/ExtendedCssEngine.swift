@@ -5,6 +5,7 @@
 //  ExtendedCss & CSS-injection runtime executing in an isolated WKContentWorld ("aere-adblock-css"), never in
 //  the page world. Supports :has-text, :upward, :style, :-abp-has, :-abp-contains, #$#, #$?#, and cosmetic
 //  exceptions while rejecting external-loading or scriptable CSS constructs (url(, image-set(, @import, expression().
+//  The iPhone app uses this file too (docs/features/iphone-browser.md).
 //
 
 import ContentBlockerConverter

@@ -6,6 +6,7 @@
 //  does not emit WebKit JSON for `$removeparam`). Supports `$removeparam`, `$removeparam=param`,
 //  `$removeparam=/regex/`, `$removeparam=~param`, `$removeparam=~/regex/`, `$domain=a.com|~b.com`,
 //  `$important`, `$badfilter`, and `@@...$removeparam...` exceptions.
+//  The iPhone app uses this file too (docs/features/iphone-browser.md).
 //
 
 import ContentBlockerConverter

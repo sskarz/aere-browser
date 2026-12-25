@@ -11,12 +11,12 @@ Real iCloud, a real iPhone and a real iPhone Duo are untried.
 
 | Screen | What |
 |---|---|
-| A page (`PageScreen`) | The page on the whole screen, behind the clock and behind one bar: the tabs (the site's icon), the address, and "…" with Back, Forward, Reload, Find in Page (iOS's own box, in the bar's place), Pin, Share. Reading down leaves only the site's name, turning around brings the bar back. Pulling the bar up lifts the page off its Space |
+| A page (`PageScreen`) | The page on the whole screen, behind the clock and behind one bar: the tabs (the site's icon), the address, and "…" with Back, Forward, Reload, Find in Page (iOS's own box, in the bar's place), Pin, Share, and under More the site's own switches for ads and cookie banners. Reading down leaves only the site's name, turning around brings the bar back. Pulling the bar up lifts the page off its Space |
 | Spaces and tabs (`BrowserStage`, `SpaceLists`) | The Space's color fills the screen, with the page as a card at the top and below it pinned tabs with their folders and Today, which can have folders too. Above the thumb a tray of Favorites, then the bar: the Spaces as tiles in their colors, the gear, New Tab. A swipe goes to the next Space |
 | New feed folder (`FeedScreen`) | The address of a feed or of a GitHub repository. The page that is open offers its own |
 | Search (`SearchFace`) | The bar grows: the rows of the Mac's Command Bar, the best one right above the field and the keyboard |
 | The first run (`BrowserFirstRunView`), and later `JoinScreen` | The Spaces in the person's iCloud, before anything changes, or a color and some sites for who has none ([more](iphone-first-run.md)). `JoinScreen` comes by itself once, when a Mac puts some there later |
-| Settings (`BrowserSettings`) | Sync, search engine, suggestions, History, website data |
+| Settings (`BrowserSettings`) | Sync, search engine, suggestions, ads and cookie banners, what sites keep here, clearing it for a time, History |
 
 On an open iPhone Duo, and on a large iPhone on its side, the tabs stand beside the page ([the rules](iphone-app.md#iphone-duo)). How it looks and moves: [iphone-look.md](iphone-look.md).
 
@@ -27,7 +27,7 @@ a day. What is new goes into "…" or the Space's menu first, not into the bar.
 and a feed folder, which fills itself with what a site or a repository has new.
 
 Not there yet: private GitHub repositories and "waits for my review" (they need a token, which only the Mac keeps), making or changing a Space, dragging tabs into another order,
-"Put it back" for a Space that a Mac deleted, private tabs, blocking ads, closing old tabs by itself, extensions, an iPad layout.
+"Put it back" for a Space that a Mac deleted, private tabs, filter lists of one's own, closing old tabs by itself, extensions, an iPad layout.
 On a real iPhone its App ID `com.sanskarthapa.Aere-Browser-iPhone` first has to get iCloud, with the Mac's container, and Push Notifications.
 Being the iPhone's default browser and using passkeys need Apple's web browser entitlement, which has to be asked for.
 
@@ -48,6 +48,12 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
   with a press, isn't offered on an iPhone without Apple Intelligence, and what it says is applied only if nothing in Today moved meanwhile. It moves
   tabs, never closes one, and Undo puts all of them back (`PhoneSort`). The new folders stay closed, except the one with the page on screen. The Mac's first step for long lists, sorting by meaning,
   needs a second model that the phone app doesn't have.
+- **Ads and trackers are blocked by the Mac's lists and the Mac's converter** (`PhoneBlocking`: `FilterListConverter`, `ContentBlocker`, `ScriptletCatalog`, `ExtendedCssEngine`, `RemoveParamEngine`), on from the first start. The lists come from their own servers, without cookies, and are asked for again after a week, "uBlock Quick Fixes" after a day, only while the app is open and not in Low Power Mode.
+  Making rules of them is a lot of work, so it is done only when a list has changed (`FilterListManager.PlanCache`); every other start finds WebKit's finished rules in a moment, and the first page waits half a second for them at most. New rules take over once all of them are there. When iOS ended the app three times during that work, it is tried once a day.
+- **What a page gets is decided for its site, before it is loaded** (`PhonePageBlocking.prepare`, from `decidePolicyFor`): WebKit's rules without those that hide something on other sites, the scripts its ads need, and an address without what only follows the person around. Rules are changed only where they differ, never all of them in the middle of a load (the Mac's lesson).
+- **How much was blocked isn't shown, as it is on the Mac:** WebKit only tells that through a call Apple doesn't document.
+- **Cookie banners are only ever rejected, never accepted**, by the Mac's own script (`CookieBannerScript`), which asks before it presses anything.
+- **What the person chose for one site** counts for all of its hosts, in this profile, on this phone (`PhoneSites`). Turning ad blocking off in Settings turns it off everywhere; a site's answer about banners stands above Settings, as on the Mac.
 - **A feed folder is this phone's** (`PhoneFeed`, `PhoneFeeds`): sync leaves it out, as it leaves out the Mac's, so it goes on in another Space when a Mac deletes its own. It is asked over https only. What the person takes out of one is an ordinary tab that doesn't come
   again. What was opened stays when the feed drops it, until the folder has 25. Feeds are asked when the app comes to the front and half an hour has passed.
 - **Another app opens only after a press and a question** (`PhonePageRules.answer`; a script may do it for three seconds after a tap, as "Launch Meeting" does), one question for each press. (A link pressed with a hardware keyboard is no touch, and looks like a script's: that one doesn't open another app.) A link to
@@ -88,6 +94,7 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
     PhoneBrowser ─ PhoneSidebar (Spaces, tabs: a plain value)
          ├─ PhoneStore (SQLite: sidebar, sync's records, History)
          ├─ PhoneSearch (the rows)
+         ├─ PhoneBlocking (filter lists, banners) ─ PhonePageBlocking, one for each TabPage
          └─ PhoneSync ─ SyncLedger, SyncJoin (the Mac's) ─ CloudKitSyncTransport (the Mac's)
 
 - `PhoneSidebar` is a value: each change makes a new one, which is saved a second later and compared with sync's records two seconds later.
@@ -106,13 +113,15 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
 | The Mac's own files | relative links in `phone/BrowserKit/Sources/AereBrowserKit/Mac/`, never copies |
 
 A shared Mac file says so in its header. It may import only what both systems have, and use nothing of the Mac app that isn't linked too. What
-the few names stand for that aren't linked (the Mac's `AIService`, for one) is at the end of `PhoneSorter.swift`. Files that need Apple's model or a server are left out on Linux
+the few names stand for that aren't linked (the Mac's `AIService`, for one) is at the end of `PhoneSorter.swift`, `PhoneBlocking.swift` and `PhoneSites.swift`. Files that need WebKit, Apple's model or a server are left out on Linux
 (`onlyApple` in Package.swift).
 
 ## Tests
 
     cd phone/BrowserKit && swift test    # Mac or Linux: sync with a pretend iCloud, a lost sidebar, search, History, what a page may do
-    xcodebuild -project "phone/Aere Browser.xcodeproj" -scheme "Aere Browser" -destination 'generic/platform=iOS Simulator' build
+    xcodebuild -project "phone/Aere Browser.xcodeproj" -scheme "Aere Browser" -destination 'generic/platform=iOS Simulator' -skipPackagePluginValidation build
+
+`-skipPackagePluginValidation`, also for an archive: SafariConverterLib stamps its version with a build plug-in, which Xcode otherwise asks about first.
 
 Pictures of one screen without touching it (Debug builds), with a pretend iCloud and real pages: `xcrun simctl launch <device>
 com.sanskarthapa.Aere-Browser-iPhone -demo YES -page tabs`; also `page`, `work`, `search`, `settings`, `history`, `join`,

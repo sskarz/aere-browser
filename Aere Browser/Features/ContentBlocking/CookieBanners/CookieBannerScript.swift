@@ -27,11 +27,18 @@
 //  Tests (XCTest host only): `CookieBannerManager.setTestTimeScale` swaps in `testSource(timeScale:)`, the same
 //  script with the schedule's times scaled and a {kind: "testSchedule"} message when a frame's run loop starts and
 //  ends. `source` itself never changes (docs/features/test-sleeps.md).
+//  The iPhone app uses this file too (docs/features/iphone-browser.md): only Foundation in here.
 //
 
 import Foundation
 
 nonisolated enum CookieBannerScript {
+    /// The platforms the script has handlers for (the names it reports).
+    static let platforms: Set<String> = [
+        "OneTrust", "Cookiebot", "Didomi", "Quantcast", "TrustArc", "Sourcepoint", "Usercentrics",
+        "Funding Choices", "Osano", "Complianz", "CookieYes", "Iubenda",
+    ]
+
     static let source = AerePageScript.compact(#"""
     (() => {
       if (window.__aereCookieBanners) { return; }

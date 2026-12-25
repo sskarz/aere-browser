@@ -34,10 +34,7 @@ final class CookieBannerManager {
     }
 
     /// The platforms the script has handlers for (the names it reports).
-    nonisolated static let known: Set<String> = [
-        "OneTrust", "Cookiebot", "Didomi", "Quantcast", "TrustArc", "Sourcepoint", "Usercentrics",
-        "Funding Choices", "Osano", "Complianz", "CookieYes", "Iubenda",
-    ]
+    nonisolated static let known = CookieBannerScript.platforms
 
     static let messageHandlerName = "aereCookies"
 

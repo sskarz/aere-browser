@@ -19,7 +19,9 @@ let macSettings: [SwiftSetting] = [
 /// What talks to a server or to iCloud, or needs Apple's model.
 let onlyApple = ["Mac/CloudKitSyncTransport.swift", "Mac/SearchSuggestionRequest.swift", "Mac/StatelessSession.swift", "Mac/FeedFetcher.swift", "Mac/GitHubSource.swift", "Mac/GitHubPullFetcher.swift",
                  "Mac/AIEngine.swift", "Mac/AITypes.swift", "Mac/AITokenBudget.swift", "Mac/AppleFoundationEngine.swift", "Mac/TidyTabsPlanner.swift", "Mac/TidyTabsModel.swift",
-                 "Mac/TidyClustering.swift", "Mac/VectorMath.swift", "Mac/SiteIconFetch.swift"]
+                 "Mac/TidyClustering.swift", "Mac/VectorMath.swift", "Mac/SiteIconFetch.swift",
+                 "Mac/FilterLists.swift", "Mac/ContentBlocker.swift", "Mac/FilterListSources.swift", "Mac/SiteRuleIndex.swift", "Mac/ScriptletCatalog.swift", "Mac/ExtendedCssEngine.swift",
+                 "Mac/RemoveParamEngine.swift", "Mac/FilterRegexCache.swift", "Mac/BrowsingData.swift"]
 #else
 let onlyApple: [String] = []
 #endif
@@ -37,12 +39,15 @@ var targets: [Target] = [
 targets.append(.systemLibrary(name: "SQLite3"))
 #else
 targets[0].dependencies.removeLast()
+// Filter lists into WebKit's rules, as on the Mac.
+targets[0].dependencies.append(.product(name: "ContentBlockerConverter", package: "SafariConverterLib"))
 #endif
 
 let package = Package(
     name: "AereBrowserKit",
     platforms: [.iOS(.v26), .macOS(.v26)],
     products: [.library(name: "AereBrowserKit", targets: ["AereBrowserKit"])],
-    dependencies: [.package(url: "https://github.com/ameshkov/swift-psl", from: "1.1.0")],
+    dependencies: [.package(url: "https://github.com/ameshkov/swift-psl", from: "1.1.0"),
+                   .package(url: "https://github.com/AdguardTeam/SafariConverterLib", from: "4.3.2")],
     targets: targets
 )

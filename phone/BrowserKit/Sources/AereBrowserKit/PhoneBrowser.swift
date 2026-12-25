@@ -14,14 +14,20 @@ public final class PhoneBrowser {
     public let sync: PhoneSync
     public let feeds: PhoneFeeds
     public let icons: PhoneIcons
+    #if !os(Linux)
+    public let blocking: PhoneBlocking
+    #endif
     @ObservationIgnored public let store: PhoneStore
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var saving: Task<Void, Never>?
 
-    /// `cloud`: nil is the person's iCloud. `folder`: nil keeps nothing.
+    /// `cloud`: nil is the person's iCloud. `folder`: nil keeps nothing, and blocks no ads.
     init(folder: URL?, transport: any SyncTransport, phoneName: String, machine: @escaping () -> String, defaults: UserDefaults = .standard,
-         feeds: PhoneFeeds? = nil, icons: PhoneIcons? = nil) {
+         feeds: PhoneFeeds? = nil, icons: PhoneIcons? = nil, loadsLists: Bool = false) {
         store = PhoneStore(folder: folder)
+        #if !os(Linux)
+        blocking = PhoneBlocking(folder: loadsLists ? folder?.appending(path: "Blocking", directoryHint: .isDirectory) : nil, store: store, defaults: defaults)
+        #endif
         self.defaults = defaults
         let kept = store.kept()
         sidebar = kept?.sidebar ?? PhoneSidebar()
@@ -42,7 +48,7 @@ public final class PhoneBrowser {
     #if os(iOS)
     public convenience init(folder: URL, phoneName: String, machine: @escaping () -> String) {
         self.init(folder: folder, transport: CloudKitSyncTransport(), phoneName: phoneName, machine: machine,
-                  icons: PhoneIcons(folder: URL.cachesDirectory.appending(path: "Site Icons", directoryHint: .isDirectory)))
+                  icons: PhoneIcons(folder: URL.cachesDirectory.appending(path: "Site Icons", directoryHint: .isDirectory)), loadsLists: true)
     }
     #endif
 
@@ -65,9 +71,15 @@ public final class PhoneBrowser {
             }
             store.keep(sidebar)
             sync.resume(kept)
+            #if !os(Linux)
+            blocking.readSites()
+            #endif
         }
         sync.wake()
         feeds.wake()
+        #if !os(Linux)
+        blocking.wake()
+        #endif
     }
 
     /// Before the app is stopped.

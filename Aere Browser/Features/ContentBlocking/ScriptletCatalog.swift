@@ -8,6 +8,7 @@
 //  json-prune-xhr-response; every other name stays rejected and counted as `unsupported-scriptlet`) are ever
 //  executed in `.page` world at `.atDocumentStart`; raw JS injection rules (`#%#` non-scriptlet) are rejected
 //  and never run, and scriptlet arguments are serialized strictly via JSONSerialization.
+//  The iPhone app uses this file too (docs/features/iphone-browser.md).
 //
 
 import ContentBlockerConverter

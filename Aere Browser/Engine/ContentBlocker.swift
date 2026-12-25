@@ -12,6 +12,7 @@
 //  (SHA-256), and compiled by WebKit under the identifier `aere-<hash>` into a store inside the app's
 //  storage root (the isolated test root under tests). A list whose hash was compiled before — in this
 //  session or an earlier one — is looked up instead of compiled again.
+//  The iPhone app uses this file too (docs/features/iphone-browser.md).
 //
 
 import Foundation

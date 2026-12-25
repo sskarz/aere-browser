@@ -12,11 +12,9 @@ import SwiftUI
 struct BrowserSettings: View {
     @Environment(BrowserModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @State private var isClearing = false
 
     var body: some View {
         @Bindable var browser = model.browser
-        let profile = model.sidebar.profile(model.sidebar.space.profile)?.name ?? ""
         NavigationStack {
             Form {
                 SyncSection()
@@ -24,9 +22,9 @@ struct BrowserSettings: View {
                     Picker("Search With", selection: $browser.engineID) { ForEach(PhoneBrowser.engines) { Text($0.name).tag($0.id) } }
                     Toggle("Suggestions While You Type", isOn: $browser.suggests)
                 } header: { Text("Search") } footer: { Text("What you type goes to the search engine, never passwords.") }
+                PrivacySection()
                 Section {
                     NavigationLink("History") { HistoryList() }
-                    Button("Clear Website Data", role: .destructive) { isClearing = true }
                 } header: { Text("On This iPhone") }
             }
             .scrollContentBackground(.hidden)
@@ -34,13 +32,6 @@ struct BrowserSettings: View {
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .background {
-                Color.clear.alert("Clear website data? You\u{2019}ll be signed out of the sites you use in \u{201C}\(profile)\u{201D} on this iPhone.", isPresented: $isClearing) {
-                    Button("Clear") { Task { await model.clearWebsiteData() } }
-                    Button("Cancel", role: .cancel) {}
-                } message: { Text("Your Macs keep theirs.") }
-                .inkButtons()
-            }
         }
     }
 }
