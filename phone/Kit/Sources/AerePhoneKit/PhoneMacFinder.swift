@@ -235,12 +235,14 @@ public final class PhoneDialer {
         attempts += new
         for attempt in new {
             attempt.onDone = { [weak self, weak attempt] result in
-                guard let self else { return }
+                guard let self, let attempt else { return }
                 attempts.removeAll { $0 === attempt }
                 switch result {
                 case .success: finish(result)
                 case .failure(let why):
-                    troubles.append(why)
+                    // With Tailscale off here its numbers lead to the phone company, and a "no" from there says nothing about the Mac.
+                    let isNobody = attempt.isTailscale && why == .nothingAnswers && RemoteWhere.ownTailscaleAddresses().isEmpty
+                    troubles.append(isNobody ? .unreachable : why)
                     if attempts.isEmpty { finish(.failure(Self.best(troubles))) }
                 }
             }

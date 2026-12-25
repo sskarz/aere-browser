@@ -32,6 +32,10 @@ public struct PhoneTroubleText: Equatable, Sendable {
     /// `isAdded`: false while the Mac is being set up.
     public init(_ trouble: RemoteTrouble, name: String, isAdded: Bool = true, hint: Hint? = nil) {
         switch trouble {
+        // It isn't tried again by itself.
+        case .unreachable where hint == .offline && !isAdded, .lost where hint == .offline && !isAdded, .offline where !isAdded:
+            title = "Your iPhone is offline"
+            detail = "Turn on Wi-Fi or mobile data, then try again."
         case .unreachable where hint == .offline, .lost where hint == .offline:
             title = "Your iPhone is offline"
             detail = "\(name) opens again when the connection is back."

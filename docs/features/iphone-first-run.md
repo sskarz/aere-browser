@@ -33,6 +33,7 @@ Its name, then the Mac shows up by itself, the same number stands on both, and t
 - The number is made anew each time and never kept. Being killed, locked or called away leads back to looking for the Mac.
 - A Wi-Fi that keeps devices apart often still lets Bonjour through. The Mac says its Tailscale addresses there, and Connect tries them at the same time as the network's own.
 - A phone that doesn't see the Mac at all (mobile data, another network) scans its code: Settings, Your Machines, It Doesn't Show Up, Connect an iPhone. Or its link is pasted. The number is compared all the same.
+- Somebody who said No to Local Network can still use the code: Connect Another Way.
 - When nothing gets through, the page says where Tailscale is missing (`PhoneFirstRun.Trouble.apart`). It says that the Mac went away only when it left the network or the line dropped, and goes on by itself once Tailscale is on.
 - Look Around First opens the pretend Mac of `PhoneDemo`. Connect Your Mac in there goes straight to looking.
 

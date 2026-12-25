@@ -122,7 +122,9 @@ public final class PhoneFirstRun {
     /// What iOS says about looking is believed once it has said it for a moment: it first says yes in any case.
     @ObservationIgnored private var settling: Task<Void, Never>?
     /// `chosen` comes from a code: it may never be seen on this network.
-    @ObservationIgnored private var isFromCode = false
+    @ObservationIgnored private(set) var isFromCode = false
+    /// The person was told that iOS doesn't let the app look: the other ways are open to them all the same.
+    @ObservationIgnored private var knowsRefused = false
     /// The page says why the Mac doesn't answer and the Mac is gone from the network: when it is back, that page is over.
     @ObservationIgnored private var hasVanished = false
     /// Since when this page is on screen.
@@ -222,7 +224,9 @@ public final class PhoneFirstRun {
         if needsFinder { world.finder.start() } else { world.finder.stop() }
         switch page {
         case .ready: goOn()
-        case .trouble: hasVanished = false
+        case .trouble(let trouble):
+            hasVanished = false
+            if trouble == .refused { knowsRefused = true }
         case .done:
             leave()
             if end == nil { end = link?.isAdded == true ? .connected : .left }
@@ -296,6 +300,8 @@ public final class PhoneFirstRun {
         case .hello:
             end = .lookAround
             finish()
+        // There are ways that need no looking.
+        case .trouble(.refused): page = .help
         case .several, .help, .trouble: giveUp()
         case .alerts: finish()
         case .ready, .done: break
@@ -331,11 +337,11 @@ public final class PhoneFirstRun {
         passed.formIntersection(found.map(\.sign))
         lookAtLink()
         switch page {
-        case .find, .help, .several, .mac:
-            if isRefused { return settle() }
-        case .trouble(.refused): if !isRefused { settle() }
+        case _ where !isRefused: knowsRefused = false
+        case _ where hasToSayRefused: return settle()
         default: break
         }
+        if page == .trouble(.refused), !isRefused { settle() }
         switch page {
         case .find, .help: if found.contains(where: { !passed.contains($0.sign) }) { show(found) }
         case .several: if found.isEmpty { page = .find }
@@ -375,6 +381,16 @@ public final class PhoneFirstRun {
     /// Connected already, unless only connecting it again helps: where it is listed, a button leads here.
     private func isNew(_ mac: PhoneFoundMac) -> Bool { world.macs.known(mac.sign).map { $0.troubleText?.help == .setUp } ?? true }
 
+    /// The page waits for a Mac that will never be seen. One that is being reached says itself how that goes, and a code needs no looking.
+    private var hasToSayRefused: Bool {
+        switch page {
+        case .find, .several: true
+        case .help: !knowsRefused
+        case .mac: link == nil && !isFromCode
+        default: false
+        }
+    }
+
     /// While iOS still asks, the app isn't active.
     private func settle() {
         guard isActive, settling == nil else { return }
@@ -383,15 +399,14 @@ public final class PhoneFirstRun {
             settling = nil
             guard isActive else { return }
             switch page {
-            case .find, .help, .several, .mac: if world.finder.isRefused { page = .trouble(.refused) }
             case .trouble(.refused): if !world.finder.isRefused { page = .find }
-            default: break
+            default: if world.finder.isRefused, hasToSayRefused { page = .trouble(.refused) }
             }
         }
     }
 
     /// It is on this network now.
-    private var isSeen: Bool { world.finder.found.contains { $0.sign == chosen?.sign } }
+    var isSeen: Bool { world.finder.found.contains { $0.sign == chosen?.sign } }
     /// Where the Mac says it is now, not when it was chosen.
     private func newest(_ mac: PhoneFoundMac) -> PhoneFoundMac {
         guard let now = world.finder.found.first(where: { $0.sign == mac.sign }), !now.isOlder else { return mac }
@@ -479,7 +494,7 @@ public final class PhoneFirstRun {
         }
         page = switch why {
         // Its page there was closed.
-        case .notLooking: .find
+        case .notLooking: isFromCode ? .trouble(.notOpen) : .find
         case .denied, .unanswered: .trouble(.nobody)
         case .unreachable where isOffline, .lost where isOffline: .trouble(.other(text))
         case .unreachable where !isFromCode && !isSeen, .lost: .trouble(.gone)
@@ -487,14 +502,14 @@ public final class PhoneFirstRun {
         case .nothingAnswers, .aereNotOpen: .trouble(.notOpen)
         case .hostNeedsUpdate: .trouble(.old)
         case .localNetworkOff: .trouble(.refused)
-        default: .trouble(.other(PhoneTroubleText(why, name: name)))
+        default: .trouble(.other(text))
         }
     }
 
     private func unreachable() -> Page {
         guard let chosen else { return .trouble(.gone) }
         let why = newest(chosen).apart(hasTailscale: world.hasTailscale())
-        return .trouble(why == .older ? .old : .apart(why))
+        return .trouble(.apart(why))
     }
 
     // MARK: After it

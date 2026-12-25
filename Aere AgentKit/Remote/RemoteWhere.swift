@@ -83,8 +83,9 @@ nonisolated public enum RemoteWhere {
     /// "192.168.1" of "192.168.1.20": what is in one home shares it.
     private static func network(_ address: String) -> String? { numbers(address).map { "\($0[0]).\($0[1]).\($0[2])" } }
 
+    /// As the system writes it. "0100" and "+100" are read as something else where they are dialed.
     private static func numbers(_ address: String) -> [Int]? {
-        let parts = address.split(separator: ".", omittingEmptySubsequences: false).map { UInt8($0) }
+        let parts = address.split(separator: ".", omittingEmptySubsequences: false).map { part in UInt8(part).flatMap { String($0) == part ? $0 : nil } }
         return parts.count == 4 && !parts.contains(nil) ? parts.map { Int($0!) } : nil
     }
 }

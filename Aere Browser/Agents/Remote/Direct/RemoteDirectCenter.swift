@@ -162,7 +162,7 @@ final class RemoteDirectCenter {
 
     private func lookUpTailscale() {
         Task { @MainActor [weak self] in
-            guard case .on(let names) = await RemoteChecks.tailscale() else { return }
+            let names: [String] = if case .on(let names) = await RemoteChecks.tailscale() { names } else { [] }
             self?.tailscaleNames = names
         }
     }
@@ -170,14 +170,16 @@ final class RemoteDirectCenter {
     /// Where the other Mac finds this one from now on.
     var about: RemoteAbout {
         var addresses = RemoteMac.localAddresses()
-        // The names come from Tailscale's command, which not every Mac has; the numbers are there as soon as Tailscale is on.
-        for one in tailscaleNames + RemoteMac.tailscaleAddresses where !addresses.contains(one) { addresses.append(one) }
+        // The names come from Tailscale's command, which not every Mac has and which was asked a while ago; the numbers say whether it is on.
+        let numbers = RemoteMac.tailscaleAddresses
+        for one in (numbers.isEmpty ? [] : tailscaleNames) + numbers where !addresses.contains(one) { addresses.append(one) }
         return RemoteAbout(kind: RemoteMac.kind, route: (Self.portOverride ?? port).map { RemoteDirectRoute(addresses: Array(addresses.prefix(RemoteDirect.maxAddresses)), port: $0) })
     }
 
     /// For the code on the page, which a phone scans that can't see this Mac on its network. Nil: this Mac can't be reached now.
     func invite() async -> RemoteDirectInvite? {
-        guard let identity = await RemoteMac.identity(), let route = about.route else { return nil }
+        // Its own name on the network is always there, and leads nowhere without one.
+        guard let identity = await RemoteMac.identity(), let route = about.route, route.addresses.contains(where: { !$0.hasSuffix(".local") }) else { return nil }
         return RemoteDirectInvite(name: RemoteMac.name, kind: RemoteMac.kind, sign: RemoteDirect.sign(of: identity.id), route: route)
     }
 

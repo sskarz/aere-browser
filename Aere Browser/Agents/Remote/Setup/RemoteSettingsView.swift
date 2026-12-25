@@ -211,14 +211,18 @@ final class RemoteSettingsView: SettingsFormView {
             case .asks(let name, let code, let iSaidYes):
                 shown = iSaidYes ? .waits(name: name, code: code) : .asks(name: name, code: code, isPhone: false)
                 heading = "Connecting to \(name)"
+            // As it was when it failed: Tailscale may have come on since, and nothing was tried with it yet.
+            case .failed where failed?.state == RemotePairing.shared.state: (problemKind, problem) = (failed!.kind, failed!.text)
             case .failed(let name, let trouble):
                 let target = RemotePairing.shared.target
                 problemKind = target?.kind ?? .mac
                 problem = RemoteTroubleText(trouble, machine: RemoteMachine(name: name, direct: target?.route ?? RemoteDirectRoute(addresses: [], port: RemoteDirect.ports.lowerBound)), isPairing: true)
+                failed = problem.map { (RemotePairing.shared.state, problemKind, $0) }
             case .left(let name):
                 problem = RemoteTroubleText(title: "\(name) stopped connecting", detail: "Nothing was shared. Press Connect to try again.", help: nil)
             }
         }
+        if case .failed = RemotePairing.shared.state {} else { failed = nil }
         pairingGroup.isHidden = shown == nil
         if let shown {
             pairingGroup.heading = heading
@@ -228,6 +232,7 @@ final class RemoteSettingsView: SettingsFormView {
     }
 
     private var shownProblem: RemoteTroubleText?
+    private var failed: (state: RemotePairing.State, kind: RemoteMachineKind, text: RemoteTroubleText)?
 
     private func showProblem(kind: RemoteMachineKind) {
         problemGroup.isHidden = problem == nil

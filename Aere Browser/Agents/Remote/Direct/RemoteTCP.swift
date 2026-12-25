@@ -96,7 +96,7 @@ final class RemoteDialer {
     static var override: ((RemoteDirectRoute, String?) async -> Result<RemoteDirectLine, RemoteTrouble>)?
 
     private var attempts: [Attempt] = []
-    private var troubles: [RemoteTrouble] = []
+    private var troubles: [(why: RemoteTrouble, isTailscale: Bool)] = []
     private var done: ((Result<RemoteDirectLine, RemoteTrouble>) -> Void)?
     private let sign: String?, host: String?
 
@@ -179,12 +179,14 @@ final class RemoteDialer {
     private func reachAgain(_ places: [Place]) {
         attempts.filter { !$0.isTailscale }.forEach { $0.cancel() }
         attempts.removeAll { !$0.isTailscale }
+        // What was said before the answer counts no more.
+        troubles.removeAll { !$0.isTailscale }
         reach(places.filter { !$0.isTailscale })
     }
 
     private func giveUp(unanswered: Bool = false) {
         guard done != nil else { return }
-        let why = Self.best(troubles + attempts.compactMap(\.soFar))
+        let why = Self.best(troubles.map(\.why) + attempts.compactMap(\.soFar))
         finish(.failure(why == .unreachable && (unanswered || RemoteNearbyFinder.shared.isDenied) ? .localNetworkOff : why))
     }
 
@@ -198,8 +200,10 @@ final class RemoteDialer {
                 switch result {
                 case .success: self.finish(result)
                 case .failure(let why):
-                    self.troubles.append(why)
-                    if self.attempts.isEmpty { self.finish(.failure(Self.best(self.troubles))) }
+                    // With Tailscale off here its numbers lead to the internet provider, and a "no" from there says nothing about the Mac.
+                    let isNobody = attempt.isTailscale && why == .nothingAnswers && !RemoteMac.isOnTailscale
+                    self.troubles.append((isNobody ? .unreachable : why, attempt.isTailscale))
+                    if self.attempts.isEmpty { self.finish(.failure(Self.best(self.troubles.map(\.why)))) }
                 }
             }
         }

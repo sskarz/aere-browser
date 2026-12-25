@@ -332,7 +332,7 @@ final class RemoteSecureLineUnitTests: XCTestCase {
         XCTAssertEqual(read(["100.64.0.2", "100.100.1.1"], 47_371)?.route, RemoteDirectRoute(addresses: ["100.64.0.2", "100.100.1.1"], port: 47_371))
         XCTAssertEqual(read([], 47_370)?.addresses, [], "Tailscale is off there")
         XCTAssertNil(try XCTUnwrap(read(nil, nil)).addresses, "an older Aere: it doesn't say")
-        let forged = RemoteDirect.nearby(service: sign, record: ["name": "mini", "at": "10.0.0.1,evil.example,evil.ts.net,100.64.0.9,::1", "port": "22"])
+        let forged = RemoteDirect.nearby(service: sign, record: ["name": "mini", "at": "10.0.0.1,evil.example,evil.ts.net,0100.64.0.9,+100.64.0.9,100.64.0.9,::1", "port": "22"])
         XCTAssertEqual(forged?.addresses, ["100.64.0.9"], "only numbers of Tailscale")
         XCTAssertEqual(forged?.route.port, RemoteDirect.ports.lowerBound)
     }

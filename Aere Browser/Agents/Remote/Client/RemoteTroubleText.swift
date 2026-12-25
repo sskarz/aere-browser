@@ -174,7 +174,7 @@ struct RemoteTroubleText: Equatable {
         switch trouble {
         case .unreachable, .unknownName:
             guard !isPairing else {
-                let why = "This Wi-Fi may keep devices apart. "
+                let why = "This Wi-Fi may keep devices apart, or \(name) fell asleep. "
                 let (detail, help): (String, Help) = switch RemoteWhere.apart(there: route.addresses, hasTailscale: RemoteMac.isOnTailscale) {
                 case .offOnBoth, .older: (why + "Turn on Tailscale on both, or put both on another network.", .tryAgain)
                 case .offHere: (why + "\(name) has Tailscale on. Turn it on here too, then try again.", .tailscale(isInstalled: true))
@@ -190,7 +190,7 @@ struct RemoteTroubleText: Equatable {
             case .asleep:
                 let seen = machine.lastSeen.map { "Last seen " + (Calendar.current.isDateInToday($0) ? "today at " + $0.formatted(date: .omitted, time: .shortened)
                                                                     : $0.formatted(date: .abbreviated, time: .shortened)) + ". " } ?? ""
-                let apart = RemoteWhere.apart(there: route.addresses, hasTailscale: RemoteMac.isOnTailscale) == .onBoth ? ""
+                let apart = RemoteWhere.apart(there: route.addresses, hasTailscale: RemoteMac.isOnTailscale) == .onBoth ? " If it is awake, look whether Tailscale is on there."
                     : " If it is awake, this Wi-Fi may keep devices apart: turn on Tailscale on both."
                 return ("\(name) is asleep or off", seen + "Wake it, and it connects again by itself." + apart, .tryAgain)
             }

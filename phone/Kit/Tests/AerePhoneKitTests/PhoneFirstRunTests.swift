@@ -361,7 +361,7 @@ final class PhoneFirstRunTests: XCTestCase {
     }
 
     @MainActor func testApartSaysWhereTailscaleIsMissing() async {
-        for (numbers, here, page) in [([], false, PhoneFirstRun.Trouble.apart(.offOnBoth)), ([], true, .apart(.offThere)), (["100.64.0.2"], false, .apart(.offHere)), (nil, true, .old),
+        for (numbers, here, page) in [([], false, PhoneFirstRun.Trouble.apart(.offOnBoth)), ([], true, .apart(.offThere)), (["100.64.0.2"], false, .apart(.offHere)), (nil, true, .apart(.older)),
                                       (nil, false, .apart(.offOnBoth))] as [([String]?, Bool, PhoneFirstRun.Trouble)] {
             let stage = Stage(), run = stage.run(.mac)
             (stage.mac.isNear, stage.mac.phoneHasTailscale, stage.mac.numbers) = (false, here, numbers)
@@ -431,7 +431,7 @@ final class PhoneFirstRunTests: XCTestCase {
         await wait("there it is") { run.page == .mac }
         stage.macs.networkChanged(isOffline: true)
         run.press()
-        await wait("why") { if case .trouble(.other(let text)) = run.page { text.title.contains("offline") } else { false } }
+        await wait("why") { if case .trouble(.other(let text)) = run.page { text.title.contains("offline") && text.detail.contains("try again") } else { false } }
     }
 
     // MARK: Its code
@@ -465,6 +465,48 @@ final class PhoneFirstRunTests: XCTestCase {
         stage.mac.numbers = ["100.64.0.2"]
         run.read(stage.mac.invite)
         await wait("the digits") { run.page == .digits }
+    }
+
+    /// Its code needs no looking, so it works for somebody who said No to iOS too.
+    @MainActor func testTheCodeWithoutTheLocalNetwork() async {
+        let stage = Stage(), run = stage.run(.mac)
+        (stage.mac.isNear, stage.mac.phoneHasTailscale, stage.mac.numbers) = (false, true, ["100.64.0.2"])
+        stage.finder.isRefused = true
+        await wait("refused") { run.page == .trouble(.refused) }
+        run.pressOther()
+        await rest()
+        XCTAssertEqual(run.page, .help, "they know")
+        run.press()
+        run.read(stage.mac.invite)
+        await wait("the digits") { run.page == .digits }
+        await rest(60)
+        XCTAssertEqual(run.page, .digits, "the number stays")
+        XCTAssertTrue(stage.mac.isAsking)
+        run.pressOther()
+        run.press()
+        await wait("said again") { run.page == .trouble(.refused) }
+    }
+
+    @MainActor func testTheCodeOfAMacWhosePageWasClosed() async {
+        let stage = Stage(), run = stage.run(.mac)
+        stage.mac.isLooking = false
+        run.show(.scan)
+        run.read(stage.mac.invite)
+        await wait("open it") { run.page == .trouble(.notOpen) }
+        stage.mac.isLooking = true
+        run.press()
+        await wait("the digits") { run.page == .digits }
+        run.pressOther()
+    }
+
+    @MainActor func testCancelAfterACodeDoesntSayThatItIsThere() async {
+        let stage = Stage(), run = stage.run(.mac)
+        run.show(.scan)
+        run.read(stage.mac.invite)
+        run.pressOther()
+        XCTAssertEqual(run.page, .mac)
+        XCTAssertFalse(run.words.title.contains("There it is"))
+        XCTAssertEqual(run.words.button, "Connect")
     }
 
     @MainActor func testABrokenInvite() async {
@@ -662,7 +704,7 @@ final class PhoneFirstRunTests: XCTestCase {
 
     @MainActor func testEveryPageSaysSomethingAndCanBeLeft() async {
         let text = PhoneTroubleText(.tryLater, name: "Mac mini")
-        for page in [PhoneFirstRun.Page.hello, .find, .mac, .several, .digits, .wait, .alerts, .help, .scan] + [.refused, .nobody, .differs, .gone, .notOpen, .apart(.offOnBoth), .apart(.offHere), .apart(.offThere), .apart(.onBoth), .old, .other(text), .code(text)].map(PhoneFirstRun.Page.trouble) {
+        for page in [PhoneFirstRun.Page.hello, .find, .mac, .several, .digits, .wait, .alerts, .help, .scan] + [.refused, .nobody, .differs, .gone, .notOpen, .apart(.offOnBoth), .apart(.offHere), .apart(.offThere), .apart(.onBoth), .apart(.older), .old, .other(text), .code(text)].map(PhoneFirstRun.Page.trouble) {
             let run = Stage().run()
             run.show(page)
             XCTAssertFalse(run.words.title.isEmpty, "\(page)")
