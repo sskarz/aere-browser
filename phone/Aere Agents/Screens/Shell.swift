@@ -444,6 +444,7 @@ private struct TabMarks: View {
                 }
                 .buttonStyle(.press)
                 .accessibilityLabel(tab.name)
+                .accessibilityValue(tab == .needs && app.needsSomething ? "Something needs you" : "")
                 .accessibilityAddTraits(tab == app.tab ? .isSelected : [])
             }
         }

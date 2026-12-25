@@ -112,7 +112,7 @@ struct Sidebar: View {
             round(.gear, "Your Macs") { app.showMacs() }
             HStack(spacing: 8) {
                 PenMark(.search, side: 18).soft()
-                TextField("Search", text: $words, prompt: Text("Search").foregroundStyle(Color.inkSoft)).focused($isSearching).submitLabel(.search).autocorrectionDisabled()
+                TextField("Search", text: $words, prompt: Text("Search").foregroundStyle(Color.inkSoft)).focused($isSearching).accessibilityLabel("Search").submitLabel(.search).autocorrectionDisabled()
                 if !words.isEmpty { Button { words = "" } label: { PenMark(.close, side: 13).soft().frame(width: 30, height: 44) }.buttonStyle(.press).accessibilityLabel("Clear") }
             }
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)

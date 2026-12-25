@@ -248,7 +248,7 @@ struct SetupCard: View {
         if hasSearch {
             HStack(spacing: 8) {
                 PenMark(.search, side: 17).soft()
-                TextField("Search", text: $words, prompt: Text(asks == .folder ? "Search folders" : "Search").foregroundStyle(Color.inkSoft)).focused($hasKeyboard).submitLabel(.search).autocorrectionDisabled().textInputAutocapitalization(.never)
+                TextField("Search", text: $words, prompt: Text(asks == .folder ? "Search folders" : "Search").foregroundStyle(Color.inkSoft)).focused($hasKeyboard).accessibilityLabel(asks == .folder ? "Search folders" : "Search").submitLabel(.search).autocorrectionDisabled().textInputAutocapitalization(.never)
             }
             .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .padding(.horizontal, 16)

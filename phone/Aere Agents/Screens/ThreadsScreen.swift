@@ -47,7 +47,7 @@ struct ThreadsScreen: View {
     private var search: some View {
         HStack(spacing: 8) {
             PenMark(.search, side: 18).soft()
-            TextField("Search threads", text: $words, prompt: Text("Search threads").foregroundStyle(Color.inkSoft)).focused($isSearching).submitLabel(.search).autocorrectionDisabled()
+            TextField("Search threads", text: $words, prompt: Text("Search threads").foregroundStyle(Color.inkSoft)).focused($isSearching).accessibilityLabel("Search threads").submitLabel(.search).autocorrectionDisabled()
         }
         .padding(.horizontal, 13)
         .frame(minHeight: 46)

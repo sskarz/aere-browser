@@ -231,7 +231,7 @@ private struct WriteBox: View {
                             Button { if options.isEmpty { isWriting = true } else { asks.wrappedValue = .who } } label: { AgentMark(kind: agent).frame(height: tall).padding(.leading, 15).padding(.trailing, 5).contentShape(.rect) }
                                 .buttonStyle(.press).accessibilityLabel(state?.agentName ?? agent).accessibilityHidden(options.isEmpty).modifier(ComesLate(waits: isMine)).transition(.opacity)
                         }
-                        TextField(placeholder, text: $draft, prompt: Text(placeholder).foregroundStyle(Color.inkSoft), axis: .vertical).lineLimit(1...(height == .compact ? 3 : 8)).focused($isWriting)
+                        TextField(placeholder, text: $draft, prompt: Text(placeholder).foregroundStyle(Color.inkSoft), axis: .vertical).lineLimit(1...(height == .compact ? 3 : 8)).focused($isWriting).accessibilityLabel(placeholder)
                             // Made anew for another size of letters: it kept the height it had for larger ones.
                             .id(textSize)
                             .onChange(of: textSize) { if isWriting { Task { isWriting = true } } }
