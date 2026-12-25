@@ -127,8 +127,9 @@ final class CuePerchView: CueStageView {
         let isMoved = old.map { $0.point != new.point || $0.scale != new.scale } ?? true
         // (From an edge to where there is none he doesn't glide: nothing would hide his lower half on the way.)
         let isLifted = old.map { new.isWhole && !$0.isWhole } ?? true
-        // A new chat is without its box for a moment, until its agent is there: he waits for it.
-        let waits = isLifted && new.isWhole && figure.canMove
+        // A new chat is without its box for a moment, until its agent is there: he waits for it. (Also in a pane that is only
+        // about to slide in, and where he fades instead of moving.)
+        let waits = isLifted && new.isWhole && isOnStage
         if isMoved || old?.isWhole != new.isWhole {
             if swaps || isLifted { figure.rise(to: Self.under, feel: nil) }
             // (Whole, he still comes from behind his foot line and sinks behind it.)
