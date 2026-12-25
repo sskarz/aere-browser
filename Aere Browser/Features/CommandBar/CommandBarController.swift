@@ -254,9 +254,14 @@ struct CommandBarSuggestion: Equatable {
             if let url = entry.url { offered.insert(HistorySuggestions.pageKey(url)) }
         }
         // (Sync) What isn't open or pinned here, but on another device.
-        for (device, tab) in elsewhere.filter({ matches($0.tab.title, $0.tab.url) && offered.insert(HistorySuggestions.pageKey($0.tab.url)).inserted }).prefix(2) {
-            results.append(CommandBarSuggestion(kind: .elsewhere, title: tab.shownTitle, subtitle: "On \(device)", action: .open(tab.url), pageURL: tab.url))
+        let here = elsewhere.isEmpty ? [] : Set(entries.compactMap(\.url).map(HistorySuggestions.pageKey))
+        var far: [CommandBarSuggestion] = []
+        for (device, tab) in elsewhere where far.count < 2 && matches(tab.title, tab.url) {
+            let page = HistorySuggestions.pageKey(tab.url)
+            guard !here.contains(page), offered.insert(page).inserted else { continue }
+            far.append(CommandBarSuggestion(kind: .elsewhere, title: tab.shownTitle, subtitle: "On \(device)", action: .open(tab.url), pageURL: tab.url))
         }
+        results += far
         // (PR 3) Projects whose name matches, and "project" / "projects" lists them (a name match still comes first).
         let asksForProjects = ["project", "projects"].contains { $0.hasPrefix(lowered) && lowered.count >= 4 }
         var projectRows = projects.filter { matches($0.name, nil) }.prefix(2).map { $0 }

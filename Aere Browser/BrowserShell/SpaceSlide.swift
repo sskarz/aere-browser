@@ -558,7 +558,11 @@ final class SpaceSlideController: NSObject {
     /// it, so then the whole list is built (what it shows has to match after landing).
     static func visiblePart(of content: SidebarContent, height: CGFloat) -> SidebarContent {
         let capacity = Int((height / TabRowView.height).rounded(.up)) + 1
-        guard content.pinned.count + content.today.count > capacity else { return content }
+        guard content.pinned.count + content.today.count > capacity else {
+            var content = content
+            for index in content.devices.indices { content.devices[index].most = capacity }
+            return content
+        }
         let all = content.pinned + content.today
         if let selected = content.selectedID, let index = all.firstIndex(where: { $0.id == selected }), index >= capacity {
             return content

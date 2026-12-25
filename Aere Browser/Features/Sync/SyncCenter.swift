@@ -192,7 +192,7 @@ final class SyncCenter {
         if isOn {
             // A name typed a moment ago is written with a delay; without it the next launch would take it for one removed.
             TabTitleCenter.center(for: workspace).flush()
-            noteChanges()
+            noteChanges(.leaving)
         }
         end()
         noticePresenter = nil
@@ -280,12 +280,12 @@ final class SyncCenter {
     }
 
     /// Compares and keeps the difference. Cheap when there is none.
-    func noteChanges() {
+    func noteChanges(_ moment: SyncTabSender.Moment? = nil) {
         guard isOn, !isApplying else { return }
         askForLostNames()
         let hasNew = ledger.observe(entities(), parts: parts, now: now())
         noteThisMac()
-        noteTabs()
+        noteTabs(moment)
         save()
         if hasNew { changed() }
     }
@@ -318,10 +318,10 @@ final class SyncCenter {
     /// What is open here for the others, and what is open there.
     private func noteTabs(_ moment: SyncTabSender.Moment? = nil) {
         guard !isLeaving else { return }
-        let moment = moment ?? (isInFront() ? .inFront : isPersonLeaving ? .leaving : .behind)
-        isPersonLeaving = false
+        let moment = moment ?? (isInFront() ? .inFront : isPersonLeaving ? .aside : .behind)
         tabsLater?.cancel()
         let due = tabSender.note(sharesTabs ? workspace.syncOpenTabs(besides: agentTabs()) : nil, as: macRecord, kind: RemoteMac.hasBattery ? .laptop : .desktop, in: &ledger, moment, now: now())
+        isPersonLeaving = moment == .aside && due != nil
         tabsLater = due.map { due in
             Task { [weak self, wait = due.timeIntervalSince(now())] in
                 try? await Task.sleep(for: .seconds(max(wait, 0)))
@@ -753,6 +753,8 @@ final class SyncCenter {
     }
 
     private func someTimePassed() {
+        // (How old the lists are.)
+        if !others.isEmpty { NotificationCenter.default.post(name: Self.othersDidChangeNotification, object: self) }
         guard NSApp?.isActive == true || now().timeIntervalSince(lastAsked) > 3500 else { return }
         askNow()
     }

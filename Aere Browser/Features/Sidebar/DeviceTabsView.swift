@@ -23,9 +23,11 @@ struct SidebarDevice: Equatable {
     var tabs: [SyncTab]
     var isOpen = false
     var showsAll = false
+    /// (A preview of a Space) No more rows than can be in sight.
+    var most = Int.max
 
     var hasMore: Bool { tabs.count > Self.few + 1 }
-    var shown: ArraySlice<SyncTab> { !isOpen ? [] : showsAll || !hasMore ? tabs[...] : tabs.prefix(Self.few) }
+    var shown: ArraySlice<SyncTab> { isOpen ? tabs.prefix(min(most, showsAll || !hasMore ? .max : Self.few)) : [] }
 }
 
 /// The devices whose tabs are unfolded, in every window and after a relaunch, and those with their whole list.
@@ -88,10 +90,13 @@ final class DeviceTabsView: FlippedView {
 
     // MARK: Content
 
-    /// `settles`: what changes moves. The view gets its new size in here, its place from the sidebar.
-    func apply(_ new: [SidebarDevice], settles: Bool) {
-        guard new != devices else { return }
+    /// `settles`: what changes moves. The view gets its new size in here, its place from the sidebar. Returns how far the list has to go
+    /// back so that what is in sight stays there (what closed above it).
+    @discardableResult
+    func apply(_ new: [SidebarDevice], settles: Bool) -> CGFloat {
+        guard new != devices else { return 0 }
         let old = devices, will = Self.openParts(new), sight = seen, chevrons = chevrons.mapValues(\.angle), headings = headings
+        let cut = settles ? MachineCurtain.gone(parts, will: will).reduce(0) { $0 + min($1.height, max(0, sight.minY - $1.minY)) } : 0
         if settles { curtain.begin(in: self, was: parts, will: will, seen: sight) } else {
             curtain.finish()
             motion?.finish()
@@ -102,17 +107,22 @@ final class DeviceTabsView: FlippedView {
         rebuild()
         setFrameSize(NSSize(width: bounds.width, height: layout(width: bounds.width)))
         for (id, heading) in self.headings { headings[id].map(heading.takeHover) }
-        guard settles, !old.isEmpty || moving != nil else { return }
+        guard settles, !old.isEmpty || moving != nil else { return cut }
         layoutSubtreeIfNeeded()
         if rolls { curtain.settle(in: self, now: parts, seen: sight) { [weak self] part in self?.places.filter { $0.part == part || part == .body(part.machine) && $0.part?.machine == part.machine }.map(\.view) ?? [] } }
         if let moving {
             motion = moving.settle(places.filter { !rolls || !curtain.covers($0.part) }.map { ($0.id, $0.view) }, way: rolls ? { [curtain] in curtain.way(from: $0, to: $1) } : nil)
         }
         turnChevrons(from: chevrons)
+        return cut
     }
 
     private func rebuild() {
-        (Array(headings.values) + tabRows.values.flatMap { $0 } + Array(moreRows.values) + Array(lines.values) as [NSView]).forEach { $0.removeFromSuperview() }
+        // (Not every subview: a motion that isn't over has its pictures in here.)
+        headings.values.forEach { $0.removeFromSuperview() }
+        for row in tabRows.values.joined() { row.removeFromSuperview() }
+        moreRows.values.forEach { $0.removeFromSuperview() }
+        lines.values.forEach { $0.removeFromSuperview() }
         (headings, tabRows, moreRows, lines) = ([:], [:], [:], [:])
         for (index, device) in devices.enumerated() {
             let id = device.id, name = "aere.device.\(index)"
@@ -266,7 +276,11 @@ extension BrowserWindowController {
         NotificationCenter.default.addObserver(self, selector: #selector(otherDevicesDidChange), name: SyncCenter.othersDidChangeNotification, object: nil)
     }
 
-    @objc private func otherDevicesDidChange() { rootView.sidebar.apply(devices: sidebarDevices(in: currentSpace)) }
+    @objc private func otherDevicesDidChange() {
+        rootView.sidebar.apply(devices: sidebarDevices(in: currentSpace))
+        // (What is ready for a swipe shows them, too.)
+        spaceSlide.schedulePreviewPreparation()
+    }
 
     /// The icon of `url`'s site, when this Mac has it.
     func siteIcon(_ url: URL, in space: Space) -> NSImage? {

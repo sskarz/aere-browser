@@ -284,8 +284,8 @@ public final class PhoneSync {
         names = [:]
         self.own = Own()
         setSidebar(sidebar)
-        store.keep(sidebar, records: ledger.takeUnsaved(), state: [Key.isOn: Data("1".utf8), Key.id: Data(id.utf8), Key.account: Data(found.account.utf8), Key.machine: Data(machine.utf8)],
-                   startsOver: true)
+        store.keep(sidebar, records: ledger.takeUnsaved(), state: [Key.isOn: Data("1".utf8), Key.id: Data(id.utf8), Key.account: Data(found.account.utf8), Key.machine: Data(machine.utf8),
+                                                                   Key.noTabs: sharesTabs ? nil : Data("1".utf8)], startsOver: true)
         noteChanges()
         connect()
         return true

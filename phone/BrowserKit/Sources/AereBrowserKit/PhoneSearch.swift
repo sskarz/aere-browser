@@ -90,8 +90,9 @@ public nonisolated enum PhoneSearch {
         // On another device, in a Space of this profile: its page would open with these sign-ins there, too.
         let spaces = sidebar.spaces.map(\.id.uuidString), own = sidebar.spaces.filter { $0.profile == profile }.map(\.id.uuidString)
         let far = own.flatMap { space in others.open(in: space, of: spaces).flatMap { device in device.tabs.map { (device.name, $0) } } }
-        let shown = sidebar.selected?.address.map(HistorySuggestions.pageKey)
-        for (device, tab) in far.filter({ isMeant($0.1.title, $0.1.url) && HistorySuggestions.pageKey($0.1.url) != shown && note($0.1.url) }).prefix(2) {
+        let here = Set((tabs + [sidebar.selected].compactMap { $0 }).compactMap(\.address).map(HistorySuggestions.pageKey))
+        let most = rows.count + 2
+        for (device, tab) in far where rows.count < most && isMeant(tab.title, tab.url) && !here.contains(HistorySuggestions.pageKey(tab.url)) && note(tab.url) {
             rows.append(PhoneSearchRow(kind: .elsewhere, title: tab.shownTitle, detail: "On \(device)", action: .open(tab.url), page: tab.url))
         }
 

@@ -732,10 +732,11 @@ final class SidebarView: FlippedDrawnView {
         guard devices != content.devices else { return }
         content.devices = devices
         let scrolled = scrollView.contentView.bounds.minY
-        devicesSection.apply(devices, settles: settlesChanges && !hidesTabSections)
+        let cut = devicesSection.apply(devices, settles: settlesChanges && !hidesTabSections)
         needsLayout = true
         layoutSubtreeIfNeeded()
-        if !hidesTabSections { settleList(from: scrolled) }
+        if cut > 0 { scrollList(to: scrolled - cut) }
+        if !hidesTabSections { settleList(from: scrolled - cut) }
     }
 
     /// Where Tabs and Agents were scrolled to in the Space shown.
