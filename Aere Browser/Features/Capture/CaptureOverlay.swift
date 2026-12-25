@@ -806,6 +806,7 @@ extension PressableRowView: CaptureHoverQuieting {}
 extension ScribbleIconButton: CaptureHoverQuieting {}
 extension PinnedHomeButton: CaptureHoverQuieting {}
 extension ProjectTabRowView: CaptureHoverQuieting {}
+extension MachineHeadingView: CaptureHoverQuieting {}
 extension AgentPaneLinkButton: CaptureHoverQuieting {}
 
 /// Holds the outline and clips it to the page. Takes no clicks.

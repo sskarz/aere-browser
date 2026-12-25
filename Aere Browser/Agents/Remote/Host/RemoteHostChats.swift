@@ -35,7 +35,8 @@ enum RemoteHostChats {
            about: RemoteDirectCenter.shared.about, chats: plain(), takesPicks: true)
     }
 
-    /// To a Mac about 40 KB with every change; a phone gets only what changed (`RemoteProjects.leaveOutChats`).
+    /// Another Mac shows the first few and has the rest behind "Show more"; to it about 40 KB with every change. A phone gets only what changed
+    /// (`RemoteProjects.leaveOutChats`).
     static let maxChats = 200
 
     /// The chats outside projects, open here or not, the one used last first (as in the sidebar: reading one doesn't move it).
