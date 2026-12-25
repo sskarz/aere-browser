@@ -358,6 +358,8 @@ final class BrowserModel {
         switch action {
         case .show(let id): show(id)
         case .open(let url): open(url)
+        // (The search page does that itself.)
+        case .search: break
         }
     }
 
