@@ -3234,8 +3234,9 @@ final class AgentPaneController {
         let number = failed.projectThreadNumber
         // (Review) Its own settings (model, Plan or ask-before-edits mode, thinking) go with it, not Settings' defaults.
         // (Project models) Not a project chat's model: the project (or the thread's own pick) says it, as it is now.
-        let modelID = failed.projectSpaceID == nil ? nil : failed.modelOption?.id
-        let picks = failed.shownPicks.filter { $0.key != modelID }
+        let modelID = failed.projectSpaceID == nil ? nil
+            : (failed.modelOption ?? AgentPaneOptionsMemory.last(for: failed.choice.kind).first(where: \.isModel))?.id
+        let picks = failed.shownPicks.filter { $0.key != modelID }, mode = failed.modeOfFirstMessage
         // It leaves the window but its folder stays until the next chat has it (a resumed session works on in its own
         // copy: closing first could clean that copy away under it). A project chat's record is saved with its session.
         let index = chats.firstIndex { $0 === failed } ?? chats.count
@@ -3282,6 +3283,7 @@ final class AgentPaneController {
         endSetAside(failed)
         if failed.projectSpaceID != nil { next.setPickedModel(failed.pickedModel) }
         next.carryPicks(picks)
+        if let mode { next.mustStart(in: mode) }
         if let files { next.attachments.adopt(files) }
         return next
     }

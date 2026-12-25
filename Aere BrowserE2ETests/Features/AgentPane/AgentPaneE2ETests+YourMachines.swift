@@ -1774,6 +1774,46 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(chat.permissionOption?.currentValue, other)
     }
 
+    /// (iPhone, 2026-12-25) Its agent failed before it listed its settings: the next message started a chat in Settings' mode, on its model.
+    func testWhatThePhonePickedOutlivesAnAgentThatFailsAtOnce() async throws {
+        let (rig, controller, _, _, _, _) = try await machinesRig()
+        let panes = controller.agentPaneController
+        let options = FakePaneChatClient.sampleOptions
+        rig.launcher.optionsByKind[.claude] = options
+        AgentPaneOptionsMemory.remember(options, for: .claude)
+        addTeardownBlock { @MainActor in AgentPaneOptionsMemory.clear() }
+        let phone = try await allowedPhone()
+        /// A chat in Plan on Opus whose agent failed; it starts again with `second`.
+        func start(again second: [AgentChatConfigOption]) async throws -> AgentPaneChat {
+            let key = UUID()
+            rig.launcher.startErrorsByKind[.claude] = .timedOut("session/new")
+            phone.ask(.newChat(id: "new-\(key)", chat: key, folder: nil, agent: "claude", text: "Plan the garden", setup: RemoteChatSetup(picks: ["mode": "plan", "model": "opus"])))
+            _ = await waitUntil(timeout: 8) { panes.chats.contains { $0.projectKey == key && $0.hasFailed } }
+            let failed = try XCTUnwrap(panes.chats.first { $0.projectKey == key })
+            XCTAssertTrue(failed.hasFailed && failed.configOptions.isEmpty)
+            rig.launcher.startErrorsByKind = [:]
+            rig.launcher.optionsByKind[.claude] = second
+            phone.ask(.send(id: "again-\(key)", project: RemoteWire.noProject, chat: key, text: "Plan it now"))
+            _ = await waitUntil(timeout: 8) { panes.chats.contains { $0.projectKey == key && $0 !== failed && $0.phase == .ready && $0.entries.count >= 2 } }
+            let next = try XCTUnwrap(panes.chats.first { $0.projectKey == key })
+            XCTAssertFalse(next === failed)
+            return next
+        }
+
+        let next = try await start(again: options)
+        XCTAssertEqual(next.configOptions.first { $0.id == "mode" }?.currentValue, "plan", "the agent has it, not only the chip")
+        XCTAssertEqual(next.configOptions.first { $0.id == "model" }?.currentValue, "opus")
+        XCTAssertNotNil(next.writtenSessionID, "the message went")
+
+        // The agent has dropped the mode since: the message doesn't go in another one.
+        var without = options
+        let mode = try XCTUnwrap(without.firstIndex { $0.id == "mode" })
+        without[mode].choices.removeAll { $0.value == "plan" }
+        let refused = try await start(again: without)
+        XCTAssertNil(refused.writtenSessionID, "nothing went")
+        XCTAssertTrue(refused.entries.contains { if case .notice(let text, _) = $0.kind { text.contains("didn't switch to this chat's mode") } else { false } }, "\(refused.entries.map(\.kind))")
+    }
+
     /// (iPhone, 2026-12-24) A turn that went wrong left its project "idle" on the phone, as if the work were done.
     func testATurnThatWentWrongWaitsForThePersonOnThePhone() async throws {
         let (_, controller, _, space, coordinator, _) = try await machinesRig()
