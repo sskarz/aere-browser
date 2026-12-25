@@ -281,6 +281,14 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
                 return self.luminance(shade) < 0.1
             }
             XCTAssertTrue(darker, "\(id): a shade makes the dark page darker, not lighter")
+            // A white close button beside the shade, on top of it.
+            _ = try await js("document.getElementById('\(id)').insertAdjacentHTML('afterend', '<div><svg id=\"close\" style=\"position:fixed;right:40px;top:40px;width:60px;height:60px\"><rect width=\"60\" height=\"60\" fill=\"#fff\"/></svg></div>'); 0", in: tab)
+            let light = await waitUntilAsync(timeout: 5) {
+                guard let close = try? await self.pixel(of: "#close", in: tab) else { return false }
+                return self.luminance(close) > 0.6
+            }
+            XCTAssertTrue(light, "\(id): a white icon on the shade stays light")
+            _ = try await js("document.getElementById('close').parentElement.remove(); 0", in: tab)
             _ = try await js("document.getElementById('\(id)').style.background = 'transparent'; 0", in: tab)
             let gone = await waitUntilAsync(timeout: 5) { (try? await self.js(ids, in: tab) as? String) == "link,icon" }
             XCTAssertTrue(gone, "\(id): a shade the page clears is gone")

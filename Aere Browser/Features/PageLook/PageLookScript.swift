@@ -503,7 +503,7 @@ nonisolated enum PageLookScript {
         if (r.type === 'childList') {
           if (r.addedNodes.length) { pictures = new WeakMap(); }
           for (const n of r.addedNodes) { if (isElement(n)) { queue.add(n); } }
-          if (r.addedNodes.length && isElement(r.target) && /faint|halo|deep|invert/.test(markOf(r.target))) { queue.add(r.target); }
+          if (r.addedNodes.length && isElement(r.target) && /faint|halo|deep|invert|dim/.test(markOf(r.target))) { queue.add(r.target); }
           if ([...r.addedNodes, ...r.removedNodes].some((n) => /^(STYLE|LINK)$/.test(n.nodeName))) { rescan = Math.max(rescan, 2); }
           // No frame is drawn in a hidden tab: what waits must not grow without end.
           if (queue.size > 2000 && document.body) { queue.clear(); queue.add(document.body); }
@@ -557,9 +557,10 @@ nonisolated enum PageLookScript {
       /// It makes words bright enough only on a ground painted inside body. A strong blue link right on the page's own
       /// ground stays hard to read (#22e: 2.5 to 1), while a darker blue is turned into a lighter one (#00a: 4.7 to 1). So
       /// such a link is written in that. "check" lets its own colour be read, without a fade.
+      const OVER = ['', '* '].map((inside) => ':is([' + MARK + '=shade],[' + MARK + '=dim],[' + MARK + '=dark])~' + inside + '[' + MARK + '=light]').join();
       const LIFT = '@media screen{a[' + MARK + '=ink]:link:not(:hover){color:#00a!important}a[' + MARK + ']{transition:none!important}' +
         '[' + MARK + '=shade]{background-color:rgba(0,0,0,.5)!important}' +
-        '[' + MARK + '=invert]{filter:invert(1) hue-rotate(180deg)!important}}';
+        ':is([' + MARK + '=invert],[' + MARK + '=dim],' + OVER + '){filter:invert(1) hue-rotate(180deg)!important}}';
       const help = (why) => {
         if (declares() || pageFits()) { clear(); mode = 'native'; return; }
         if (mode !== 'lifted') { mode = 'lifted'; sheet = make(LIFT); } else if (why < 2 || !isTime(why)) { return; }
@@ -607,6 +608,7 @@ nonisolated enum PageLookScript {
           }
           for (const el of some) { if (/ink|shade/.test(el.getAttribute(MARK))) { el.setAttribute(MARK, 'check'); } }
           for (const el of some) {
+            if (el instanceof SVGElement) { continue; }
             if (el.localName === 'a' && el.textContent.trim()) { mark(el, isWeakLink(el) && isOnPage(el.parentElement, known) ? 'ink' : null); }
             // (Some pages have thousands of empty blocks.)
             else if (++icons > 16 && performance.now() > until) { links.add(el); }
@@ -614,7 +616,7 @@ nonisolated enum PageLookScript {
           }
           writeMarks();
         } while (links.size && performance.now() < until);
-        if (links.size) { plan(); }
+        if (links.size) { plan(); } else if (shades.size) { lightIcons(); }
       };
       /// The shade behind a dialog or an opened photo: WebKit turns a see-through black into a see-through white, a fog, but
       /// only below half (measured on macOS 27.3: 0.495 gets lighter, 0.5 stays). So it gets the half. One whose own colour
@@ -622,13 +624,41 @@ nonisolated enum PageLookScript {
       const shadeMark = (el, style) => {
         if (style.position !== 'fixed' || style.backgroundImage !== 'none') { return null; }
         const c = parse(style.backgroundColor);
-        if (!c || c.a < 0.05 || c.a >= 0.5 || lightness(c) > 0.35) { return null; }
+        if (!c || c.a < 0.05 || lightness(c) > 0.35) { return null; }
         // Many are opened and closed by their style="".
         watcher.observe(el, { attributes: true, attributeFilter: ['class', 'style', ...STATES] });
         if (el.offsetWidth < innerWidth * 0.95 || el.offsetHeight < innerHeight * 0.95) { return null; }
+        shades.add(el);
+        if (c.a >= 0.5) { return 'dark'; }
         if (!/all|background/.test(style.transitionProperty) || !/[1-9]/.test(style.transitionDuration)) { return 'shade'; }
-        const free = (style.filter === 'none' || markOf(el) === 'invert') && (style.backdropFilter || style.webkitBackdropFilter || 'none') === 'none';
-        return free && el.matches(ICONS) ? 'invert' : null;
+        const free = (style.filter === 'none' || markOf(el) === 'dim') && (style.backdropFilter || style.webkitBackdropFilter || 'none') === 'none';
+        return free && el.matches(ICONS) ? 'dim' : null;
+      };
+      /// Light icons laid over a shade that they aren't in (a photo's close button): WebKit turns them dark, for the page's
+      /// own ground. (Words it gets right.) The sheet turns them back as long as the shade is there.
+      const shades = new Set();
+      const lightIcons = () => {
+        for (const shade of shades) {
+          if (!shade.isConnected || !/shade|dim|dark/.test(markOf(shade))) { shades.delete(shade); continue; }
+          for (let beside = shade.nextElementSibling, n = 0; beside && n < 20; beside = beside.nextElementSibling, n += 1) {
+            for (const icon of [...(beside.localName === 'svg' ? [beside] : beside.querySelectorAll('svg'))].slice(0, 20)) {
+              mark(icon, isLightIcon(icon, beside) ? 'light' : null);
+            }
+          }
+        }
+        writeMarks();
+      };
+      const isLightIcon = (icon, holder) => {
+        const inks = [icon, ...icon.querySelectorAll('path,circle,rect,line,polyline,polygon,use')].slice(icon.childElementCount ? 1 : 0, 6);
+        const light = (color) => { const c = parse(color); return !!c && c.a > 0.3 && lightness(c) > 0.65 && chroma(c) < 0.35; };
+        if (!inks.some((el) => { const style = getComputedStyle(el); return light(style.fill) || light(style.stroke); })) { return false; }
+        if (getComputedStyle(icon).filter !== 'none' && markOf(icon) !== 'light') { return false; }
+        for (let up = icon; up; up = up.parentElement) {
+          const style = getComputedStyle(up), c = parse(style.backgroundColor);
+          if (!c || c.a >= 0.2 || style.backgroundImage !== 'none') { return false; }
+          if (up === holder) { break; }
+        }
+        return true;
       };
       /// A dark icon on a ground that WebKit turns dark (not on a dark or a strongly coloured one).
       const isDarkIcon = (el, style) => {
@@ -684,6 +714,7 @@ nonisolated enum PageLookScript {
         stack = [];
         links.clear();
         floating.clear();
+        shades.clear();
         if (!sheet) { return; }
         shed(document, sheet);
         for (const root of [document, ...shadows]) {
