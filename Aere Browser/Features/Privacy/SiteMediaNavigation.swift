@@ -4,11 +4,11 @@
 //
 //  (Privacy round 2026-12-10) The navigation-time hook of the per-site media answers. WebKit calls
 //  `decidePolicyFor:preferences:decisionHandler:` instead of the plain variant when a delegate has it; this one sets
-//  the destination's auto-play policy and force-dark state on the main-frame navigation and then runs the tab's
+//  the destination's auto-play policy and look on the main-frame navigation and then runs the tab's
 //  normal decision (`WebKitTab.webView(_:decidePolicyFor:decisionHandler:)`) unchanged.
 //
 //  `SiteMediaCoordinator` is the settings observer: a change of auto-play reloads the tabs showing that site, a
-//  change of the dark answer re-applies it live. It knows only tabs that navigated (they register here).
+//  change of the dark answer, or of Aere's own look, re-applies it live. It knows only tabs that navigated (they register here).
 //
 
 import AppKit
@@ -28,15 +28,21 @@ extension WebKitTab {
             if isMainFrame, isWeb {
                 SiteMediaCoordinator.shared.register(self)
                 AutoplayApplier.applyForNavigation(of: self, to: url, preferences: preferences)
-                ForceDark.prepare(self, destination: url, isHistoryNavigation: navigationAction.navigationType == .backForward)
             }
-            let generation = ForceDark.state(of: self).generation
-            let darkNeedsRestore = isMainFrame && isWeb
+            // Also a local file or a page's own data: they are shown as they are, in a tab that showed a website too.
+            let isPage = isWeb || ["file", "data", "blob", "about"].contains(url?.scheme?.lowercased() ?? "")
+            // Not for a new tab or window (no target frame yet): this page stays, and the new one is asked for itself.
+            let changesLook = isPage && navigationAction.targetFrame?.isMainFrame == true
+            if changesLook {
+                PageLook.prepare(self, destination: url, isHistoryNavigation: navigationAction.navigationType == .backForward,
+                                 loadsPage: Self.loadsNewDocument(navigationAction, current: webView.backForwardList.currentItem?.url))
+            }
+            let generation = PageLook.state(of: self).generation
             self.webView(webView, decidePolicyFor: navigationAction) { [weak self] policy in
                 decisionHandler(policy, preferences)
                 // A cancelled or download decision leaves the old page on screen with its own look.
-                if darkNeedsRestore, policy != .allow, let self, ForceDark.state(of: self).generation == generation {
-                    ForceDark.restoreCurrentPage(self)
+                if changesLook, policy != .allow, let self, PageLook.state(of: self).generation == generation {
+                    PageLook.restoreCurrentPage(self)
                 }
             }
         }
@@ -59,16 +65,27 @@ final class SiteMediaCoordinator {
     private var tabs = NSHashTable<WebKitTab>.weakObjects()
     /// The settings instance observed (a new session has a new one).
     private weak var observed: PrivacySiteSettings?
+    /// The Mac's look changed, or Settings ▸ Appearance.
+    private var lookObservation: NSKeyValueObservation?
     /// Tabs reloaded because their site's auto-play changed (tests).
     private(set) var autoplayReloads = 0
 
     func register(_ tab: WebKitTab) {
         tabs.add(tab)
+        if lookObservation == nil {
+            lookObservation = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.appLookChanged() }
+            }
+        }
         guard let settings = PrivacySiteSettings.current, observed !== settings else { return }
         observed = settings
         settings.addObserver { [weak self] column, profileID, site in
             self?.settingsChanged(column: column, profileID: profileID, site: site)
         }
+    }
+
+    private func appLookChanged() {
+        for tab in tabs.allObjects where !tab.isClosed && tab.webView != nil { PageLook.refresh(tab) }
     }
 
     private func pageURL(of tab: WebKitTab) -> URL? { tab.webView?.url ?? tab.state.url }
@@ -85,7 +102,7 @@ final class SiteMediaCoordinator {
                 autoplayReloads += 1
                 tab.reload()
             }
-            if column == .forceDark || column == nil { ForceDark.refresh(tab) }
+            if column == .forceDark || column == nil { PageLook.refresh(tab) }
         }
     }
 }

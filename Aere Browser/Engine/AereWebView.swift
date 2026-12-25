@@ -543,6 +543,10 @@ nonisolated enum AerePageScript {
 final class ScriptMessageRouter: NSObject, WKScriptMessageHandler {
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let webView = message.webView as? AereWebView, let body = message.body as? [String: Any] else { return }
+        if body["kind"] as? String == "look" {
+            if let tab = webView.tab, let on = body["on"] as? Bool { PageLook.frameSaidHello(tab, frame: message.frameInfo, on: on) }
+            return
+        }
         let origin = message.frameInfo.securityOrigin
         webView.tab?.didReceivePageMessage(body, isMainFrame: message.frameInfo.isMainFrame,
                                            frameOrigin: PasswordPolicy.origin(scheme: origin.protocol, host: origin.host,
