@@ -33,6 +33,12 @@ extension RemoteOption {
         let last = name.range(of: " / ", options: .backwards).map { name[$0.upperBound...] } ?? name[...]
         return String(last.range(of: " (").map { last[..<$0.lowerBound] } ?? last)
     }
+
+    /// How much it thinks, beside the model's name. Nil for the agent's own default: "Opus Default" says nothing.
+    var level: String? { choice.map { Self.level($0.name) }.flatMap { ["", "default"].contains($0.lowercased()) ? nil : $0 } }
+
+    /// "high" as "High", however an agent writes it.
+    static func level(_ name: String) -> String { let name = short(name); return name.prefix(1).uppercased() + name.dropFirst() }
 }
 
 // MARK: - In the box
@@ -49,27 +55,27 @@ struct SetupChips<Mark: View>: View {
     var body: some View {
         let model = options.first { $0.kind == "model" }?.choice, mode = options.first { $0.kind == "mode" }?.choice
         let think = options.first { $0.kind == "thought_level" }
-        // With large letters the names need all the room.
+        // Long names and large letters need the room: the marks that it opens go first, then how much it thinks.
         ViewThatFits(in: .horizontal) {
-            ForEach([true, false], id: \.self) { isWhole in
-                HStack(spacing: 0) { chips(model, think, mode, isWhole: isWhole) }
+            ForEach([2, 1, 0], id: \.self) { room in
+                HStack(spacing: 0) { chips(model, think, mode, room: room) }
             }
             // Side by side the largest leave "G…" of a name.
-            if textSize.isAccessibilitySize { VStack(alignment: .leading, spacing: 0) { chips(model, think, mode, isWhole: false) } }
+            if textSize.isAccessibilitySize { VStack(alignment: .leading, spacing: 0) { chips(model, think, mode, room: 0) } }
         }
         .animation(.fade, value: options)
         .animation(.fade, value: name)
     }
 
-    @ViewBuilder private func chips(_ model: RemoteOption.Choice?, _ think: RemoteOption?, _ mode: RemoteOption.Choice?, isWhole: Bool) -> some View {
-        chip("Picks who does it", isWhole: isWhole) {
+    @ViewBuilder private func chips(_ model: RemoteOption.Choice?, _ think: RemoteOption?, _ mode: RemoteOption.Choice?, room: Int) -> some View {
+        chip("Picks who does it", isWhole: room == 2) {
             mark
-            Text(verbatim: model.map { RemoteOption.short($0.name) } ?? name).lineLimit(1).contentTransition(.opacity)
-            if isWhole, let think { ThinkBars(option: think) }
+            Text(verbatim: model.map { RemoteOption.short($0.name) } ?? name).lineLimit(1).minimumScaleFactor(room == 0 ? 0.85 : 1).contentTransition(.opacity)
+            if room > 0, let level = think?.level { Text(verbatim: level).soft().lineLimit(1).contentTransition(.opacity).accessibilityHidden(true) }
         }
         .accessibilityValue(think.map { "Thinking: \($0.choice?.name ?? $0.value)" } ?? "")
         if let mode {
-            chip("Picks what it may do", isWhole: isWhole) { Text(verbatim: RemoteOption.short(mode.name)).lineLimit(1).contentTransition(.opacity) }.layoutPriority(1)
+            chip("Picks what it may do", isWhole: room == 2) { Text(verbatim: RemoteOption.short(mode.name)).lineLimit(1).contentTransition(.opacity) }.layoutPriority(1)
         }
     }
 
@@ -88,20 +94,6 @@ struct SetupChips<Mark: View>: View {
         }
         .buttonStyle(.press)
         .accessibilityHint(hint)
-    }
-}
-
-/// How much it thinks, of what it could.
-private struct ThinkBars: View {
-    let option: RemoteOption
-    var body: some View {
-        let all = option.offered, now = all.firstIndex { $0.value == option.value } ?? 0
-        HStack(alignment: .bottom, spacing: 2) {
-            ForEach(all.indices, id: \.self) { index in
-                Capsule().fill(Color.ink.opacity(index <= now ? 1 : 0.22)).frame(width: 3, height: 5 + 9 * CGFloat(index) / CGFloat(max(1, all.count - 1)))
-            }
-        }
-        .accessibilityHidden(true)
     }
 }
 
@@ -638,7 +630,7 @@ private struct ThinkLine: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
                 Text("Think").soft()
-                Text(verbatim: RemoteOption.short(all[now].name)).contentTransition(.opacity)
+                Text(verbatim: RemoteOption.level(all[now].name)).contentTransition(.opacity)
             }
             .font(.system(.subheadline, design: .rounded, weight: .heavy))
             .animation(.fade, value: now)
