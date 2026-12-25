@@ -15,6 +15,7 @@ struct SyncCard: View {
     @Environment(SettingsShow.self) private var show
     @Binding var isTurningOff: Bool
     let isLeaving: Bool
+    @ScaledMetric(relativeTo: .body) private var side = 30.0
 
     var body: some View {
         let sync = model.browser.sync
@@ -39,7 +40,7 @@ struct SyncCard: View {
             ZStack {
                 if isMoving { LoopMark(side: 20).transition(.opacity) } else if sync.trouble != nil { NeedDot().transition(.opacity) } else { PenMark(.check, side: 24, weight: 2.8).foregroundStyle(Color.moss).transition(.scale(scale: 0.4).combined(with: .opacity)) }
             }
-            .frame(width: 30)
+            .frame(width: side)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
                 Text(words).bold().contentTransition(.opacity)
