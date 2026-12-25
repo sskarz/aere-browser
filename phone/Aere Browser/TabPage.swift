@@ -291,6 +291,16 @@ final class TabPage: NSObject {
         web.callAsyncJavaScript("window.aereCorner?.start(corner)", arguments: ["corner": value], in: nil, in: .corner)
     }
 
+    /// Calls back once WebKit has drawn the page as wide as it is now, or takes too long. It can call twice.
+    func whenLaidOut(_ done: @escaping @MainActor () -> Void) {
+        let insets = web.obscuredContentInsets, width = web.bounds.width
+        web.callAsyncJavaScript(PhonePlaceScript.laidOut, arguments: ["widths": [width, width - insets.left - insets.right].map(Double.init)], in: nil, in: .corner) { _ in done() }
+        Task {
+            try? await Task.sleep(for: .seconds(1.2))
+            done()
+        }
+    }
+
     private func startCorner() {
         cornerGround = nil
         isCornerFree = known == nil

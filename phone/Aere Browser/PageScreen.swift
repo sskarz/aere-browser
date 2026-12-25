@@ -126,11 +126,14 @@ private struct WebHolder: UIViewRepresentable {
             room.subviews.forEach { $0.removeFromSuperview() }
             room.addSubview(web)
         }
+        let isCalm = context.environment.accessibilityReduceMotion
         room.arrange = { [page, insets, least, most, corner] room in
             guard page.web.superview === room else { return }
+            let turn = room.keepPicture(of: page.web, isCalm: isCalm)
             page.web.frame = room.bounds
             page.keepClear(room.withoutFreeEnd(insets), least: room.withoutFreeEnd(least), most: room.withoutFreeEnd(most))
             page.makeRoom(for: corner)
+            if let turn { page.whenLaidOut { [weak room] in room?.showPage(turn, isCalm: isCalm) } }
         }
         room.setNeedsLayout()
     }
@@ -140,6 +143,58 @@ private struct WebHolder: UIViewRepresentable {
 private final class WebRoom: UIView {
     var arrange: (WebRoom) -> Void = { _ in }
     private var turning: NSKeyValueObservation?
+    /// The page as it was, over the page that WebKit still lays out for another width.
+    private var picture: UIView?
+    private var pictured = CGSize.zero
+    private var turn = 0
+    private var began = Date.distantPast
+    private var isGrowing = false
+
+    /// The tabs come beside the page, or go: WebKit takes its time for the new width. Until then what was there is as wide as the page will be
+    /// (`AsWideAs` makes both as wide as the card is at the moment), and then goes over into it. Nil: nothing to wait for.
+    func keepPicture(of web: UIView, isCalm: Bool) -> Int? {
+        let old = web.frame.size, new = bounds.size
+        guard old != new else { return nil }
+        // (Folded or turned, iOS has its own way from one to the other.)
+        guard window != nil, new.width > 0, old.width > 0, abs(old.height - new.height) < 1, let picture = picture ?? web.snapshotView(afterScreenUpdates: false) else {
+            forgetPicture()
+            return nil
+        }
+        turn += 1
+        began = Date()
+        isGrowing = new.width > old.width
+        UIView.performWithoutAnimation {
+            if self.picture == nil {
+                self.picture = picture
+                pictured = old
+                picture.isUserInteractionEnabled = false
+                picture.accessibilityElementsHidden = true
+            }
+            // (Back again halfway: it is that page once more, in its own size.)
+            let scale = isCalm ? 1 : new.width / pictured.width
+            picture.layer.removeAllAnimations()
+            picture.alpha = 1
+            picture.frame = CGRect(x: 0, y: 0, width: pictured.width * scale, height: pictured.height * scale)
+            addSubview(picture)
+        }
+        return turn
+    }
+
+    /// WebKit has drawn it, or takes too long.
+    func showPage(_ asked: Int, isCalm: Bool) {
+        guard asked == turn, let picture, picture.layer.animationKeys()?.isEmpty != false else { return }
+        // While the card grows, the new page isn't as high as the card before the end.
+        let wait = isCalm ? 0 : max(0, (isGrowing ? 0.16 : 0.04) + began.timeIntervalSinceNow)
+        UIView.animate(withDuration: isCalm ? 0.14 : 0.2, delay: wait, options: [.curveEaseInOut, .allowUserInteraction]) { picture.alpha = 0 } completion: { [weak self] _ in
+            if let self, asked == turn { forgetPicture() }
+        }
+    }
+
+    private func forgetPicture() {
+        turn += 1
+        picture?.removeFromSuperview()
+        picture = nil
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
