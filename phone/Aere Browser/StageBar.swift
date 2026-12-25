@@ -426,6 +426,7 @@ private struct MenuFace: View {
     let most: CGFloat
     @Environment(BrowserModel.self) private var model
     @Environment(BrowserStage.self) private var stage
+    @Environment(\.dynamicTypeSize) private var letters
 
     var body: some View {
         ScrollView { rows }.scrollBounceBehavior(.basedOnSize).scrollIndicators(.hidden).frame(height: max(0, min(stage.menuHeight, most)))
@@ -482,7 +483,9 @@ private struct MenuFace: View {
 
     /// The menu stays: the text behind it shows what was chosen. The number in the middle brings back the site's own.
     private func textSize(_ page: TabPage) -> some View {
-        HStack(spacing: 0) {
+        // With the largest letters the two buttons have a line of their own.
+        let isLarge = letters.isAccessibilitySize
+        return (isLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))) {
             Button { page.stepText(0) } label: {
                 HStack(spacing: 13) {
                     PenMark(.letters)
@@ -499,10 +502,13 @@ private struct MenuFace: View {
             .accessibilityLabel("Text Size")
             .accessibilityValue("\(page.textSize) percent")
             .accessibilityAdjustableAction { page.stepText($0 == .increment ? 1 : -1) }
-            Button { page.stepText(-1) } label: { Text("A").font(.system(size: 15, weight: .bold, design: .serif)).frame(width: 46, height: 50).contentShape(.rect) }
-                .buttonStyle(.press).disabled(!page.canShrinkText).accessibilityLabel("Smaller Text")
-            Button { page.stepText(1) } label: { Text("A").font(.system(size: 24, weight: .bold, design: .serif)).frame(width: 46, height: 50).contentShape(.rect) }
-                .buttonStyle(.press).disabled(!page.canGrowText).accessibilityLabel("Larger Text")
+            HStack(spacing: 0) {
+                Button { page.stepText(-1) } label: { Text("A").font(.system(size: isLarge ? 26 : 15, weight: .bold, design: .serif)).frame(width: isLarge ? 70 : 46, height: 50).contentShape(.rect) }
+                    .buttonStyle(.press).disabled(!page.canShrinkText).accessibilityLabel("Smaller Text")
+                Button { page.stepText(1) } label: { Text("A").font(.system(size: isLarge ? 42 : 24, weight: .bold, design: .serif)).frame(width: isLarge ? 70 : 46, height: 50).contentShape(.rect) }
+                    .buttonStyle(.press).disabled(!page.canGrowText).accessibilityLabel("Larger Text")
+            }
+            .padding(.leading, isLarge ? 56 : 0)
         }
         .animation(.fade, value: page.textSize)
     }
