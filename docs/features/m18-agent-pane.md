@@ -445,7 +445,7 @@ another OpenCode chat busy, switching the coordinator to OpenCode, two OpenCode 
 
 Tests: `AgentPaneAgentCommandsUnitTests` (unit), `AgentPaneE2ETests+AgentCommands.swift` (every command and the keys, a
 command that shows nothing, a failed start and Try again, one chat more than run at once, a new agent in the picker) and
-`testASlashCommandInAThreadDoesNotReachTheCoordinator`, `testAThreadCommandWithWorkInItStillReachesTheCoordinator`,
+`testAThreadCommandWithWorkInItStillReachesTheCoordinator`,
 `testAThreadFromThePlanSaysSo`, `testAQuietCommandDoesNotSwallowWorkWaitingInTheBackground`,
 `testACoordinatorTriedAgainTwiceKeepsOneRecordAndOneTryAgain` (`+CoordinatorInbox`). Pictures:
 `docs/playtest/pr-agent-commands/`.

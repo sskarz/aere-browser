@@ -96,6 +96,7 @@ extension AgentPaneUnitTests {
         XCTAssertTrue(answers.isEmpty, "the stale search was dropped")
         search.search("docs") { answers.append($0) }
         _ = await waitUntil { !answers.isEmpty }
+        try? await Task.sleep(for: .milliseconds(150))  // and no second one after it
         XCTAssertEqual(answers.count, 1)
         XCTAssertEqual(answers.first?.count, 1)
     }

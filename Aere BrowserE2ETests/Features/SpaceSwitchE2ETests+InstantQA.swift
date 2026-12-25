@@ -79,9 +79,9 @@ extension SpaceSwitchE2ETests {
         await waitUntil(timeout: 10) { !tab.state.isLoading && !tab.state.title.isEmpty }
     }
 
-    /// Nothing of a live preview is left: no tab, no web view in the pane, balanced begin / end, backdrop given back.
-    private func assertNoPreviewLeft(_ browser: BrowserWindowController, _ what: String, tabs: [WebKitTab] = [],
-                                     file: StaticString = #filePath, line: UInt = #line) async {
+    /// Nothing of a live preview is left: no tab, no web view in the pane, balanced begin / end.
+    private func assertNoPreviewLeft(_ browser: BrowserWindowController, _ what: String,
+                                     file: StaticString = #filePath, line: UInt = #line) {
         let c = browser.rootView.container
         XCTAssertFalse(c.hasSpacePreview, "\(what): preview tab", file: file, line: line)
         XCTAssertTrue(c.previewPane.isHidden, "\(what): pane hidden", file: file, line: line)
@@ -90,10 +90,6 @@ extension SpaceSwitchE2ETests {
         XCTAssertEqual(browser.spaceSlide.mode, .idle, "\(what): slide idle", file: file, line: line)
         XCTAssertFalse(browser.spaceSlide.hasClock, "\(what): no display link", file: file, line: line)
         XCTAssertTrue(browser.previewedItemIDs.isEmpty, "\(what): nothing protected as previewed", file: file, line: line)
-        for tab in tabs {
-            let cleared = await waitUntil(timeout: 2) { tab.webView?.hasBackdrop != true }
-            XCTAssertTrue(cleared, "\(what): backdrop given back", file: file, line: line)
-        }
     }
 
     /// Every id in the warm set is a plain, loaded-or-loadable selected tab of a Space beside the current one.
@@ -154,8 +150,8 @@ extension SpaceSwitchE2ETests {
             XCTAssertEqual(c.splitView.frame.origin.x, 0, name)
             XCTAssertEqual(root.sidebar.swipeOffset, 0, name)
         }
-        await assertNoPreviewLeft(second, "window 2 was not touched")
-        await assertNoPreviewLeft(browser, "after landing next to a window showing the same page")
+        assertNoPreviewLeft(second, "window 2 was not touched")
+        assertNoPreviewLeft(browser, "after landing next to a window showing the same page")
         // Both windows now show the Space (the selected tab is the one page; only one window can hold its view).
         XCTAssertNotNil(web.window)
         XCTAssertEqual(second.currentSpaceID, all[1].id)
@@ -168,8 +164,8 @@ extension SpaceSwitchE2ETests {
         XCTAssertFalse(second.rootView.container.hasSpacePreview, "window 1 already holds that page")
         second.spaceSlide.advance(toFraction: 1)
         browser.spaceSlide.advance(toFraction: 1)
-        await assertNoPreviewLeft(browser, "window 1 after both landed")
-        await assertNoPreviewLeft(second, "window 2 after both landed")
+        assertNoPreviewLeft(browser, "window 1 after both landed")
+        assertNoPreviewLeft(second, "window 2 after both landed")
         secondWindow.close()
     }
 
@@ -272,7 +268,7 @@ extension SpaceSwitchE2ETests {
         XCTAssertTrue(done, "profile deleted")
         XCTAssertNil(deleteError, "the data store went")
         XCTAssertTrue(browser.neighbourWarmIDs.isEmpty)
-        await assertNoPreviewLeft(browser, "after the profile went")
+        assertNoPreviewLeft(browser, "after the profile went")
     }
 
     func scenarioIncognitoWindowsNeverWarmAndTheMainWindowNeverWarmsTheirTabs() async throws {
@@ -317,7 +313,7 @@ extension SpaceSwitchE2ETests {
         browser.spaceSlide.advance(toFraction: 1)
         XCTAssertEqual(browser.currentSpaceID, all[2].id)
         XCTAssertTrue(isInCard(target, browser))
-        await assertNoPreviewLeft(browser, "after landing under pressure")
+        assertNoPreviewLeft(browser, "after landing under pressure")
         // No re-warming while pressure lasts.
         browser.switchToSpace(all[1].id)
         let woken = browser.warmWakeCount
@@ -350,7 +346,7 @@ extension SpaceSwitchE2ETests {
         XCTAssertTrue(tabs[1][0].isLoaded && tabs[1][1].isLoaded, "the panes were woken for the push")
         let paneViews = [tabs[1][0].webView, tabs[1][1].webView]
         browser.spaceSlide.advance(toFraction: 1)
-        await assertNoPreviewLeft(browser, "split target")
+        assertNoPreviewLeft(browser, "split target")
         XCTAssertNil(browser.rootView.container.previewSplit.superview, "the push's split is gone")
         XCTAssertTrue(browser.rootView.container.isShowingSplit)
         XCTAssertTrue(paneViews[0] === tabs[1][0].webView && paneViews[1] === tabs[1][1].webView, "nothing reloaded")
@@ -364,20 +360,20 @@ extension SpaceSwitchE2ETests {
         XCTAssertFalse(browser.rootView.container.hasSpacePreview, "easel")
         browser.spaceSlide.advance(toFraction: 1)
         XCTAssertEqual(browser.currentSpaceID, all[2].id, "easel")
-        await assertNoPreviewLeft(browser, "easel target")
+        assertNoPreviewLeft(browser, "easel target")
         let note = try XCTUnwrap(workspace.newNote(in: all[3]))
         workspace.setSelectedItem(note.id, in: all[3])
         browser.switchToSpace(all[3].id, animated: true)
         XCTAssertFalse(browser.rootView.container.hasSpacePreview, "note")
         browser.spaceSlide.advance(toFraction: 1)
-        await assertNoPreviewLeft(browser, "note target")
+        assertNoPreviewLeft(browser, "note target")
         browser.switchToSpace(all[0].id)
         workspace.setSelectedItem(nil, in: all[1])
         for item in workspace.items.values where item.spaceID == all[1].id { workspace.closeItem(item.id) }
         browser.switchToSpace(all[1].id, animated: true)
         XCTAssertFalse(browser.rootView.container.hasSpacePreview, "empty Space")
         browser.spaceSlide.advance(toFraction: 1)
-        await assertNoPreviewLeft(browser, "empty target")
+        assertNoPreviewLeft(browser, "empty target")
         XCTAssertEqual(browser.warmWakeCount, wakes + 2, "only the Split View's two panes were woken, by the slide's claim")
     }
 
@@ -398,7 +394,7 @@ extension SpaceSwitchE2ETests {
         browser.spaceSlide.advance(toFraction: 1)
         browser.dismissOverlay()
         XCTAssertEqual(browser.currentSpaceID, all[1].id)
-        await assertNoPreviewLeft(browser, "Fold round a slide")
+        assertNoPreviewLeft(browser, "Fold round a slide")
 
         // Little Arc is its own window: a slide in the main window is not touched by it.
         let little = AereAppController.shared.openLittleArc(url: fixtureURL("/qa/page?c=ffffff&t=Little"))
@@ -407,7 +403,7 @@ extension SpaceSwitchE2ETests {
         XCTAssertTrue(isInPreview(tabs[2][0], browser))
         browser.spaceSlide.advance(toFraction: 1)
         XCTAssertEqual(browser.currentSpaceID, all[2].id)
-        await assertNoPreviewLeft(browser, "Paper Plane open")
+        assertNoPreviewLeft(browser, "Paper Plane open")
         little?.close()
     }
 
@@ -433,7 +429,7 @@ extension SpaceSwitchE2ETests {
         XCTAssertTrue(isInCard(alertTab, browser))
         XCTAssertNotNil(alertTab.state.pendingPrompt, "the dialog is still waiting, not answered by the slide")
         XCTAssertNotNil(driver.findView(identifier: "aere.jsDialogSheet", in: browser.window!), "the card shows the page's dialog")
-        await assertNoPreviewLeft(browser, "dialog target")
+        assertNoPreviewLeft(browser, "dialog target")
         alertTab.state.pendingPrompt?.resolve(accepted: true, answered: true)
         browser.switchToSpace(all[0].id)
 
@@ -451,7 +447,7 @@ extension SpaceSwitchE2ETests {
         browser.spaceSlide.advance(toFraction: 1)
         XCTAssertEqual(browser.currentSpaceID, all[2].id)
         XCTAssertTrue(crashTab.state.isCrashed || crashTab.isLoaded)
-        await assertNoPreviewLeft(browser, "crashed target")
+        assertNoPreviewLeft(browser, "crashed target")
         browser.switchToSpace(all[0].id)
 
         // A tab whose address is a download, and a blank tab.
@@ -461,7 +457,7 @@ extension SpaceSwitchE2ETests {
         browser.spaceSlide.advance(toFraction: 0.5)
         browser.spaceSlide.advance(toFraction: 1)
         XCTAssertEqual(browser.currentSpaceID, all[3].id)
-        await assertNoPreviewLeft(browser, "download target")
+        assertNoPreviewLeft(browser, "download target")
         browser.switchToSpace(all[0].id)
         let blankItem = workspace.openTab(url: URL(string: "about:blank"), in: all[4], load: false)
         workspace.setSelectedItem(blankItem.id, in: all[4])
@@ -469,7 +465,7 @@ extension SpaceSwitchE2ETests {
         browser.spaceSlide.advance(toFraction: 0.5)
         browser.spaceSlide.advance(toFraction: 1)
         XCTAssertEqual(browser.currentSpaceID, all[4].id)
-        await assertNoPreviewLeft(browser, "about:blank target")
+        assertNoPreviewLeft(browser, "about:blank target")
     }
 
     // MARK: 8. Auto picture-in-picture still fires once

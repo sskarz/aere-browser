@@ -119,8 +119,19 @@ extension AgentSettingsE2ETests {
         XCTAssertTrue(settled)
         XCTAssertEqual(AgentPaneLauncher.shared.detectionRuns, 2, "rapid presses while checking started one detection")
         press("aere.settings.agents.detectRefresh", in: window)
-        let again = await waitUntil(timeout: 15) { AgentPaneLauncher.shared.detectionRuns == 3 }
+        let again = await waitUntil(timeout: 15) {
+            AgentPaneLauncher.shared.detectionRuns == 3 && !((try? self.page(in: window))?.connect.isLoading ?? true)
+        }
         XCTAssertTrue(again)
+
+        // A page opened with Agents already on looks once.
+        closeUIWindows()
+        AgentPaneLauncher.shared.resetForTests()
+        let (reopened, _) = openAgentsSettings()
+        _ = await waitUntil(timeout: 15) {
+            AgentPaneLauncher.shared.detectionRuns > 0 && !((try? self.page(in: reopened))?.connect.isLoading ?? true)
+        }
+        XCTAssertEqual(AgentPaneLauncher.shared.detectionRuns, 1)
     }
 
     // MARK: Connect

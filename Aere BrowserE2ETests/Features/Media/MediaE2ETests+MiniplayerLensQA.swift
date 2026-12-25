@@ -520,7 +520,7 @@ extension MediaE2ETests {
                 let still = await self.qaVideoPaused("mp-video", in: wv)
                 XCTAssertEqual(still, true, "The last press was pause: the pending play must not resume the video")
                 auto.miniplayer.togglePlayPause()
-                let resumed = await self.waitUntilAsync(timeout: 4) { await self.qaVideoPaused("mp-video", in: wv) == false }
+                let resumed = await self.waitUntilAsync(timeout: 1.5) { await self.qaVideoPaused("mp-video", in: wv) == false }
                 XCTAssertTrue(resumed, "A single play still works")
                 auto.miniplayer.togglePlayPause()
                 let again = await self.waitUntilAsync(timeout: 4) { await self.qaVideoPaused("mp-video", in: wv) == true }
