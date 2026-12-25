@@ -162,7 +162,7 @@ Once, by the owner:
 
 1. App Store Connect ▸ Apps ▸ + ▸ New App, for each app. No API can do this. The App IDs have to exist first: the script's first run makes them, with iCloud and push.
 2. In each app, TestFlight ▸ Internal Testing ▸ +, with automatic distribution on and oneself as the tester. Such a build needs no review by Apple.
-3. Answer what Apple asks about encryption. It is the owner's statement. The facts: Aere Browser uses only what is in iOS. Aere Agents uses Apple's CryptoKit for
+3. Answer what Apple asks about encryption, for Aere Agents only: Aere Browser's Info says it (Sanskar, 2026-12-24). It is the owner's statement. The facts: Aere Browser uses only what is in iOS. Aere Agents uses Apple's CryptoKit for
    every algorithm, but brings an SSH library of its own (swift-nio-ssh), and the direct connection (`RemoteSecureLine`) is a protocol of Aere's.
 
 `PrivacyInfo.xcprivacy` in each app says why it uses the two kinds of iOS call that Apple wants a reason for: its own settings, and in Aere Browser the dates of its own downloads.
