@@ -87,7 +87,7 @@ private struct OpenPage: View {
 
     /// Nil: there is no clock over the page, or beside it.
     private func corner(isMirrored: Bool) -> PageCorner? {
-        guard let row = room.row else { return room.safe.top > 0 || room.strip != nil ? PageCorner(width: 0, height: max(1, room.safe.top), isLeft: false, isRow: true) : nil }
+        guard let row = room.row else { return room.safe.top > 0 ? PageCorner(width: 0, height: room.safe.top, isLeft: false, isRow: true) : nil }
         return row.taken > 0 ? PageCorner(width: row.taken, height: row.height, isLeft: row.isLeading != isMirrored) : nil
     }
 
@@ -108,14 +108,15 @@ private struct OpenPage: View {
                 if page.problem == nil, let row = room.row, row.taken > 0, page.isCornerFree { CornerFade(row: row, depth: page.cornerDepth, color: (shade ?? page.ground).color, strength: shade == nil ? 0.55 : 0.85) }
             }
             .overlay {
-                if page.problem == nil, let strip = room.strip { StripPaper(color: (shade ?? page.ground).color, edge: strip, width: room.stripWidth) }
+                if page.problem == nil, let strip = room.strip { StripPaper(color: page.ground.color, edge: strip, width: room.stripWidth) }
             }
             .background { ClockInk(style: clock).accessibilityHidden(true) }
             .modifier(Questions(page: page))
     }
 }
 
-/// Behind the clock where it has a strip of its own beside the page: the page's color goes on there.
+/// Behind the clock where it has a strip of its own beside the page: the page's ground goes on there, as in Safari. (Not its header's color, which would
+/// be black from top to bottom beside a white page, and change as soon as it scrolls.)
 private struct StripPaper: View {
     let color: Color
     let edge: HorizontalEdge
