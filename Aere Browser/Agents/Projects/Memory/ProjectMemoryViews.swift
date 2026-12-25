@@ -213,6 +213,7 @@ final class ProjectMemoryEditorCard: OverlayCardView {
         nameBox.field.stringValue = name
         descriptionBox.field.stringValue = description
         bodyBox.text = body
+        bodyBox.tabGoesOn = !isIndex
         ruleToggle.isOn = isRule
         nameBox.field.delegate = self
         descriptionBox.field.delegate = self

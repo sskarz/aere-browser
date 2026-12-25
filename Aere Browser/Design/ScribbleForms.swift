@@ -155,6 +155,8 @@ final class ScribbleMenuButton: NSView {
 final class ScribbleCodeBox: ScribbleDrawnView, NSTextFieldDelegate {
     let field = NSTextField(string: "")
     var onChange: (() -> Void)?
+    /// For words, not code: Tab goes on to the next field.
+    var tabGoesOn = false
     /// (Project instructions) For text longer than the box: the field is as tall as its text, in here.
     private let scroll: NSScrollView?
 
@@ -213,13 +215,13 @@ final class ScribbleCodeBox: ScribbleDrawnView, NSTextFieldDelegate {
             textView.insertNewlineIgnoringFieldEditor(nil)
             return true
         }
-        if commandSelector == #selector(NSResponder.insertTab(_:)) {
+        if commandSelector == #selector(NSResponder.insertTab(_:)), !tabGoesOn {
             textView.insertTabIgnoringFieldEditor(nil)
             return true
         }
         if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
-            // Esc closes the card the box sits in.
-            (superview as? OverlayCardView)?.onCancel?()
+            // Esc closes the card the box sits in, unless something in it isn't saved (`leaveForm`).
+            (superview as? OverlayCardView)?.cancelOperation(nil)
             return true
         }
         return false

@@ -63,7 +63,9 @@ extension AgentSettingsE2ETests {
             let card = try XCTUnwrap(memory.cardLayer?.card as? ProjectMemoryEditorCard)
             XCTAssertFalse(card.leaveForm(), "nothing was written")
             card.bodyBox.text = "Metric, never inches."
-            XCTAssertTrue(card.leaveForm(), "Esc says that it isn't saved")
+            // (Esc in the text itself went past it.)
+            XCTAssertTrue(card.bodyBox.control(card.bodyBox.field, textView: NSTextView(), doCommandBy: #selector(NSResponder.cancelOperation(_:))))
+            XCTAssertNotNil(memory.cardLayer, "Esc says that it isn't saved")
             XCTAssertFalse(card.leaveForm(), "the second one closes it")
             // An agent changes it meanwhile.
             let claude = ProjectMemoryAuthor(label: ProjectMemoryAuthor.chatLabel, agent: "Claude Code")
