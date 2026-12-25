@@ -83,8 +83,18 @@ final class AppModel {
     let macs: PhoneMacs
     /// The pretend Mac, while the person looks around with it.
     private(set) var demo: PhoneMacs?
-    var tab = Tab.chats { willSet { if newValue != tab { Keyboard.putAway() } } }
-    private var paths: [Tab: [Page]] = [:] { willSet { if newValue != paths { Keyboard.putAway() } } }
+    // What takes the page from under the keyboard puts that away before it changes anything. Never while it does (`willSet`): iOS lays the page
+    // out right then, with the old value, and nobody hears of the new one.
+    var tab: Tab {
+        get { tabNow }
+        set { if newValue != tabNow { Keyboard.putAway() }; tabNow = newValue }
+    }
+    private var tabNow = Tab.chats
+    private var paths: [Tab: [Page]] {
+        get { pathsNow }
+        set { if newValue != pathsNow { Keyboard.putAway() }; pathsNow = newValue }
+    }
+    private var pathsNow: [Tab: [Page]] = [:]
     /// Of the tab on screen.
     var path: [Page] {
         get { paths[tab] ?? [] }
@@ -95,15 +105,31 @@ final class AppModel {
     /// The sidebar beside the page, where there is room for both.
     private(set) var keepsSide = UserDefaults.standard.object(forKey: AppModel.sideKey) as? Bool ?? true
     /// The sidebar in front, on any other phone.
-    var isSideOut = false { willSet { if newValue != isSideOut { Keyboard.putAway() } } }
+    var isSideOut: Bool {
+        get { isSideOutNow }
+        set { if newValue != isSideOutNow { Keyboard.putAway() }; isSideOutNow = newValue }
+    }
+    private var isSideOutNow = false
     /// Its search has the keyboard.
     var isSearching = false
     /// The card over the message box of a new chat (`SetupCard`).
-    var setup: Setup? { willSet { if newValue != setup, newValue != nil || !isWriting { Keyboard.putAway() } } }
+    var setup: Setup? {
+        get { setupNow }
+        set { if newValue != setupNow, newValue != nil || !isWriting { Keyboard.putAway() }; setupNow = newValue }
+    }
+    private var setupNow: Setup?
     /// The threads on screen are searched.
-    var searchesThreads = false { willSet { if searchesThreads, !newValue { Keyboard.putAway() } } }
+    var searchesThreads: Bool {
+        get { searchesThreadsNow }
+        set { if searchesThreadsNow, !newValue { Keyboard.putAway() }; searchesThreadsNow = newValue }
+    }
+    private var searchesThreadsNow = false
     var sheet: Sheet?
-    var asking: Asking? { willSet { if newValue != asking { Keyboard.putAway() } } }
+    var asking: Asking? {
+        get { askingNow }
+        set { if newValue != askingNow { Keyboard.putAway() }; askingNow = newValue }
+    }
+    private var askingNow: Asking?
     /// The box of a new chat has the keyboard.
     private(set) var isWriting = false
     let places = Places()
