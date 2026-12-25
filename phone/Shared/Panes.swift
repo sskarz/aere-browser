@@ -19,6 +19,7 @@ struct Panes<Side: View, Main: View>: View {
     @ViewBuilder let main: Main
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.clockCorner) private var corner
+    @Environment(\.clockStrip) private var strip
 
     var body: some View {
         GeometryReader { space in
@@ -30,11 +31,11 @@ struct Panes<Side: View, Main: View>: View {
                         .padding(.trailing, fold?.width ?? 0)
                         // What is written is on the other side.
                         .ignoresSafeArea(sideClearsKeyboard ? [] : .keyboard, edges: .bottom)
-                        .environment(\.topRow, corner.map { TopRow(corner: $0, isInPane: $0.isLeading) })
+                        .environment(\.topRow, strip != nil ? .free : corner.map { TopRow(corner: $0, isInPane: $0.isLeading) })
                         .transition(.move(edge: .leading).combined(with: .opacity))
                 }
                 main.frame(maxWidth: .infinity, maxHeight: .infinity).environment(\.bend, showsSide ? nil : space.upright)
-                    .environment(\.topRow, corner.map { TopRow(corner: $0, isInPane: !showsSide || !$0.isLeading) })
+                    .environment(\.topRow, strip != nil ? .free : corner.map { TopRow(corner: $0, isInPane: !showsSide || !$0.isLeading) })
             }
         }
     }
@@ -48,7 +49,7 @@ private extension GeometryProxy {
     }
 }
 
-/// An iPhone Duo has the clock, the battery and its camera in one corner, not in a row from side to side.
+/// An open iPhone Duo that stands upright has the clock, the battery and its camera in one corner, not in a row from side to side.
 nonisolated struct ClockCorner: Equatable {
     /// From the corner of the screen.
     let size: CGSize
@@ -66,6 +67,9 @@ struct TopRow: Equatable {
         taken = isInPane ? corner.size.width : 0
         isLeading = corner.isLeading
     }
+
+    /// Beside iOS's strip nothing is at the top.
+    static let free = TopRow(corner: ClockCorner(size: .zero, isLeading: false), isInPane: false)
 }
 
 nonisolated private extension GeometryProxy {
@@ -85,15 +89,24 @@ nonisolated private extension GeometryProxy {
 private struct FindsClockCorner: ViewModifier {
     @State private var corner: ClockCorner?
     func body(content: Content) -> some View {
-        content.environment(\.clockCorner, corner)
+        content.findsClockStrip().environment(\.clockCorner, corner)
             // (Measured inside, where it is as large as the screen. Outside of `ignoresSafeArea` it is only as large as the safe area.)
             .background { Color.clear.onGeometryChange(for: ClockCorner?.self) { $0.clockCorner } action: { corner = $0 }.ignoresSafeArea().accessibilityHidden(true) }
     }
 }
 
+@available(iOS 27.1, *)
+private struct FindsClockStrip: ViewModifier {
+    @Environment(\.toolbarVerticalEdge) private var edge
+    func body(content: Content) -> some View { content.environment(\.clockStrip, edge) }
+}
+
 extension EnvironmentValues {
     /// Nil on every phone that has no such corner, or has it at the bottom.
     @Entry var clockCorner: ClockCorner?
+    /// The side with iOS's strip: closed, and open on its side, an iPhone Duo has the clock, Wi-Fi and battery one below the other there. iOS keeps the
+    /// app's screens clear of it, as of any edge, so all there is to do is to paint what is behind it.
+    @Entry var clockStrip: HorizontalEdge?
     @Entry var topRow: TopRow?
     /// The bend, where one page runs across it.
     @Entry var bend: CGRect?
@@ -105,9 +118,8 @@ extension View {
     /// Up into the row beside the clock, for what scrolls. In a pane that has the clock, only as far as the clock.
     func startsAtTop(_ row: TopRow?) -> some View { ignoresSafeArea(.container, edges: row?.taken == 0 ? .top : []) }
 
-    /// No strip of buttons beside the page, as iOS has it on a closed iPhone Duo: the width is the page's. Everything to press is in a `FloatingBar`.
-    @ViewBuilder func withoutSideBar() -> some View {
-        if #available(iOS 27.1, *) { toolbarVerticalBehavior(.disabled) } else { self }
+    @ViewBuilder fileprivate func findsClockStrip() -> some View {
+        if #available(iOS 27.1, *) { modifier(FindsClockStrip()) } else { self }
     }
 }
 

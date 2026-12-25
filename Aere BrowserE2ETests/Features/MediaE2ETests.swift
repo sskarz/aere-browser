@@ -484,7 +484,7 @@ final class MediaE2ETests: AereE2ETestCase {
         }
         // Hostile candidates, tried best-first: 64x64 huge (cut off), apple-touch garbage, 72x72 bomb; file: and
         // SVG are never fetched; /favicon.ico (a real ICO holding a PNG) is the one that works.
-        let huge = Data(count: FaviconStore.maxBytes + 64 * 1024)
+        let huge = Data(count: SiteIconFetch.maxBytes + 64 * 1024)
         fixtureServer.registerRoute("/icons/huge.png") { _ in .init(contentType: "image/png", body: huge) }
         fixtureServer.registerRoute("/icons/garbage.png") { _ in
             .init(contentType: "image/png", body: Data((0..<4096).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ 7) }))

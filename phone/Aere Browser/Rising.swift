@@ -19,7 +19,18 @@ struct PageShade: View {
 extension View {
     /// From the bottom, in a paper that goes on under the keyboard and the edge of the screen. Some of the page stays free to press.
     func rising(on paper: some View) -> some View {
-        background { paper.clipShape(RisingEdge.shape).overlay { RisingEdge() }.ignoresSafeArea(edges: [.bottom, .horizontal]) }
+        modifier(Rising(paper: paper))
+    }
+}
+
+private struct Rising<Paper: View>: ViewModifier {
+    let paper: Paper
+    @Environment(\.clockStrip) private var strip
+
+    func body(content: Content) -> some View {
+        // (The clock's strip beside it stays the page's: its letters are as dark or light as the page needs them.)
+        content
+            .background { paper.clipShape(RisingEdge.shape).overlay { RisingEdge() }.ignoresSafeArea(edges: strip == .trailing ? [.bottom, .leading] : strip == .leading ? [.bottom, .trailing] : [.bottom, .horizontal]) }
             .padding(.top, 44)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
     }
@@ -29,7 +40,7 @@ extension View {
 private struct RisingEdge: View {
     static let shape = UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26, style: .continuous)
     @Environment(\.colorScheme) private var scheme
-    // (Its other sides are outside the screen.)
+    // (Its other sides are outside the screen, except where it ends at the clock's strip.)
     var body: some View { if scheme == .dark { Self.shape.stroke(Color.ink.opacity(0.22), lineWidth: 1).padding([.horizontal, .bottom], -1) } }
 }
 

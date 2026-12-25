@@ -184,11 +184,12 @@ struct TitleLine<Trailing: View>: View {
     @Environment(\.hidesBack) private var hidesBack
     @Environment(\.dismiss) private var dismiss
     @Environment(\.topRow) private var row
+    @Environment(\.clockStrip) private var strip
     private static var height: CGFloat { 44 }
 
     var body: some View {
-        // Beside the clock, where there is room: as high as that, and the page starts right below it.
-        let up = row.map { ($0.height + Self.height) / 2 } ?? 0
+        // Beside the clock, where there is room: as high as that, and the page starts right below it. Beside iOS's strip it is at the top already.
+        let hasStrip = strip != nil, up = hasStrip ? 0 : row.map { ($0.height + Self.height) / 2 } ?? 0
         HStack(spacing: 10) {
             if hasBack, !hidesBack { Button { dismiss() } label: { BarMark(symbol: "chevron.left").frame(width: 30) }.buttonStyle(.plain).accessibilityLabel("Back") }
             HStack(spacing: 0) {
@@ -207,9 +208,9 @@ struct TitleLine<Trailing: View>: View {
         .padding(.horizontal, 20)
         .padding(row?.isLeading == true ? .leading : .trailing, max(0, (row?.taken ?? 0) - 12))
         .frame(minHeight: Self.height)
-        .background(Color.paper.padding(.bottom, row == nil ? 0 : -(up - Self.height)).ignoresSafeArea(edges: [.top, .horizontal]))
+        .background(Color.paper.padding(.bottom, up == 0 ? 0 : -(up - Self.height)).ignoresSafeArea(edges: [.top, .horizontal]))
         // (A view can't give away more height than it has.)
-        .padding(.top, -min(up, Self.height))
+        .padding(.top, hasStrip ? 6 : -min(up, Self.height))
         .offset(y: -max(0, up - Self.height))
     }
 }

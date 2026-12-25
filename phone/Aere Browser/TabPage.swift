@@ -141,10 +141,12 @@ final class TabPage: NSObject {
         let scripts = WKUserContentController()
         scripts.addUserScript(WKUserScript(source: PhoneCornerScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .corner))
         scripts.addUserScript(WKUserScript(source: PhonePlaceScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .corner))
+        scripts.addUserScript(WKUserScript(source: PhoneIcons.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .corner))
         configuration.userContentController = scripts
         web = WKWebView(frame: .zero, configuration: configuration)
         super.init()
         scripts.addScriptMessageHandler(CornerMessages(page: self), contentWorld: .corner, name: PhoneCornerScript.name)
+        scripts.add(IconMessages(page: self), contentWorld: .corner, name: PhoneIcons.name)
         web.navigationDelegate = self
         web.uiDelegate = self
         web.allowsBackForwardNavigationGestures = true
@@ -208,6 +210,12 @@ final class TabPage: NSObject {
         } else if visited == url {
             model.browser.store.name(url, title, profile: profile)
         }
+    }
+
+    /// `page`: the one that names them, which may not be there any more.
+    fileprivate func heardIcons(_ icons: Any, of page: URL?) {
+        guard let model, let profile = model.sidebar[id].flatMap({ model.sidebar.profile(of: $0) })?.id else { return }
+        model.browser.icons.said(icons, page: page, profile: profile)
     }
 
     // MARK: The whole screen
@@ -551,6 +559,17 @@ private final class CornerMessages: NSObject, WKScriptMessageHandlerWithReply {
         }
         page.arrive()
         return (page.cornerForScript, nil)
+    }
+}
+
+private final class IconMessages: NSObject, WKScriptMessageHandler {
+    private weak var page: TabPage?
+    init(page: TabPage) { self.page = page }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame else { return }
+        let origin = message.frameInfo.securityOrigin
+        page?.heardIcons(message.body, of: PhoneIcons.page(scheme: origin.protocol, host: origin.host, port: origin.port))
     }
 }
 

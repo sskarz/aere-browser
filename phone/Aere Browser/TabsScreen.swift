@@ -142,9 +142,9 @@ private struct FavoritesRow: View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: side + 12), spacing: 0)], spacing: 6) {
             ForEach(Array(zip(items, marks)), id: \.0.id) { item, mark in
                 Button { model.show(item.id) } label: {
-                    Text(mark).font(.system(size: side * 0.42, weight: .heavy, design: .rounded)).foregroundStyle(Color.ink)
+                    SitePicture(url: item.url, letter: mark, size: side * 0.42, picture: side * 0.58, mayAsk: true)
                         .frame(width: side, height: side)
-                        .background(Color.card, in: .rect(cornerRadius: 13, style: .continuous))
+                        .modifier(IconPaper(url: item.url, paper: .card, corner: 13))
                         .overlay { if item.id == shown { RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(Color.ink, lineWidth: 2) } }
                         .frame(maxWidth: .infinity, minHeight: 48)
                         .contentShape(.rect)
@@ -263,7 +263,7 @@ private struct TabRow: View {
         HStack(spacing: 0) {
             Button { model.show(item.id) } label: {
                 HStack(spacing: 11) {
-                    SiteMark(url: model.address(of: item), title: name, paper: isShown ? .line : .card)
+                    SiteMark(url: model.address(of: item), title: name, paper: isShown ? .line : .card, isTab: true)
                     Text(name).fontWeight(.semibold).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                     if item.entry?.isNew == true { Circle().fill(Color.signal).frame(width: 7, height: 7).padding(3).background(Color.card, in: .circle).padding(.trailing, 11) }
                 }

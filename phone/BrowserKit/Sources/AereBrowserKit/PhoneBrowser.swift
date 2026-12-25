@@ -13,19 +13,21 @@ public final class PhoneBrowser {
     public private(set) var sidebar: PhoneSidebar
     public let sync: PhoneSync
     public let feeds: PhoneFeeds
+    public let icons: PhoneIcons
     @ObservationIgnored public let store: PhoneStore
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var saving: Task<Void, Never>?
 
     /// `cloud`: nil is the person's iCloud. `folder`: nil keeps nothing.
     init(folder: URL?, transport: any SyncTransport, phoneName: String, machine: @escaping () -> String, defaults: UserDefaults = .standard,
-         feeds: PhoneFeeds? = nil) {
+         feeds: PhoneFeeds? = nil, icons: PhoneIcons? = nil) {
         store = PhoneStore(folder: folder)
         self.defaults = defaults
         let kept = store.kept()
         sidebar = kept?.sidebar ?? PhoneSidebar()
         sync = PhoneSync(transport: transport, store: store, phoneName: phoneName, machine: machine)
         self.feeds = feeds ?? PhoneFeeds()
+        self.icons = icons ?? PhoneIcons(folder: nil)
         engine = defaults.string(forKey: Self.engineKey).flatMap(SearchEngine.init(rawValue:)) ?? .google
         suggests = defaults.object(forKey: Self.suggestsKey) as? Bool ?? true
         // (Never an empty one instead: sync would take it for tabs the person deleted.)
@@ -38,7 +40,8 @@ public final class PhoneBrowser {
     /// `machine`: tells this phone from one its backup was put on. Empty while iOS doesn't say, before the first unlock.
     #if os(iOS)
     public convenience init(folder: URL, phoneName: String, machine: @escaping () -> String) {
-        self.init(folder: folder, transport: CloudKitSyncTransport(), phoneName: phoneName, machine: machine)
+        self.init(folder: folder, transport: CloudKitSyncTransport(), phoneName: phoneName, machine: machine,
+                  icons: PhoneIcons(folder: URL.cachesDirectory.appending(path: "Site Icons", directoryHint: .isDirectory)))
     }
     #endif
 

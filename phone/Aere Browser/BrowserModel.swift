@@ -472,6 +472,7 @@ final class BrowserModel {
     /// "Aere loads this page when you're back online."
     private func loadWaitingPages() {
         guard network.currentPath.status == .satisfied else { return }
+        browser.icons.askAgain()
         for page in pages.values where page.problem?.waitsForInternet == true { page.reload() }
     }
 
@@ -561,17 +562,19 @@ final class BrowserModel {
         for id in pages.keys where !known.contains(id) { forget(id) }
         openers = openers.filter { known.contains($0.key) }
         browser.store.forgetPlaces(but: known)
+        browser.icons.forget(but: Set(sidebar.profiles.map(\.id)))
         showSelected()
         if sidebar.selected == nil, screen == .page { screen = .tabs }
     }
 
     /// Everything sites kept on this phone for the Space's profile: cookies, sign-ins, caches.
     func clearWebsiteData() async {
-        let website = sidebar.profile(sidebar.space.profile)?.website
+        let profile = sidebar.space.profile, website = sidebar.profile(profile)?.website
         guard let website else { return }
         let shown = pages.values.filter { $0.website == website }
         dismissNote()
         await WKWebsiteDataStore(forIdentifier: website).removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+        browser.icons.forget(profile: profile)
         forgetPlaces(of: website)
         shown.forEach { $0.reloadByItself() }
     }
@@ -582,6 +585,9 @@ final class BrowserModel {
         // (Undo of a tab closed a moment ago would bring its Back list with it.)
         dismissNote()
         browser.store.forgetHistory(profile: profile.id, urls)
+        // (A site the person still has a tab of keeps its icon.)
+        let tabs = sidebar.items.filter { sidebar.profile(of: $0)?.id == profile.id }.flatMap { [$0.url, $0.address] }.compactMap { $0 }
+        browser.icons.forget(profile: profile.id, urls, tabs: tabs)
         forgetPlaces(of: profile.website)
     }
 

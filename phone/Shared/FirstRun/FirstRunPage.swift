@@ -81,7 +81,8 @@ struct FirstRunPage<Below: View, Instead: View>: View {
         VStack(spacing: 0) {
             drawing.padding(.top, 8).padding(.horizontal, 15)
             // The same height on each page: the drawing doesn't jump.
-            asHighAsNeeded(alignment: .top).frame(height: min(space.height * 0.32, 236), alignment: .top)
+            // (A closed iPhone Duo has no room for a name on two lines.)
+            asHighAsNeeded(alignment: .top, nameWidth: space.height < 700 ? min(space.width, 560) - 52 : nil).frame(height: min(space.height * 0.32, 236), alignment: .top)
             buttons(keepsRoom: true).padding(.bottom, 8)
         }
         .padding(.horizontal, 11)
@@ -93,7 +94,7 @@ struct FirstRunPage<Below: View, Instead: View>: View {
         ScrollView {
             VStack(spacing: 14) {
                 drawing.frame(height: hidesDrawing ? space.height * 0.4 : min(220, space.height * 0.28))
-                words
+                words()
             }
             .padding(.horizontal, 11)
             .padding(.bottom, 16)
@@ -120,10 +121,10 @@ struct FirstRunPage<Below: View, Instead: View>: View {
         }
     }
 
-    private func asHighAsNeeded(alignment: Alignment) -> some View {
+    private func asHighAsNeeded(alignment: Alignment, nameWidth: CGFloat? = nil) -> some View {
         ViewThatFits(in: .vertical) {
-            words
-            ScrollView { words }.scrollBounceBehavior(.basedOnSize).scrollIndicatorsFlash(onAppear: true).scrollIndicatorsFlash(trigger: page)
+            words(nameWidth)
+            ScrollView { words(nameWidth) }.scrollBounceBehavior(.basedOnSize).scrollIndicatorsFlash(onAppear: true).scrollIndicatorsFlash(trigger: page)
         }
         .frame(maxWidth: .infinity, alignment: alignment)
     }
@@ -138,11 +139,12 @@ struct FirstRunPage<Below: View, Instead: View>: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var words: some View {
+    /// `nameWidth`: the app's name is no wider, on one line.
+    private func words(_ nameWidth: CGFloat? = nil) -> some View {
         // On top of each other while one goes and the next is written.
         ZStack(alignment: .top) {
             VStack(alignment: text.isName ? .center : .leading, spacing: 11) {
-                title
+                title(nameWidth)
                 Group {
                     if !text.detail.isEmpty { Text(text.detail).soft().fontWeight(.medium).contentTransition(.opacity) }
                     if !text.checks.isEmpty {
@@ -169,8 +171,10 @@ struct FirstRunPage<Below: View, Instead: View>: View {
         .padding(.horizontal, 15)
     }
 
-    private var title: some View {
-        let height = text.isName ? min(66, titleSize * 1.8) : min(titleSize, 58), cursor = Self.cursor(height)
+    private func title(_ nameWidth: CGFloat?) -> some View {
+        // (Its letters are about half as wide as they are high, and the cursor stands behind them.)
+        let height = text.isName ? min(66, titleSize * 1.8, nameWidth.map { max(1, $0) / (Double(text.title.count) * 0.53) } ?? .infinity) : min(titleSize, 58)
+        let cursor = Self.cursor(height)
         // While the phone waits the cursor blinks, also with less motion: nothing moves, and the page isn't stuck.
         return TimelineView(.animation(minimumInterval: 0.25, paused: !shown.scene.isWaiting)) { time in
             let isLit = !shown.scene.isWaiting || Int(time.date.timeIntervalSinceReferenceDate * 2) % 2 == 0

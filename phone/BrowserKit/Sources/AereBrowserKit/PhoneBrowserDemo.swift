@@ -34,7 +34,7 @@ extension PhoneBrowser {
                 try? await Task.sleep(for: .milliseconds(500))
             }
         }
-        return PhoneBrowser(folder: kept, transport: transport, phoneName: phoneName, machine: machine)
+        return PhoneBrowser(folder: kept, transport: transport, phoneName: phoneName, machine: machine, icons: PhoneIcons(folder: kept.appending(path: "Site Icons", directoryHint: .isDirectory)))
     }
 
     static let demoFeed = ParsedFeed(items: [("Tide tables, explained", "Tide_table"), ("How paper is made", "Papermaking"), ("The first subways", "Rapid_transit"), ("Why the sky is blue", "Rayleigh_scattering")]

@@ -140,7 +140,7 @@ extension PerfAndDeadCodeE2ETests {
                               large: Data? = nil, small: Data? = nil) throws {
         let folder = try XCTUnwrap(store.folder(for: profile))
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let stem = FaviconStore.fileStem(for: origin)
+        let stem = SiteIconFetch.fileStem(for: origin)
         try (small ?? coreFavPNG(32, k)).write(to: folder.appendingPathComponent("\(stem)-32.png"))
         try (large ?? coreFavPNG(64, k)).write(to: folder.appendingPathComponent("\(stem)-64.png"))
     }
@@ -214,7 +214,7 @@ extension PerfAndDeadCodeE2ETests {
         let sibling = try coreFavTab(engine, p3, pageURL.absoluteString)
         XCTAssertNotNil(sibling.state.favicon, "Later handles get it from memory at once")
         sibling.close(); tab3.close()
-        let stem = FaviconStore.fileStem(for: origin)
+        let stem = SiteIconFetch.fileStem(for: origin)
         let written = try Data(contentsOf: try XCTUnwrap(store.folder(for: p3.id)).appendingPathComponent("\(stem)-64.png"))
         XCTAssertNotNil(NSBitmapImageRep(data: written), "The damaged file was replaced by a valid one")
 
