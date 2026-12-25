@@ -106,7 +106,9 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     case file(id: String, RemoteFilePart)
     /// A chat of its own there, outside projects. `chat`: its key, made here, so that it is made once and can be opened at once.
     /// Only where `RemoteProjects.chats` is said. `setup`: only where `RemoteProjects.takesPicks` is.
-    case newChat(id: String, chat: UUID, folder: String?, agent: String?, text: String, setup: RemoteChatSetup? = nil, files: [UUID]? = nil)
+    /// `project`: a thread of that project instead, which works where the project's threads work (`folder` says nothing then). Only where
+    /// `RemoteProjects.startsThreads` is said.
+    case newChat(id: String, chat: UUID, folder: String?, agent: String?, text: String, setup: RemoteChatSetup? = nil, files: [UUID]? = nil, project: UUID? = nil)
     /// Another model, mode or amount of thinking for a chat: one of the choices `RemoteEvent.options` said it has, and not `onlyThere`.
     case option(id: String, chat: UUID, option: String, value: String)
     /// A thread, or a chat outside projects, is renamed, settled or taken away. Only where `RemoteProjects.takesEdits` is said.
@@ -148,7 +150,7 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     public var pressID: String? {
         switch self {
         case .send(let id, _, _, _, _), .stop(let id, _), .answer(let id, _, _, _, _), .card(let id, _, _, _, _), .move(let id, _, _, _),
-             .register(let id, _), .project(let id, _), .newChat(let id, _, _, _, _, _, _), .option(let id, _, _, _), .edit(let id, _, _), .alerts(let id, _, _), .tryAlert(let id),
+             .register(let id, _), .project(let id, _), .newChat(let id, _, _, _, _, _, _, _), .option(let id, _, _, _), .edit(let id, _, _), .alerts(let id, _, _), .tryAlert(let id),
              .changeNote(let id, _): id
         case .watch, .unwatch, .seen, .folders, .media, .file, .usage, .notes, .note, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: nil
         }
@@ -403,6 +405,8 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     public var takesEdits: Bool?
     /// A phone's message can bring files (`RemoteRequest.file`).
     public var takesFiles: Bool?
+    /// A project's threads can be started from a phone (`RemoteRequest.newChat`).
+    public var startsThreads: Bool?
     /// A phone gets the pictures, videos and sounds of a chat (`RemoteRequest.media`).
     public var showsMedia: Bool?
     /// It says to a phone what its agents say about their usage (`RemoteUsage`).
@@ -413,7 +417,8 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     public var switchesAgents: Bool?
     public init(_ projects: [RemoteProject], opensPorts: Bool? = nil, agents: [RemoteAgent]? = nil, linuxProgram: String? = nil, looksForAgents: Bool? = nil,
                 about: RemoteAbout? = nil, chats: [RemoteThread]? = nil, addresses: [String]? = nil, takesPicks: Bool? = nil, showsMedia: Bool? = nil, saysUsage: Bool? = nil,
-                keepsNotes: Bool? = nil, switchesAgents: Bool? = nil, takesEdits: Bool? = nil, takesFiles: Bool? = nil) {
+                keepsNotes: Bool? = nil, switchesAgents: Bool? = nil, takesEdits: Bool? = nil, takesFiles: Bool? = nil, startsThreads: Bool? = nil) {
+        self.startsThreads = startsThreads
         self.takesFiles = takesFiles
         self.takesEdits = takesEdits
         self.keepsNotes = keepsNotes
@@ -461,9 +466,11 @@ nonisolated public struct RemoteProject: Codable, Equatable, Sendable, Identifia
     /// Nil: nobody has written to its coordinator yet.
     public var coordinator: RemoteThread?
     public var threads: [RemoteThread]
+    /// The model a new thread starts with, for each agent (`RemoteAgent.kind`) the project has a say in.
+    public var threadModels: [String: String]?
 
     public init(id: UUID, name: String, icon: String? = nil, folderLine: String = "", profile: String? = nil, needsYou: Int = 0,
-                coordinator: RemoteThread? = nil, threads: [RemoteThread] = []) {
+                coordinator: RemoteThread? = nil, threads: [RemoteThread] = [], threadModels: [String: String]? = nil) {
         self.id = id
         self.name = name
         self.icon = icon
@@ -472,6 +479,7 @@ nonisolated public struct RemoteProject: Codable, Equatable, Sendable, Identifia
         self.needsYou = needsYou
         self.coordinator = coordinator
         self.threads = threads
+        self.threadModels = threadModels
     }
 }
 

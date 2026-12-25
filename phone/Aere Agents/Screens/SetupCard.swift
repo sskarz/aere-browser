@@ -239,8 +239,8 @@ struct SetupCard: View {
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     /// Who the card is about when it isn't the chat's own agent: whoever gets a new chat, or this one's next message.
-    private var to: Addressee? { chat == nil ? app.addressee : app.nextAgent(of: chat) }
-    private var options: [RemoteOption] { chat.flatMap { app.nextAgent(of: $0) == nil ? link?.options(in: $0) ?? [] : nil } ?? app.options(of: to) }
+    private var to: Addressee? { chat == nil ? app.addressee(in: box) : app.nextAgent(of: chat) }
+    private var options: [RemoteOption] { chat.flatMap { app.nextAgent(of: $0) == nil ? link?.options(in: $0) ?? [] : nil } ?? (chat == nil ? app.options(in: box) : app.options(of: to)) }
     private var wanted: String { words.trimmingCharacters(in: .whitespaces) }
     private func isWanted(_ name: String) -> Bool { wanted.isEmpty || name.localizedStandardContains(wanted) }
 
@@ -437,8 +437,9 @@ struct SetupCard: View {
 
     /// Whoever can be picked. For a chat that runs only while another one can take it over, or was picked to.
     private func everyone(for chat: UUID?) -> [Addressee] {
-        guard let chat else { return app.addressedMac.map { app.addressees(on: $0) } ?? [] }
-        guard let link, link.mayGoOn(from: chat) || app.nextAgent(of: chat) != nil else { return [] }
+        guard let link else { return [] }
+        guard let chat else { return box == .new ? app.addressees(on: link) : app.addressees(in: box) }
+        guard link.mayGoOn(from: chat) || app.nextAgent(of: chat) != nil else { return [] }
         return app.addressees(on: link)
     }
 
@@ -460,7 +461,7 @@ struct SetupCard: View {
 
     private func pick(_ value: String, for option: RemoteOption) {
         guard value != option.value else { return }
-        if let chat, to == nil { link?.pick(value, for: option.id, in: chat) } else { app.pick(value, for: option.id, of: to) }
+        if let chat, to == nil { link?.pick(value, for: option.id, in: chat) } else { app.pick(value, for: option.id, of: chat == nil ? nil : to, in: box) }
     }
 
     private func tile(_ to: Addressee) -> some View {
@@ -493,7 +494,7 @@ struct SetupCard: View {
         if let chat {
             if to != ownAgent, !app.knowsWhereItGoes { return asked = to }
             withAnimation(.fade) { app.hand(chat, to: to == ownAgent ? nil : to) }
-        } else { withAnimation(.fade) { app.address(to) } }
+        } else { withAnimation(.fade) { app.address(to, in: box) } }
         if app.options(of: to).isEmpty, !app.looksForOptions(of: to), !app.isSignedOut(to) { close() }
     }
 

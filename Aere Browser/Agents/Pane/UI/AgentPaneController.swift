@@ -1445,6 +1445,7 @@ final class AgentPaneController {
         AgentConnectFlow.addChatSkills(for: kind, inProject: project != nil)
         if let project {
             chat.projectSpaceID = project.spaceID
+            if let key = project.key { chat.keepGivenKey(key) }
             chat.isCoordinator = project.isCoordinator
             chat.startedByCoordinator = project.startedByCoordinator
             chat.threadOrigin = project.origin ?? (project.startedByCoordinator ? .coordinator : .person)

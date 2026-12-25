@@ -79,13 +79,12 @@ public final class PhoneLink: Identifiable {
         public internal(set) var isThere = false
         /// And has had it for a moment.
         var isSettled = false
-        /// It is the first one of a new chat outside projects, which has the id `chat` there too.
+        /// It is the first one of a new chat (outside projects, or a thread of `project`), which has the id `chat` there too.
         public internal(set) var startsChat: Bool?
         /// How that chat starts.
         public internal(set) var start: Start?
         /// Another one may have started that chat before: that the chat is there says nothing about this one.
         var isChanged: Bool?
-        /// Sending it again as it is can't work.
         /// Sending it again as it is would change nothing.
         public var isTooLong: Bool { tooMuch != nil }
         var tooMuch: String? {
@@ -103,6 +102,8 @@ public final class PhoneLink: Identifiable {
         /// Nil: none.
         public var folder: String?
         public var setup: RemoteChatSetup?
+        /// It is to be one of its threads. Nil: a chat outside projects.
+        var project: UUID?
     }
 
     /// An answer that is being written.
@@ -321,11 +322,12 @@ public final class PhoneLink: Identifiable {
 
     public var isOn: Bool { state == .on }
     public var name: String { mac.name }
+    /// With the threads that are being started from here in front.
     public var projects: [RemoteProject] {
-        guard !edits.isEmpty else { return mac.projects }
+        guard !edits.isEmpty || !unstarted.isEmpty || outgoing.contains(where: { $0.startsChat == true }) else { return mac.projects }
         return mac.projects.map { project in
             var project = project
-            project.threads = edited(project.threads)
+            project.threads = beingStarted(in: project.id, there: project.threads) + edited(project.threads)
             return project
         }
     }
@@ -335,7 +337,11 @@ public final class PhoneLink: Identifiable {
     /// The chats there outside projects, the one used last first, with those that are being started from here in front. Their project is
     /// `RemoteWire.noProject`. Nil: that Mac's Aere is too old to say.
     public var plainChats: [RemoteThread]? {
-        guard let there = mac.chats else { return nil }
+        mac.chats.map { beingStarted(in: RemoteWire.noProject, there: $0) + edited($0) }
+    }
+
+    /// What that Mac hasn't got yet of a project's threads, or of the chats outside projects.
+    private func beingStarted(in project: UUID, there: [RemoteThread]) -> [RemoteThread] {
         func row(_ id: UUID, _ text: String, _ start: Start?, isOnItsWay: Bool) -> RemoteThread {
             let agent = start?.agent
             // (One that goes on from another keeps its name.)
@@ -343,13 +349,13 @@ public final class PhoneLink: Identifiable {
             return RemoteThread(id: id, title: earlier ?? RemoteNames.oneLine(text, limit: 80), agent: agent ?? "", agentName: agents?.first { $0.kind == agent }?.name ?? "",
                          group: isOnItsWay ? "working" : "idle", line: isOnItsWay ? "Starting" : "Not sent")
         }
-        let started = outgoing.reversed().compactMap { message in message.startsChat == true ? message.chat.map { row($0, message.text, message.start, isOnItsWay: message.problem == nil) } : nil }
-        let changed = unstarted.sorted { $0.key < $1.key }.compactMap { key, start in
+        let started = outgoing.reversed().compactMap { message in message.startsChat == true && message.project == project ? message.chat.map { row($0, message.text, message.start, isOnItsWay: message.problem == nil) } : nil }
+        let changed = unstarted.filter { ($0.value.project ?? RemoteWire.noProject) == project }.sorted { $0.key < $1.key }.compactMap { key, start in
             UUID(uuidString: key).flatMap { id in
                 (drafts[key] ?? draftFiles[key].map { RemoteWire.filesOnly($0.count) }).map { row(id, $0, start, isOnItsWay: false) }
             }
         }
-        return (started + changed).filter { new in !there.contains { $0.id == new.id } } + edited(there)
+        return (started + changed).filter { new in !there.contains { $0.id == new.id } }
     }
 
     /// What is kept of it with the app closed.
@@ -405,6 +411,7 @@ public final class PhoneLink: Identifiable {
 
     /// The app is on screen, or the person wants it now.
     public func wake() {
+        if !isAwake { wokeAt = Date() }
         isAwake = true
         attempt = 0
         if isOn { return check() }
@@ -725,6 +732,7 @@ public final class PhoneLink: Identifiable {
             takesEdits = new.takesEdits ?? false
             forgetEditsThatAreThere()
             mac.takesFiles = new.takesFiles
+            mac.startsThreads = new.startsThreads
             mac.agents = new.agents
             looksForAgents = new.looksForAgents ?? false
             if showsMedia != (new.showsMedia == true) { showsMedia = new.showsMedia == true }
@@ -742,8 +750,10 @@ public final class PhoneLink: Identifiable {
                 if let route = about.route?.cleaned { mac.direct = route.keepingTailscale(of: mac.direct) }
             }
             mac.seen = Date()
+            let isFirst = !isFresh
             isFresh = true
             onKeep?()
+            if isFirst { goOn() }
         case .chat(let chat):
             guard watching[chat.id] != nil else { return }
             gone.remove(chat.id)
@@ -937,7 +947,7 @@ public final class PhoneLink: Identifiable {
 
     /// A thread or a chat that is there, on a Mac that lets it be changed from here. Never a project's coordinator.
     public func mayEdit(_ chat: UUID) -> Bool {
-        isFresh && takesEdits && (mac.chats?.contains { $0.id == chat } == true || mac.projects.contains { $0.threads.contains { $0.id == chat } })
+        isFresh && takesEdits && isOnMac(chat) && !gone.contains(chat) && !mac.projects.contains { $0.coordinator?.id == chat }
     }
 
     /// Shown at once. Returns why that Mac didn't do it, and it is as before then.
@@ -1144,13 +1154,27 @@ public final class PhoneLink: Identifiable {
         return there.state.ask == nil && !PhoneText.canStop(there.state) && !["starting", "working", "waiting", "needsYou"].contains(there.state.status) && !outgoing.contains { $0.chat == chat }
     }
 
+    /// That Mac starts threads of its projects for this phone.
+    public var startsThreads: Bool { mac.startsThreads == true }
+
+    /// The same for a new thread of `project`, in its folder or a copy of its own, as the project says. Only where `startsThreads` is true.
+    @discardableResult
+    public func startThread(in project: UUID, agent: String?, text: String, files: [PhoneFile] = [], picks: [String: String] = [:]) -> UUID {
+        let chat = UUID()
+        send(Outgoing(id: UUID(), project: project, chat: chat, text: Self.said(text, with: files), files: files.isEmpty ? nil : files, startsChat: true,
+                      start: Start(agent: agent, setup: picks.isEmpty ? nil : RemoteChatSetup(picks: picks), project: project)))
+        return chat
+    }
+
+    /// That Mac has it, not only this phone.
+    private func isOnMac(_ chat: UUID) -> Bool { mac.chats?.contains { $0.id == chat } == true || mac.projects.contains { $0.chats.contains { $0.id == chat } } }
+
     private func send(_ new: Outgoing) {
         var message = new
-        if new.project == RemoteWire.noProject, let chat = new.chat {
+        if let chat = new.chat {
             let earlier = outgoing.first { $0.startsChat == true && $0.chat == chat }, changed = unstarted.removeValue(forKey: chat.uuidString)
-            let isThere = mac.chats?.contains { $0.id == chat } == true
             // The chat's first message didn't get there: this one starts it.
-            if isThere || (earlier != nil && earlier?.problem == nil) {
+            if isOnMac(chat) || (earlier != nil && earlier?.problem == nil) {
                 (message.startsChat, message.start) = (nil, nil)
             } else if let start = changed ?? earlier.map({ $0.start ?? Start() }) {
                 (message.startsChat, message.start, message.isChanged) = (true, start, true)
@@ -1161,11 +1185,11 @@ public final class PhoneLink: Identifiable {
 
     /// The Mac has the chats that were started here: their first messages did arrive, whatever became of the answer.
     private func startedChatsAreThere() {
-        for message in outgoing where message.startsChat == true && message.problem != nil && mac.chats?.contains(where: { $0.id == message.chat }) == true {
+        for message in outgoing where message.startsChat == true && message.problem != nil && message.chat.map(isOnMac) == true {
             if message.isChanged != true { discard(message.id) }
             else if let index = outgoing.firstIndex(where: { $0.id == message.id }) { (outgoing[index].startsChat, outgoing[index].start) = (nil, nil) }
         }
-        for key in unstarted.keys where mac.chats?.contains(where: { $0.id.uuidString == key }) == true { unstarted[key] = nil }
+        for key in unstarted.keys where UUID(uuidString: key).map(isOnMac) == true { unstarted[key] = nil }
     }
 
     private func send(as message: Outgoing) {
@@ -1199,6 +1223,10 @@ public final class PhoneLink: Identifiable {
             if message.files?.isEmpty == false, !given.contains(id) {
                 held.insert(place)
                 if upload == nil { give(message) }
+            } else if message.startsChat == true, message.start?.project != nil, !isFresh {
+                // Whether that Mac (still) starts threads comes with its first list.
+                held.insert(place)
+                if late.insert(id).inserted { giveUp(on: id) }
             } else if !held.contains(place) {
                 queue.removeAll { $0 == id }
                 say(message)
@@ -1206,10 +1234,35 @@ public final class PhoneLink: Identifiable {
         }
     }
 
+    /// Those that have so long to go, as a press has (`pressLifetime`).
+    @ObservationIgnored private var late: Set<UUID> = []
+    @ObservationIgnored private var wokeAt = Date.distantPast
+
+    /// While the app is away it only waits.
+    private func giveUp(on id: UUID) {
+        let seconds = Self.pressLifetime * world.second, start = Date()
+        Task { [weak self] in
+            var left = seconds
+            while left > 0 {
+                try? await Task.sleep(for: .seconds(left))
+                guard let self, queue.contains(id), !isFresh else { break }
+                left = isAwake ? seconds - Date().timeIntervalSince(max(start, wokeAt)) : seconds
+                if left <= 0 { note(unsent, for: id) }
+            }
+            self?.late.remove(id)
+            self?.goOn()
+        }
+    }
+
     private func say(_ message: Outgoing) {
+        // (An older Aere is there again: it would start a chat outside the project.)
+        if message.startsChat == true, message.start?.project != nil, mac.startsThreads != true {
+            given.remove(message.id)
+            return note("Aere on \(name) is too old to start threads from here.", for: message.id)
+        }
         let files = message.files?.map(\.id)
         press({ id in
-            if message.startsChat == true, let chat = message.chat { return .newChat(id: id, chat: chat, folder: message.start?.folder, agent: message.start?.agent, text: message.text, setup: message.start?.setup, files: files) }
+            if message.startsChat == true, let chat = message.chat { return .newChat(id: id, chat: chat, folder: message.start?.folder, agent: message.start?.agent, text: message.text, setup: message.start?.setup, files: files, project: message.start?.project) }
             return .send(id: id, project: message.project, chat: message.chat, text: message.text, files: files)
         }) { [weak self] problem in
             self?.given.remove(message.id)
@@ -1424,7 +1477,7 @@ public final class PhoneLink: Identifiable {
     /// The first message of a chat that isn't there yet is gone from the list: one written after it starts the chat then.
     @discardableResult
     private func passOn(_ old: Outgoing) -> Bool {
-        guard old.startsChat == true, mac.chats?.contains(where: { $0.id == old.chat }) != true,
+        guard old.startsChat == true, old.chat.map(isOnMac) != true,
               let next = outgoing.firstIndex(where: { $0.chat == old.chat && ($0.problem != nil || queue.contains($0.id)) }) else { return false }
         (outgoing[next].startsChat, outgoing[next].start, outgoing[next].isChanged) = (true, old.start, true)
         return true

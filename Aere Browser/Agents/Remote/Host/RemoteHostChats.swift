@@ -30,9 +30,18 @@ enum RemoteHostChats {
                 var thread = RemoteOut.thread(row)
                 if let chat = ProjectSpaces.allChats.first(where: { $0.projectKey == thread.id }) { sayProblem(of: chat, in: &thread) }
                 return thread
-            })
+            }, threadModels: threadModels(in: project.id))
         }, opensPorts: true, agents: RemoteHostProjects.agents ?? [], looksForAgents: RemoteHostProjects.agents == nil ? true : nil,
-           about: RemoteDirectCenter.shared.about, chats: plain(), takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true)
+           about: RemoteDirectCenter.shared.about, chats: plain(), takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true, startsThreads: true)
+    }
+
+    /// As the New thread card here would start one with each agent that is ready.
+    private static func threadModels(in project: UUID) -> [String: String]? {
+        let all = (RemoteHostProjects.agents ?? []).compactMap { agent -> (String, String)? in
+            guard let kind = AgentPaneAgentKind(rawValue: agent.kind), let option = AgentPaneOptionsMemory.last(for: kind).first(where: \.isModel) else { return nil }
+            return ProjectModels.model(for: .thread, kind, in: project, from: option).map { (agent.kind, $0) }
+        }
+        return all.isEmpty ? nil : Dictionary(all) { $1 }
     }
 
     /// Another Mac shows the first few and has the rest behind "Show more"; to it about 40 KB with every change. A phone gets only what changed

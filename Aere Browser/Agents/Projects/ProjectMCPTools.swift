@@ -467,10 +467,11 @@ enum ProjectMCPTools {
 
     /// Starts a thread of project `space` with `kind` (out of sight, in the coordinator's window or the window that
     /// shows the project): `start_thread`, or the person's Start on a plan card (`byCoordinator` nil).
+    /// `afar`: the person's first message from their phone, where the thread has the key `key` already; `task` is empty then.
     static func startThread(_ kind: AgentPaneAgentKind, title: String? = nil, task: String, in space: UUID, ownCopy: Bool? = nil,
                             byCoordinator coordinator: AgentPaneChat?, fromPlan: Bool = false, forwarding: Bool = false,
-                            owner given: AgentPaneController? = nil) async -> Result<Started, Refusal> {
-        guard !task.isEmpty || forwarding && coordinator != nil else { return .failure(Refusal(text: "A thread needs a task (its first message).")) }
+                            owner given: AgentPaneController? = nil, afar: AgentPaneAfar? = nil, key: UUID? = nil) async -> Result<Started, Refusal> {
+        guard !task.isEmpty || afar != nil || forwarding && coordinator != nil else { return .failure(Refusal(text: "A thread needs a task (its first message).")) }
         guard task.count <= maxMessageCharacters else { return .failure(Refusal(text: "The task is too long (at most \(maxMessageCharacters) characters).")) }
         let limit = Refusal(text: "This project already has \(ProjectSpaces.maxThreadsForCoordinator) threads, the most at once. "
                             + "Wait for one to be resolved, or message one of them instead.")
@@ -503,7 +504,7 @@ enum ProjectMCPTools {
         // so, and it doesn't count as the person writing.
         let from: String? = coordinator != nil ? "the coordinator" : fromPlan ? "the coordinator's plan" : nil
         var start = AgentProjectStart(spaceID: space, startedByCoordinator: coordinator != nil,
-                                      origin: coordinator != nil ? .coordinator : fromPlan ? .plan : .person, firstMessage: (task, from))
+                                      origin: coordinator != nil ? .coordinator : fromPlan ? .plan : .person, firstMessage: afar == nil ? (task, from) : nil, key: key)
         // (2026-12-17) The person's own message, forwarded: their words as theirs, the task as the coordinator's note.
         let forward = forwarding ? coordinator.flatMap { ProjectForwards.refusal(from: $0, to: nil) == nil ? ProjectForwards.forward(from: $0, note: task) : nil } : nil
         if forwarding, forward == nil {
@@ -516,6 +517,15 @@ enum ProjectMCPTools {
         // (Review) A thread's own scratch folder is made only now that it starts.
         guard AereProjects.makeThreadScratch(place) else { return .failure(Refusal(text: "Aere couldn't make the thread's scratch folder.")) }
         let started = owner.startChat(choice, workplace: place, project: start, shows: false)
+        if let started, let afar {
+            guard started.takeFromAfar(afar) else {
+                owner.closeChat(started, ask: false, reselect: false)
+                AereProjects.removeEmptyThreadScratch(place)
+                return .failure(Refusal(text: RemoteHostActions.cantTake))
+            }
+            // (It waits in the queue until the agent is ready.)
+            ProjectSpaces.numberIfNeeded(started)
+        }
         if started == nil { AereProjects.removeEmptyThreadScratch(place) }  // (Cleanup review) it didn't start after all
         guard let thread = started, let id = ProjectSpaces.threadID(of: thread) else {
             return .failure(Refusal(text: "Aere couldn't start another chat in that window."))
@@ -528,7 +538,10 @@ enum ProjectMCPTools {
             : project.folders.isEmpty ? "a scratch folder of its own"
             : notice != nil ? "the project folder itself (the project has no commits yet, so there's nothing to copy)"
             : "the project folder"
-        if let notice = notice ?? stale?.forPerson { owner.browser?.rootView.pageNotice.show(notice, kind: .info) }
+        if let notice = notice ?? stale?.forPerson {
+            // The person is at their phone: in the thread they read it there.
+            if afar != nil { thread.appendAereNotice(notice) } else { owner.browser?.rootView.pageNotice.show(notice, kind: .info) }
+        }
         if let forward { ProjectForwards.record(forward.forward.key, thread: thread.projectKey) }
         let warnings = [ProjectThreadSafety.sharedSentence(for: place, in: space, thread: thread), stale?.forAgent].compactMap { $0 }
         return .success(Started(id: id, agent: choice.displayName, place: where_, chat: thread, forwarded: forward != nil,

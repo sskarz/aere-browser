@@ -3,6 +3,7 @@
 //  Aere Agents
 //
 //  Something new for an agent: what it should do, who does it, and where. All of it is in the box and the line below it (`SetupCard`).
+//  A new thread works where its project's threads do.
 //
 
 import AereAgentKit
@@ -11,6 +12,8 @@ import Foundation
 import SwiftUI
 
 struct Composer: View {
+    /// `.new` or `.thread`.
+    var box = MessageBox.new
     @FocusState private var isFocused: Bool
     @Environment(AppModel.self) private var app
     @Environment(\.dynamicTypeSize) private var textSize
@@ -19,15 +22,17 @@ struct Composer: View {
 
     var body: some View {
         @Bindable var app = app
-        let to = app.addressee, link = app.addressedMac, options = app.options(of: to), folder = app.folder
+        let thread: (mac: UUID, project: UUID)? = if case .thread(let mac, let project) = box { (mac, project) } else { nil }
+        let to = app.addressee(in: box), link = thread.map { app.shown[$0.mac] } ?? app.addressedMac, options = app.options(in: box), folder = app.folder
+        let hint = thread == nil ? "Ask, or describe a job" : "What should it do?"
         let looks = link?.looksForAgents == true || app.shown.links.allSatisfy { !$0.isFresh && $0.trouble == nil }
         // On a phone on its side, over the keyboard, every point counts.
-        let isTight = height == .compact && isOverKeyboard && app.hasFiles(in: .new)
+        let isTight = height == .compact && isOverKeyboard && app.hasFiles(in: box)
         VStack(alignment: .leading, spacing: 5) {
             InkBar {
                 VStack(alignment: .leading, spacing: 0) {
-                    FileTiles(box: .new)
-                    TextField("Ask, or describe a job", text: $app.message.text, prompt: Text("Ask, or describe a job").foregroundStyle(Color.inkSoft), axis: .vertical).lineLimit(1...(isTight ? 1 : height == .compact ? 2 : 6)).focused($isFocused).accessibilityLabel("Message")
+                    FileTiles(box: box)
+                    TextField(hint, text: $app[box].text, prompt: Text(hint).foregroundStyle(Color.inkSoft), axis: .vertical).lineLimit(1...(isTight ? 1 : height == .compact ? 2 : 6)).focused($isFocused).accessibilityLabel("Message")
                         // Made anew for another size of letters: it kept the height it had for larger ones.
                         .id(textSize)
                         .padding(.horizontal, 17).padding(.top, isTight ? 6 : 14).padding(.bottom, isTight ? 0 : 6).frame(maxWidth: .infinity, alignment: .leading)
@@ -35,22 +40,22 @@ struct Composer: View {
                     HStack(alignment: .bottom, spacing: 0) {
                         if link?.takesFiles == true { AddButton(setup: $app.setup, height: 48).transition(.opacity) }
                         SetupChips(name: to == nil ? looks ? "" : link.map(app.isWithoutAgents) == true ? "Sign in on your Mac" : "Pick an agent" : app.isSignedOut(to) ? "Sign in to \(app.name(of: to))" : app.name(of: to), options: options, setup: $app.setup) { if let to { WhoMark(to: to) } else if looks { LoopMark(side: 17) } }
-                            .disabled(to == nil && (looks || link.map { app.addressees(on: $0).isEmpty } != false))
+                            .disabled(to == nil && (looks || link == nil || (thread == nil ? link.map { app.addressees(on: $0) } ?? [] : app.addressees(in: box)).isEmpty))
                             .padding(.leading, link?.takesFiles == true ? 0 : 7)
                         Spacer(minLength: 4)
-                        SendButton(isOn: !app.message.isEmpty && to != nil && app.coming[.new]?.isEmpty != false, height: 48) { withAnimation(.fade) { app.sendMessage() } }
+                        SendButton(isOn: !app[box].isEmpty && to != nil && app.coming[box]?.isEmpty != false, height: 48) { withAnimation(.fade) { if let thread { app.startThread(on: thread.mac, of: thread.project) } else { app.sendMessage() } } }
                     }
                 }
             }
-            .place("composer")
-            .setupCard($app.setup, link: link)
-            if !isOverKeyboard || height != .compact { WhereLine(link: link, folder: folder, isOwnCopy: folder?.isGit == true ? app.takesOwnCopy : nil, isNew: true, setup: Binding { app.setup } set: { app.ask($0) }) }
+            .place(thread == nil ? "composer" : "newThread")
+            .setupCard($app.setup, link: link, box: box)
+            if thread == nil, !isOverKeyboard || height != .compact { WhereLine(link: link, folder: folder, isOwnCopy: folder?.isGit == true ? app.takesOwnCopy : nil, isNew: true, setup: Binding { app.setup } set: { app.ask($0) }) }
         }
         .standsAtBottom()
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
         .onAppear { app.bringMessageBack() }
-        .onChange(of: isFocused) { if isFocused { app.write() } else if app.isWriting { app.stopWriting(isGone: true) } }
-        .onChange(of: app.isWriting, initial: true) { if isFocused != app.isWriting { isFocused = app.isWriting } }
+        .onChange(of: isFocused) { if isFocused { app.write(in: box) } else if app.writes == box { app.stopWriting(isGone: true) } }
+        .onChange(of: app.writes == box, initial: true) { _, writes in if isFocused != writes { isFocused = writes } }
         .accessibilityAction(.escape) { app.setup = nil; app.stopWriting() }
     }
 }

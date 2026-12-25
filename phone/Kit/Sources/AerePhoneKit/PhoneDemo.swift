@@ -28,6 +28,8 @@ public final class PhoneDemo: @unchecked Sendable {
     private var said: RemoteProjects?
     /// What the person did to them.
     private var names: [UUID: String] = [:]
+    /// Threads that were started here, the newest first.
+    private var threads: [(id: UUID, project: UUID)] = []
     private var resolved: Set<UUID> = []
     /// What a new chat with each agent starts with, and what the chats are on.
     private var usual = ["claude": PhoneDemo.claude, "codex": PhoneDemo.codex]
@@ -180,7 +182,15 @@ public final class PhoneDemo: @unchecked Sendable {
                                 line: line, since: start.addingTimeInterval(-60 * minutes), question: chat.state.ask.map { "\(id.uuidString)|\($0.id)" })
         }
         func project(_ id: UUID, _ name: String, _ icon: String, _ folder: String, _ lead: RemoteThread?, _ threads: [RemoteThread?] = []) -> RemoteProject {
-            let threads = threads.compactMap { $0 }
+            let new = self.threads.filter { $0.project == id }.map { one in
+                var row = thread(one.id, streams[one.id]?.chat.state.title ?? "", minutes: 0)
+                if let state = streams[one.id]?.chat.state {
+                    row?.agent = state.agent
+                    row?.agentName = state.agentName
+                }
+                return row
+            }
+            let threads = (new + threads).compactMap { $0 }
             return RemoteProject(id: id, name: name, icon: icon, folderLine: folder, needsYou: ([lead].compactMap { $0 } + threads).filter { $0.group == "needsYou" }.count, coordinator: lead, threads: threads)
         }
         return RemoteProjects([
@@ -192,7 +202,7 @@ public final class PhoneDemo: @unchecked Sendable {
             guard let state = streams[one.id]?.chat.state, var row = thread(one.id, state.title, minutes: 0) else { return nil }
             (row.agent, row.agentName, row.since) = (state.agent, state.agentName, one.since)
             return row
-        }, takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true)
+        }, takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true, startsThreads: true)
     }
 
     // MARK: Notes
@@ -321,7 +331,7 @@ public final class PhoneDemo: @unchecked Sendable {
             if key == PhoneDemoKinds.chat { return write(in: key) }
             #endif
             work(in: key, step: "Reading your message", then: "Got it. This Mac is only here to look around with: on yours, an agent would start now.")
-        case .newChat(let press, let chat, let folder, let agent, let text, let setup, let files):
+        case .newChat(let press, let chat, let folder, let agent, let text, let setup, let files, let project):
             done(press)
             guard streams[chat] == nil else { return }
             var state = RemoteChatState(title: RemoteNames.oneLine(text, limit: 60), agent: agent ?? "claude", agentName: agent == "codex" ? "Codex" : "Claude Code")
@@ -346,8 +356,8 @@ public final class PhoneDemo: @unchecked Sendable {
                 note.from = "your chat with " + before.state.agentName
                 entries.insert(note, at: 0)
             }
-            streams[chat] = RemoteStream(RemoteChat(id: chat, project: RemoteWire.noProject, revision: 1, state: state, entries: entries))
-            plain.insert((chat, Date()), at: 0)
+            streams[chat] = RemoteStream(RemoteChat(id: chat, project: project ?? RemoteWire.noProject, revision: 1, state: state, entries: entries))
+            if let project { threads.insert((chat, project), at: 0) } else { plain.insert((chat, Date()), at: 0) }
             // It may be on screen already.
             streams[chat].map { line?.send(.chat($0.chat)) }
             sayOptions(of: chat)

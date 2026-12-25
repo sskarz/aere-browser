@@ -214,7 +214,7 @@ final class ConnectingMac {
             case .lookForAgents: break
             }
             finish(id)
-        case .newChat(let id, let chat, _, _, let text, _, _):
+        case .newChat(let id, let chat, _, _, let text, _, _, _):
             if done[id] == nil {
                 chats = [RemoteThread(id: chat, title: String(text.prefix(40)), agent: "claude", agentName: "Claude Code", group: "working")] + (chats ?? [])
             }
@@ -1231,7 +1231,7 @@ extension AgentPaneE2ETests {
         window.makeFirstResponder(chat.composerCard.textView)
         driver.typeKeys("Plan the beds", in: window)
         chat.composerCard.sendButton.performClick(nil)
-        func news() -> [String] { other.requests.compactMap { if case .newChat(_, _, _, _, let text, _, _) = $0 { text } else { nil } } }
+        func news() -> [String] { other.requests.compactMap { if case .newChat(_, _, _, _, let text, _, _, _) = $0 { text } else { nil } } }
         _ = await waitUntil(timeout: 5) { !news().isEmpty }
         XCTAssertEqual(news(), ["Plan the beds"], "it starts with its first message, once")
         _ = await waitUntil(timeout: 5) { RemoteMachines.shared.link(machine.id)?.chatList?.count == 1 }

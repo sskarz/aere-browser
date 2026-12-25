@@ -53,9 +53,9 @@ enum RemoteHostActions {
             return press(card, in: chat, action: action, words: words)
         case .register(_, let key): return RemoteSetupHost.shared.register(key, device: device)
         case .project(_, let change): return isPhone ? RemotePhoneLimits.onlyOnTheMac : await RemoteHostProjects.change(change)
-        case .newChat(_, let chat, let folder, let agent, let text, let setup, let ids):
+        case .newChat(_, let chat, let folder, let agent, let text, let setup, let ids, let project):
             guard let files = RemoteHostFiles.shared.files(ids, of: device) else { return RemoteHostFiles.notThere }
-            let problem = await RemoteHostProjects.newChat(chat, folder: folder, agent: agent, message: AgentPaneAfar(text, files: files), setup: setup)
+            let problem = await RemoteHostProjects.newChat(chat, folder: folder, agent: agent, message: AgentPaneAfar(text, files: files), setup: setup, project: project)
             if problem == nil { RemoteHostFiles.shared.areDone(ids, of: device) }
             return problem
         case .option(_, let key, let option, let value):
@@ -95,7 +95,7 @@ enum RemoteHostActions {
             default: return gone
             }
         }
-        guard let project = AereProjects.project(projectID), !project.isArchived else { return "This project is archived, or was removed." }
+        guard let project = AereProjects.project(projectID), !project.isArchived else { return noProject }
         guard let key else { return await writeToCoordinator(message, of: project) }
         switch RemoteHostChats.find(key) {
         case .live(let chat):
@@ -123,14 +123,15 @@ enum RemoteHostActions {
         return chat.takeFromAfar(message) ? nil : isQueued ? "Too many messages wait for this agent already." : cantTake
     }
 
+    static let noProject = "This project is archived, or was removed."
     static let cantTake = "This chat can't take a message right now."
 
-    private static func threadsAreFull(_ project: UUID) -> String? {
+    static func threadsAreFull(_ project: UUID) -> String? {
         guard ProjectSpaces.activeThreads(in: project).count >= ProjectSpaces.maxThreadsForCoordinator else { return nil }
         return "This project already has \(ProjectSpaces.maxThreadsForCoordinator) threads running. Wait for one to finish."
     }
 
-    private static func wake(_ record: ProjectChatRecord, for message: AgentPaneAfar) async -> String? {
+    static func wake(_ record: ProjectChatRecord, for message: AgentPaneAfar) async -> String? {
         if record.role == .thread, let full = threadsAreFull(record.projectID) { return full }
         guard let pane = pane(for: record.projectID) else { return noWindow }
         guard await pane.findAgents(within: 15) else { return "That Mac is still looking for its agents. Try again in a moment." }

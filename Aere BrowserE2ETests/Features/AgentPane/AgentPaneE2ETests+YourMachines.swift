@@ -1938,6 +1938,48 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(chat.permissionOption?.currentValue, other)
     }
 
+    /// (iPhone, 2026-12-25) A thread that is started on the phone: as Start on the New thread card here, under the id it has there.
+    func testThePhoneStartsAThread() async throws {
+        let (_, controller, window, space, coordinator, _) = try await machinesRig()
+        let panes = controller.agentPaneController, phone = try await allowedPhone(), first = window.firstResponder
+        func rows() -> [RemoteThread] { phone.projects.last?.projects.first { $0.id == space }?.threads ?? [] }
+        XCTAssertEqual(phone.projects.last?.startsThreads, true)
+
+        let key = UUID(), file = Data("Water at six".utf8), id = UUID()
+        phone.ask(.file(id: "f1", RemoteFilePart(file: id, name: "Notes.txt", total: file.count, from: 0, data: file)))
+        phone.ask(.watch(chat: key, have: nil, most: 40))
+        phone.ask(.newChat(id: "t1", chat: key, folder: nil, agent: "claude", text: "Write the docs", files: [id], project: space))
+        // Sent again after a line that broke.
+        phone.ask(.newChat(id: "t1", chat: key, folder: nil, agent: "claude", text: "Write the docs", files: [id], project: space))
+        func said() -> [String] {
+            ProjectSpaces.threads(in: space).first?.entries.compactMap { if case .user(let text, _) = $0.kind { text } else { nil } } ?? []
+        }
+        // (While its agent starts, what follows would join the first message.)
+        _ = await waitUntil(timeout: 8) { said().count == 1 && ProjectSpaces.threads(in: space).first?.phase == .ready }
+        phone.ask(.send(id: "s1", project: space, chat: key, text: "And the notes"))
+        _ = await waitUntil(timeout: 8) { phone.answer(to: "s1") != nil && said().count == 2 && rows().first { $0.id == key }?.title == "Write the docs" }
+        XCTAssertEqual(phone.answer(to: "t1"), .some(nil))
+        XCTAssertEqual(phone.answer(to: "s1"), .some(nil))
+        let threads = ProjectSpaces.threads(in: space), thread = try XCTUnwrap(threads.first)
+        XCTAssertEqual(threads.count, 1, "started once")
+        XCTAssertEqual(thread.projectKey, key)
+        XCTAssertEqual(ProjectSpaces.threadID(of: thread), "t1")
+        XCTAssertEqual(thread.threadOrigin, .person)
+        XCTAssertEqual(said(), ["Write the docs", "And the notes"])
+        XCTAssertEqual(thread.entries.first { if case .user = $0.kind { true } else { false } }?.attachments.map(\.name), ["Notes.txt"])
+        XCTAssertEqual(rows().first { $0.id == key }?.title, "Write the docs")
+        XCTAssertTrue(panes.chat === coordinator && window.firstResponder === first, "nothing comes forward here")
+        _ = await waitUntil(timeout: 5) { coordinator.entries.contains { if case .card(let card) = $0.kind, case .threadStarted(key, "t1", _, "Write the docs") = card.kind { true } else { false } } }
+        XCTAssertTrue(coordinator.entries.contains { if case .card(let card) = $0.kind, case .threadStarted(key, "t1", _, "Write the docs") = card.kind { true } else { false } }, "its coordinator's chat says so")
+
+        // Not in a project that is archived.
+        AereProjects.edit(space) { $0.isArchived = true }
+        phone.ask(.newChat(id: "t3", chat: UUID(), folder: nil, agent: "claude", text: "One more", project: space))
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "t3") != nil }
+        XCTAssertEqual(phone.answer(to: "t3"), .some(RemoteHostActions.noProject))
+        XCTAssertEqual(ProjectSpaces.threads(in: space).count, 1)
+    }
+
     /// (iPhone, 2026-12-25) On a Mac where nobody had chatted yet the phone had no model and no mode to pick, whatever the agent. Now each is
     /// asked once, out of sight. One that is signed out stays in the lists and is asked again once it is signed in.
     func testAPhoneHasWhatAnAgentOffersBeforeItsFirstChatHere() async throws {

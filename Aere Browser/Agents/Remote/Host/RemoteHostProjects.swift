@@ -132,9 +132,10 @@ enum RemoteHostProjects {
         return nil
     }
 
-    // MARK: A chat outside projects
+    // MARK: A new chat
 
-    static func newChat(_ key: UUID, folder: String?, agent: String?, message: AgentPaneAfar, setup: RemoteChatSetup? = nil) async -> String? {
+    /// Outside projects, or a thread of `project`.
+    static func newChat(_ key: UUID, folder: String?, agent: String?, message: AgentPaneAfar, setup: RemoteChatSetup? = nil, project: UUID? = nil) async -> String? {
         guard !message.text.isEmpty else { return "Write a message first." }
         guard message.text.count <= RemoteWire.maxMessageCharacters else { return "That message is too long." }
         guard key != RemoteWire.noProject else { return nil }
@@ -143,15 +144,19 @@ enum RemoteHostProjects {
         // It is there already. The same message was only sent again; another one (changed there after the line dropped) is for that chat.
         case .live(let chat)?: return isFirst(message, of: chat) && chat.unsentFromAfar.isEmpty ? nil : RemoteHostActions.write(message, to: chat)
         case .asleep(let saved)?: return await wake(saved, for: message)
-        case .saved?: return nil
+        // A thread that isn't open here any more.
+        case .saved(let record)?:
+            let first = record.entries.first { $0.type == "user" }?.text
+            // (It doesn't say which files that one had: with some it goes, rather twice than not at all.)
+            return message.files.isEmpty && first == String(message.text.prefix(ProjectChatRecord.maxEntryCharacters)) ? nil : await RemoteHostActions.wake(record, for: message)
         }
         var source: AgentPaneChat?
-        if let earlier = setup?.goesOnFrom {
+        if project == nil, let earlier = setup?.goesOnFrom {
             let (chat, problem) = await opened(earlier)
             guard let chat else { return problem }
             source = chat
         }
-        guard let pane = source.flatMap(ProjectSpaces.controller) ?? RemoteHostActions.pane(for: nil) else { return RemoteHostActions.noWindow }
+        guard let pane = source.flatMap(ProjectSpaces.controller) ?? RemoteHostActions.pane(for: project) else { return RemoteHostActions.noWindow }
         guard await pane.findAgents(within: 15) else { return "That Mac is still looking for its agents. Try again in a moment." }
         let ready = pane.readyChoices
         guard let first = AgentPaneAgentPicking.defaultChoice(ready, last: AgentPaneLastAgent.load()) else { return "No agent is ready on that Mac. Set one up there first." }
@@ -162,6 +167,17 @@ enum RemoteHostProjects {
         }
         let picks = setup?.picks ?? [:], offered = RemoteHostOptions.wire(AgentPaneOptionsMemory.predicted(for: choice.kind), of: choice.kind)
         if let problem = RemoteHostOptions.problem(with: picks, in: offered, agent: choice.displayName) { return problem }
+        if let project {
+            // As Start on the project's New thread card.
+            await ProjectChatStore.waitUntilLoaded()
+            guard RemoteHostChats.isOpen(project) else { return RemoteHostActions.noProject }
+            if let full = RemoteHostActions.threadsAreFull(project) { return full }
+            switch await ProjectMCPTools.startThread(choice.kind, task: "", in: project, byCoordinator: nil, owner: pane, afar: message, key: key) {
+            case .success(let started): RemoteHostOptions.setUp(started.chat, with: picks, from: offered)
+            case .failure(let refusal): return refusal.text
+            }
+            return nil
+        }
         var place = AgentChatWorkplace.none
         if let source {
             guard !source.isBusy, source.pendingPermission == nil else { return "\(source.choice.displayName) is still at work in that chat. Stop it first, or wait until it is done." }

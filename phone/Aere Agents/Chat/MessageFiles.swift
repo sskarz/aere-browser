@@ -18,8 +18,10 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// A box to write in.
-enum MessageBox: Hashable {
+enum MessageBox: Hashable, Codable {
     case new
+    /// Of a new thread.
+    case thread(mac: UUID, project: UUID)
     /// `chat` nil: a project's coordinator, also before it has one.
     case chat(mac: UUID, project: UUID, UUID?)
 }
@@ -30,16 +32,16 @@ enum FileSource: Hashable { case photos, camera, files }
 extension AppModel {
     func files(in box: MessageBox) -> [PhoneFile] {
         switch box {
-        case .new: message.files ?? []
+        case .new, .thread: self[box].files ?? []
         case .chat(let mac, let project, let chat): shown[mac]?.draftFiles(project: project, chat: chat) ?? []
         }
     }
 
     private func setFiles(_ files: [PhoneFile], in box: MessageBox) {
         switch box {
-        case .new:
-            if !files.isEmpty { holdAddressee() }
-            message.files = files.isEmpty ? nil : files
+        case .new, .thread:
+            if !files.isEmpty { holdAddressee(in: box) }
+            self[box].files = files.isEmpty ? nil : files
         case .chat(let mac, let project, let chat): shown[mac]?.setDraftFiles(files, project: project, chat: chat)
         }
     }

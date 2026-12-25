@@ -85,7 +85,7 @@ final class HostConnection {
         case .usage, .notes, .note: break
         case .changeNote(let id, _): send(.done(id: id, problem: "That machine keeps no notes."))
         // Not offered (`RemoteProjects.chats`): every chat here is a project's.
-        case .newChat(let id, _, _, _, _, _, _), .option(let id, _, _, _): send(.done(id: id, problem: "Chats on that machine belong to a project."))
+        case .newChat(let id, _, _, _, _, _, _, _), .option(let id, _, _, _): send(.done(id: id, problem: "Chats on that machine belong to a project."))
         case .stop(let id, let chat):
             // Not behind a message that is still waking an agent.
             center.chats[chat]?.stop()

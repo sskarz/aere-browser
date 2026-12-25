@@ -22,7 +22,7 @@ final class PhoneLinkTests: XCTestCase {
     }
 
     /// A Mac this phone was let in by, and the phone's side of it.
-    @MainActor private func known(_ mac: FakeMac, keys: InMemoryPhoneKeys = InMemoryPhoneKeys()) -> PhoneLink {
+    @MainActor private func known(_ mac: FakeMac, keys: InMemoryPhoneKeys = InMemoryPhoneKeys(), second: Double? = nil) -> PhoneLink {
         let me = RemoteIdentity(), key = RemoteSSHKey(), kept = PhoneMac(mac.link)
         _ = keys.save(me.secret, as: "identity")
         _ = keys.save(key.secret, as: kept.keyName)
@@ -30,7 +30,7 @@ final class PhoneLinkTests: XCTestCase {
         mac[\.allowed] = [me.id]
         mac[\.projects] = [site()]
         mac[\.chats] = [chat: talk(100)]
-        return PhoneLink(kept, world: mac.world(keys))
+        return PhoneLink(kept, world: second.map { mac.world(keys, second: $0) } ?? mac.world(keys))
     }
 
     // MARK: Setting up
@@ -555,7 +555,7 @@ final class PhoneLinkTests: XCTestCase {
         XCTAssertEqual(link.plainChats?.map(\.id), [id, old.id])
         XCTAssertEqual(link.thread(id)?.agentName, "Codex")
         XCTAssertEqual(link.thread(id)?.group, "working")
-        await wait("asked") { mac.requests.contains { if case .newChat(_, id, nil, "codex", "Water the ferns\nevery day", nil, _) = $0 { true } else { false } } }
+        await wait("asked") { mac.requests.contains { if case .newChat(_, id, nil, "codex", "Water the ferns\nevery day", nil, _, _) = $0 { true } else { false } } }
         try? await Task.sleep(for: .milliseconds(30))
         XCTAssertFalse(link.gone.contains(id), "it is only on its way")
 
@@ -569,7 +569,7 @@ final class PhoneLinkTests: XCTestCase {
         mac[\.plain] = []
         link.wake()
         await wait("on") { link.isFresh }
-        func starts() -> [String] { mac.requests.compactMap { if case .newChat(_, _, _, _, let text, _, _) = $0 { text } else { nil } } }
+        func starts() -> [String] { mac.requests.compactMap { if case .newChat(_, _, _, _, let text, _, _, _) = $0 { text } else { nil } } }
         mac[\.refusal] = "No agent is ready on that Mac."
         let id = link.startChat(agent: nil, text: "Hello", folder: "~/code/fern")
         await wait("refused") { link.undelivered.first?.problem == "No agent is ready on that Mac." }
@@ -624,7 +624,7 @@ final class PhoneLinkTests: XCTestCase {
         mac[\.plain] = []
         link.wake()
         await wait("on") { link.isFresh }
-        func starts() -> [String] { mac.requests.compactMap { if case .newChat(_, _, _, let agent, let text, _, _) = $0 { "\(agent ?? "any"): \(text)" } else { nil } } }
+        func starts() -> [String] { mac.requests.compactMap { if case .newChat(_, _, _, let agent, let text, _, _, _) = $0 { "\(agent ?? "any"): \(text)" } else { nil } } }
         mac[\.refusal] = "No agent is ready on that Mac."
         let id = link.startChat(agent: "codex", text: "Hello")
         await wait("refused") { link.undelivered.count == 1 }
@@ -640,6 +640,86 @@ final class PhoneLinkTests: XCTestCase {
         for message in link.undelivered where message.text == "First" { link.discard(message.id) }
         link.sendAgain(link.undelivered.first { $0.text == "Second" }!.id)
         await wait("sent again") { starts().filter { $0 == "codex: Second" }.count == 2 }
+    }
+
+    /// A thread of a project is started the same way: in the project's list at once, and said to be one of its.
+    @MainActor func testANewThread() async throws {
+        let mac = FakeMac(), keys = InMemoryPhoneKeys(), link = known(mac, keys: keys), home = site()
+        mac[\.projects] = [home]
+        mac[\.plain] = [plain("Trip")]
+        mac[\.agents] = [RemoteAgent(kind: "codex", name: "Codex")]
+        link.wake()
+        await wait("on") { link.isFresh }
+        XCTAssertFalse(link.startsThreads, "an Aere from before that")
+        mac[\.startsThreads] = true
+        mac[\.takesEdits] = true
+        link.sleep()
+        link.wake()
+        await wait("it can") { link.isFresh && link.startsThreads }
+
+        mac[\.refusal] = "Not now."
+        let id = link.startThread(in: home.id, agent: "codex", text: "Fix the footer", picks: ["mode": "plan"]), before = home.threads.map(\.id)
+        XCTAssertEqual(link.project(home.id)?.threads.map(\.id), [id] + before)
+        XCTAssertEqual(link.thread(id)?.line, "Starting")
+        XCTAssertEqual(link.plainChats?.map(\.title), ["Trip"])
+        await wait("refused") { link.undelivered.first?.problem == "Not now." }
+        link.edit(link.undelivered[0].id)
+        XCTAssertEqual(link.draft(project: home.id, chat: id), "Fix the footer")
+
+        // The app is ended and opened again.
+        let kept = try JSONDecoder().decode(PhoneMac.self, from: JSONEncoder().encode(link.kept)), again = PhoneLink(kept, world: mac.world(keys))
+        link.sleep()
+        XCTAssertEqual(again.project(home.id)?.threads.first?.line, "Not sent")
+        XCTAssertEqual(again.plainChats?.count, 1)
+        again.wake()
+        await wait("on again") { again.isFresh }
+        XCTAssertFalse(again.mayEdit(id), "that Mac doesn't know it yet")
+        again.send("Fix the header", project: home.id, chat: id)
+        await wait("started") {
+            mac.requests.contains { if case .newChat(_, id, nil, "codex", "Fix the header", let setup?, nil, home.id) = $0 { setup.picks == ["mode": "plan"] } else { false } }
+        }
+        var now = home
+        now.threads.insert(plain("Fix the header", "working", id: id), at: 0)
+        mac.send(.projects(RemoteProjects([now], chats: [], startsThreads: true)))
+        await wait("listed once") { again.project(home.id)?.threads.map(\.id) == [id] + before && again.thread(id)?.line != "Starting" }
+        again.send("And the footer", project: home.id, chat: id)
+        await wait("a message like any other") { mac.requests.contains { if case .send(_, home.id, id, "And the footer", _) = $0 { true } else { false } } }
+
+        // An older Aere is there again: it would make a chat outside the project of it.
+        mac.send(.projects(RemoteProjects([now], chats: [])))
+        await wait("it can\u{2019}t") { !again.startsThreads }
+        let late = again.startThread(in: home.id, agent: "codex", text: "Too late")
+        await wait("not sent") { again.undelivered.first?.problem?.contains("too old") == true }
+        XCTAssertFalse(mac.requests.contains { if case .newChat(_, late, _, _, _, _, _, _) = $0 { true } else { false } })
+        // The same while the line is down: what it could before doesn't count.
+        mac.send(.projects(RemoteProjects([now], chats: [], startsThreads: true)))
+        await wait("it can again") { again.startsThreads }
+        again.sleep()
+        mac[\.startsThreads] = nil
+        let blind = again.startThread(in: home.id, agent: "codex", text: "Into the dark")
+        XCTAssertEqual(again.thread(blind)?.line, "Starting")
+        again.wake()
+        await wait("not sent either") { again.undelivered.contains { $0.text == "Into the dark" } }
+        XCTAssertFalse(mac.requests.contains { if case .newChat(_, blind, _, _, _, _, _, _) = $0 { true } else { false } })
+        again.sleep()
+    }
+
+    /// That Mac can't be reached at all: it says so after a while, and only while somebody is looking.
+    @MainActor func testAThreadForAMacThatIsAwayIsGivenUp() async throws {
+        let mac = FakeMac(), link = known(mac, second: 0.002), home = site()
+        mac[\.projects] = [home]
+        mac[\.startsThreads] = true
+        link.wake()
+        await wait("on") { link.isFresh && link.startsThreads }
+        link.sleep()
+        mac[\.keys] = []
+        let away = link.startThread(in: home.id, agent: "codex", text: "Fix the header")
+        try await Task.sleep(for: .seconds(0.6))
+        XCTAssertNil(link.outgoing.first?.problem, "nobody is looking")
+        link.wake()
+        await wait("not sent") { link.undelivered.first?.chat == away }
+        XCTAssertFalse(link.hasPresses)
+        link.sleep()
     }
 
     /// The Mac's Aere is an older one now: its list from before isn't shown as if it were true.
@@ -681,7 +761,7 @@ final class PhoneLinkTests: XCTestCase {
 
         // It keeps how it was to start, however often it is tried, also with the app ended in between.
         let setup = RemoteChatSetup(picks: ["model": "haiku"], ownCopy: false)
-        func starts() -> Int { mac.requests.filter { if case .newChat(_, _, "/Users/me/app", "claude", _, setup, _) = $0 { true } else { false } }.count }
+        func starts() -> Int { mac.requests.filter { if case .newChat(_, _, "/Users/me/app", "claude", _, setup, _, _) = $0 { true } else { false } }.count }
         mac[\.refusal] = "Not now."
         let chat = link.startChat(agent: "claude", text: "Hello", folder: "/Users/me/app", ownCopy: false, picks: ["model": "haiku"])
         await wait("refused") { link.undelivered.count == 1 }
@@ -1058,7 +1138,7 @@ final class PhoneLinkTests: XCTestCase {
         let new = link.startChat(agent: "codex", text: "Go on", picks: ["model": "small"], goesOnFrom: old.id)
         XCTAssertEqual(link.thread(new)?.title, "Trip", "it keeps the name from the start")
         XCTAssertEqual(link.earlier(of: new)?.agentName, old.agentName)
-        func starts() -> Int { mac.requests.filter { if case .newChat(_, new, nil, "codex", "Go on", RemoteChatSetup(picks: ["model": "small"], goesOnFrom: old.id), nil) = $0 { true } else { false } }.count }
+        func starts() -> Int { mac.requests.filter { if case .newChat(_, new, nil, "codex", "Go on", RemoteChatSetup(picks: ["model": "small"], goesOnFrom: old.id), nil, nil) = $0 { true } else { false } }.count }
         await wait("refused") { link.undelivered.count == 1 }
         link.sendAgain(link.undelivered[0].id)
         await wait("the same start") { starts() == 2 && link.undelivered.isEmpty }

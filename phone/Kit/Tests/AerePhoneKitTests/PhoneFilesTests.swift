@@ -129,7 +129,7 @@ final class PhoneFilesTests: XCTestCase {
         link.send("Next", project: RemoteWire.noProject, chat: new)
         await wait("on its way") { mac[\.files][file.id] != nil }
         link.edit(link.outgoing[0].id)
-        await wait("it starts the chat") { mac.requests.contains { if case .newChat(_, new, _, "codex", "Next", _, nil) = $0 { true } else { false } } }
+        await wait("it starts the chat") { mac.requests.contains { if case .newChat(_, new, _, "codex", "Next", _, nil, _) = $0 { true } else { false } } }
         XCTAssertNil(link.start(of: UUID()))
 
         let lost = try link.files.add(bytes(10), name: "b.txt")
@@ -184,7 +184,7 @@ final class PhoneFilesTests: XCTestCase {
         let new = link.startChat(agent: "codex", text: "Go on", files: [file], goesOnFrom: chat)
         await wait("refused") { link.undelivered.count == 1 }
         XCTAssertEqual(mac[\.files][file.id], bytes(5))
-        XCTAssertTrue(mac.requests.contains { if case .newChat(_, new, nil, "codex", "Go on", RemoteChatSetup(picks: [:], goesOnFrom: chat), [file.id]) = $0 { true } else { false } })
+        XCTAssertTrue(mac.requests.contains { if case .newChat(_, new, nil, "codex", "Go on", RemoteChatSetup(picks: [:], goesOnFrom: chat), [file.id], nil) = $0 { true } else { false } })
         link.setDraft("And more", project: none, chat: new)
         link.setDraftFiles([later], project: none, chat: chat)
         link.edit(link.undelivered[0].id)

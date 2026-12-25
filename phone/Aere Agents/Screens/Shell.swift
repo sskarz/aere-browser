@@ -243,6 +243,7 @@ private struct PageView: View {
             switch page {
             case .project(_, let project): ProjectScreen(link: link, project: project)
             case .threads(_, let project): ThreadsScreen(link: link, project: project)
+            case .newThread(_, let project): NewThreadScreen(link: link, project: project)
             case .chat(_, let project, let chat): ThreadScreen(link: link, project: project, chat: chat)
             case .usage(let mac): UsageScreen(mac: mac)
             }
@@ -253,7 +254,7 @@ private struct PageView: View {
 // MARK: - The buttons over them
 
 struct ShellAct: Identifiable, Equatable {
-    enum Kind { case side, back, macs, search, new, threads, find, pulls }
+    enum Kind { case side, back, macs, search, new, threads, newThread, find, pulls }
     let id: Kind
     let icon: PenIcon
     let name: String
@@ -271,6 +272,8 @@ extension AppModel {
     /// What there is to do on the page.
     var acts: [ShellAct] {
         let new = ShellAct(id: .new, icon: .write, name: "New Chat"), beside = panel == nil ? [] : [ShellAct(id: .threads, icon: .threads, name: "Close Threads")]
+        /// Where that Mac can start one.
+        func thread(on mac: UUID) -> [ShellAct] { shown[mac]?.startsThreads == true ? [ShellAct(id: .newThread, icon: .plus, name: "New Thread")] : [] }
         guard let page = path.last else {
             return switch tab {
             case .chats: [ShellAct(id: .macs, icon: .mac, name: "Your Macs")]
@@ -280,10 +283,12 @@ extension AppModel {
         }
         switch page {
         case .project(let mac, let id):
-            guard let threads = shown[mac]?.project(id)?.threads, !threads.isEmpty else { return [] }
+            guard let threads = shown[mac]?.project(id)?.threads else { return [] }
+            // The first one.
+            if threads.isEmpty { return thread(on: mac) }
             return [ShellAct(id: .threads, icon: .threads, name: "Threads", hasDot: threads.contains { $0.group == "needsYou" || $0.isUnseen == true })]
-        case .usage: return beside
-        case .threads: return beside + [ShellAct(id: .find, icon: .search, name: "Search")]
+        case .usage, .newThread: return beside
+        case .threads(let mac, _): return beside + [ShellAct(id: .find, icon: .search, name: "Search")] + thread(on: mac)
         case .chat(_, RemoteWire.noProject, _): return [new]
         case .chat(let mac, _, let chat):
             let pulls = (shown[mac]?.thread(chat)?.pulls ?? []).compactMap(URL.init(string:)).filter { PhoneText.mayOpen($0) }
@@ -299,6 +304,7 @@ extension AppModel {
         case .search: search()
         case .new: newChat()
         case .threads: if panel == nil { openThreads() } else { closePanel() }
+        case .newThread: newThread()
         case .find: searchesThreads.toggle()
         case .pulls: break
         }
