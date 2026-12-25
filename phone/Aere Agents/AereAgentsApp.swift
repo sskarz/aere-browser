@@ -120,6 +120,8 @@ private struct PageView: View {
 private struct Strip: View {
     let canGoBack: Bool
     let hasList: Bool
+    /// The first page isn't on screen.
+    private var isAway: Bool { canGoBack && !hasList }
     @Environment(AppModel.self) private var app
     @Environment(\.clockStrip) private var strip
     @Environment(\.clockCorner) private var corner
@@ -136,7 +138,8 @@ private struct Strip: View {
                         PenMark(.plus, side: 24, weight: 2.6).foregroundStyle(Color.card).frame(width: 50, height: 50).background(Color.ink, in: .rect(cornerRadius: 16, style: .continuous))
                     }
                     .buttonStyle(.press)
-                    .disabled(!app.hasProjects)
+                    // The first page has its own.
+                    .opacity(isAway ? 1 : 0).disabled(!isAway || !app.hasProjects).accessibilityHidden(!isAway)
                     .accessibilityLabel("New Message")
                 }
                 .dynamicTypeSize(.large)
@@ -152,14 +155,12 @@ private struct Strip: View {
         }
     }
 
-    /// It is written on the first page. Where that one isn't beside the others, they go first: iOS gives a field no keyboard while a page moves.
+    /// It is written on the first page, so the others go first: iOS gives a field no keyboard while a page moves.
     private func write() {
-        let open = { withAnimation(Feel.far.moving(isCalm) ?? .fade) { app.write() } }
-        guard !hasList, !app.path.isEmpty else { return open() }
         app.path = []
         Task {
             try? await Task.sleep(for: .milliseconds(480))
-            if app.path.isEmpty { open() }
+            if app.path.isEmpty { withAnimation(Feel.far.moving(isCalm) ?? .fade) { app.write() } }
         }
     }
 

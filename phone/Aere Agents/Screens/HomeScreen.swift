@@ -221,6 +221,7 @@ private struct NeedCard: View {
     @State private var ask: RemoteAsk?
     @Environment(AppModel.self) private var app
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.isInList) private var isInList
 
     private var newest: RemoteAsk? { link.chats[need.id]?.state.ask }
 
@@ -251,7 +252,15 @@ private struct NeedCard: View {
             if let problem { Text(problem).font(.subheadline).foregroundStyle(Color.signal).padding(.top, 10) }
         }
         .padding(EdgeInsets(top: 13, leading: 14, bottom: 14, trailing: 14))
-        .overlay(alignment: .topTrailing) { DrawnTick(isOn: isTicked).padding(.top, 8).padding(.trailing, 14) }
+        .overlay(alignment: .topTrailing) { 
+            let isNo = app.deck.refused.contains(need.id)
+            ZStack {
+                DrawnTick(isOn: isTicked && !isNo)
+                if isTicked, isNo { PenMark(.close, side: 21).foregroundStyle(Color.ink).transition(.scale(scale: 0.5).combined(with: .opacity)) }
+            }
+            .padding(.top, 8).padding(.trailing, 14)
+            .animation(.fade, value: isTicked)
+        }
         .onInk()
         .place(NeedDeck.place(need.id))
         .disabled(isTicked || picked != nil)
@@ -287,7 +296,7 @@ private struct NeedCard: View {
         if choices.isEmpty || ask == nil {
             Button(!need.isQuestion ? "Open" : ask != nil && ask?.question == nil ? "Look at It" : "Answer") { app.open(need) }.buttonStyle(AnswerButton(isPicked: true)).place("look \(need.id)")
         } else if let ask {
-            let isTall = textSize.isAccessibilitySize || choices.count > 2 || choices.contains { $0.choice.shownLabel.count > 18 }
+            let isTall = textSize.isAccessibilitySize || isInList || choices.count > 2 || choices.contains { $0.choice.shownLabel.count > 18 }
             let layout = isTall ? AnyLayout(VStackLayout(spacing: 9)) : AnyLayout(HStackLayout(spacing: 9))
             layout {
                 ForEach(choices, id: \.id) { one in

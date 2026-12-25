@@ -137,6 +137,7 @@ struct AskScreen: View {
         guard phase == .asking, !isOver else { return }
         phase = .sending(button)
         problem = nil
+        let isNo = shown?.question == nil && !(shown.map { PhoneAsk($0).allow.contains { $0.id == button } } ?? false)
         let asked = shown?.id, given = isGiven ? shown : nil
         app.deck.hold(chat)
         Task {
@@ -165,7 +166,7 @@ struct AskScreen: View {
             try? await Task.sleep(for: .milliseconds(620))
             // (The form's next question can come late: that one stays.)
             guard shown?.id == asked, phase == .done(button) else { return }
-            app.deck.tick(chat, for: 1.2)
+            app.deck.tick(chat, for: 1.2, isNo: isNo)
             close()
         }
     }
@@ -182,11 +183,14 @@ private struct AskButton: View {
     var icon: PenIcon?
     let phase: AskScreen.Phase
     var color = Color.card
+    /// It says no: that gets no tick.
+    var isNo = false
 
     var body: some View {
         HStack(spacing: 11) {
             switch phase {
             case .sending(key): LoopMark(side: 21, color: color)
+            case .done(key) where isNo: PenMark(.close, side: 19)
             case .done(key): DrawnTick(isOn: true, color: color, side: 26)
             default: if let icon { PenMark(icon, side: 22) }
             }
@@ -285,7 +289,7 @@ private struct PermissionView: View {
                 Button { allow(option) } label: { AskButton(key: option.id, words: ask.allow.count == 1 && !ask.isPlan ? "Allow Once" : option.name, icon: .face, phase: phase) }.buttonStyle(.inkPrimary).disabled(!isRead).place("allow")
             }
         }
-        if let option = ask.deny { Button { deny(option) } label: { AskButton(key: option.id, words: ask.isPlan ? option.name : "Don\u{2019}t Allow", phase: phase, color: .signal).frame(maxWidth: .infinity) }.buttonStyle(.word) }
+        if let option = ask.deny { Button { deny(option) } label: { AskButton(key: option.id, words: ask.isPlan ? option.name : "Don\u{2019}t Allow", phase: phase, color: .signal, isNo: true).frame(maxWidth: .infinity) }.buttonStyle(.word) }
     }
 }
 

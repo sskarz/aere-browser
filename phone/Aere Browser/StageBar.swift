@@ -24,10 +24,10 @@ struct TheBar: View {
         // iOS's box for Find in Page stands where the bar is.
         let isAway = model.isFinding && kind != .search
         ZStack(alignment: .bottom) {
-            if kind == .address || kind == .name { AddressFace(isThin: layout.strip != nil, isName: kind == .name).frame(width: frame.width, height: frame.height).transition(face) }
-            if kind == .tabs { SpacesRow(width: frame.width, hasPlus: layout.strip == nil).frame(width: frame.width, height: frame.height).transition(face) }
-            if kind == .menu { MenuFace(most: layout.mostMenu).frame(width: frame.width).transition(face) }
-            if kind == .search { SearchFace(most: frame.maxY - layout.searchTop).frame(width: frame.width).transition(face) }
+            if kind == .address || kind == .name { AddressFace(isThin: layout.strip != nil, isName: kind == .name).frame(width: frame.width, height: frame.height).modifier(Grounded()).transition(face) }
+            if kind == .tabs { SpacesRow(width: frame.width, hasPlus: layout.strip == nil).frame(width: frame.width, height: frame.height).modifier(Grounded()).transition(face) }
+            if kind == .menu { MenuFace(most: layout.mostMenu).frame(width: frame.width).modifier(Grounded()).transition(face) }
+            if kind == .search { SearchFace(most: frame.maxY - layout.searchTop).frame(width: frame.width).modifier(Grounded()).transition(isCalm ? .opacity : .asymmetric(insertion: .identity, removal: face)) }
         }
         // What comes in it moves with it from the start.
         .geometryGroup()
@@ -48,6 +48,11 @@ struct TheBar: View {
     private var face: AnyTransition {
         isCalm ? .opacity : .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.16).delay(0.02)).combined(with: .offset(y: 14)), removal: .opacity.animation(.easeOut(duration: 0.1)).combined(with: .offset(y: -14)))
     }
+}
+
+/// It stands on the bar's lower edge, and counts as nothing: whatever else comes or goes, that place stays the same.
+private struct Grounded: ViewModifier {
+    func body(content: Content) -> some View { content.frame(height: 0, alignment: .bottom) }
 }
 
 // MARK: - The address

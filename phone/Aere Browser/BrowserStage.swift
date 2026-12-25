@@ -347,7 +347,7 @@ private struct StageParts: View {
     private var clock: UIStatusBarStyle? {
         guard model.sheet == nil, model.firstRun?.run == nil else { return nil }
         let space = model.sidebar.space.look.isDark(phone == .dark)
-        let isEmpty = model.page == nil || model.page?.problem != nil, isOnSpace = layout.strip != nil || model.isLifted
+        let isEmpty = model.page == nil || model.page?.problem != nil, isOnSpace = layout.strip != nil || side == 0 && stage.lift > 0.5
         // What stands there instead of a page is on the phone's own paper.
         if isEmpty, !isOnSpace { return nil }
         let isDark = isOnSpace ? space : model.page?.clockGround(inCorner: corner != nil).isDark ?? space
@@ -513,13 +513,16 @@ private struct PageCard: View {
         let round: CGFloat = 16 * min(1, max(0, lift * 3)), screen: CGFloat = layout.strip == nil ? 0 : 15
         let shape = UnevenRoundedRectangle(topLeadingRadius: isBeside ? 15 : max(round, layout.strip == .leading ? screen : 0), bottomLeadingRadius: isBeside ? 15 : max(round, layout.strip == .leading ? screen : 0),
                                            bottomTrailingRadius: max(round, layout.strip == .trailing ? screen : 0), topTrailingRadius: max(round, layout.strip == .trailing ? screen : 0), style: .continuous)
+        // On its side the card is higher than the page would be in it: then it shows less of its width. With no page there is nothing to keep as it is.
+        let isEmpty = model.page == nil, scale = isEmpty ? 1 : max(frame.width / max(1, whole.width), frame.height / max(1, whole.height))
+        let away = layout.strip == nil ? CGSize(width: layout.safe.leading * (isBeside || isEmpty ? 0 : 1), height: layout.safe.top * 0.75) : .zero
         ZStack(alignment: .topLeading) {
             CheckerPaper().clipShape(shape).offset(x: 5, y: 5).opacity(min(1, max(0, lift * 2 - 0.6)))
             PageScreen(layout: layout, corner: isBeside && corner?.isLeading == true ? nil : corner)
-                .frame(width: whole.width, height: whole.height)
-                .scaleEffect(frame.width / max(1, whole.width), anchor: .topLeading)
-                // Lifted, what was behind the clock is out of the card.
-                .offset(y: -(layout.strip == nil ? layout.safe.top * 0.75 : 0) * lift * frame.width / max(1, whole.width))
+                .frame(width: isEmpty ? frame.width : whole.width, height: isEmpty ? frame.height + away.height * lift : whole.height)
+                .scaleEffect(scale, anchor: .topLeading)
+                // Lifted, what was behind the clock, or beside the camera, is out of the card.
+                .offset(x: -away.width * lift * scale, y: -away.height * lift * scale)
                 .frame(width: frame.width, height: frame.height, alignment: .topLeading)
                 .background(Color.card)
                 .clipShape(shape)

@@ -271,6 +271,8 @@ final class NeedDeck {
 
     private(set) var cards: [Card] = []
     private(set) var ticked: Set<UUID> = []
+    /// Those among them where the person said no: a tick would read like a yes.
+    private(set) var refused: Set<UUID> = []
     /// An answer is on its way.
     private var held: Set<UUID> = []
     @ObservationIgnored private var newest: [PhoneNeed] = []
@@ -296,7 +298,8 @@ final class NeedDeck {
     }
 
     /// It was answered.
-    func tick(_ chat: UUID, for shown: Double = 0.85) {
+    func tick(_ chat: UUID, for shown: Double = 0.85, isNo: Bool = false) {
+        if isNo { refused.insert(chat) }
         ticked.insert(chat)
         held.remove(chat)
         Task {
@@ -304,9 +307,10 @@ final class NeedDeck {
             // Its Mac may not have said yet that it is over.
             for _ in 0..<20 where newest.contains(where: { need in cards.contains { $0.id == Card(need: need).id && need.id == chat } }) { try? await Task.sleep(for: .milliseconds(100)) }
             ticked.remove(chat)
+            refused.remove(chat)
             look(at: newest)
         }
     }
 
-    func clear() { (cards, ticked, held, newest) = ([], [], [], []) }
+    func clear() { (cards, ticked, refused, held, newest) = ([], [], [], [], []) }
 }
