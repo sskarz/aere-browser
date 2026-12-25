@@ -69,7 +69,7 @@ private struct EnginePicker: View {
                     let isChosen = one.id == engine
                     Button { engine = one.id } label: {
                         EngineMark(id: one.id).padding(4)
-                            .overlay { if isChosen { RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(Color.signal, lineWidth: 2.4).matchedGeometryEffect(id: "chosen", in: row) } }
+                            .overlay { if isChosen { RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(Color.signal, lineWidth: 2.4).matchedGeometryEffect(id: isCalm ? one.id : "chosen", in: row) } }
                             .frame(maxWidth: .infinity, minHeight: 48)
                     }
                     .buttonStyle(.press)
