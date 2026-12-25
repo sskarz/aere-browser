@@ -86,6 +86,8 @@ struct AskStage: View {
 final class AskFits {
     static let head: CGFloat = 60
     /// Very high until they are known: then the first layout has the whole screen.
-    var content: CGFloat = 2000, buttons: CGFloat = 0, notice: CGFloat = 0
+    var content: CGFloat = 2000
+    var buttons: CGFloat = 0
+    var notice: CGFloat = 0
     var height: CGFloat { Self.head + content + buttons + notice }
 }
