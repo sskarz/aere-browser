@@ -93,6 +93,8 @@ enum SidebarMenuTarget: Equatable {
     /// The Agents side: a project, and a chat outside projects (`ChatRow.key`).
     case project(UUID)
     case chat(String)
+    /// (Your Machines) "Show more" under this Mac's chats.
+    case moreChats
 }
 
 final class SidebarView: FlippedDrawnView {
@@ -698,7 +700,11 @@ final class SidebarView: FlippedDrawnView {
         newEaselButton.isHidden = content.isIncognito || !showsEaselButton
         needsLayout = true
         layoutSubtreeIfNeeded()
-        if let place { scrollList(to: place) } else if sameSpace, side == nil { settleList(from: scrolled) }
+        let cut = projectSection.takeCutAbove()
+        if let place { scrollList(to: place) } else if sameSpace, side == nil {
+            if cut > 0 { scrollList(to: scrolled - cut) }
+            settleList(from: scrolled - cut)
+        }
         if let side { settleSide(side) } else if sameSpace { blendRows(from: before) }
         fadeGoneRows(goneRows)
         keepTidyThreadsOnTop()
@@ -737,8 +743,11 @@ final class SidebarView: FlippedDrawnView {
     /// Fewer rows than before, and the list was near its end: it has moved down by what isn't there any more, and settles there.
     private func settleList(from scrolled: CGFloat) {
         let moved = scrollView.contentView.bounds.minY - scrolled
-        guard settlesChanges, hidesTabSections, moved < -0.5, let run = InkSettle(in: self) else { return }
-        run.glide(listView, by: CGVector(dx: 0, dy: moved))
+        guard settlesChanges, hidesTabSections, moved < -0.5 else { return }
+        let place = InkSettle.place(of: listView)
+        guard let run = InkSettle(in: self) else { return }
+        run.take(over: listMotion)
+        run.glide(listView, by: CGVector(dx: 0, dy: moved + place.shift.dy), speed: place.speed)
         listMotion = run
         run.start()
     }
@@ -885,7 +894,7 @@ final class SidebarView: FlippedDrawnView {
         case .item(let id): row(for: id) ?? favoritesGrid.tiles.first { $0.dragItemID == id }
         case .space(let id): spaceDots.first { $0.entry.id == id }
         case .extensionAction: nil
-        case .project, .chat: projectSection.row(for: target)
+        case .project, .chat, .moreChats: projectSection.row(for: target)
         }
     }
 

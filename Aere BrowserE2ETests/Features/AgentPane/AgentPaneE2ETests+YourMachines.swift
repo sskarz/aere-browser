@@ -1739,26 +1739,37 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(section.lines.count, 2 * 6, "a piece of the line beside every row")
         XCTAssertGreaterThan(section.projectRows[0].frame.minX, try XCTUnwrap(section.thisMacHeading).frame.minX)
         await paneSnapshot(window, "machines-line-light")
+        func press(_ view: NSView?) throws {
+            let view = try XCTUnwrap(view)
+            view.scrollToVisible(view.bounds)
+            paneClick(view, in: window)
+            window.layoutIfNeeded()
+        }
 
         // Each machine has its own "Show more".
-        paneClick(try XCTUnwrap(section.moreRows[own]), in: window)
-        window.layoutIfNeeded()
+        try press(section.moreRows[own])
         XCTAssertEqual(section.chatRows.map(\.title), all)
         XCTAssertEqual(section.moreRows[own]?.title, "Show less")
         XCTAssertEqual(try there().count, 5)
-        paneClick(try XCTUnwrap(section.moreRows[machine.id]), in: window)
+        try press(section.moreRows[machine.id])
         XCTAssertEqual(try there(), ["Field Notes"] + all)
-        window.layoutIfNeeded()
-        paneClick(try XCTUnwrap(section.moreRows[own]), in: window)
-        window.layoutIfNeeded()
+        try press(section.moreRows[own])
+        XCTAssertEqual(section.chatRows.map(\.title), few)
+
+        // The arrow keys get to the others, too.
+        XCTAssertEqual(section.targets.last, .moreChats)
+        controller.rowKeys(for: .moreChats).open?()
+        XCTAssertEqual(section.chatRows.map(\.title), all)
+        XCTAssertEqual(controller.rootView.sidebar.keyboard.target, section.targets.dropLast(3).last)
+        controller.rowKeys(for: .moreChats).open?()
         XCTAssertEqual(section.chatRows.map(\.title), few)
 
         // The names fold them.
-        paneClick(try XCTUnwrap(section.machineViews.first).heading, in: window)
+        try press(section.machineViews.first?.heading)
         XCTAssertTrue(MachineFolds.contains(machine.id))
         XCTAssertEqual(try there(), [])
         XCTAssertEqual(section.machineViews.first?.heading.accessibilityValue() as? String, "connected, collapsed")
-        paneClick(try XCTUnwrap(section.thisMacHeading), in: window)
+        try press(section.thisMacHeading)
         XCTAssertTrue(section.projectRows.isEmpty && section.chatRows.isEmpty && section.lines.isEmpty)
         XCTAssertEqual(section.targets, [], "the arrow keys don't go to what doesn't show")
         XCTAssertNil(section.row(for: .project(space)))

@@ -34,8 +34,11 @@ keeps PROJECTS and CHATS as they were.) The owner picked this from a playable mo
   name, and is in the name's right-click menu.
 - **What waits for the person** behind a fold or behind "Show more" is counted in red on that row.
 - Opening a project, or starting something on a folded machine, unfolds it.
+- **The arrow keys** go to this Mac's projects, chats and "Show more", not to machines' names or to what is on another machine.
 - **Motion** (`MachineCurtain`): rows that go or come are a picture behind an opening whose lower edge moves with what stands under them, so
-  nothing is drawn over anything else. Pressed again halfway, it turns round where it is. Reduce Motion: they fade.
+  nothing is drawn over anything else. Pressed again halfway, it turns round where it is. Of a list longer than the sidebar only
+  what is in sight counts: the edge and what stands under it go that far, and what goes above it leaves the list where it is
+  (`takeCutAbove`). Reduce Motion: they fade.
 
 ## Connecting two Macs
 

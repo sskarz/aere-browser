@@ -79,15 +79,17 @@ final class ProjectSectionView: FlippedView {
     let newProjectButton = ScribbleIconButton(glyph: .plus, identifier: "aere.agents.newProject", label: "New Project")
     let answerCard = ProjectAnswerCard()
     private(set) var projectRows: [AgentsSideRowView] = []
-    /// The Chats rows there are, by their place in the model: only those in view and a few around them, since every chat is listed
-    /// however old (`fillChats`).
-    private var chatViews: [Int: AgentsSideRowView] = [:]
-    var chatRows: [AgentsSideRowView] { chatViews.sorted { $0.key < $1.key }.map(\.value) }
-    /// Where the first Chats row stands (nil: not laid out since the rows were made anew).
-    private var chatsTop: CGFloat?
+    /// The chats' rows there are, by machine (`MachineFolds.thisMac`: this one) and place in the model: only those in view and a few
+    /// around them, since every chat is listed however old (`fillChats`).
+    private var chatViews: [UUID: [Int: AgentsSideRowView]] = [:]
+    var chatRows: [AgentsSideRowView] { chatRows(on: MachineFolds.thisMac) }
+    /// Where a machine's first chat stands (nil: not laid out since the rows were made anew).
+    private var chatsTops: [UUID: CGFloat] = [:]
     private(set) var archivedRow: AgentsSideRowView?
-    /// (Your Machines) For each other Mac: its heading, then the rows of its projects and its chats.
-    private(set) var machineViews: [(heading: MachineHeadingView, rows: [AgentsSideRowView])] = []
+    /// (Your Machines) For each other Mac: its heading, and the rows of its projects.
+    private var machineLists: [(heading: MachineHeadingView, projects: [AgentsSideRowView])] = []
+    /// The same with the rows of its chats that are made (tests).
+    var machineViews: [(heading: MachineHeadingView, rows: [AgentsSideRowView])] { machineLists.map { ($0.heading, $0.projects + chatRows(on: $0.heading.machine)) } }
     /// "Show more" and "Show less", by machine.
     private(set) var moreRows: [UUID: AgentsSideRowView] = [:]
     /// The line beside each row that stands under a machine.
@@ -153,7 +155,7 @@ final class ProjectSectionView: FlippedView {
         let moves = settles && model?.side == self.model?.side
         waiting = nil
         guard model != self.model else { return }
-        if let model, model.side == self.model?.side, chatViews.values.contains(where: \.isRenaming) {
+        if let model, model.side == self.model?.side, chatRows.contains(where: \.isRenaming) {
             waiting = model
             return
         }
@@ -165,7 +167,7 @@ final class ProjectSectionView: FlippedView {
         // The rows on screen are still the old model's: known by what they stood for in it.
         var before = moves && rebuildsRows ? places : []
         let earlier = before.isEmpty ? [] : self.model.map { Self.placeIDs($0) } ?? []
-        let headings = headings, chevrons = chevrons.mapValues(\.angle)
+        let headings = headings, chevrons = chevrons.mapValues(\.angle), earlierModel = self.model
         self.model = model
         isHidden = model == nil
         guard let model else {
@@ -177,13 +179,20 @@ final class ProjectSectionView: FlippedView {
         let answers = !answerCard.isHidden
         // Chats out of view have no row: the same list as before is no change of places.
         let next = moves && rebuildsRows ? Self.placeIDs(model) : []
-        if !moves { curtain.finish() } else if rebuildsRows { curtain.begin(in: self, was: parts, will: Self.openParts(model), seen: seen) }
+        // (The first machine beside this Mac, or none left: rows only go to other places.)
+        let keepsParts = moves && (earlierModel?.isByMachine == model.isByMachine), will = Self.openParts(model)
+        if keepsParts, rebuildsRows, model.isByMachine { cutAbove += MachineCurtain.gone(parts, will: will).reduce(0) { $0 + min($1.height, max(0, seen.minY - $1.minY)) } }
+        if !keepsParts { curtain.finish() } else if rebuildsRows { curtain.begin(in: self, was: parts, will: will, seen: seen) }
         let rolls = moves && rebuildsRows && !curtain.moving.isEmpty
         if rolls { before.removeAll { curtain.covers($0.part) } }
         let moving = moves && rebuildsRows ? InkPlaces(before.map { ($0.id, $0.view) }, in: self, next: next == earlier ? before.map(\.id) : next, earlier: motion,
                                                        moves: rolls) : nil
         if rebuildsRows { rebuild() }
         needsLayout = true
+        if rebuildsRows, headings.values.contains(where: \.isHovering) {
+            layout(width: bounds.width)
+            for (id, heading) in self.headings { headings[id].map(heading.takeHover) }
+        }
         guard moves, moving != nil || (model.side == .tabs && !answers && model.attention != nil) else { return }
         layout(width: bounds.width)
         if rolls {
@@ -192,8 +201,9 @@ final class ProjectSectionView: FlippedView {
             layoutSubtreeIfNeeded()
             curtain.settle(in: self, now: parts, seen: seen) { [weak self] in self?.views(of: $0) ?? [] }
         }
-        if let moving { motion = moving.settle(places.filter { !rolls || !curtain.covers($0.part) }.map { ($0.id, $0.view) }) }
-        for (id, heading) in self.headings { headings[id].map(heading.takeHover) }
+        if let moving {
+            motion = moving.settle(places.filter { !rolls || !curtain.covers($0.part) }.map { ($0.id, $0.view) }, way: rolls ? { [curtain] in curtain.way(from: $0, to: $1) } : nil)
+        }
         turnChevrons(from: chevrons)
         if !answers, !answerCard.isHidden, let run = InkSettle(in: self) {
             run.arrive(answerCard, from: CGVector(dx: 0, dy: -InkSettle.T.rise))
@@ -202,6 +212,14 @@ final class ProjectSectionView: FlippedView {
     }
 
     private var motion: InkSettle?
+    /// How much went out of the list above what is in sight.
+    private var cutAbove: CGFloat = 0
+
+    /// How far the list has to go back so that what is in sight stays there (once: then it is taken).
+    func takeCutAbove() -> CGFloat {
+        defer { cutAbove = 0 }
+        return cutAbove
+    }
 
     /// What the Agents side lists, by what it stands for. `part`: what of a machine it comes and goes with.
     private var places: [(id: AnyHashable, view: NSView, part: MachinePart?)] {
@@ -215,17 +233,17 @@ final class ProjectSectionView: FlippedView {
         if let thisMacHeading { places.append(("thisMac", thisMacHeading, nil)) }
         for (project, row) in zip(model.shownProjects, projectRows) { add(project.id, row, .body(own)) }
         if let archivedRow { add("archived", archivedRow, .body(own)) }
-        for (machine, views) in zip(model.machines, machineViews) {
+        for (machine, views) in zip(model.machines, machineLists) {
             places.append(("machine \(machine.id)", views.heading, nil))
-            for (project, row) in zip(machine.shownProjects, views.rows) { add("machine \(machine.id) \(project.id)", row, .body(machine.id)) }
-            for (index, (chat, row)) in zip(machine.shownChats, views.rows.dropFirst(machine.shownProjects.count)).enumerated() {
-                add("machine \(machine.id) chat \(chat.id)", row, index < ProjectSectionModel.fewChats ? .body(machine.id) : .rest(machine.id))
-            }
+            for (project, row) in zip(machine.shownProjects, views.projects) { add("machine \(machine.id) \(project.id)", row, .body(machine.id)) }
         }
         for (machine, row) in moreRows { add("more \(machine)", row, .body(machine)) }
         if !model.isByMachine { places.append(("chats", chatsLabel, nil)) }
-        for (index, row) in chatViews.sorted(by: { $0.key < $1.key }) {
-            add("chat \(model.chats[index].key)", row, index < ProjectSectionModel.fewChats ? .body(own) : .rest(own))
+        for id in [own] + model.machines.map(\.id) {
+            let chats = model.machines.first { $0.id == id }?.chats
+            for (index, row) in (chatViews[id] ?? [:]).sorted(by: { $0.key < $1.key }) {
+                add(chats.map { "machine \(id) chat \($0[index].id)" } ?? "chat \(model.chats[index].key)", row, index < ProjectSectionModel.fewChats ? .body(id) : .rest(id))
+            }
         }
         return places
     }
@@ -277,7 +295,7 @@ final class ProjectSectionView: FlippedView {
     private var seen: NSRect { enclosingScrollView.map { convert($0.contentView.bounds, from: $0.contentView) } ?? bounds }
 
     private var headings: [UUID: MachineHeadingView] {
-        var headings = machineViews.reduce(into: [UUID: MachineHeadingView]()) { $0[$1.heading.machine] = $1.heading }
+        var headings = machineLists.reduce(into: [UUID: MachineHeadingView]()) { $0[$1.heading.machine] = $1.heading }
         headings[MachineFolds.thisMac] = thisMacHeading
         return headings
     }
@@ -302,7 +320,7 @@ final class ProjectSectionView: FlippedView {
     /// The projects and chats with a row, from top to bottom.
     var targets: [SidebarMenuTarget] {
         guard let model, model.side == .agents, !isHiddenOrHasHiddenAncestor else { return [] }
-        return model.shownProjects.map { .project($0.id) } + model.chats.prefix(model.shownChatCount).map { .chat($0.key) }
+        return model.shownProjects.map { .project($0.id) } + model.chats.prefix(model.shownChatCount).map { .chat($0.key) } + (model.hasMoreChats ? [.moreChats] : [])
     }
 
     var selectedTarget: SidebarMenuTarget? {
@@ -317,16 +335,17 @@ final class ProjectSectionView: FlippedView {
         switch target {
         case .project(let id): row = model?.projects.firstIndex { $0.id == id }.flatMap { projectRows.indices.contains($0) ? projectRows[$0] : nil }
         case .chat(let key): row = model?.chats.prefix(model?.shownChatCount ?? 0).firstIndex { $0.key == key }.map(chatRow(at:))
+        case .moreChats: row = moreRows[MachineFolds.thisMac]
         case .item, .space, .extensionAction: row = nil
         }
         return row
     }
 
-    func machineRow(_ id: UUID) -> NSView? { machineViews.first { $0.heading.machine == id }?.heading }
+    func machineRow(_ id: UUID) -> NSView? { machineLists.first { $0.heading.machine == id }?.heading }
 
     func remoteProjectRow(_ project: UUID, on machine: UUID) -> NSView? {
         guard let group = model?.machines.first(where: { $0.id == machine }), let index = group.projects.firstIndex(where: { $0.id == project }),
-              let rows = machineViews.first(where: { $0.heading.machine == machine })?.rows, rows.indices.contains(index) else { return nil }
+              let rows = machineLists.first(where: { $0.heading.machine == machine })?.projects, rows.indices.contains(index) else { return nil }
         return rows[index]
     }
 
@@ -352,7 +371,7 @@ final class ProjectSectionView: FlippedView {
             heading.onFold = { [weak self] in self?.onFold?(id) }
             heading.menuProvider = { [weak self] in self?.machineMenu?(id) }
             addSubview(heading)
-            var rows = machine.shownProjects.enumerated().map { number, project in
+            let rows = machine.shownProjects.enumerated().map { number, project in
                 let row = AgentsSideRowView(leading: .icon(project.icon), title: project.name, badge: project.needsYou, isSelected: project.isOpen,
                                             faded: !machine.isOn, identifier: "aere.agents.machine.\(index).project.\(number)")
                 let key = project.id
@@ -361,15 +380,7 @@ final class ProjectSectionView: FlippedView {
                 addRow(row, seed: key.uuidString, isOn: machine.isOn)
                 return row
             }
-            rows += machine.shownChats.enumerated().map { number, chat in
-                let row = AgentsSideRowView(leading: .logo(chat.agent), title: chat.title, detail: chat.at.map { AgentsSideRowView.ago($0) }, badge: chat.needsYou ? 1 : 0,
-                                            isSelected: chat.isOpen, faded: !machine.isOn, identifier: "aere.agents.machine.\(index).chat.\(number)")
-                let key = chat.id
-                row.onSelect = { [weak self] in self?.onOpenRemoteChat?(id, key) }
-                addRow(row, seed: key.uuidString, isOn: machine.isOn)
-                return row
-            }
-            machineViews.append((heading, rows))
+            machineLists.append((heading, rows))
             if machine.hasMore {
                 addMoreRow(id, hidden: machine.chats.count - machine.shownChats.count, needsYou: machine.hiddenNeeds, isOn: machine.isOn,
                            identifier: "aere.agents.machine.\(index).more")
@@ -395,18 +406,17 @@ final class ProjectSectionView: FlippedView {
     }
 
     private func rebuild() {
-        for (heading, rows) in machineViews { ([heading] + rows as [NSView]).forEach { $0.removeFromSuperview() } }
-        machineViews = []
+        for (heading, rows) in machineLists { ([heading] + rows as [NSView]).forEach { $0.removeFromSuperview() } }
+        machineLists = []
         thisMacHeading?.removeFromSuperview()
         thisMacHeading = nil
-        (projectRows + chatViews.values + moreRows.values).forEach { $0.removeFromSuperview() }
+        (projectRows + chatViews.values.flatMap(\.values) + moreRows.values).forEach { $0.removeFromSuperview() }
         lines.values.forEach { $0.removeFromSuperview() }
         (moreRows, lines, parts) = ([:], [:], [:])
         archivedRow?.removeFromSuperview()
         archivedRow = nil
         projectRows = []
-        chatViews = [:]
-        chatsTop = nil
+        (chatViews, chatsTops) = ([:], [:])
         // (Flip side) The Tabs side lists no threads: they live on the Agents side.
         guard let model, model.side == .agents else {
             needsLayout = true
@@ -454,35 +464,70 @@ final class ProjectSectionView: FlippedView {
         return y + Self.rowStep
     }
 
-    private func standChat(_ index: Int, _ row: AgentsSideRowView, top: CGFloat, width: CGFloat) {
-        guard let model else { return }
-        stand(row, at: top + CGFloat(index) * Self.rowStep, width: width, gap: index == 0 && (!projectRows.isEmpty || archivedRow != nil) ? Self.partGap : 0,
-              isLast: index == model.shownChatCount - 1 && !model.hasMoreChats)
+    private func chatRows(on machine: UUID) -> [AgentsSideRowView] { (chatViews[machine] ?? [:]).sorted { $0.key < $1.key }.map(\.value) }
+
+    /// How many chats of a machine are listed, and whether something stands over them under its name.
+    private func chatList(on machine: UUID) -> (count: Int, hasRowsAbove: Bool) {
+        guard let model else { return (0, false) }
+        if machine == MachineFolds.thisMac { return (model.shownChatCount, !projectRows.isEmpty || archivedRow != nil) }
+        return model.machines.first { $0.id == machine }.map { ($0.shownChats.count, !$0.shownProjects.isEmpty) } ?? (0, false)
+    }
+
+    private func standChat(_ index: Int, _ row: AgentsSideRowView, on machine: UUID, top: CGFloat, width: CGFloat) {
+        let list = chatList(on: machine)
+        stand(row, at: top + CGFloat(index) * Self.rowStep, width: width, gap: index == 0 && list.hasRowsAbove ? Self.partGap : 0,
+              isLast: index == list.count - 1 && moreRows[machine] == nil)
+    }
+
+    /// Notes where a machine's chats start, and puts those there are in their places. Returns where they end.
+    private func standChats(on machine: UUID, at top: CGFloat, width: CGFloat) -> CGFloat {
+        chatsTops[machine] = top
+        for (index, row) in chatViews[machine] ?? [:] { standChat(index, row, on: machine, top: top, width: width) }
+        return top + CGFloat(chatList(on: machine).count) * Self.rowStep
     }
 
     /// Makes the rows in view and those up to `margin` above and below. Rows once made stay until the list changes.
     private func fillChats(around margin: CGFloat, width: CGFloat) {
-        guard let top = chatsTop, let count = model?.shownChatCount, count > 0 else { return }
-        var wanted = 0..<count
-        if let clip = enclosingScrollView?.contentView {
-            let seen = convert(clip.bounds, from: clip)
-            let first = Int(max(0, seen.minY - margin - top) / Self.rowStep), last = Int(max(0, seen.maxY + margin - top) / Self.rowStep)
-            wanted = min(first, count)..<min(last + 1, count)
+        let seen = enclosingScrollView.map { convert($0.contentView.bounds, from: $0.contentView) }
+        for (machine, top) in chatsTops {
+            let count = chatList(on: machine).count
+            var wanted = 0..<count
+            if let seen {
+                guard seen.maxY + margin >= top else { continue }
+                let first = Int(max(0, seen.minY - margin - top) / Self.rowStep), last = Int(max(0, seen.maxY + margin - top) / Self.rowStep)
+                wanted = min(first, count)..<min(last + 1, count)
+            }
+            for index in wanted where chatViews[machine]?[index] == nil { standChat(index, makeChatRow(index, on: machine), on: machine, top: top, width: width) }
         }
-        for index in wanted where chatViews[index] == nil { standChat(index, makeChatRow(index), top: top, width: width) }
     }
 
-    /// The row of a chat, made now when it isn't in view (the keyboard and menus go to any of them).
+    /// The row of a chat of this Mac, made now when it isn't in view (the keyboard and menus go to any of them).
     private func chatRow(at index: Int) -> AgentsSideRowView {
-        if let row = chatViews[index] { return row }
-        if chatsTop == nil { layout(width: bounds.width) }
-        if let row = chatViews[index] { return row }
-        let row = makeChatRow(index)
-        standChat(index, row, top: chatsTop ?? 0, width: bounds.width)
+        let own = MachineFolds.thisMac
+        if let row = chatViews[own]?[index] { return row }
+        if chatsTops[own] == nil { layout(width: bounds.width) }
+        if let row = chatViews[own]?[index] { return row }
+        let row = makeChatRow(index, on: own)
+        standChat(index, row, on: own, top: chatsTops[own] ?? 0, width: bounds.width)
         return row
     }
 
-    private func makeChatRow(_ index: Int) -> AgentsSideRowView {
+    private func makeChatRow(_ index: Int, on machine: UUID) -> AgentsSideRowView {
+        let row = machine == MachineFolds.thisMac ? makeOwnChatRow(index) : makeRemoteChatRow(index, on: machine)
+        chatViews[machine, default: [:]][index] = row
+        return row
+    }
+
+    private func makeRemoteChatRow(_ index: Int, on id: UUID) -> AgentsSideRowView {
+        let number = model!.machines.firstIndex { $0.id == id }!, machine = model!.machines[number], chat = machine.chats[index], key = chat.id
+        let row = AgentsSideRowView(leading: .logo(chat.agent), title: chat.title, detail: chat.at.map { AgentsSideRowView.ago($0) }, badge: chat.needsYou ? 1 : 0,
+                                    isSelected: chat.isOpen, faded: !machine.isOn, identifier: "aere.agents.machine.\(number).chat.\(index)")
+        row.onSelect = { [weak self] in self?.onOpenRemoteChat?(id, key) }
+        addRow(row, seed: key.uuidString, isOn: machine.isOn)
+        return row
+    }
+
+    private func makeOwnChatRow(_ index: Int) -> AgentsSideRowView {
         let chat = model!.chats[index], key = chat.key
         let row = AgentsSideRowView(leading: .agent(chat.kind), title: chat.title, detail: AgentsSideRowView.ago(chat.at),
                                     badge: chat.needsYou ? 1 : 0, isSelected: chat.isSelected,
@@ -498,7 +543,6 @@ final class ProjectSectionView: FlippedView {
             self.apply(waiting)
         }
         addRow(row, seed: key)
-        chatViews[index] = row
         return row
     }
 
@@ -512,6 +556,11 @@ final class ProjectSectionView: FlippedView {
 
     @objc private func scrolled(_ note: Notification) {
         guard model?.side == .agents, let clip = note.object as? NSView else { return }
+        // (What opens is pictured only as far as it was in sight.)
+        if curtain.opensPastView {
+            curtain.finish()
+            motion?.finish()
+        }
         fillChats(around: clip.bounds.height, width: bounds.width)
     }
 
@@ -573,19 +622,16 @@ final class ProjectSectionView: FlippedView {
                 y += 22
             }
         }
-        chatsTop = y
-        for (index, row) in chatViews { standChat(index, row, top: y, width: width) }
-        y += CGFloat(model.shownChatCount) * Self.rowStep
+        y = standChats(on: own, at: y, width: width)
         if model.isByMachine { y = endPart(own, top: top, y, chats: model.shownChatCount, width: width) }
-        for (machine, (heading, rows)) in zip(model.machines, machineViews) {
+        for (machine, (heading, projects)) in zip(model.machines, machineLists) {
             y += 12
             heading.frame = NSRect(x: 0, y: y, width: width, height: MachineHeadingView.height)
             y += MachineHeadingView.height + 2
-            let top = y, projects = machine.shownProjects.count
-            for (index, row) in rows.enumerated() {
-                let gap = index == projects && index > 0 ? Self.partGap : 0
-                y = stand(row, at: y + gap, width: width, gap: gap, isLast: index == rows.count - 1 && !machine.hasMore)
-            }
+            let top = y, endsHere = machine.shownChats.isEmpty
+            for (index, row) in projects.enumerated() { y = stand(row, at: y, width: width, isLast: endsHere && index == projects.count - 1) }
+            if !projects.isEmpty, !endsHere { y += Self.partGap }
+            y = standChats(on: machine.id, at: y, width: width)
             y = endPart(machine.id, top: top, y, chats: machine.shownChats.count, width: width)
         }
         preferredHeight = y
@@ -608,6 +654,12 @@ final class ProjectSectionView: FlippedView {
     override func layout() {
         super.layout()
         layout(width: bounds.width)
+    }
+
+    /// From top to bottom: rows are made as they come into view, so they were added in another order.
+    override func accessibilityChildren() -> [Any]? {
+        super.accessibilityChildren()?.map { (child: $0, frame: ($0 as? NSAccessibilityProtocol)?.accessibilityFrame() ?? .zero) }
+            .sorted { ($1.frame.midY, $0.frame.minX) < ($0.frame.midY, $1.frame.minX) }.map(\.child)
     }
 
     // MARK: Actions
@@ -637,6 +689,7 @@ final class MachineHeadingView: FlippedDrawnView {
     /// What waits for the person in what is folded away.
     let badge: Int
     private let seed: Int
+    var isHovering: Bool { hovering }
     private var hovering = false {
         didSet {
             guard hovering != oldValue else { return }
@@ -695,7 +748,8 @@ final class MachineHeadingView: FlippedDrawnView {
     override func mouseUp(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         guard bounds.contains(point) else { return }
-        if chevron == nil || (!status.stringValue.isEmpty && status.frame.contains(point)) { onPress?() } else { onFold?() }
+        let words = status.stringValue.isEmpty ? 0 : min(status.frame.width, ceil(status.attributedStringValue.size().width) + 8)
+        if chevron == nil || (point.x >= status.frame.maxX - words && point.x < status.frame.maxX) { onPress?() } else { onFold?() }
     }
     override func menu(for event: NSEvent) -> NSMenu? { menuProvider?() }
     override func accessibilityPerformPress() -> Bool {

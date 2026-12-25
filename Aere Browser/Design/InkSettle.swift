@@ -102,7 +102,7 @@ final class InkSettle: AereMotion.Choreography {
     let reduced: Bool
     private var glides: [Glide] = []
     private var fades: [(view: NSView, from: CGFloat, to: CGFloat, length: TimeInterval, delay: TimeInterval)] = []
-    private var turns: [(mark: CALayer, from: CGFloat, to: CGFloat)] = []
+    private var turns: [(view: NSView, by: CGFloat)] = []
     private var ghosts: [InkGhostView] = []
     /// Views that went on fading in from the run before this one.
     private var taken: [NSView] = []
@@ -163,11 +163,12 @@ final class InkSettle: AereMotion.Choreography {
     // MARK: The change
 
     /// `view` starts `shift` from its frame and settles into it. `stretches`: what goes past its mark to the left keeps its
-    /// right edge where it is (the card's edge: no paper shows there), as a page in Split View does.
-    func glide(_ view: NSView, by shift: CGVector, speed: CGVector = .zero, stretches: Bool = false) {
+    /// right edge where it is (the card's edge: no paper shows there), as a page in Split View does. `rest`: so far above or below
+    /// its frame it stops instead, out of sight, and is in its frame once the run is over.
+    func glide(_ view: NSView, by shift: CGVector, to rest: CGFloat = 0, speed: CGVector = .zero, stretches: Bool = false) {
         guard !reduced, abs(shift.dx) > 0.5 || abs(shift.dy) > 0.5 || abs(speed.dx) > 20 || abs(speed.dy) > 20 else { return }
         view.wantsLayer = true
-        let track = Track(view: view, x: feel.edge(from: shift.dx, velocity: speed.dx), y: feel.edge(from: shift.dy, velocity: speed.dy),
+        let track = Track(view: view, x: feel.edge(from: shift.dx, velocity: speed.dx), y: feel.edge(from: shift.dy, to: rest, velocity: speed.dy),
                           run: self)
         glides.append(Glide(view: view, track: track, stretches: stretches))
     }
@@ -215,10 +216,17 @@ final class InkSettle: AereMotion.Choreography {
     /// `ghost` stays as it is until the run is over (something moves over it), or goes along by `glide`.
     func keep(_ ghost: InkGhostView) { ghosts.append(ghost) }
 
-    /// `mark` (a layer, turned to `rest` already) turns there from `angle`. Reduce Motion: it is there.
-    func turn(_ mark: CALayer, from angle: CGFloat, to rest: CGFloat) {
-        guard !reduced, abs(angle - rest) > 0.01 else { return }
-        turns.append((mark, angle, rest))
+    /// `view` starts turned by `angle` round its middle, and turns back. Reduce Motion: it is there.
+    func turn(_ view: NSView, by angle: CGFloat) {
+        guard !reduced, abs(angle) > 0.01 else { return }
+        view.wantsLayer = true
+        turns.append((view, angle))
+    }
+
+    /// How far `view` is turned on screen now.
+    static func turned(_ view: NSView) -> CGFloat {
+        guard let layer = view.layer, layer.animation(forKey: turnKey) != nil, let shown = layer.presentation()?.transform else { return 0 }
+        return atan2(shown.m12, shown.m11)
     }
 
     func then(_ body: @escaping () -> Void) { onFinish.append(body) }
@@ -247,11 +255,17 @@ final class InkSettle: AereMotion.Choreography {
         }
         let way = feel.edge(from: 1)
         for turn in turns {
-            let animation = CAKeyframeAnimation(keyPath: "transform.rotation.z")
-            animation.values = SplitSpringMath.times(feel.length).map { Double(turn.to + (turn.from - turn.to) * way.value(at: $0)) }
+            guard let layer = turn.view.layer else { continue }
+            // Round the middle, wherever AppKit put the layer's anchor.
+            let dx = (0.5 - layer.anchorPoint.x) * layer.bounds.width, dy = (0.5 - layer.anchorPoint.y) * layer.bounds.height
+            let animation = CAKeyframeAnimation(keyPath: "transform")
+            animation.values = SplitSpringMath.times(feel.length).map { t in
+                let turned = CATransform3DRotate(CATransform3DMakeTranslation(dx, dy, 0), turn.by * way.value(at: t), 0, 0, 1)
+                return NSValue(caTransform3D: CATransform3DTranslate(turned, -dx, -dy, 0))
+            }
             animation.duration = feel.length
             animation.calculationMode = .linear
-            turn.mark.add(animation, forKey: Self.turnKey)
+            layer.add(animation, forKey: Self.turnKey)
         }
         for fade in fades {
             guard let layer = fade.view.layer else { continue }
@@ -297,7 +311,7 @@ final class InkSettle: AereMotion.Choreography {
             Self.fadeOwners[ObjectIdentifier(view)] = nil
             view.layer?.removeAnimation(forKey: Self.fadeKey)
         }
-        turns.forEach { $0.mark.removeAnimation(forKey: Self.turnKey) }
+        turns.forEach { $0.view.layer?.removeAnimation(forKey: Self.turnKey) }
         turns = []
         taken = []
         ghosts.forEach { $0.removeFromSuperview() }

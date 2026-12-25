@@ -256,7 +256,7 @@ extension AgentPaneE2ETests {
             window.layoutIfNeeded()
             AereMotion.finishAll()
             let step = ProjectSectionView.rowStep, body = 2 * step
-            func heading() throws -> MachineHeadingView { try XCTUnwrap(section.machineViews.first).heading }
+            @MainActor func heading() throws -> MachineHeadingView { try XCTUnwrap(section.machineViews.first).heading }
             let place = try heading().frame.minY, first = section.projectRows[0].frame.minY
 
             model.isThisMacFolded = true
@@ -300,6 +300,38 @@ extension AgentPaneE2ETests {
             AereMotion.finishAll()
             XCTAssertEqual(rows.map(\.alphaValue), Array(repeating: 1, count: 7))
             assertAtRest(window, "machines")
+
+            // More than fits: the edge and what stands under it go as far as can be seen, together.
+            @MainActor func end(_ view: NSView) throws -> CGFloat {
+                let way = try XCTUnwrap(view.layer?.animation(forKey: InkSettle.glideKey) as? CAKeyframeAnimation)
+                return try XCTUnwrap(way.values?.last as? NSValue).caTransform3DValue.m42
+            }
+            model.machines[0].showsAll = false
+            model.machines[0].chats += (6..<300).map { .init(id: UUID(), title: "Chat \($0)", agent: "claude", at: nil, needsYou: false, isOpen: false) }
+            section.apply(model)
+            window.layoutIfNeeded()
+            model.machines[0].showsAll = true
+            section.apply(model, settles: true)
+            let sidebar = controller.rootView.sidebar, height = 296 * step
+            let opens = try XCTUnwrap(ghosts(in: section).first), more = try XCTUnwrap(section.moreRows[machine])
+            XCTAssertLessThanOrEqual(opens.frame.height, sidebar.bounds.height)
+            XCTAssertEqual(try start(more).y, -height, accuracy: 0.5, "from where it was")
+            XCTAssertEqual(try end(more) - start(more).y, -(try start(opens).y), accuracy: 2, "as far as the edge")
+            XCTAssertLessThan(section.machineViews[0].rows.count, 60, "only rows near what is in sight are made")
+            AereMotion.finishAll()
+            sidebar.needsLayout = true
+            window.layoutIfNeeded()
+
+            more.scrollToVisible(more.bounds)
+            AereMotion.finishAll()
+            model.machines[0].showsAll = false
+            section.apply(model, settles: true)
+            let shutsNow = try XCTUnwrap(ghosts(in: section).first), left = try XCTUnwrap(section.moreRows[machine])
+            XCTAssertEqual(try start(left).y, try start(shutsNow).y, accuracy: 0.5)
+            XCTAssertLessThanOrEqual(try start(left).y, sidebar.bounds.height)
+            XCTAssertEqual(section.takeCutAbove() + (try start(left).y), height, accuracy: 0.5, "the list goes back by the rest")
+            AereMotion.finishAll()
+            assertAtRest(window, "a long list")
         }
     }
 }

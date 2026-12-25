@@ -91,4 +91,13 @@ final class MachineRowsUnitTests: AereUnitTestCase {
         MachineFolds.set(MachineFolds.thisMac, folded: false)
         XCTAssertFalse(MachineFolds.contains(gone), "no machine has that id any more")
     }
+
+    /// What goes with a part that closes isn't counted twice.
+    func testAPartThatClosesTakesTheOneInsideWithIt() {
+        let id = UUID(), body = MachinePart.body(id), rest = MachinePart.rest(id)
+        let was = [body: NSRect(x: 0, y: 10, width: 100, height: 90), rest: NSRect(x: 0, y: 40, width: 100, height: 30)]
+        XCTAssertEqual(MachineCurtain.gone(was, will: [body]).map(\.height), [30])
+        XCTAssertEqual(MachineCurtain.gone(was, will: []).map(\.height), [90])
+        XCTAssertEqual(MachineCurtain.gone(was, will: [body, rest]), [])
+    }
 }

@@ -109,76 +109,88 @@ final class MachineLineView: FlippedDrawnView {
 
 // MARK: - The chevron
 
-/// A small chevron that turns as what it stands for opens and closes.
+/// A small chevron that turns as what it stands for opens and closes. (Drawn, not a shape layer: pictures of rows have it, too.)
 final class InkChevronView: FlippedDrawnView {
     enum Way { case down, right, up }
 
     static let side: CGFloat = 14
-    private let mark = ToastMotion.shapeLayer(stroke: nil, width: 1.6)
+    private let seed: Int
     let rest: CGFloat
 
     init(_ way: Way, seed: Int) {
         rest = switch way { case .down: 0; case .right: -.pi / 2; case .up: .pi }
+        self.seed = seed
         super.init(frame: NSRect(x: 0, y: 0, width: Self.side, height: Self.side))
         wantsLayer = true
-        let path = CGMutablePath()
-        ScribblePen.stroke(path, CGPoint(x: -4, y: -2), CGPoint(x: 0, y: 2), seed: seed)
-        ScribblePen.stroke(path, CGPoint(x: 0, y: 2), CGPoint(x: 4, y: -2), seed: seed &+ 1)
-        mark.path = path
-        mark.transform = CATransform3DMakeRotation(rest, 0, 0, 1)
-        layer?.addSublayer(mark)
         setAccessibilityElement(false)
         setAccessibilityHidden(true)
-        paint()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     /// How far it is turned on screen now.
-    var angle: CGFloat {
-        guard mark.animation(forKey: InkSettle.turnKey) != nil, let shown = mark.presentation()?.value(forKeyPath: "transform.rotation.z") as? NSNumber else { return rest }
-        return CGFloat(shown.doubleValue)
-    }
+    var angle: CGFloat { rest + (InkSettle.turned(self)) }
 
-    func turn(from angle: CGFloat, in run: InkSettle) { run.turn(mark, from: angle, to: rest) }
+    func turn(from angle: CGFloat, in run: InkSettle) { run.turn(self, by: angle - rest) }
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    override func layout() {
-        super.layout()
-        mark.position = CGPoint(x: bounds.midX, y: bounds.midY)
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        ctx.translateBy(x: bounds.midX, y: bounds.midY)
+        ctx.rotate(by: rest)
+        let path = CGMutablePath()
+        ScribblePen.stroke(path, CGPoint(x: -4, y: -2), CGPoint(x: 0, y: 2), seed: seed)
+        ScribblePen.stroke(path, CGPoint(x: 0, y: 2), CGPoint(x: 4, y: -2), seed: seed &+ 1)
+        ctx.addPath(path)
+        ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: AereTheme.Swatch.isDark(effectiveAppearance)))
+        ctx.setLineWidth(1.6)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        ctx.strokePath()
     }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        paint()
-    }
-
-    private func paint() { mark.strokeColor = AereTheme.Swatch.inkSecondary.cgColor(dark: AereTheme.Swatch.isDark(effectiveAppearance)) }
 }
 
 // MARK: - The curtain
 
 /// Rows that go or come together don't fade one over the other: what stands under them closes over them like a curtain, or
 /// uncovers them. Before the change `begin`, after it (laid out) `settle`. Reduce Motion: there is none, rows only fade.
+///
+/// Only what is in sight counts: of a part of a thousand rows the edge goes as far as the list is high, and what stands under it goes
+/// along (`way`), not the whole distance.
 @MainActor
 final class MachineCurtain {
     private struct Roll {
         let picture: InkPicture
+        /// What is pictured.
         let rect: NSRect
+        /// Where the part starts.
+        let top: CGFloat
         let opening: InkGhostView
+        /// How much of it opens out of sight.
+        let past: CGFloat
     }
 
     private var rolls: [MachinePart: Roll] = [:]
     private var run: InkSettle?
     private var next: InkSettle?
-    /// What this change moves: from where, and the picture of what closes.
+    /// What this change moves: from where, and the picture of what closes (`top`: where the part starts, maybe above what is in sight).
     private var starts: [MachinePart: InkSettle.Place] = [:]
-    private var closing: [MachinePart: (picture: InkPicture, rect: NSRect)] = [:]
+    private var closing: [MachinePart: (picture: InkPicture, rect: NSRect, top: CGFloat)] = [:]
+    /// The parts that closed, whole, and how much of them was in sight and above it.
+    private var closed: [(top: CGFloat, seen: CGFloat, above: CGFloat)] = []
     private(set) var moving: Set<MachinePart> = []
 
     /// Whether a row of `part` is behind the curtain in this change.
     func covers(_ part: MachinePart?) -> Bool { part.map { moving.contains($0) || moving.contains(.body($0.machine)) } ?? false }
+
+    /// Something opens that is longer than what is in sight.
+    var opensPastView: Bool { run?.isFinished == false && rolls.values.contains { $0.past > 0.5 } }
+
+    /// The parts of `was` that aren't there after the change, without those inside another.
+    static func gone(_ was: [MachinePart: NSRect], will: Set<MachinePart>) -> [NSRect] {
+        was.filter { part, _ in !will.contains(part) && (part == .body(part.machine) || will.contains(.body(part.machine))) }.map(\.value)
+    }
 
     /// The list changes at once.
     func finish() {
@@ -188,7 +200,7 @@ final class MachineCurtain {
 
     /// `was`: the parts that are open, and where; `will`: those that are after the change; `seen`: what of `host` is in sight.
     func begin(in host: NSView, was: [MachinePart: NSRect], will: Set<MachinePart>, seen: NSRect) {
-        (starts, closing, moving, next) = ([:], [:], [], nil)
+        (starts, closing, closed, moving, next) = ([:], [:], [], [], nil)
         let going = run?.isFinished == false ? rolls : [:]
         guard !going.isEmpty || Set(was.keys) != will else { return }
         let places = going.mapValues { InkSettle.place(of: $0.opening) }
@@ -199,10 +211,13 @@ final class MachineCurtain {
         var parts = Set(was.keys).symmetricDifference(will).union(going.keys)
         parts = parts.filter { $0 == .body($0.machine) || !parts.contains(.body($0.machine)) }
         for part in parts where !will.contains(part) {
-            if let rect = was[part]?.intersection(seen), rect.height >= 1, let picture = InkPicture(of: host, rect: rect) {
-                closing[part] = (picture, rect)
-            } else if was[part] == nil, let roll = going[part] {
-                closing[part] = (roll.picture, roll.rect)
+            if let whole = was[part] {
+                let rect = whole.intersection(seen)
+                closed.append((whole.minY, rect.height, min(whole.height, max(0, seen.minY - whole.minY))))
+                if rect.height >= 1, let picture = InkPicture(of: host, rect: rect) { closing[part] = (picture, rect, whole.minY) }
+            } else if let roll = going[part] {
+                closing[part] = (roll.picture, roll.rect, roll.top)
+                closed.append((roll.top, roll.rect.height, 0))
             }
         }
         self.next = next
@@ -215,12 +230,12 @@ final class MachineCurtain {
         guard let next else { return }
         for part in moving {
             if let shut = closing[part] {
-                roll(part, shut.picture, shut.rect, opens: false, in: host, next)
-            } else if let rect = now[part]?.intersection(seen), rect.height >= 1, let picture = InkPicture(of: host, rect: rect) {
+                roll(part, shut.picture, shut.rect, top: shut.top, opens: false, in: host, next)
+            } else if let whole = now[part], case let rect = whole.intersection(seen), rect.height >= 1, let picture = InkPicture(of: host, rect: rect) {
                 let rows = views(part)
                 rows.forEach { $0.alphaValue = 0 }
                 next.then { rows.forEach { $0.alphaValue = 1 } }
-                roll(part, picture, rect, opens: true, in: host, next)
+                roll(part, picture, rect, top: rect.minY, past: whole.height - rect.height, opens: true, in: host, next)
             }
         }
         (starts, closing, self.next) = ([:], [:], nil)
@@ -228,17 +243,28 @@ final class MachineCurtain {
         next.start()
     }
 
-    /// The picture stands still behind an opening whose lower edge goes with what stands under it.
-    private func roll(_ part: MachinePart, _ picture: InkPicture, _ rect: NSRect, opens: Bool, in host: NSView, _ run: InkSettle) {
-        let shut = rect.offsetBy(dx: 0, dy: -rect.height), opening = InkGhostView(opening: opens ? rect : shut)
+    /// How far from its new `frame` a view that was at `place` starts and ends, after `settle`: with the edge of what opens or
+    /// closes over it.
+    func way(from place: InkSettle.Place, to frame: NSRect) -> (from: CGFloat, to: CGFloat) {
+        let shut = closed.filter { $0.top < place.frame.minY - 0.5 }, way = place.shown.minY - frame.minY - shut.reduce(0) { $0 + $1.above }
+        // (Out of sight, all of it.)
+        let past = rolls.values.filter { $0.top < frame.minY - 0.5 }.reduce(0) { $0 + $1.past }
+        return (shut.isEmpty ? way : min(way, shut.reduce(0) { $0 + $1.seen }), -past)
+    }
+
+    /// The picture stands still behind an opening whose lower edge goes with what stands under it. (A part that closes and began
+    /// above what is in sight: the list goes back by that much, `ProjectSectionView.takeCutAbove`, so it closes at its top.)
+    private func roll(_ part: MachinePart, _ picture: InkPicture, _ rect: NSRect, top: CGFloat, past: CGFloat = 0, opens: Bool, in host: NSView, _ run: InkSettle) {
+        let open = NSRect(x: rect.minX, y: top, width: rect.width, height: rect.height), shut = open.offsetBy(dx: 0, dy: -rect.height)
+        let opening = InkGhostView(opening: opens ? open : shut)
         guard let ghost = picture.ghost(rect, frame: NSRect(x: 0, y: opens ? 0 : rect.height, width: rect.width, height: rect.height)) else { return }
         opening.addSubview(ghost)
         host.addSubview(opening, positioned: .below, relativeTo: host.subviews.first)
-        let place = starts[part], from = min(max(place?.shown.minY ?? (opens ? shut.minY : rect.minY), shut.minY), rect.minY)
+        let place = starts[part], from = min(max(place?.shown.minY ?? (opens ? shut.minY : open.minY), shut.minY), open.minY)
         let shift = from - opening.frame.minY, speed = place?.speed.dy ?? 0
         run.keep(opening)
         run.glide(opening, by: CGVector(dx: 0, dy: shift), speed: CGVector(dx: 0, dy: speed))
         run.glide(ghost, by: CGVector(dx: 0, dy: -shift), speed: CGVector(dx: 0, dy: -speed))
-        rolls[part] = Roll(picture: picture, rect: rect, opening: opening)
+        rolls[part] = Roll(picture: picture, rect: rect, top: top, opening: opening, past: past)
     }
 }

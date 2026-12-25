@@ -141,6 +141,7 @@ extension BrowserWindowController {
             .flatMap { $0.profileID == currentSpace.profileID ? $0.id : nil }
         guard wanted != openProjectID else { return }
         AereProjects.setOpenProject(wanted, in: currentSpace.id)
+        if wanted != nil { MachineFolds.unfold(MachineFolds.thisMac) }
         // At once, so the header and panel never lag the chat by a frame.
         reloadSidebar()
         refreshProjectDesk()
