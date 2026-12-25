@@ -251,8 +251,8 @@ The agent is a chip in the composer, not a first step. There is no chooser scree
     either starts the new chat again there.
 - **Recent** under the box (`aere.agentPane.recent`, rows `aere.agentPane.recent.<n>`; "Recent in <project>" in a
   project): this window's other chats with their state ("Working · 4 min", "Ready to review ✓", "Needs you…"), then
-  saved chats (`AgentPaneRecentChats`, `aere.agentPane.recentChats`, 12 kept, ids and titles only) whose agent is
-  ready, newest first, five at most. A click reopens the chat; the top row replaces "Keep going" (the pane no longer
+  saved chats (`AgentPaneRecentChats`, `aere.agentPane.recentChats`, ids and titles only; the sidebar's Chats has them all) whose agent
+  is ready, the one used last first, five at most. A click reopens the chat; the top row replaces "Keep going" (the pane no longer
   reopens the last chat by itself).
 
 ### The agent menu
@@ -309,7 +309,6 @@ The agent is a chip in the composer, not a first step. There is no chooser scree
 - Reopening from Recent, starting a project thread or "@agent" replaces an empty box with nothing typed
   (`replaceEmptyNewChat`); "@agent" holds the box's own start meanwhile (`holdNewChatBox`).
 - Switch agent from an own copy shares the copy: the last of the two chats to end cleans it up.
-- A full window (8 chats) says so in the box instead of showing a box that does nothing.
 - Leaving the Agents side ends the empty box instead of leaving it running off screen.
 
 ### Second review (PR 93)

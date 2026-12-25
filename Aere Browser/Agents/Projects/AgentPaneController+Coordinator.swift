@@ -61,7 +61,7 @@ extension AgentPaneController {
                     next.earlierSessions = record.allSessions
                     ProjectChatStore.remove(record.key)
                 } else {
-                    select(nil)  // (2026-12-16) the window is full: the project's page says so, never over another chat
+                    select(nil)  // (2026-12-16) never over another chat
                 }
                 return
             }
@@ -107,7 +107,7 @@ extension AgentPaneController {
     func canOpen(_ kind: AgentPaneAgentKind) -> Bool { choiceToReopen(kind) != nil }
 
     /// Reopens a saved project chat (the coordinator, or a thread asleep since Aere restarted). Nil: its agent isn't set
-    /// up here (any more), or the window is full. (2026-12-16) `shows`: the person opened it to read: it rests (no agent
+    /// up here (any more). (2026-12-16) `shows`: the person opened it to read: it rests (no agent
     /// program) until a message goes to it. Out of sight (a message or comment on its way to it) it starts at once.
     @discardableResult
     /// `model`: the model it starts on (Try again: the one the chat had; nil: the agent's first).
@@ -161,12 +161,12 @@ extension AgentPaneController {
     /// (2026-12-16) What the project's page shows while its coordinator isn't there yet (just after a relaunch Aere still
     /// looks for the agents, or reads the saved chats): its saved history, or the project's own empty state. Never the
     /// general new chat box. When nothing is on its way, a saved history stays with a line that says why. Nil: no
-    /// project's page, a thread is starting, the window is full, the coordinator is in a window, or there is nothing to show.
+    /// project's page, a thread is starting, the coordinator is in a window, or there is nothing to show.
     var openingPage: AgentPaneView.Opening? {
         if chat == nil, chatOnItsWay != nil { return .chat }
         guard chat == nil, isDesk, let project = browser?.openProject, !threadBoxRequested, !isStartPending,
               ProjectSpaces.coordinator(in: project.id) == nil,
-              AereSettings.shared.agentsEnabled, chats.count < Self.maxChats else { return nil }
+              AereSettings.shared.agentsEnabled else { return nil }
         guard ProjectChatStore.isLoaded else { return .history(nil, why: nil) }
         let block = coordinatorBlock?.project.id == project.id ? coordinatorBlock?.why : nil
         let why: String?

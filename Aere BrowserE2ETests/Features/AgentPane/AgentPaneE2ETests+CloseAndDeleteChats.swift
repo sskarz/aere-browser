@@ -87,6 +87,51 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(AgentDeleteQueue.load().map(\.sessionID), [sessionID], "the agent is asked at the next launch")
     }
 
+    func testEveryChatIsListedHoweverOldAndNoneOfAProject() async throws {
+        let rig = paneRig()
+        rig.launcher.historyByKind[.claude] = []
+        let (controller, window) = try paneWindow()
+        plainAgentsSide(controller)
+        let count = 120
+        for index in 0..<count {
+            var chat = AgentPaneLastChat(kind: .claude, sessionID: "old-\(index)", cwd: nil, title: "Chat \(index)")
+            chat.profileID = controller.currentSpace.profileID
+            chat.savedAt = Date(timeIntervalSinceNow: -Double(index + 1) * 86_400)
+            if index == 3 { chat.spaceID = UUID() }
+            AgentPaneRecentChats.record(chat)
+        }
+        ProjectSpaces.changed()
+        let section = controller.rootView.sidebar.projectSection
+        _ = await waitUntil(timeout: 3) { section.model?.chats.filter { $0.title.hasPrefix("Chat ") }.count == count - 1 }
+        window.layoutIfNeeded()
+        let titles = section.model?.chats.map(\.title).filter { $0.hasPrefix("Chat ") }
+        XCTAssertEqual(titles, (0..<count).filter { $0 != 3 }.map { "Chat \($0)" }, "all of them, the one used last first; no thread")
+        XCTAssertLessThan(section.chatRows.count, count / 2, "only those in view have a row")
+        XCTAssertNil(section.chatRows.first { $0.title == "Chat 119" })
+
+        // Scrolled to the end (the list's own scrolling), the oldest is there and opens.
+        let scroll = try XCTUnwrap(section.enclosingScrollView)
+        let document = try XCTUnwrap(scroll.documentView)
+        document.scroll(NSPoint(x: 0, y: document.bounds.height))
+        window.layoutIfNeeded()
+        let row = try XCTUnwrap(section.chatRows.first { $0.title == "Chat 119" })
+        XCTAssertFalse(row.visibleRect.isEmpty)
+        let used = AgentPaneRecentChats.load().first { $0.sessionID == "old-119" }?.savedAt
+        paneClick(row, in: window)
+        let panes = controller.agentPaneController
+        _ = await waitUntil(timeout: 5) { panes.chat?.agentSessionID == "old-119" && panes.chat?.phase == .ready }
+        XCTAssertEqual(panes.chat?.agentSessionID, "old-119")
+        XCTAssertEqual(section.model?.chats.last?.title, "Chat 119", "reading it doesn't move it")
+        XCTAssertEqual(AgentPaneRecentChats.load().first { $0.sessionID == "old-119" }?.savedAt, used)
+
+        // Written in, it is the one used last.
+        try await paneSend("Still there?", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        _ = await waitUntil(timeout: 3) { section.model?.chats.first?.title == "Chat 119" }
+        XCTAssertEqual(section.model?.chats.first?.title, "Chat 119")
+        XCTAssertEqual(AgentPaneRecentChats.load().first?.sessionID, "old-119")
+    }
+
     func testCloseChatOnARowTakesChatsOutOfTheList() async throws {
         let rig = paneRig()
         rig.launcher.historyByKind[.claude] = []

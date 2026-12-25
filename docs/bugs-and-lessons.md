@@ -5992,7 +5992,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Root Cause:** The new chat box needs a chat, and none could start; `applyChoices` set the status after `refreshPhase` had said the window was full.
 - **Files / Symbols:** `AgentPaneController.refreshEmpty`, `applyChoices`, `isFull`, `oldestIdleChat`, `closeOldestAndStart`, `AgentPaneEmptyView.actionLink`.
 - **Fix / Mitigation:** The page says "8 chats are open. Close one to start another.", the status stays, and a link closes the plain chat used longest ago that is doing nothing, then starts a new chat. Lesson: a limit's page says what to do about it.
-- **Verification:** `AgentPaneE2ETests.testAFullWindowSaysSoAndClosesTheOldestChatToMakeRoom`.
+- **Verification:** Superseded by 2424: a window is never full.
 
 ### 2321. Permission cards showed "{}", cut buttons off, and climbed paths; new agents needed a relaunch (2026-12-17)
 - **Area:** Agents, permission cards and the agent picker
@@ -6677,3 +6677,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** With less motion the ring fades slowly in place; it follows both settings (macOS' and Aere's) while it is on screen, and nothing runs in a window nobody can see. On the iPhone the drawing's line runs and the title's cursor blinks while the app waits; under Reduce Motion only the cursor does.
 - **Verification:** Mac: `AgentPaneSpinnerUnitTests`, and pictures of the ring in a virtual Mac before and after the fix. The iPhone pages were watched in the simulator; they have no automatic test.
 - **Lesson:** Reduce Motion means less motion, not none: whatever says "working" must still change. A view that reads a setting must also listen to it. Measure before fixing: the first guess (Core Animation dropping the animation of a closed window) was wrong in all nine tries.
+
+### 2424. Older agent chats were gone from Aere (2026-12-24)
+- **Area:** Agents side of the sidebar, chats outside projects
+- **Symptom:** Chats listed about a dozen chats and nothing led to older ones. A 9th open chat was refused with a page of text.
+- **Root Cause:** Two limits meant for small things became the product's: the pane's "Recent" list kept 12 records (a project's threads took places too), and the sidebar was drawn from it. The 8 chats of a window limited running programs by limiting chats.
+- **Files / Symbols:** `AgentPaneRecentChats`, `ProjectSpaces.savedChats`, `ProjectSectionView.fillChats`, `AgentPaneController.makeRoom`.
+- **Fix / Mitigation:** The list keeps 1,000 plain chats by when they were last used, with threads counted apart. Rows are made as they come into view. Past 8 running agents the oldest idle chat rests; no chat is refused.
+- **Verification:** `testEveryChatIsListedHoweverOldAndNoneOfAProject`, `testOneMoreChatJustOpensAndTheOldestIdleOneSleeps`, `testSavedChatsAreKeptByWhenTheyWereUsedAndThreadsPushNoneOut`.
+- **Lesson:** Limit what costs something (a running program, a view), not what the person has. Never tell them to tidy up for a limit Aere can handle itself.

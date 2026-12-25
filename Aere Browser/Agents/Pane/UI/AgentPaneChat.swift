@@ -140,7 +140,8 @@ nonisolated struct AgentPaneLastChat: Codable, Equatable, Sendable {
     var sessionID: String
     var cwd: String?
     var title: String?
-    /// (2026-12-13) When it was last saved ("Yesterday" in the new chat's Recent list); nil in records from before.
+    /// (2026-12-13) When it was last used ("Yesterday" in the new chat's Recent list); nil in records from before. Only
+    /// opening it to read doesn't change it.
     var savedAt: Date?
     /// (Agents redesign PR 2) The project Space the chat was a thread of (its Recent list is that project's).
     var spaceID: UUID?
@@ -172,9 +173,9 @@ nonisolated struct AgentPaneLastChat: Codable, Equatable, Sendable {
     }
 
     @MainActor
-    static func save(_ chat: AgentPaneLastChat) {
+    static func save(_ chat: AgentPaneLastChat, usedAt: Date = Date()) {
         var chat = chat
-        chat.savedAt = Date()
+        chat.savedAt = usedAt
         guard let data = try? JSONEncoder().encode(chat) else { return }
         AereSettings.shared.defaults.set(data, forKey: defaultsKey)
         AgentPaneRecentChats.record(chat)
@@ -186,20 +187,23 @@ nonisolated struct AgentPaneLastChat: Codable, Equatable, Sendable {
     }
 }
 
-/// (Agents redesign PR 2) The new chat's "Recent" list: the last few chats that can be reopened (agents that reopen
-/// their sessions), newest first. Kept in Aere's defaults (`aere.agentPane.recentChats`) like the last chat: ids, a
-/// folder path, a one-line title and when, never the transcript. Clicking one reopens it ("Keep going" is the top row).
+/// The chats that can be reopened (agents that reopen their sessions), the one used last first: the sidebar's Chats lists
+/// all of those outside projects, the new chat's "Recent" the top few. Kept in Aere's defaults
+/// (`aere.agentPane.recentChats`) like the last chat: ids, a folder path, a one-line title and when, never the transcript.
 enum AgentPaneRecentChats {
     static let defaultsKey = "aere.agentPane.recentChats"
-    static let maxKept = 12
+    /// (2026-12-24) It was 12: an older chat was gone from Aere for good.
+    static let maxKept = 1_000
+    /// A project's chats are kept by `ProjectChatStore`: here only the latest, so they never push a plain chat out.
+    static let maxKeptOfProjects = 50
 
     @MainActor
     static func load() -> [AgentPaneLastChat] {
-        guard let data = AereSettings.shared.defaults.data(forKey: defaultsKey), data.count <= 64 * 1024 else { return [] }
+        guard let data = AereSettings.shared.defaults.data(forKey: defaultsKey), data.count <= 4 * 1024 * 1024 else { return [] }
         // (Perf) Every sidebar refresh of every window reads the list: the same bytes aren't decoded again.
         if let cached = decoded, cached.data == data { return cached.list }
         guard let list = try? JSONDecoder().decode([AgentPaneLastChat].self, from: data) else { return [] }
-        let kept = Array(list.filter { !$0.sessionID.isEmpty }.prefix(maxKept))
+        let kept = trimmed(list.filter { !$0.sessionID.isEmpty })
         decoded = (data, kept)
         return kept
     }
@@ -207,12 +211,32 @@ enum AgentPaneRecentChats {
     /// The last bytes read and what they decoded to.
     @MainActor private static var decoded: (data: Data, list: [AgentPaneLastChat])?
 
-    /// Puts `chat` first (an older record of the same session goes).
+    private static func trimmed(_ list: [AgentPaneLastChat]) -> [AgentPaneLastChat] {
+        var plain = 0, ofProjects = 0
+        return list.filter { chat in
+            if chat.spaceID == nil { plain += 1 } else { ofProjects += 1 }
+            return chat.spaceID == nil ? plain <= maxKept : ofProjects <= maxKeptOfProjects
+        }
+    }
+
+    /// Puts `chat` where its date belongs, first without one (an older record of the same session goes).
     @MainActor
     static func record(_ chat: AgentPaneLastChat) {
         var list = load().filter { $0.sessionID != chat.sessionID || $0.kind != chat.kind }
-        list.insert(chat, at: 0)
-        save(Array(list.prefix(maxKept)))
+        list.insert(chat, at: chat.savedAt.map { place(of: $0, in: list) } ?? 0)
+        save(trimmed(list))
+    }
+
+    private static func place(of date: Date, in list: [AgentPaneLastChat]) -> Int {
+        list.firstIndex { ($0.savedAt ?? .distantPast) <= date } ?? list.count
+    }
+
+    /// A turn ended in the chat: it is the one used last now.
+    @MainActor
+    static func used(_ sessionID: String, kind: AgentPaneAgentKind) {
+        guard var chat = load().first(where: { $0.sessionID == sessionID && $0.kind == kind }) else { return }
+        chat.savedAt = Date()
+        record(chat)
     }
 
     /// (Managing things) Undo of a deleted chat: newer chats may have pushed it out of the list meanwhile.
@@ -220,8 +244,8 @@ enum AgentPaneRecentChats {
     static func putBack(_ chat: AgentPaneLastChat) {
         let list = load()
         guard !list.contains(where: { $0.sessionID == chat.sessionID && $0.kind == chat.kind }) else { return }
-        let place = list.firstIndex { ($0.savedAt ?? .distantPast) < (chat.savedAt ?? .distantPast) } ?? list.count
-        save(Array((list[..<place] + [chat] + list[place...]).prefix(maxKept + 1)))
+        let place = place(of: chat.savedAt ?? .distantPast, in: list)
+        save(Array(list[..<place] + [chat] + list[place...]))
     }
 
     /// (Beta 34 fix) A saved chat was renamed: its record (and the last chat, when it's that one) takes the name, in
@@ -264,6 +288,7 @@ enum AgentPaneRecentChats {
     private static func save(_ list: [AgentPaneLastChat]) {
         guard let data = try? JSONEncoder().encode(list) else { return }
         AereSettings.shared.defaults.set(data, forKey: defaultsKey)
+        decoded = (data, list)
     }
 }
 
@@ -639,6 +664,11 @@ final class AgentPaneChat {
     }
     /// (Project Spaces, step 2) When the last turn ended (the inbox sorts by it).
     private(set) var lastTurnEndedAt: Date?
+    /// When a reopened chat was last used, as its record says.
+    var usedBefore: Date?
+    private let madeAt = Date()
+    /// When something last happened in it (the sidebar's order): opening a chat to read it isn't using it.
+    var lastUsedAt: Date { [turnStartedAt, personWroteAt, lastTurnEndedAt].compactMap(\.self).max() ?? usedBefore ?? madeAt }
     /// (Project Spaces, step 2) Says whether the person is looking at this chat now (set by the pane).
     var isOnScreen: () -> Bool = { false }
     /// (Project Spaces, step 3) Messages from the coordinator (or a hand-off) waiting until the chat can take them, oldest first.
@@ -1289,6 +1319,9 @@ final class AgentPaneChat {
 
     /// A turn runs or waits for its slot (Stop shows).
     var isBusy: Bool { phase == .running || phase == .waiting }
+
+    /// Its agent's program runs, or is about to.
+    var isAwake: Bool { [.starting, .ready, .waiting, .running].contains(phase) }
 
     /// (Managing things) Ending the chat now loses something that Undo can't bring back: a turn, a question that waits, a
     /// message on its way, or what it does in the background.
@@ -2053,7 +2086,7 @@ final class AgentPaneChat {
                 last.spaceID = projectSpaceID
                 last.profileID = profileID
                 last.key = projectKey
-                if reopened, !isSetAside { AgentPaneLastChat.save(last) } else { unsavedLastChat = last }
+                if reopened, !isSetAside { AgentPaneLastChat.save(last, usedAt: lastUsedAt) } else { unsavedLastChat = last }
             } else if AgentPaneLastChat.load()?.kind == choice.kind {
                 // This agent's chats can't be reopened; another agent's last chat (another window) stays.
                 AgentPaneLastChat.clear()
@@ -3056,7 +3089,10 @@ final class AgentPaneChat {
         releaseSlot()
         cancelAllPermissions(client)
         // (2026-12-13) The chooser's "2 h ago" counts from the last turn, not the chat's start.
-        if !isSetAside, let agentSessionID, let last = AgentPaneLastChat.load(), last.sessionID == agentSessionID { AgentPaneLastChat.save(last) }
+        if !isSetAside, let agentSessionID {
+            if let last = AgentPaneLastChat.load(), last.sessionID == agentSessionID { AgentPaneLastChat.save(last) }
+            else { AgentPaneRecentChats.used(agentSessionID, kind: choice.kind) }
+        }
         // (Queueing) What the person queued goes on the way their harness does it (sent once the chat is ready).
         settleQueueAfterTurn(outcome)
         if case .failed = outcome { holdQueueForNextMessage = true }

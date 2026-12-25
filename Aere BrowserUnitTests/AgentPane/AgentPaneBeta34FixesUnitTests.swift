@@ -145,6 +145,32 @@ final class AgentPaneBeta34FixesUnitTests: AereUnitTestCase {
                                                    kind: .codex, agentName: "Codex"), "claude-code-1a2b")
     }
 
+    /// (2026-12-24) The sidebar lists every chat: the saved list keeps them all by when they were used.
+    func testSavedChatsAreKeptByWhenTheyWereUsedAndThreadsPushNoneOut() {
+        clearSavedChats()
+        func chat(_ id: String, day: Double, project: UUID? = nil) -> AgentPaneLastChat {
+            var chat = AgentPaneLastChat(kind: .claude, sessionID: id, cwd: nil, title: id)
+            chat.savedAt = Date(timeIntervalSince1970: 1_700_000_000 + day * 86_400)
+            chat.spaceID = project
+            return chat
+        }
+        for day in [2, 0, 3, 1] as [Double] { AgentPaneRecentChats.record(chat("c\(Int(day))", day: day)) }
+        XCTAssertEqual(AgentPaneRecentChats.load().map(\.sessionID), ["c3", "c2", "c1", "c0"])
+        // Opened to be read (its record is written again with the date it had), it stays where it was; used, it is first.
+        AgentPaneLastChat.save(chat("c1", day: 1), usedAt: chat("c1", day: 1).savedAt!)
+        XCTAssertEqual(AgentPaneRecentChats.load().map(\.sessionID), ["c3", "c2", "c1", "c0"])
+        AgentPaneRecentChats.used("c1", kind: .claude)
+        AgentPaneRecentChats.used("c0", kind: .codex)  // (another agent's)
+        XCTAssertEqual(AgentPaneRecentChats.load().map(\.sessionID), ["c1", "c3", "c2", "c0"])
+
+        let project = UUID()
+        for n in 0..<(AgentPaneRecentChats.maxKeptOfProjects + 10) { AgentPaneRecentChats.record(chat("t\(n)", day: 10 + Double(n), project: project)) }
+        let kept = AgentPaneRecentChats.load()
+        XCTAssertEqual(kept.filter { $0.spaceID == project }.count, AgentPaneRecentChats.maxKeptOfProjects)
+        XCTAssertFalse(kept.contains { $0.sessionID == "t0" }, "the oldest threads go")
+        XCTAssertEqual(kept.filter { $0.spaceID == nil }.map(\.sessionID), ["c1", "c3", "c2", "c0"])
+    }
+
     func testRenamingASavedChatRenamesItsRecordInPlace() {
         clearSavedChats()
         var older = AgentPaneLastChat(kind: .antigravity, sessionID: "a1", cwd: "/tmp/a", title: "First message")

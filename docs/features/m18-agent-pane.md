@@ -426,10 +426,9 @@ The audit's rule: someone used to a harness's commands uses them here the same w
   files back but no words, which weren't the person's. Try again shows on the line this chat added, never on a saved
   one of a reopened project chat.
   Messages from others that were waiting are still dropped with their own line.
-- **A full window** (`maxChats`, 8): New Chat no longer shows an empty page. It says "8 chats are open. Close one to start
-  another.", the status keeps "8 chats open", and a link (`aere.agentPane.closeOldest`) names the plain chat used longest
-  ago that is doing nothing (nothing running or following up in the background, no files in its box), closes it (asking about its
-  own copy as Close does) and starts a new chat.
+- **No full window** (2026-12-24; it held 8 chats and then refused): one more chat always opens. Past `maxAwake` (8) agents
+  running in a window, the idle chats used longest ago rest at once (`makeRoom`, the same `rest` as after 10 idle minutes).
+  Never one on screen, at work (the background included), with a message on its way or a question waiting: then more run.
 - **Permission cards**: no arguments (`{}`, `[]`, `null`) show nothing rather than code; in a file's call (`read`,
   `edit`, `delete`, `move`, `search`, never a command) a path that climbs is read against the chat's folder and the home
   folder shows as "~" where a path starts with it ("~/Documents/…" instead of Antigravity's "../../../../Users/…"; the
