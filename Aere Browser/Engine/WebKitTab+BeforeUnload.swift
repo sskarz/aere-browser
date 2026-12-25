@@ -177,10 +177,12 @@ extension WebKitTab {
             // `closeAnswerTimeout` still counts.
             whenPageHasAnswered { [weak self, weak request] in
                 guard let self else { return }
-                if let pending = self.pendingCloseRequest, pending !== request || pending.askedPerson { return }
+                // (Held here: the tab has the only other reference.)
+                let pending = self.pendingCloseRequest
+                if let pending, pending !== request || pending.askedPerson { return }
                 self.awaitingTryClose = false
                 self.pendingCloseRequest = nil
-                request?.finish(.leave)
+                pending?.finish(.leave)
             }
             return true
         }
