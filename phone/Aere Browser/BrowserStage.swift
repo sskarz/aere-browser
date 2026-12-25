@@ -330,7 +330,7 @@ private struct StageParts: View {
             Color.clear.contentShape(.rect).frame(width: list.width).offset(x: list.minX).allowsHitTesting(hasTabs).gesture(swipe)
             SpaceLists(width: list.width, clip: list.height)
                 .frame(width: list.width, height: list.height)
-                .mask(alignment: .top) { Rectangle().frame(height: isSearched ? min(list.height, max(0, bar.midY - list.minY)) : list.height) }
+                .mask(alignment: .top) { Rectangle().frame(height: isSearched ? min(list.height, max(0, bar.maxY - 18 - list.minY)) : list.height) }
                 .offset(x: list.minX + aside, y: list.minY + behind)
                 .opacity(shown)
                 .allowsHitTesting(shown > 0.5 && !isCovered)
