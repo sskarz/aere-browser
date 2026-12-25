@@ -243,6 +243,33 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         _ = browser
     }
 
+    /// WebKit leaves a blue link that stands right on the page's own ground too dark to read (RFC pages): Aere's script
+    /// helps it. Switched off, nothing of that is left on the page.
+    func testABlueLinkOnTheBarePageIsReadableInDark() async throws {
+        guard PageLook.hasAdaptiveDarkMode else { throw XCTSkip("Without Adaptive Dark Mode the script turns the page itself") }
+        relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        fixtureServer.registerRoute("/sm/links") { _ in
+            .html("""
+            <!doctype html><html><head><meta charset="utf-8"><title>Links</title><style>body{margin:0;background:#fff;color:#222}
+            p{margin:20px;font:60px/80px Menlo}a{color:#22e;text-decoration:none}</style></head>
+            <body><p><a id="link" href="/x">███</a></p><p id="next">&nbsp;</p><div style="position:relative"><a id="over" href="/x" style="position:absolute;inset:0">.</a>Card</div></body></html>
+            """)
+        }
+        let url = fixtureURL("/sm/links"), tab = try await openTabAndWait(url)
+        _ = await waitUntil { (try? self.webView(of: tab).window) != nil }
+        try forceDark(for: url, profile: tab.profile)
+        let readable = await waitUntilAsync(timeout: 5) {
+            guard await self.isDark(tab), let link = try? await self.pixel(of: "#link", in: tab) else { return false }
+            return self.luminance(link) > 0.5 && link.b > link.r
+        }
+        XCTAssertTrue(readable, "The blue is light enough on the dark ground")
+        let marks = try await js("[...document.querySelectorAll('[data-aere-look]')].map((e) => e.id).join()", in: tab) as? String
+        XCTAssertEqual(marks, "link", "Not a link laid over a card: its ground would hide the card")
+        try forceDark(false, for: url, profile: tab.profile)
+        let clean = await waitUntilAsync(timeout: 5) { (try? await self.js("document.querySelectorAll('[data-aere-look]').length", in: tab) as? Int) == 0 }
+        XCTAssertTrue(clean)
+    }
+
     // MARK: Adversarial (QA)
 
     private func registerHostilePages() {
