@@ -17,8 +17,6 @@ enum SettingsScene: Hashable {
     case history
     case ads(isBlocking: Bool)
     case cookies(isRejecting: Bool)
-    /// One paper for each list, up when it is used.
-    case lists([Bool])
     /// The first few sites that keep something here.
     case sites([URL])
     /// History, cookies and files, those that are chosen; `isSwept` once they are gone.
@@ -30,7 +28,6 @@ enum SettingsScene: Hashable {
         case .search: 3.2
         case .ads: 3.8
         case .cookies: 4
-        case .lists: 1.6
         case .sites: 3
         case .clear: 2.4
         }
@@ -39,7 +36,6 @@ enum SettingsScene: Hashable {
     /// Whether only something in the picture changes, which then goes over into it.
     fileprivate func goesOver(into next: SettingsScene) -> Bool {
         switch (self, next) {
-        case (.lists, .lists): true
         // What was swept away comes in again from the start.
         case let (.clear(_, wasSwept), .clear(_, isSwept)): isSwept || !wasSwept
         case let (.sync(isOn, tabs, _), .sync(nextIsOn, nextTabs, _)): isOn == nextIsOn && tabs == nextTabs
@@ -189,10 +185,6 @@ private struct Moment: View {
         case .history: pen.history(t, sites: sites.count)
         case let .ads(isBlocking): pen.ads(t, isBlocking: isBlocking)
         case let .cookies(isRejecting): pen.cookies(t, isRejecting: isRejecting)
-        case let .lists(lists):
-            var before = lists
-            if case .lists(let was) = last, was.count == lists.count { before = was }
-            pen.lists(t, up: zip(before, lists).map { now($0 ? 1 : 0, $1 ? 1 : 0) })
         case let .sites(urls): pen.sites(t, count: min(5, urls.count))
         case let .clear(chosen, isSwept):
             var before = chosen
@@ -409,20 +401,6 @@ private extension SettingsPen {
         at(mix(290, 214, come), mix(130, y + 40, come), scale: 1.12 - 0.22 * down, opacity: span(t, 0.18, 0.24) * (1 - span(t, 0.6, 0.66))) { pen in
             pen.dot(0, 0, 11, .penRed.opacity(0.19))
             pen.line("M7 -9C-3 -15 -14 -7 -12 3 -10 13 0 16 9 10 18 4 14 -4 8 -9", .penRed, 2.4)
-        }
-    }
-
-    /// The lists that are used stand up and have a tick.
-    func lists(_ t: Double, up: [Double]) {
-        let count = up.count, wide = min(41, 290 / Double(max(1, count)))
-        for (index, up) in up.enumerated() {
-            let middle = Double(index) - Double(count - 1) / 2, come = landing(t, 0.02 + Double(index) * 0.05, 0.1)
-            at(170 + middle * wide, 82 - 14 * up + (1 - come) * 60, turn: middle * 2.2) { pen in
-                pen.box(-16, -30, 38, 62, .shade, corner: 7, line: 0)
-                pen.box(-19, -33, 38, 62, .sheet, corner: 7, line: 2.2)
-                for (index, width) in [24.0, 18, 22, 12].enumerated() { pen.rule(-12, -4 + Double(index) * 8, width, high: 4) }
-                pen.line("M-9 -18C-6 -16 -4 -13.5 -2 -10.5 1.5 -17 5 -22 10 -26", .penRed, 3.2, amount: up)
-            }
         }
     }
 
