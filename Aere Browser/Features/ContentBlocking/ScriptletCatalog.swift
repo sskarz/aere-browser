@@ -129,7 +129,7 @@ nonisolated enum ScriptletCatalog {
     static func pathMatches(_ pattern: String?, in url: URL) -> Bool {
         guard let pattern, let regex = FilterRegexCache.regex(pattern) else { return true }
         let pathAndQuery = url.path + (url.query.map { "?" + $0 } ?? "")
-        return regex.firstMatch(in: pathAndQuery, range: NSRange(pathAndQuery.startIndex..., in: pathAndQuery)) != nil
+        return FilterRegexCache.matches(regex, pathAndQuery) ?? true
     }
 
     static func matchingRules(from rules: [ScriptletRule], for url: URL) -> [ScriptletRule] {
@@ -164,7 +164,7 @@ nonisolated enum ScriptletCatalog {
             guard let regex = FilterRegexCache.regex(pattern, options: [.caseInsensitive]) else {
                 return false
             }
-            return regex.firstMatch(in: host, range: NSRange(host.startIndex..., in: host)) != nil
+            return FilterRegexCache.matches(regex, host) ?? false
         }
         return DomainUtils.isDomainOrSubdomain(candidate: host, domain: domain)
     }

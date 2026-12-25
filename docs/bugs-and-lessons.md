@@ -6614,3 +6614,57 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** While the switch is on, a Codex coordinator's role note says in one sentence that Aere writes that line and what it allows. The note allows nothing alone, so switching off counts from the next message.
 - **Verification:** Real Codex in Auto: 6 of 8 answered by itself with the switch on, 0 of 3 with it off; it still asked before a delete and a password. `testThePersonLetsProjectsAnswerWithoutAskingFirst`, `testOnlyThePersonsSwitchAllowsAnswers`.
 - **Lesson:** When an agent asks, read what it says it is following before rewording. A permission counts only from a place the agent can tell from other agents' text. Check a permission's off as carefully as its on: messages still waiting had kept the old line.
+
+### 2411. "Couldn't update" the first time, fine the second (2026-12-24)
+- **Area:** Updates
+- **Symptom:** Check for Updates said "An error occurred in retrieving update information". Pressed again it worked.
+- **Root Cause:** One failed request ended the check. The message was Sparkle's outer error, which reads the same for every cause, and nothing wrote down the inner one, so the cause of that day is not known.
+- **Files / Symbols:** `AereUpdateCenter.showFailure`, `runRetry`, `isRetryCancelled`, `message(for:)`, `AereUpdater`.
+- **Fix / Mitigation:** A check somebody asked for tries once more by itself before it says anything. The card says what went wrong (no connection, no answer, a bad answer), and the innermost error's domain and code go to the log.
+- **Verification:** `UpdateFailureUnitTests`.
+- **Lesson:** Show and log the innermost error, not the wrapper's. Between a retry and its start there is a moment that belongs to neither: a cancel pressed there must still count.
+
+### 2412. A file that couldn't be read deleted tabs' names on the other Mac (2026-12-24)
+- **Area:** Sync
+- **Symptom:** The names given to pinned tabs could disappear on every Mac when one Mac couldn't read its file of names. A tab pinned again after 30 days arrived without a name or address elsewhere. A search keyword's address went to iCloud with the user name and password in it.
+- **Root Cause:** Sync finds changes by comparing. "I have none" and "I couldn't read mine" looked the same, and so did "unchanged here" and "iCloud has forgotten it". Pinned tabs' addresses were cleaned of sign-ins, keywords' weren't.
+- **Files / Symbols:** `TabTitleCenter.profilesWithLostNames`, `SyncCenter.askForLostNames`, `SyncLedger.lost(_:of:ids:)`, `SyncLedger.observe`, `SyncChoices.withoutSignIn`.
+- **Fix / Mitigation:** Names that couldn't be read are asked for from iCloud, and the unreadable file is kept beside the new one. A thing that comes back says all its words again. A keyword's sign-in stays on its Mac.
+- **Verification:** `SyncRulesUnitTests`, `SyncMacsUnitTests`.
+- **Lesson:** Where changes are found by comparing, a failed read must be its own answer, never an empty value: an empty value deletes.
+
+### 2413. A failed Move to Applications could leave no Aere (2026-12-24)
+- **Area:** Install
+- **Symptom:** The older Aere was in the Trash and the new one not in its place, when the last step failed.
+- **Root Cause:** The older app went to the Trash first. Taking it back from there isn't certain: macOS may refuse an app the Trash folder.
+- **Files / Symbols:** `InstallMover.copy`.
+- **Fix / Mitigation:** The older app waits in a hidden folder beside its place, goes to the Trash only once the new one is there, and goes back when anything fails.
+- **Verification:** `testTheOlderAppComesBackWhenTheSwapFails`.
+- **Lesson:** Replace by renaming within one folder and throw away last. The first fix, taking the app back out of the Trash, counted on a step that may not be allowed.
+
+### 2414. One rule in a filter list could freeze Aere (2026-12-24)
+- **Area:** Content blocking
+- **Symptom:** A regular expression in a filter list, met by the wrong address, kept the main thread busy for minutes (EX-5 of the security audit).
+- **Root Cause:** `NSRegularExpression` tries every way to match and has no time limit of its own.
+- **Files / Symbols:** `FilterRegexCache.matches(_:_:limit:)`, `FilterLists`, `ScriptletCatalog`, `RemoveParamEngine`.
+- **Fix / Mitigation:** A match gets 20 ms (`reportProgress`), a pattern 2,000 characters. One that took too long isn't tried again until Aere restarts, and counts as no match (a scriptlet's path pattern as a match, like a broken one).
+- **Verification:** `FilterRegexCacheUnitTests`.
+- **Lesson:** A pattern from outside needs a limit where it runs, not where it is read.
+
+### 2415. A chat's agent could get another profile's logins (2026-12-24)
+- **Area:** Agent pane, profiles
+- **Symptom:** A thread woken, or a chat reopened, forked, given to another agent or started again, while the window showed a Space of another profile: its agent browsed with that profile's logins.
+- **Root Cause:** A chat took its profile from what the window showed at that moment. The first fix covered project chats and saved chats only; the review found the three other ways a chat goes on from another.
+- **Files / Symbols:** `AgentPaneController.startChat(profileID:)`, `AgentChatProfiles`, `AgentSessionManager.openSession(for:homeWindow:profileID:)`.
+- **Fix / Mitigation:** The profile belongs to the chat: its project's, the one kept for it (`AgentChatProfiles`), or that of the chat it goes on from. Only a new chat takes the window's. When the profile is gone, the agent gets no logins.
+- **Verification:** `testAChatsSessionUsesItsOwnProfileWhateverTheWindowShows`, `testSwitchingAgentMidChatStartsANewChatWithASummary`, `testCodexForkOpensTheCopyAsAChatOfItsOwn`, `testTryAgainKeepsTheChatsOwnSettings`.
+- **Lesson:** What decides whose data is used is passed along from the start, never looked up from what happens to be on screen. After such a fix, list every caller.
+
+### 2416. Nothing could be dropped into a pinned folder (2026-12-24)
+- **Area:** Sidebar, drag and drop
+- **Symptom:** The mark was drawn one row below the pointer, and what was dropped on a pinned folder landed under the next row.
+- **Root Cause:** The pointer's place in the list was compared with the rows' frames in their section. Both were the same until the Tabs | Agents switch moved the section down. Today had its own conversion and stayed right.
+- **Files / Symbols:** `SidebarView.dropTarget(atWindowPoint:)`.
+- **Fix / Mitigation:** The pinned rows are compared with the pointer's place in `pinnedSection`.
+- **Verification:** `testADropInPinnedLandsWhereThePointerIsBelowTheSwitch`; found by hand with a real drag.
+- **Lesson:** A point and a frame are compared only in the same view's coordinates, also where the two views happen to start at the same place. Moving a container is a reason to look for who reads its children's frames.

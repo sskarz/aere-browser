@@ -198,7 +198,10 @@ extension BrowserWindowController {
         card.onSaved = { [weak self] in
             guard let self else { return }
             self.dismissOverlay()
-            guard ProjectInstructions.text(in: id) != before else { return self.refreshProjectDesk() }
+            let now = ProjectInstructions.text(in: id)
+            guard now != before else { return self.refreshProjectDesk() }
+            // Saved empty is deleted, and can be undone the same.
+            if now.isEmpty { return self.deletedInstructions(before, of: id) }
             self.projectKitChanged(in: id, says: false)
             self.rootView.pageNotice.show("Saved. New chats in this project start with these words.", kind: .saved)
         }
@@ -211,6 +214,10 @@ extension BrowserWindowController {
         let text = ProjectInstructions.text(in: project)
         guard !text.isEmpty else { return }
         guard ProjectInstructions.save("", in: project) else { return rootView.pageNotice.show(ProjectKit.saveFailure, kind: .problem) }
+        deletedInstructions(text, of: project)
+    }
+
+    private func deletedInstructions(_ text: String, of project: UUID) {
         projectKitChanged(in: project, says: false)  // (the Undo note stands there)
         ItemUndoToast.show("Deleted the project’s instructions", in: window,
                            failure: AereProjects.project(project) == nil ? "The project is gone" : "The project has new instructions now") { [weak self] in

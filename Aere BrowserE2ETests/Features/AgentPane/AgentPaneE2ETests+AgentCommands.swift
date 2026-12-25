@@ -240,14 +240,17 @@ extension AgentPaneE2ETests {
         let (controller, window) = try paneWindow()
         _ = try await paneOpenChat(rig, in: controller, window: window)
         let panes = controller.agentPaneController
-        try await paneSend("Look at the README", controller: controller, window: window)
         let first = try XCTUnwrap(panes.chat)
+        try await paneSend("Look at the README", controller: controller, window: window)
         _ = await waitUntil(timeout: 5) { first.phase == .ready && first.entries.count >= 2 && !first.configOptions.isEmpty }
         first.setOption("mode", value: "plan")
         _ = await waitUntil(timeout: 5) { first.configOptions.first { $0.id == "mode" }?.currentValue == "plan" }
         first.setOption("model", value: "opus")
         _ = await waitUntil(timeout: 5) { first.configOptions.first { $0.id == "model" }?.currentValue == "opus" }
         XCTAssertEqual(first.shownPicks["mode"], "plan")
+        let work = try workspace.createProfileWithSpace(name: "Work").space
+        controller.switchToSpace(work.id)  // the window goes to another profile's Space meanwhile
+        XCTAssertNotEqual(first.profileID, work.profileID)
         XCTAssertTrue(first.rest())
         rig.launcher.startErrorsByKind[.claude] = .timedOut("session/load")
         XCTAssertTrue(first.send("Ship the fix", context: [], contextNames: nil))
@@ -261,6 +264,7 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { again.configOptions.first { $0.id == "mode" }?.currentValue == "plan" }
         XCTAssertEqual(again.configOptions.first { $0.id == "mode" }?.currentValue, "plan", "still in Plan mode")
         XCTAssertEqual(again.configOptions.first { $0.id == "model" }?.currentValue, "opus", "on its model")
+        XCTAssertEqual(again.profileID, first.profileID, "(#2415) not the window's logins")
         XCTAssertTrue(client.optionChanges.contains { $0.0 == "mode" && $0.1 == "plan" }, "\(client.optionChanges)")
     }
 

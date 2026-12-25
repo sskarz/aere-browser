@@ -43,8 +43,11 @@ final class BugReportCard: OverlayCardView {
 
     private(set) var showsDetails = false
 
-    init(report: BugReport, canSend: Bool) {
+    private let scrubber: BugReportScrubber
+
+    init(report: BugReport, canSend: Bool, scrubber: BugReportScrubber = .forThisMac) {
         self.report = report
+        self.scrubber = scrubber
         self.canSend = canSend
         introLabel = ScribbleLabels.body(Self.intro(for: report.kind, canSend: canSend), size: 13, swatch: .ink)
         descriptionBox = ScribbleCodeBox(identifier: "aere.bugReport.description",
@@ -65,7 +68,6 @@ final class BugReportCard: OverlayCardView {
         detailsText.drawsBackground = false
         detailsText.font = NSFont.monospacedSystemFont(ofSize: 10.5, weight: .regular)
         detailsText.textColor = AereTheme.Swatch.inkSecondary.nsColor
-        detailsText.string = report.shownLines.joined(separator: "\n")
         detailsText.textContainerInset = NSSize(width: 4, height: 4)
         detailsText.isVerticallyResizable = true
         detailsText.autoresizingMask = [.width]
@@ -87,6 +89,8 @@ final class BugReportCard: OverlayCardView {
         doneButton = .make("Done", identifier: "aere.bugReport.done", style: .primary, target: self, action: #selector(donePressed))
         [introLabel, descriptionBox, detailsButton, detailsScroll, statusLabel, cancelButton, sendButton, copyButton, githubButton,
          viewIssueButton, doneButton].forEach(addSubview)
+        descriptionBox.onChange = { [weak self] in self?.showDetails() }
+        showDetails()
         updateButtons()
         focus(descriptionBox.field)
     }
@@ -115,6 +119,14 @@ final class BugReportCard: OverlayCardView {
 
     /// What the person typed.
     var typedDescription: String { descriptionBox.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    /// "What's sent" follows what is typed, while it is open.
+    private func showDetails() {
+        let text = report.shownLines(writing: showsDetails ? descriptionBox.text : "", scrubber: scrubber).joined(separator: "\n")
+        guard detailsText.string != text else { return }
+        detailsText.string = text
+        needsLayout = true
+    }
 
     // MARK: Phases
 
@@ -180,6 +192,7 @@ final class BugReportCard: OverlayCardView {
 
     @objc private func toggleDetails() {
         showsDetails.toggle()
+        showDetails()
         detailsScroll.isHidden = !showsDetails
         detailsButton.title = showsDetails ? "Hide What's Sent" : "Show What's Sent"
         detailsButton.setAccessibilityLabel(detailsButton.title)

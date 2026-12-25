@@ -125,8 +125,12 @@ nonisolated struct ProjectPluginListing: Codable, Equatable, Identifiable, Senda
 
     var markets: [ProjectMarket] { offers.map(\.market) }
 
-    /// "From Claude Code, Codex"
-    var from: String { "From " + markets.filter { $0 != .directory || !markets.contains(.claude) }.map(\.name).joined(separator: ", ") }
+    /// "From Claude Code · also in Codex": the first is the one Aere adds.
+    var from: String {
+        let names = markets.filter { $0 != .directory || !markets.contains(.claude) }.map(\.name)
+        guard let first = names.first, names.count > 1 else { return "From \(names.first ?? "")" }
+        return "From \(first) · also in \(names.dropFirst().joined(separator: ", "))"
+    }
 }
 
 nonisolated enum ProjectPluginCatalog {

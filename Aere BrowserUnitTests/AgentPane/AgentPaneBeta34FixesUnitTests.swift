@@ -48,6 +48,10 @@ final class AgentPaneBeta34FixesUnitTests: AereUnitTestCase {
                        "Wants to report back to the coordinator and finish: Fixed the export button; PR 12 is open.")
         // The threads panel's line says it in words too, not "MCP Tool report".
         XCTAssertEqual(AgentPaneChatStatus.needsYouWhat(call), "Report back to the coordinator and finish")
+        for (kind, shown) in [("question", "Which lamp in lampshop?"), ("execute", "Which **lamp** in `lampshop`?")] {
+            XCTAssertEqual(AgentPaneChatStatus.needsYouWhat(AgentChatToolCall(id: "q", title: "Which **lamp** in `lampshop`?", kind: kind,
+                                                                              status: .pending, detail: nil)), shown)
+        }
         XCTAssertEqual(AgentPaneChatStatus.needsYouWhat(AgentChatToolCall(id: "x", title: "Run npm test?", kind: "execute",
                                                                          status: .pending, detail: "npm test")), "Run npm test?")
         // An argument the tool doesn't take still isn't Aere's (shown as it is).

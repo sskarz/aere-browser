@@ -1,10 +1,10 @@
 # Aere Agents, the iPhone app (2026-12-23)
 
 The person reads, writes to and answers the agents that work in Aere on their Macs, from their iPhone. The work stays on the Mac. There is no Aere account and no Aere server: the phone opens the Mac over the same
-line as another Mac does ([Your Machines](your-machines.md)), with Tailscale's own app for use away from home.
+line as another Mac does ([Your Machines](your-machines.md)), with Tailscale's own app for use away from home
+and on a Wi-Fi that keeps devices apart.
 
-**State:** written, not released. The Mac shows the QR code only with `defaults write <bundle id> aere.machines.offersPhone -bool YES`
-until the app is on TestFlight. Alerts are written, but have never reached a real phone. Not there yet: photos and files, chats outside projects, an iPad layout.
+**State:** on TestFlight for Sanskar only. Alerts are written, but have never reached a real phone. Not there yet: photos and files, chats outside projects, an iPad layout.
 
 ## Two apps
 

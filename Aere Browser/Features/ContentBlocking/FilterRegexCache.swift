@@ -12,12 +12,21 @@
 //  options:)`; NSRegularExpression is immutable and safe to share between threads. At most `limit` patterns are kept
 //  (the lists hold far fewer); past that a pattern is compiled each time, as before.
 //
+//  (EX-5, #2414) A list is a stranger's file, and one pattern that backtracks ("(a+)+$") froze Aere on a long address. So a
+//  pattern has at most `maxPattern` characters, and one search at most `timeLimit`: past either it counts as one ICU refuses.
+//
 
 import Foundation
 
 nonisolated enum FilterRegexCache {
     /// Most patterns kept (compiled and refused together).
     static let limit = 8_192
+
+    /// Longest pattern taken (EasyList's longest are a few hundred characters).
+    static let maxPattern = 2_000
+
+    /// Longest one search may take. An ordinary one takes microseconds.
+    static let timeLimit: TimeInterval = 0.02
 
     private struct Key: Hashable {
         let pattern: String
@@ -30,6 +39,7 @@ nonisolated enum FilterRegexCache {
 
     /// `try? NSRegularExpression(pattern: pattern, options: options)`, compiled once per pattern and options.
     static func regex(_ pattern: String, options: NSRegularExpression.Options = []) -> NSRegularExpression? {
+        guard pattern.utf16.count <= maxPattern else { return nil }
         let key = Key(pattern: pattern, options: options.rawValue)
         lock.lock()
         if let hit = compiled[key] {
@@ -46,6 +56,32 @@ nonisolated enum FilterRegexCache {
         }
         lock.unlock()
         return made
+    }
+
+    /// Whether `regex` is found in `text`; nil when that took longer than `limit`. Such a pattern is refused from then on (as one ICU
+    /// can't read), so the next page doesn't wait for it again.
+    static func matches(_ regex: NSRegularExpression, _ text: String, limit: TimeInterval = timeLimit) -> Bool? {
+        let end = ProcessInfo.processInfo.systemUptime + limit
+        var isFound = false, ranOut = false
+        regex.enumerateMatches(in: text, options: .reportProgress, range: NSRange(text.startIndex..., in: text)) { match, _, stop in
+            if match != nil {
+                isFound = true
+            } else if ProcessInfo.processInfo.systemUptime < end {
+                return
+            } else {
+                ranOut = true
+            }
+            stop.pointee = true
+        }
+        guard !ranOut else {
+            let key = Key(pattern: regex.pattern, options: regex.options.rawValue)
+            lock.lock()
+            compiled[key] = nil
+            refused.insert(key)
+            lock.unlock()
+            return nil
+        }
+        return isFound
     }
 
     /// Patterns kept (tests).

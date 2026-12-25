@@ -34,6 +34,27 @@ final class AgentPaneToolTextUnitTests: XCTestCase {
         XCTAssertEqual(AgentPaneToolText.literal(for: call("git status", "execute", summary: "Show working tree status")), "git status")
     }
 
+    func testAQuestionsStepShowsNoMarks() {
+        let asked = call("Which **lamp** should `lampshop` show first?", "other")
+        XCTAssertEqual(line(asked), "Which lamp should lampshop show first?")
+        XCTAssertNil(AgentPaneToolText.literal(for: asked), "the same words aren't said twice")
+        XCTAssertEqual(line(call("ToolSearch", "other")), "Searched for tools")
+    }
+
+    func testAntigravitysQuestionToolReadsAsWords() {
+        XCTAssertEqual(line(call("ask_question", "other")), "Asked you a question")
+        XCTAssertEqual(line(call("Run ask_question", "other", .inProgress)), "Asking you a question")
+    }
+
+    /// OpenCode's MCP calls are all titled "Execute", with code that calls the tools.
+    func testOpenCodesExecuteSaysWhoseToolsItUses() {
+        for kind in ["other", "execute"] {
+            XCTAssertEqual(line(call("Execute", kind, detail: #"{"code":"return await tools.aere_browser_act({command: \"read\"})"}"#)), "Used Aere’s tools", kind)
+            XCTAssertEqual(line(call("execute", kind, .inProgress, detail: #"{"code":"return await tools.linear.list()"}"#)), "Running a script", kind)
+            XCTAssertEqual(line(call("execute", kind, detail: #"{"code":"return await bash(\"ls ~/aere\")"}"#)), "Ran a script", kind)
+        }
+    }
+
     func testCommandsWithoutWordsReadAsWhatTheyDo() {
         XCTAssertEqual(line(call("ls -la ~/Desktop", "execute")), "Listed files")
         XCTAssertEqual(line(call("`cat README.md`", "execute", .inProgress)), "Reading README.md")

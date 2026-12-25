@@ -609,6 +609,9 @@ final class RemoteSSHUnitTests: XCTestCase {
         let machines = RemoteSSH.tailscaleMachines(inStatus: Data(status.utf8))
         XCTAssertEqual(machines.map(\.name), ["Mac mini", "Attic"])
         XCTAssertEqual(machines.map(\.address), ["mini.tail1.ts.net", "100.1.1.3"])
+        XCTAssertEqual(machines.map(\.number), [nil, nil], "100.1.1.1 is somebody else's")
+        let own = RemoteSSH.tailscaleMachines(inStatus: Data(status.replacingOccurrences(of: "100.1.", with: "100.101.").utf8))
+        XCTAssertEqual(own.map(\.number), ["100.101.1.1", nil], "where names of Tailscale are switched off the number still leads there")
         XCTAssertEqual(RemoteSSH.tailscaleMachines(inStatus: Data("no".utf8)), [])
     }
 

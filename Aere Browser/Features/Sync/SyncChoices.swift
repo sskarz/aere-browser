@@ -19,7 +19,7 @@ enum SyncChoices {
             SyncEntity(kind: .choice, id: flightPathsInAere, fields: ["value": paths.routesInAppLinks ? "1" : "0"]),
         ]
         result += settings.siteSearch.engines.map { engine in
-            SyncEntity(kind: .keyword, id: engine.id.uuidString, fields: ["keyword": engine.keyword, "name": engine.name, "template": engine.template],
+            SyncEntity(kind: .keyword, id: engine.id.uuidString, fields: ["keyword": engine.keyword, "name": engine.name, "template": withoutSignIn(engine.template)],
                        list: SyncKind.keyword.rawValue, isShipped: SiteSearchEngine.defaults.contains(engine))
         }
         result += BrowserShortcut.all.compactMap { shortcut in
@@ -33,6 +33,11 @@ enum SyncChoices {
                        list: SyncKind.route.rawValue)
         }
         return result
+    }
+
+    /// A user name and password in an address stay on this Mac, as those of a pinned tab do.
+    static func withoutSignIn(_ template: String) -> String {
+        template.replacingOccurrences(of: #"^(https?://)[^/?#]*@"#, with: "$1", options: [.regularExpression, .caseInsensitive])
     }
 
     static func apply(_ plan: SyncPlan, _ settings: AereSettings, _ paths: AirTrafficControl) {
@@ -59,8 +64,9 @@ enum SyncChoices {
             }
         }
         if !puts(.keyword).isEmpty || plan.lists[SyncKind.keyword.rawValue] != nil || plan.removals.contains(where: { $0.kind == .keyword }) {
-            settings.siteSearch.replaceAll(changed(settings.siteSearch.engines, .keyword, id: \.id) { put, _ in
-                guard let id = UUID(uuidString: put.id), let keyword = put["keyword"], let name = put["name"], let template = put["template"] else { return nil }
+            settings.siteSearch.replaceAll(changed(settings.siteSearch.engines, .keyword, id: \.id) { put, old in
+                guard let id = UUID(uuidString: put.id), let keyword = put["keyword"], let name = put["name"], var template = put["template"] else { return nil }
+                if let own = old?.template, withoutSignIn(own) == template { template = own }
                 return SiteSearchEngine(id: id, keyword: keyword, name: String(Workspace.cleanedName(name).prefix(SiteSearchEngine.maxNameLength)), template: template)
             })
         }

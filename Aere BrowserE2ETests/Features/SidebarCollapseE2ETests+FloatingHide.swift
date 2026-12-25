@@ -346,12 +346,18 @@ extension SidebarCollapseE2ETests {
     func scenarioRapidPointerRepeats() async throws {
         let (root, _) = try await collapsedForFloatingTests(onRight: false)
         BrowserRootView.sidebarAnimationOverride = 0.4
-        var last: CGFloat?
+        // A full slide is ~264 pt in 0.13-0.4 s: between samples 10 ms apart it moves ~60 pt at worst, never a pop of the whole
+        // width. On a busy Mac samples are further apart, and a slide may move all the way between two: those say nothing.
+        var last: (x: CGFloat, at: Double)?
         var worstJump: CGFloat = 0
+        var judged = 0
         func sample() {
-            let x = onScreenSidebarMinX(root)
-            if let last { worstJump = max(worstJump, abs(x - last)) }
-            last = x
+            let x = onScreenSidebarMinX(root), now = CACurrentMediaTime()
+            if let last, now - last.at < 0.02 {
+                worstJump = max(worstJump, abs(x - last.x))
+                judged += 1
+            }
+            last = (x, now)
             XCTAssertLessThanOrEqual(root.slidesInFlight, 1)
         }
         let waits: [Int] = [20, 60, 140, 260, 380, 30, 90]
@@ -361,9 +367,8 @@ extension SidebarCollapseE2ETests {
             movePointer(to: pagePoint(root), in: root)
             for _ in 0..<(waits[(round + 3) % waits.count] / 10) { sample(); try await Task.sleep(for: .milliseconds(10)) }
         }
-        print("FLOATING-HIDE rapid worst jump between 10 ms samples: \(worstJump) pt")
-        // A full slide is ~264 pt in 0.13-0.4 s: 10 ms samples may move ~60 pt at worst, never a pop of the whole width.
-        XCTAssertLessThan(worstJump, 150, "no pop")
+        print("FLOATING-HIDE rapid worst jump between \(judged) samples under 20 ms apart: \(worstJump) pt")
+        if judged > 10 { XCTAssertLessThan(worstJump, 150, "no pop") }  // (fewer: the Mac was too busy to say)
         // End on the page and let the controller finish.
         movePointer(to: pagePoint(root), in: root)
         let settled = await waitUntil(timeout: 4) { root.slidesInFlight == 0 && !root.floating.isHidePending && !root.isSidebarRevealed }

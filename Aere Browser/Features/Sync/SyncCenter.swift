@@ -257,10 +257,21 @@ final class SyncCenter {
     /// Compares and keeps the difference. Cheap when there is none.
     func noteChanges() {
         guard isOn, !isApplying else { return }
+        askForLostNames()
         let hasNew = ledger.observe(entities(), parts: parts, now: now())
         noteThisMac()
         save()
         if hasNew { changed() }
+    }
+
+    /// (#2412) The names of a profile's tabs couldn't be read here: iCloud's are used, instead of deleting them there too.
+    private func askForLostNames() {
+        guard parts.contains(.sidebar) else { return }
+        let titles = TabTitleCenter.center(for: workspace)
+        let lost = titles.profilesWithLostNames
+        guard !lost.isEmpty else { return }
+        ledger.lost("name", of: .item, ids: workspace.items.values.filter { lost.contains($0.profileID) && titles.name(of: $0.id) == nil }.map(\.id.uuidString))
+        titles.lostNamesWereAsked(lost)
     }
 
     var macRecord: String { SyncKind.mac.recordName(macID) }
@@ -341,6 +352,10 @@ final class SyncCenter {
         guard isOn else { return }
         ledger.bringBack(ledger.deletedTogether(with: recordName), now: now())
         applyPlan()
+        // What only this Mac had in it comes out of the Library again too.
+        if let id = ledger.records[recordName].flatMap({ UUID(uuidString: $0.localID) }) {
+            Task { [workspace] in await workspace.syncPutBackOwnThings(in: id) }
+        }
         noteChanges()
         transport.changesAreWaiting()
         changed()

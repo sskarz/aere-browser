@@ -128,6 +128,7 @@ extension AgentPaneE2ETests {
         try await paneSend("rename the export button", controller: controller, window: window)
         _ = await paneWaitTurn(controller)
         let old = try XCTUnwrap(panes.chat)
+        old.profileID = UUID()  // as when the window went to another profile's Space meanwhile
 
         let menu = try paneOpenMenu("agent", in: window)
         XCTAssertEqual(menu.rows.first?.item.title, "Switch agent")
@@ -146,6 +147,7 @@ extension AgentPaneE2ETests {
         XCTAssertNotNil(AgentPaneController.lastSwitchPrivacyLine, "the first switch says the note goes to the provider")
         XCTAssertTrue(first.isAlive, "the old chat stays")
         XCTAssertTrue(panes.chats.contains { $0 === old })
+        XCTAssertEqual(panes.chat?.profileID, old.profileID, "(#2415) not the window's logins")
         let codex = try XCTUnwrap(rig.launcher.clients.last)
         XCTAssertEqual(codex.kind, .codex)
         let note = codex.allSentText

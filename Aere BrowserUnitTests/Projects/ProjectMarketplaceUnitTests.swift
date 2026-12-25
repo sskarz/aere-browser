@@ -130,7 +130,7 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
         XCTAssertEqual(cards[0].markets, [.claude, .codex])
         XCTAssertEqual(cards[0].installs, 12)
         XCTAssertEqual(cards[0].maker, "Notion")
-        XCTAssertEqual(cards[0].from, "From Claude Code, Codex")
+        XCTAssertEqual(cards[0].from, "From Claude Code · also in Codex")
         XCTAssertEqual(cards[1].from, "From my-team")
     }
 

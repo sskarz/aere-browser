@@ -1,5 +1,6 @@
 @testable import Aere_Browser
 import Foundation
+import SQLite3
 import XCTest
 
 /// Bug class: the bugs the random test found (`WorkspaceRandomUnitTests`), each as the few steps that show it, so they are
@@ -149,6 +150,33 @@ final class WorkspaceFoundBugsUnitTests: AereUnitTestCase {
         let restored = await workspace.restoreArchived(easel.id, into: space)
         XCTAssertNotNil(restored, "the drawing went with the other profile")
         XCTAssertEqual(workspace.easelDocument(easel.id).texts.map(\.text), ["Plan"])
+    }
+
+    /// Bug class: a drawing that can't be read was replaced by an empty one when it came back.
+    func testADrawingThatCannotBeReadKeepsItsBytesWhenItComesBack() async throws {
+        try await launch()
+        let space = workspace.defaultSpace
+        let alone = try XCTUnwrap(workspace.newEasel(in: space)), inFolder = try XCTUnwrap(workspace.newEasel(in: space))
+        let folder = workspace.newFolder(in: space, parentID: nil, containing: inFolder.id)
+        for easel in [alone, inFolder] { draw(in: easel) }
+        store.flush()
+        var database: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(self.folder.appendingPathComponent("aere.sqlite").path, &database), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(database, "UPDATE easels SET document = CAST('{\"texts\":[' AS BLOB)", nil, nil, nil), SQLITE_OK)
+        sqlite3_close(database)
+        try await launch()
+
+        workspace.archive(alone.id)
+        let restored = await workspace.restoreArchived(alone.id, into: workspace.defaultSpace)
+        XCTAssertNotNil(restored)
+        let deleted = try XCTUnwrap(workspace.delete(folder.id))
+        let back = await workspace.restoreDeleted(deleted)
+        XCTAssertNotNil(back)
+        for easel in [alone, inFolder] {
+            let stored = await store.storedEasel(easel.id)
+            XCTAssertEqual(stored?.damagedDocument, Data(#"{"texts":["#.utf8))
+            XCTAssertEqual(stored?.spaceID, space.id)
+        }
     }
 
     func testDeletingAProfileDeletesTheDrawingsThatOutlivedTheirSpace() async throws {

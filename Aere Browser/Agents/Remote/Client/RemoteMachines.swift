@@ -97,7 +97,7 @@ final class RemoteMachines {
     func isMutual(_ host: String, name: String, about: RemoteAbout) {
         let route = about.route?.cleaned, kind = RemoteMachineKind(said: about.kind).rawValue
         if let known = list.first(where: { $0.host == host }), known.direct != nil {
-            update(known.id) { $0.direct = route ?? $0.direct; $0.kind = kind }
+            update(known.id) { $0.direct = route?.keepingTailscale(of: $0.direct) ?? $0.direct; $0.kind = kind }
             return isThere(host)
         }
         // One that was opened over SSH until now goes on this way.
@@ -173,7 +173,10 @@ final class RemoteMachines {
             links.values.forEach { $0.close() }
             let hadAny = !links.isEmpty
             links = [:]
-            observers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
+            observers.forEach {
+                NSWorkspace.shared.notificationCenter.removeObserver($0)
+                NotificationCenter.default.removeObserver($0)
+            }
             observers = []
             network?.cancel()
             network = nil
@@ -206,6 +209,12 @@ final class RemoteMachines {
                 MainActor.assumeIsolated {
                     RemoteMachines.shared.links.values.forEach { $0.sleep() }
                     RemoteDirectCenter.shared.closeAll()
+                }
+            },
+            // macOS says nothing when its switch for the local network was turned on, so a Mac's row kept asking for it.
+            NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated {
+                    for link in RemoteMachines.shared.links.values where link.state == .trouble(.localNetworkOff) { link.connect() }
                 }
             },
         ]

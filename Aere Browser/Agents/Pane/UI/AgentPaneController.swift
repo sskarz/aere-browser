@@ -1223,7 +1223,8 @@ final class AgentPaneController {
     func startChat(_ choice: AgentPaneAgentChoice, model: String? = nil, resume: AgentPaneResume? = nil,
                    resumeIsLastChat: Bool = false, workplace: AgentChatWorkplace? = nil,
                    project: AgentProjectStart? = nil, firstMessage: (text: String, from: String?)? = nil,
-                   shows: Bool = true, isNewChatBox: Bool = false, startsWhenWritten: Bool = false) -> AgentPaneChat? {
+                   shows: Bool = true, isNewChatBox: Bool = false, startsWhenWritten: Bool = false,
+                   profileID: UUID? = nil) -> AgentPaneChat? {
         // (Review) Never a coordinator or a project's thread, or a chat with messages waiting to go. (PR 2 review) A new chat
         // box nothing was written in gives way whatever its Space.
         if shows, let current = chat, (current.isDisposableWhenEmpty && current.projectSpaceID == nil) || current.isNewChat {
@@ -1335,7 +1336,7 @@ final class AgentPaneController {
                 var place = AgentChatWorkplace.sameFolder(folder)
                 if case .project(let root) = kind, wanted == .ownCopy { place = .ownCopy(of: root) }
                 self.startChat(choice, model: model, workplace: place, project: project, firstMessage: firstMessage, shows: shows,
-                               isNewChatBox: isNewChatBox)
+                               isNewChatBox: isNewChatBox, profileID: profileID)
             }
             return nil
         }
@@ -1348,17 +1349,21 @@ final class AgentPaneController {
             carriedAttachments = nil
         }
         chat.homeWindow = browser
-        chat.profileID = browser?.currentSpace.profileID
         let kind = choice.kind
+        // (Your Machines, 2026-12-23) A closed chat opened again is the chat it was on the person's other machines too.
+        let saved = project == nil ? resume.flatMap { resume in
+            AgentPaneRecentChats.load().first { $0.sessionID == resume.id && $0.kind == kind }
+        } : nil
+        if let saved { chat.savedKey = saved.wireKey }
+        // (#2415) A project's chat has its project's profile, one opened again its own, and one that goes on from another (`profileID`)
+        // that one's, whatever Space the window shows by now: its agent would get the logins of the wrong profile.
+        chat.profileID = project.flatMap { AereProjects.project($0.spaceID)?.profileID } ?? saved?.profileID
+            ?? resume.flatMap { AgentChatProfiles.profile(of: $0.id, kind: kind) } ?? profileID ?? browser?.currentSpace.profileID
         // (2026-12-22) A closed chat opened again has what was typed in it and not sent.
         // So has one left again while it waited for the agents (`chatOnItsWay`).
         if let resume {
             let words = [AgentPaneDrafts.takeClosed(resume.id, kind: kind), kept.take(.box(.opening(resume.id)))].compactMap { $0 }
             chat.unsentDraft = words.isEmpty ? nil : words.joined(separator: "\n\n")
-        }
-        // (Your Machines, 2026-12-23) And on the person's other machines it is the chat it was.
-        if project == nil, let resume, let saved = AgentPaneRecentChats.load().first(where: { $0.sessionID == resume.id && $0.kind == kind }) {
-            chat.savedKey = saved.wireKey
         }
         // (Agent experience PR C) Every chat has the artifact tools, and (PR 4) a project chat the project tools: its agent gets their skills.
         AgentConnectFlow.addChatSkills(for: kind, inProject: project != nil)
@@ -1530,7 +1535,8 @@ final class AgentPaneController {
             guard let self, let chat else { return }
             let title = chat.title.map { "Fork of " + $0 }
             AgentChatModes.set(chat.permissionOption?.currentValue, of: session, kind: chat.choice.kind)
-            self.startChat(chat.choice, model: chat.model, resume: AgentPaneResume(id: session, cwd: chat.sessionWorkingFolder, title: title))
+            self.startChat(chat.choice, model: chat.model, resume: AgentPaneResume(id: session, cwd: chat.sessionWorkingFolder, title: title),
+                           profileID: chat.profileID)
         }
     }
 
@@ -2975,7 +2981,7 @@ final class AgentPaneController {
                                       project: AgentProjectStart(spaceID: spaceID, startedByCoordinator: chat.startedByCoordinator,
                                                                  origin: chat.threadOrigin, firstMessage: (note, from)))
             } else {
-                next = self.startChat(choice, workplace: place, firstMessage: (note, from))
+                next = self.startChat(choice, workplace: place, firstMessage: (note, from), profileID: chat.profileID)
             }
             if let typed { self.giveDraft(typed, to: next ?? chat) }
         }
@@ -3035,8 +3041,6 @@ final class AgentPaneController {
         let next = startAgain(failed, words: "", shows: false)
         keepsPanel = false
         if let next {
-            // Its window may be in another Space by now.
-            next.profileID = failed.profileID
             // The device goes on showing it under the same key.
             if next.projectSpaceID == nil { next.keepGivenKey(key) }
         }
@@ -3107,7 +3111,8 @@ final class AgentPaneController {
         } else {
             // (Play-test) It starts now, not when written: the reopened session's replay comes first, and the words go
             // after it (a resting chat woken by them drew the replay into their bubble).
-            next = startChat(choice, model: failed.model, resume: resume, workplace: resume == nil ? place : nil, shows: shows)
+            next = startChat(choice, model: failed.model, resume: resume, workplace: resume == nil ? place : nil, shows: shows,
+                             profileID: failed.profileID)
         }
         isTryingAgain = false
         guard let next else {
@@ -3222,7 +3227,7 @@ final class AgentPaneController {
             reopenedRecents += 1
             if let current = chat, current.isDisposableWhenEmpty, current.isNewChat { closeChat(current, ask: false, reselect: false) }
             let project = saved.spaceID.flatMap { id in currentProjectSpaceID == id ? AgentProjectStart(spaceID: id) : nil }
-            startChat(choice, resume: saved.resume, project: project)
+            startChat(choice, resume: saved.resume, project: project, profileID: saved.profileID)
         }
     }
 
@@ -3534,8 +3539,7 @@ final class AgentPaneController {
             items.append(AgentPaneMenuItem(kind: .choice, id: id, title: choice.name, detail: choice.description,
                                            isOn: choice.value == option.currentValue, isEnabled: chat?.changingOption == nil))
         }
-        let start = AgentPanePermissionDefault.current
-        items.append(.note("For this chat. New chats start in \(start.title) (Settings ▸ AI Agents)."))
+        items.append(.note(AgentPanePermissionDefault.current.newChatsLine(option, agent: chat?.choice.displayName ?? "the agent")))
         return items
     }
 
@@ -4077,7 +4081,7 @@ final class AgentPaneController {
             browser?.rootView.pageNotice.show("That chat is open in another window.", kind: .problem)
             return
         }
-        startChat(chat.choice, resume: AgentPaneResume(id: session.id, cwd: session.cwd, title: session.title))
+        startChat(chat.choice, resume: AgentPaneResume(id: session.id, cwd: session.cwd, title: session.title), profileID: chat.profileID)
     }
 }
 

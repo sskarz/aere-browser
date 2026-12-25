@@ -105,10 +105,10 @@ final class AgentQuestionChoiceButton: ScribbleNSButton {
 
     init(_ choice: AgentChatQuestion.Choice, key: Key, identifier: String) {
         self.key = key
-        detail = AgentAttentionCaption.singleLine(choice.detail ?? "", limit: 400)
+        detail = AgentAttentionCaption.withoutMarks(AgentAttentionCaption.singleLine(choice.detail ?? "", limit: 400))
         isRecommended = choice.isRecommended
         super.init(frame: .zero)
-        title = AgentAttentionCaption.singleLine(choice.shownLabel, limit: 200)
+        title = AgentAttentionCaption.withoutMarks(AgentAttentionCaption.singleLine(choice.shownLabel, limit: 200))
         seed = AereTheme.seed(for: identifier)
         ScribbleLabels.identify(self, identifier, label: [title, isRecommended ? "recommended" : "", detail]
             .filter { !$0.isEmpty }.joined(separator: ", "))

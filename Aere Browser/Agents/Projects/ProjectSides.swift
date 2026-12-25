@@ -388,6 +388,10 @@ final class ProjectDeskView: FlippedDrawnView {
     static let columnWidth: CGFloat = 220
     /// Under this window width the panel overlays the chat instead of sitting beside it.
     static let narrowWindowWidth: CGFloat = 1_100
+    /// Over the chat, the panel leaves this much of it to be seen: in a small window it looked as if the chat was gone. It gets
+    /// no narrower than `leastOverlayWidth` for that.
+    static let chatStrip: CGFloat = 44
+    static let leastOverlayWidth: CGFloat = 260
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -512,7 +516,7 @@ final class ProjectDeskView: FlippedDrawnView {
             threadsPanel.frame = bounds
         } else if panelVisible {
             let shadow = narrow ? ProjectThreadsPanel.overlayShadow : 0
-            let width = min(wantedPanelWidth + shadow, bounds.width)
+            let width = min(wantedPanelWidth + shadow, max(bounds.width - Self.chatStrip, min(Self.leastOverlayWidth, bounds.width)))
             threadsPanel.frame = NSRect(x: bounds.width - (narrow ? width : panelRoom), y: 0, width: narrow ? width : panelRoom,
                                         height: bounds.height)
         }
