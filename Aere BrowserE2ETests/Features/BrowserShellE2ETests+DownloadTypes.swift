@@ -236,8 +236,8 @@ extension BrowserShellE2ETests {
             .html("""
             <!doctype html><title>Pushy</title><a id="a" download="table.csv" href="data:text/csv,a%2Cb">csv</a>
             <script>
-              setTimeout(() => document.getElementById('a').click(), 300);
-              setTimeout(() => { location.href = '/dl/setup.dmg'; }, 600);
+              setTimeout(() => { location.href = '/dl/setup.dmg'; }, 300);
+              setTimeout(() => document.getElementById('a').click(), 900);
             </script>
             """)
         }
@@ -247,8 +247,8 @@ extension BrowserShellE2ETests {
         var asked = await waitUntil { tab.state.pendingPrompt != nil }
         XCTAssertTrue(asked)
         XCTAssertEqual(tab.state.pendingPrompt?.kind, .permission)
-        XCTAssertTrue(tab.state.pendingPrompt?.title.hasPrefix("Download “") == true, tab.state.pendingPrompt?.title ?? "")
-        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(tab.state.pendingPrompt?.title, "Download “setup.dmg”?")
+        try await Task.sleep(for: .milliseconds(1200))
         tab.state.pendingPrompt?.resolve(accepted: false, answered: true)
         try await Task.sleep(for: .milliseconds(500))
         XCTAssertNil(tab.state.pendingPrompt, "one question for both")

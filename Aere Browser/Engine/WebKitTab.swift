@@ -686,7 +686,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         pendingHTTPLoginSave = nil
         cancelledHTTPAuthSpaces.removeAll()
         userInitiatedURL = url
-        downloadStarts.willLoadAddress(byExtension: fromExtension)
+        downloadStarts.willLoadAddress()
         extensionRequestedURL = fromExtension ? url : nil
         firstLoadHeaderNames = []
         state.navigationFailure = nil
@@ -1559,6 +1559,7 @@ extension WebKitTab: WKNavigationDelegate {
                 // A redirect belongs to a load that has started, and no other start follows.
                 self?.allowedLoadWaitsSince = policy == .allow && !AgentNavigationHooks.isRedirect(navigationAction) ? Date() : nil
                 if policy == .allow {
+                    if !AgentNavigationHooks.isRedirect(navigationAction) { self?.downloadStarts.wasAllowed() }
                     self?.mainFrameNavigationAllowedAt = Date()
                     self?.lastAllowedAddress = navigationAction.request.url
                     RemotePages.shared.visits(navigationAction.request.url)
@@ -1566,6 +1567,7 @@ extension WebKitTab: WKNavigationDelegate {
                 restoreAware(policy)
             }
         } else {
+            if navigationAction.targetFrame?.isMainFrame == true { downloadStarts.staysOnPage() }
             decisionHandler = restoreAware
         }
         // (Sign-in Slip) An app's sign-in ends at its callback address: the slip takes it before anything else looks at
@@ -2106,7 +2108,7 @@ extension WebKitTab: WKNavigationDelegate {
         if Self.becomesDownload(navigationResponse) {
             let main = navigationResponse.isForMainFrame
             // (Privacy) An upgraded https load got its answer: no fallback to http while a card waits.
-            if main { privacyNavigation.didReceiveResponse(navigationResponse.response.url) }
+            if main { privacyNavigation.didReceiveFile() }
             return mayStartDownload(isMainLoad: main, pressed: false, name: navigationResponse.response.suggestedFilename,
                                     from: navigationResponse.response.url?.host()) {
                 decisionHandler($0 ? .download : .cancel)

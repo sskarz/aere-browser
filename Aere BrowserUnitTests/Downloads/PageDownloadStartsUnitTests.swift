@@ -10,9 +10,15 @@ final class PageDownloadStartsUnitTests: AereUnitTestCase {
         case .press: starts.openedByPress()
         case .byItself: break
         }
-        starts.decides(redirect: false, history: false, pressed: false, lastPress: nil)
+        decide(&starts)
         starts.pageDidCommit()
         return starts
+    }
+
+    /// A load that goes ahead.
+    private func decide(_ starts: inout PageDownloadStarts) {
+        starts.decides(redirect: false, history: false, pressed: false, lastPress: nil)
+        starts.wasAllowed()
     }
 
     private func own(_ starts: inout PageDownloadStarts, press: TimeInterval? = nil) -> PageDownloadStarts.Verdict {
@@ -22,7 +28,7 @@ final class PageDownloadStartsUnitTests: AereUnitTestCase {
     func testATypedAddressThatIsAFileStarts() {
         var starts = PageDownloadStarts()
         starts.willLoadAddress()
-        starts.decides(redirect: false, history: false, pressed: false, lastPress: nil)
+        decide(&starts)
         starts.decides(redirect: true, history: false, pressed: false, lastPress: nil)
         XCTAssertEqual(starts.verdict(isMainLoad: true, pressed: false, lastPress: nil), .start)
     }
@@ -31,7 +37,7 @@ final class PageDownloadStartsUnitTests: AereUnitTestCase {
         var starts = page(by: .address)
         XCTAssertEqual(own(&starts), .ask)
         // Nor by sending the whole tab to a file.
-        starts.decides(redirect: false, history: false, pressed: false, lastPress: nil)
+        decide(&starts)
         XCTAssertEqual(starts.verdict(isMainLoad: true, pressed: false, lastPress: nil), .ask)
     }
 
@@ -43,11 +49,11 @@ final class PageDownloadStartsUnitTests: AereUnitTestCase {
 
     func testThePressStillCountsAfterAPageThatGoesOnByItself() {
         var starts = page(by: .press)
-        starts.decides(redirect: false, history: false, pressed: false, lastPress: nil)
+        decide(&starts)
         starts.pageDidCommit()
         XCTAssertEqual(own(&starts), .start)
         // Spent: the page after this one was not asked for.
-        starts.decides(redirect: false, history: false, pressed: false, lastPress: nil)
+        decide(&starts)
         starts.pageDidCommit()
         XCTAssertEqual(own(&starts), .ask)
     }
@@ -69,6 +75,7 @@ final class PageDownloadStartsUnitTests: AereUnitTestCase {
         starts.answered(true)
         XCTAssertEqual(own(&starts, press: 5), .start)
         starts.decides(redirect: false, history: true, pressed: false, lastPress: 5)
+        starts.wasAllowed()
         starts.pageDidCommit()
         XCTAssertEqual(own(&starts), .ask, "Back and Reload are no press on a link")
     }
@@ -77,13 +84,27 @@ final class PageDownloadStartsUnitTests: AereUnitTestCase {
         var starts = PageDownloadStarts()
         starts.openedByPress()
         starts.willLoadAddress()
-        starts.decides(redirect: false, history: false, pressed: false, lastPress: nil)
+        decide(&starts)
         XCTAssertEqual(starts.load, .press, "a tab a pressed link opened")
         starts.carriesOn()
-        starts.decides(redirect: false, history: false, pressed: false, lastPress: nil)
+        decide(&starts)
         XCTAssertEqual(starts.load, .press)
-        starts.willLoadAddress(byExtension: true)
-        starts.decides(redirect: false, history: false, pressed: false, lastPress: nil)
-        XCTAssertEqual(starts.verdict(isMainLoad: true, pressed: false, lastPress: nil), .ask, "an extension opened a file")
+    }
+
+    /// The old page tries something that is stopped while the typed file is on its way.
+    func testALoadThatIsStoppedChangesNothing() {
+        var starts = PageDownloadStarts()
+        starts.willLoadAddress()
+        decide(&starts)
+        starts.decides(redirect: false, history: false, pressed: false, lastPress: nil)  // not allowed
+        XCTAssertEqual(starts.verdict(isMainLoad: true, pressed: false, lastPress: nil), .start)
+    }
+
+    func testATypedPlaceOnThePageLeavesNothingToThePage() {
+        var starts = page(by: .address)
+        starts.willLoadAddress()
+        starts.staysOnPage()
+        decide(&starts)
+        XCTAssertEqual(starts.verdict(isMainLoad: true, pressed: false, lastPress: nil), .ask)
     }
 }

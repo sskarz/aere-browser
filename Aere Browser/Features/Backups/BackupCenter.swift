@@ -282,12 +282,20 @@ final class BackupCenter {
 
     // MARK: Clear History
 
-    /// The person cleared history: the backups lose it too, in the background.
-    func clearHistory(_ clearing: HistoryClearing) {
-        guard options != nil else { return }
-        toClear.append(clearing)
+    /// The person clears history: `clearing` does it in Aere, then the backups lose it too, in the background. Noted first, so that
+    /// they do also when Aere quits in the middle of it.
+    func clearHistory(_ pages: HistoryClearing.Pages, of profileID: UUID, _ clearing: () async -> Void) async {
+        let session = sessionToken, noted = HistoryClearing(profileID: profileID, pages: pages)
+        if options != nil { toClear.append(noted) }
+        clearingsUnderWay += 1
+        await clearing()
+        clearingsUnderWay -= 1
+        guard sessionToken == session, let index = toClear.firstIndex(of: noted) else { return }
+        // A backup that began meanwhile may hold it.
+        toClear[index].date = Date()
         clearBackups()
     }
+    private var clearingsUnderWay = 0
 
     /// What the backups still have to lose. Kept until it is done, for the next start when Aere quits first.
     private(set) var toClear: [HistoryClearing] {
@@ -298,12 +306,12 @@ final class BackupCenter {
 
     /// Not while a backup is written: that one may hold what was cleared, and isn't in the folder yet. Its end calls this again.
     private func clearBackups() {
-        guard let options, !isRunning, !isClearing, !toClear.isEmpty else { return }
+        guard let options, !isRunning, !isClearing, clearingsUnderWay == 0, !toClear.isEmpty else { return }
         isClearing = true
         let session = sessionToken, takenOffNames = takenOffNames
         Task {
             var tried: [HistoryClearing] = []
-            while !isRunning, let next = toClear.first(where: { !tried.contains($0) }) {
+            while !isRunning, clearingsUnderWay == 0, let next = toClear.first(where: { !tried.contains($0) }) {
                 let isDone = await Task.detached(priority: .utility) {
                     BackupFiles.clear(next, inAllUnder: options.backupsRoot, takenOff: takenOffNames)
                 }.value
@@ -352,7 +360,8 @@ final class BackupCenter {
             do {
                 guard BackupFiles.isBackupFolderName(listing.name), !takenOffNames.contains(listing.name),
                       FileManager.default.fileExists(atPath: listing.url.path) else { return .failure(.notFound(listing.name)) }
-                try BackupFiles.verify(listing.url)
+                // (Again: history may have been cleared from it between the two halves of the check.)
+                do { try BackupFiles.verify(listing.url) } catch { try BackupFiles.verify(listing.url) }
                 guard !takenOffNames.contains(listing.name) else { return .failure(.notFound(listing.name)) }
                 let marker = PendingRestore(backup: listing.name, requested: Date())
                 try FileManager.default.createDirectory(at: options.backupsRoot, withIntermediateDirectories: true)
@@ -387,7 +396,12 @@ final class BackupCenter {
             return
         }
         // Cleared just before Aere quit: it must not come back with this one.
-        for clearing in center.toClear { _ = try? BackupFiles.clear(clearing, in: folder, takenOff: center.takenOffNames) }
+        do {
+            for clearing in center.toClear { try BackupFiles.clear(clearing, in: folder, takenOff: center.takenOffNames, compressing: false) }
+        } catch where !(error is BackupError) {
+            center.queue(Notice(title: "Backup not restored", message: "The history you cleared couldn’t be taken out of it. Nothing was changed."))
+            return
+        } catch {}  // damaged: the restore says so
         // (Sync) iCloud must not undo the restore, also when Aere ends in the middle of it.
         AereSettings.shared.defaults.set(true, forKey: SyncCenter.restoredKey)
         do {

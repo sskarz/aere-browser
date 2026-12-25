@@ -210,6 +210,13 @@ nonisolated enum BackupFiles {
         (try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
     }
 
+    /// Returns once the file is on the disk itself, where a power cut can't take it any more.
+    static func writeThrough(_ url: URL) throws {
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        if fcntl(file.fileDescriptor, F_FULLFSYNC) != 0, fsync(file.fileDescriptor) != 0 { throw CocoaError(.fileWriteUnknown) }
+    }
+
     /// (Owner 2026-12-24) Lets the file system keep the file compressed, where that saves space. It reads as before, in an older
     /// Aere too, with the same size and checksum; opened to be written to, as a restored database is, it is a plain file again.
     static func compress(_ url: URL) {
@@ -222,7 +229,8 @@ nonisolated enum BackupFiles {
         ditto.standardError = FileHandle.nullDevice
         guard (try? ditto.run()) != nil else { return }
         ditto.waitUntilExit()
-        guard ditto.terminationStatus == 0, let hash = try? sha256(of: url), (try? sha256(of: packed)) == hash else { return }
+        guard ditto.terminationStatus == 0, let hash = try? sha256(of: url), (try? sha256(of: packed)) == hash,
+              (try? writeThrough(packed)) != nil else { return }
         _ = rename(packed.path, url.path)
     }
 
