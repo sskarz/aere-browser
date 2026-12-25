@@ -500,7 +500,7 @@ final class AereUpdateCenter {
         }
     }
 
-    /// One short line for the card (it has room for about two lines of 30 characters).
+    /// One short line for the card (it has room for three lines of about 22 characters).
     nonisolated static func message(for error: Error) -> String {
         let cause = innermost(error)
         if cause.domain == NSURLErrorDomain {

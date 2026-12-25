@@ -65,14 +65,15 @@ class AgentPanePermissionCard: ScribbleDrawnView {
         titleLabel.stringValue = title
         titleLabel.font = AereTheme.nsBodyFont(size: 15, weight: .semibold)
         titleLabel.textColor = AereTheme.Swatch.ink.nsColor
-        titleLabel.maximumNumberOfLines = 3
-        // (Review R3-1) The whole title: the card may show less of it (a long command, or three lines of it).
+        // (Play-test) Three lines hid the end of an ordinary command, the part that may matter most.
+        titleLabel.maximumNumberOfLines = 8
+        // (Review R3-1) The whole title: the card may show less of it (a very long command).
         let fullTitle = AgentAttentionCaption.singleLine(request.toolCall.title, limit: 4000)
         titleLabel.toolTip = fullTitle.isEmpty || title.contains(fullTitle) ? title : fullTitle
         detailLabel.stringValue = shown.detail
         detailLabel.font = shown.isProse ? AereTheme.nsBodyFont(size: 13.5) : NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
         detailLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
-        detailLabel.maximumNumberOfLines = shown.isProse ? 5 : 3
+        detailLabel.maximumNumberOfLines = shown.isProse ? 5 : 8
         // (Play-test) What doesn't fit ends in "…", so it shows that there is more (the tooltip has all of it).
         [titleLabel, detailLabel].forEach { $0.cell?.truncatesLastVisibleLine = true }
         detailLabel.isHidden = detailLabel.stringValue.isEmpty
@@ -418,7 +419,7 @@ enum AgentPanePermissionText {
         // (PR agent commands) A file's path reads as people know it ("~/Documents/notes.md"), not as Antigravity writes
         // it from its own folder ("../../../../../../../Users/…"); the raw title stays in the tooltip. (Review) Only a
         // file's call: a command's title is the command that runs, word for word.
-        let what = AgentAttentionCaption.singleLine(isFileCall(call) ? readablePaths(rawTitle, cwd: cwd) : rawTitle, limit: 120)
+        let what = AgentAttentionCaption.singleLine(isFileCall(call) ? readablePaths(rawTitle, cwd: cwd) : rawTitle, limit: 240)
         let title = "\(agentName) asks: \(what.isEmpty ? "may it go on?" : what)"
         if let arguments, !arguments.isEmpty, jsonObject(in: call.detail ?? "") != nil {
             return Shown(title: title, detail: readable(arguments, limit: 240), isProse: false)

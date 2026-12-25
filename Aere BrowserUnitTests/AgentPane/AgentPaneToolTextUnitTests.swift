@@ -34,6 +34,11 @@ final class AgentPaneToolTextUnitTests: XCTestCase {
         XCTAssertEqual(AgentPaneToolText.literal(for: call("git status", "execute", summary: "Show working tree status")), "git status")
     }
 
+    func testAntigravitysQuestionToolReadsAsWords() {
+        XCTAssertEqual(line(call("ask_question", "other")), "Asked you a question")
+        XCTAssertEqual(line(call("Run ask_question", "other", .inProgress)), "Asking you a question")
+    }
+
     /// OpenCode's MCP calls are all titled "Execute", with code that calls the tools.
     func testOpenCodesExecuteSaysWhoseToolsItUses() {
         for kind in ["other", "execute"] {

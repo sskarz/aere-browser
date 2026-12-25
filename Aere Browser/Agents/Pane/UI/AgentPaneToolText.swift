@@ -143,6 +143,8 @@ enum AgentPaneToolText {
             return code.range(of: #"\baere[_.]\w+\s*\("#, options: .regularExpression) == nil
                 ? Phrase(verb: verb("run"), rest: "a script") : Phrase(verb: verb("use"), rest: "Aere’s tools")
         }
+        // (Antigravity) Its own question tool, by its raw name.
+        if ["ask_question", "run ask_question"].contains(title.lowercased()) { return Phrase(verb: verb("ask"), rest: "you a question") }
         switch call.kind {
         case "read":
             return file(call, title: title, verb: "read", dropping: ["read "], fallback: "a file")
