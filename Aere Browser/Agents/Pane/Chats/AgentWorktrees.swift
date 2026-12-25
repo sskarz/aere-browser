@@ -279,10 +279,9 @@ nonisolated enum AgentWorktrees {
                                  in: project, timeout: 10)
         } catch Failure.git(let why) {
             // (A project git can't read may well have commits: "work in the folder itself" would be the wrong advice.)
-            if AgentWorkplaceMemory.isFolder(project.path), (try? await git(["rev-parse", "--git-dir"], in: project, timeout: 10)) == nil {
-                throw Failure.git(why)
-            }
-            throw Failure.noCommits
+            guard AgentWorkplaceMemory.isFolder(project.path) else { throw Failure.noCommits }
+            if await hasNoCommitsYet(project) { throw Failure.noCommits }
+            throw Failure.git(startPoint.map { "it can't find the branch \($0)." } ?? why)
         }
         var name = ""
         var branch = ""

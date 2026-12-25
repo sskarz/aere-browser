@@ -104,6 +104,7 @@ final class AgentPaneNameView: FlippedDrawnView {
         let run = isSame && !isNaming && bounds.width > 0 ? InkSettle(in: self) : nil
         let before = run.flatMap { _ in InkPicture(of: self)?.ghost(bounds, frame: frame) }
         self.isNaming = isNaming
+        label.layer?.mask = nil  // (another name came while one was being written)
         label.stringValue = name
         label.toolTip = name  // (a long name is cut short)
         label.isHidden = isNaming
