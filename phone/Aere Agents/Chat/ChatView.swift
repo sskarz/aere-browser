@@ -115,8 +115,9 @@ struct ChatView: View {
                     if let last = new.last, !old.contains(last) { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } }
                 }
             }
-            // A new one once its messages are there: the one that showed the wait ends up below them, on an empty page.
-            .id(shown == nil)
+            // A new one once its messages are there: the one that showed the wait ends up below them, on an empty page. (A chat that was asleep comes
+            // without them first, and stayed at its top.)
+            .id(entries.isEmpty)
         }
         .scrollDismissesKeyboard(.interactively)
         .overlay { SetupVeil(isDark: setup != nil, isOn: setup != nil) { Keyboard.putAway(); setup = nil } }
