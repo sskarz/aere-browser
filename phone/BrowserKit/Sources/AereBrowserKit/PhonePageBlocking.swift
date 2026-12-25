@@ -31,7 +31,8 @@ public final class PhonePageBlocking {
         self.blocking = blocking
         self.controller = controller
         self.profile = profile
-        own = controller.userScripts
+        // (A copy of our own: WebKit's list goes on changing, and is empty once the scripts are taken out.)
+        own = controller.userScripts.map { $0 }
         controller.addScriptMessageHandler(BannerMessages(page: self), contentWorld: .banners, name: "aereCookies")
         blocking.add(self)
         attach()

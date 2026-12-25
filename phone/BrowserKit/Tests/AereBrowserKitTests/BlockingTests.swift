@@ -88,12 +88,17 @@ private actor Server {
 
 @MainActor private final class Phone {
     let folder = FileManager.default.temporaryDirectory.appending(path: "aere-\(UUID().uuidString)", directoryHint: .isDirectory)
-    let defaults = UserDefaults(suiteName: "aere-blocking-\(UUID().uuidString)")!
+    let suite = "aere-blocking-\(UUID().uuidString)"
+    let defaults: UserDefaults
     let server = Server()
     let me = UUID()
     var kept: URL { folder.appending(path: "Blocking") }
 
-    deinit { try? FileManager.default.removeItem(at: folder) }
+    init() { defaults = UserDefaults(suiteName: suite)! }
+    deinit {
+        try? FileManager.default.removeItem(at: folder)
+        UserDefaults.standard.removePersistentDomain(forName: suite)
+    }
 
     func start() -> PhoneBlocking {
         let server = server
