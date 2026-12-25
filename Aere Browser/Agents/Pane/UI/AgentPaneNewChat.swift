@@ -114,17 +114,17 @@ enum AgentPaneAgentPicking {
     static func line(for kind: AgentPaneAgentKind, isLast: Bool) -> String {
         if isLast { return "Last used · ready" }
         switch kind {
-        case .codex: return "Ready · signs in with ChatGPT"
-        case .antigravity: return "Ready · uses your Google account"
-        case .copilot: return "Ready · uses your GitHub account"
-        case .opencode: return "Uses your keys or a local model"
+        case .codex: return "Ready · your ChatGPT sign-in"
+        case .antigravity: return "Ready · your Google account"
+        case .copilot: return "Ready · your GitHub account"
+        case .opencode: return "Your keys or a local model"
         default: return "Ready"
         }
     }
 
-    static let pickFootnote = "Only agents that are ready show here. Models and modes come from the agent you pick."
-    static let switchFootnote = "Each agent keeps its own memory of a chat, so switching starts a new chat that gets a short summary of this one. Nothing is lost here."
-    static let noAgentLine = "No agent is ready yet. Add one in Settings ▸ AI Agents."
+    static let pickFootnote = "Add more in Settings ▸ AI Agents."
+    static let switchFootnote = "Switching starts a new chat with a short summary of this one."
+    static let noAgentLine = "Add an agent in Settings ▸ AI Agents."
 }
 
 // MARK: - Recent

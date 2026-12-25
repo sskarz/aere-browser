@@ -211,7 +211,7 @@ final class AddressesCard: OverlayCardView {
             }
             return rows
         }
-        emptyLabel.stringValue = "No saved addresses yet. Aere offers to save one when you fill in a form with your address."
+        emptyLabel.stringValue = "No saved addresses yet."
         emptyLabel.setAccessibilityValue(emptyLabel.stringValue)
         updateMode()
     }

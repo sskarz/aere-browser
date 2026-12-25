@@ -59,7 +59,7 @@ final class WebAppCard: OverlayCardView {
     let iconView = WebAppIconView(identifier: "aere.webAppCard.icon", label: "App icon")
     let nameBox = ScribbleFieldBox(identifier: "aere.webAppCard.name", placeholder: "App name")
     let addressLabel = ScribbleLabels.body("", size: 11.5)
-    private let note = ScribbleLabels.body("Opens in its own window, without the sidebar. It goes in Applications ▸ Aere Web Apps, so you can keep it in the Dock.",
+    private let note = ScribbleLabels.body("It goes in Applications ▸ Aere Web Apps.",
                                            size: 11.5)
     private(set) var siteIconButton: ScribbleNSButton!
     private(set) var initialButton: ScribbleNSButton!
@@ -177,7 +177,7 @@ final class WebAppCard: OverlayCardView {
     private let iconSide: CGFloat = 100
 
     override func preferredSize(maxWidth: CGFloat) -> NSSize {
-        let h: CGFloat = 16 + titleLabel.fittingSize.height + 14 + iconSide + 12 + 48 + 10 + 36 + Self.padding
+        let h: CGFloat = 16 + titleLabel.fittingSize.height + 14 + iconSide + 12 + 16 + 10 + 36 + Self.padding
             + AereTheme.shadowOffset + 2
         return NSSize(width: min(width, maxWidth), height: h)
     }
@@ -195,7 +195,7 @@ final class WebAppCard: OverlayCardView {
             button.frame = NSRect(x: bx, y: addressLabel.frame.maxY + 6, width: size.width, height: size.height)
             bx += size.width + 6
         }
-        note.frame = NSRect(x: r.minX, y: max(iconView.frame.maxY, siteIconButton.frame.maxY) + 12, width: r.width, height: 48)
+        note.frame = NSRect(x: r.minX, y: max(iconView.frame.maxY, siteIconButton.frame.maxY) + 12, width: r.width, height: 16)
         let y = note.frame.maxY + 10
         let add = addButton.intrinsicContentSize, cancel = cancelButton.intrinsicContentSize
         addButton.frame = NSRect(x: r.maxX - add.width, y: y, width: add.width, height: add.height)
@@ -214,7 +214,7 @@ final class WebAppsCard: OverlayCardView {
         let reveal: ScribbleNSButton
     }
 
-    private let emptyLabel = ScribbleLabels.body("No web apps yet. Open a site and choose Add to Dock… from the Command Bar or the tab's menu.",
+    private let emptyLabel = ScribbleLabels.body("No web apps yet. Right-click a tab to add one.",
                                                  size: 12)
     private let scrollView = NSScrollView()
     private let listView = FlippedView()
@@ -356,7 +356,7 @@ final class WebAppsCard: OverlayCardView {
     private let width: CGFloat = 600
 
     override func preferredSize(maxWidth: CGFloat) -> NSSize {
-        let listHeight = rows.isEmpty ? 48 : min(CGFloat(rows.count), 5) * Self.rowHeight
+        let listHeight = rows.isEmpty ? 20 : min(CGFloat(rows.count), 5) * Self.rowHeight
         let h = 16 + titleLabel.fittingSize.height + 14 + listHeight + 12 + 36 + Self.padding + AereTheme.shadowOffset + 2
         return NSSize(width: min(width, maxWidth), height: h)
     }
@@ -364,8 +364,8 @@ final class WebAppsCard: OverlayCardView {
     override func layout() {
         super.layout()
         let r = contentRect
-        let listHeight = rows.isEmpty ? 48 : min(CGFloat(rows.count), 5) * Self.rowHeight
-        emptyLabel.frame = NSRect(x: r.minX, y: r.minY, width: r.width, height: 48)
+        let listHeight = rows.isEmpty ? 20 : min(CGFloat(rows.count), 5) * Self.rowHeight
+        emptyLabel.frame = NSRect(x: r.minX, y: r.minY, width: r.width, height: 20)
         scrollView.frame = NSRect(x: r.minX, y: r.minY, width: r.width, height: listHeight)
         listView.frame = NSRect(x: 0, y: 0, width: r.width, height: CGFloat(rows.count) * Self.rowHeight)
         for (index, row) in rows.enumerated() {

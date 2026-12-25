@@ -274,7 +274,7 @@ Tests: `AgentPaneE2ETests+Discovery.swift` (footer button toggles and tracks the
 Owner: "if it's not fully set up, just set it up for the user. If they are missing dependencies, just install it for them in a non-harmful way. This should also apply in onboarding." Beta 19 stopped with "Claude Code's chat needs Node.js 22 or newer. Install it from nodejs.org…", and Gemini CLI / GitHub Copilot only said "isn't on this Mac".
 
 - **Private Node.js** (`AgentNodeRuntime`): when the Mac has no Node.js 22+ on the login PATH, Aere downloads Node.js 26.15.0 LTS from nodejs.org/dist into `~/Library/Application Support/<Aere Browser | Aere Browser Dev>/Agent Adapters/Node/`. The archive's SHA-256 must equal the value pinned in the source (copied from the release's SHASUMS256.txt after verifying its PGP signature with the Node.js release keys) before it is unpacked; a mismatch deletes it. Unpacked in a staging folder and moved into place in one rename; older pinned versions are removed. No sudo, nothing in /usr/local, no shell profile or PATH changes for the rest of the Mac. A user's own Node 22+ is used and nothing is downloaded.
-- **One-press installs** (`AgentAdapterInstaller.packages`): Claude Code's adapter (`@agentclientprotocol/claude-agent-acp` 0.117.1, whose SDK ships Claude Code itself), Gemini CLI (`@google/gemini-cli` 0.73.0), GitHub Copilot (`@github/copilot` 1.0.125) and Codex (`@openai/codex` 0.177.3), each `npm install --prefix <Aere's folder> --ignore-scripts` at its pinned version, with npm's cache in Aere's folder. An agent not on the Mac is offered as "Not on this Mac yet. Press to install it"; the press shows plain progress under the button ("Downloading Node.js, which it runs on… 40%", "Installing Gemini CLI…"), then starts the chat, or says the one thing only the person can give (Gemini's API key). The person's own copy on PATH always wins.
+- **One-press installs** (`AgentAdapterInstaller.packages`): Claude Code's adapter (`@agentclientprotocol/claude-agent-acp` 0.117.1, whose SDK ships Claude Code itself), Gemini CLI (`@google/gemini-cli` 0.73.0), GitHub Copilot (`@github/copilot` 1.0.125) and Codex (`@openai/codex` 0.177.3), each `npm install --prefix <Aere's folder> --ignore-scripts --before=<review day>` at its pinned version (the packages under it no newer than that day; bump `packagesReviewed` with a version), with npm's cache in Aere's folder. An agent not on the Mac is offered as "Not on this Mac yet. Press to install it"; the press shows plain progress under the button ("Downloading Node.js, which it runs on… 40%", "Installing Gemini CLI…"), then starts the chat, or says the one thing only the person can give (Gemini's API key). The person's own copy on PATH always wins.
 - **Running them**: a program from Aere's folder runs with Aere's Node first on its PATH (`#!/usr/bin/env node` finds a new enough Node even when the user's is old). The detection, the launcher and Settings use the same lookup (`AgentAdapterInstaller.programPath`).
 - **Signing in**: when an agent Aere installed says it isn't signed in, the pane opens Terminal with a small script in Aere's folder that runs that agent's own sign-in (`codex login`, `copilot`, the `claude` program that came with the adapter) and says "Sign in to X in the Terminal window Aere just opened, then start a new chat". Gemini signs in with a key in Settings, as before.
 - **Settings ▸ AI Agents**: a connected agent whose chat isn't set up is now set up by the page itself, once per launch, with its progress in the message line; "Set up" stays as a retry after a failure.
@@ -426,10 +426,9 @@ The audit's rule: someone used to a harness's commands uses them here the same w
   files back but no words, which weren't the person's. Try again shows on the line this chat added, never on a saved
   one of a reopened project chat.
   Messages from others that were waiting are still dropped with their own line.
-- **A full window** (`maxChats`, 8): New Chat no longer shows an empty page. It says "8 chats are open. Close one to start
-  another.", the status keeps "8 chats open", and a link (`aere.agentPane.closeOldest`) names the plain chat used longest
-  ago that is doing nothing (nothing running or following up in the background, no files in its box), closes it (asking about its
-  own copy as Close does) and starts a new chat.
+- **No full window** (2026-12-24; it held 8 chats and then refused): one more chat always opens. Past `maxAwake` (8) agents
+  running in a window, the idle chats used longest ago rest at once (`makeRoom`, the same `rest` as after 10 idle minutes).
+  Never one on screen, at work (the background included), with a message on its way or a question waiting: then more run.
 - **Permission cards**: no arguments (`{}`, `[]`, `null`) show nothing rather than code; in a file's call (`read`,
   `edit`, `delete`, `move`, `search`, never a command) a path that climbs is read against the chat's folder and the home
   folder shows as "~" where a path starts with it ("~/Documents/…" instead of Antigravity's "../../../../Users/…"; the
@@ -445,7 +444,7 @@ another OpenCode chat busy, switching the coordinator to OpenCode, two OpenCode 
 `session/new` answered in under 0.3 s), so no cause on Aere's side was found; the message it lost is what's fixed.
 
 Tests: `AgentPaneAgentCommandsUnitTests` (unit), `AgentPaneE2ETests+AgentCommands.swift` (every command and the keys, a
-command that shows nothing, a failed start and Try again, a full window, a new agent in the picker) and
+command that shows nothing, a failed start and Try again, one chat more than run at once, a new agent in the picker) and
 `testASlashCommandInAThreadDoesNotReachTheCoordinator`, `testAThreadCommandWithWorkInItStillReachesTheCoordinator`,
 `testAThreadFromThePlanSaysSo`, `testAQuietCommandDoesNotSwallowWorkWaitingInTheBackground`,
 `testACoordinatorTriedAgainTwiceKeepsOneRecordAndOneTryAgain` (`+CoordinatorInbox`). Pictures:

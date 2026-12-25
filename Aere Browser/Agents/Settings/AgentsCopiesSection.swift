@@ -41,9 +41,9 @@ final class AgentsCopiesSection: AgentsSectionView {
     private var loading: Task<Void, Never>?
     private var loadedAt: Date?
     private let keyed = KeyedItemList(markIdentifier: "aere.settings.agents.copyFocusMark")
-    let noteLabel = ScribbleLabels.body("Folders Aere made for agents to work in, and copies it kept because files in them weren’t committed.",
+    let noteLabel = ScribbleLabels.body("Folders agents worked in.",
                                         size: 12, swatch: .settingsInkSecondary)
-    let emptyLabel = ScribbleLabels.body("There are no saved copies.", size: 12, swatch: .settingsInkSecondary)
+    let emptyLabel = ScribbleLabels.body("None yet.", size: 12, swatch: .settingsInkSecondary)
     let messageLabel = ScribbleLabels.body("", size: 12, swatch: .accent)
 
     init() {

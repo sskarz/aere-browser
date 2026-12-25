@@ -38,20 +38,6 @@ nonisolated enum LibrarySection: String, CaseIterable, Sendable {
         }
     }
 
-    /// The pane's one-line subtitle under its title.
-    var subtitle: String {
-        switch self {
-        case .downloads: "Files you saved from the web"
-        case .history: "Pages you visited and tabs you put away"
-        case .readingList: "Pages you keep to read later"
-        case .highlights: "Words you marked, from every page"
-        case .notes: "Everything you jotted down"
-        case .easels: "Your boards of ink, clips and notes"
-        case .captures: "Parts of pages you kept as pictures"
-        case .artifacts: "Pages, docs and pictures agents made"
-        }
-    }
-
     /// The rail's glyph.
     var glyph: ScribbleGlyph {
         switch self {
@@ -69,14 +55,14 @@ nonisolated enum LibrarySection: String, CaseIterable, Sendable {
     /// What the section says when it has nothing at all.
     var emptyMessage: String {
         switch self {
-        case .downloads: "Nothing downloaded yet. Files you download show up here."
-        case .history: "No history yet. Pages you visit and tabs you put away show up here."
-        case .readingList: "Nothing to read yet. Right-click a page and choose Add to Reading List."
-        case .highlights: "No highlights yet. Select text on a page, then right-click ▸ Highlight."
+        case .downloads: "No downloads yet."
+        case .history: "No history yet."
+        case .readingList: "Nothing to read yet. Right-click a tab to add it."
+        case .highlights: "No highlights yet. Select text, then right-click."
         case .easels: "No Sketchbooks yet."
         case .notes: "No notes yet."
-        case .captures: "No captures yet. Capture part of any page."
-        case .artifacts: "No artifacts yet. Pages, docs and pictures agents make for you show up here."
+        case .captures: "No captures yet."
+        case .artifacts: "No artifacts yet."
         }
     }
 

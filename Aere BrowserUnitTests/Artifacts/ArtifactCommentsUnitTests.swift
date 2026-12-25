@@ -730,12 +730,11 @@ final class ArtifactCommentsUnitTests: AereUnitTestCase {
         let record = ProjectChatRecord(key: UUID(), projectID: UUID(), role: .thread, kind: .codex, number: 3, updatedAt: Date())
         let target = ArtifactCommentTarget(key: record.key, label: "t3", agent: "Codex", place: .asleep)
         let codex = AgentPaneAgentChoice(kind: .codex, displayName: "Codex", isAvailable: true, unavailableReason: nil, models: [])
-        func why(_ knows: [AgentPaneAgentChoice]?, isFull: Bool = false) -> String? {
-            ArtifactCommentSending.reopenProblem(record, target, knows: knows, isFull: isFull)
+        func why(_ knows: [AgentPaneAgentChoice]?) -> String? {
+            ArtifactCommentSending.reopenProblem(record, target, knows: knows)
         }
         XCTAssertNil(why([codex]))
         XCTAssertEqual(why(nil), "Aere is still looking for the agents on this Mac. Try again in a moment.")
         XCTAssertEqual(why([]), "Codex isn’t set up on this Mac any more, so t3 can’t be reopened.")
-        XCTAssertEqual(why([codex], isFull: true), "This window has 8 chats. Close one to reopen t3, then send your comments.")
     }
 }

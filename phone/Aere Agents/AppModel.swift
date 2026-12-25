@@ -14,27 +14,31 @@ import UIKit
 enum Page: Hashable {
     case project(mac: UUID, UUID)
     case chat(mac: UUID, project: UUID, UUID)
-    /// What the agent in this chat asks.
-    case ask(mac: UUID, project: UUID, UUID)
 
     var mac: UUID {
         switch self {
-        case .project(let mac, _), .chat(let mac, _, _), .ask(let mac, _, _): mac
+        case .project(let mac, _), .chat(let mac, _, _): mac
         }
     }
 
     var project: UUID {
         switch self {
-        case .project(_, let project), .chat(_, let project, _), .ask(_, let project, _): project
+        case .project(_, let project), .chat(_, let project, _): project
         }
     }
 }
 
+/// What an agent asks, over whatever page the person is on.
+struct Asking: Hashable {
+    var mac: UUID
+    var project: UUID
+    var chat: UUID
+    /// What it grows out of, in `Places`.
+    var place = ""
+}
+
 enum Sheet: Identifiable, Hashable {
-    case setUp
-    /// Nil: the person picks the project.
-    case write(to: ProjectID?)
-    case macs
+    case setUp, macs
     var id: Self { self }
 }
 
@@ -43,7 +47,7 @@ struct ProjectID: Hashable, Codable {
     var project: UUID
 }
 
-/// A message to a project's coordinator that isn't sent yet (`WriteScreen`).
+/// A message to a project's coordinator that isn't sent yet (`Composer`).
 struct NewMessage: Codable, Equatable {
     var text = ""
     /// Nil: the person picks the project.
@@ -61,13 +65,22 @@ final class AppModel {
     private(set) var demo: PhoneMacs?
     var path: [Page] = []
     var sheet: Sheet?
+    var asking: Asking?
+    /// The bar at the bottom of the first page is open for writing.
+    private(set) var isWriting = false
+    let places = Places()
+    let deck = NeedDeck()
+    let coach = Coach()
     /// Counts the presses on what needs the person. The page they lead to may be on screen already, with the question before this one.
     private(set) var opened = 0
     /// An alert may take its page away, and iOS may end the app in the middle of a word. What is written to the pretend Mac isn't kept.
     var message = NewMessage() { didSet { if demo == nil, message != oldValue { keepMessage() } } }
-    private static let messageKey = "newMessage"
+    private static let messageKey = "newMessage", lastKey = "newMessage.lastProject"
 
     var shown: PhoneMacs { demo ?? macs }
+    var hasProjects: Bool { shown.links.contains { !$0.projects.isEmpty } }
+    /// Its card is over what it is about: the first page, or a question that is open. That one starts below it.
+    var showsCoach: Bool { asking == nil ? path.isEmpty : coach.isRunning && coach.move?.id != "write" }
 
     @ObservationIgnored private var leaving: Task<Void, Never>?
     @ObservationIgnored private var extraTime = UIBackgroundTaskIdentifier.invalid
@@ -125,8 +138,40 @@ final class AppModel {
         UserDefaults.standard.set(message.text.isEmpty ? nil : try? JSONEncoder().encode(message), forKey: Self.messageKey)
     }
 
-    /// When its page opens, not when the app starts: for an alert iOS can start it before anything can be read.
-    func bringMessageBack() {
+    private var projects: [ProjectID] { shown.links.flatMap { link in link.projects.map { ProjectID(mac: link.id, project: $0.id) } } }
+
+    func write() {
+        guard !isWriting else { return }
+        bringMessageBack()
+        asking = nil
+        let all = projects
+        if let picked = message.to, !all.contains(picked) { message.to = nil }
+        // What is written already may have been for one that is gone: that one isn't swapped.
+        if message.to == nil, message.isEmpty {
+            let last = demo == nil ? UserDefaults.standard.data(forKey: Self.lastKey).flatMap { try? JSONDecoder().decode(ProjectID.self, from: $0) } : nil
+            message.to = last.flatMap { all.contains($0) ? $0 : nil } ?? all.first
+        }
+        isWriting = true
+        coach.did("write")
+    }
+
+    /// What was written stays, and is there the next time.
+    func stopWriting() {
+        isWriting = false
+        if message.isEmpty { message = NewMessage() }
+    }
+
+    func sendMessage() {
+        guard let to = message.to, !message.isEmpty, let link = shown[to.mac], let project = link.project(to.project) else { return }
+        link.send(message.text, project: to.project, chat: project.coordinator?.id)
+        if demo == nil { UserDefaults.standard.set(try? JSONEncoder().encode(to), forKey: Self.lastKey) }
+        message = NewMessage()
+        isWriting = false
+        path = [.project(mac: to.mac, to.project)]
+    }
+
+    /// When it is written in, not when the app starts: for an alert iOS can start it before anything can be read.
+    private func bringMessageBack() {
         guard demo == nil, message.text.isEmpty, let data = UserDefaults.standard.data(forKey: Self.messageKey), let kept = try? JSONDecoder().decode(NewMessage.self, from: data) else { return }
         message = kept
     }
@@ -134,18 +179,32 @@ final class AppModel {
     // MARK: Looking around first
 
     func lookAround() {
-        path = []
+        startOver()
         demo = PhoneDemo.macs()
         message = NewMessage()
         demo?.wake()
     }
 
     func stopLookingAround() {
-        path = []
+        startOver()
         demo?.sleep()
         message = NewMessage()
         demo = nil
         macs.wake()
+    }
+
+    private func startOver() {
+        path = []
+        asking = nil
+        isWriting = false
+        coach.stop()
+        deck.clear()
+    }
+
+    /// Tried in the app itself. `hasQuestions`: the pretend Mac's agents ask something, a real one's may not.
+    func teach(hasQuestions: Bool) {
+        let asks = [Coach.Move(id: "answer", words: "An agent asks. Tap an answer."), .init(id: "review", words: "Bigger questions open up first."), .init(id: "allow", words: "Read it, then allow it once.")]
+        coach.run((hasQuestions ? asks : []) + [.init(id: "write", words: "Tell an agent something.")], after: 1.4)
     }
 
     #if DEBUG
@@ -160,7 +219,7 @@ final class AppModel {
         case "project": path = [.project(mac: link.id, project.id)]
         case "chat": if let thread = project.threads.first { path = [.chat(mac: link.id, project: project.id, thread.id)] }
         case "ask", "question": if let need = shown.needs.first(where: { ($0.project.id == project.id) == (name == "ask") }) { open(need) }
-        case "write": sheet = .write(to: nil)
+        case "write": write()
         case "setUp": sheet = .setUp
         case "macs": sheet = .macs
         default: break
@@ -168,28 +227,36 @@ final class AppModel {
     }
     #endif
 
-    /// A tap on an alert. The page asks the Mac itself and says so if the question is over.
+    /// A tap on an alert. The question asks the Mac itself and says so if it is over; its chat is behind it.
     func open(_ alert: PhoneAlert?) {
         if demo != nil { stopLookingAround() }
         sheet = nil
+        asking = nil
+        isWriting = false
+        coach.stop()
         AgentsFirstRun.shared.giveWay(self)
         guard let alert, let place = macs.place(of: alert) else { path = []; return }
+        path = [place.link.project(place.project).map { page(of: place.chat, in: $0, on: place.link.id) } ?? .chat(mac: place.link.id, project: place.project, place.chat)]
+        ask(Asking(mac: place.link.id, project: place.project, chat: place.chat))
+    }
+
+    func ask(_ asking: Asking) {
         opened += 1
-        path = [.ask(mac: place.link.id, project: place.project, place.chat)]
+        stopWriting()
+        self.asking = asking
+        coach.did("review")
     }
 
     func isShowing(_ chat: UUID?) -> Bool {
-        switch path.last {
-        case .chat(_, _, let shown), .ask(_, _, let shown): shown == chat
-        case .project, nil: false
-        }
+        if let asking { return asking.chat == chat }
+        return if case .chat(_, _, let shown) = path.last { shown == chat } else { false }
     }
 
-    /// From the list of Macs, which on an open iPhone Duo stands beside the page this replaces.
+    /// From the first page.
     func open(_ need: PhoneNeed) {
-        opened += 1
         // What isn't a question stands in the chat: why it stopped, what its browser waits for.
-        path = [need.isQuestion ? .ask(mac: need.mac, project: need.project.id, need.thread.id) : page(of: need.thread.id, in: need.project, on: need.mac)]
+        if need.isQuestion { ask(Asking(mac: need.mac, project: need.project.id, chat: need.thread.id, place: NeedDeck.place(need.id))) }
+        else { path = [page(of: need.thread.id, in: need.project, on: need.mac)] }
     }
 
     /// Where a message is that didn't arrive.
@@ -198,7 +265,7 @@ final class AppModel {
         else if let chat = message.chat { path = [.chat(mac: link.id, project: message.project, chat)] }
     }
 
-    private func page(of chat: UUID, in project: RemoteProject, on mac: UUID) -> Page {
+    func page(of chat: UUID, in project: RemoteProject, on mac: UUID) -> Page {
         chat == project.coordinator?.id ? .project(mac: mac, project.id) : .chat(mac: mac, project: project.id, chat)
     }
 }

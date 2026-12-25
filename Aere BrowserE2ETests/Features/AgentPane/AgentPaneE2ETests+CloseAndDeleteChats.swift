@@ -87,6 +87,92 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(AgentDeleteQueue.load().map(\.sessionID), [sessionID], "the agent is asked at the next launch")
     }
 
+    func testEveryChatIsListedHoweverOldAndNoneOfAProject() async throws {
+        let rig = paneRig()
+        rig.launcher.historyByKind[.claude] = [AgentChatSessionSummary(id: "old-119", title: "Chat 119", cwd: nil, updatedAt: nil)]
+        let (controller, window) = try paneWindow()
+        plainAgentsSide(controller)
+        let count = 120
+        for index in 0..<count {
+            var chat = AgentPaneLastChat(kind: .claude, sessionID: "old-\(index)", cwd: nil, title: "Chat \(index)")
+            chat.profileID = controller.currentSpace.profileID
+            chat.savedAt = Date(timeIntervalSinceNow: -Double(index + 1) * 86_400)
+            if index == 3 { chat.spaceID = UUID() }
+            AgentPaneRecentChats.record(chat)
+        }
+        ProjectSpaces.changed()
+        let section = controller.rootView.sidebar.projectSection
+        _ = await waitUntil(timeout: 3) { section.model?.chats.filter { $0.title.hasPrefix("Chat ") }.count == count - 1 }
+        window.layoutIfNeeded()
+        let titles = section.model?.chats.map(\.title).filter { $0.hasPrefix("Chat ") }
+        XCTAssertEqual(titles, (0..<count).filter { $0 != 3 }.map { "Chat \($0)" }, "all of them, the one used last first; no thread")
+        XCTAssertLessThan(section.chatRows.count, count / 2, "only those in view have a row")
+        XCTAssertNil(section.chatRows.first { $0.title == "Chat 119" })
+
+        // Scrolled to the end (the list's own scrolling), the oldest is there and opens.
+        let scroll = try XCTUnwrap(section.enclosingScrollView)
+        let document = try XCTUnwrap(scroll.documentView)
+        document.scroll(NSPoint(x: 0, y: document.bounds.height))
+        window.layoutIfNeeded()
+        let row = try XCTUnwrap(section.chatRows.first { $0.title == "Chat 119" })
+        XCTAssertFalse(row.visibleRect.isEmpty)
+        let used = AgentPaneRecentChats.load().first { $0.sessionID == "old-119" }?.savedAt
+        paneClick(row, in: window)
+        let panes = controller.agentPaneController
+        _ = await waitUntil(timeout: 5) { panes.chat?.agentSessionID == "old-119" && panes.chat?.phase == .ready }
+        XCTAssertEqual(panes.chat?.agentSessionID, "old-119")
+        XCTAssertEqual(section.model?.chats.last?.title, "Chat 119", "reading it doesn't move it")
+        XCTAssertEqual(AgentPaneRecentChats.load().first { $0.sessionID == "old-119" }?.savedAt, used)
+
+        // Written in, it is the one used last.
+        try await paneSend("Still there?", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        _ = await waitUntil(timeout: 3) { section.model?.chats.first?.title == "Chat 119" }
+        XCTAssertEqual(section.model?.chats.first?.title, "Chat 119")
+        XCTAssertEqual(AgentPaneRecentChats.load().first?.sessionID, "old-119")
+    }
+
+    func testTheChatListKeepsItsPlaceWhileTabsAreInFront() async throws {
+        _ = paneRig()
+        let (controller, window) = try paneWindow()
+        _ = try await openTabAndWait(fixtureURL("/pane/page"))
+        plainAgentsSide(controller)
+        for index in 0..<80 {
+            var chat = AgentPaneLastChat(kind: .claude, sessionID: "old-\(index)", cwd: nil, title: "Chat \(index)")
+            chat.profileID = controller.currentSpace.profileID
+            chat.savedAt = Date(timeIntervalSinceNow: -Double(index + 1) * 86_400)
+            AgentPaneRecentChats.record(chat)
+        }
+        ProjectSpaces.changed()
+        let sidebar = controller.rootView.sidebar, section = sidebar.projectSection
+        _ = await waitUntil(timeout: 3) { section.model?.chats.filter { $0.title.hasPrefix("Chat ") }.count == 80 }
+        window.layoutIfNeeded()
+        let clip = sidebar.scrollView.contentView
+        clip.scroll(to: NSPoint(x: 0, y: 900))
+        sidebar.scrollView.reflectScrolledClipView(clip)
+        XCTAssertEqual(clip.bounds.minY, 900, accuracy: 1)
+
+        controller.setProjectSide(.tabs)
+        window.layoutIfNeeded()
+        XCTAssertLessThan(clip.bounds.minY, 900, "the tabs don't start where the chats were")
+        controller.setProjectSide(.agents)
+        window.layoutIfNeeded()
+        XCTAssertEqual(clip.bounds.minY, 900, accuracy: 1)
+        XCTAssertTrue(section.chatRows.contains { !$0.visibleRect.isEmpty }, "with its rows there")
+
+        // A tab selected behind the list doesn't pull it to that tab's hidden row.
+        var content = sidebar.content
+        content.selectedID = try XCTUnwrap(sidebar.rows.first).tab.id
+        sidebar.apply(content)
+        XCTAssertEqual(clip.bounds.minY, 900, accuracy: 1)
+
+        // Another Space's chats start at the top.
+        content.currentSpaceID = UUID()
+        sidebar.apply(content)
+        XCTAssertEqual(clip.bounds.minY, 0, accuracy: 1)
+        controller.reloadSidebar()
+    }
+
     func testCloseChatOnARowTakesChatsOutOfTheList() async throws {
         let rig = paneRig()
         rig.launcher.historyByKind[.claude] = []

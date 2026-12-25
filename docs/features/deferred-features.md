@@ -228,7 +228,6 @@ is extrapolated from the last report (#1903).
 - **Nothing is bundled or committed.** The lists are downloaded at runtime from `https://easylist.to/easylist/easylist.txt` and `https://easylist.to/easylist/easyprivacy.txt`, only after the user opts in.
 - EasyList and EasyPrivacy are dual-licensed: GPLv3 or Creative Commons Attribution-ShareAlike 3.0.
   - Downloading them at runtime for the user, without redistributing them, keeps the app's own licence separate.
-  - The card shows the source and licence in `aere.contentBlockerFilterListsNote`.
 - **Tests never reach the internet.**
   - Under the XCTest host the default sources are `[]`.
   - Tests pass `--blocklist-urls=<fixture urls>`: comma-separated, http(s) only, and each URL must have a host.
@@ -377,7 +376,6 @@ A standalone probe compiled 50,000 rules in about 3.5 s and 150,000 in one list 
 | `aere.peekFavicon`, `aere.littleArcFavicon` | Favicon in the Peek and Little Arc headers |
 | `aere.contentBlockerFilterListsToggle` | "Use EasyList & EasyPrivacy" (card) |
 | `aere.contentBlockerFilterListsStatus` | Rule count, last updated, skipped. Its value is the phase. |
-| `aere.contentBlockerFilterListsNote` | Source and licence note |
 | `aere.contentBlockerFilterListsUpdateButton` | "Update Now" |
 | `aere.contentBlockerFilterListsBanner` | Fetch or compile error |
 | `aere.settings.filterListsToggle` | Settings switch |

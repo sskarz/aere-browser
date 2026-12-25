@@ -38,13 +38,10 @@ struct OnboardingArtState: Equatable {
     /// their pinned tabs as Spaces), so they're named when one of those is here.
     var importSubtitle: String {
         let browsers = importBrowsers ?? []
-        let base = browsers.contains { ![.safari, .arc, .zen].contains($0) } ? "Bookmarks, history and open tabs from the browsers on this Mac"
-            : "Bookmarks and history from the browsers on this Mac"
-        let withSpaces = browsers.filter { [.arc, .zen, .dia].contains($0) }.map(\.displayName)
-        guard !withSpaces.isEmpty else { return base + "." }
-        let names = withSpaces.count == 1 ? withSpaces[0]
-            : withSpaces.dropLast().joined(separator: ", ") + " and " + withSpaces[withSpaces.count - 1]
-        return base + ", plus Spaces from \(names)."
+        var kinds = ["Bookmarks", "history"]
+        if browsers.contains(where: { ![.safari, .arc, .zen].contains($0) }) { kinds.append("open tabs") }
+        if browsers.contains(where: { [.arc, .zen, .dia].contains($0) }) { kinds.append("Spaces") }
+        return kinds.dropLast().joined(separator: ", ") + " and " + kinds[kinds.count - 1] + "."
     }
 }
 
@@ -66,10 +63,9 @@ enum OnboardingArt {
         case .importData:
             header(p, t, title: "Bring your bookmarks along.", body: state.importSubtitle)
         case .customize:
-            header(p, t, title: "Make it yours.", body: "All optional. You can change every choice later in Settings.")
+            header(p, t, title: "Make it yours.", body: nil)
         case .agents:
-            header(p, t, title: "Set up your agents.",
-                   body: "Aere looked for coding agents on this Mac. It connects them so they can browse for you, only on sites you allow.")
+            header(p, t, title: "Set up your agents.", body: "They only browse the sites you allow.")
         case .done: done(p, t, state: state)
         }
     }
@@ -81,7 +77,7 @@ enum OnboardingArt {
     /// A story caption: the title typed with the caret leading, then body lines written in. Returns when the
     /// title finished typing.
     @discardableResult
-    static func caption(_ p: OnboardingPainter, _ t: Double, title: String, body: [String], start: Double,
+    static func caption(_ p: OnboardingPainter, _ t: Double, title: String, body: [String] = [], start: Double,
                         titleTop: CGFloat = 486) -> Double {
         let titleFont = p.font(title: 46)
         let width = p.size(title, font: titleFont).width
@@ -103,9 +99,9 @@ enum OnboardingArt {
         return end
     }
 
-    /// Title and one body line at the top of an interactive scene (the panel sits below).
-    static func header(_ p: OnboardingPainter, _ t: Double, title: String, body: String) {
-        caption(p, t, title: title, body: [body], start: 0.15, titleTop: 34)
+    /// Title and, where it says something the scene doesn't show, one body line at the top of an interactive scene (the panel sits below).
+    static func header(_ p: OnboardingPainter, _ t: Double, title: String, body: String?) {
+        caption(p, t, title: title, body: body.map { [$0] } ?? [], start: 0.15, titleTop: 34)
     }
 
     // MARK: Welcome
@@ -358,9 +354,7 @@ enum OnboardingArt {
             pageProgress = local < 0.18 ? 1 - local / 0.18 : E.lin(local, 0.2, 0.9)
         }
         pageScribbles(p, sketch.page, seed: 33 + active * 5, progress: pageProgress, picture: active != 1)
-        caption(p, t, title: "Spaces untangle your tabs.",
-                body: ["Each Space keeps its own tabs, pinned sites and colour.",
-                       "Work in one, life in another, and switch in a click."], start: 0.55)
+        caption(p, t, title: "Spaces untangle your tabs.", start: 0.55)
     }
 
     // MARK: Split View
@@ -414,9 +408,7 @@ enum OnboardingArt {
             p.fill(ScribblePen.roughRoundedRect(rect, radius: 2.5, seed: 60 + index, wobble: 0.3, outline: false).cgPath,
                    color: p.ink)
         }
-        caption(p, t, title: "Split View, side by side.",
-                body: ["Put up to four pages next to each other and drag the dividers.",
-                       "Nothing reloads, nothing gets lost."], start: 0.45)
+        caption(p, t, title: "Split View, side by side.", start: 0.45)
     }
 
     // MARK: Peek
@@ -476,8 +468,7 @@ enum OnboardingArt {
             p.ctx.restoreGState()
         }
         caption(p, t, title: "Fold a link over the page.",
-                body: ["Shift-click a link to read it in a Fold, a card over your page.",
-                       "Unfold it into a tab, or close it and carry on."], start: 0.5)
+                body: ["Shift-click a link."], start: 0.5)
     }
 
     // MARK: Little Arc
@@ -553,9 +544,7 @@ enum OnboardingArt {
             }
             p.burst(at: CGPoint(x: window.maxX + 4, y: window.minY + 6), reach: 30, progress: E.lin(t, 2.85, 0.55))
         }
-        caption(p, t, title: "Paper Plane catches stray links.",
-                body: ["Links from other apps land in a small, quick window.",
-                       "Read and close, or send the page to a Space."], start: 0.5)
+        caption(p, t, title: "Paper Plane catches stray links.", start: 0.5)
     }
 
     // MARK: Done
@@ -578,8 +567,7 @@ enum OnboardingArt {
         p.burst(at: CGPoint(x: circle.maxX - 6, y: circle.minY + 22), reach: 56, progress: E.lin(t, 1.1, 0.6), width: 3.2)
 
         caption(p, t, title: "You're all set.",
-                body: ["Press ⌘T any time to open a site, search, or run a command.",
-                       "⌃Tab flips to recent tabs; ⇧⌘L opens the Library with your Notes, Sketchbooks and Reading List."],
+                body: ["Press ⌘T to go anywhere."],
                 start: 1.0, titleTop: 352)
         // What was set up, as small inked tags.
         let tags = [state.spaceName.isEmpty ? nil : "Space: \(state.spaceName)", "Search: \(state.searchEngine.displayName)"]

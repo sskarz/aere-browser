@@ -3,8 +3,8 @@
 //  Aere Browser
 //
 //  (Settings redesign) The small moving pictures that explain a setting at a glance: their words. A row names its picture
-//  (`SettingsRowView.tutorial`); the panel on top of the page shows it with these words beside it, and search finds a
-//  setting by them too. The drawings are in SettingsPictures*.swift.
+//  (`SettingsRowView.tutorial`); the panel on top of the page shows it with its title, VoiceOver reads its caption, search
+//  finds a setting by both, and Learn Aere shows the steps. The drawings are in SettingsPictures*.swift.
 //
 
 import Foundation
@@ -18,7 +18,7 @@ enum SettingsTutorial: String, CaseIterable {
     var title: String { words.title }
     /// One or two sentences: what it does.
     var caption: String { words.caption }
-    /// How to use it.
+    /// How to use it (Learn Aere).
     var steps: [String] { words.steps }
 
     /// A command's keys as they are now (the ones it came with while it has none).

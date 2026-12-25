@@ -20,6 +20,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [sidebar: collapse, floating, width, side](features/ui-fixes-sidebar-layout.md) ·
 [page fit](features/ui-fixes-page-fit.md) ·
 [settings tabs](features/settings-tabs.md) ·
+[less text](features/less-text.md) ·
 [Learn Aere and the five quick moves](features/learn-aere.md) ([design](design/teaching/README.md)) ·
 [Tips from Cue](features/tips.md) ·
 [smooth transitions (Ink spring)](features/smooth-transitions.md) ·
@@ -114,6 +115,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [Aere Agents for iPhone](features/iphone-app.md) ·
 [Aere Browser for iPhone](features/iphone-browser.md) ·
 [the first runs of both iPhone apps](features/iphone-first-run.md) ·
+[how both iPhone apps look and move](features/iphone-look.md) ·
 [M18b agent monitor: live picture-in-picture of agent tabs, attention signals, real-site tests](features/m18-agent-monitor.md) ·
 [pages: sign-in sheet, leave page, certificate details, connection lost](features/pages-2026-12-13.md)
 

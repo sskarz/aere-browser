@@ -147,7 +147,7 @@ extension LibraryE2ETests {
 
         // Empty: the line and the pill.
         var card = try await openDrawer(browser, on: .captures, in: window)
-        try assertEmptyState(card, .captures, message: "No captures yet. Capture part of any page.", in: window)
+        try assertEmptyState(card, .captures, message: "No captures yet.", in: window)
         let picks = browser.capture.pickCount
         AereMotion.durationOverride = 0.4
         AereMotion.holdsClock = true
