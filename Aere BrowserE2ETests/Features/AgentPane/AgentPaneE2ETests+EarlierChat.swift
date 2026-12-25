@@ -13,10 +13,14 @@ extension AgentPaneE2ETests {
         EarlierChats.resetForTests()
         EarlierChats.folderOverride = folder.appendingPathComponent("Earlier Chats", isDirectory: true)
         ProjectMemoryTool.folderOverride = folder.appendingPathComponent("Memory", isDirectory: true)
+        ChatCopies.resetForTests()
+        ChatCopies.folderOverride = folder.appendingPathComponent("Chat Copies", isDirectory: true)
         addTeardownBlock {
             MainActor.assumeIsolated {
                 EarlierChats.resetForTests()
                 EarlierChats.folderOverride = nil
+                ChatCopies.resetForTests()
+                ChatCopies.folderOverride = nil
                 ProjectMemoryTool.folderOverride = nil
                 ProjectMemoryTool.resetForTests()
             }
@@ -155,6 +159,173 @@ extension AgentPaneE2ETests {
         let after = try XCTUnwrap(panes.chat)
         XCTAssertTrue(note(after).contains("Two days in Porto"), note(after))
         XCTAssertTrue(EarlierChats.has(after.projectKey))
+    }
+
+    private func choice(_ kind: AgentPaneAgentKind, isThere: Bool = true) -> AgentPaneAgentChoice {
+        AgentPaneAgentChoice(kind: kind, displayName: AereAgent(kind: kind).displayName, isAvailable: isThere,
+                             unavailableReason: isThere ? nil : "Not on this Mac yet.", models: [])
+    }
+
+    /// Who said what, without Aere's own lines and the tools.
+    private func said(_ chat: AgentPaneChat) -> [String] {
+        chat.entries.compactMap { entry in
+            switch entry.kind {
+            case .user(let text, _): entry.from.map { "\($0): " + text.prefix { !$0.isNewline } } ?? "person: \(text)"
+            case .agent(let text): "agent: \(text)"
+            default: nil
+            }
+        }
+    }
+
+    private func notices(_ chat: AgentPaneChat) -> [String] {
+        chat.entries.compactMap { if case .notice(let text, _) = $0.kind { text } else { nil } }
+    }
+
+    /// A chat of Claude Code's with one message, closed again. Its row, and what was said in it.
+    private func closedChat(_ words: String, _ rig: PaneRig, _ controller: BrowserWindowController, _ window: NSWindow) async throws -> (AgentPaneLastChat, [String]) {
+        let panes = controller.agentPaneController
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        try await paneSend(words, controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        let chat = try XCTUnwrap(panes.chat), rows = said(chat)
+        XCTAssertEqual(rows.first, "person: \(words)")
+        XCTAssertGreaterThan(rows.count, 1)
+        panes.closeChat(chat, ask: false)
+        let saved = try XCTUnwrap(AgentPaneRecentChats.load().first)
+        XCTAssertEqual(saved.wireKey, chat.projectKey)
+        ChatCopies.flushNow()
+        XCTAssertTrue(ChatCopies.has(saved.wireKey, profile: saved.profileID))
+        return (saved, rows)
+    }
+
+    private func open(_ saved: AgentPaneLastChat, in panes: AgentPaneController) async throws -> AgentPaneChat {
+        let before = panes.chat
+        panes.recentPicked(AgentPaneRecentItem(kind: saved.kind, title: saved.title ?? "", state: "", target: .saved(saved)))
+        _ = await waitUntil(timeout: 5) { panes.chat !== before && panes.chat.map { $0.hasFailed || $0.phase == .ready } == true }
+        let chat = try XCTUnwrap(panes.chat)
+        XCTAssertFalse(chat === before)
+        return chat
+    }
+
+    /// (2026-12-25) Aere's own copy: the agent of a chat outside projects is signed out, or not on this Mac any more. What was said
+    /// shows all the same, another agent goes on from it, and once the agent is back the chat is its own again.
+    func testAChatWhoseAgentIsGoneShowsAeresCopy() async throws {
+        useOwnFolders()
+        let rig = paneRig()
+        rig.launcher.choiceList = [choice(.claude), choice(.codex)]
+        rig.launcher.claudeKeepsSessions()
+        let (controller, window) = try paneWindow()
+        let panes = controller.agentPaneController
+        let (saved, rows) = try await closedChat("rename the export button", rig, controller, window)
+
+        rig.launcher.startErrorsByKind[.claude] = .notSignedIn("Please run /login")
+        let signedOut = try await open(saved, in: panes)
+        XCTAssertTrue(signedOut.hasFailed)
+        XCTAssertFalse(signedOut.isUnread)
+        XCTAssertEqual(said(signedOut), rows)
+        XCTAssertEqual(notices(signedOut).last, AgentPaneChat.signedOutLine("Claude Code"))
+        XCTAssertEqual(signedOut.projectKey, saved.wireKey)
+        XCTAssertFalse(ProjectSpaces.savedChats().contains { $0.wireKey == saved.wireKey }, "listed once")
+
+        panes.switchAgent(of: signedOut, to: choice(.codex))
+        _ = await waitUntil(timeout: 8) { panes.chat !== signedOut && panes.chat?.phase == .ready && (panes.chat?.entries.count ?? 0) >= 2 }
+        let codex = try XCTUnwrap(panes.chat)
+        XCTAssertEqual(codex.choice.kind, .codex)
+        let read = await projectCall(try projectMCP(codex), EarlierChatTool.name)
+        XCTAssertTrue(read.text.contains("1. The person: rename the export button"), read.text)
+        panes.closeChat(signedOut, ask: false)
+
+        // Taken off this Mac.
+        AgentPaneSignInMemory.clear()
+        rig.launcher.startErrorsByKind = [:]
+        rig.launcher.choiceList = [choice(.claude, isThere: false), choice(.codex)]
+        panes.loadChoices()
+        _ = await waitUntil(timeout: 5) { panes.knownChoices.contains { $0.kind == .claude && !$0.isAvailable } }
+        let starts = rig.launcher.clients.count
+        let away = try await open(saved, in: panes)
+        XCTAssertTrue(away.hasFailed)
+        XCTAssertEqual(said(away), rows)
+        XCTAssertEqual(rig.launcher.clients.count, starts, "nothing to start")
+        XCTAssertTrue(notices(away).last?.contains("isn't set up on this Mac") == true, "\(notices(away))")
+        panes.closeChat(away, ask: false)
+        ChatCopies.flushNow()
+        let kept = await ChatCopies.copy(of: saved.wireKey, profile: saved.profileID)
+        XCTAssertEqual(kept?.entries.filter { $0.type != "activity" }.count, rows.count, "its copy stays as it was")
+
+        // Back: the agent's own is what shows.
+        rig.launcher.choiceList = [choice(.claude), choice(.codex)]
+        rig.launcher.replay[saved.sessionID] = [("rename the export button", "Done, and told by the agent.")]
+        panes.loadChoices()
+        _ = await waitUntil(timeout: 5) { panes.knownChoices.contains { $0.kind == .claude && $0.isAvailable } }
+        let back = try await open(saved, in: panes)
+        XCTAssertEqual(back.phase, .ready)
+        XCTAssertEqual(back.agentSessionID, saved.sessionID)
+        XCTAssertEqual(said(back), ["person: rename the export button", "agent: Done, and told by the agent."])
+        XCTAssertNil(back.openingNote)
+    }
+
+    /// (2026-12-25) The agent doesn't have the session any more: the same chat goes on in a new one. Nothing is sent by opening it.
+    func testAChatWhoseSessionIsGoneGoesOnInANewOne() async throws {
+        useOwnFolders()
+        let rig = paneRig()
+        rig.launcher.choiceList = [choice(.claude)]
+        rig.launcher.claudeKeepsSessions()
+        let (controller, window) = try paneWindow()
+        let panes = controller.agentPaneController
+        let (closed, rows) = try await closedChat("rename the export button", rig, controller, window)
+        // (The stand-in agent knows every session it made: this is one it never heard of.)
+        AgentPaneRecentChats.remove(closed.sessionID)
+        var saved = closed
+        (saved.key, saved.sessionID) = (closed.wireKey, "cleaned-up")
+        AgentPaneRecentChats.record(saved)
+
+        // Only looked at: it is still the chat in the list, to look at again.
+        for _ in 0..<2 {
+            let looked = try await open(saved, in: panes)
+            XCTAssertEqual(looked.phase, .ready, "\(notices(looked))")
+            XCTAssertEqual(said(looked), rows)
+            XCTAssertTrue(notices(looked).last?.hasSuffix("so it carries on in a new session.") == true, "\(notices(looked))")
+            XCTAssertEqual(rig.launcher.clients.last?.prompts.count, 0, "opening it sends nothing")
+            XCTAssertEqual(looked.listedSessionID, "cleaned-up")
+            XCTAssertTrue(ProjectSpaces.savedChats().isEmpty, "listed once")
+            panes.closeChat(looked, ask: false)
+            XCTAssertEqual(ProjectSpaces.savedChats().map(\.sessionID), ["cleaned-up"])
+        }
+
+        let chat = try await open(saved, in: panes)
+        try await paneSend("and make it blue", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        XCTAssertEqual(chat.projectKey, saved.wireKey, "the same chat")
+        XCTAssertEqual(Array(said(chat).prefix(rows.count + 2)), rows + ["your chat with Claude Code: Picking up from \"rename the export button\" (Claude Code).",
+                                                                       "person: and make it blue"])
+        XCTAssertEqual(rig.launcher.clients.last?.prompts.count, 1, "the note and the message in one turn")
+        let read = await projectCall(try projectMCP(chat), EarlierChatTool.name)
+        XCTAssertTrue(read.text.contains("1. The person: rename the export button"), read.text)
+        let list = AgentPaneRecentChats.load()
+        XCTAssertEqual(list.map(\.wireKey), [saved.wireKey], "one row, the same")
+        XCTAssertEqual(list.first?.sessionID, chat.agentSessionID)
+        XCTAssertNil(list.first?.earlierSessions, "its agent has nothing to delete")
+
+        // Opened again: the agent has only the end of it, Aere all of it.
+        let all = said(chat)
+        panes.closeChat(chat, ask: false)
+        ChatCopies.flushNow()
+        rig.launcher.replay[try XCTUnwrap(list.first?.sessionID)] = [("and make it blue", "Blue.")]
+        let again = try await open(try XCTUnwrap(list.first), in: panes)
+        XCTAssertEqual(again.agentSessionID, list.first?.sessionID)
+        XCTAssertEqual(said(again), all)
+
+        // Deleted for good: nothing of it stays.
+        AgentChatRemoval.forget([.init(kind: .claude, id: try XCTUnwrap(list.first?.sessionID))], profileID: saved.profileID, askAgents: false, told: [],
+                                saved: list.first, window: nil)
+        ChatCopies.flushNow()
+        XCTAssertTrue(ChatCopies.has(saved.wireKey, profile: saved.profileID), "still open")
+        AgentPaneRecentChats.clear()
+        panes.closeChat(again, ask: false)
+        AgentChatRemoval.forget([.init(kind: .claude, id: try XCTUnwrap(list.first?.sessionID))], profileID: saved.profileID, askAgents: false, told: [],
+                                saved: list.first, window: nil)
+        ChatCopies.flushNow()
+        XCTAssertFalse(ChatCopies.has(saved.wireKey, profile: saved.profileID))
     }
 
     func testChatsOutsideProjectsShareAMemoryUntilItIsSwitchedOff() async throws {

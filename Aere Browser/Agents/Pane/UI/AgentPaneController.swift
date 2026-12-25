@@ -504,7 +504,7 @@ final class AgentPaneController {
             case .idle, .starting, .ready, .waiting, .running, .resting: break
             case .failed, .closed: return false
             }
-            return chat.agentSessionID == id || (chat.agentSessionID == nil && chat.resume?.id == id)
+            return chat.listedSessionID == id
         }
     }
 
@@ -1088,7 +1088,7 @@ final class AgentPaneController {
         refreshUsage()
     }
 
-    private func loadChoices() {
+    func loadChoices() {
         // (Nightly review) A signed-out agent stays left out until Settings ▸ AI Agents opens (`AgentPaneSignInMemory`):
         // forgetting it here made New Chat start, and fail, the same signed-out agent used last again.
         choicesGeneration += 1
@@ -1428,7 +1428,10 @@ final class AgentPaneController {
             AgentPaneRecentChats.load().first { $0.sessionID == resume.id && $0.kind == kind }
         } : nil
         // (Known before the agent replays the chat: its pictures are looked for under it.)
-        if project == nil, let resume { chat.savedKey = saved?.wireKey ?? ArtifactCards.chatKey(kind, sessionID: resume.id) }
+        if project == nil, let resume {
+            chat.savedKey = saved?.wireKey ?? AgentPaneRecentChats.freeKey(of: resume.id, kind: kind)
+            chat.sessionsBefore = saved?.earlierSessions ?? []
+        }
         chat.usedBefore = saved?.savedAt
         // (#2415) A project's chat has its project's profile, one opened again its own, and one that goes on from another (`profileID`)
         // that one's, whatever Space the window shows by now: its agent would get the logins of the wrong profile.
@@ -1441,7 +1444,7 @@ final class AgentPaneController {
             chat.unsentDraft = words.isEmpty ? nil : words.joined(separator: "\n\n")
         }
         // (Agent experience PR C) Every chat has the artifact tools, and (PR 4) a project chat the project tools: its agent gets their skills.
-        AgentConnectFlow.addChatSkills(for: kind, inProject: project != nil)
+        if choice.isAvailable { AgentConnectFlow.addChatSkills(for: kind, inProject: project != nil) }
         if let project {
             chat.projectSpaceID = project.spaceID
             chat.isCoordinator = project.isCoordinator
@@ -3500,7 +3503,7 @@ final class AgentPaneController {
         if failed.projectSpaceID != nil { next.setPickedModel(failed.pickedModel) }
         next.carryPicks(picks)
         if let mode { next.mustStart(in: mode) }
-        next.openingNote = failed.openingNote
+        if !failed.notesItself { next.openingNote = failed.openingNote }
         if let files { next.attachments.adopt(files) }
         return next
     }
@@ -3551,7 +3554,10 @@ final class AgentPaneController {
                                              target: .open(ObjectIdentifier(open))))
         }
         let rows = min(max(5, items.count), 8), ready = Set(readyChoices.map(\.kind))
+        let profile = chat?.profileID ?? browser?.currentSpace.profileID
         for saved in AgentPaneRecentChats.load() where saved.spaceID == project && ready.contains(saved.kind) {
+            // Another profile's (one from before says none).
+            if let its = saved.profileID, its != profile { continue }
             if items.count >= rows { break }
             // (Review) `chatHolding`: a chat opened only to read has no agent session yet, but holds this one.
             if chatHolding(saved.sessionID) != nil || ProjectDeletion.isHidden(saved) { continue }
@@ -3585,12 +3591,18 @@ final class AgentPaneController {
                 browser?.rootView.pageNotice.show("That chat is being deleted. Press Undo to keep it.", kind: .problem)
                 return
             }
-            guard let choice = choiceToReopen(saved.kind) else { return openWhenAgentsAreKnown(saved) }
+            guard let choice = choiceToReopen(saved.kind) ?? choiceToRead(saved) else { return openWhenAgentsAreKnown(saved) }
             reopenedRecents += 1
             if let current = chat, current.isDisposableWhenEmpty, current.isNewChat { closeChat(current, ask: false, reselect: false) }
             let project = saved.spaceID.flatMap { id in currentProjectSpaceID == id ? AgentProjectStart(spaceID: id) : nil }
             startChat(choice, resume: saved.resume, project: project, profileID: saved.profileID)
         }
+    }
+
+    /// Its agent isn't on this Mac any more, but Aere has a copy of what was said.
+    private func choiceToRead(_ saved: AgentPaneLastChat) -> AgentPaneAgentChoice? {
+        guard !isLookingForAgents, ChatCopies.has(saved.wireKey, profile: saved.profileID) else { return nil }
+        return knownChoices.first { $0.kind == saved.kind }
     }
 
     /// The agent of a saved chat that was picked isn't known (yet).
@@ -4500,8 +4512,9 @@ enum AgentPaneFeature {
                 await ProjectSkills.tidyCopies()
                 ProjectPlugins.tidy()
                 await ProjectChatStore.waitUntilLoaded()
-                EarlierChats.tidy(listed: ProjectChatStore.keys.union(AgentPaneRecentChats.load().map(\.wireKey))
-                    .union(ProjectSpaces.allChats.map(\.projectKey)))
+                let listed = ProjectChatStore.keys.union(AgentPaneRecentChats.load().map(\.wireKey)).union(ProjectSpaces.allChats.map(\.projectKey))
+                EarlierChats.tidy(listed: listed)
+                ChatCopies.tidy(listed: listed)
             }
         }
         ProjectSpaces.install()

@@ -180,6 +180,10 @@ enum RemoteHostProjects {
         if let source {
             chat.openingNote = (BrowserWindowController.handOffNote(for: source, messageFollows: true), EarlierChats.switchSource + source.choice.displayName)
             EarlierChats.carry(from: source, to: chat)
+            // Opened only for this, and its agent couldn't: it sleeps again. (Not one whose copy of the project the next one may need.)
+            if source.hasFailed, source.isOnlyRead, [.none, .sameFolder].contains(source.workplace.mode), let its = ProjectSpaces.controller(of: source), its.chat !== source {
+                its.closeChat(source, ask: false, reselect: false)
+            }
         }
         _ = chat.takeFromAfar([text])
         // As picked in the box before the agent said what it has: only what it offered last time.
@@ -192,6 +196,8 @@ enum RemoteHostProjects {
     private static func opened(_ key: UUID) async -> (AgentPaneChat?, String?) {
         needed.insert(key)
         defer { needed.remove(key) }
+        // What was looked at is Aere's copy: that is enough to go on from.
+        if shown[key] != nil { openings[key] = nil }
         let end = Date().addingTimeInterval(30)
         repeat {
             switch RemoteHostChats.find(key) {
@@ -234,6 +240,9 @@ enum RemoteHostProjects {
     private enum Opening { case underWay, failed(String, at: Date) }
     private static var openings: [UUID: Opening] = [:]
     private static var opening = 0
+    /// What Aere's own copy says of the ones whose agent couldn't open them, with why (`ChatCopies`): of the last few looked at.
+    private static var shown: [UUID: [RemoteEntry]] = [:]
+    static func copy(of key: UUID) -> [RemoteEntry]? { shown[key] }
     /// Another agent waits to go on from them.
     private static var needed: Set<UUID> = []
     static func isOpening(_ key: UUID) -> Bool { if case .underWay? = openings[key] { true } else { false } }
@@ -271,14 +280,23 @@ enum RemoteHostProjects {
         guard let pane = RemoteHostActions.pane(for: nil, opensWindow: false) else { return RemoteHostActions.noWindow }
         guard await pane.findAgents(within: 15) else { return "That Mac is still looking for its agents. Try again in a moment." }
         guard isWanted() else { return nil }
-        guard let choice = pane.readyChoices.first(where: { $0.kind == saved.kind }) else { return "\(AereAgent(kind: saved.kind).displayName) isn\u{2019}t set up on that Mac any more." }
+        // One that isn't signed in, or isn't there any more, still has Aere's copy.
+        let copied = ChatCopies.has(key, profile: saved.profileID) ? pane.knownChoices.first { $0.kind == saved.kind } : nil
+        guard let choice = pane.readyChoices.first(where: { $0.kind == saved.kind }) ?? copied else { return "\(AereAgent(kind: saved.kind).displayName) isn\u{2019}t set up on that Mac any more." }
         guard let chat = pane.startChat(choice, resume: saved.resume, shows: false, profileID: saved.profileID) else { return RemoteHostActions.couldNotStart }
         // It starts with the next turn of the main loop.
         chat.isOnlyRead = true
         let end = Date().addingTimeInterval(60)
         while [.idle, .starting].contains(chat.phase), Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
+        shown[key] = nil
         // Written in, or on this Mac's screen by now: it says itself what went wrong.
         guard case .failed(let why) = chat.phase, chat.isOnlyRead, !chat.hasMessageWaiting, chat.unsentFromAfar.isEmpty, pane.chat !== chat else { return nil }
+        if !chat.isUnread {
+            // Another agent goes on from it: `newChat` closes it.
+            if needed.contains(key) { return nil }
+            if shown.count >= 8 { shown = [:] }
+            shown[key] = chat.entries.map(RemoteOut.entry)
+        }
         openings[key] = .failed(why, at: Date())
         pane.closeChat(chat, ask: false, reselect: false)
         return why
@@ -288,6 +306,7 @@ enum RemoteHostProjects {
         agents = nil
         ready = []
         openings = [:]
+        shown = [:]
         opening = 0
         homeOverride = nil
     }

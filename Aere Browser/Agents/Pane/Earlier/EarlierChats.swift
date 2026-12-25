@@ -196,6 +196,16 @@ enum EarlierChats {
         }
     }
 
+    /// The chat was to go on in a new session (`carry` to itself), and didn't: its own session has all of it.
+    static func dropOwnPart(of key: UUID) async {
+        guard var parts = await record(key)?.parts, parts.last?.key == key else { return }
+        parts.removeLast()
+        words[key] = nil
+        if parts.isEmpty { return drop(key) }
+        let kept = EarlierChatRecord(parts: parts), file = file(of: key), folder = folder
+        queue.async { write(kept, to: file, in: folder) }
+    }
+
     /// Another chat has taken this one's place and has all of it (a coordinator with a new agent).
     static func drop(_ key: UUID) {
         guard carryingOn.remove(key) != nil else { return }

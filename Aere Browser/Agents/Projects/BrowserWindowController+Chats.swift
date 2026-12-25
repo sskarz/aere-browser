@@ -133,7 +133,7 @@ extension BrowserWindowController {
     /// The menu of a row of the pane's History (the agent's own list).
     func historyChatMenu(_ session: AgentChatSessionSummary, title: String, kind: AgentPaneAgentKind, profileID: UUID?, in row: NSView,
                          open: @escaping () -> Void) -> ItemMenu? {
-        let live = ProjectSpaces.allChats.first { $0.choice.kind == kind && $0.phase != .closed && ($0.agentSessionID ?? $0.resume?.id) == session.id }
+        let live = ProjectSpaces.allChats.first { $0.choice.kind == kind && $0.phase != .closed && $0.listedSessionID == session.id }
         // A project's chat is in that list too: there it can only be opened.
         guard live?.projectSpaceID == nil, !AgentChatRemoval.belongsToProject(session.id, kind: kind) else {
             return ItemMenu(open: [.init("Open Chat", "aere.menu.chat.open", open)])
@@ -195,7 +195,7 @@ extension BrowserWindowController {
             // (For Earlier chats, the agent's own list.)
             AgentChatNames.set(line, of: saved.sessionID, kind: saved.kind)
             // Opened meanwhile: its header follows.
-            for chat in ProjectSpaces.allChats where chat.choice.kind == saved.kind && (chat.agentSessionID ?? chat.resume?.id) == saved.sessionID {
+            for chat in ProjectSpaces.allChats where chat.choice.kind == saved.kind && chat.listedSessionID == saved.sessionID {
                 chat.rename(line)
             }
         }
@@ -229,7 +229,7 @@ extension BrowserWindowController {
         switch row.id {
         case .open(let key):
             let chat = ProjectSpaces.chat(key)
-            return AgentChatRemoval.work(kind: row.kind, sessionID: chat?.agentSessionID ?? chat?.resume?.id, open: chat)
+            return AgentChatRemoval.work(kind: row.kind, sessionID: chat?.listedSessionID, open: chat)
         case .recent(let saved):
             return AgentChatRemoval.work(kind: saved.kind, sessionID: saved.sessionID, open: nil)
         }
@@ -245,7 +245,7 @@ extension BrowserWindowController {
         case .open(let key):
             guard let chat = ProjectSpaces.chat(key) else { return }
             open = chat
-            sessionID = chat.agentSessionID ?? chat.resume?.id
+            sessionID = chat.listedSessionID
             profile = chat.profileID ?? currentSpace.profileID
         case .recent(let saved):
             sessionID = saved.sessionID

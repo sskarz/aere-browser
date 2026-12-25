@@ -141,7 +141,7 @@ enum AgentChatRemoval {
     /// bring it back with ⇧⌘T.
     static func close(_ chat: AgentPaneChat, in controller: AgentPaneController, from window: BrowserWindowController?) {
         // (One that couldn't be reopened has no session, only the one it was to reopen.)
-        if let id = chat.agentSessionID ?? chat.resume?.id {
+        if let id = chat.listedSessionID {
             AgentPaneClosedChats.add(id)
             if let saved = AgentPaneRecentChats.load().first(where: { $0.sessionID == id && $0.kind == chat.choice.kind }) {
                 window?.noteClosedAgentChat(saved)
@@ -154,7 +154,7 @@ enum AgentChatRemoval {
     static func chats(holding sessionID: String, kind: AgentPaneAgentKind, in controller: AgentPaneController) -> [AgentPaneChat] {
         controller.chats.filter { chat in
             chat.choice.kind == kind && chat.phase != .closed
-                && (chat.agentSessionID == sessionID || (chat.agentSessionID == nil && chat.resume?.id == sessionID))
+                && chat.listedSessionID == sessionID
         }
     }
 
@@ -193,7 +193,7 @@ enum AgentChatRemoval {
 
         /// The agent's ids of the chat now: one set aside while it was starting has its own only later.
         var sessionIDs: Set<String> {
-            Set([sessionID].compactMap { $0 } + aside.compactMap { $0.chat.agentSessionID ?? $0.chat.resume?.id })
+            Set([sessionID].compactMap { $0 } + aside.compactMap(\.chat.listedSessionID))
         }
     }
 
@@ -265,7 +265,7 @@ enum AgentChatRemoval {
     static func finish(_ key: UUID, askAgent: Bool) {
         guard let entry = pending.removeValue(forKey: key) else { return }
         entry.timer?.cancel()
-        let ids = entry.sessionIDs
+        let ids = entry.sessionIDs.union(entry.saved?.earlierSessions ?? []).union(entry.aside.flatMap(\.chat.sessionsBefore))
         let closing = entry.aside.map(\.chat)
         let folders = Set([entry.saved?.cwd].compactMap { $0 } + closing.compactMap { $0.sessionWorkingFolder ?? $0.resume?.cwd })
         // (2026-12-25) Its folder of its own goes with it, once nothing writes there any more.
@@ -334,8 +334,12 @@ enum AgentChatRemoval {
         let keys = gone.map { ArtifactCards.chatKey($0.kind, sessionID: $0.id) } + chats.filter { chat in
             chat.projectSpaceID == nil && chat.agentSessionID.map { gone.contains(Session(kind: chat.choice.kind, id: $0)) } ?? false
         }.map(\.projectKey) + [saved].compactMap { $0 }.filter { gone.contains(Session(kind: $0.kind, id: $0.sessionID)) }.map(\.wireKey)
-        AgentPaneMediaDesk.forget(keys)
-        EarlierChats.forget(keys)
+        // The chat that went on from one of them has its key now.
+        let others = Set(AgentPaneRecentChats.load().map(\.wireKey))
+        let unused = keys.filter { !others.contains($0) }
+        AgentPaneMediaDesk.forget(unused)
+        EarlierChats.forget(unused)
+        ChatCopies.forget(unused)
         // An agent that said since launch that it can't isn't started for nothing.
         let requests = gone.filter { !(heardFrom.contains($0.kind) && deletesSessions($0.kind) == false) }
             .map { AgentDeleteQueue.Request(kind: $0.kind, sessionID: $0.id, profileID: profileID) }

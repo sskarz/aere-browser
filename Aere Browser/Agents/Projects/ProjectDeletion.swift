@@ -212,7 +212,7 @@ enum ProjectDeletion {
     private static func sessions(of keys: Set<UUID>) -> Set<AgentChatRemoval.Session> {
         var found = Set<AgentChatRemoval.Session>()
         for chat in ProjectSpaces.allChats where keys.contains(chat.projectKey) {
-            if let id = chat.agentSessionID ?? chat.resume?.id { found.insert(.init(kind: chat.choice.kind, id: id)) }
+            if let id = chat.listedSessionID { found.insert(.init(kind: chat.choice.kind, id: id)) }
         }
         for key in keys {
             guard let record = ProjectChatStore.record(key) else { continue }

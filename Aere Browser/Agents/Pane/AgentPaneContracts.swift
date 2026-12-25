@@ -164,6 +164,7 @@ enum AgentPaneServices {
         // (2026-12-16) Nor another test's closed or deleted chats.
         AereSettings.shared.defaults.removeObject(forKey: AgentPaneClosedChats.defaultsKey)
         AgentChatRemoval.resetForTests()
+        ChatCopies.resetForTests()
         AgentChatNames.clear()
         AgentChatModes.clear()
         AgentChatProfiles.clear()
