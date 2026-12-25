@@ -3399,9 +3399,13 @@ final class AgentPaneChat {
         // The agent went back to a mode that never asks, and nothing here says another one: as a new chat of its.
         let neverAsks = modeOption.map { resume != nil && !reopenFailed && AgentPanePermissionDefault.reopened($0.currentValue, in: $0) == nil } ?? false
         if neverAsks, let modeOption, picks[modeOption.id] == nil {
-            picks[modeOption.id] = AgentPanePermissionDefault.option(in: AgentPaneOptionsMemory.last(for: choice.kind))?.currentValue
+            let last = AgentPanePermissionDefault.option(in: AgentPaneOptionsMemory.last(for: choice.kind))?.currentValue
+            picks[modeOption.id] = last.flatMap { AgentPanePermissionDefault.reopened($0, in: modeOption) }
+                ?? AgentPanePermissionDefault.ask.match(modeOption)
         }
         if let mode = reopenedMode(in: options) { picks[mode.id] = mode.value }
+        // (A chat that rested: the modes came so late that a message already went.)
+        if let modeOption, let owedMode { picks[modeOption.id] = owedMode }
         for (id, value) in pendingPicks where options.first(where: { $0.id == id }).map({ AgentPaneOptionsMemory.isValid(value, for: $0) }) ?? false {
             picks[id] = value
         }
@@ -3444,8 +3448,9 @@ final class AgentPaneChat {
 
     /// A reopened chat whose agent listed its settings without the modes it has: no message goes in a mode nobody knows.
     private var modeComesLater: Bool {
-        appliedRememberedOptions && !appliedMode && !listNeverCame && resume != nil && !reopenFailed
-            && AgentPanePermissionDefault.option(in: AgentPaneOptionsMemory.last(for: choice.kind)) != nil
+        guard let resume, appliedRememberedOptions, !appliedMode, !listNeverCame, !reopenFailed else { return false }
+        return AgentPanePermissionDefault.option(in: AgentPaneOptionsMemory.last(for: choice.kind)) != nil
+            || AgentChatModes.mode(of: resume.id, kind: choice.kind) != nil
     }
 
     /// The mode a reopened chat was in, for the agent's `options`.
@@ -3465,8 +3470,9 @@ final class AgentPaneChat {
 
     /// Before a message goes: once more the mode that the agent didn't take when the chat was opened again. False: still not.
     private func goBackToMode(_ client: any AgentChatClient) async -> Bool {
-        guard let mode = owedMode, let option = AgentPanePermissionDefault.option(in: configOptions),
-              option.choices.contains(where: { $0.value == mode }) else { owedMode = nil; return true }
+        // (No modes listed yet: it is still owed when they come.)
+        guard let mode = owedMode, let option = AgentPanePermissionDefault.option(in: configOptions) else { return true }
+        guard option.choices.contains(where: { $0.value == mode }) else { owedMode = nil; return true }
         if let updated = try? await client.setConfigOption(option.id, value: mode), !updated.isEmpty { configOptions = updated }
         onChange?(.options)
         return owedMode == nil

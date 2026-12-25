@@ -261,8 +261,13 @@ extension AgentPaneE2ETests {
         try await reopensOutOfBypass(settings: .agentDefault, mode: "default", modesLate: true, forgetsAgent: true)
     }
 
+    /// An older Aere kept the mode that never asks as the agent's default.
+    func testAReopenedChatNeverComesBackInBypassFromAnOlderAeresDefault() async throws {
+        try await reopensOutOfBypass(settings: .agentDefault, mode: "default", bypassIsKept: true)
+    }
+
     private func reopensOutOfBypass(settings: AgentPanePermissionDefault, mode: String, modesLate: Bool = false,
-                                    forgetsAgent: Bool = false) async throws {
+                                    forgetsAgent: Bool = false, bypassIsKept: Bool = false) async throws {
         AgentPanePermissionDefault.current = settings
         AgentPaneOptionsMemory.clear()
         let scratch = try makeScratch()
@@ -277,8 +282,16 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(kept)
         first.close()
         if forgetsAgent { AgentPaneOptionsMemory.clear() }
+        if bypassIsKept {
+            AgentPaneOptionsMemory.remember(AgentPaneOptionsMemory.last(for: .claude).map { option in
+                var kept = option
+                if option.category == "mode" { kept.currentValue = "bypassPermissions" }
+                return kept
+            }, for: .claude)
+        }
 
         let again = try await startHistoryChat(codex: false, resume: AgentPaneResume(id: id, cwd: scratch.folder.path, title: nil))
+        await historySend(again, "settings", expect: "mode=\(mode) ")  // the first message already isn't in the other one
         let asks = await waitUntil { AgentPanePermissionDefault.option(in: again.configOptions)?.currentValue == mode }
         XCTAssertTrue(asks, "\(String(describing: again.permissionOption?.currentValue))")
         XCTAssertEqual(again.permissionOption?.currentValue, mode)

@@ -33,9 +33,8 @@ nonisolated struct PageDownloadStarts: Equatable, Sendable {
     private(set) var next: Load?
     /// The main-frame load that was decided last. It counts (`load`) once it is allowed: one that is stopped changes nothing.
     private var decided = Load.byItself
-    /// It counts as a press only because of the press that led to the page it leaves. A page that goes on by itself, again and
-    /// again, gets no new minute.
-    private var isPassedOn = false
+    /// When the press behind it was, if the page made the load by itself afterwards: it gets no new minute.
+    private var pressedAt: TimeInterval?
     /// The main-frame load on its way.
     private(set) var load = Load.byItself
     /// The page on screen was reached by a press, and that hasn't paid for a download yet.
@@ -44,7 +43,7 @@ nonisolated struct PageDownloadStarts: Equatable, Sendable {
     private(set) var answer: Bool?
     /// The last press that paid for a download.
     private var spentPress: TimeInterval?
-    /// When the page on screen came. Times are the system's uptime, like a press's.
+    /// When the page on screen came, or the press it still lives on. Times are the system's uptime, like a press's.
     private var arrivedAt: TimeInterval = 0
     /// How long a press counts for what the page does by itself: an old click must not pay for a file an ad starts.
     static let pressCounts: TimeInterval = 60
@@ -53,7 +52,7 @@ nonisolated struct PageDownloadStarts: Equatable, Sendable {
     mutating func willLoadAddress() {
         guard next != .press else { return }
         next = .address
-        isPassedOn = false
+        pressedAt = nil
     }
 
     /// The address is on the page that is open (`#part`): nothing is loaded.
@@ -62,7 +61,7 @@ nonisolated struct PageDownloadStarts: Equatable, Sendable {
     /// A press on a link opened this tab.
     mutating func openedByPress() {
         next = .press
-        isPassedOn = false
+        pressedAt = nil
     }
 
     /// The load being decided is cancelled and made again at another address (https, a cleaned address, another Mac's).
@@ -76,7 +75,8 @@ nonisolated struct PageDownloadStarts: Equatable, Sendable {
             decided = next
         } else {
             let isPress = !history && (pressed || isUnspent(lastPress, now))
-            isPassedOn = !history && !isPress && doesArrivalPay(now)
+            let isPassedOn = !history && !isPress && doesArrivalPay(now)
+            pressedAt = isPassedOn ? arrivedAt : isPress && !pressed ? lastPress : nil
             decided = isPress || isPassedOn ? .press : .byItself
         }
     }
@@ -86,7 +86,7 @@ nonisolated struct PageDownloadStarts: Equatable, Sendable {
 
     mutating func pageDidCommit(now: TimeInterval = uptime) {
         arrivalPays = load == .press
-        if !(arrivalPays && isPassedOn) { arrivedAt = now }
+        arrivedAt = (arrivalPays ? pressedAt : nil) ?? now
         load = .byItself
         decided = .byItself
         answer = nil

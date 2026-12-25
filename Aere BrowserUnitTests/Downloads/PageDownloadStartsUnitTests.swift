@@ -44,6 +44,12 @@ final class PageDownloadStartsUnitTests: AereUnitTestCase {
             starts.pageDidCommit(now: now)
         }
         XCTAssertEqual(own(&starts, now: 110), .ask)
+        // Nor does the first reload after a click on the page.
+        var clicked = page(by: .address)
+        clicked.decides(redirect: false, history: false, pressed: false, lastPress: 10, now: 50)
+        clicked.wasAllowed()
+        clicked.pageDidCommit(now: 50)
+        XCTAssertEqual(own(&clicked, now: 90), .ask)
     }
 
     func testATypedAddressThatIsAFileStarts() {
