@@ -28,6 +28,7 @@ final class AgentChatTitleUnitTests: AereUnitTestCase {
             "fix the export button": "fix the export button",
             "Can you please find me the best deal on a mechanical keyboard under $100?": "The best deal on a mechanical keyboard under $100",
             "i want you to fix the login page. it shows an error when I sign in": "Fix the login page",
+            "With the shell, copy the bell sound into this folder": "With the shell, copy the bell sound",
             "npm test fails on the new branch since yesterday": "npm test fails on the new branch since yesterday",
         ]
         for (message, title) in titles { XCTAssertEqual(AgentChatTitle.words(of: message), title, message) }
@@ -174,6 +175,8 @@ final class AgentChatTitleUnitTests: AereUnitTestCase {
             "/Users/x/.cache/site", "/Users/x/code/site-tools", "/Applications/Site", "/Users/x/Site.app/site",
         ], for: "Site", home: home)
         XCTAssertEqual(found, ["/Users/x/Documents/site", "/Users/x/code/site-tools", "/Users/x/Documents/Old/my-site-backup"])
+        XCTAssertEqual(AgentFolderFinder.best(["/Users/x/aere-worktrees/one/two/Aere", "/Users/x/aere-worktrees", "/Users/x/code/aere"], for: "aere", home: home),
+                       ["/Users/x/code/aere", "/Users/x/aere-worktrees", "/Users/x/aere-worktrees/one/two/Aere"], "a near one before a deep one")
         XCTAssertEqual(AgentFolderFinder.best((0..<30).map { "/Users/x/site-\($0)" }, for: "site", home: home).count, AgentFolderFinder.maxFound)
     }
 }

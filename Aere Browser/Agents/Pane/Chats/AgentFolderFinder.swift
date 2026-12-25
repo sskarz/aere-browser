@@ -61,15 +61,17 @@ final class AgentFolderFinder {
         query.start()
     }
 
-    /// The likeliest first: the name itself, then names that start with the words, then the ones least deep down. Not what
-    /// programs keep for themselves.
+    /// The likeliest first: the least deep down, where a name that starts with the words counts as one folder deeper than the name
+    /// itself, and one that only has them as two. (Play-test: six "Aere" far down hid "aere-worktrees" in the home folder.) Not
+    /// what programs keep for themselves.
     nonisolated static func best(_ paths: [String], for words: String, home: String) -> [String] {
         let hidden: Set<String> = ["Library", "node_modules", "DerivedData", "Pods", "venv", "__pycache__", "build", "dist"]
         func rank(_ path: String) -> (Int, Int) {
             let name = (path as NSString).lastPathComponent
             let same = name.compare(words, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
             let starts = name.range(of: words, options: [.caseInsensitive, .diacriticInsensitive, .anchored]) != nil
-            return (same ? 0 : starts ? 1 : 2, path.split(separator: "/").count)
+            let distance = same ? 0 : starts ? 1 : 2
+            return (path.split(separator: "/").count + distance, distance)
         }
         func isTheirs(_ path: String) -> Bool {
             guard path.hasPrefix(home + "/") else { return false }

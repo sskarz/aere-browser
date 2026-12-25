@@ -56,8 +56,8 @@ nonisolated enum AgentChatTitle {
         for word in words.map(site) {
             guard title.count < maxWords, (title + [word]).joined(separator: " ").count <= maxWordCharacters else { isCut = true; break }
             title.append(word)
-            // One sentence, or as much of it as says something.
-            if title.count > 2, let end = word.last, ".,?!;:".contains(end) { break }
+            // One sentence, or as much of it as says something ("With the shell," doesn't yet).
+            if let end = word.last, title.count > (",;:".contains(end) ? 3 : 2), ".,?!;:".contains(end) { break }
         }
         if isCut { while title.count > 2, let last = title.last, loose.contains(last.lowercased()) { title.removeLast() } }
         let text = title.joined(separator: " ").trimmingCharacters(in: CharacterSet(charactersIn: isAsked ? " .,;:!" : " .,;:!?"))
