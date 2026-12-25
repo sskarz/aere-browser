@@ -338,6 +338,7 @@ struct SetupCard: View {
             } else { ForEach(all, id: \.self) { line($0) } }
         }
         if looks, options.isEmpty { LoopMark(side: 24).frame(maxWidth: .infinity, minHeight: 92).accessibilityLabel("Loading").transition(.inTurn) }
+        if chat == nil, !looks, app.isSignedOut(app.addressee) { nothing("Sign in on your Mac").transition(.inTurn) }
         ForEach(options.sorted { Self.place(of: $0) < Self.place(of: $1) }) { option in
             Group {
                 if option.kind == "thought_level", option.offered.count > 1 { ThinkLine(option: option) { pick($0, for: option) } }
@@ -390,10 +391,10 @@ struct SetupCard: View {
         row(app.name(of: to), isPicked: app.addressee == to) { WhoMark(to: to, side: 22) } action: { choose(to) }
     }
 
-    /// Nothing more to pick then: that was all.
+    /// Without more to pick or to say that was all.
     private func choose(_ to: Addressee) {
         withAnimation(.fade) { app.address(to) }
-        if app.options(of: to).isEmpty, !app.looksForOptions(of: to) { close() }
+        if app.options(of: to).isEmpty, !app.looksForOptions(of: to), !app.isSignedOut(to) { close() }
     }
 
     /// An option with many choices: its page.

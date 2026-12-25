@@ -30,7 +30,7 @@ struct Composer: View {
                         .padding(.horizontal, 17).padding(.top, 14).padding(.bottom, 6).frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(.rect).onTapGesture { isFocused = true }
                     HStack(alignment: .bottom, spacing: 0) {
-                        SetupChips(name: to == nil ? looks ? "" : link.map(app.isWithoutAgents) == true ? "Sign in on your Mac" : "Pick an agent" : app.name(of: to), options: options, setup: $app.setup) { if let to { WhoMark(to: to) } else if looks { LoopMark(side: 17) } }
+                        SetupChips(name: to == nil ? looks ? "" : link.map(app.isWithoutAgents) == true ? "Sign in on your Mac" : "Pick an agent" : app.isSignedOut(to) ? "Sign in to \(app.name(of: to))" : app.name(of: to), options: options, setup: $app.setup) { if let to { WhoMark(to: to) } else if looks { LoopMark(side: 17) } }
                             .disabled(to == nil && (looks || link.map { app.addressees(on: $0).isEmpty } != false))
                             .padding(.leading, 7)
                         Spacer(minLength: 4)

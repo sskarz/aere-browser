@@ -224,7 +224,13 @@ final class AppModel {
     var addressee: Addressee? {
         let all = shown.links.flatMap { addressees(on: $0) }
         if let picked = message.addressee, all.contains(picked) || !message.isEmpty { return all.contains(picked) ? picked : nil }
-        return last.flatMap { all.contains($0) ? $0 : nil } ?? all.first
+        return last.flatMap { all.contains($0) ? $0 : nil } ?? all.first { !isSignedOut($0) } ?? all.first
+    }
+
+    /// Its Mac found it so. It may be out of date, so a message can be sent all the same.
+    func isSignedOut(_ to: Addressee?) -> Bool {
+        guard case .agent(let mac, let kind)? = to, options(of: to).isEmpty else { return false }
+        return shown[mac]?.agents?.contains { $0.kind == kind && $0.isSignedOut == true } == true
     }
 
     /// The Mac a new chat runs on.
