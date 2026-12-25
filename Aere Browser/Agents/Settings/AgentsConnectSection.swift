@@ -80,6 +80,7 @@ final class AgentsConnectSection: AgentsSectionView {
     private var toolsButtons: [AereAgent: ScribbleNSButton] = [:]
     private let keyed = KeyedItemList(markIdentifier: "aere.settings.agents.agentFocusMark")
     /// Looks for the agents again (what "Agent programs on this Mac" did).
+    /// The page puts it at the end of the block's heading line.
     let refreshButton: ScribbleNSButton
     /// (Agents redesign PR 1) How many services "Your own keys" holds, for OpenCode's line (nil: not read yet).
     var openCodeServices: Int? { didSet { if openCodeServices != oldValue { render() } } }
@@ -117,7 +118,7 @@ final class AgentsConnectSection: AgentsSectionView {
         AgentsLayout.wrap(unavailableLabel)
         AgentsLayout.wrap(messageLabel)
         AgentsLayout.expose(messageLabel, "aere.settings.agents.connectMessage", value: "")
-        [refreshButton, unavailableLabel, messageLabel].forEach(addSubview)
+        [unavailableLabel, messageLabel].forEach(addSubview)
         for agent in AereAgent.allCases {
             let raw = agent.rawValue
             let name = ScribbleLabels.body(agent.displayName, size: 13, swatch: .ink, weight: .semibold)
@@ -696,6 +697,7 @@ final class AgentsConnectSection: AgentsSectionView {
         keyed.update { available ? AereAgent.allCases.compactMap { rowViews[$0] } : [] }
         refreshButton.isHidden = !available
         AgentsLayout.setControls(in: self, enabled: agentsOn)
+        refreshButton.isEnabled = agentsOn
         // An agent that isn't here is drawn faded, as in the Agent pane (after setControls, which resets alpha).
         if agentsOn {
             for agent in AereAgent.allCases {
@@ -723,12 +725,6 @@ final class AgentsConnectSection: AgentsSectionView {
 
     private func plan(width: CGFloat, apply: Bool) -> CGFloat {
         var y = headerBlock(width: width, apply: apply)
-        let refresh = refreshButton.isHidden ? .zero : refreshButton.intrinsicContentSize
-        if apply {
-            // Right edge of the page's other buttons ("+ Add a service") and the keys table.
-            refreshButton.frame = NSRect(x: width - refresh.width, y: y, width: refresh.width, height: refresh.height)
-        }
-        y += refresh.height + 6
         if !hasConnector {
             let height = AgentsLayout.height(of: unavailableLabel, width: width)
             if apply { unavailableLabel.frame = NSRect(x: 0, y: y, width: width, height: height) }

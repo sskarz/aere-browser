@@ -19,7 +19,7 @@ extension SettingsTabsE2ETests {
         let sections = [
             "about": "versionLabel buildLabel autoUpdateToggle autoInstallToggle autoUpdateNote checkForUpdatesButton offerBugReportsToggle "
                 + "bugReportsNote reportBugButton",
-            "general": "defaultBrowserButton importButton profilesButton replayOnboardingButton autoBackupToggle "
+            "general": "defaultBrowserButton defaultBrowserNote importButton profilesButton replayOnboardingButton autoBackupToggle "
                 + "backupStatusLabel backupNowButton restoreBackupButton handoffToggle spotlightToggle spotlightOpenTabsToggle "
                 + "tipsMode showTipsAgainButton learnAereButton",
             "appearance": "sidebarOnRightToggle resetSidebarWidthButton showEaselButtonToggle reduceMotionToggle refreshRateToggle",

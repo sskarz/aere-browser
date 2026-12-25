@@ -112,7 +112,7 @@ final class AgentsSettingsPageView: SettingsFormView {
         mainGroups = [
             SettingsGroupView([SettingsRowView(rowID: "aere.settings.agents.enabled", label: "Let AI agents use Aere", notes: [noteLabel],
                                                controls: [enabledToggle])]),
-            SettingsGroupView("Your agents", [AgentsSectionBox(connect, words: AereAgent.allCases.map(\.displayName) + ["ChatGPT plan", "Sign in"])]),
+            SettingsGroupView("Your agents", accessory: connect.refreshButton, [AgentsSectionBox(connect, words: AereAgent.allCases.map(\.displayName) + ["ChatGPT plan", "Sign in"])]),
             SettingsGroupView("Your own keys", [AgentsSectionBox(keys, words: AgentKeyService.allCases.map(\.title) + ["API key", "Add a service"])]),
             permissions,
             SettingsGroupView([moreRow]),
