@@ -44,7 +44,8 @@ refused before safety is asked, so no card comes up for it (#1478).
   the person's own pages can't be steps, and a batch stays on one tab. A step whose element comes up later, or that finds a page with more rules
   than the site's grant, is authorized again at its turn (2336). When the page moves to another site the batch stops (#1676).
 - **`navigate`** is an error when the gate refused the load or a hop (#1481). Once the address itself has opened, a later refusal is about
-  the page's own doing and doesn't fail the call (#1706). While a card about the tab is up it waits, and that time isn't counted.
+  the page's own doing and doesn't fail the call (#1706). While a card about the tab is up it waits,
+  and up to 10 minutes of that aren't counted.
 - **`run` is off** for every session: a script could fill a password field or press anything (#1484). Only the person can allow it, per
   session, in Settings ▸ AI Agents ("Allow run…"); it then still needs act on the site. Never on a lent tab or a checkout.
 
@@ -100,8 +101,8 @@ refused before safety is asked, so no card comes up for it (#1478).
 
 **Every call** (`authorize`):
 
-- Reading, waiting, screenshots, logs and scrolling need read on the page's origin; clicking, typing, dragging and keys need act. An element
-  in a frame needs the same on the frame's origin. A frame without a readable origin is refused.
+- Reading, waiting, screenshots, logs and scrolling need read on the page's origin; clicking, hovering, typing, dragging and keys need act. An
+  element in a frame needs the same on the frame's origin. A frame without a readable origin is refused.
 - **Text of frames that aren't allowed never reaches the agent:** the session gives the driver its readable origins before every tool that
   answers with page text, and for console and network (#1674).
 - **An allowed child frame's script checks its own origin before anything else** and answers that the frame has gone when it is on
@@ -115,7 +116,8 @@ refused before safety is asked, so no card comes up for it (#1478).
 
 **Strict mode** (`AgentStrictMode`; Settings ▸ AI Agents, "Block other sites on agents’ pages", off by default): a content rule list blocks
 what agents' pages load from other sites, except origins the session holds. Open sessions follow the switch at once, and it is checked again
-before each step. The list is made anew when a grant is added and put back whenever the tab's lists are set up. Never on the person's own tab,
+before each step. The list is made anew when a grant is added or removed and put back whenever the tab's lists are set up; without it the step is
+refused (#2444). Never on the person's own tab,
 unless lent. The format has no "or": one rule per origin, or the whole list fails (#1487).
 
 ## Hard blocks
@@ -157,7 +159,8 @@ Allow, never Always. No grant covers it. The rules are in `AgentSafety+Checkout.
 `--agent-grant-origins=<origin>,…` allows sites for one launch, so that `tools/agent-bench` runs without a person (`AgentLaunchGrants.swift`).
 
 - Only in Dev builds (`AERE_DEV`) whose bundle id is the Dev, bench or a play-test copy. The release script refuses an app that has the switch.
-- Only `http(s)://` with `127.0.0.1`, `localhost` or `[::1]` and a port; at most 16. One bad entry, or the switch given twice, refuses all.
+- Only `http(s)://` with `127.0.0.1`, `localhost` or `[::1]`, the port optional; at most 16. One bad entry, or the switch given
+  twice, refuses all.
 - Only for the one Connect key that is answered "Always" at launch, while it stays so. With none or several the switch is refused.
 - In memory only. It isn't in Settings, and Forget This Site doesn't take it. A redirect never carries it on.
 - Read and act, after the hard blocks: fields, watch mode, private windows, checkouts, downloads and uploads stay as they are. It also answers
@@ -186,8 +189,9 @@ Right-click a tab ▸ **Let an Agent Use This Tab** ▸ the agent. It gets read 
 
 `agent_audit` has a row for each call and each decision of the gate, refused ones too. `AgentAuditText` alone words it: lengths and kinds
 (`type b7 len=12 field=text`), addresses without query, fragment or user name. Never typed text, a file's folder or an element's name. Decisions:
-`allowed` (with a reason or `;failed:<code>`), `denied:<why>`, `asked:<answer>`. Rows go after 30 days, with their profile, with Clear all in Settings
-or with Clear Browsing Data.
+`allowed` (with a reason or `;failed:<code>`), `denied:<why>`, `asked:<answer>`. `<why>` is the error's own message, cut short: a `navigate`
+address without a scheme is quoted there as the agent gave it, query included. Rows go after 30 days,
+with their profile, with Clear all in Settings or with Clear Browsing Data.
 
 ## Review round (2026-12-11): fields
 
@@ -209,13 +213,12 @@ Attacks that worked once, and the rule each left:
 
 Held when attacked: quotes and direction characters in dialogs, console entries sent in another frame's name, `about:blank` and `srcdoc` children
 (they have their parent's origin), sandboxed frames (no origin, so left out), keys while a child frame has the focus on a secret field.
+A worker's console and requests never reach the agent (from reading, not run).
 
 ## Gaps
 
 Pages and fields:
 
-- **`select` can set a card's end date.** On a date-like input that counts as a card field (`<input type="month" autocomplete="cc-exp">`) neither
-  `authorize` nor the driver's `doSelect` asks what kind of field it is; `type` and `fill` do. A `<select>` never counts as a secret field.
 - **Named keys go where the focus is.** Tab, Enter, Space and arrows need act on the page's origin only: Tab can move into a frame of another
   site without a grant, and Enter press its button. A fix needs the driver to report the focused frame's origin at the press.
 - A card or code field that only CSS or a picture labels counts as text. So does the text of an editable table cell or list item (#1672; from reading).
@@ -225,11 +228,7 @@ Pages and fields:
   address, or whose confirmation has none of the known words, could place a second order within one pass. A sign-in of over 5 minutes before
   the checkout opens, or a move to another host, asks again.
 
-Strict mode (from reading):
-
-- It fails open: when the list can't be made, the step goes on without it and nobody is told. The next step tries again.
-- "Other site" is WebKit's third party: hosts of the same registrable domain always load. A site removed in Settings stays in a running session's
-  list until the list is made anew.
+Strict mode: "other site" is WebKit's third party, so hosts of the same registrable domain always load (from reading).
 
 Consent and connection (known since the review of 2026-12-11):
 

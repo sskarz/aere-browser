@@ -351,6 +351,21 @@ extension AgentSafetyE2ETests {
         AereSettings.shared.setAgentsStrict(false)
         await safety.followStrictSetting(session)
         XCTAssertFalse(safety.strict.isEnabled(session.id))
+
+        // On again, but WebKit refuses the list: the step stops instead of going on unprotected.
+        AereSettings.shared.setAgentsStrict(true)
+        safety.strict.makeRules = { _ in "no list" }
+        do {
+            _ = try await safety.authorizeNavigation(to: urlA("/safety/pixel-page"), in: rig.tab, session: session)
+            XCTFail("a step without strict mode's list")
+        } catch {
+            XCTAssertEqual((error as? AgentError)?.code, .blocked, "\(error)")
+        }
+        safety.strict.makeRules = { AgentStrictMode.rulesJSON(grantedOrigins: $0) }
+        _ = try await safety.authorizeNavigation(to: urlA("/safety/pixel-page"), in: rig.tab, session: session)
+        XCTAssertTrue(safety.strict.isReady(session.id), "the next step makes it")
+        AereSettings.shared.setAgentsStrict(false)
+        await safety.followStrictSetting(session)
         await load("pixel3")
         XCTAssertEqual(hits("pixel3"), 1, "off again: nothing is blocked")
     }

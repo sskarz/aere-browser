@@ -9,7 +9,7 @@
 //  Gate rules (docs/features/m18-agent-safety.md "Enforcement"):
 //    a shop's checkout (main frame)   : the person's OK for this order, else ask the user (AgentSafety+Checkout.swift)
 //    main frame navigation / GET form : hard blocks, then read on the destination, else ask the user (card)
-//    redirect                         : hard blocks, then read on the destination, else DENY (no card)
+//    redirect                         : hard blocks, then read on the destination, else ask the user (card)
 //    pop-up / new tab                 : hard blocks, then read on the destination, else DENY; the child joins the session
 //    POST (any kind)                  : act on the DESTINATION origin (a cross-origin POST is an act there, even when the
 //                                       page has act); read-only destinations ask for act, others are denied
@@ -41,7 +41,7 @@ extension AgentSafety {
         if !isCheckout, let reason = AgentHardBlocks.reason(for: url) { throw Self.blocked(reason) }
         if let reason = guestRefusal(url, session: session) { throw Self.blocked(reason) }
         guard let origin = AgentOrigin.string(of: url) else { return .notNeeded }  // about:blank
-        await followStrictSetting(session)
+        try await followStrictSettingOrStop(session)
         if let tab { strict.attach(tab, session: session.id) }
         return try await ensure(origin: origin, needed: .read, tab: tab, session: session, tool: .navigate, leasing: !isCheckout,
                                 lentTab: lentKey(tab), checkout: isCheckout ? .opening : nil)
@@ -67,7 +67,7 @@ extension AgentSafety {
             break
         }
         guard let needed = Self.neededLevel(for: step.tool) else { return .notNeeded }
-        await followStrictSetting(session)
+        try await followStrictSettingOrStop(session)
         // (Lend a tab, review) Only that lent tab's grants count on a tab the person lent (`lentKey`).
         let lent = lentKey(tab)
         if step.tool == .run, lent != nil {
@@ -135,7 +135,7 @@ extension AgentSafety {
                     break
                 }
                 fieldKinds[tab.id, default: [:]][ref] = target.fieldKind
-                if types, [.password, .card, .oneTimeCode].contains(target.fieldKind) {
+                if types || step.tool == .select, [.password, .card, .oneTimeCode].contains(target.fieldKind) {
                     throw AgentError.sensitiveField
                 }
                 guard let frame = target.frameOrigin.flatMap(AgentOrigin.normalized) else {

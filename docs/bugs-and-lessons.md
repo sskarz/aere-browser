@@ -6749,3 +6749,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** For an allowed child frame the script itself compares `self.origin` with the allowed ones before anything else, and answers that the frame has gone.
 - **Verification:** `testAFrameThatWentOnToAnotherSiteIsNotReadAsTheOldOne`.
 - **Lesson:** Check where a call lands in the call itself, not beside it.
+
+### 2444. `select` could set a card's end date, and strict mode went on without its list (2026-12-24)
+- **Area:** Agent safety
+- **Symptom:** Found by reading, never seen: an agent could fill in `<input type="month" autocomplete="cc-exp">`, and a step ran unprotected when WebKit refused strict mode's list. A site removed in Settings stayed in that list.
+- **Root Cause:** Only `type` and `fill` asked what kind of field it is. The list's failure was noted for tests and otherwise dropped.
+- **Files / Symbols:** `AgentDriver.doSelect`, `AgentSafety.authorize`, `followStrictSettingOrStop`, `removeStoredGrant`, `kindOf` in `AgentTargetScript`.
+- **Fix / Mitigation:** `select` asks too, in the policy and right before it writes. Without a list the step is refused. A date with a day in it that only says "expires" (a passport) isn't a card field any more.
+- **Verification:** `testSelectNeverSetsACardsEndDate`, `testStrictModeBlocksThirdPartyRequestsExceptGrantedOrigins`.
+- **Lesson:** A rule about what may be written belongs to every tool that writes. A protection that can't start must stop the work, not the protection.

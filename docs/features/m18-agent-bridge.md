@@ -61,8 +61,8 @@ The helper's first line is a hello, and Aere answers `{"ready":true}` or `{"erro
   are in the header of `aere/main.swift`; the one that names another program to start exists only in Debug builds (#1667).
 - **`aere mcp` without Aere,** or when Aere refuses it, is a small MCP server with no tools whose instructions and errors say why.
   In MCP mode stdout carries only MCP lines; everything else goes to stderr.
-- **Exit codes** of a command: 0 fine, 1 the tool failed, 2 not allowed, 3 Aere can't be reached or ended the connection, 64 wrong
-  usage (nobody is asked).
+- **Exit codes** of a command: 0 fine, 1 the tool failed (also a site the person refused, or a blocked page), 2 the agent itself
+  isn't let in or Agents are off, 3 Aere can't be reached or ended the connection, 64 wrong usage (nobody is asked).
 
 ## Who an agent is
 
@@ -117,8 +117,9 @@ session), Always, Deny.
 
 - **Everything a page wrote stands in `<untrusted nonce="…">`,** with a new random nonce per block, so a page can't close the block.
   That includes tab titles, addresses, console lines, change lists and the title in `navigate`'s answer (#1536, #1574), and the
-  values in the command line's `--json`. Only Aere's own lines are outside. A new kind of answer needs the same
-  (`AgentBridgeFormat`).
+  values in the command line's `--json`. Only Aere's own lines are outside; an element's name, a dialog's
+  text or a file name inside one of them is cleaned and cut to one line (#1673, m18-agent-safety.md). A new kind of answer needs
+  the same (`AgentBridgeFormat`).
 - A read of over 12,000 characters, and a picture from the old `screenshot` tool, come as a `resource_link` for `resources/read`,
   unless `inline` is true. `browser_act screenshot` answers with the picture. A connection keeps its own last 8 resources, 16 MiB
   together.
@@ -194,7 +195,8 @@ launch.
 ### Disconnect
 
 - Takes out the `aere` entry, Aere's skills (`aere`, `aere-projects`, `aere-artifacts`) and both keys, after a question. It changes
-  nothing when it can't read the file for sure, or when the entry runs something that isn't Aere's.
+  nothing when it can't read the file for sure. An `aere` entry that runs something else is the person's own and always stays;
+  only what Aere left beside it (a skill, a key) goes, with "Remove What Aere Added…".
 - **Skills:** a text Aere shipped is deleted, one the person changed goes to the Trash. A changed skill text needs its SHA-256 in
   `AgentSkillVersions`.
 - **It stays disconnected** (`aere.agents.disconnected`): nothing automatic adds it again until Connect is pressed. Chats in Aere
@@ -268,5 +270,6 @@ What a program of the same user can and can't do.
 - A test that installs a fake driver puts the old one back, not nil (#1584). Prove an action by what the page or server saw, not the
   reply (#1586).
 - Read a child's output with a `readabilityHandler`: a blocking read stops Aere too, in the same process (#1538).
-- **Not tested:** starting the real app from the helper (a script stands in), the path rule for builds without a team, a Release
+- **Not tested:** an allowed upload, downloads, dialogs, frames of other sites, `network`, `scroll` and `handoff` through the bridge
+  with the real driver; starting the real app from the helper (a script stands in), the path rule for builds without a team, a Release
   build's signature.

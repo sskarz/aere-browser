@@ -691,7 +691,11 @@ extension AgentDriver {
         }
         let target = try await locate(ref, ctx: ctx, scroll: true, hit: false)
         switch target.kind {
-        case .select, .value:
+        case .select:
+            return try await setValue(ctx, target, values: values)
+        case .value:
+            // A card's end date can be a month field.
+            try await refuseIfSecret(target, ctx: ctx)
             return try await setValue(ctx, target, values: values)
         case .file:
             return try await upload(ctx, target: target, paths: values)
