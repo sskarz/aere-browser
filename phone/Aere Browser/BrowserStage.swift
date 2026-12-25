@@ -307,7 +307,7 @@ private struct StageParts: View {
                     .allowsHitTesting(!model.isFinding)
                     .transition(.opacity)
             }
-            PageCard(layout: layout, corner: camera, frame: card, lift: lift, isBeside: isBeside, drag: pull)
+            PageCard(layout: layout, corner: camera, frame: card, lift: lift, isBeside: isBeside, hasTabsBeside: room > 0, drag: pull)
                 .accessibilityHidden(isCovered)
             Veil(isOn: isCovered) { model.leaveSearch() }
             Notes(bottom: layout.size.height - bar.minY + 12 + (model.isLifted && side == 0 && layout.hasTray && !layout.isLow ? StageLayout.tray + 14 : 0), bar: bar, size: layout.size)
@@ -315,7 +315,7 @@ private struct StageParts: View {
                 .gesture(pull)
             Lesson(layout: layout, bar: bar)
         }
-        .animation(Feel.panel.moving(isCalm), value: side)
+        .animation(Feel.page.moving(isCalm), value: side)
         .animation(Feel.far.moving(isCalm), value: kind)
         .animation(Feel.quiet.moving(isCalm), value: stage.heights)
         .animation(Feel.quiet.moving(isCalm), value: layout.hasTray)
@@ -514,6 +514,8 @@ private struct PageCard: View {
     let frame: CGRect
     let lift: Double
     let isBeside: Bool
+    /// The tabs come beside it and go.
+    let hasTabsBeside: Bool
     let drag: FingerPan
     @Environment(BrowserModel.self) private var model
     @Environment(BrowserStage.self) private var stage
@@ -525,14 +527,15 @@ private struct PageCard: View {
         // On its side the card is higher than the page would be in it: then it shows less of its width. With no page there is nothing to keep as it is.
         let isEmpty = model.page == nil, scale = isEmpty ? 1 : max(frame.width / max(1, whole.width), frame.height / max(1, whole.height))
         let away = CGSize(width: layout.safe.leading * (isBeside || isEmpty ? 0 : 1), height: model.page?.isCornerFree == true && corner != nil ? 0 : (corner?.size.height ?? layout.safe.top) * 0.75)
+        let isWeb = hasTabsBeside && model.page != nil && model.page?.problem == nil
         ZStack(alignment: .topLeading) {
             CheckerPaper().clipShape(shape).offset(x: 5, y: 5).opacity(min(1, max(0, lift * 2 - 0.6)))
             PageScreen(layout: layout, corner: isBeside && corner?.isLeading == true ? nil : corner)
                 .frame(width: isEmpty ? frame.width : whole.width, height: isEmpty ? frame.height + away.height * lift : whole.height)
                 // Beside the tabs or without them, the page has its new width at once, and is drawn as wide as the card is by then: with a new width
                 // for every frame WebKit would still be at it when the card has long stopped.
-                .transaction(value: whole.width) { if !isEmpty { $0.animation = nil } }
-                .modifier(AsWideAs(card: whole.width, whole: whole.width))
+                .transaction(value: whole.width) { if isWeb { $0.animation = nil } }
+                .modifier(AsWideAs(isOn: isWeb, card: whole.width, whole: whole.width))
                 .scaleEffect(scale, anchor: .topLeading)
                 // Lifted, what was behind the clock is out of the card. (Beside a Duo's camera is the page's header.)
                 .offset(x: -away.width * lift * scale, y: -away.height * lift * scale)
@@ -558,6 +561,7 @@ private struct PageCard: View {
 
 /// `card` moves, `whole` is where it ends.
 nonisolated private struct AsWideAs: GeometryEffect {
+    let isOn: Bool
     var card: CGFloat
     let whole: CGFloat
     var animatableData: CGFloat {
@@ -565,7 +569,7 @@ nonisolated private struct AsWideAs: GeometryEffect {
         set { card = newValue }
     }
     func effectValue(size: CGSize) -> ProjectionTransform {
-        let scale = whole > 0 ? card / whole : 1
+        let scale = isOn && whole > 0 ? card / whole : 1
         return ProjectionTransform(CGAffineTransform(scaleX: scale, y: scale))
     }
 }

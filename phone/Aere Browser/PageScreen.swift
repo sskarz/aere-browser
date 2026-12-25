@@ -124,6 +124,7 @@ private struct WebHolder: UIViewRepresentable {
         let web = page.web
         if web.superview !== room {
             room.subviews.forEach { $0.removeFromSuperview() }
+            room.isNew = true
             room.addSubview(web)
         }
         let isCalm = context.environment.accessibilityReduceMotion
@@ -143,20 +144,24 @@ private struct WebHolder: UIViewRepresentable {
 private final class WebRoom: UIView {
     var arrange: (WebRoom) -> Void = { _ in }
     private var turning: NSKeyValueObservation?
-    /// The page as it was, over the page that WebKit still lays out for another width.
+    /// The page as it was, over the page that WebKit still lays out for another width. `cover` has all of the room: scaled down, the picture ends above its bottom.
+    private var cover: UIView?
     private var picture: UIView?
     private var pictured = CGSize.zero
     private var turn = 0
     private var began = Date.distantPast
     private var isGrowing = false
+    /// The page wasn't on screen here yet.
+    var isNew = true
 
     /// The tabs come beside the page, or go: WebKit takes its time for the new width. Until then what was there is as wide as the page will be
     /// (`AsWideAs` makes both as wide as the card is at the moment), and then goes over into it. Nil: nothing to wait for.
-    func keepPicture(of web: UIView, isCalm: Bool) -> Int? {
-        let old = web.frame.size, new = bounds.size
+    func keepPicture(of web: WKWebView, isCalm: Bool) -> Int? {
+        let old = web.frame.size, new = bounds.size, wasNew = isNew
+        if new.width > 0 { isNew = false }
         guard old != new else { return nil }
         // (Folded or turned, iOS has its own way from one to the other.)
-        guard window != nil, new.width > 0, old.width > 0, abs(old.height - new.height) < 1, let picture = picture ?? web.snapshotView(afterScreenUpdates: false) else {
+        guard !wasNew, window != nil, new.width > 0, old.width > 0, abs(old.height - new.height) < 1, let picture = picture ?? web.snapshotView(afterScreenUpdates: false) else {
             forgetPicture()
             return nil
         }
@@ -165,35 +170,39 @@ private final class WebRoom: UIView {
         isGrowing = new.width > old.width
         UIView.performWithoutAnimation {
             if self.picture == nil {
-                self.picture = picture
-                pictured = old
-                picture.isUserInteractionEnabled = false
-                picture.accessibilityElementsHidden = true
+                let cover = UIView()
+                cover.backgroundColor = web.underPageBackgroundColor
+                cover.isUserInteractionEnabled = false
+                cover.accessibilityElementsHidden = true
+                cover.addSubview(picture)
+                (self.cover, self.picture, pictured) = (cover, picture, old)
             }
             // (Back again halfway: it is that page once more, in its own size.)
-            let scale = isCalm ? 1 : new.width / pictured.width
-            picture.layer.removeAllAnimations()
-            picture.alpha = 1
+            // (With less motion it stays as it is, unless that left a part of the card empty.)
+            let scale = isCalm && new.width < pictured.width ? 1 : new.width / pictured.width
+            cover?.layer.removeAllAnimations()
+            cover?.alpha = 1
+            cover?.frame = bounds
             picture.frame = CGRect(x: 0, y: 0, width: pictured.width * scale, height: pictured.height * scale)
-            addSubview(picture)
+            if let cover { addSubview(cover) }
         }
         return turn
     }
 
     /// WebKit has drawn it, or takes too long.
     func showPage(_ asked: Int, isCalm: Bool) {
-        guard asked == turn, let picture, picture.layer.animationKeys()?.isEmpty != false else { return }
+        guard asked == turn, let cover, cover.layer.animationKeys()?.isEmpty != false else { return }
         // While the card grows, the new page isn't as high as the card before the end.
         let wait = isCalm ? 0 : max(0, (isGrowing ? 0.16 : 0.04) + began.timeIntervalSinceNow)
-        UIView.animate(withDuration: isCalm ? 0.14 : 0.2, delay: wait, options: [.curveEaseInOut, .allowUserInteraction]) { picture.alpha = 0 } completion: { [weak self] _ in
+        UIView.animate(withDuration: isCalm ? 0.14 : 0.2, delay: wait, options: [.curveEaseInOut, .allowUserInteraction]) { cover.alpha = 0 } completion: { [weak self] _ in
             if let self, asked == turn { forgetPicture() }
         }
     }
 
     private func forgetPicture() {
         turn += 1
-        picture?.removeFromSuperview()
-        picture = nil
+        cover?.removeFromSuperview()
+        (cover, picture) = (nil, nil)
     }
 
     override func layoutSubviews() {
