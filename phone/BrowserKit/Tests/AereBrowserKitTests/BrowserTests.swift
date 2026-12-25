@@ -396,4 +396,14 @@ struct ReadingTests {
         #expect(!PhonePageRules.isDark(red: 1, green: 1, blue: 1))
         #expect(!PhonePageRules.isDark(red: 0.92, green: 0.58, blue: 0.46))
     }
+
+    @Test func anArticleRunsTheWayMostOfItsLettersDo() {
+        #expect(PhonePageRules.isRightToLeft("حارس المنارة"))
+        #expect(PhonePageRules.isRightToLeft("שומר המגדלור"))
+        #expect(PhonePageRules.isRightToLeft("iPhone: كان حارس المنارة القديم ينزل إلى الماء كل صباح"))
+        #expect(!PhonePageRules.isRightToLeft("The word حارس means keeper"))
+        #expect(!PhonePageRules.isRightToLeft("灯台守"))
+        #expect(!PhonePageRules.isRightToLeft("2026"))
+        #expect(!PhonePageRules.isRightToLeft(""))
+    }
 }

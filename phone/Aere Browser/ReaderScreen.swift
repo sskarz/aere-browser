@@ -25,18 +25,22 @@ struct ReaderScreen: View {
 
     var body: some View {
         let sentence = spoken
+        // The article's way, whatever the phone's is. (The × stays where it always is.)
+        let way: LayoutDirection = PhonePageRules.isRightToLeft(([content.title] + content.blocks.prefix(8).map(\.text)).joined(separator: " ")) ? .rightToLeft : .leftToRight
         ScrollViewReader { reader in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
                     HStack(alignment: .top, spacing: 10) {
-                        Text(content.title).font(.display).fontDesign(.serif).accessibilityAddTraits(.isHeader).frame(maxWidth: .infinity, alignment: .leading)
+                        Text(content.title).font(.display).fontDesign(.serif).accessibilityAddTraits(.isHeader).frame(maxWidth: .infinity, alignment: .leading).environment(\.layoutDirection, way)
                         Button { page.closeReader() } label: { PenMark(.close, side: 19).frame(width: 44, height: 44) }.buttonStyle(.press).accessibilityLabel("Close Reader")
                     }
-                    if !content.byline.isEmpty { Text(content.byline).font(.small).soft() }
+                    if !content.byline.isEmpty { Text(content.byline).font(.small).soft().frame(maxWidth: .infinity, alignment: .leading).environment(\.layoutDirection, way) }
                     ForEach(Array(content.blocks.enumerated()), id: \.offset) { index, block in
                         line(block, sentence.flatMap { $0.block == index ? $0.range : nil }).id(index)
                             // (The app's own rounded letters go before what a font says itself.)
                             .fontDesign(.serif)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .environment(\.layoutDirection, way)
                     }
                 }
                 .textSelection(.enabled)
