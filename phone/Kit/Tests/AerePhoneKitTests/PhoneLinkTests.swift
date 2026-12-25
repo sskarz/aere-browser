@@ -538,7 +538,7 @@ final class PhoneLinkTests: XCTestCase {
         XCTAssertEqual(link.plainChats?.map(\.id), [id, old.id])
         XCTAssertEqual(link.thread(id)?.agentName, "Codex")
         XCTAssertEqual(link.thread(id)?.group, "working")
-        await wait("asked") { mac.requests.contains { if case .newChat(_, id, nil, "codex", "Water the ferns\nevery day") = $0 { true } else { false } } }
+        await wait("asked") { mac.requests.contains { if case .newChat(_, id, nil, "codex", "Water the ferns\nevery day", nil) = $0 { true } else { false } } }
         try? await Task.sleep(for: .milliseconds(30))
         XCTAssertFalse(link.gone.contains(id), "it is only on its way")
 
@@ -552,7 +552,7 @@ final class PhoneLinkTests: XCTestCase {
         mac[\.plain] = []
         link.wake()
         await wait("on") { link.isFresh }
-        func starts() -> [String] { mac.requests.compactMap { if case .newChat(_, _, _, _, let text) = $0 { text } else { nil } } }
+        func starts() -> [String] { mac.requests.compactMap { if case .newChat(_, _, _, _, let text, _) = $0 { text } else { nil } } }
         mac[\.refusal] = "No agent is ready on that Mac."
         let id = link.startChat(agent: nil, text: "Hello")
         await wait("refused") { link.undelivered.first?.problem == "No agent is ready on that Mac." }
@@ -605,7 +605,7 @@ final class PhoneLinkTests: XCTestCase {
         mac[\.plain] = []
         link.wake()
         await wait("on") { link.isFresh }
-        func starts() -> [String] { mac.requests.compactMap { if case .newChat(_, _, _, let agent, let text) = $0 { "\(agent ?? "any"): \(text)" } else { nil } } }
+        func starts() -> [String] { mac.requests.compactMap { if case .newChat(_, _, _, let agent, let text, _) = $0 { "\(agent ?? "any"): \(text)" } else { nil } } }
         mac[\.refusal] = "No agent is ready on that Mac."
         let id = link.startChat(agent: "codex", text: "Hello")
         await wait("refused") { link.undelivered.count == 1 }
@@ -635,5 +635,92 @@ final class PhoneLinkTests: XCTestCase {
         link.wake()
         await wait("again") { link.isFresh }
         XCTAssertNil(link.plainChats)
+    }
+
+    // MARK: What can be picked
+
+    private func offered(_ model: String = "opus") -> [RemoteOption] {
+        [RemoteOption(id: "model", name: "Model", kind: "model", value: model, choices: [.init(value: "opus", name: "Opus"), .init(value: "haiku", name: "Haiku")]),
+         RemoteOption(id: "mode", name: "Mode", kind: "mode", value: "auto", choices: [.init(value: "auto", name: "Auto"), .init(value: "never", name: "Never asks", onlyThere: true)])]
+    }
+
+    @MainActor func testANewChatIsSetUpHere() async throws {
+        let mac = FakeMac(), keys = InMemoryPhoneKeys(), link = known(mac, keys: keys)
+        mac[\.plain] = []
+        mac[\.agents] = [RemoteAgent(kind: "claude", name: "Claude Code")]
+        mac[\.options] = ["claude": offered()]
+        mac[\.folders] = RemoteFolders(path: "/Users/me", recent: [.init(path: "/Users/me/app", name: "app", isGit: true)], folders: [])
+        XCTAssertFalse(link.takesPicks)
+        let nothing = await link.folders()
+        XCTAssertNil(nothing, "it isn't connected")
+        link.wake()
+        await wait("options") { link.options(for: "claude") != nil }
+        XCTAssertTrue(link.takesPicks)
+        XCTAssertNil(link.options(for: "codex"))
+        let folders = await link.folders()
+        XCTAssertEqual(folders?.recent?.first?.isGit, true)
+
+        // It keeps how it was to start, however often it is tried, also with the app ended in between.
+        let setup = RemoteChatSetup(picks: ["model": "haiku"], ownCopy: false)
+        func starts() -> Int { mac.requests.filter { if case .newChat(_, _, "/Users/me/app", "claude", _, setup) = $0 { true } else { false } }.count }
+        mac[\.refusal] = "Not now."
+        let chat = link.startChat(agent: "claude", text: "Hello", folder: "/Users/me/app", ownCopy: false, picks: ["model": "haiku"])
+        await wait("refused") { link.undelivered.count == 1 }
+        link.edit(link.undelivered[0].id)
+        link.sleep()
+        let kept = try JSONDecoder().decode(PhoneMac.self, from: JSONEncoder().encode(link.kept))
+        let again = PhoneLink(kept, world: mac.world(keys))
+        XCTAssertEqual(again.options(for: "claude"), offered(), "there at once, before it is connected")
+        XCTAssertEqual(again.agents?.count, 1)
+        again.wake()
+        await wait("on") { again.isFresh }
+        again.send("Hello there", project: RemoteWire.noProject, chat: chat)
+        await wait("the same start") { starts() == 2 }
+    }
+
+    @MainActor func testAPickShowsAtOnceAndGoesBackIfRefused() async {
+        let mac = FakeMac(), link = known(mac)
+        mac[\.options] = [:]
+        mac[\.chatOptions] = [chat: offered()]
+        link.wake()
+        link.watch(chat)
+        await wait("options") { link.options(in: chat) != nil }
+        func model() -> String? { link.options(in: chat)?.first?.value }
+        link.pick("haiku", for: "model", in: chat)
+        XCTAssertEqual(model(), "haiku", "at once")
+        await wait("taken") { !link.hasPresses }
+        XCTAssertEqual(model(), "haiku")
+
+        mac[\.refusal] = "Model couldn\u{2019}t be changed right now."
+        link.pick("opus", for: "model", in: chat)
+        XCTAssertEqual(model(), "opus")
+        await wait("refused") { link.pickProblem(in: chat) != nil }
+        XCTAssertEqual(model(), "haiku")
+        link.pick("opus", for: "model", in: chat)
+        XCTAssertNil(link.pickProblem(in: chat))
+        await wait("taken") { !link.hasPresses }
+
+        let asked = mac.requests.count
+        for (value, option) in [("never", "mode"), ("gone", "model"), ("opus", "model"), ("x", "y")] { link.pick(value, for: option, in: chat) }
+        XCTAssertFalse(link.hasPresses, "nothing to ask for")
+        XCTAssertEqual(mac.requests.count, asked)
+        link.unwatch(chat)
+        XCTAssertNil(link.options(in: chat))
+    }
+
+    @MainActor func testAnOlderMacLetsNothingBePicked() async {
+        let mac = FakeMac(), link = known(mac)
+        mac[\.options] = ["claude": offered()]
+        link.wake()
+        await wait("options") { link.options(for: "claude") != nil }
+        link.sleep()
+        mac[\.options] = nil
+        link.wake()
+        await wait("again") { link.isFresh }
+        XCTAssertFalse(link.takesPicks)
+        XCTAssertNil(link.options(for: "claude"))
+        let folders = await link.folders()
+        XCTAssertNil(folders)
+        XCTAssertFalse(mac.requests.contains { if case .folders = $0 { true } else { false } }, "it is not even asked")
     }
 }

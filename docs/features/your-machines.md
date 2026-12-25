@@ -68,7 +68,7 @@ come back (`RemoteHostProjects.open`).
 - Only names of folders travel, never of files, and only while a sheet asks (`RemoteFolderLook`). Hidden folders and what is inside a package are left out.
 - macOS may ask on the other Mac whether Aere may look into Documents, Desktop or Downloads. After six seconds the sheet says that this is what it waits for.
 - What was asked for while the line was down is sent when it is back, and done once.
-- A Mac with beta 47 doesn't get these parts. A phone gets the chats and New Chat without a folder, no projects to make and no folders to look through.
+- A Mac with beta 47 doesn't get these parts. A phone gets the chats, New Chat and the folders to pick one from, but no projects or folders to make.
 
 ## Working with Aere closed
 

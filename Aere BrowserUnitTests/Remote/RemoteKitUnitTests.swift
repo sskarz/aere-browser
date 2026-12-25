@@ -484,8 +484,19 @@ final class RemoteHandshakeUnitTests: XCTestCase {
         for kind in ["allow_always", "allow_session", ""] { XCTAssertFalse(RemotePhoneLimits.mayAnswer(kind: kind)) }
         for action in [nil, "allowOnce", "deny", "start.0", "startAll", "choice.1"] { XCTAssertTrue(RemotePhoneLimits.mayPress(card: action)) }
         for action in ["allowAlways", "use"] { XCTAssertFalse(RemotePhoneLimits.mayPress(card: action)) }
-        for folder in [nil, ""] { XCTAssertTrue(RemotePhoneLimits.mayStartChat(folder: folder)) }
-        for folder in ["~", "/", " "] { XCTAssertFalse(RemotePhoneLimits.mayStartChat(folder: folder)) }
+        let mode = RemoteOption(id: "mode", name: "Mode", kind: "mode", value: "auto", choices: [.init(value: "auto", name: "Auto"), .init(value: "never", name: "Never asks", onlyThere: true)])
+        XCTAssertTrue(RemotePhoneLimits.mayPick("auto", for: mode))
+        XCTAssertFalse(RemotePhoneLimits.mayPick("never", for: mode))
+        XCTAssertTrue(mode.takes("never") && !mode.takes("ask"))
+        XCTAssertTrue(RemoteOption(id: "fast", name: "Fast", value: "false", isSwitch: true).takes("true"))
+    }
+
+    /// Betas that know one side of this only.
+    func testAChatFromAnAereThatLetsNothingBePicked() {
+        let chat = UUID()
+        XCTAssertEqual(RemoteWire.read(RemoteRequest.self, from: Data(#"{"newChat":{"id":"1","chat":"\#(chat.uuidString)","text":"Hello"}}"#.utf8)),
+                       .newChat(id: "1", chat: chat, folder: nil, agent: nil, text: "Hello"))
+        XCTAssertNil(RemoteWire.read(RemoteProjects.self, from: Data(#"{"projects":[]}"#.utf8))?.takesPicks)
     }
 
     /// A phone on the road hears of the chats that changed, not of all of them again.

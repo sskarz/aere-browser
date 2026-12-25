@@ -43,6 +43,8 @@ final class RemoteHostConnection {
     private var isEnded = false
     private var number = 0
     private var lastProjects: RemoteProjects?
+    /// What this phone was told can be picked, by agent and by chat.
+    private var saidOptions: [String: [AgentChatConfigOption]] = [:]
     /// To go out with the next list.
     private var addresses: [String]?
     /// The sites of this Mac that are open there.
@@ -115,8 +117,7 @@ final class RemoteHostConnection {
             guard isDirect, let device else { return }
             host?.askAgain(device, on: self)
         case .folders(let id, let path):
-            // A phone makes no projects.
-            guard !isPhone, id.count <= 100 else { return }
+            guard id.count <= 100 else { return }
             Task { @MainActor [weak self] in
                 let folders = await RemoteHostProjects.folders(path)
                 self?.send(.folders(id: id, folders))
@@ -130,6 +131,7 @@ final class RemoteHostConnection {
         case .unwatch(let key):
             watched.remove(key)
             ends[key] = nil
+            saidOptions[key.uuidString] = nil
             host?.followStreams()
         case .seen(let key):
             guard watched.contains(key) else { return }
@@ -156,7 +158,7 @@ final class RemoteHostConnection {
                 host.presses[device, default: RemotePresses()].note(id, problem: problem)
                 self?.send(.done(id: id, problem: problem))
             }
-        case .send, .answer, .card, .move, .register, .project, .newChat, .alerts, .tryAlert:
+        case .send, .answer, .card, .move, .register, .project, .newChat, .option, .alerts, .tryAlert:
             guard let id = request.pressID, id.count <= 100, let device, let host else { return }
             // Outer nil: not done yet.
             if let done = host.presses[device]?.answer(to: id) { return send(.done(id: id, problem: done)) }
@@ -250,11 +252,39 @@ final class RemoteHostConnection {
     }
 
     func watches(_ key: UUID) -> Bool { watched.contains(key) }
-    func startWatching(_ key: UUID) { watched.insert(key) }
+    func startWatching(_ key: UUID) {
+        watched.insert(key)
+        sayOptions(of: key)
+    }
     /// All of a chat, or its end where the device asked for that.
     func send(chat: RemoteChat) { send(.chat(ends[chat.id].map { chat.ending($0) } ?? chat)) }
 
+    /// What can be picked for a chat it looks at.
+    func sayOptions(of key: UUID) {
+        guard isPhone else { return }
+        // Asleep: nothing until it is awake.
+        guard case .live(let chat) = RemoteHostChats.find(key) else { return say([], of: "", in: key) }
+        say(chat.shownOptions, of: chat.choice.kind.rawValue, in: key)
+    }
+
+    /// And for the next chat with each agent that is ready here.
+    private func sayOptionsOfNewChats() {
+        guard isPhone else { return }
+        for agent in RemoteHostProjects.agents ?? [] {
+            say(AgentPaneAgentKind(rawValue: agent.kind).map { AgentPaneOptionsMemory.predicted(for: $0) } ?? [], of: agent.kind, in: nil)
+        }
+    }
+
+    private func say(_ options: [AgentChatConfigOption], of agent: String, in chat: UUID?) {
+        let key = chat?.uuidString ?? agent
+        // Nothing yet is no news: the list comes when the agent has said it.
+        guard options != saidOptions[key] ?? [] else { return }
+        saidOptions[key] = options
+        send(.options(RemoteOptions(agent: agent, chat: chat, options: RemoteHostOptions.wire(options))))
+    }
+
     func show(_ projects: RemoteProjects) {
+        defer { sayOptionsOfNewChats() }
         guard projects != lastProjects || addresses != nil else { return }
         let hadChats = lastProjects?.chats, had = lastProjects?.projects.reduce(into: [UUID: String?]()) { $0[$1.id] = $1.icon } ?? [:]
         lastProjects = projects

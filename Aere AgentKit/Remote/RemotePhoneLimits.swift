@@ -14,8 +14,8 @@ nonisolated public enum RemotePhoneLimits {
     /// Whether an option of what an agent asks may be pressed there. `kind`: ACP's. An allow it doesn't know may be one that lasts.
     public static func mayAnswer(kind: String) -> Bool { ["allow_once", "reject_once", "reject_always"].contains(kind) }
 
-    /// A chat of its own outside projects, as New Chat on the Mac makes it. Which folder an agent works in is picked at the Mac.
-    public static func mayStartChat(folder: String?) -> Bool { folder?.isEmpty ?? true }
+    /// Every choice an agent offers, but not a mode in which it never asks: then nobody would.
+    public static func mayPick(_ value: String, for option: RemoteOption) -> Bool { option.choices.first { $0.value == value }?.onlyThere != true }
 
     /// The same for a button on one of Aere's cards: no rule for a whole project, no tools it didn't have.
     public static func mayPress(card action: String?) -> Bool { !["allowAlways", "use"].contains(action) }

@@ -26,6 +26,9 @@ public final class PhoneDemo: @unchecked Sendable {
     /// Those outside projects, the one used last first, and since when.
     private var plain: [(id: UUID, since: Date)] = [(trip, 25.0), (taxes, 1_560), (fonts, 8_640)].map { ($0.0, Date().addingTimeInterval(-60 * $0.1)) }
     private var said: RemoteProjects?
+    /// What a new chat with each agent starts with, and what the chats are on.
+    private var usual = ["claude": PhoneDemo.claude, "codex": PhoneDemo.codex]
+    private var picked: [UUID: [RemoteOption]] = [:]
 
     @MainActor public static func macs() -> PhoneMacs {
         let demo = PhoneDemo(), keys = InMemoryPhoneKeys(), key = RemoteSSHKey()
@@ -38,6 +41,43 @@ public final class PhoneDemo: @unchecked Sendable {
     private init() { streams = Self.chats().mapValues { RemoteStream($0) } }
 
     // MARK: What is on it
+
+    private static let claude = [
+        RemoteOption(id: "model", name: "Model", kind: "model", value: "opus", choices: [
+            .init(value: "fable", name: "Fable 5.2"), .init(value: "opus", name: "Opus 5.6"), .init(value: "sonnet", name: "Sonnet 5.6"), .init(value: "haiku", name: "Haiku 5.5"),
+        ]),
+        RemoteOption(id: "mode", name: "Mode", kind: "mode", value: "auto", choices: [
+            .init(value: "auto", name: "Auto", line: "Works on its own, asks only when something is risky"), .init(value: "default", name: "Manual", line: "Asks before it changes or runs anything"),
+            .init(value: "plan", name: "Plan", line: "Plans and reads, changes nothing"), .init(value: "bypass", name: "Bypass Permissions", line: "Never asks", onlyThere: true),
+        ]),
+        RemoteOption(id: "effort", name: "Think", kind: "thought_level", value: "medium", choices: [
+            .init(value: "low", name: "Low"), .init(value: "medium", name: "Medium"), .init(value: "high", name: "High"), .init(value: "max", name: "Max"),
+        ]),
+    ]
+    private static let codex = [
+        RemoteOption(id: "model", name: "Model", kind: "model", value: "standard", choices: [.init(value: "standard", name: "GPT-6"), .init(value: "small", name: "GPT-6 Luna")]),
+        RemoteOption(id: "mode", name: "Permissions", kind: "mode", value: "auto", choices: [
+            .init(value: "auto", name: "Auto"), .init(value: "read-only", name: "Read only"), .init(value: "full", name: "Full access", onlyThere: true),
+        ]),
+    ]
+
+    private static let home = "/Users/you"
+    /// Folder by folder, with what is in it. Those that are git projects.
+    private static let disk = ["": ["Desktop", "Documents", "Downloads", "Pictures", "code"], "code": ["bakery", "field-notes", "home-server"], "Documents": ["Letters", "Receipts"],
+                               "Pictures": ["Garden", "Porto"]]
+    private static let git: Set = ["code/bakery", "code/field-notes"]
+
+    private static func folder(_ path: String) -> RemoteFolders.Folder {
+        .init(path: home + "/" + path, name: path.split(separator: "/").last.map(String.init) ?? path, isGit: git.contains(path) ? true : nil)
+    }
+
+    private static func folders(_ path: String?) -> RemoteFolders {
+        let whole = path.map { RemoteFolderLook.whole($0, home: home) } ?? home
+        guard whole == home || whole.hasPrefix(home + "/") else { return RemoteFolders(path: whole, parent: home, folders: [], problem: "There is only a home folder on this Mac.") }
+        let place = String(whole.dropFirst(home.count + 1)), parent = whole == home ? nil : (whole as NSString).deletingLastPathComponent
+        return RemoteFolders(path: whole, parent: parent, recent: path == nil ? ["code/field-notes", "Documents/Receipts"].map(folder) : nil,
+                             folders: (disk[place] ?? []).map { folder(place.isEmpty ? $0 : place + "/" + $0) })
+    }
 
     private static func entry(_ id: Int, _ kind: String, _ text: String) -> RemoteEntry { RemoteEntry(id: id, kind: kind, text: text) }
     private static func activity(_ id: Int, _ steps: String..., isRunning: Bool = false) -> RemoteEntry {
@@ -60,6 +100,7 @@ public final class PhoneDemo: @unchecked Sendable {
         ])
         t4.entries[0].from = "the coordinator"
         t4.state.turnSeconds = 120
+        (t4.state.folder, t4.state.isOwnCopy) = ("~/code/field-notes", true)
         var tool = RemoteTool(id: "install", title: "npm install sharp", kind: "execute", status: "pending")
         tool.detail = #"{"command":"npm install sharp","description":"Install the sharp package"}"#
         t4.state.ask = RemoteAsk(id: "perm-demo-1", tool: tool, options: [
@@ -70,12 +111,18 @@ public final class PhoneDemo: @unchecked Sendable {
             entry(2, "agent", "The order page works. One thing is yours to decide before I go on."),
         ])
         bakery.state.turnSeconds = 540
+        bakery.state.folder = "~/code/bakery"
         let question = AgentChatQuestion(text: "How should orders be paid?", options: [
             .init(label: "Pay at pickup (Recommended)", detail: "Ready today."), .init(label: "Card online", detail: "Needs a payment account first."),
         ], allowsOther: true)
         bakery.state.ask = RemoteAsk(id: "q-demo-1", tool: RemoteTool(id: "q", title: "Question", kind: "other", status: "pending"),
                                      options: [.init(id: "choice.0", name: "Pay at pickup (Recommended)", kind: "allow_once"), .init(id: "choice.1", name: "Card online", kind: "allow_once"),
                                                .init(id: AgentChatQuestion.skipID, name: "Skip", kind: "reject_once")], question: question)
+        func inFolder(_ folder: String, _ chat: RemoteChat) -> RemoteChat {
+            var chat = chat
+            chat.state.folder = folder
+            return chat
+        }
         return [
             lead: chat(lead, project, "Field Notes", isLead: true, status: "ready", [
                 entry(1, "user", "Fix the login test and make the photo grid faster. Two threads is fine."),
@@ -93,11 +140,11 @@ public final class PhoneDemo: @unchecked Sendable {
                 activity(2, "Searched the web", "Read 5 pages"),
                 entry(3, "agent", "**Saturday:** Ribeira in the morning, then over the bridge to Gaia.\n\n**Sunday:** Foz by the sea. If it rains, the Soares dos Reis museum is open until 18:00."),
             ]),
-            taxes: chat(taxes, RemoteWire.noProject, "Sort the receipts folder", status: "ready", [
+            taxes: inFolder("~/Documents/Receipts", chat(taxes, RemoteWire.noProject, "Sort the receipts folder", status: "ready", [
                 entry(1, "user", "Name the receipts in Downloads by date and shop."),
                 activity(2, "Read 31 files", "Renamed 31 files"),
                 entry(3, "agent", "All 31 have a name like `2026-03-14 Bakery.pdf` now. Two had no date, so I left them as they were."),
-            ]),
+            ])),
             fonts: chat(fonts, RemoteWire.noProject, "Which font is on this poster?", status: "ready", [
                 entry(1, "user", "Which font is in poster.png on the desktop?"),
                 entry(2, "agent", "It looks like **Cooper Black**. The low, round lowercase letters give it away."),
@@ -127,7 +174,7 @@ public final class PhoneDemo: @unchecked Sendable {
             guard let state = streams[one.id]?.chat.state, var row = thread(one.id, state.title, minutes: 0) else { return nil }
             (row.agent, row.agentName, row.since) = (state.agent, state.agentName, one.since)
             return row
-        })
+        }, takesPicks: true)
     }
 
     /// The list goes out when something in it changed.
@@ -146,6 +193,14 @@ public final class PhoneDemo: @unchecked Sendable {
         case .watch(let id, _, let most):
             guard let chat = streams[id]?.chat else { line?.send(.gone(chat: id)); return }
             line?.send(.chat(most.map { chat.ending($0) } ?? chat))
+            sayOptions(of: id)
+        case .folders(let id, let path): line?.send(.folders(id: id, Self.folders(path)))
+        case .option(let press, let chat, let option, let value):
+            var options = options(of: chat)
+            if let index = options.firstIndex(where: { $0.id == option && $0.takes(value) && RemotePhoneLimits.mayPick(value, for: $0) }) { options[index].value = value }
+            picked[chat] = options
+            sayOptions(of: chat)
+            done(press)
         case .send(let press, let project, let chat, let text):
             done(press)
             if let chat, let index = plain.firstIndex(where: { $0.id == chat }) {
@@ -159,14 +214,28 @@ public final class PhoneDemo: @unchecked Sendable {
             }
             say(text, kind: "user", in: key)
             work(in: key, step: "Reading your message", then: "Got it. This Mac is only here to look around with: on yours, an agent would start now.")
-        case .newChat(let press, let chat, _, let agent, let text):
+        case .newChat(let press, let chat, let folder, let agent, let text, let setup):
             done(press)
             guard streams[chat] == nil else { return }
-            let state = RemoteChatState(title: RemoteNames.oneLine(text, limit: 60), agent: agent ?? "claude", agentName: agent == "codex" ? "Codex" : "Claude Code")
+            var state = RemoteChatState(title: RemoteNames.oneLine(text, limit: 60), agent: agent ?? "claude", agentName: agent == "codex" ? "Codex" : "Claude Code")
+            if let folder {
+                state.folder = RemoteFolderLook.short(RemoteFolderLook.whole(folder, home: Self.home), home: Self.home)
+                if setup?.ownCopy == true { state.isOwnCopy = true }
+            }
+            let options = (usual[state.agent] ?? []).map { option in
+                var option = option
+                if let value = setup?.picks[option.id], option.takes(value) { option.value = value }
+                return option
+            }
+            picked[chat] = options
+            // As on a real Mac: the next one starts the same, but the mode is each chat's own.
+            usual[state.agent] = zip(usual[state.agent] ?? [], options).map { $0.kind == "mode" ? $0 : $1 }
+            sayUsual()
             streams[chat] = RemoteStream(RemoteChat(id: chat, project: RemoteWire.noProject, revision: 1, state: state, entries: [Self.entry(1, "user", text)]))
             plain.insert((chat, Date()), at: 0)
             // It may be on screen already.
             streams[chat].map { line?.send(.chat($0.chat)) }
+            sayOptions(of: chat)
             work(in: chat, step: "Reading your message", then: "Hello! This Mac is only here to look around with: on yours, an agent would start now.")
         case .answer(let press, let chat, _, let option, _):
             done(press)
@@ -183,6 +252,10 @@ public final class PhoneDemo: @unchecked Sendable {
         default: if let press = request.pressID { done(press) }
         }
     }
+
+    private func options(of chat: UUID) -> [RemoteOption] { picked[chat] ?? usual[streams[chat]?.chat.state.agent ?? "claude"] ?? [] }
+    private func sayOptions(of chat: UUID) { if let state = streams[chat]?.chat.state { line?.send(.options(RemoteOptions(agent: state.agent, chat: chat, options: options(of: chat)))) } }
+    private func sayUsual() { for (agent, options) in usual { line?.send(.options(RemoteOptions(agent: agent, options: options))) } }
 
     private func done(_ press: String) { line?.send(.done(id: press, problem: nil)) }
 
@@ -250,6 +323,7 @@ public final class PhoneDemo: @unchecked Sendable {
                     out.yield(.line(RemoteWire.line(RemoteGreeting.welcome(app: "demo"))))
                     demo.said = nil
                     demo.sayProjects()
+                    demo.sayUsual()
                 }
             }
         }

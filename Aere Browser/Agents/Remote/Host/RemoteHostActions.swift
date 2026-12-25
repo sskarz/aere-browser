@@ -49,8 +49,11 @@ enum RemoteHostActions {
             return press(card, in: chat, action: action, words: words)
         case .register(_, let key): return RemoteSetupHost.shared.register(key, device: device)
         case .project(_, let change): return isPhone ? RemotePhoneLimits.onlyOnTheMac : await RemoteHostProjects.change(change)
-        case .newChat(_, let chat, let folder, let agent, let text):
-            return isPhone && !RemotePhoneLimits.mayStartChat(folder: folder) ? RemotePhoneLimits.onlyOnTheMac : await RemoteHostProjects.newChat(chat, folder: folder, agent: agent, text: text)
+        case .newChat(_, let chat, let folder, let agent, let text, let setup):
+            return await RemoteHostProjects.newChat(chat, folder: folder, agent: agent, text: text, setup: setup, isPhone: isPhone)
+        case .option(_, let key, let option, let value):
+            guard case .live(let chat) = RemoteHostChats.find(key) else { return gone }
+            return await RemoteHostOptions.pick(value, for: option, in: chat, isPhone: isPhone)
         case .alerts(_, let on, let account): return isPhone ? await RemoteHostAlerts.shared.set(on, for: device, account: account) : RemoteHostAlerts.notPossible
         case .tryAlert: return await RemoteHostAlerts.shared.tryOut(on: device)
         case .watch, .unwatch, .seen, .folders, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: return nil
