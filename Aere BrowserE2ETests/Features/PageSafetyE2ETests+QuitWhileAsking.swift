@@ -23,6 +23,8 @@ extension PageSafetyE2ETests {
     /// Delete asks about each page once, however late the page or whoever else asked.
     func testDeleteAsksEachPageOnce() async throws {
         try await scenario("a slow page is waited for") { try await caseSlowPageIsWaitedFor() }
+        try await scenario("WebKit's late yes after Stay") { try await caseLateYesAfterStayClosesNothing() }
+        try await scenario("⌘R asking, ⌘W") { try await caseCloseWhileReloadAsks() }
         try await scenario("a hung page wakes up") { try await caseHungPageIsAskedOnce() }
         try await scenario("⌘Q while a folder's Delete asks") { try await caseQuitWhileAFolderDeleteAsks() }
     }
@@ -215,7 +217,51 @@ extension PageSafetyE2ETests {
         XCTAssertTrue(browser.undoToasts.isEmpty)
     }
 
-    /// WebKit gives a page half a second and then says it may go. A page that needs longer still asks, and one that has nothing
+    /// WebKit gives the page 50 ms to hear about Stay and then says it may go. That isn't the page closing itself.
+    private func caseLateYesAfterStayClosesNothing() async throws {
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        registerUnloadRoutes()
+        let opened = try await openTabAndWait(fixtureURL("/unload"))
+        let tab = try XCTUnwrap(opened as? WebKitTab)
+        try await touch(tab, in: window)
+        driver.sendKeyEquivalent(characters: "w", modifierFlags: .command, keyCode: 13, in: window)
+        let asked = await waitUntil(timeout: 5) { tab.state.pendingPrompt?.kind == .beforeUnload }
+        XCTAssertTrue(asked)
+        // In one go, before the page can have heard of it.
+        let page = try webView(of: tab)
+        tab.state.pendingPrompt?.resolve(accepted: false, answered: true)
+        tab.webViewDidClose(page)
+        XCTAssertFalse(tab.isClosed)
+        // Later on, a page that closes itself does close.
+        let heard = await waitUntilAsync(timeout: 5) { (try? await self.js("0", in: tab)) != nil }
+        XCTAssertTrue(heard)
+        XCTAssertFalse(tab.isClosed)
+        tab.webViewDidClose(page)
+        let closed = await waitUntil(timeout: 5) { tab.isClosed }
+        XCTAssertTrue(closed)
+    }
+
+    /// The page waits for the answer about the reload and can't answer ⌘W as well: one question, one answer for both.
+    private func caseCloseWhileReloadAsks() async throws {
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        registerUnloadRoutes()
+        let opened = try await openTabAndWait(fixtureURL("/unload"))
+        let tab = try XCTUnwrap(opened as? WebKitTab)
+        try await touch(tab, in: window)
+        driver.sendKeyEquivalent(characters: "r", modifierFlags: .command, keyCode: 15, in: window)
+        let asked = await waitUntil(timeout: 5) { self.promptShown(in: window) }
+        XCTAssertTrue(asked)
+        driver.sendKeyEquivalent(characters: "w", modifierFlags: .command, keyCode: 13, in: window)
+        try await Task.sleep(for: .milliseconds(WebKitTab.closeAnswerTimeout * 1000 + 300))
+        XCTAssertFalse(tab.isClosed, "Nobody has answered")
+        XCTAssertTrue(promptShown(in: window))
+        try realPress("aere.leavePageLeaveButton", in: window)
+        let closed = await waitUntil(timeout: 5) { tab.isClosed }
+        XCTAssertTrue(closed)
+        XCTAssertEqual(tab.leaveQuestionsShown, 1)
+    }
+
+    /// WebKit gives a page 50 ms and then says it may go. A page that needs longer still asks, and one that has nothing
     /// to ask goes as soon as it has answered.
     private func caseSlowPageIsWaitedFor() async throws {
         let limit = WebKitTab.closeAnswerTimeout
