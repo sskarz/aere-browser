@@ -437,6 +437,54 @@ final class AgentPaneMediaUnitTests: AereUnitTestCase {
         XCTAssertEqual(allowed, .missing, "looked for once the person pressed it")
     }
 
+    /// A press on a phone must never bring up macOS's question about a folder: nobody may be at this Mac.
+    func testAPhonesPressOpensNothingMacOSAsksAbout() throws {
+        let home = folder.appendingPathComponent("home", isDirectory: true), files = FileManager.default
+        for name in ["Documents", "work"] { try files.createDirectory(at: home.appendingPathComponent(name), withIntermediateDirectories: true) }
+        try png.write(to: home.appendingPathComponent("work/a.png"))
+        try files.createSymbolicLink(at: home.appendingPathComponent("work/there"), withDestinationURL: home.appendingPathComponent("Documents"))
+        for path in ["Documents/a.png", "work/../Documents/a.png", "Library/a.png", "Downloads/x/a.png", "Desktop%2Fa.png", "work/there/a.png"] {
+            XCTAssertTrue(AgentPaneMediaPlaces.needsItsMac(home.path + "/" + path, home: home), path)
+        }
+        XCTAssertTrue(AgentPaneMediaPlaces.needsItsMac("/Volumes/Disk/a.png", home: home))
+        XCTAssertFalse(AgentPaneMediaPlaces.needsItsMac(home.path + "/work/a.png", home: home))
+    }
+
+    /// What goes to a phone: a small jpeg, unless one can see through the picture.
+    func testAPhonesPictureIsAJpegUnlessItIsSeeThrough() async throws {
+        func picture(alpha: CGFloat) async throws -> RemoteHostPicture {
+            let context = try XCTUnwrap(CGContext(data: nil, width: 40, height: 20, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: alpha))
+            context.fill(CGRect(x: 0, y: 0, width: 40, height: 20))
+            let file = folder.appendingPathComponent("\(alpha).png")
+            try XCTUnwrap(NSBitmapImageRep(cgImage: XCTUnwrap(context.makeImage())).representation(using: .png, properties: [:])).write(to: file)
+            let read = await AgentPanePicture.read(file, .png)
+            return try XCTUnwrap(RemoteHostPicture(XCTUnwrap(read), mark: "1"))
+        }
+        let whole = try await picture(alpha: 1), clear = try await picture(alpha: 0.4)
+        XCTAssertEqual(whole.type, .jpeg)
+        XCTAssertEqual(AgentMediaType.sniffed(whole.data), .jpeg)
+        XCTAssertEqual(clear.type, .png)
+        XCTAssertEqual(AgentMediaType.sniffed(clear.data), .png)
+        let end = whole.part(from: whole.data.count - 3)
+        XCTAssertEqual(end.data, whole.data.suffix(3))
+        XCTAssertEqual(end.total, whole.data.count)
+        XCTAssertEqual(whole.part(from: .max).data, Data(), "past its end")
+    }
+
+    func testAPhoneIsToldWhichFilesOfAMessageAreMedia() {
+        func file(_ name: String, _ mime: String, lines: Int? = nil) -> AgentPaneAttachment {
+            var file = AgentPaneAttachment(id: UUID(), name: name, mimeType: mime, byteCount: 1, fileURL: folder.appendingPathComponent(name))
+            file.pastedLines = lines
+            return file
+        }
+        let photo = file("photo.heic", "image/heic")
+        XCTAssertEqual(RemoteHostMedia.names(of: [photo, file("notes.pdf", "application/pdf"), file("song.mp3", "", lines: 3)])?.map(\.words), ["photo.heic"])
+        XCTAssertEqual(RemoteHostMedia.names(of: [photo])?.first?.target, RemoteMediaName.sentScheme + photo.id.uuidString)
+        XCTAssertNil(RemoteHostMedia.names(of: [file("notes.pdf", "application/pdf")]))
+    }
+
     func testTheHomeFolderIsNotAChatsFolder() {
         let home = URL(fileURLWithPath: "/Users/someone")
         let all = ["/", "/Users", "/Users/someone", "/Users/someone/Documents", "/Users/someone/Documents/site", "/Volumes/Work"].map { URL(fileURLWithPath: $0) }

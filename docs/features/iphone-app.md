@@ -4,7 +4,7 @@ The person reads, writes to and answers the agents that work in Aere on their Ma
 line as another Mac does ([Your Machines](your-machines.md)), with Tailscale's own app for use away from home
 and on a Wi-Fi that keeps devices apart.
 
-**State:** on TestFlight for Sanskar only. Alerts are written, but have never reached a real phone. Not there yet: photos and files, alerts from chats outside projects, an iPad layout.
+**State:** on TestFlight for Sanskar only. Alerts are written, but have never reached a real phone. Not there yet: sending photos and files, alerts from chats outside projects, an iPad layout.
 
 ## Two apps
 
@@ -221,6 +221,7 @@ Wi-Fi keeps devices apart: `defaults write com.sanskarthapa.Aere-Browser aere.ma
 | Sending alerts, on the Mac | `RemoteHostAlerts`, `RemoteAlertCloud` in `Aere Browser/Agents/Remote/Host/` |
 | The line, the state, the texts (no screens; builds on Linux) | `phone/Kit/Sources/AerePhoneKit/` |
 | Protocol and handshake, shared with the Mac | `Aere AgentKit/Remote/` and `AgentChatQuestion.swift`, linked into `phone/Kit/Sources/AereAgentKit/` |
+| Pictures, videos and sounds of a chat ([how](chat-media.md#on-the-iphone)) | `Chat/MediaView.swift`, `PhoneMedia`; on the Mac `RemoteHostMedia` |
 | Markdown of a chat, shared | `Aere Browser/Agents/Pane/UI/AgentPaneMarkdownParser.swift`, linked too |
 
 A file is shared by a relative link in `phone/Kit/Sources`, never by a copy. A shared file may import only Foundation and

@@ -46,6 +46,19 @@ One picture stands alone, at most 520 by 400 points and never blown up. Several 
 
 A video or sound plays in its tile in WebKit's own player (`AgentPaneMediaPlayer`): a page without scripts that may load only media, with its own store. One plays at a time, and it stops when its row goes, is folded, or the pane closes.
 
+## On the iPhone
+
+Aere Agents shows the same pictures, videos and sounds in the same places, and those the person sent with a message. The Mac finds them, so its rules hold: a website is never asked by the phone for a picture, only by the Mac, and a press on either counts for both.
+
+- **On the line** (`RemoteMedia.swift`): the chat's text and the names of a step's and a message's files travel as before. For each one about to be seen the phone sends `RemoteRequest.media` with its address and gets what it is, then its bytes in parts of 256 KB, so a video doesn't hold up what is said. `mediaChanged` says that something waiting may be there now. `RemoteProjects.showsMedia` tells the phone that this Mac gives them; without it the names show as before. A Mac without it in turn sees only a request it skips.
+- **What the Mac gives** (`RemoteHostMedia`): only to a phone, only from a chat it looks at, and only what that chat itself names. A phone can't ask for a path. What Aere keeps travels by its name, a sent file by its id.
+- **Small first:** the page gets a still picture of at most 1200 pixels, a jpeg, or a png where one can see through it. The file itself (at most 200 MB) comes when the person opens or plays it.
+- **Sizes come with the chat** (`RemoteChat.sizes`), as far as the Mac knows them, so a row has its height before its picture. Where it isn't known, a place of a set height is kept and the picture fits into it. Heights never animate; only the picture fades in.
+- **A folder macOS asks about** (Documents, Desktop, another disk, iCloud): "Only on" that Mac. A press on the phone would bring up a question there with nobody to answer it (`AgentPaneMediaPlaces.needsItsMac`).
+- **Video and sound:** a file comes over the line and plays in its place, in WebKit's player on a page without scripts (`PhoneMediaPage`). One on the web is played from there by the phone itself, after the press, as on the Mac: that site then sees the phone's address. The Mac checks the host first.
+- **Memory:** a picture is unpacked only while it is within a screen of what the person sees, 40 MB of small ones are kept, and the last six whole files (`PhoneMedia`), in the temporary folder.
+- **A press on a picture** opens it in iOS's Quick Look, with its zoom, Share and Save. The keyboard is put away first.
+
 ## Agents know
 
 One line in the instructions of Aere's MCP server for its own chats (`AgentMCPServer.chatShows`), and the description of the `aere-artifacts` skill (Antigravity sees only skill descriptions). Facts, no orders.
@@ -54,5 +67,6 @@ One line in the instructions of Aere's MCP server for its own chats (`AgentMCPSe
 
 - A shop's picture waits for a press with Codex and Antigravity (tried 2026-12-25): Codex says neither which page its search opened nor what stood in it, so nothing shows that the agent read the picture's address there.
 - A WebM has no first picture before it is played (macOS makes none).
-- The iPhone app and another Mac's chat: the text says where media belongs, but the bytes don't travel. Both show the name; a web picture opens as a link.
+- Another Mac's chat (Your Machines): the bytes don't travel there yet. It shows the name; a web picture opens as a link. The wire is the iPhone's, so only the asking side is missing.
+- On the iPhone a video on the web that sends on to another address is asked for there by WebKit, as on the Mac.
 - Pictures an agent writes as HTML (`<img>`).

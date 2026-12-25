@@ -124,7 +124,11 @@ private struct MediaTile: View {
             guard let seen = page.bounds(of: .scrollView) else { return .seen }
             let own = CGRect(origin: .zero, size: page.size)
             return seen.intersects(own) ? .seen : seen.insetBy(dx: 0, dy: -seen.height).intersects(own) ? .near : .far
-        } action: { place = $0; item.comes(near: $0 != .far) }
+        } action: {
+            place = $0
+            item.comes(near: $0 != .far)
+            if $0 == .far { stop() }
+        }
         .onAppear { item.look(); item.comes(near: place != .far) }
         .onDisappear { item.comes(near: false); stop() }
         .task(id: Drawn(data: item.picture, isNear: place != .far)) {
