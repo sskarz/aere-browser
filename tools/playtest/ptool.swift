@@ -683,10 +683,11 @@ case "launch":
     let config = NSWorkspace.OpenConfiguration()
     config.arguments = argv
     config.createsNewApplicationInstance = true
-    // An app opened this way doesn't get the shell's environment; the agents' separate home (sign-in play-tests) goes along.
-    if let home = ProcessInfo.processInfo.environment["AERE_PLAYTEST_AGENT_HOME"], home.hasPrefix("/tmp/") {
-        config.environment = ["AERE_PLAYTEST_AGENT_HOME": home]
-    }
+    // An app opened this way doesn't get the shell's environment; the agents' separate home (sign-in play-tests) and the
+    // login shell pt made for them go along.
+    let given = ProcessInfo.processInfo.environment
+    if let home = given["AERE_PLAYTEST_AGENT_HOME"], home.hasPrefix("/tmp/") { config.environment["AERE_PLAYTEST_AGENT_HOME"] = home }
+    if let shell = given["AERE_PLAYTEST_AGENT_SHELL"], shell.hasPrefix("/tmp/") { config.environment["SHELL"] = shell }
     config.activates = true
     config.addsToRecentItems = false
     final class Result: @unchecked Sendable { var app: NSRunningApplication?; var error: Error? }
