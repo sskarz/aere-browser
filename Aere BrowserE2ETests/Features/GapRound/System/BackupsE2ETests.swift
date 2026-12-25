@@ -810,6 +810,39 @@ final class BackupsE2ETests: AereE2ETestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: trash.appendingPathComponent(older.name).path))
     }
 
+    /// (Security audit DA-1) Clear History reaches the backups, also when Aere quits right after it and starts with one of them.
+    func testClearedHistoryDoesNotComeBackWithABackup() async throws {
+        let id = UUID(), page = URL(string: "https://example.com/secret-plans")!
+        launch(id)
+        let workspace = try workspace, center = BackupCenter.shared
+        let profileID = try XCTUnwrap(workspace.spaces.first?.profileID)
+        try XCTUnwrap(app.store).recordVisit(profileID: profileID, url: page, title: "Secret plans")
+        let first = try await backUp(), second = try await backUp(Date().addingTimeInterval(1))
+        let before = try BackupFiles.readManifest(first.url)
+
+        await workspace.clearBrowsingData(profileID: profileID, since: nil, history: true, siteData: false, cache: false)
+        let isDone = await waitUntil(timeout: 20) { !center.isClearing && center.toClear.isEmpty }
+        XCTAssertTrue(isDone)
+        for backup in [first, second] {
+            XCTAssertNoThrow(try BackupFiles.verify(backup.url))
+            XCTAssertNil(try Data(contentsOf: backup.url.appendingPathComponent(BackupFiles.databaseName)).range(of: Data("secret-plans".utf8)))
+        }
+        XCTAssertNotEqual(try BackupFiles.readManifest(first.url).files, before.files)
+
+        // Quit before it was done, with a backup waiting to be swapped in.
+        try XCTUnwrap(app.store).recordVisit(profileID: profileID, url: page, title: "Secret plans")
+        let third = try await backUp(Date().addingTimeInterval(2))
+        let owed = [HistoryClearing(profileID: profileID, pages: .since(nil), date: Date().addingTimeInterval(10))]
+        AereSettings.shared.defaults.set(try JSONEncoder().encode(owed), forKey: BackupCenter.toClearKey)
+        try writePendingMarker(third.name, in: backupsDirectory)
+        launch(id)
+        let left = await (try XCTUnwrap(app.store)).historyCount()
+        XCTAssertEqual(left, 0)
+        let isDoneToo = await waitUntil(timeout: 20) { !center.isClearing && center.toClear.isEmpty }
+        XCTAssertTrue(isDoneToo)
+        XCTAssertNoThrow(try BackupFiles.verify(third.url))
+    }
+
     /// Quitting moves it to the Trash. When that fails it is still there at the next start, and the first window says so.
     func testABackupThatCannotBeDeletedOnQuitIsToldAtTheNextStart() async throws {
         let id = UUID()

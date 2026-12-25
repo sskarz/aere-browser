@@ -24,8 +24,8 @@
 //
 //  Each install is `npm install --prefix <that folder> --ignore-scripts --before=<the day the versions were reviewed>
 //  <package>@<pinned version>`: what a package is built on comes as it was that day, never newer (the registry lets nobody
-//  replace a version); the install is
-//  run with the chosen Node first on PATH, and only when the user asks (a press, or finishing onboarding with agents on).
+//  replace a version). It runs with the chosen Node first on PATH, and only when the user asks (a press, or finishing
+//  onboarding with agents on).
 //  `--ignore-scripts`: no package runs code at install time. npm checks every package against the registry's integrity
 //  hash. The user's own copy of a program (on the login PATH) always wins over Aere's.
 //

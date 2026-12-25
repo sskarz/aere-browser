@@ -1,0 +1,177 @@
+//
+//  BackupHistory.swift
+//  Aere Browser
+//
+//  (Owner 2026-12-24) Clear History and Forget This Site reach the backups too, and what a restore set aside (`Replaced-*`).
+//  Each folder is worked on as a copy and swapped in whole, so a crash or a full disk leaves the old one as it was. A damaged
+//  backup, which can't be restored, is left alone. `BackupCenter` does this in the background and finishes it at the next start.
+//
+
+import Foundation
+
+/// History that was cleared in Aere, for the backups to follow.
+nonisolated struct HistoryClearing: Codable, Equatable, Sendable {
+    enum Pages: Codable, Equatable, Sendable {
+        /// Visited at or after the date (nil: all of them).
+        case since(Date?)
+        /// Of the site and its subdomains.
+        case site(String)
+    }
+
+    var profileID: UUID
+    var pages: Pages
+    /// When it was cleared: a newer backup may hold pages visited after it.
+    var date = Date()
+
+    fileprivate func takes(_ page: URL, visited: Date, upTo end: Date) -> Bool {
+        guard visited <= end else { return false }
+        switch pages {
+        case .since(let start): return visited >= start ?? .distantPast
+        case .site(let site): return AereStore.host(of: page, isWithin: site)
+        }
+    }
+}
+
+nonisolated extension BackupFiles {
+    /// Clears every backup and `Replaced-*` folder under `root`. False: one couldn't be written, so it has to be tried again.
+    static func clear(_ clearing: HistoryClearing, inAllUnder root: URL, takenOff: BackupsTakenOff) -> Bool {
+        var isDone = true
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
+        where isBackupFolderName(name) || name.hasPrefix(replacedPrefix) {
+            let folder = root.appendingPathComponent(name, isDirectory: true)
+            do {
+                try clear(clearing, in: folder, takenOff: takenOff)
+            } catch is BackupError {
+                continue  // damaged
+            } catch {
+                if FileManager.default.fileExists(atPath: folder.path) { isDone = false }
+            }
+        }
+        return isDone
+    }
+
+    /// False: the folder held nothing of it and is as it was.
+    @discardableResult
+    static func clear(_ clearing: HistoryClearing, in folder: URL, takenOff: BackupsTakenOff) throws -> Bool {
+        let fileManager = FileManager.default
+        let name = folder.lastPathComponent
+        var manifest: BackupManifest?
+        let made: Date
+        if name.hasPrefix(replacedPrefix) {
+            made = date(fromFolderName: String(name.dropFirst(replacedPrefix.count))) ?? .distantFuture
+        } else {
+            let read = try quickCheck(folder)
+            manifest = read
+            made = read.created
+        }
+        // (A minute more: the name and the manifest have whole seconds, and the database is copied a little later.)
+        if case .since(let start?) = clearing.pages, made.addingTimeInterval(60) < start { return false }
+        let end = made > clearing.date ? clearing.date : .distantFuture
+
+        // (Named like a restore's: `rotate` removes what a crash leaves.)
+        let copy = folder.deletingLastPathComponent().appendingPathComponent(stagingPrefix + UUID().uuidString, isDirectory: true)
+        try fileManager.createDirectory(at: copy, withIntermediateDirectories: false)
+        defer { try? fileManager.removeItem(at: copy) }
+        for item in try fileManager.contentsOfDirectory(atPath: folder.path) {
+            try fileManager.copyItem(at: folder.appendingPathComponent(item), to: copy.appendingPathComponent(item))
+        }
+
+        /// Whether the file is what the manifest says. What is damaged must not get a new checksum that says it is sound.
+        func check(_ path: String) throws {
+            guard let entry = manifest?.files.first(where: { $0.path == path }) else { return }
+            guard try sha256(of: copy.appendingPathComponent(path)) == entry.sha256 else { throw BackupError.hashMismatch(path) }
+        }
+        let database = copy.appendingPathComponent(databaseName), settings = copy.appendingPathComponent(settingsName)
+        var changed: [String] = []
+        if fileManager.fileExists(atPath: database.path) {
+            try check(databaseName)
+            if try clear(clearing, upTo: end, inDatabase: database) { changed.append(databaseName) }
+        }
+        if fileManager.fileExists(atPath: settings.path), manifest == nil || manifest?.files.contains(where: { $0.path == settingsName }) == true {
+            try check(settingsName)
+            if try clear(clearing, upTo: end, inSettings: settings) { changed.append(settingsName) }
+        }
+        guard !changed.isEmpty else { return false }
+
+        if var updated = manifest {
+            for path in changed {
+                guard let index = updated.files.firstIndex(where: { $0.path == path }) else { continue }
+                let url = copy.appendingPathComponent(path)
+                updated.files[index].size = try size(of: url)
+                updated.files[index].sha256 = try sha256(of: url)
+            }
+            try BackupManifest.encoder().encode(updated).write(to: copy.appendingPathComponent(BackupManifest.fileName), options: .atomic)
+        }
+        if changed.contains(databaseName) { compress(database) }
+        let modified = try fileManager.attributesOfItem(atPath: folder.path)[.modificationDate]
+        guard takenOff.swap(folder, with: copy) else { throw CocoaError(.fileWriteUnknown) }
+        // (`rotate` goes by it for `Replaced-*`.)
+        if let modified { try? fileManager.setAttributes([.modificationDate: modified], ofItemAtPath: folder.path) }
+        return true
+    }
+
+    /// Deletes the pages and, like Aere does, the Privacy Report's rows of the same days or site; then writes the database anew,
+    /// so that nothing of them is left in its free pages or in the words of the search index.
+    private static func clear(_ clearing: HistoryClearing, upTo end: Date, inDatabase url: URL) throws -> Bool {
+        let written = url.appendingPathExtension("new")
+        let db = try SQLiteConnection(url: url)
+        defer { db.close() }
+        let tables = Set(try db.rows("SELECT name FROM sqlite_master WHERE type = 'table'") { $0.string(0) })
+        let profile = SQLiteValue.uuid(clearing.profileID)
+        var removed = 0
+        func delete(_ sql: String, _ parameters: [SQLiteValue]) throws {
+            try db.run(sql, parameters)
+            removed += db.changes
+        }
+        try db.transaction {
+            switch clearing.pages {
+            case .since(let start):
+                try delete("DELETE FROM history WHERE profile_id = ? AND last_visit_at >= ? AND last_visit_at <= ?",
+                           [profile, .date(start ?? .distantPast), .date(end)])
+                if tables.contains("privacy_report") {
+                    try delete("DELETE FROM privacy_report WHERE profile_id = ? AND day >= ? AND day <= ?",
+                               [profile, .text(start.map { PrivacyReportRecorder.dayString($0) } ?? ""),
+                                .text(end == .distantFuture ? "9999" : PrivacyReportRecorder.dayString(end))])
+                }
+            case .site(let site):
+                let ids = try db.rows("SELECT id, url, last_visit_at FROM history WHERE profile_id = ?", [profile]) { row -> Int? in
+                    guard let page = row.string(1).flatMap(URL.init(string:)), clearing.takes(page, visited: row.date(2), upTo: end) else { return nil }
+                    return row.int(0)
+                }
+                for id in ids { try delete("DELETE FROM history WHERE id = ?", [.int(id)]) }
+                if tables.contains("privacy_report") {
+                    let names = try db.rows("SELECT site FROM privacy_report WHERE profile_id = ?1 UNION SELECT tracker FROM privacy_report WHERE profile_id = ?1",
+                                            [profile]) { $0.string(0) }
+                    for name in names where SiteIdentity.host(name, isWithin: site) {
+                        try delete("DELETE FROM privacy_report WHERE profile_id = ? AND (site = ? OR tracker = ?)", [profile, .text(name), .text(name)])
+                    }
+                }
+            }
+        }
+        guard removed > 0 else { return false }
+        if tables.contains("history_fts") { try db.execute("INSERT INTO history_fts(history_fts) VALUES ('rebuild')") }
+        let schema = try db.scalarInt("PRAGMA user_version")
+        try db.execute("VACUUM INTO '\(written.path.replacingOccurrences(of: "'", with: "''"))'")
+        db.close()
+        for suffix in ["", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: url.path + suffix) }
+        try FileManager.default.moveItem(at: written, to: url)
+        try checkDatabase(url, expectedSchema: schema)
+        return true
+    }
+
+    /// The names opened without a search (`OpenedNameAddresses`), which are in the settings.
+    private static func clear(_ clearing: HistoryClearing, upTo end: Date, inSettings url: URL) throws -> Bool {
+        let key = OpenedNameAddresses.defaultsKey, profile = clearing.profileID.uuidString
+        guard var settings = try PropertyListSerialization.propertyList(from: Data(contentsOf: url), format: nil) as? [String: Any],
+              var all = settings[key] as? [String: [String: Double]], let names = all[profile] else { return false }
+        let kept = names.filter { origin, opened in
+            guard let page = URL(string: origin) else { return false }
+            return !clearing.takes(page, visited: Date(timeIntervalSinceReferenceDate: opened), upTo: end)
+        }
+        guard kept.count < names.count else { return false }
+        all[profile] = kept.isEmpty ? nil : kept
+        settings[key] = all.isEmpty ? nil : all
+        try PropertyListSerialization.data(fromPropertyList: settings, format: .xml, options: 0).write(to: url, options: .atomic)
+        return true
+    }
+}

@@ -2579,6 +2579,7 @@ final class Workspace {
             await deleteHistory(profileID: profileID, since: since)
             OpenedNameAddresses.clear(profileID: profileID, since: since)  // (Decisions 2026-12-13)
             engine.downloads.forgetFinished(profileID: profileID, since: since)
+            BackupCenter.shared.clearHistory(.init(profileID: profileID, pages: .since(since)))
         }
         // (M12e) Notification permissions are site data: they go with cookies (answers given in the range).
         if siteData {
@@ -2623,6 +2624,7 @@ final class Workspace {
         CertificateExceptions.forget(site: site, profileID: profileID)
         await forgetAgentGrants(of: site, profileID: profileID)
         PrivacyHousekeeping.siteForgotten(host: site, profileID: profileID)
+        BackupCenter.shared.clearHistory(.init(profileID: profileID, pages: .site(site)))
         cleared.note(.site(site), profileID: profileID)
     }
 
