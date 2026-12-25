@@ -10,7 +10,7 @@
 //  switch without a slide), and the slide back brings that picture in; the landing shows the real page under it in the
 //  same frame (`showAgentsPageNow`). Kept for the last two project Spaces only, dropped once its Space shows again, and
 //  only used while nothing it shows has changed (the card's size, appearance and scale, the project, its chats' phases
-//  and lengths; no agent working) and it is under two minutes old. None are kept under memory pressure.
+//  and lengths; no agent working) and it is under half an hour old. None are kept under memory pressure.
 //
 
 import AppKit
@@ -40,7 +40,7 @@ extension BrowserWindowController {
     /// At most this many pictures per window (each is a card-sized bitmap at the screen's scale).
     static let projectPageSnapshotLimit = 2
     /// A picture older than this is not used (what it shows may have changed in ways the key doesn't see).
-    static let projectPageSnapshotMaxAge: CFTimeInterval = 120
+    static let projectPageSnapshotMaxAge: CFTimeInterval = 1800
 
     /// What `spaceID`'s project page shows now, as far as a picture goes (nil: no picture should stand for it, e.g. an
     /// agent is working and its page keeps changing).

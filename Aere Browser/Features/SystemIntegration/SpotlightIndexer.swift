@@ -311,6 +311,7 @@ final class SpotlightIndexer {
             spaceID = workspace.spaces.first { $0.profileID == item.profileID }?.id
         }
         if let spaceID, window.currentSpaceID != spaceID { window.switchToSpace(spaceID) }
+        window.showTabsSide(forOwnTab: item.id)
         window.selectTab(id: item.id)
         hub.reveal(window)
         return true

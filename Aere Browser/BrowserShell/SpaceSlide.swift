@@ -382,6 +382,7 @@ final class SpaceSlideController: NSObject {
             owner.rootView.suppressNextSpaceLookFade = blended
             // (#660) The live page was already blended in: it moves from the preview into the card in this turn.
             owner.rootView.container.suppressNextTabBlend = pageShown
+            let cameBare = owner.rootView.container.spacePreviewBorrowed == nil
             // The target covers the card and what left is back behind it before the page moves in.
             owner.rootView.container.coverCardForLanding()
             owner.videoPushTarget = []  // the landing's own update decides from here
@@ -394,6 +395,7 @@ final class SpaceSlideController: NSObject {
             }
             owner.rootView.container.suppressNextTabBlend = false
             owner.rootView.container.endSpacePreview()
+            if cameBare, owner.showsProjectDesk { owner.rootView.container.fadeInContent() }
             owner.rootView.suppressNextSpaceLookFade = false
         } else {
             root?.container.endSpacePreview()

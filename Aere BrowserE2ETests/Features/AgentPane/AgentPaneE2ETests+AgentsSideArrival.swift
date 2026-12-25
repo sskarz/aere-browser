@@ -137,6 +137,52 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(panes.chat === beside, "with the chat that was there")
     }
 
+    func testCommandJShowsTheSpacesOwnChat() async throws {
+        _ = paneRig()
+        let (controller, window) = try paneWindow()
+        let (first, second) = try await twoSpaces(controller)
+        let panes = controller.agentPaneController
+        let mine = try await talkOnAgentsSide(controller, window, "Plan my trip")
+        controller.flipProjectSide()
+        controller.switchToSpace(second)
+        // The first ⌘J of a Space: a new chat, not the other Space's.
+        controller.flipProjectSide()
+        _ = await waitUntil(timeout: 5) { panes.chat?.isNewChat == true }
+        XCTAssertTrue(controller.showsProjectDesk && panes.chat?.isNewChat == true)
+        let there = try await talkOnAgentsSide(controller, window, "Fix the login")
+
+        controller.switchToSpace(first)
+        XCTAssertFalse(controller.isShowingAgentChat)
+        controller.flipProjectSide()
+        XCTAssertTrue(controller.showsProjectDesk && panes.chat === mine, "this Space's chat, not the one shown last")
+        XCTAssertEqual(litChats(controller), ["Plan my trip"])
+        controller.flipProjectSide()
+
+        // A chat beside a page goes over to the Agents side, also once it was put away.
+        XCTAssertTrue(panePressShortcut(in: window))
+        panes.select(there)
+        XCTAssertFalse(panes.isInTab)
+        controller.flipProjectSide()
+        XCTAssertTrue(controller.showsProjectDesk && panes.chat === there)
+        controller.flipProjectSide()
+        panes.putAway(animated: false)
+        controller.flipProjectSide()
+        XCTAssertTrue(controller.showsProjectDesk && panes.chat === there)
+    }
+
+    func testALinkFromAnotherAppOpenedInASpaceOnItsAgentsSideShowsThePage() async throws {
+        _ = paneRig()
+        let (controller, _) = try paneWindow()
+        let (_, second) = try await twoSpaces(controller)
+        ProjectSides.set(.agents, for: second)
+        let plane = try XCTUnwrap(AereAppController.shared.openLittleArc(url: fixtureURL("/pane/page"), spaceID: second))
+        XCTAssertTrue(plane.promote() === controller)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(controller.currentSpaceID, second)
+        XCTAssertFalse(controller.isShowingAgentChat)
+        XCTAssertEqual(controller.projectSide, .tabs, "the sidebar lists the page that shows")
+    }
+
     func testALinkOpenedInASpaceOnItsAgentsSideShowsThePage() async throws {
         _ = paneRig()
         let (controller, _) = try paneWindow()
