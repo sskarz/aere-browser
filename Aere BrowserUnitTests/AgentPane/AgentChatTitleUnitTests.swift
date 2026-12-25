@@ -178,13 +178,21 @@ final class AgentChatTitleUnitTests: AereUnitTestCase {
         let site = home.appendingPathComponent("Documents/GitHub/aere-site", isDirectory: true)
         try FileManager.default.createDirectory(at: site, withIntermediateDirectories: true)
         let gone = home.appendingPathComponent("Documents/GitHub/aere-gone", isDirectory: true)
-        let seen = [site, gone, site, URL(fileURLWithPath: "/Applications/aere", isDirectory: true)]
+        let book = home.appendingPathComponent("Library/Mobile Documents/novel", isDirectory: true)
+        let hidden = home.appendingPathComponent(".aere/worktrees/aere-copy", isDirectory: true)
+        for folder in [book, hidden] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        let seen = [site, gone, site, book, hidden, URL(fileURLWithPath: "/Applications/aere", isDirectory: true)]
         func names(_ words: String) -> [String] {
             AgentFolderFinder.known(seen, for: words, home: home.path).map { ($0 as NSString).lastPathComponent }
         }
         XCTAssertEqual(names("AERE"), ["aere-site"], "once, still there, in the home folder")
         XCTAssertEqual(names("github"), ["GitHub"], "also the folder it is in")
+        XCTAssertEqual(names("novel"), ["novel"], "one in iCloud Drive that was worked in")
+        XCTAssertEqual(names("library"), [], "but not the Library it is in")
         XCTAssertEqual(names("nowhere"), [])
+        let known = AgentFolderFinder.known(seen, for: "novel", home: home.path)
+        XCTAssertEqual(AgentFolderFinder.joined(known, known + [home.path + "/novels", home.path + "/Library/novel"], for: "novel", home: home.path),
+                       known + [home.path + "/novels"], "each once, and Spotlight's without what programs keep")
         XCTAssertEqual(names(""), [])
     }
 
