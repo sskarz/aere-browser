@@ -39,6 +39,8 @@ From a [playable mockup](https://claude.ai/artifact/Gj4sctq7Njt8X4WFn2eQvS) (202
 - **The picture on top** (`SettingsPicture`) acts out what was touched last, on or off as it is now. It plays once and stays as it ends, so nothing runs while nobody does anything; a tap plays it again.
   It is there instead of words below the rows. A new row brings its scene (`SettingsScene`), worked out from the time, on 340 by 140 points. It gives way to the keyboard and to the largest text.
 - **The heading and the picture stay** while pages change below them (`SettingsSheet`, `SettingsPlace`). On an open iPhone Duo they are a column of their own with Sync below.
+- **Privacy** has two switches, and two pages: Website Data, whose rows are swiped away, and Clear Data, where three things are ticked and the broom takes them along once Clear was said twice.
+  Words below a row's name (`SettingsRow.note`) are only for what isn't as the switch says: "Not blocking yet".
 - Search engines are told apart by marks the app draws itself (`EngineMark`). None of them is asked for its icon.
 
 ## Aere Agents

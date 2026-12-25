@@ -108,6 +108,13 @@ public nonisolated enum PhonePageRules {
         }
         return plain(one) == plain(other)
     }
+    /// Something can be chosen for it: not a blank page.
+    public static func isSite(_ url: URL?) -> Bool { PhoneSites.site(of: url) != nil }
+    /// "www.example.com" is within "example.com".
+    public static func isHost(_ host: String?, within site: String) -> Bool {
+        guard let host = host?.lowercased(), !site.isEmpty else { return false }
+        return host == site.lowercased() || host.hasSuffix("." + site.lowercased())
+    }
     public static func isPlain(_ url: URL?) -> Bool { url?.scheme?.lowercased() == "http" }
     public static func title(_ text: String?) -> String { PageText.singleLine(text ?? "") }
     public static func dialog(_ text: String) -> String { PageText.dialogMessage(text) }

@@ -325,6 +325,12 @@ private struct MenuFace: View {
                 Menu {
                     if let url = page.url { Button("Copy Address", systemImage: "link") { act { UIPasteboard.general.url = url; model.say("Address copied") } } }
                     if let item = model.sidebar[page.id] { TabActions(item: item) { model.leaveSearch() } }
+                    if PhonePageRules.isSite(page.url) {
+                        Section(PhonePageRules.shownHost(page.url)) {
+                            if model.browser.blocking.isOn { Toggle("Block Ads Here", isOn: Binding { model.blocksAds(on: page) } set: { blocks in act { model.setBlocksAds(blocks, on: page) } }) }
+                            Toggle("Reject Cookie Banners Here", isOn: Binding { model.rejectsBanners(on: page) } set: { rejects in act { model.setRejectsBanners(rejects, on: page) } })
+                        }
+                    }
                 } label: { line("More", .more).foregroundStyle(Color.ink) }
             }
         }

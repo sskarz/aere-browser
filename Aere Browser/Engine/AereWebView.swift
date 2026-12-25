@@ -524,18 +524,6 @@ nonisolated enum AerePageScript {
       };
     })();
     """#)
-
-    /// (M17) A script as injected: every line without its leading indentation, and without blank lines and whole-line
-    /// `//` comments. Nothing else changes (string and regex contents included). If a kept line has a backtick the
-    /// script is left as it is: a line inside a multi-line template literal is string content (none of Aere's
-    /// scripts has one, only comments mention backticks; a test checks).
-    nonisolated static func compact(_ script: String) -> String {
-        let kept = script.split(separator: "\n", omittingEmptySubsequences: false)
-            .map { $0.drop { $0 == " " || $0 == "\t" } }
-            .filter { !$0.isEmpty && !$0.hasPrefix("//") }
-        guard !kept.contains(where: { $0.contains("`") }) else { return script }
-        return kept.joined(separator: "\n")
-    }
 }
 
 /// The "aere" script message handler. Holds no state, so WKUserContentController's strong reference to it
