@@ -626,12 +626,12 @@ final class PageAIE2ETests: AereE2ETestCase {
             defer { window.close() }
             let picker = try XCTUnwrap(driver.findView(identifier: "aere.settings.ai.askProvider", in: window) as? NSButton)
             XCTAssertEqual(picker.accessibilityValue() as? String, AskProvider.none.title)
-            XCTAssertNotNil(driver.findView(identifier: "aere.settings.ai.askNote", in: window), "The page says it isn't on-device AI")
-            let note = (driver.findView(identifier: "aere.settings.ai.askNote", in: window) as? NSTextField)?.stringValue ?? ""
-            XCTAssertTrue(note.contains("Not on-device AI"))
+            @MainActor func note() -> String? { (driver.findView(identifier: "aere.settings.ai.askNote", in: window) as? NSTextField)?.stringValue }
+            XCTAssertEqual(note(), "", "Nobody is asked, so there is nothing to say")
             AereSettings.shared.setAskProvider(.perplexity)
             _ = await waitUntil { (picker.accessibilityValue() as? String) == AskProvider.perplexity.title }
             XCTAssertEqual(picker.accessibilityValue() as? String, AskProvider.perplexity.title)
+            XCTAssertEqual(note(), "Your question goes to Perplexity.", "The page says where the question goes")
             XCTAssertEqual(AskProvider.allCases.map(\.rawValue), ["none", "chatGPT", "gemini", "claude", "perplexity", "copilot", "mistral", "custom"])
             // A bad custom address is refused with a reason and not saved.
             AereSettings.shared.setAskProvider(.custom)

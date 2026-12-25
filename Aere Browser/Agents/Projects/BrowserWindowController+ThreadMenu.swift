@@ -216,7 +216,7 @@ extension BrowserWindowController {
     }
 
     /// The same for one asleep since a restart: it opens to be read (its agent doesn't start). When it can't (its agent is
-    /// gone, the window is full), a card asks for the name.
+    /// gone), a card asks for the name.
     func renameSavedThread(_ key: UUID) {
         guard let record = ProjectChatStore.record(key) else { return }
         if readyToOpen(record) { openThreadsPanelRow(.saved(key)) }
@@ -234,6 +234,6 @@ extension BrowserWindowController {
 
     private func readyToOpen(_ record: ProjectChatRecord) -> Bool {
         showsProjectPage && openProjectID == record.projectID
-            && agentPaneController.chats.count < AgentPaneController.maxChats && agentPaneController.canOpen(record.kind)
+            && agentPaneController.canOpen(record.kind)
     }
 }

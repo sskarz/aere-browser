@@ -183,8 +183,10 @@ final class InstallUnitTests: AereUnitTestCase {
             try Data("old".utf8).write(to: destination.appendingPathComponent("old"))
             XCTAssertThrowsError(try InstallMover.copy(source, to: destination, fileManager: fileManager, trash: { _ in
                 XCTAssertTrue(failsAtTheTrash, "nothing is trashed before the new app is there")
-                throw CocoaError(.fileWriteUnknown)
-            }))
+                throw CocoaError(.fileWriteNoPermission)
+            })) {
+                if failsAtTheTrash, case .noPermission? = $0 as? InstallMover.Failure { XCTFail("Applications let Aere in: only the Trash refused") }
+            }
             XCTAssertEqual(try fileManager.contentsOfDirectory(atPath: applications.path), ["Aere Browser.app"], "nothing else is left")
             XCTAssertTrue(fileManager.fileExists(atPath: destination.appendingPathComponent("old").path), "the older Aere is back")
         }

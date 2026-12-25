@@ -104,7 +104,7 @@ final class ProjectMarketCard: OverlayCardView {
     static let step = 60
 
     let searchBox = ScribbleFieldBox(identifier: "aere.market.search", placeholder: "Search")
-    private let subtitle = ScribbleLabels.body("Tools and skills from your agents’ own marketplaces. Only this project’s chats will have what you add.", size: 12.5)
+    private let subtitle = ScribbleLabels.body("Only for this project’s chats.", size: 12.5)
     private(set) var kindButtons: [ScribbleNSButton] = []
     let marketButton = ScribbleMenuButton(identifier: "aere.market.filter", title: "All marketplaces ▾")
     private let listScroll = NSScrollView()

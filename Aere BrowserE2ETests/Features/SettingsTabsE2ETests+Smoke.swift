@@ -21,16 +21,16 @@ extension SettingsTabsE2ETests {
                 + "bugReportsNote reportBugButton",
             "general": "defaultBrowserButton defaultBrowserNote importButton profilesButton replayOnboardingButton autoBackupToggle "
                 + "backupStatusLabel backupNowButton restoreBackupButton handoffToggle spotlightToggle spotlightOpenTabsToggle "
-                + "tipsMode tipsNote showTipsAgainButton learnAereButton",
+                + "tipsMode showTipsAgainButton learnAereButton",
             "appearance": "look websitesMatchLookToggle sidebarOnRightToggle resetSidebarWidthButton showEaselButtonToggle reduceMotionToggle refreshRateToggle",
-            "tabs": "archiveTodayAfter tabSleep tabSleepNote tabSleepKeptNote flightPathsButton readingListRemoveAfterReadingToggle",
+            "tabs": "archiveTodayAfter tabSleep flightPathsButton readingListRemoveAfterReadingToggle",
             "search": "searchEngine searchSuggestionsToggle searchSuggestionsNote ai.askProvider ai.askNote ai.askCustomTemplate ai.askProblem",
-            "privacy": "contentBlockingToggle filterListsToggle filterListsNote cookieBannersToggle linkCleaningToggle filterListsButton "
+            "privacy": "contentBlockingToggle filterListsToggle cookieBannersToggle linkCleaningToggle filterListsButton "
                 + "httpsUpgradeToggle privateLockToggle",
             "passwords": "passwordsButton neverSavedButton passwordsCheckCompromisedToggle passkeysNote addressesToggle addressesButton",
-            "media": "autoPiPToggle autoplay autoplayNote askDownloadLocationToggle",
-            "websites": "notificationRequestsToggle alwaysTranslateButton devModeToggle devModeNote allWebsitesButton manageExtensionsButton "
-                + "manageExtensionsNote manageWebAppsButton",
+            "media": "autoPiPToggle autoplay askDownloadLocationToggle",
+            "websites": "notificationRequestsToggle alwaysTranslateButton devModeToggle allWebsitesButton manageExtensionsButton "
+                + "manageWebAppsButton",
         ]
         return Dictionary(uniqueKeysWithValues: sections.flatMap { tab, names in
             names.split(separator: " ").map { ("aere.settings.\($0)", tab) }

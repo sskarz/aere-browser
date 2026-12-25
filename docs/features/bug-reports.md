@@ -18,8 +18,8 @@ nothing is offered.
 
 ## The card (`BugReportCard`, `aere.bugReportCard`)
 
-- A line on what happened and what sending does ("It becomes a public issue on Aere's GitHub page. You don't need an
-  account. Nothing personal is sent: no sites, tabs, files or chats.").
+- A line on what happened and what sending does ("It becomes a public issue on GitHub, without your sites, tabs,
+  files or chats.").
 - A box: "What were you doing when it happened? (optional)" (`aere.bugReport.description`).
 - **Show What's Sent** (`aere.bugReport.details`): every line that leaves the Mac (`BugReport.shownLines`), before it does.
   A unit test checks that every frame, message and state value in the JSON is on that list.

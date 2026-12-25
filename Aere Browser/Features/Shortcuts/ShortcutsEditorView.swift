@@ -282,7 +282,7 @@ extension ShortcutRowView: SettingsFindable {
 }
 
 final class ShortcutsEditorView: ScribbleDrawnView, AereSettingsPage {
-    private let hintLabel = ScribbleLabels.body("Click a shortcut, then press the new keys. ⌫ removes it, Esc cancels.",
+    private let hintLabel = ScribbleLabels.body("Click a shortcut, then press the new keys. ⌫ removes it.",
                                                 size: 12, swatch: .settingsInkSecondary)
     let banner = ScribbleBanner(identifier: "aere.shortcutsEditor.message")
     private(set) var swapButton: ScribbleNSButton!

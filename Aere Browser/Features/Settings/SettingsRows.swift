@@ -58,6 +58,8 @@ struct SettingsRowSpec {
     var isEnabled: @MainActor () -> Bool = { true }
     /// As wide as the row, under it.
     var detail: (any SettingsMeasured)?
+    /// Words that find it in search, but aren't on the page.
+    var otherWords = ""
 }
 
 /// Rows made from specs, and their controls by identifier.
@@ -115,6 +117,7 @@ final class SettingsRowSet: NSObject {
         }
         let row = SettingsRowView(rowID: spec.control.identifier, label: spec.label, notes: labels, controls: controls,
                                   tutorial: spec.tutorial, isIndented: spec.isIndented, detail: spec.detail)
+        row.otherWords = spec.otherWords
         entries.append(Entry(spec: spec, row: row, controls: controls))
         return row
     }
