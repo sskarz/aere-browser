@@ -50,12 +50,13 @@ private struct DeviceList: View {
                             Text("Show \(rest) more").font(.subheadline.weight(.semibold)).softOnSpace().padding(.leading, 10 + side + 11).frame(maxWidth: .infinity, minHeight: 42, alignment: .leading)
                         }
                         .buttonStyle(.pressRow)
-                        .transition(.opacity)
+                        // (Gone at once: a row comes in its place.)
+                        .transition(.asymmetric(insertion: .opacity, removal: .identity))
                     }
                 }
                 .padding(.leading, 20)
                 .background(alignment: .leading) {
-                    PenDrawing(data: "M3 0C1 20 5 35 3 52S2 82 3 100", box: CGSize(width: 6, height: 100), fills: true)
+                    PenDrawing(data: "M3 0C1 20 5 35 3 52C1 69 2 82 3 100", box: CGSize(width: 6, height: 100), fills: true)
                         .stroke(Color.ink.opacity(0.45), style: .init(lineWidth: 2, lineCap: .round))
                         .frame(width: 6).padding(.vertical, 5)
                         // Under the middle of the device.
