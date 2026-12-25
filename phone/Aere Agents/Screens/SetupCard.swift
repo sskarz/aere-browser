@@ -219,8 +219,8 @@ struct SetupCard: View {
         .clipShape(.rect(cornerRadius: 19, style: .continuous))
         .onInk(corner: 19, shadow: 5)
         .animation(Feel.quiet.moving(isCalm) ?? .fade, value: deep)
-        .animation(Feel.quiet.moving(isCalm) ?? .fade, value: tall)
-        .animation(Feel.quiet.moving(isCalm) ?? .fade, value: room)
+        .animation(Feel.quiet.moving(isCalm), value: tall)
+        .animation(Feel.quiet.moving(isCalm), value: room)
         // Of the whole card: a page that goes while it is asked for would take the answer with it.
         .onChange(of: next) { (words, deep) = ("", next) }
         // Asked again when that Mac is back.
