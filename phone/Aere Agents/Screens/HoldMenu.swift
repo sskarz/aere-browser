@@ -33,6 +33,8 @@ struct Held {
     let acts: [HoldAct]
     /// It opens with this one's question.
     var asks: HoldAct?
+    /// What could be done by now: it is another row's by then, or gone.
+    let now: () -> [HoldAct]
 }
 
 /// A thread or chat whose name is typed over, and where: the same one can be on screen twice.
@@ -59,11 +61,7 @@ private struct Holds: ViewModifier {
     private final class Last { var frame = CGRect.zero }
 
     func body(content: Content) -> some View {
-        let names = acts().map(\.name)
         content
-            // It is gone, or it can't be done any more: the card would stand there for something else.
-            .onChange(of: names) { if let held, held == app.held?.id, names.isEmpty || app.held?.asks == nil && names != app.held?.acts.map(\.name) { app.lapsed = held } }
-            .onDisappear { if let held, held == app.held?.id { app.lapsed = held } }
             .scaleEffect(held != nil && held == app.held?.id && !isCalm ? 1.02 : 1)
             .animation(Feel.panel.moving(isCalm), value: app.held?.id)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { last.frame = $0 }
@@ -78,7 +76,7 @@ private struct Holds: ViewModifier {
     private func open(_ acts: [HoldAct], at finger: CGPoint, asks: HoldAct? = nil) {
         guard !acts.isEmpty else { return }
         // (The keyboard stays: without it the page would move away from under the card.)
-        let new = Held(frame: last.frame, finger: finger, acts: acts, asks: asks)
+        let new = Held(frame: last.frame, finger: finger, acts: acts, asks: asks, now: self.acts)
         (held, app.held) = (new.id, new)
     }
 }
@@ -131,6 +129,9 @@ struct HoldCard: View {
     }
 
     var body: some View {
+        let now = held.now()
+        // What it is about is gone, or something else was done to it meanwhile.
+        let isPast = !(asks.map { [$0] } ?? held.acts).allSatisfy { act in now.contains { $0.name == act.name } }
         GeometryReader { space in
             let all = space.frame(in: .global), finger = CGPoint(x: held.finger.x - all.minX, y: held.finger.y - all.minY)
             // Something small stays in sight, above or below the card. Of a long answer that is where the finger is.
@@ -144,6 +145,7 @@ struct HoldCard: View {
                         // It opens once it is known where it goes.
                         guard size == .zero else { return withAnimation(Feel.quiet.moving(isCalm)) { size = new } }
                         size = new
+                        if isPast { return app.held = nil }
                         withAnimation(isCalm ? .fade : Feel.panel.animation) { isOpen = true }
                     }
                     .scaleEffect(isOpen || isCalm ? 1 : 0.55, anchor: UnitPoint(x: size.width > 0 ? (finger.x - x) / size.width : 0.5, y: isBelow ? 0 : 1))
@@ -155,7 +157,7 @@ struct HoldCard: View {
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape) { close() }
-        .onChange(of: app.lapsed) { if app.lapsed == held.id { close() } }
+        .onChange(of: isPast) { if isPast { close() } }
     }
 
     /// Under the finger, inside the screen, and on one side of the bend of a half open phone.
@@ -168,7 +170,7 @@ struct HoldCard: View {
     private var card: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let asks {
-                Text(asks.question ?? "").font(.subheadline).soft().fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12).padding(.top, 9).padding(.bottom, 4)
+                Text(held.now().first { $0.name == asks.name }?.question ?? asks.question ?? "").font(.subheadline).soft().fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12).padding(.top, 9).padding(.bottom, 4)
                 row(asks.icon, asks.name, isRed: true) { close(); asks.run() }
                 row(.back, "Keep") { close() }
             } else {
@@ -227,9 +229,12 @@ struct NameField: View {
     /// Once, with what is written then: also when the keyboard is put away.
     let done: (String) -> Void
     @State private var picked: TextSelection?
-    @State private var isOver = false
+    @State private var id = UUID()
+    @State private var last = Last()
     @FocusState private var isOn: Bool
     @Environment(AppModel.self) private var app
+    /// Not observed: it changes with every frame of a scroll.
+    private final class Last { var frame = CGRect.zero }
 
     var body: some View {
         @Bindable var app = app
@@ -241,22 +246,37 @@ struct NameField: View {
                 Keyboard.putAway()
                 finish()
             }
-            .onAppear { isOn = true }
+            .onAppear {
+                app.nameField = .init(id: id, frame: last.frame) { [app] in done(app.newName) }
+                isOn = true
+            }
+            // Its row is gone. One that only moved has a new field by then.
+            .onDisappear { Task { [app, id] in
+                try? await Task.sleep(for: .milliseconds(100))
+                if app.nameField?.id == id { app.endNaming() }
+            } }
             .onChange(of: isOn) {
                 guard isOn else { return finish() }
                 // (Before it has the focus nothing can be selected in it.)
                 let words = app.newName
                 if words == name { picked = TextSelection(range: words.startIndex..<words.endIndex) }
             }
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { app.nameFrame = $0 }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
+                last.frame = $0
+                if app.nameField?.id == id { app.nameField?.frame = $0 }
+            }
             .accessibilityLabel("Name")
     }
 
-    private func finish() {
-        guard !isOver else { return }
-        isOver = true
-        done(app.newName)
-    }
+    private func finish() { if app.nameField?.id == id { app.endNaming() } }
+}
+
+/// The one that is typed in.
+struct NamedField {
+    let id: UUID
+    /// On the screen.
+    var frame: CGRect
+    let done: () -> Void
 }
 
 extension View {
@@ -269,11 +289,13 @@ private struct EndsNaming: ViewModifier {
 
     func body(content: Content) -> some View {
         content.simultaneousGesture(SpatialTapGesture(coordinateSpace: .global).onEnded { tap in
-            guard !app.nameFrame.insetBy(dx: -12, dy: -12).contains(tap.location) else { return }
+            guard let field = app.nameField, !field.frame.insetBy(dx: -12, dy: -12).contains(tap.location) else { return }
             Task {
                 // Another field that was tapped has the keyboard by then.
                 try? await Task.sleep(for: .milliseconds(60))
-                if app.naming != nil { Keyboard.putAway() }
+                guard app.nameField?.id == field.id else { return }
+                Keyboard.putAway()
+                app.endNaming()
             }
         }, including: app.naming == nil ? .subviews : .all)
     }
@@ -284,18 +306,34 @@ private struct EndsNaming: ViewModifier {
 extension AppModel {
     /// Empty: its Mac can't be asked now, or its Aere is too old for that.
     func acts(for thread: RemoteThread, of project: UUID, on link: PhoneLink, in place: Naming.Place) -> [HoldAct] {
-        let id = thread.id, isPlain = project == RemoteWire.noProject
+        // (A card asks again while it is open.)
+        let id = thread.id, now = link.thread(id) ?? thread, isPlain = project == RemoteWire.noProject
         guard link.mayEdit(id), naming?.chat != id else { return [] }
         let settle = isPlain ? HoldAct(name: "Close", icon: .close) { self.edit(id, .close, on: link) }
-            : thread.group == "resolved" ? HoldAct(name: "Reopen", icon: .reload) { self.edit(id, .reopen, on: link) }
+            : now.group == "resolved" ? HoldAct(name: "Reopen", icon: .reload) { self.edit(id, .reopen, on: link) }
             : HoldAct(name: "Resolve", icon: .check) { self.edit(id, .resolve, on: link) }
-        return [HoldAct(name: "Rename", icon: .pencil) { (self.newName, self.naming) = (thread.title, Naming(chat: id, place: place)) }, settle,
-                HoldAct(name: "Delete", icon: .bin, question: ["working", "needsYou"].contains(thread.group) ? "It isn\u{2019}t finished. Delete it for good?" : "Delete it for good?") { self.edit(id, .delete, on: link) }]
+        return [HoldAct(name: "Rename", icon: .pencil) { self.startNaming(Naming(chat: id, place: place), now.title) }, settle,
+                HoldAct(name: "Delete", icon: .bin, question: ["working", "needsYou"].contains(now.group) ? "It isn\u{2019}t finished. Delete it for good?" : "Delete it for good?") { self.edit(id, .delete, on: link) }]
     }
 
     func edit(_ chat: UUID, _ edit: RemoteChatEdit, on link: PhoneLink) {
         if edit == .close || edit == .delete { leave(chat) }
         Task { if let problem = await link.edit(chat, edit) { editProblem = problem } }
+    }
+
+    private func startNaming(_ new: Naming, _ name: String) {
+        if nameField != nil {
+            Keyboard.putAway()
+            endNaming()
+        }
+        (newName, naming) = (name, new)
+    }
+
+    /// Once for each field, with what is written then: whatever ended it.
+    func endNaming() {
+        guard let field = nameField else { return }
+        nameField = nil
+        field.done()
     }
 
     /// Typed over in place. An empty one keeps the name it had.

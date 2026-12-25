@@ -135,13 +135,11 @@ final class AppModel {
     private var askingNow: Asking?
     /// What a finger rests on offers this (`HoldCard`).
     var held: Held?
-    /// The one that is over: what it was about is gone, or something else now.
-    var lapsed: UUID?
     var naming: Naming?
     /// What is typed there.
     var newName = ""
-    /// Where, on the screen.
-    @ObservationIgnored var nameFrame = CGRect.zero
+    /// And in which field.
+    @ObservationIgnored var nameField: NamedField?
     /// Why a thread or chat couldn't be renamed, resolved, closed or deleted.
     var editProblem: String?
     /// The box of a new chat has the keyboard.
