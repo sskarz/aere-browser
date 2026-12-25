@@ -82,7 +82,7 @@ final class AgentsFirstRun {
             case .done, .notAllowed: nil
             case .problem(let words): words
             }
-        }, waitsForPerson: { UIAccessibility.isVoiceOverRunning }, keep: keep)
+        }, hasTailscale: { !RemoteWhere.ownTailscaleAddresses().isEmpty }, waitsForPerson: { UIAccessibility.isVoiceOverRunning }, keep: keep)
     }
 }
 

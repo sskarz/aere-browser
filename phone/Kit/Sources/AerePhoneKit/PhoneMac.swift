@@ -60,8 +60,8 @@ public struct PhoneMac: Codable, Equatable, Identifiable, Sendable {
     }
 
     /// One that was just found. Its key is known once it was asked.
-    init(_ found: PhoneFoundMac, host: String?) {
-        self.init(name: found.name, host: host ?? "", direct: RemoteDirectRoute(addresses: [], port: RemoteDirect.ports.lowerBound), kind: found.kind)
+    init(_ found: PhoneFoundMac, known: PhoneMac?) {
+        self.init(name: found.name, host: known?.host ?? "", direct: found.route.keepingTailscale(of: known?.direct), kind: found.kind)
     }
 
     public var picture: RemoteMachineKind { RemoteMachineKind(said: kind) }

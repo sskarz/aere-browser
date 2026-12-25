@@ -79,7 +79,9 @@ enum RemoteMac {
     /// (Tests)
     static var tailscaleOverride: Bool?
     /// Tailscale is on: a tunnel has one of its addresses.
-    static var isOnTailscale: Bool { tailscaleOverride ?? addresses { $0.hasPrefix("utun") }.contains(where: RemoteWhere.isTailscale) }
+    static var isOnTailscale: Bool { !tailscaleAddresses.isEmpty }
+    /// This Mac's numbers on Tailscale now.
+    static var tailscaleAddresses: [String] { tailscaleOverride.map { $0 ? ["100.64.0.1"] : [] } ?? RemoteWhere.ownTailscaleAddresses() }
 
     /// Of the interfaces that are up. Wi-Fi and cables are "en0" and so on.
     private static func addresses(ipv6: Bool = false, _ isWanted: (String) -> Bool) -> [String] {

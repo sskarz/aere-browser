@@ -32,6 +32,10 @@ public struct PhoneTroubleText: Equatable, Sendable {
     /// `isAdded`: false while the Mac is being set up.
     public init(_ trouble: RemoteTrouble, name: String, isAdded: Bool = true, hint: Hint? = nil) {
         switch trouble {
+        // It isn't tried again by itself.
+        case .unreachable where hint == .offline && !isAdded, .lost where hint == .offline && !isAdded, .offline where !isAdded:
+            title = "Your iPhone is offline"
+            detail = "Turn on Wi-Fi or mobile data, then try again."
         case .unreachable where hint == .offline, .lost where hint == .offline:
             title = "Your iPhone is offline"
             detail = "\(name) opens again when the connection is back."
@@ -48,7 +52,7 @@ public struct PhoneTroubleText: Equatable, Sendable {
             help = .setUp
         case .unreachable, .lost, .unknownName, .tailscaleCheck:
             title = "Can\u{2019}t reach \(name)"
-            detail = "It may be asleep or off. Away from home, Tailscale has to be on, here and on the Mac."
+            detail = "It may be asleep or off. Away from home, or on a Wi-Fi that keeps devices apart, Tailscale has to be on, here and on the Mac."
         case .remoteLoginOff:
             title = "Remote Login is off on \(name)"
             detail = "Turn it on there: System Settings, General, Sharing, Remote Login."
@@ -110,7 +114,7 @@ public struct PhoneTroubleText: Equatable, Sendable {
         switch problem {
         case .unreadable:
             title = "That isn\u{2019}t a setup code"
-            detail = "On your Mac: Aere, Settings, Your Machines, Connect an iPhone."
+            detail = "On your Mac: Aere, Settings, Your Machines, It Doesn\u{2019}t Show Up, Connect an iPhone."
         case .expired:
             title = "That code ran out"
             detail = "Each one works for 10 minutes. Make a new one on your Mac."
