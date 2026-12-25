@@ -222,7 +222,7 @@ struct BrowserStageView: View {
     }
 
     /// On an iPhone Duo a page has all of the screen. Closed, the clock comes back with the tabs: there is nothing else at the top then.
-    private var wantsClock: Bool { model.firstRun?.run != nil || !model.isWide && (model.isLifted || model.page == nil) }
+    private var wantsClock: Bool { model.firstRun?.run == nil && !model.isWide && (model.isLifted || model.page == nil) }
 
     private func settle(_ isLifted: Bool) { withAnimation(Feel.far.moving(isCalm)) { stage.lift = isLifted ? 1 : 0 } }
     private func follow() { stage.go(to: model.spaceIndex, isCalm: isCalm) }

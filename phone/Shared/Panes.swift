@@ -92,7 +92,7 @@ nonisolated private extension GeometryProxy {
     var duoCamera: ClockCorner? {
         guard #available(iOS 27.1, *), let hole = reservedRegions(kind: .occlusion).map(\.frame).first(where: { $0.minY >= 4 && $0.maxY < 100 && ($0.maxX < 100 || $0.minX > size.width - 100) }) else { return nil }
         let isLeading = hole.midX < size.width / 2
-        return ClockCorner(size: CGSize(width: (isLeading ? hole.maxX : size.width - hole.minX) + 16, height: hole.maxY + 16), isLeading: isLeading)
+        return ClockCorner(size: CGSize(width: (isLeading ? hole.maxX : size.width - hole.minX) + 8, height: hole.maxY + 8), isLeading: isLeading)
     }
 }
 
