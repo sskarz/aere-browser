@@ -71,7 +71,7 @@ private struct NeedCard: View {
             Button { app.open(need) } label: {
                 VStack(alignment: .leading, spacing: 9) {
                     HStack(spacing: 9) {
-                        ProjectMark(stored: need.project?.icon, side: 28)
+                        if let project = need.project { ProjectMark(stored: project.icon, side: 28) } else { AgentMark(kind: need.thread.agent, side: 22).frame(minWidth: 28) }
                         // Under each other in large letters: beside each other the name was cut.
                         let row = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 9))
                         row {
@@ -214,7 +214,7 @@ private struct UndeliveredRows: View {
             let project = link.project(message.project), isPlain = message.project == RemoteWire.noProject
             Button { if project == nil, !isPlain { lost = message } else { app.open(message, on: link) } } label: {
                 HStack(spacing: 13) {
-                    ProjectMark(stored: project?.icon, side: 38)
+                    if isPlain { AgentMark(kind: message.chat.flatMap { link.thread($0)?.agent } ?? "", side: 26).frame(minWidth: 38) } else { ProjectMark(stored: project?.icon, side: 38) }
                     VStack(alignment: .leading, spacing: 1) {
                         Text(project?.name ?? (isPlain ? message.chat.flatMap { link.thread($0)?.title } ?? "New chat" : "A project that is gone")).bold().lineLimit(1)
                         Text(message.text).font(.subheadline).soft().lineLimit(1)

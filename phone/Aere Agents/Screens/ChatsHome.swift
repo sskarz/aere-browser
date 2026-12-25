@@ -12,8 +12,11 @@ import SwiftUI
 
 struct ChatsHome: View {
     @Environment(AppModel.self) private var app
-    /// Too low for the drawing: a screen on its side, or large letters, with the keyboard.
-    @State private var isLow = false
+    /// Under these heights there is no room for the drawing: on a screen on its side, below a card about a Mac, in large letters. Mostly with the keyboard.
+    private static let rooms: [CGFloat] = [190, 330, 400]
+    /// How many of them the page is under.
+    @State private var tightness = 0
+    private var isLow: Bool { tightness > (textSize.isAccessibilitySize ? 0 : app.shown.links.contains { $0.trouble != nil } ? 1 : 2) }
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
@@ -28,7 +31,7 @@ struct ChatsHome: View {
             .padding(.vertical, 10)
             .motion(value: app.shown.links.map { $0.trouble == nil })
         }
-        .onGeometryChange(for: Bool.self) { [textSize] in $0.size.height < (textSize.isAccessibilitySize ? 400 : 190) } action: { isLow = $0 }
+        .onGeometryChange(for: Int.self) { room in Self.rooms.count { room.size.height < $0 } } action: { tightness = $0 }
         // In the middle of what the box and the keyboard leave.
         .defaultScrollAnchor(.center, for: .alignment)
         .scrollDismissesKeyboard(.interactively)
@@ -60,7 +63,7 @@ private struct Greeting: View {
     private var isWorking: Bool { app.shown.links.contains { link in link.isFresh && (link.projects.contains(where: \.isWorking) || link.plainChats?.contains { $0.group == "working" } == true) } }
     private var isAway: Bool { app.shown.links.allSatisfy { $0.trouble != nil } }
     private var title: String {
-        let count = app.deck.count, links = app.shown.links
+        let count = app.needsCount, links = app.shown.links
         if count > 0 { return count <= Self.numbers.count ? "\(Self.numbers[count - 1]) you" : "\(count) things need you" }
         if isAway { return links.count == 1 ? "\(links[0].name) is away" : "Your Macs are away" }
         if !links.contains(where: \.isFresh) { return "One moment" }
@@ -68,9 +71,9 @@ private struct Greeting: View {
     }
 
     var body: some View {
-        let needs = app.deck.count > 0
+        let needs = app.needsSomething
         VStack(spacing: 12) {
-            if !isLow { HomeMac(needs: app.deck.count, isWorking: isWorking, isAway: isAway).scaleEffect(1.12).padding(.vertical, 6).transition(.opacity) }
+            if !isLow { HomeMac(needs: app.needsCount, isWorking: isWorking, isAway: isAway).scaleEffect(1.12).padding(.vertical, 6).transition(.opacity) }
             Button { app.show(.needs) } label: {
                 Text(title).font(.display).fontDesign(.serif).multilineTextAlignment(.center).contentTransition(.opacity).frame(minHeight: 44).contentShape(.rect)
             }

@@ -145,7 +145,9 @@ final class AppModel {
 
     var shown: PhoneMacs { demo ?? macs }
     /// What needs the person, as the tab and the sidebar have it.
-    var needsSomething: Bool { deck.count > 0 || shown.links.contains { !$0.undelivered.isEmpty } }
+    var needsSomething: Bool { needsCount > 0 }
+    /// Questions, and messages that didn't arrive.
+    var needsCount: Int { deck.count + shown.links.reduce(0) { $0 + $1.undelivered.count } }
     /// Its card is over what it is about: a tab's first page, or a question that is open. That one starts below it.
     var showsCoach: Bool { asking == nil ? path.isEmpty : coach.isRunning && coach.move?.id != "write" }
 
