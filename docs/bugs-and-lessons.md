@@ -6804,7 +6804,6 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `testSelectNeverSetsACardsEndDate`, `testStrictModeBlocksThirdPartyRequestsExceptGrantedOrigins`.
 - **Lesson:** A rule about what may be written belongs to every tool that writes. A protection that can't start must stop the work, not the protection.
 
-<<<<<<< HEAD
 ### 2445. An agent said it can't show a photo in the chat, and it was right (2026-12-25)
 - **Area:** Agent chats
 - **Symptom:** Asked for a product's picture, Antigravity answered "I can't display product photos directly in this chat".
@@ -6813,8 +6812,8 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** Chats show pictures, videos and sounds. What loads by itself is decided by who could learn something from it, the rest waits for a press (`docs/features/chat-media.md`).
 - **Verification:** `AgentPaneMediaUnitTests`, `testPaneShowsThePicturesAndSoundsOfAnAnswer`.
 - **Lesson:** Content a client can't show must be seen in a log or a test. Dropped silently, it looks like the agent's limit.
-=======
-### 2445. A slow page was closed without "Leave this page?" (2026-12-25)
+
+### 2446. A slow page was closed without "Leave this page?" (2026-12-25)
 - **Area:** Closing tabs, Delete, closing a window, quitting
 - **Symptom:** A page with something typed in it could close without its question when it needed more than half a second to answer (a heavy editor, a busy Mac). Probably also why `testDeleteAsksEachPageOnce` failed once: its folder was gone before the second page had asked.
 - **Root Cause:** WebKit waits 500 ms after `_tryClose` and then calls `webViewDidClose`, just as when the page agreed. Aere took that as the page's yes, so its own 3 s never counted.
@@ -6822,4 +6821,3 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** On a page the person used, Aere sends it an empty script first. The page takes that up after its handlers, so when it answers it has asked or never will. A hung page still goes after 3 s.
 - **Verification:** `testDeleteAsksEachPageOnce` ("a slow page is waited for").
 - **Lesson:** A callback that says "yes" may also mean "no answer". Look up what the engine does when its own time runs out.
->>>>>>> origin/claude/project-thread-f0j0oh
