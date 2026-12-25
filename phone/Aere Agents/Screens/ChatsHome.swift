@@ -60,7 +60,7 @@ private struct Greeting: View {
     private var isWorking: Bool { app.shown.links.contains { link in link.isFresh && (link.projects.contains(where: \.isWorking) || link.plainChats?.contains { $0.group == "working" } == true) } }
     private var isAway: Bool { app.shown.links.allSatisfy { $0.trouble != nil } }
     private var title: String {
-        let count = app.deck.count, links = app.shown.links
+        let count = app.needsCount, links = app.shown.links
         if count > 0 { return count <= Self.numbers.count ? "\(Self.numbers[count - 1]) you" : "\(count) things need you" }
         if isAway { return links.count == 1 ? "\(links[0].name) is away" : "Your Macs are away" }
         if !links.contains(where: \.isFresh) { return "One moment" }
@@ -68,9 +68,9 @@ private struct Greeting: View {
     }
 
     var body: some View {
-        let needs = app.deck.count > 0
+        let needs = app.needsSomething
         VStack(spacing: 12) {
-            if !isLow { HomeMac(needs: app.deck.count, isWorking: isWorking, isAway: isAway).scaleEffect(1.12).padding(.vertical, 6).transition(.opacity) }
+            if !isLow { HomeMac(needs: app.needsCount, isWorking: isWorking, isAway: isAway).scaleEffect(1.12).padding(.vertical, 6).transition(.opacity) }
             Button { app.show(.needs) } label: {
                 Text(title).font(.display).fontDesign(.serif).multilineTextAlignment(.center).contentTransition(.opacity).frame(minHeight: 44).contentShape(.rect)
             }
