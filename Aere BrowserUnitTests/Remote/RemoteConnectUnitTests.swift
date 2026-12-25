@@ -73,7 +73,7 @@ final class RemoteConnectUnitTests: XCTestCase {
 
     /// While macOS asks about the local network, or after Don't Allow, only Bonjour is left out: Tailscale needs no such permission.
     func testABonjourThatIsRefusedIsNotATakenPort() {
-        for code: DNSServiceErrorType in [-65563, -65570] {
+        for code in [RemoteDialer.policyDenied, -65_563] {
             XCTAssertTrue(RemoteDirectCenter.isRefusedByBonjour(.failed(.dns(code))))
             XCTAssertTrue(RemoteDirectCenter.isRefusedByBonjour(.waiting(.dns(code))))
         }
