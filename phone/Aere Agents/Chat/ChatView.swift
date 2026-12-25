@@ -48,9 +48,9 @@ struct ChatView: View {
                         if let chat {
                             if let shown { all(of: shown, chat) }
                             else if link.gone.contains(chat) { NoticeView(text: "This chat isn\u{2019}t on \(link.name) any more.") }
-                            else if link.trouble == nil { ProgressView().frame(maxWidth: .infinity).padding(.top, 60) }
+                            else if link.trouble == nil { LoopMark(side: 34).frame(maxWidth: .infinity).padding(.top, 60) }
                         } else if outgoing.isEmpty {
-                            Text("Write what you want done. The coordinator starts threads for it on \(link.name).").soft().padding(.top, 20)
+                            Text("What should it do?").font(.headline2).fontDesign(.serif).soft().frame(maxWidth: .infinity).padding(.top, 70)
                         }
                         ForEach(outgoing) { OutgoingView(link: link, message: $0) }
                         // At the end: a chat opens at its newest line, and what is above that isn't on screen.
@@ -99,6 +99,7 @@ struct ChatView: View {
             if let closed = shown?.state.closed { FloatingBar { BackMark(); Text(closed).font(.subheadline).soft().padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading) } }
             else { WriteBox(placeholder: placeholder, draft: Binding { link.draft(project: project, chat: chat) } set: { link.setDraft($0, project: project, chat: chat) }) { link.send($0, project: project, chat: chat) } }
         }
+        .background { PaperDots().ignoresSafeArea() }
         .onPaper()
         .watching(chat, on: link)
         .onChange(of: shown?.state.isUnseen, initial: true) { if let chat { link.saySeen(chat) } }
@@ -106,30 +107,21 @@ struct ChatView: View {
 
     @ViewBuilder private func all(of shown: RemoteChat, _ chat: UUID) -> some View {
         if (shown.hidden ?? 0) > 0 {
-            Button(link.isFetching(chat) ? "Getting Them" : "Show Earlier") { link.showMore(chat) }.buttonStyle(.inkSmall).disabled(link.isFetching(chat) || !link.isOn).frame(maxWidth: .infinity)
+            ZStack { if link.isFetching(chat) { LoopMark() } else { Button("Show Earlier") { link.showMore(chat) }.buttonStyle(.inkSmall).disabled(!link.isOn) } }.frame(maxWidth: .infinity, minHeight: 44)
         } else if shown.isCut {
             Text("Earlier messages are on \(link.name).").font(.small).soft().frame(maxWidth: .infinity)
         }
         ForEach(entries) { EntryView(entry: $0, link: link, project: project, chat: chat) }
         ForEach(Array(shown.state.waiting.enumerated()), id: \.offset) { _, text in
             Bubble(text: text).opacity(0.6)
-            Text("Waits until the agent is free").font(.small).soft().frame(maxWidth: .infinity, alignment: .trailing)
+            Text("Next in line").font(.small).soft().frame(maxWidth: .infinity, alignment: .trailing)
         }
         if let ask = shown.state.ask {
-            NeedCard(title: ask.question?.text ?? PhoneText.step(ask.tool), line: ask.holdsTurn == false ? "Asks you, and works on meanwhile" : "Waits for your answer") {
-                app.path.append(.ask(mac: link.id, project: project, chat))
-            }
+            AskCard(title: ask.question?.text ?? PhoneText.step(ask.tool), line: "", asking: Asking(mac: link.id, project: project, chat: chat, place: "ask \(chat)"))
         } else if let what = PhoneText.waitsAtTheMac(shown.state) {
             NeedNote(title: "Needs you on \(link.name)", line: what)
-        } else if shown.state.status == "failed", shown.state.closed == nil {
-            Text("Your next message starts the agent again.").font(.small).soft()
         } else if ["working", "starting", "waiting"].contains(shown.state.status), shown.entries.last?.activity?.isRunning != true {
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.mini)
-                Text(shown.state.line.isEmpty ? "Working" : shown.state.line)
-            }
-            .font(.subheadline)
-            .soft()
+            WorkingLine(text: shown.state.line.isEmpty ? "Working" : shown.state.line).font(.subheadline).soft()
         }
     }
 }
@@ -150,7 +142,7 @@ private struct OutgoingView: View {
                     if !message.isTooLong { Button("Send Again") { link.sendAgain(message.id) }.buttonStyle(.inkSmall) }
                 }
             } else {
-                Text("Sending to \(link.name)").font(.small).soft()
+                LoopMark(side: 15).accessibilityLabel("Sending")
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -169,7 +161,7 @@ private struct WriteBox: View {
     @Environment(\.hidesBack) private var hidesBack
     /// One line of writing: what is beside it is as high, so that it stands in its middle at any size of letters.
     @ScaledMetric(relativeTo: .body) private var line = 22.0
-    private var tall: CGFloat { max(Floating.height, line + 22) }
+    private var tall: CGFloat { max(Floating.height, line + 28) }
 
     private var isEmpty: Bool { draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -180,25 +172,18 @@ private struct WriteBox: View {
                 // Made anew for another size of letters: it kept the height it had for larger ones.
                 .id(textSize)
                 .onChange(of: textSize) { if isWriting { Task { isWriting = true } } }
-                .padding(.vertical, 11).frame(maxWidth: .infinity, minHeight: Floating.height, alignment: .leading).padding(.leading, hidesBack ? 18 : 2)
+                .padding(.vertical, 14).frame(maxWidth: .infinity, minHeight: Floating.height, alignment: .leading).padding(.leading, hidesBack ? 18 : 2)
                 // Above and below the line too.
                 .contentShape(.rect).onTapGesture { isWriting = true }
-            Button {
+            SendButton(isOn: !isEmpty, height: tall) {
                 send(draft)
                 draft = ""
-            } label: {
-                if isEmpty { BarMark(symbol: "arrow.up", height: tall) } else {
-                    Image(systemName: "arrow.up").font(.body.bold()).foregroundStyle(Color.card).frame(width: 36, height: 36).background(Color.ink, in: .circle)
-                        // (Its circle doesn't grow.)
-                        .dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: 48, height: tall).contentShape(.rect)
-                }
             }
-            .buttonStyle(.plain)
-            .disabled(isEmpty)
-            .accessibilityLabel("Send")
         }
         // Left in the field, iOS brings the keyboard back with this page, but over the bar: nothing makes room for it then.
         .onChange(of: app.path) { isWriting = false }
+        // A question opened over this page.
+        .onChange(of: app.asking) { if app.asking != nil { isWriting = false } }
     }
 }
 

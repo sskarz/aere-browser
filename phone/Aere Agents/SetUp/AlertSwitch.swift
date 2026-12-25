@@ -21,7 +21,7 @@ struct AlertSwitch: View {
 
     var body: some View {
         if link.canAlert == false {
-            Text("Alerts travel through your own iCloud, and this version of Aere on \(link.name) can\u{2019}t use it yet. A later one will.").font(.subheadline).soft()
+            Text("Alerts need a newer Aere on \(link.name).").font(.subheadline).soft()
         } else if link.canAlert == true || link.hasAlerts {
             VStack(alignment: .leading, spacing: 10) {
                 Toggle("Tell me when an agent needs me", isOn: Binding { link.hasAlerts } set: { set($0) })
@@ -76,17 +76,16 @@ struct AlertOffer: View {
 
     var body: some View {
         if !wasOffered, app.demo == nil, app.macs.links.contains(where: { $0.canAlert == true }), !app.macs.links.contains(where: \.hasAlerts) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Know when an agent needs you").bold()
-                Text("Your Mac tells this iPhone, also when it\u{2019}s locked. It goes through your own iCloud, and only this iPhone can read it.").font(.subheadline)
-                HStack(spacing: 10) {
-                    Button("Set Up Alerts") { wasOffered = true; app.sheet = .macs }.buttonStyle(.inkSmall)
-                    Button("Not Now") { wasOffered = true }.buttonStyle(.inkSmall)
-                }
+            HStack(spacing: 11) {
+                PenMark(.bell, side: 26)
+                Button { wasOffered = true; app.sheet = .macs } label: { Text("Hear from your agents").bold().multilineTextAlignment(.leading).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect) }.buttonStyle(.pressRow)
+                Button { wasOffered = true } label: { PenMark(.close, side: 16).soft().frame(width: 44, height: 44) }.buttonStyle(.press).accessibilityLabel("Not Now")
             }
-            .padding(15)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .paperCard()
+            .padding(.leading, 14)
+            .padding(.trailing, 4)
+            .padding(.vertical, 5)
+            .onInk()
+            .padding(.bottom, 17)
         }
     }
 }

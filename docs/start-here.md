@@ -39,6 +39,7 @@ Paths are in `docs/features/` unless linked. "Arch N" is section N of `architect
 | Sidebar, collapse | `ui-fixes-sidebar-layout.md`; pinned tabs, mute: `pinned-tabs-and-mute.md` |
 | Swipes, switching Spaces | `zen-space-swipe.md` (Spaces), `history-swipe.md` (back / forward) |
 | Look, motion | `logo-and-design-system.md`, `faster-motion.md` |
+| Light and dark, Aere and pages | `page-look.md` |
 | Command Bar, shortcuts | `m13b-shortcuts-search-pip.md` |
 | Split View, Peek, Little Arc | `split-peek-littlearc-chrome-media.md`, `m15a-split-dnd-colour-littlearc.md` |
 | Video, miniplayer | `miniplayer.md` |

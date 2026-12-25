@@ -444,7 +444,7 @@ extension PhoneSidebar {
 
     /// What the person never touched isn't worth keeping when iCloud has Spaces.
     nonisolated func isUntouched(_ space: PhoneSpace) -> Bool {
-        space.name == "Home" && space.theme == "paper" && space.color == nil && space.icon == nil
+        space.name == "Home" && space.theme == "paper" && (space.color == nil || space.color == PhoneStart.plain && favorites(of: space.profile).isEmpty) && space.icon == nil
             // A feed's folder isn't seen by the Macs, and moves along when the Space goes.
             && !items.contains { $0.space == space.id && $0.section != .today && !isOfFeed($0) }
     }

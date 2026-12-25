@@ -16,7 +16,7 @@ final class PhoneDemoTests: XCTestCase {
         link.watch(chat)
         await wait("chat") { link.chats[chat]?.state.ask != nil }
         let ask = try XCTUnwrap(link.chats[chat]?.state.ask)
-        XCTAssertEqual(PhoneAsk(ask, mac: link.name).parts, [.code("npm install sharp")])
+        XCTAssertEqual(PhoneAsk(ask).parts, [.code("npm install sharp")])
         let problem = await link.press { .answer(id: $0, chat: chat, request: ask.id, option: "once", words: nil) }
         XCTAssertNil(problem)
         await wait("answered") { macs.needs.count == 1 && link.chats[chat]?.state.ask == nil }

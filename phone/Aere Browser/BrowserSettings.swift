@@ -23,7 +23,7 @@ struct BrowserSettings: View {
                 Section {
                     Picker("Search With", selection: $browser.engineID) { ForEach(PhoneBrowser.engines) { Text($0.name).tag($0.id) } }
                     Toggle("Suggestions While You Type", isOn: $browser.suggests)
-                } header: { Text("Search") } footer: { Text("For suggestions, what you type goes to the search engine. Addresses and anything that looks like a password never do.") }
+                } header: { Text("Search") } footer: { Text("What you type goes to the search engine, never passwords.") }
                 Section {
                     NavigationLink("History") { HistoryList() }
                     Button("Clear Website Data", role: .destructive) { isClearing = true }
@@ -87,7 +87,7 @@ struct HistoryList: View {
                 }
             }
         }
-        .overlay { if visits?.isEmpty == true { Text(text.isEmpty ? "Pages you visit show up here." : "Nothing found.").soft() } }
+        .overlay { if visits?.isEmpty == true { Text(text.isEmpty ? "Nothing yet" : "Nothing found").soft() } }
         .scrollContentBackground(.hidden)
         .onPaper()
         .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search History")
