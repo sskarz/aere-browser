@@ -16,14 +16,14 @@ extension ContentBlockingE2ETests {
     127.0.0.1##+js(nowoif, rp-popup)
     127.0.0.1##+js(no-fetch-if, url:/rp/rp-nofetch)
     127.0.0.1##+js(acs, rpAcsApi, rpAcsMarker)
-    127.0.0.1##+js(json-prune-fetch-response, playerResponse.adPlacements playerResponse.playerAds, , propsToMatch, url:/rp/yt-player)
+    127.0.0.1##+js(json-prune-fetch-response, playerResponse.adPlacements playerResponse.playerAds entries.[-].reel.isAd, , propsToMatch, url:/rp/yt-player)
     127.0.0.1##+js(json-prune-xhr-response, playerResponse.adPlacements playerResponse.playerAds, , propsToMatch, url:/rp/yt-xhr)
     """
 
     func testRealScriptletsCommonOnRealListsRunOnARealPage() async throws {
         _ = launch()
         registerLists()
-        let ytBody = #"{"playerResponse":{"adPlacements":[{"id":1}],"playerAds":[{"id":2}],"videoDetails":{"id":"keep"}}}"#
+        let ytBody = #"{"playerResponse":{"adPlacements":[{"id":1}],"playerAds":[{"id":2}],"videoDetails":{"id":"keep"}},"entries":[{"reel":{"isAd":true}},{"reel":{"id":"keep"}},{"reel":{"isAd":true}}]}"#
         for path in ["/rp/yt-player", "/rp/yt-xhr", "/rp/rp-nofetch.json", "/rp/rp-fetch-ok.json"] {
             fixtureServer.registerRoute(path) { _ in .init(contentType: "application/json", body: Data(ytBody.utf8)) }
         }
@@ -46,6 +46,7 @@ extension ContentBlockingE2ETests {
                 await fetch('/rp/rp-fetch-ok.json').then((r) => r.text());
                 const fetched = await fetch('/rp/yt-player?z=1').then((r) => r.json());
                 res.fetchAds = fetched.playerResponse.adPlacements === undefined && fetched.playerResponse.playerAds === undefined;
+                res.entries = JSON.stringify(fetched.entries);
                 res.fetchKeep = fetched.playerResponse.videoDetails && fetched.playerResponse.videoDetails.id;
                 const readXHR = (type) => new Promise((resolve) => {
                   const x = new XMLHttpRequest();
@@ -96,6 +97,7 @@ extension ContentBlockingE2ETests {
         XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/rp/rp-nofetch.json"), 0, "no-fetch-if: the request never left")
         XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/rp/rp-fetch-ok.json"), 1, "other fetches go out")
         XCTAssertEqual(res["fetchAds"] as? Bool, true, "json-prune-fetch-response removes the ad placements")
+        XCTAssertEqual(res["entries"] as? String, #"[{"reel":{"id":"keep"}}]"#, "…and the entries that are ads (Shorts), as a whole")
         XCTAssertEqual(res["fetchKeep"] as? String, "keep", "…and keeps the rest")
         XCTAssertEqual(res["xhr"] as? Bool, true, "json-prune-xhr-response, default responseType")
         XCTAssertEqual(res["xhrtext"] as? Bool, true, "json-prune-xhr-response, text")

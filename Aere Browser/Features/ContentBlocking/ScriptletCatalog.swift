@@ -284,12 +284,19 @@ nonisolated enum ScriptletCatalog {
             if (obj === null || typeof obj !== 'object') return false;
             if (i >= segs.length) return true;
             const seg = segs[i];
-            if (seg === '[]' || seg === '*') {
+            if (seg === '[]' || seg === '[-]' || seg === '*') {
               const vals = Array.isArray(obj) ? obj : Object.values(obj);
               return vals.some((v) => i === segs.length - 1 || hasPath(v, segs, i + 1));
             }
             if (!(seg in obj)) return false;
             return i === segs.length - 1 ? true : hasPath(obj[seg], segs, i + 1);
+          };
+          // `[-]`: the entries of a list that have what follows go as a whole.
+          const dropEntries = (list, segs, i) => {
+            if (!Array.isArray(list)) return false;
+            const before = list.length;
+            for (let k = before - 1; k >= 0; k--) { if (hasPath(list[k], segs, i)) list.splice(k, 1); }
+            return list.length < before;
           };
           const makePruner = (removeSpec, reqSpec) => {
             const split = (spec) => String(spec || '').trim().split(' ').filter(Boolean).map((p) => p.split('.'));
@@ -299,6 +306,7 @@ nonisolated enum ScriptletCatalog {
               if (obj === null || typeof obj !== 'object' || i >= segs.length) return false;
               const seg = segs[i];
               let changed = false;
+              if (seg === '[-]') return dropEntries(obj, segs, i + 1);
               if (seg === '[]' || seg === '*') {
                 const keys = Array.isArray(obj) ? obj.map((_, k) => k) : Object.keys(obj);
                 for (const key of keys) {
@@ -418,6 +426,7 @@ nonisolated enum ScriptletCatalog {
               const deletePath = (obj, segs, i) => {
                 if (obj === null || typeof obj !== 'object' || i >= segs.length) return;
                 const seg = segs[i];
+                if (seg === '[-]') { dropEntries(obj, segs, i + 1); return; }
                 if (seg === '[]') {
                   if (Array.isArray(obj)) {
                     for (let k = 0; k < obj.length; k++) deletePath(obj[k], segs, i + 1);
