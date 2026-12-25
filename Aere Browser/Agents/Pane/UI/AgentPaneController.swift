@@ -82,7 +82,7 @@ final class AgentPaneController {
     /// The Space the person last opened the pane in beside a page, and the chat it opened with.
     private var openedBeside: (space: UUID, chat: DeskChat)?
     private struct DeskChat { weak var chat: AgentPaneChat? }
-    /// The plain chat each Space showed last in this window: on its Agents side, or beside a page when the pane was closed.
+    /// The plain chat each Space showed last in this window: on its Agents side, or beside a page when the pane was closed or the Space left.
     private var deskChats: [UUID: DeskChat] = [:]
     /// (Agents redesign PR 2) What detection found last (every agent the pane knows), and the ones ready to chat.
     private(set) var knownChoices: [AgentPaneAgentChoice] = []
@@ -629,10 +629,22 @@ final class AgentPaneController {
         }
     }
 
+    /// The pane closes, or the window goes to another Space with it open: its chat is what this Space's Agents side shows next.
+    /// (Not one that only came along from another Space.)
+    private func noteOwnChat() {
+        guard let space = browser?.currentSpace, let chat, chat.projectSpaceID == nil, !chat.isNewChat,
+              (chat.profileID ?? space.profileID) == space.profileID, isDesk || !opensOwnChat(in: space) else { return }
+        deskChats[space.id] = DeskChat(chat: chat)
+    }
+
     /// (Flip side) The Agents side was left (the Tabs side, another Space): a chat shown there goes away (it keeps
     /// working; its thread's row brings it back). A chat the person placed as a tab keeps its row.
     func leaveDesk() {
-        guard isDesk else { return }
+        guard isDesk else {
+            noteOwnChat()
+            openedBeside = nil  // (noted above; back here later, the same chat may only come along)
+            return
+        }
         if let space = browser?.currentSpaceID, chat?.projectSpaceID == nil { deskChats[space] = DeskChat(chat: chat) }
         threadBoxRequested = false  // (2026-12-16, review) + was for the page being left
         chatOnItsWay = nil
@@ -721,11 +733,7 @@ final class AgentPaneController {
         // A plain chat that fills the window goes with its side: the sidebar lists the page that shows then.
         let leavesSide = isDesk && browser?.projectSide == .agents && browser?.openProject == nil && browser?.isShowingRemoteProject == false
         defer { if leavesSide { browser?.setProjectSide(.tabs) } }
-        // (Not one that only came along from another Space.)
-        if let space = browser?.currentSpace, let chat, chat.projectSpaceID == nil, !chat.isNewChat, (chat.profileID ?? space.profileID) == space.profileID,
-           isDesk || !opensOwnChat(in: space) {
-            deskChats[space.id] = DeskChat(chat: chat)
-        }
+        noteOwnChat()
         // (Play-test) Words that weren't sent show again when the pane opens, not the chat used before.
         // (The box can still be without its chat: the agents are being looked for, or none is ready.)
         let isPlainBox = chat.map { $0.isNewChat && $0.projectSpaceID == nil } ?? (draftHome(of: nil) == .box(.newChat(project: nil)))
