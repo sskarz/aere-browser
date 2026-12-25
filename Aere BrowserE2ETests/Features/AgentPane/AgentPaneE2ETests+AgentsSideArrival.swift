@@ -137,9 +137,9 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(controller.showsProjectDesk && panes.chat === there)
         controller.flipProjectSide()
         XCTAssertTrue(panePressShortcut(in: window))
-        panes.select(beside)
         // Straight from one Space's Agents side to the other Space's page.
         controller.switchToSpace(first)
+        panes.select(beside)
         ProjectSides.set(.agents, for: second)
         controller.switchToSpace(second)
         _ = await waitUntil(timeout: 3) { controller.showsProjectDesk }
@@ -284,6 +284,28 @@ extension AgentPaneE2ETests {
         _ = await paneWaitTurn(controller)
         controller.flipProjectSide()
         XCTAssertTrue(controller.showsProjectDesk && panes.chat === beside)
+    }
+
+    func testAChatBesideAPageIsItsSpacesLastOneWhenTheSpaceIsLeft() async throws {
+        _ = paneRig()
+        let (controller, window) = try paneWindow()
+        let (first, second) = try await twoSpaces(controller)
+        let panes = controller.agentPaneController
+        let mine = try await talkBesideThePage(controller, window, "Sum up this page")
+        // The pane stays open over the switch; in the other Space it is closed, opened and used for another chat.
+        controller.switchToSpace(second)
+        XCTAssertTrue(!panes.isInTab && panes.chat === mine)
+        panes.putAway(animated: false)
+        let other = try await talkBesideThePage(controller, window, "Fix the login")
+        XCTAssertFalse(other === mine)
+
+        controller.switchToSpace(first)
+        controller.flipProjectSide()
+        XCTAssertTrue(controller.showsProjectDesk && panes.chat === mine, "this Space's own chat, not a new one")
+        controller.flipProjectSide()
+        controller.switchToSpace(second)
+        controller.flipProjectSide()
+        XCTAssertTrue(controller.showsProjectDesk && panes.chat === other)
     }
 
     func testClosingTheChatThatFillsTheWindowShowsTheTabsSide() async throws {
