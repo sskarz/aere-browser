@@ -15,13 +15,17 @@ struct ProjectsScreen: View {
         let links = app.shown.links
         ListPage(title: "Projects") {
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(links) { MacTrouble(link: $0) }
+                ForEach(links) { MacTrouble(link: $0, isInUse: links.count == 1) }
                 ForEach(links) { link in
                     // With several Macs each has its name over its projects.
                     if links.count > 1 {
                         HStack(spacing: 10) {
                             MacMark(link: link, side: 24)
                             Text(link.name).font(.headline).accessibilityAddTraits(.isHeader)
+                            if link.trouble != nil {
+                                Button { app.showMacs() } label: { Text("Away").font(.subheadline).soft().frame(minWidth: 44, minHeight: 44).contentShape(.rect) }
+                                    .buttonStyle(.press).padding(.vertical, -11).accessibilityLabel("\(link.name) is away").transition(.opacity)
+                            }
                         }
                         .padding(.leading, 8).padding(.top, 14).padding(.bottom, 6)
                     }

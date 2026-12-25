@@ -39,6 +39,8 @@ enum AgentPaneSignInMemory {
     }
     /// `signedOutInSettings` changed (an open Settings window draws its rows again).
     static let didChange = Notification.Name("aere.agentPane.signInMemory.didChange")
+    /// The agent menu offers agents again that it had left out.
+    static let didOfferAgain = Notification.Name("aere.agentPane.signInMemory.didOfferAgain")
     /// Agents whose MESSAGE failed because they're signed out.
     private static var failedOnMessage: Set<AgentPaneAgentKind> = []
 
@@ -58,6 +60,10 @@ enum AgentPaneSignInMemory {
         }
     }
 
+    /// (2026-12-25) `kind` isn't signed in, as Aere found out by itself: nobody tried to chat with it, so the agent menu keeps it, and says why
+    /// once somebody does.
+    static func foundSignedOut(_ kind: AgentPaneAgentKind) { settingsKinds.insert(kind) }
+
     /// A message to `kind` failed because it isn't signed in.
     static func messageNeedsSignIn(_ kind: AgentPaneAgentKind) {
         set(kind, needsSignIn: true)
@@ -70,7 +76,11 @@ enum AgentPaneSignInMemory {
     }
 
     /// Settings ▸ AI Agents opened: the agent menu offers every agent again (Settings still shows who is signed out).
-    static func offerAgain() { kinds = [] }
+    static func offerAgain() {
+        guard !kinds.isEmpty else { return }
+        kinds = []
+        NotificationCenter.default.post(name: didOfferAgain, object: nil)
+    }
 
     static func clear() {
         kinds = []

@@ -14,10 +14,6 @@ import WebKit
 import XCTest
 @testable import Aere_Browser
 
-extension Int64 {
-    var asDouble: Double { Double(self) }
-}
-
 /// A small deterministic generator for synthetic vectors.
 struct SplitMix {
     var state: UInt64

@@ -239,7 +239,7 @@ final class AddressAutofillE2ETests: AereE2ETestCase {
     /// Presses a banner button after checking a real click at its centre would land on it (and after the banner's
     /// first moments, when presses are ignored, #176).
     func pressBanner(_ identifier: String, in window: NSWindow, file: StaticString = #filePath, line: UInt = #line) async throws {
-        try await Task.sleep(for: .seconds(TabNoticeView.answerDelay + 0.05))
+        await waitUntilTakesAnswers(identifier, in: window, file: file, line: line)
         let control = try button(identifier, in: window)
         window.layoutIfNeeded()
         let root = try XCTUnwrap(window.contentView)
@@ -1044,7 +1044,7 @@ final class AddressAutofillE2ETests: AereE2ETestCase {
         _ = await waitUntil { self.banner(in: window) != nil }
         let message = banner(in: window)?.content.message ?? ""
         XCTAssertFalse(message.contains("4111"), "No card number in the banner")
-        try await Task.sleep(for: .seconds(TabNoticeView.answerDelay + 0.1))
+        await waitUntilTakesAnswers("aere.addressSaveButton", in: window)
         try button("aere.addressSaveButton", in: window).performClick(nil)
         _ = await waitUntil { !manager.addresses(profileID: profileID).isEmpty }
         let saved = manager.addresses(profileID: profileID).map { $0.parts.values.joined(separator: "|") }.joined()

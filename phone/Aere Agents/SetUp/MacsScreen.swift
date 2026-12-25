@@ -31,10 +31,13 @@ struct MacsScreen: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 Button("Remove") { removing = link }.buttonStyle(.inkSmall)
                             }
+                            if let trouble = link.troubleText { TroubleHelp(link: link, text: trouble) }
+                            if case .waiting(let code) = link.state { AskedAnew(link: link, code: code) }
                             AlertSwitch(link: link)
                         }
                         .padding(14)
                         .onInk()
+                        .motion(value: link.trouble == nil)
                     }
                     Text("Lost this iPhone? Take it off in Aere on each Mac: Settings, Your Machines.").font(.subheadline).soft().padding(.top, 6)
                     Text("Aere Agents \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""))").font(.caption).soft()

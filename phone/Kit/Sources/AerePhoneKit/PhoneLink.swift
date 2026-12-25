@@ -510,6 +510,7 @@ public final class PhoneLink: Identifiable {
         endLookings()
         guard isFresh else { return }
         isFresh = false
+        comingOptions = []
         mac.seen = Date()
         onKeep?()
     }
@@ -676,7 +677,11 @@ public final class PhoneLink: Identifiable {
         case .done(let id, let problem): finish(id, problem)
         case .alerts(let offer): take(offer)
         case .options(let new):
-            if let chat = new.chat { if watching[chat] != nil { chatOptions[chat] = new.options } } else { mac.options?[new.agent] = new.options; onKeep?() }
+            if let chat = new.chat { if watching[chat] != nil { chatOptions[chat] = new.options } } else {
+                if new.isComing == true { comingOptions.insert(new.agent) } else { comingOptions.remove(new.agent) }
+                mac.options?[new.agent] = new.options
+                onKeep?()
+            }
         case .folders(let id, let folders): lookings.removeValue(forKey: id)?.resume(returning: folders)
         // For Macs only.
         case .port, .browse, .stopBrowsing, .browsingDone, .browsingOpen, .pong: break
@@ -725,6 +730,10 @@ public final class PhoneLink: Identifiable {
 
     /// For a new chat with `agent`, as it would start. Nil: that Mac doesn't let a phone pick, or hasn't heard from this agent yet.
     public func options(for agent: String) -> [RemoteOption]? { mac.options?[agent].flatMap { $0.isEmpty ? nil : $0 } }
+
+    /// `options(for:)` is empty because that Mac is only now asking the agent, which takes a few seconds the first time.
+    public func looksForOptions(of agent: String) -> Bool { isFresh && comingOptions.contains(agent) }
+    private var comingOptions: Set<String> = []
 
     /// For a chat on screen (`watch`), as it is now, with what was just picked here. Nil: nothing can be picked, as while it is asleep.
     public func options(in chat: UUID) -> [RemoteOption]? {
@@ -870,6 +879,10 @@ public final class PhoneLink: Identifiable {
     }
     /// `PhoneMac.unstarted`.
     private var unstarted: [String: Start] { didSet { onKeep?() } }
+    /// How a chat that isn't on its Mac yet is to start: its first message is on its way, or back in the box. Nil: it is there, or isn't one.
+    public func start(of chat: UUID) -> Start? {
+        unstarted[chat.uuidString] ?? outgoing.first { $0.startsChat == true && $0.chat == chat }?.start
+    }
 
     /// Starts a chat outside projects with its first message, which mustn't be empty. Returns the id it has from now on, here and there, so
     /// that its page can be opened at once. `agent`: one of `agents`; nil: that Mac picks. `folder`: a path there (`folders`); nil: none.

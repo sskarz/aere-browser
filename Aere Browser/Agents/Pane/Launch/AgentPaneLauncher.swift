@@ -482,6 +482,11 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         return AgentOpenCodeEnvironment.additions(inherited: inherited, keys: keys, localModel: local, localModelKey: localKey)
     }
 
+    /// Whether starting OpenCode may read a saved key, which asks the person to confirm it. Finding out asks nothing.
+    static func readsSavedKeys(profileID: UUID) async -> Bool {
+        await AgentCredentials.shared.store.accounts(profileID: profileID).contains { $0.provider != .localModel || $0.metadata["hasKey"] == "1" }
+    }
+
     nonisolated static func client(for launch: AgentChatLaunch, projectFolder: URL?) -> any AgentChatClient {
         switch launch.protocolKind {
         case .acp: ACPClient(launch: launch, projectFolder: projectFolder)
