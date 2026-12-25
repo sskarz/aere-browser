@@ -92,7 +92,7 @@ public actor CodexAppServerClient: AgentChatClient {
     private nonisolated static let presets: [PermissionPreset] = [
         .init(value: "read-only", name: "Read only", detail: "Reads files; asks before edits and commands",
               approval: "on-request", sandbox: "readOnly"),
-        .init(value: "auto", name: "Auto", detail: "Works in the folder; asks for anything else",
+        .init(value: "auto", name: "Auto", detail: "Edits and runs in the folder; asks beyond it",
               approval: "on-request", sandbox: "workspaceWrite"),
         .init(value: "full-access", name: "Full access", detail: "No sandbox and no questions",
               approval: "never", sandbox: "dangerFullAccess"),
