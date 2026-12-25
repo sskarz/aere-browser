@@ -18,11 +18,12 @@ final class BackupHistoryUnitTests: AereUnitTestCase {
         for url in [root, storage] { try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true) }
     }
 
-    override func tearDown() async throws {
+    // (Not the async one: after a failed check it waits for a main thread that is blocked.)
+    override func tearDownWithError() throws {
         store?.close()
         store = nil
         try? FileManager.default.removeItem(at: folder)
-        try await super.tearDown()
+        try super.tearDownWithError()
     }
 
     private func day(_ days: Double) -> Date { now.addingTimeInterval(days * 86_400) }
