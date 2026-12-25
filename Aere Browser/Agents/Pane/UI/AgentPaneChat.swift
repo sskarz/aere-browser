@@ -1500,7 +1500,8 @@ final class AgentPaneChat {
         }
     }
     /// (2026-12-25) Opened because somebody looked at it from another device (`RemoteHostProjects.open`), and nobody wrote in it yet: it is
-    /// that chat or none, never a new one in its place, and its agent isn't the one the person used last.
+    /// that chat or none, never a new one in its place, and its agent isn't the one the person used last. Also one that is only started for
+    /// what its agent offers (`RemoteHostOptions.askAgents`).
     var isOnlyRead = false
     /// (Review) Which message that was (an Inkwell `/context` Aere sends for them comes after it and isn't it).
     private(set) var personWroteEntry: Int?
@@ -2164,7 +2165,7 @@ final class AgentPaneChat {
                     if droppedStaleReplay { dropReplayedEntries() }
                 }
             } else {
-                if isOnlyRead, !hasMessageWaiting { throw AgentChatError.notReady("\(choice.displayName) can\u{2019}t reopen its earlier chats.") }
+                if isOnlyRead, resume != nil, !hasMessageWaiting { throw AgentChatError.notReady("\(choice.displayName) can\u{2019}t reopen its earlier chats.") }
                 if resume != nil, showsSavedEntries || summaryIfFresh != nil {
                     installRestoredEntries()
                     appendEntry(.notice(text: "\(choice.displayName) can't reopen its earlier chats, so it carries on in a new session, starting from a summary.",

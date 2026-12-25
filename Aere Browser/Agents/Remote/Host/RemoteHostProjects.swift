@@ -15,6 +15,8 @@ enum RemoteHostProjects {
 
     /// The agents that are ready here, as last looked. Nil: not looked yet.
     private(set) static var agents: [RemoteAgent]?
+    /// The same, as a chat here starts with them.
+    private(set) static var ready: [AgentPaneAgentChoice] = []
     private static var isLooking = false
 
     /// Looks which agents are ready, and says so to every device when that changed.
@@ -23,7 +25,8 @@ enum RemoteHostProjects {
         isLooking = true
         defer { isLooking = false }
         let list = if let override = AgentPaneServices.testChoicesOverride { override } else { await AgentPaneServices.launcher?.choices() ?? [] }
-        let now = AgentPaneAgentPicking.ready(list, signedOut: AgentPaneSignInMemory.load()).map { RemoteAgent(kind: $0.kind.rawValue, name: $0.displayName) }
+        ready = AgentPaneAgentPicking.ready(list, signedOut: AgentPaneSignInMemory.load())
+        let now = ready.map { RemoteAgent(kind: $0.kind.rawValue, name: $0.displayName) }
         guard now != agents else { return }
         agents = now
         RemoteHost.shared.projectsChanged()
@@ -229,6 +232,7 @@ enum RemoteHostProjects {
 
     static func resetForTests() {
         agents = nil
+        ready = []
         openings = [:]
         opening = 0
         homeOverride = nil

@@ -1778,6 +1778,51 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(chat.permissionOption?.currentValue, other)
     }
 
+    /// (iPhone, 2026-12-25) On a Mac where nobody had chatted yet the phone had no model and no mode to pick, whatever the agent. Now each is
+    /// asked once, out of sight, and one that is signed out isn't offered any more.
+    func testAPhoneHasWhatAnAgentOffersBeforeItsFirstChatHere() async throws {
+        let (rig, controller, _, _, _, _) = try await machinesRig()
+        let panes = controller.agentPaneController, chats = panes.chats.count
+        rig.launcher.choiceList = [.claude, .codex].map { kind in
+            AgentPaneAgentChoice(kind: kind, displayName: kind == .claude ? "Claude Code" : "Codex", isAvailable: true, unavailableReason: nil, models: [])
+        }
+        rig.launcher.optionsByKind[.claude] = FakePaneChatClient.sampleOptions
+        rig.launcher.signedOut = [.codex]
+        rig.launcher.claudeKeepsSessions()
+        rig.launcher.holdsStart = true
+        AgentPaneOptionsMemory.clear()
+        AgentPaneLastAgent.save(.codex)
+        RemoteHostOptions.asksInTests = true
+        addTeardownBlock { @MainActor in
+            AgentPaneOptionsMemory.clear()
+            AgentPaneSignInMemory.set(.codex, needsSignIn: false)
+        }
+        let before = rig.launcher.clients.count, phone = try await allowedPhone()
+        func said(_ agent: String) -> RemoteOptions? {
+            phone.events.reversed().lazy.compactMap { if case .options(let said) = $0, said.agent == agent, said.chat == nil { said } else { nil } }.first
+        }
+        _ = await waitUntil(timeout: 5) { said("claude")?.isComing == true && rig.launcher.clients.count > before }
+        XCTAssertEqual(said("claude")?.isComing, true, "the phone can say that it is coming")
+        XCTAssertEqual(rig.launcher.clients.count, before + 1, "one after the other")
+        rig.launcher.holdsStart = false
+        rig.launcher.clients.last?.releaseStart()
+        _ = await waitUntil(timeout: 8) { said("claude")?.options.isEmpty == false && phone.projects.last?.agents?.map(\.kind) == ["claude"] }
+        XCTAssertEqual(said("claude")?.options.contains { $0.kind == "model" }, true)
+        XCTAssertNil(said("claude")?.isComing)
+        XCTAssertEqual(phone.projects.last?.agents?.map(\.kind), ["claude"], "Codex is signed out there")
+        XCTAssertEqual(rig.launcher.clients.count, before + 2)
+
+        // Nothing of it stays here.
+        XCTAssertEqual(panes.chats.count, chats)
+        XCTAssertEqual(phone.projects.reduce(nil) { $1.chats(after: $0) } ?? [], [])
+        XCTAssertEqual(AgentPaneLastAgent.load(), .codex, "nobody used Claude Code")
+        // Known from now on.
+        phone.connect()
+        _ = await waitUntil(timeout: 5) { said("claude")?.options.isEmpty == false }
+        try? await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(rig.launcher.clients.count, before + 2)
+    }
+
     /// (iPhone, 2026-12-25) Its agent failed before the first message went: the chat was gone for the phone, with that message, and the next one
     /// got "gone". Now it is listed with why, and both go, in the mode and on the model picked for it.
     func testWhatThePhonePickedOutlivesAnAgentThatFailsAtOnce() async throws {

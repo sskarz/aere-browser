@@ -740,4 +740,25 @@ final class PhoneLinkTests: XCTestCase {
         XCTAssertNil(folders)
         XCTAssertFalse(mac.requests.contains { if case .folders = $0 { true } else { false } }, "it is not even asked")
     }
+
+    /// Nobody had chatted with it there yet: that Mac asks the agent now.
+    @MainActor func testWhatAnAgentOffersMayStillBeComing() async {
+        let mac = FakeMac(), link = known(mac)
+        mac[\.agents] = [RemoteAgent(kind: "claude", name: "Claude Code"), RemoteAgent(kind: "codex", name: "Codex")]
+        mac[\.options] = [:]
+        link.wake()
+        await wait("on") { link.isFresh }
+        XCTAssertFalse(link.looksForOptions(of: "claude"))
+        for agent in ["claude", "codex"] { mac.send(.options(RemoteOptions(agent: agent, options: [], isComing: true))) }
+        await wait("coming") { link.looksForOptions(of: "claude") && link.looksForOptions(of: "codex") }
+        XCTAssertNil(link.options(for: "claude"))
+        mac.send(.options(RemoteOptions(agent: "claude", options: offered())))
+        await wait("there") { link.options(for: "claude") != nil }
+        XCTAssertFalse(link.looksForOptions(of: "claude"))
+        link.sleep()
+        XCTAssertFalse(link.looksForOptions(of: "codex"), "nobody is asking now")
+        link.wake()
+        await wait("on again") { link.isFresh }
+        XCTAssertFalse(link.looksForOptions(of: "codex"))
+    }
 }
