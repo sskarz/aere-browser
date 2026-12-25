@@ -70,6 +70,15 @@ All pages here are LOCAL (127.0.0.1); `--plan launch:5,tabops:5,memory:5,idle:3,
              (switch-none: what the keys cost); idle in view again; idle with the window MINIMIZED (⌘M, checked off
              screen). chip_power.py compares browsers against their own idle.
              The video row is the video suite's (power-video).
+             Each switch phase also counts the pages that reported themselves shown (switchesSeen), and the long page
+             reports how far it was scrolled (scrolledPx): a browser that did less work must not look thriftier.
+  everyday   what people use a browser for, one launch, every phase against that launch's own idle: idle; a local
+             1080p30 H.264 clip (video-clip: the same bytes for everyone); the VIDEO embed (video-youtube: YouTube picks
+             the codec); MIX, --mix-seconds of reading three public sites in two tabs at a fixed pace; idle again. The
+             pages report what the players did (`playback`), and every MIX part keeps a last frame to look at.
+  playback   PLAYBACK: videos on their own sites in a window, in full screen and with another tab in front, above the same
+             launch's idle. Aere's bench copy also says what played (--bench-video-stats, DevTools/VideoStatsLog.swift);
+             for anything else only the picture is checked. everyday.py reads it.
   Validity of the timings: the viewport assert of the launch through the bb-go page (a link launch has no page before
   it paints: its page size is recorded, not equalised), a black-flash clock check in EVERY recording (|syncLagMs| <=
   100, else that sample is dropped), the QUIET lock held, the window in front. Times are frame times: they include the
@@ -105,6 +114,7 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import browserbench as bb  # noqa: E402  (the shared launch / window / validity code)
+import system_cpu  # noqa: E402
 
 VENV = "/tmp/aere-bench/venv"
 VM_DIR = "/tmp/aere-bench/visualmetrics"
@@ -195,6 +205,19 @@ EVERYDAY = {
                     ("tab", "https://en.wikipedia.org/wiki/Internet"), ("wait", 4),
                     ("repeat", 12, [("keys", UP), ("wait", 0.8), ("keys", DOWN), ("wait", 0.8)])],
 }
+# `playback`: videos on their own sites, in one launch, measured in every state a person watches them in (everyday.py). Two more steps:
+# ("start", step) that step if the picture stands still | ("measure", state) PLAYBACK_S of it.
+# The Internet Archive serves everyone the same H.264 file; YouTube picks codec and size itself, mostly VP9 or AV1. Its embed page is
+# the player alone, so the middle of the page is always the video, and the click that starts it also gives it the keys. YouTube
+# comes last: its video goes on in the other tab.
+PLAYBACK_S, PLAYBACK_IDLE_S = 45, 30
+PLAYBACK = {
+    "archive": [("nav", "https://archive.org/embed/BigBuckBunny_124"), ("wait", 8), ("start", ("click", "center")), ("wait", 3),
+                ("measure", "window"), ("keys", "f"), ("wait", 3), ("measure", "full screen"), ("keys", "f"), ("wait", 3)],
+    "youtube": [("nav", "https://www.youtube.com/watch?v=LXb3EKWsInQ"), ("wait", 12), ("start", ("keys", "k")), ("wait", 3),
+                ("measure", "window"), ("keys", "f"), ("wait", 3), ("measure", "full screen"), ("keys", "f"), ("wait", 3),
+                ("tab", "https://en.wikipedia.org/wiki/Web_browser"), ("wait", 4), ("measure", "other tab")],
+}
 # One long-lived 4K nature video, through YouTube's embed player: muted autoplay starts in every browser without a
 # click (an unmuted watch page is blocked from autoplay in Safari, which would be unfair).
 VIDEO = "https://www.youtube.com/embed/LXb3EKWsInQ?autoplay=1&mute=1&loop=1&playlist=LXb3EKWsInQ&controls=1"
@@ -208,12 +231,19 @@ TABS = ["https://en.wikipedia.org/wiki/Web_browser", "https://www.youtube.com/",
         "https://developer.mozilla.org/en-US/", "https://news.ycombinator.com/", "https://www.washingtonpost.com/",
         "https://www.google.com/maps"]
 
+# everyday's reading part: (tab, address or None = as it was left). The parts share --mix-seconds equally, and the clock,
+# not the browser, decides when the next one starts, so watts compare. Reading is 300 px every 3 s.
+MIX = [(0, "https://en.wikipedia.org/wiki/Internet"), (1, "https://www.theverge.com/"),
+       (0, "https://github.com/microsoft/vscode"), (1, None), (0, None),
+       (1, "https://en.wikipedia.org/wiki/World_Wide_Web")]
+CLIP = "/tmp/aere-bench/clip-1080p30.mp4"       # made once by make_clip()
+
 SUITES = ["coldstart", "loads", "workflows", "video", "tabs", "launch", "tabops", "memory", "idle", "power",
-          "linktabs"]
+          "linktabs", "everyday", "playback"]
 DEFAULT_PLAN = "coldstart:3,loads:2,workflows:2,video:2,tabs:1"
 ARDIA_PLAN = "launch:5,tabops:5,memory:5,idle:3,power:3,video:3"   # the rows ardia.dev/benchmarks publishes
 EST_MIN = {"coldstart": 0.8, "loads": 10.5, "workflows": 11.0, "video": 7.0, "tabs": 9.0,   # one browser, one round
-           "launch": 1.8, "tabops": 3.5, "memory": 3.5, "linktabs": 5.5}
+           "launch": 1.8, "tabops": 3.5, "memory": 3.5, "linktabs": 5.5, "playback": 7.0}
 CALIB = "ff00ff"          # the start page's colour while the page area is found
 LOAD_SECONDS = 20         # recording after the Return key of each load
 SYNC_MAX_MS = 100         # recording clock check: more than this off is INVALID
@@ -337,7 +367,8 @@ def schedule(plan, browsers):
     return out
 
 
-def suite_minutes(video_s, tabs_idle, idle_window=60, idle_after=120, power_s=60, power_settle=10):
+def suite_minutes(video_s, tabs_idle, idle_window=60, idle_after=120, power_s=60, power_settle=10, settle=15, mix_s=180,
+                  hidden=True):
     """Minutes of one run of each suite for one browser (launch, settle, quit and the cooldown included)."""
     est = dict(EST_MIN)
     est["video"] = video_s / 60 + 1.0
@@ -345,7 +376,10 @@ def suite_minutes(video_s, tabs_idle, idle_window=60, idle_after=120, power_s=60
     # 2 x (fresh window, then a wait until `idle_after` s after the load, then the settled window), 19 tabs, launch
     est["idle"] = 2 * (max(idle_after, idle_window) + idle_window) / 60 + 19 * 2.5 / 60 + 1.5
     # 20 s first settle, 7 phases of (settle + span), tab 2 and the minimize, launch and quit
-    est["power"] = (20 + 7 * (power_settle + power_s) + 15) / 60 + 1.5
+    phases = 7 if hidden else 6
+    est["power"] = (20 + phases * (power_settle + power_s) + 15 + settle - 15) / 60 + 1.5
+    # two idles, two videos (10 s to start playing), the mix; launch and quit, the second tab and its keys
+    est["everyday"] = (20 + 5 * power_settle + 4 * power_s + 2 * 10 + mix_s + 30 + settle - 15) / 60 + 1.5
     return est
 
 
@@ -464,7 +498,15 @@ class ProcAccount:
                 d = p.get(k, 0) - (f.get(k, 0) if f else 0)
                 tot[k] += max(d, 0)
         b = self.end
+        names = {}
+        for key, p in self.last.items():
+            f = self.first.get(key)
+            row = names.setdefault(p["name"], [0, 0])
+            for i, k in enumerate(("cpuNs", "energyNJ")):
+                row[i] += max(p[k] - (f[k] if f else 0), 0)
         return {"seconds": round(dt, 1),
+                "byName": {n: {"cpuMsPerS": round(c / 1e6 / dt, 2), "milliwatts": round(e / 1e6 / dt, 1)}
+                           for n, (c, e) in sorted(names.items(), key=lambda x: -x[1][0])},
                 "cpuPercent": round(100 * tot["cpuNs"] / 1e9 / dt, 2),
                 "cpuSeconds": round(tot["cpuNs"] / 1e9, 2),
                 "energyJ": round(tot["energyNJ"] / 1e9, 2),
@@ -615,6 +657,11 @@ def changed_series(fr, region, ref_index, step=1, threshold=CHANGE_THRESHOLD):
             hit += abs(r - r0) > threshold or abs(g - g0) > threshold or abs(b - b0) > threshold
         out.append((t, hit / n if n else 0.0))
     return out
+
+
+def picture_moves(fr, region=None):
+    """Whether a recording shows more than a still page: a slow pan changes many pixels a little, a spinner few."""
+    return max((share for _, share in changed_series(fr, region, 0, step=2, threshold=8)), default=0) >= 0.02
 
 
 def last_index_before(times, t):
@@ -876,8 +923,15 @@ document.addEventListener('visibilitychange', () => {{
   if (document.visibilityState === 'visible')
     navigator.sendBeacon('/beacon', JSON.stringify({{id: id + '-shown-' + (++shown), at: performance.timeOrigin + performance.now()}}));
 }});
-let k = 0;
-setInterval(() => {{ document.getElementById('clock').textContent = String(++k); }}, 1000);
+let k = 0, at = 0, moved = 0;
+setInterval(() => {{
+  document.getElementById('clock').textContent = String(++k);
+  moved += Math.abs(scrollY - at); at = scrollY;
+}}, 1000);
+document.addEventListener('visibilitychange', () => {{
+  if (document.visibilityState === 'hidden')
+    navigator.sendBeacon('/beacon', JSON.stringify({{id: id + '-moved', moved, height: document.body.scrollHeight}}));
+}});
 </script>"""
 
 WORDS = ("browser window page tab memory power screen frame paint load idle timer engine layout style text image "
@@ -918,6 +972,83 @@ VIDEO_PAGE = """<!doctype html><meta charset="utf-8"><title>bb-video</title>
 <iframe src="{src}" style="border:0;width:100vw;height:100vh;display:block" referrerpolicy="strict-origin-when-cross-origin"
   allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe>"""
 
+# The everyday suite's players: each tells the server every 5 s how far it is (YouTube through its embed's own messages).
+CLIP_PAGE = """<!doctype html><meta charset="utf-8"><title>bb-clip</title>
+<body style="margin:0;background:#000;overflow:hidden">
+<video src="/clip.mp4" autoplay muted loop playsinline style="width:100vw;height:100vh;display:block"></video>
+<script>
+const id = {id_json}, v = document.querySelector('video');
+setInterval(() => {{
+  const q = v.getVideoPlaybackQuality ? v.getVideoPlaybackQuality() : {{}};
+  navigator.sendBeacon('/beacon', JSON.stringify({{id: id + '-player', at: v.currentTime, length: v.duration,
+    frames: q.totalVideoFrames, dropped: q.droppedVideoFrames, size: v.videoWidth + 'x' + v.videoHeight}}));
+}}, 5000);
+</script>"""
+
+TUBE_PAGE = VIDEO_PAGE + """
+<script>
+const id = {id_json}, frame = document.querySelector('iframe'), seen = {{}};
+addEventListener('message', e => {{
+  if (e.source !== frame.contentWindow) return;
+  try {{ Object.assign(seen, JSON.parse(e.data).info || {{}}); }} catch (_) {{}}
+}});
+setInterval(() => {{
+  frame.contentWindow.postMessage(JSON.stringify({{event: 'listening', id: 1, channel: 'widget'}}), '*');
+  navigator.sendBeacon('/beacon', JSON.stringify({{id: id + '-player', at: seen.currentTime, length: seen.duration,
+    quality: seen.playbackQuality, muted: seen.muted}}));
+}}, 5000);
+</script>"""
+
+
+def make_clip(path=CLIP, seconds=180):
+    """A 1080p30 H.264 clip, no sound, every frame different (ffmpeg's test pattern with noise), about 8 Mbit/s."""
+    if os.path.exists(path):
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    part = path + ".part.mp4"
+    subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                    f"testsrc2=size=1920x1080:rate=30:duration={seconds},noise=alls=12:allf=t", "-c:v", "libx264", "-preset",
+                    "veryfast", "-b:v", "8M", "-maxrate", "8M", "-bufsize", "16M", "-pix_fmt", "yuv420p", "-g", "60",
+                    "-movflags", "+faststart", part], check=True)
+    os.replace(part, path)
+
+
+def byte_range(header, size):
+    """(first, last) of a `Range: bytes=` header for a file of `size` bytes, or None for the whole file (Safari plays
+    nothing from a server without ranges)."""
+    m = re.fullmatch(r"bytes=(\d*)-(\d*)", header or "")
+    if not m or not (m[1] or m[2]):
+        return None
+    if not m[1]:
+        return max(size - int(m[2]), 0), size - 1
+    first, last = int(m[1]), min(int(m[2]) if m[2] else size - 1, size - 1)
+    return (first, last) if first <= last else None
+
+
+def send_clip(handler, path=CLIP):
+    size = os.path.getsize(path)
+    span = byte_range(handler.headers.get("Range"), size)
+    first, last = span or (0, size - 1)
+    handler.send_response(206 if span else 200)
+    handler.send_header("Content-Type", "video/mp4")
+    handler.send_header("Accept-Ranges", "bytes")
+    handler.send_header("Content-Length", str(last - first + 1))
+    if span:
+        handler.send_header("Content-Range", f"bytes {first}-{last}/{size}")
+    handler.end_headers()
+    try:
+        with open(path, "rb") as f:
+            f.seek(first)
+            left = last - first + 1
+            while left > 0:
+                chunk = f.read(min(left, 1 << 18))
+                if not chunk:
+                    break
+                handler.wfile.write(chunk)
+                left -= len(chunk)
+    except (BrokenPipeError, ConnectionResetError):
+        pass        # the player has enough and asks again later
+
 
 class Server(bb.LocalServer):
     """browserbench's server (bb-go page, /state, /beacon) plus /blank, /mark and /video (the YouTube embed inside a
@@ -939,6 +1070,13 @@ class Server(bb.LocalServer):
                               "text/html")
             elif u.path == "/video":
                 handler.reply(200, VIDEO_PAGE.format(src=html.escape(VIDEO, quote=True)), "text/html")
+            elif u.path == "/tube":
+                handler.reply(200, TUBE_PAGE.format(src=html.escape(VIDEO + "&enablejsapi=1", quote=True),
+                                                    id_json=json.dumps(q.get("id", ""))), "text/html")
+            elif u.path == "/clip":
+                handler.reply(200, CLIP_PAGE.format(id_json=json.dumps(q.get("id", ""))), "text/html")
+            elif u.path == "/clip.mp4":
+                send_clip(handler)
             elif u.path == "/color":
                 handler.reply(200, color_page(q.get("id", ""), q.get("c", ""), q.get("poll") == "1"), "text/html")
             elif u.path == "/page":
@@ -1049,6 +1187,13 @@ def brightness_series(video, seconds):
 
 # ---- the session ----------------------------------------------------------------------------------------------
 
+def low_power_mode():
+    """True / False, or None when pmset doesn't say. WebKit draws at half rate in Low Power Mode."""
+    # "lowpowermode 1", or "powermode 1" on Macs that also have High Power Mode (2)
+    m = re.search(r"(?:low)?powermode\s+(\d)", subprocess.run(["pmset", "-g"], capture_output=True, text=True).stdout)
+    return m[1] == "1" if m else None
+
+
 class RealWorld(bb.Session):
     def __init__(self, args):
         super().__init__(args)
@@ -1057,6 +1202,7 @@ class RealWorld(bb.Session):
         self.scale = None          # screen pixels per point
         self.baseline_w = None     # idle power of the Mac (W, sys_power) measured at the start
         self.pending = []          # timing recordings of the current run, analysed after its browser quit
+        self.switch_keys = {n: tuple(k.split(",")) for n, _, k in (x.partition("=") for x in args.switch_keys)}
         self.runs_path = os.path.join(self.out, "runs.jsonl")
         os.makedirs(os.path.join(self.out, "videos"), exist_ok=True)
         os.makedirs(os.path.join(self.out, "frames"), exist_ok=True)
@@ -1105,6 +1251,8 @@ class RealWorld(bb.Session):
 
     def front(self, root, wid):
         front, over = self.front_state(wid)
+        if not front and self.full_screen(root):
+            return
         if not front:
             w = self.window_by_id(wid)
             if w:
@@ -1113,6 +1261,11 @@ class RealWorld(bb.Session):
             front, over = self.front_state(wid)
         if not front:
             raise RuntimeError("the window is not in front: " + ", ".join(over))
+
+    def full_screen(self, root):
+        """Whether the front window is the browser's and as big as the screen: a video in full screen has a window of its own."""
+        top = next((w for w in self.windows() if w["layer"] == 0 and w["alpha"] > 0 and w["w"] * w["h"] > 400), None)
+        return bool(top) and top["pid"] == root and all(top[k] >= size - 1 for k, size in zip("wh", self.screen_pt))
 
     def nav(self, root, wid, url):
         """Address bar: ⌘L, the URL, Return (real key events). Returns the wall time of the Return key."""
@@ -1355,6 +1508,7 @@ class RealWorld(bb.Session):
     def span(self, root, body, sample_every=3):
         """measured() as a dict: process, peakFootprintMB, power, powerSamples, powerAboveIdleW."""
         rec = {}
+        everyone, t_all = system_cpu.snapshot(), time.time()
         a = self.stat(root)
         acc = ProcAccount(a)
         peak = [a["footprint"]]
@@ -1382,10 +1536,16 @@ class RealWorld(bb.Session):
             dt = time.time() - t0
             power, n = mm.stop()
         rec["process"] = acc.delta(dt)
+        rec["process"]["app"] = next((p["name"] for p in a["processes"] if p["pid"] == root), None)
         rec["peakFootprintMB"] = round(max(peak + [b["footprint"]]) / 2**20)
         rec["power"] = power
         rec["powerSamples"] = n
         rec["chipW"] = mm.values("all_power")
+        rec["cpuW"], rec["gpuW"] = mm.values("cpu_power"), mm.values("gpu_power")
+        # every other process on the Mac (WindowServer draws for the browser; an owner's open app only adds noise)
+        after, own = system_cpu.snapshot(), {pid for pid, _ in acc.last}
+        others = system_cpu.used(everyone, {p: v for p, v in after.items() if p not in own}, time.time() - t_all)
+        rec["othersCpuMsPerS"] = {n: ms for n, ms in others.items() if ms >= 0.5}
         if self.baseline_w and power.get("sys_power") is not None:
             rec["powerAboveIdleW"] = round(power["sys_power"] - self.baseline_w, 3)
         return rec
@@ -1450,9 +1610,20 @@ class RealWorld(bb.Session):
     def probe_switch_keys(self, name, root, wid, g1, g2, rec):
         """(key that shows page g1, key that shows page g2), found by pressing PROBE_KEYS while g2 is shown. Untimed.
         Raises when no key shows one of them: a wrong key must never be timed."""
-        if name in SWITCH_KEYS:
-            rec["switchKeys"] = list(SWITCH_KEYS[name])
-            return SWITCH_KEYS[name]
+        given = self.switch_keys.get(name) or SWITCH_KEYS.get(name)
+        if given:
+            for want, key in ((g1, given[0]), (g2, given[1])):      # one press each: a wrong key must never be repeated
+                before = self.shown_count(want)
+                self.front(root, wid)
+                self.inp(root, "key", key)
+                end = time.time() + 3
+                while self.shown_count(want) == before:
+                    if time.time() > end:
+                        raise RuntimeError(f"{key} does not show {want}")
+                    time.sleep(0.05)
+                time.sleep(1.0)
+            rec["switchKeys"] = list(given)
+            return given
         found = {}
         probe = PROBE_KEYS_FOR.get(name, PROBE_KEYS)
         for want in (g1, g2):
@@ -1954,27 +2125,38 @@ class RealWorld(bb.Session):
         idle["20"]["settled"] = self.idle_span(root, wid, window)
         return root
 
+    def phase(self, phases, root, wid, key, body, visible=True):
+        """One measured span, after --power-settle seconds of rest, into phases[key]."""
+        try:
+            if visible:
+                self.front(root, wid)
+            time.sleep(self.args.power_settle)
+            d = self.span(root, body, sample_every=10)
+            if visible:
+                d["front"] = self.front_state(wid)[0] or self.full_screen(root)
+            phases[key] = d
+        except Exception as e:      # noqa: BLE001 — one phase's trouble is recorded; the others go on
+            phases[key] = {"error": repr(e)[:200]}
+        log(f"      {key}: " + json.dumps({k: phases[key].get(k) for k in ("powerAboveIdleW", "error") if k in phases[key]}))
+
+    def second_tab(self, name, root, wid, gid, rec):
+        """Opens local page 2 beside page 1; the keys that show each."""
+        self.new_tab(root, wid, self.server.page_url(gid, 2))
+        if not self.wait_beacon(f"{gid}-p2-fcp", 15):
+            rec.setdefault("pagesNotReported", []).append(2)
+        return self.probe_switch_keys(name, root, wid, f"{gid}-p1", f"{gid}-p2", rec)
+
     def run_power(self, name, rec, our_windows):
         root, wid, gid = self.start(name, rec, our_windows)
         rect = self.page_rect(root, wid, gid, rec)
-        P, S = self.args.power_seconds, self.args.power_settle
+        P = self.args.power_seconds
         self.load_first_page(root, gid, rec, long=True)
         self.park_pointer()
         time.sleep(20)
         ph = rec["phases"] = {}
 
         def phase(key, body, visible=True):
-            try:
-                if visible:
-                    self.front(root, wid)
-                time.sleep(S)
-                d = self.span(root, body, sample_every=10)
-                if visible:
-                    d["front"] = self.front_state(wid)[0]
-                ph[key] = d
-            except Exception as e:      # noqa: BLE001 — one phase's trouble is recorded; the others go on
-                ph[key] = {"error": repr(e)[:200]}
-            log(f"      {key}: " + json.dumps({k: ph[key].get(k) for k in ("powerAboveIdleW", "error") if k in ph[key]}))
+            self.phase(ph, root, wid, key, body, visible)
 
         phase("idle-visible", lambda: time.sleep(P))
         cx, cy = round(rect["x"] + rect["w"] / 2), round(rect["y"] + rect["h"] / 2)
@@ -1987,10 +2169,10 @@ class RealWorld(bb.Session):
                 d = -d
         phase("scroll", scroll)
         self.park_pointer()
-        self.new_tab(root, wid, self.server.page_url(gid, 2))
-        if not self.wait_beacon(f"{gid}-p2-fcp", 15):
-            rec.setdefault("pagesNotReported", []).append(2)
-        keys = self.probe_switch_keys(name, root, wid, f"{gid}-p1", f"{gid}-p2", rec)
+        keys = self.second_tab(name, root, wid, gid, rec)
+        if "error" not in ph["scroll"]:
+            ph["scroll"]["scrolledPx"] = (self.wait_beacon(f"{gid}-p1-moved", 2) or {}).get("moved")
+            ph["scroll"]["wantedPx"] = 1000 * P
 
         def press(key, first, second):      # two presses a second, all from one process
             pressed = {}
@@ -2005,10 +2187,16 @@ class RealWorld(bb.Session):
         # Presses at the same pace that no browser acts on (Shift alone), right before and after: what the keys themselves
         # cost this Mac. A tab's own key won't do: Safari's cycles, and Aere selects the tab again.
         press("switch-none", "shift", "shift")
+        shown = lambda: self.shown_count(f"{gid}-p1") + self.shown_count(f"{gid}-p2")   # noqa: E731
+        before = shown()
         press("switch", keys[0], keys[1])
         ph["switch"]["switches"] = ph["switch"]["pressed"]
+        time.sleep(0.5)
+        ph["switch"]["switchesSeen"] = shown() - before
         press("switch-none-after", "shift", "shift")
         phase("idle-visible-after", lambda: time.sleep(P))
+        if self.args.no_hidden:
+            return root
         self.front(root, wid)
         self.inp(root, "key", keys[0])
         time.sleep(1.0)
@@ -2072,6 +2260,173 @@ class RealWorld(bb.Session):
             return ", ".join(reasons + ([] if bb.on_ac_power() else ["on battery"]))
         self.wait_while(busy)
 
+    def run_everyday(self, name, rec, our_windows):
+        root, wid, gid = self.start(name, rec, our_windows)
+        rect = self.page_rect(root, wid, gid, rec)
+        P = self.args.power_seconds
+        self.load_first_page(root, gid, rec, long=True)
+        self.park_pointer()
+        time.sleep(20)
+        ph, tag = rec.setdefault("phases", {}), f"r{rec['round']}-{name}"
+        self.phase(ph, root, wid, "idle-visible", lambda: time.sleep(P))
+
+        for key, path in (("video-clip", "clip"), ("video-youtube", "tube")):
+            player = f"{gid}-{path}"
+            self.nav(root, wid, self.server.url(path, player))
+            self.park_pointer()
+            time.sleep(10)
+            self.final_frame(wid, rec, f"{tag}-{key}")
+            seen = []       # the player's reports at the span's start and end
+
+            def play():
+                seen.append(dict(self.server.beacons.get(f"{player}-player") or {}))
+                time.sleep(P)
+                seen.append(dict(self.server.beacons.get(f"{player}-player") or {}))
+            self.phase(ph, root, wid, key, play)
+            if len(seen) == 2:
+                ph[key]["playback"] = {"start": seen[0], "end": seen[1]}
+
+        first = f"{gid}-again"      # tab 1 becomes a local page again: the keys are looked up on pages that answer
+        self.nav(root, wid, self.server.page_url(first, 1, long=True))
+        if not self.wait_beacon(f"{first}-p1-fcp", 15):
+            rec.setdefault("pagesNotReported", []).append(1)
+        keys = self.second_tab(name, root, wid, first, rec)
+        self.phase(ph, root, wid, "mix", lambda: self.read_mix(root, wid, keys, rect, rec, tag))
+        for tab, url in ((0, self.server.page_url(gid, 3, long=True)), (1, self.server.page_url(gid, 4, long=True))):
+            self.inp(root, "key", keys[tab])
+            time.sleep(1.0)
+            self.nav(root, wid, url)
+            time.sleep(1.0)
+        self.park_pointer()
+        self.phase(ph, root, wid, "idle-visible-after", lambda: time.sleep(P))
+        return root
+
+    def run_playback(self, name, rec, our_windows):
+        stats = os.path.join(os.path.abspath(self.out), "video-stats", f"r{rec['round']}-{name}-{time.time_ns()}.jsonl")
+        os.makedirs(os.path.dirname(stats), exist_ok=True)
+        given = self.args.aere_arg
+        # YouTube follows it, and in the dark it lights the page around the video (ambient mode), which has to be drawn too
+        self.args.aere_arg = ["-AppleInterfaceStyle", "Light" if self.args.playback_light else "Dark", *given, f"--bench-video-stats={stats}"]
+        try:
+            root, wid, gid = self.start(name, rec, our_windows)
+        finally:
+            self.args.aere_arg = given
+        rect = self.page_rect(root, wid, gid, rec)
+        self.server.state[gid] = "stop"         # the start page stops polling: idle means idle
+        self.park_pointer()
+        phases = rec["phases"] = {}
+        self.phase(phases, root, wid, "idle-visible", lambda: time.sleep(PLAYBACK_IDLE_S))
+        for site in self.args.playback.split(","):
+            try:
+                if self.full_screen(root):      # left there by a site that failed
+                    self.inp(root, "key", "escape")
+                    time.sleep(3)
+                for step in PLAYBACK[site]:
+                    if step[0] == "measure":
+                        self.measure_playback(root, wid, rec, site, step[1], stats)
+                    elif step[0] == "start":
+                        if self.picture_moves(rect) is False:
+                            self.run_steps(root, wid, [step[1]], rect, rec)
+                    else:
+                        self.run_steps(root, wid, [step], rect, rec)
+            except Exception as e:      # noqa: BLE001 — the other site can still be measured
+                log(f"      {site}: {e!r}")
+                for _, state in (s for s in PLAYBACK[site] if s[0] == "measure"):
+                    phases.setdefault(f"{site} {state}", {"error": repr(e)[:200]})
+        return root
+
+    def measure_playback(self, root, wid, rec, site, state, stats):
+        key, full, span = f"{site} {state}", state == "full screen", []
+        if full:        # at the top edge it would bring the menu bar down
+            self.bb("move", round(self.screen_pt[0]) - 2, round(self.screen_pt[1] / 2))
+        else:
+            self.park_pointer()
+
+        def play():
+            span.append(time.time())
+            time.sleep(PLAYBACK_S)
+            span.append(time.time())
+        self.phase(rec["phases"], root, wid, key, play)
+        if not full:
+            self.final_frame(wid, rec, f"r{rec['round']}-{key.replace(' ', '-')}")
+        if rec["phases"][key].get("error"):
+            return
+        host = urllib.parse.urlparse(PLAYBACK[site][0][1]).hostname.removeprefix("www.")
+        lines = read_stats(stats)
+        video = rec["phases"][key]["video"] = what_played(lines, host, state, *span)
+        if self.full_screen(root) != full:
+            video.setdefault("fault", "not in full screen" if full else "still in full screen")
+        elif lines is None:     # behind another tab there is no picture to look at: what the video did before that counts
+            before = [d.get("video", {}).get("fault") for k, d in rec["phases"].items() if k.startswith(site)]
+            if "the picture stood still" in before if state == "other tab" else self.picture_moves() is False:
+                video["fault"] = "the picture stood still"
+
+    def picture_moves(self, rect=None):
+        """picture_moves() of a two-second look at the screen, outside any measured span. None: it couldn't be recorded."""
+        path = os.path.join(self.out, "videos", "look.mp4")
+        look = ScreenRecorder(self.screen_index, (0, 0, *self.capture_size), path, out_w=TIMING_REC_W)
+        try:
+            look.start_time()
+            time.sleep(2)
+        finally:
+            look.stop()
+        try:
+            fr = decode_frames(path)
+            return picture_moves(fr, pt_region(rect, self.screen_pt, fr["w"], fr["h"]))
+        except RuntimeError as e:
+            log(f"      {e}")
+            return None
+        finally:
+            for used in (path, look.log_path):
+                if os.path.exists(used):
+                    os.remove(used)
+
+    def read_mix(self, root, wid, keys, rect, rec, tag):
+        cx, cy = round(rect["x"] + rect["w"] / 2), round(rect["y"] + rect["h"] / 2)
+        part, start, current = self.args.mix_seconds / len(MIX), time.time(), 1      # the second tab is in front
+        for i, (tab, url) in enumerate(MIX):
+            end = start + (i + 1) * part
+            self.front(root, wid)
+            if tab != current:
+                self.inp(root, "key", keys[tab])
+                current = tab
+                time.sleep(1.0)
+            if url:
+                self.nav(root, wid, url)
+                time.sleep(5)
+            while time.time() + 3 < end:
+                step = time.time()
+                self.inp(root, "scroll", cx, cy, 60, 5, 40)
+                self.sleep_until(step + 3)
+            self.final_frame(wid, rec, f"{tag}-mix{i + 1}")
+            self.sleep_until(end)
+
+    def launch(self, name, url, rec=None):
+        """browserbench's, but only ever a Safari of our own: its windows and tabs are driven and closed. A normal
+        window is a new one too (`open <url>` can land in a window Safari has just restored)."""
+        if name != "safari":
+            return super().launch(name, url, rec)
+        if bb.safari_pids():
+            raise RuntimeError("Safari is open: somebody is using it")
+        if self.safari_private:
+            return super().launch(name, url, rec)
+        self.safari_is_ours = True
+        subprocess.run(["open", "-a", bb.APPS["safari"]], check=True)
+        pid = self.wait_new_pid(lambda c: c.endswith("Safari.app/Contents/MacOS/Safari"), set())
+        self.started.append(pid)
+        time.sleep(self.args.safari_settle)         # as long as the private window waits
+        before = {w["id"] for w in self.windows() if w["pid"] == pid}
+        res = self.bb("menu", pid, "File", "New Window", "N", 0)
+        if "error" in res:
+            raise RuntimeError(f"Safari File > New Window: {res['error']}")
+        time.sleep(2)
+        new = [w for w in self.windows() if w["pid"] == pid and w["layer"] == 0 and w["id"] not in before
+               and w["w"] >= MIN_WINDOW_PT and w["h"] >= 200]
+        if len(new) != 1 or not self.frame_is_unique(new[0]):
+            raise RuntimeError(f"{len(new)} new Safari windows, or two in one place")
+        self.safari_set_url(pid, "frame:{x},{y},{w},{h}".format(**new[0]), url)
+        return pid
+
     # -- one run ---------------------------------------------------------------------------------------------
     def run_rw(self, suite, rnd, name, order, extra=None):
         rec = {"suite": suite, "round": rnd, "browser": name, "order": order,
@@ -2097,7 +2452,7 @@ class RealWorld(bb.Session):
                 root = self.run_video(name, rec, our_windows)
             elif suite == "tabs":
                 root = self.run_tabs(name, rec, our_windows)
-            elif suite in ("launch", "tabops", "memory", "idle", "power", "linktabs"):
+            elif suite in ("launch", "tabops", "memory", "idle", "power", "linktabs", "everyday", "playback"):
                 root = getattr(self, "run_" + suite)(name, rec, our_windows)
         except Exception as e:      # noqa: BLE001 — one browser's trouble mustn't lose the session
             rec["error"] = repr(e)
@@ -2119,6 +2474,8 @@ class RealWorld(bb.Session):
                 except Exception as e:      # noqa: BLE001
                     rec["analysisError"] = repr(e)[:200]
             self.note_system(rec, "after")
+        for key, d in (rec.get("phases") or {}).items():
+            d["fault"] = phase_fault(d)         # chip_power.py leaves these out
         rec["validity"] = assess_rw(rec, self.viewport)
         with open(self.runs_path, "a") as f:
             f.write(json.dumps(rec) + "\n")
@@ -2187,8 +2544,10 @@ class RealWorld(bb.Session):
             self.wait_until_quiet()
             self.caffeinate = subprocess.Popen(["caffeinate", "-d", "-i", "-m", "-w", str(os.getpid())])
             self.server = Server()
+            if "everyday" in plan:
+                make_clip()
             with open(os.path.join(self.out, "session.json"), "w") as f:
-                json.dump({"versionsAtStart": self.versions(), "frame": self.frame, "viewport": self.viewport,
+                json.dump({"versionsAtStart": self.versions(), "lowPowerMode": low_power_mode(), "frame": self.frame, "viewport": self.viewport,
                            "args": vars(self.args), "screenScale": self.scale, "sites": SITES,
                            "workflows": WORKFLOWS, "video": VIDEO, "tabs": TABS,
                            "timingFps": self.args.timing_fps, "screenPt": self.screen_pt,
@@ -2260,7 +2619,7 @@ class RealWorld(bb.Session):
         if "aere-browser" in default.lower() and getattr(self.args, "aere_release", False):
             print("  -> the published Aere is the default browser: a link opened by any app overnight would start it "
                   "outside the harness. Make Safari the default for the session, or keep every other app quit.")
-        for url in [u for _, u, _ in SITES] + TABS + [VIDEO]:
+        for url in [u for _, u, _ in SITES] + TABS + [VIDEO] + [steps[0][1] for steps in PLAYBACK.values()]:
             try:
                 req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Macintosh)"})
                 code = urllib.request.urlopen(req, timeout=15).status
@@ -2318,17 +2677,83 @@ def assess_rw(rec, viewport):
             if not sp.get("front", True):
                 reasons.append(f"idle {k} tab(s) {phase}: the window was not in front")
     for k, d in (rec.get("phases") or {}).items():
-        if d.get("error"):
-            reasons.append(f"power {k}: {d['error'][:100]}")
-        elif not d.get("powerSamples"):
-            reasons.append(f"power {k}: no power samples (macmon)")
-        elif d.get("front") is False:
-            reasons.append(f"power {k}: the window was not in front")
-        elif d.get("stillHidden") is False:
-            reasons.append(f"power {k}: the window came back on screen")
+        if phase_fault(d):
+            reasons.append(f"power {k}: {phase_fault(d)}")
     measured = rec.get("loads") or rec.get("timings") or rec.get("phases") or rec.get("memory") or rec.get("idle")
     verdict = "VALID" if not reasons else ("PARTIAL" if measured and not rec.get("error") else "INVALID")
     return {"verdict": verdict, "reasons": reasons}
+
+
+def played(phase):
+    """Whether the player moved on for at least 80 % of the span; a video that starts over must have been near its end.
+    It reports every 5 s."""
+    start, end = phase["playback"]["start"], phase["playback"]["end"]
+    if start.get("at") is None or end.get("at") is None:
+        return False
+    moved = end["at"] - start["at"]
+    if moved < 0:
+        moved += start.get("length") or 0
+    return moved >= 0.8 * phase["process"]["seconds"] - 5
+
+
+def phase_fault(d):
+    """Why a power phase doesn't count, or None. Doing less must not look like using less."""
+    if d.get("error"):
+        return d["error"][:100]
+    if not d.get("powerSamples"):
+        return "no power samples (macmon)"
+    if d.get("front") is False:
+        return "the window was not in front"
+    if d.get("stillHidden") is False:
+        return "the window came back on screen"
+    if "switchesSeen" in d and d["switchesSeen"] < 0.9 * d.get("switches", 0):
+        return f"{d['switchesSeen']} of {d['switches']} switches seen"
+    if "scrolledPx" in d and (d["scrolledPx"] is None or d["scrolledPx"] < 0.5 * d["wantedPx"]):
+        return f"scrolled {d['scrolledPx']} of {d['wantedPx']} px"
+    if "playback" in d and not played(d):
+        return "the video did not play through"
+    if (d.get("video") or {}).get("fault"):
+        return d["video"]["fault"]
+    return None
+
+
+def read_stats(path):
+    """The lines of a --bench-video-stats file; None when the build wrote none (it doesn't know the argument)."""
+    if not os.path.exists(path):
+        return None
+    lines = []
+    with open(path) as f:
+        for text in f:
+            try:
+                lines.append(json.loads(text))
+            except ValueError:      # the last one, half written
+                pass
+    return [d for d in lines if isinstance(d, dict)]
+
+
+def what_played(lines, host, state, begin, end):
+    """What the biggest video of `host` did from begin to end, with a `fault` when that wasn't playing in `state`. {}: unknown."""
+    if lines is None:
+        return {}
+    reads = {}
+    for d in lines:
+        if begin <= d.get("time", 0) <= end and ("." + d["host"]).endswith("." + host):
+            reads.setdefault(d["time"], []).append(d)
+    seen = [max(reads[t], key=lambda d: d["shownWidth"] * d["shownHeight"]) for t in sorted(reads)]
+    if len(seen) < 3:
+        return {"fault": "no video in the page"}
+    first, last = seen[0], seen[-1]
+    again = last["frames"] < first["frames"]        # the player started its count again
+    frames, dropped = (last[k] - (0 if again else first[k]) for k in ("frames", "dropped"))
+    moved, passed = last["at"] - first["at"], last["time"] - first["time"]
+    fault = ("an ad played" if any(d["ad"] for d in seen) else "it was paused" if any(d["paused"] for d in seen)
+             else f"it played {moved:.0f} of {passed:.0f} s" if moved < 0.8 * passed
+             else "not in full screen" if state == "full screen" and not all(d["fullScreen"] for d in seen)
+             else "its tab was in front" if state == "other tab" and any(d["front"] for d in seen)
+             else "its tab was not in front" if state != "other tab" and not all(d["front"] for d in seen) else None)
+    return {"served": " → ".join(dict.fromkeys(f'{d["codec"] or "unknown codec"} {d["width"]}x{d["height"]}' for d in seen)),
+            "shown": f'{last["shownWidth"]}x{last["shownHeight"]}', "hardware": last["hardware"], "muted": last["muted"],
+            "screenHz": last.get("screenHz"), "pageHz": last.get("pageHz"), "miniplayer": last["miniplayer"], "frames": frames, "dropped": dropped, **({"fault": fault} if fault else {})}
 
 
 def load_ok(one):
@@ -2682,6 +3107,56 @@ def self_test_ardia_rows(expect):
     expect("fmt", (fmt_stats(stats([54, 50, 60])), fmt_stats(None)), ("54 (50–60, n=3)", "–"))
 
 
+def self_test_playback(expect):
+    line = {"host": "www.youtube.com", "codec": "vp09.00.51.08", "width": 1920, "height": 1080, "shownWidth": 1400, "shownHeight": 788,
+            "hardware": True, "screenHz": 120, "pageHz": 60, "paused": False, "muted": False, "ad": False, "front": True, "fullScreen": False, "miniplayer": False}
+
+    def lines(**other):
+        return [dict(line, time=100 + 5 * i, at=7 + 5 * i, frames=600 + 300 * i, dropped=i, **other) for i in range(9)]
+
+    def fault(got, state="window"):
+        return what_played(got, "youtube.com", state, 100, 145).get("fault")
+    good = what_played(lines(), "youtube.com", "window", 100, 145)
+    expect("what played", good, {"served": "vp09.00.51.08 1920x1080", "shown": "1400x788", "hardware": True, "muted": False,
+                                 "screenHz": 120, "pageHz": 60, "miniplayer": False, "frames": 2400, "dropped": 8})
+    preview = [dict(d, shownWidth=100, shownHeight=50, paused=True) for d in lines()]
+    expect("the biggest video counts", what_played(lines() + preview, "youtube.com", "window", 100, 145), good)
+    expect("the end of the span counts, not later", what_played(lines() + lines(paused=True)[-1:], "youtube.com", "window", 100, 139), good
+           | {"frames": 2100, "dropped": 7})
+    expect("not playing", [fault(lines(paused=True)), fault(lines(ad=True)), fault([dict(d, at=7) for d in lines()]), fault([]),
+                           fault([{"started": True}]), fault(lines(host="notyoutube.com"))],
+           ["it was paused", "an ad played", "it played 0 of 40 s"] + ["no video in the page"] * 3)
+    expect("where it played", [fault(lines(), "full screen"), fault(lines(fullScreen=True), "full screen"), fault(lines(), "other tab"),
+                               fault(lines(front=False), "other tab"), fault(lines(front=False))],
+           ["not in full screen", None, "its tab was in front", None, "its tab was not in front"])
+    half = lines()[:4] + [dict(d, height=2160, width=3840) for d in lines()[4:]]
+    expect("a new size on the way", what_played(half, "youtube.com", "window", 100, 145)["served"],
+           "vp09.00.51.08 1920x1080 → vp09.00.51.08 3840x2160")
+    expect("a build that can't say", (what_played(None, "youtube.com", "window", 100, 145), read_stats("/none")), ({}, None))
+    expect("a fault counts", (phase_fault({"powerSamples": 9, "video": {"fault": "it was paused"}}), phase_fault({"powerSamples": 9, "video": {}})),
+           ("it was paused", None))
+    import tempfile
+    with tempfile.NamedTemporaryFile("w", suffix=".jsonl") as f:
+        f.write('{"started":true}\n' + json.dumps(line) + '\n{"host": "www.you')
+        f.flush()
+        expect("half a line", read_stats(f.name), [{"started": True}, line])
+
+    def film(change):
+        return {"w": 20, "h": 10, "t": [0, 1], "frames": [bytes(600), bytes([change] * 60) + bytes(540)]}
+    expect("moving", [picture_moves(film(change)) for change in (20, 3)] + [picture_moves(film(20), (0, 5, 20, 10))], [True, False, False])
+
+    window, video = {"id": 7, "pid": 5, "layer": 0, "alpha": 1, "w": 1400, "h": 1000}, {"id": 9, "pid": 5, "layer": 0, "alpha": 1, "w": 1920, "h": 1080}
+    rw = RealWorld.__new__(RealWorld)
+    rw.capture_size, rw.scale = (3840, 2160), 2
+    seen = []
+    for shown in ([window], [video, window], [dict(video, pid=6), video], []):
+        rw.windows = lambda shown=shown: shown
+        seen.append(rw.full_screen(5))
+    expect("full screen", seen, [False, True, False, False])
+    for site, steps in PLAYBACK.items():
+        expect(f"{site}: starts with its address", steps[0][0], "nav")
+
+
 def self_test_waiting(expect):
     """The QUIET file, the bounded waits and the time budget; nothing starts, and the real QUIET file isn't touched."""
     import tempfile
@@ -2760,6 +3235,22 @@ def self_test():
     b = {"processes": [p1], "count": 4, "footprint": 2**30}
     d = proc_delta(a, b, 10.0)
     expect("delta", (d["cpuPercent"], d["energyJ"], d["energyMilliwatts"], d["footprintMB"]), (20.0, 5.0, 500.0, 1024))
+    expect("by name", d["byName"], {"app": {"cpuMsPerS": 200.0, "milliwatts": 500.0}})
+    expect("ranges", [byte_range(h, 100) for h in (None, "bytes=0-1", "bytes=90-", "bytes=-10", "bytes=0-500", "bytes=200-")],
+           [None, (0, 1), (90, 99), (90, 99), (0, 99), None])
+    clip = {"process": {"seconds": 40.0}, "powerSamples": 9, "playback": {"start": {"at": 10}, "end": {"at": 50}}}
+    expect("played", [played(dict(clip, playback=p)) for p in
+                      (clip["playback"], {"start": {"at": 170, "length": 180}, "end": {"at": 30}},
+                       {"start": {"at": 90, "length": 180}, "end": {"at": 0}}, {"start": {"at": 10}, "end": {"at": 10}},
+                       {"start": {}, "end": {}})], [True, True, True, False, False])
+    still = {"start": {"at": 9, "length": 180}, "end": {"at": 0}}
+    expect("a player that went back to the start", played(dict(clip, process={"seconds": 300.0}, playback=still)), False)
+    expect("scroll", [phase_fault({"powerSamples": 9, "wantedPx": 30000, "scrolledPx": px}) for px in (27000, 0, None)],
+           [None, "scrolled 0 of 30000 px", "scrolled None of 30000 px"])
+    few = {"phases": {"switch": {"powerSamples": 9, "switches": 80, "switchesSeen": 40}}}
+    expect("switches seen", assess_rw(few, {"w": 1160, "h": 850})["reasons"], ["power switch: 40 of 80 switches seen"])
+    for page in (CLIP_PAGE.format(id_json='"a"'), TUBE_PAGE.format(src="x", id_json='"a"'), content_page("a", 1)):
+        expect("page braces", "{{" in page or "}}" in page.replace("}});", ""), False)
     acc = ProcAccount({"processes": [{"pid": 1, "name": "app", "cpuNs": 1e9, "energyNJ": 0, "idleWakeups": 0,
                                       "interruptWakeups": 0},
                                      {"pid": 2, "name": "renderer", "cpuNs": 5e9, "energyNJ": 0, "idleWakeups": 0,
@@ -2803,6 +3294,7 @@ def self_test():
         expect("firefox restore: startup.page 3 last",
                open(os.path.join(d, "user.js")).read().rstrip().splitlines()[-1],
                'user_pref("browser.startup.page", 3);')
+    self_test_playback(expect)
     self_test_waiting(expect)
     for f in fails:
         print("FAIL", f)
@@ -2830,6 +3322,8 @@ if __name__ == "__main__":
                     help="only these SITES keys for loads (comma-separated), e.g. a short dry run: wikipedia,cnn")
     ap.add_argument("--workflows", default="",
                     help="everyday: the nightly's set; or names (comma-separated) of either set")
+    ap.add_argument("--playback", default=",".join(PLAYBACK), help="playback: only these sites")
+    ap.add_argument("--playback-light", action="store_true", help="playback: in light mode (YouTube has no glow around the video there)")
     ap.add_argument("--video-seconds", type=int, default=360)
     ap.add_argument("--tabs-idle", type=int, default=300)
     ap.add_argument("--baseline-seconds", type=int, default=180)
@@ -2846,6 +3340,12 @@ if __name__ == "__main__":
                     help="idle: the settled window starts this many seconds after the last load")
     ap.add_argument("--power-seconds", type=int, default=60, help="power: seconds of each phase")
     ap.add_argument("--power-settle", type=int, default=10, help="power: seconds of rest before each phase")
+    ap.add_argument("--no-hidden", action="store_true", help="power: leave out the last phase, the minimized window")
+    ap.add_argument("--mix-seconds", type=int, default=180, help="everyday: seconds of reading")
+    ap.add_argument("--safari-normal", action="store_true",
+                    help="Safari in a normal window (its owner's extensions and pinned tabs), not a private one")
+    ap.add_argument("--switch-keys", action="append", default=[], metavar="NAME=KEY1,KEY2",
+                    help="the keys that show the first and the second tab, e.g. chrome=ctrl+shift+tab,ctrl+tab")
     ap.add_argument("--viewport", default=bb.DEFAULT_VIEWPORT)
     ap.add_argument("--frame", default="100,50,1400,1000")
     ap.add_argument("--settle", type=int, default=15,
@@ -2895,10 +3395,17 @@ if __name__ == "__main__":
             sys.exit(f"--workflows: unknown name (known: everyday, {', '.join([*WORKFLOWS, *EVERYDAY])})")
         WORKFLOWS.clear()
         WORKFLOWS.update(named)
+    if not set(a.playback.split(",")) <= set(PLAYBACK):
+        sys.exit(f"--playback: unknown name (known: {', '.join(PLAYBACK)})")
     if a.timing_fps not in (30, 60) or min(a.tabops_n, a.switch_n, a.idle_window, a.power_seconds) < 1:
         sys.exit("--timing-fps is 30 or 60; --tabops-n, --switch-n, --idle-window, --power-seconds at least 1")
+    if any(not re.fullmatch(r"\w+=[^,=]+,[^,=]+", x) for x in a.switch_keys):
+        sys.exit("--switch-keys NAME=KEY1,KEY2")
     try:
         plan = parse_plan(a.plan)
+        if a.safari_normal and set(plan) != {"power"}:
+            raise ValueError("--safari-normal is for the power suite, whose pages are all local: real sites would "
+                             "land in the owner's history")
         bb.kept_profiles(a.profile, check=True)
     except ValueError as e:
         sys.exit(f"error: {e}")
@@ -2906,7 +3413,7 @@ if __name__ == "__main__":
         print("plan:", plan, "| browsers:", ", ".join(browsers))
         print("order:", " -> ".join(f"{s}:r{r}" for s, r, o, n in schedule(plan, browsers) if n == o[0]))
         kw = {"idle_window": a.idle_window, "idle_after": a.idle_settled_after, "power_s": a.power_seconds,
-              "power_settle": a.power_settle}
+              "power_settle": a.power_settle, "settle": a.settle, "mix_s": a.mix_seconds, "hidden": not a.no_hidden}
         per = suite_minutes(a.video_seconds, a.tabs_idle, **kw)
         print("per run and browser:", ", ".join(f"{s} {per[s]:.1f} min" for s in plan))
         print(f"estimated total: {estimate(plan, browsers, a.video_seconds, a.tabs_idle, **kw):.0f} min "

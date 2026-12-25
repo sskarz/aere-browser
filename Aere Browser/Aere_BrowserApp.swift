@@ -1681,6 +1681,7 @@ final class AereAppDelegate: NSObject, NSApplicationDelegate {
         }
         #if AERE_DEV
         StateDump.listen { StateDump.json(windows: controller.orderedBrowserControllers, workspace: controller.workspace) }
+        VideoStatsLog.start { controller.engine.openTabs }
         #endif
         controller.enforceNonIntrusiveWindowState()
     }

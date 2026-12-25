@@ -54,8 +54,11 @@ int main(int argc, char **argv) {
         if (!mine) continue;
         struct rusage_info_v6 ru;
         if (proc_pid_rusage(pid, RUSAGE_INFO_V6, (rusage_info_t *)&ru) != 0) continue;
-        char name[PROC_PIDPATHINFO_MAXSIZE] = {0};
-        proc_name(pid, name, sizeof name);
+        // The executable's own name: proc_name stops at 31 characters ("Google Chrome Helper (Aperitif ").
+        char path[PROC_PIDPATHINFO_MAXSIZE] = {0}, short_name[PROC_PIDPATHINFO_MAXSIZE] = {0};
+        const char *name = proc_pidpath(pid, path, sizeof path) > 0 ? strrchr(path, '/') : NULL;
+        if (name) name++;
+        else { proc_name(pid, short_name, sizeof short_name); name = short_name; }
         if (strstr(name, "WebContent") || strstr(name, "Renderer") || strstr(name, "plugin-container")
             || strstr(name, "contentproc")) webcontent++;
         // ri_user_time / ri_system_time are Mach absolute-time ticks (41.67 ns on Apple silicon).
