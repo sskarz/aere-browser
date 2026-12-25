@@ -329,6 +329,9 @@ final class SearchSuggestionsE2ETests: AereE2ETestCase {
         XCTAssertLessThan(median(on), median(off) + 3, "No measurable cost per key")
         // The server answers after 1 s, so a key that waited for it would take 800 ms or more; a busy Mac holds one up 200.
         XCTAssertLessThan(on.max() ?? 0, 500, "No key waits for the network \(on)")
+        // The keys after a pause cancel a request on its way: whatever that costs is in all of them.
+        let cancelling = [4, 8, 12, 16].map { on[$0] }
+        XCTAssertLessThan(cancelling.min() ?? .infinity, 100, "Cancelling a request doesn't hold up a key \(cancelling)")
         XCTAssertLessThan(work.max() ?? 0, 100, "No key is much work \(work)")
     }
 }

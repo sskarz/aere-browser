@@ -515,6 +515,7 @@ final class PasswordsE2ETests: AereE2ETestCase {
         let pageHit = root.hitTest(root.superview?.convert(below, from: nil) ?? below)
         XCTAssertTrue(pageHit === web || pageHit?.isDescendant(of: web) == true,
                       "Clicks outside the banner reach the page (hit \(String(describing: pageHit)))")
+        window.layoutIfNeeded()
         XCTAssertEqual(banner.cardFrame.minY, 14, accuracy: 1, "The banner sits at the top of the page")
         try assertNoLeak(password, in: window, "save prompt")
         await saveComposedSnapshot(window: window, "m12c-save-prompt-light")
@@ -1427,7 +1428,6 @@ final class PasswordsE2ETests: AereE2ETestCase {
             let banner = try XCTUnwrap(promptBanner(in: window))
             XCTAssertEqual(AereTheme.Swatch.isDark(banner.effectiveAppearance), dark)
             window.layoutIfNeeded()
-            banner.layoutSubtreeIfNeeded()
             let card = banner.cardFrame
             for id in ["aere.passwordSaveButton", "aere.passwordNeverButton", "aere.passwordNotNowButton"] {
                 let control = try button(id, in: window)

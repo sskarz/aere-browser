@@ -64,8 +64,8 @@ extension AgentDriverE2ETests {
         // On a busy Mac the page can have been quiet for the whole 80 ms before the settle gets to look: it then answers at
         // once by the ordinary rule, without the mark. So not every click has to carry it.
         XCTAssertTrue(quick.contains(true), "the settle takes the quick exit \(quick)")
-        // Loose: the probe is the real check; this only catches a wait that went back to the slow path. That one is in
-        // every click, and a busy Mac is only in some.
+        // Loose: the probe is the real check; this only catches a much longer wait. That one is in every click, and a busy
+        // Mac is only in some.
         XCTAssertLessThan(quickest, 150, "\(elapsed)")
     }
 
