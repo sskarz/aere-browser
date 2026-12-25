@@ -87,7 +87,7 @@ private struct OpenPage: View {
     var body: some View {
         let isMirrored = direction == .rightToLeft
         let insets = { room.insets(isReading: $0, isCornerFree: page.isCornerFree, isMirrored: isMirrored) }
-        WebHolder(page: page, insets: insets(page.isReading), least: insets(true), most: insets(false),
+        WebHolder(page: page, hasTabsBeside: model.isWide, insets: insets(page.isReading), least: insets(true), most: insets(false),
                   corner: corner(isMirrored: isMirrored))
             .background(page.ground.color)
             .opacity(page.problem == nil ? 1 : 0)
@@ -113,6 +113,8 @@ private struct TopFade: View {
 /// WebKit's view. The model keeps it, this only shows it.
 private struct WebHolder: UIViewRepresentable {
     let page: TabPage
+    /// The tabs come beside it and go.
+    let hasTabsBeside: Bool
     let insets: UIEdgeInsets
     let least: UIEdgeInsets
     let most: UIEdgeInsets
@@ -128,10 +130,12 @@ private struct WebHolder: UIViewRepresentable {
             room.addSubview(web)
         }
         let isCalm = context.environment.accessibilityReduceMotion
-        room.arrange = { [page, insets, least, most, corner] room in
+        room.arrange = { [page, hasTabsBeside, insets, least, most, corner] room in
             guard page.web.superview === room else { return }
-            // (Under what says that a page can't be shown there is nothing to see: it gets a new width for every frame.)
-            let turn = page.problem == nil ? room.keepPicture(of: page.web, isCalm: isCalm) : nil
+            // Only for the tabs' coming and going. (Folded, or under what says that a page can't be shown, it gets a new width for every frame:
+            // a picture of one of them would be blown up.)
+            let keeps = hasTabsBeside && page.problem == nil, turn = keeps ? room.keepPicture(of: page.web, isCalm: isCalm) : nil
+            if !keeps { room.forgetPicture() }
             page.web.frame = room.bounds
             page.keepClear(room.withoutFreeEnd(insets), least: room.withoutFreeEnd(least), most: room.withoutFreeEnd(most))
             page.makeRoom(for: corner)
@@ -205,7 +209,7 @@ private final class WebRoom: UIView {
         }
     }
 
-    private func forgetPicture() {
+    func forgetPicture() {
         turn += 1
         cover?.removeFromSuperview()
         (cover, picture, foot) = (nil, nil, nil)
