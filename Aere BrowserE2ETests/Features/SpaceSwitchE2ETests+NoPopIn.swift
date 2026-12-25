@@ -107,11 +107,11 @@ extension SpaceSwitchE2ETests {
         var landMs = 0.0
     }
 
-    /// The start pages' marks (also the one a preview borrowed) draw their finished pose. On their own clock they fade
-    /// 0.6 s after they are made: on a busy Mac that falls between two pictures and looks like something popping in.
-    private func holdHeroMarks(in view: NSView, _ held: Bool) {
-        if let mark = view as? AereBrowserMarkView, mark.mode == .hero { mark.reduceMotionOverride = held ? true : nil }
-        view.subviews.forEach { holdHeroMarks(in: $0, held) }
+    /// The start pages' marks (also the one a preview borrowed). Their loop (blinking, fading, drawing) runs on its own
+    /// clock: what it does between two pictures looks like something popping in.
+    private func heroMarks(in view: NSView) -> [AereBrowserMarkView] {
+        if let mark = view as? AereBrowserMarkView { return mark.mode == .hero ? [mark] : [] }
+        return view.subviews.flatMap { heroMarks(in: $0) }
     }
 
     /// A click slide to `target`, held just before it lands: what the preview shows against what the window shows in the
@@ -134,8 +134,10 @@ extension SpaceSwitchE2ETests {
         let previewMarks = shownMarks(of: ghost)
         let sidebarRect = root.sidebar.convert(root.sidebar.bounds, to: content)
         let cardRect = root.container.convert(root.container.cardRect.insetBy(dx: 10, dy: 10), to: content)
-        holdHeroMarks(in: content, true)
-        defer { holdHeroMarks(in: content, false) }
+        // They hold their finished pose while the pictures are compared.
+        let marks = heroMarks(in: content)
+        marks.forEach { $0.reduceMotionOverride = true }
+        defer { marks.forEach { $0.reduceMotionOverride = nil } }
         let before = try await composedWindow(window)
         t = CACurrentMediaTime()
         browser.spaceSlide.advance(toFraction: 1)
