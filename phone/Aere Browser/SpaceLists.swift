@@ -42,12 +42,12 @@ struct SpaceLists: View {
     }
 }
 
-/// Says in every frame how far it has come.
-private struct AcrossNow: ViewModifier, @preconcurrency Animatable {
+/// Says in every frame how far it has come. (SwiftUI also draws off the main actor, and asks for the number there: only `body` belongs to it.)
+nonisolated private struct AcrossNow: ViewModifier, Animatable {
     var across: Double
     let stage: BrowserStage
     var animatableData: Double { get { across } set { across = newValue } }
-    func body(content: Content) -> some View {
+    @MainActor func body(content: Content) -> some View {
         stage.acrossNow = across
         return content
     }
