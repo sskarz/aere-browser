@@ -1,0 +1,141 @@
+@testable import Aere_Browser
+import AppKit
+import XCTest
+
+/// (2026-12-24) Switching to a Space on its Agents side with no project open shows the chat it had last, else a new one
+/// (it used to be the Space's web page beside the list of chats).
+extension AgentPaneE2ETests {
+    /// The window's Space (with a page, Tabs side) and a second one of the same profile; both put back when the test ends.
+    private func twoSpaces(_ controller: BrowserWindowController) async throws -> (first: UUID, second: UUID) {
+        let first = controller.currentSpace
+        let second = try controller.workspace.createSpace(name: controller.workspace.uniqueSpaceName("Arrival"), theme: .blue,
+                                                          profileID: first.profileID)
+        SwipeHooks.apply(.slideWarming)
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                controller.spaceSlide.finishNow()
+                SwipeHooks.resetAll()
+                for id in [first.id, second.id] { ProjectSides.set(.tabs, for: id) }
+                controller.switchToSpace(first.id)
+                try? controller.workspace.deleteSpace(second.id)
+            }
+        }
+        AereProjects.setOpenProject(nil, in: first.id)
+        ProjectSides.set(.tabs, for: first.id)
+        _ = try await openTabAndWait(fixtureURL("/pane/page"))
+        let loaded = await waitUntil(timeout: 5) { AereProjects.isLoaded }
+        XCTAssertTrue(loaded)
+        return (first.id, second.id)
+    }
+
+    /// A chat that was talked in, on the current Space's Agents side.
+    private func talkOnAgentsSide(_ controller: BrowserWindowController, _ window: NSWindow, _ text: String) async throws -> AgentPaneChat {
+        let panes = controller.agentPaneController
+        if controller.projectSide != .agents { controller.setProjectSide(.agents) }
+        panes.openForNewChat(animated: false)
+        try await panePickAgent(.claude, window: window)
+        _ = await waitUntil(timeout: 5) { panes.chat?.phase == .ready }
+        try await paneSend(text, controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        return try XCTUnwrap(panes.chat)
+    }
+
+    private func litChats(_ controller: BrowserWindowController) -> [String] {
+        controller.rootView.sidebar.projectSection.model?.chats.filter(\.isSelected).map(\.title) ?? []
+    }
+
+    func testASpaceOnItsAgentsSideShowsItsLastChat() async throws {
+        _ = paneRig()
+        let (controller, window) = try paneWindow()
+        let (first, second) = try await twoSpaces(controller)
+        let panes = controller.agentPaneController
+        let firstChat = try await talkOnAgentsSide(controller, window, "Plan my trip")
+        controller.switchToSpace(second)
+        let secondChat = try await talkOnAgentsSide(controller, window, "Fix the login")
+        XCTAssertFalse(firstChat === secondChat)
+
+        // Without a slide, on the next turn; each Space has its own chat, lit in the list.
+        controller.switchToSpace(first)
+        _ = await waitUntil(timeout: 3) { controller.isShowingAgentChat }
+        XCTAssertTrue(controller.isShowingAgentChat && controller.showsProjectDesk, "a chat fills the window, not the web page")
+        XCTAssertTrue(panes.chat === firstChat, "the chat this Space had last")
+        XCTAssertEqual(litChats(controller), ["Plan my trip"])
+
+        // With a slide: a picture of the chat comes in, and the chat itself is there in the landing frame.
+        controller.switchToSpace(second, animated: true)
+        XCTAssertTrue(controller.rootView.container.spacePreviewBorrowed is NSImageView, "a picture of the chat, no web page")
+        controller.spaceSlide.advance(toFraction: 1)
+        XCTAssertEqual(controller.currentSpaceID, second)
+        XCTAssertTrue(controller.showsProjectDesk && panes.chat === secondChat, "in the landing frame")
+        XCTAssertEqual(litChats(controller), ["Fix the login"])
+
+        // A chat closed since doesn't come back.
+        panes.closeChat(firstChat, ask: false)
+        controller.switchToSpace(first)
+        _ = await waitUntil(timeout: 5) { panes.chat?.isNewChat == true }
+        XCTAssertTrue(controller.showsProjectDesk && panes.chat?.isNewChat == true, "a new chat instead")
+    }
+
+    func testASpaceNewToItsAgentsSideShowsANewChat() async throws {
+        _ = paneRig()
+        let (controller, window) = try paneWindow()
+        let (first, second) = try await twoSpaces(controller)
+        let panes = controller.agentPaneController
+        let chat = try await talkOnAgentsSide(controller, window, "Plan my trip")
+        ProjectSides.set(.agents, for: second)
+
+        controller.switchToSpace(second)
+        _ = await waitUntil(timeout: 5) { panes.chat?.isNewChat == true }
+        XCTAssertTrue(controller.isShowingAgentChat && controller.showsProjectDesk)
+        XCTAssertTrue(panes.chat?.isNewChat == true, "a new chat, not the other Space's")
+        XCTAssertTrue(litChats(controller).isEmpty)
+
+        controller.switchToSpace(first)
+        _ = await waitUntil(timeout: 3) { controller.isShowingAgentChat }
+        XCTAssertTrue(panes.chat === chat)
+        // The Tabs side is as before.
+        controller.setProjectSide(.tabs)
+        controller.switchToSpace(second)
+        controller.switchToSpace(first)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertFalse(controller.isShowingAgentChat, "a Space on its Tabs side shows its tab")
+    }
+
+    func testAChatBesideAPageComesBackAfterAnotherSpacesAgentsSide() async throws {
+        _ = paneRig()
+        let (controller, window) = try paneWindow()
+        let (first, second) = try await twoSpaces(controller)
+        let panes = controller.agentPaneController
+        controller.switchToSpace(second)
+        let there = try await talkOnAgentsSide(controller, window, "Fix the login")
+        controller.switchToSpace(first)
+        XCTAssertTrue(panePressShortcut(in: window))
+        panes.openForNewChat(animated: false)
+        try await panePickAgent(.claude, window: window)
+        _ = await waitUntil(timeout: 5) { panes.chat?.phase == .ready }
+        try await paneSend("Sum up this page", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        let beside = try XCTUnwrap(panes.chat)
+        XCTAssertFalse(beside === there)
+        XCTAssertFalse(panes.isInTab, "beside the page")
+
+        controller.switchToSpace(second)
+        _ = await waitUntil(timeout: 3) { controller.showsProjectDesk }
+        XCTAssertTrue(controller.showsProjectDesk && panes.chat === there, "that Space's own chat")
+        controller.switchToSpace(first)
+        XCTAssertTrue(panes.isOpen && !panes.isInTab, "beside the page again")
+        XCTAssertTrue(panes.chat === beside, "with the chat that was there")
+    }
+
+    func testALinkOpenedInASpaceOnItsAgentsSideShowsThePage() async throws {
+        _ = paneRig()
+        let (controller, _) = try paneWindow()
+        let (_, second) = try await twoSpaces(controller)
+        ProjectSides.set(.agents, for: second)
+        controller.switchToSpace(second)
+        controller.openTab(url: fixtureURL("/pane/page"))
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertFalse(controller.isShowingAgentChat, "the page that was asked for shows")
+        XCTAssertEqual(controller.projectSide, .tabs)
+    }
+}

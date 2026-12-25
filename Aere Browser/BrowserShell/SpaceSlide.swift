@@ -387,7 +387,7 @@ final class SpaceSlideController: NSObject {
             owner.videoPushTarget = []  // the landing's own update decides from here
             owner.performSwitch(to: id)
             // (2026-12-17) A project's page comes up now, under the picture of it that slid in.
-            owner.showProjectPageNow()
+            owner.showAgentsPageNow()
             owner.rootView.container.suppressNextTabBlend = false
             owner.rootView.container.endSpacePreview()
             owner.rootView.suppressNextSpaceLookFade = false

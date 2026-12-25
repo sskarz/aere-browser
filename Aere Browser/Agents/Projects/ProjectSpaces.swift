@@ -445,10 +445,12 @@ enum ProjectSpaces {
         model.side = ProjectSides.side(of: space.id)
         model.agentKinds = availableKinds.map { kinds in AgentThreadCommand.aliases.map(\.kind).filter { kinds.contains($0) } }
         // (Review) Without creating a pane controller in every window that shows a project.
-        // (2026-12-17) The slide's preview of another Space that opens on its project's page: what that page shows, not
+        // (2026-12-17) The slide's preview of another Space that opens on its Agents side: what that page shows, not
         // this Space's chat, thread or selection.
-        let previewsPage = space.id != browser.currentSpaceID && browser.showsProjectPage(space)
-        let shownChat = previewsPage || showsRemote ? nil : browser.isAgentPaneOpen ? browser.agentPaneController.chat : nil
+        let previewsPage = space.id != browser.currentSpaceID && browser.showsAgentsPage(space)
+        let previewedChat = previewsPage && open == nil && browser.remote.space != space.id && browser.hasAgentPaneController
+            ? browser.agentPaneController.deskChat(in: space) : nil
+        let shownChat = previewsPage || showsRemote ? previewedChat : browser.isAgentPaneOpen ? browser.agentPaneController.chat : nil
         let panelThread = previewsPage ? nil : browser.projectPageThread
         let selected = previewsPage ? nil : browser.isShowingAgentChat ? nil : browser.selectedItemID  // a page shows no tab
         var waiting = 0
