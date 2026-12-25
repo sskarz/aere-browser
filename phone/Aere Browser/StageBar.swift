@@ -27,7 +27,8 @@ struct TheBar: View {
             if kind == .address || kind == .name { AddressFace(isThin: layout.strip != nil, isName: kind == .name).frame(width: frame.width, height: frame.height).modifier(Grounded()).transition(face) }
             if kind == .tabs { SpacesRow(width: frame.width, hasPlus: layout.strip == nil).frame(width: frame.width, height: frame.height).modifier(Grounded()).transition(face) }
             if kind == .menu { MenuFace(most: layout.mostMenu).frame(width: frame.width).modifier(Grounded()).transition(face) }
-            if kind == .search { SearchFace(most: frame.maxY - layout.searchTop).frame(width: frame.width).modifier(Grounded()).transition(isCalm ? .opacity : .asymmetric(insertion: .identity, removal: face)) }
+            // It is there at once, on paper of its own: the address would shine through it while it goes.
+            if kind == .search { SearchFace(most: frame.maxY - layout.searchTop).frame(width: frame.width).background(Color.card).modifier(Grounded()).transition(isCalm ? .opacity : .asymmetric(insertion: .identity, removal: face)) }
         }
         // What comes in it moves with it from the start.
         .geometryGroup()
