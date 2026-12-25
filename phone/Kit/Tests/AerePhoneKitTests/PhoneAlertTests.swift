@@ -145,6 +145,15 @@ final class PhoneAlertTests: XCTestCase {
         XCTAssertEqual(macs.place(of: alert(mac))?.chat, chat)
         mac.send(.projects(RemoteProjects([site(nil)])))
         await wait("over") { macs.isOver(alert(mac)) }
+
+        // The same for a chat outside projects.
+        let plain = UUID(), about = PhoneAlert(RemoteAlert(title: "Trip", line: "Wants to run: ls", project: RemoteWire.noProject, chat: plain, ask: "perm-3", deny: nil), key: alert(mac).key, id: "y")
+        func trip(_ ask: String?) -> RemoteThread { RemoteThread(id: plain, title: "Trip", agent: "claude", agentName: "Claude Code", group: ask == nil ? "idle" : "needsYou", question: ask.map { "\(plain.uuidString)|\($0)" }) }
+        mac.send(.projects(RemoteProjects([site(nil)], chats: [trip("perm-3")])))
+        await wait("asks") { !macs.isOver(about) }
+        XCTAssertEqual(macs.place(of: about)?.project, RemoteWire.noProject)
+        mac.send(.projects(RemoteProjects([site(nil)], chats: [trip(nil)])))
+        await wait("over too") { macs.isOver(about) }
     }
 
     /// iOS started the app for an alert before the phone was unlocked: its list can't be read yet, and isn't taken for empty.

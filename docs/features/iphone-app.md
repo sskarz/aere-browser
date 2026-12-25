@@ -4,7 +4,7 @@ The person reads, writes to and answers the agents that work in Aere on their Ma
 line as another Mac does ([Your Machines](your-machines.md)), with Tailscale's own app for use away from home
 and on a Wi-Fi that keeps devices apart.
 
-**State:** on TestFlight for Sanskar only. Alerts are written, but have never reached a real phone. Not there yet: sending photos and files, alerts from chats outside projects, an iPad layout.
+**State:** on TestFlight for Sanskar only. Alerts are written, but have never reached a real phone. Not there yet: an iPad layout.
 
 ## Two apps
 
@@ -176,7 +176,7 @@ And in the app:
 
     Mac: an agent waits ─▶ sealed record in the person's own iCloud ─▶ Apple's push ─▶ the phone's extension opens it
 
-- **When** (`RemoteAlertPlan`): a question in a project waited 10 seconds; 2 minutes when the person is at that Mac or has the chat open on
+- **When** (`RemoteAlertPlan`): a question, in a project or outside, waited 10 seconds; 2 minutes when the person is at that Mac or has the chat open on
   another device. Once for each question, at most 40 an hour, none from a muted project. One that doesn't get out is tried again each minute.
 - **What travels** (`RemoteAlert`): the thread, what it wants, the ids to answer it with. It is sealed for each phone with a key that phone got
   over its own line (`RemoteAlertKey`), and addressed to that key, so each phone rings for its own only. iCloud holds bytes and a random name. The push itself only says "An agent needs you"; the

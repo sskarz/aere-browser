@@ -2633,13 +2633,30 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { coordinator.pendingPermission == nil && !carrier.taken.isEmpty }
         XCTAssertEqual(carrier.taken, [id])
 
+        // From a chat outside projects too.
+        let plain = UUID()
+        phone.ask(.newChat(id: "plain", chat: plain, folder: nil, agent: "claude", text: "[ask]"))
+        func chat() -> AgentPaneChat? { ProjectSpaces.allChats.first { $0.projectKey == plain } }
+        _ = await waitUntil(timeout: 8) { chat()?.pendingPermission != nil }
+        for seconds in [0.0, 200] {
+            alerts.look(now: Date().addingTimeInterval(seconds))
+            await alerts.settled()
+        }
+        XCTAssertEqual(carrier.sent.count, 2)
+        let second = try XCTUnwrap(carrier.sent.first { $0.key != id }), other = try XCTUnwrap(key.open(second.value.sealed, id: second.key))
+        XCTAssertEqual(other.project, RemoteWire.noProject)
+        XCTAssertEqual(other.chat, plain)
+        phone.ask(.answer(id: "no2", chat: plain, request: try XCTUnwrap(other.ask), option: try XCTUnwrap(other.deny), words: nil))
+        _ = await waitUntil(timeout: 5) { chat()?.pendingPermission == nil && carrier.taken.count == 2 }
+        XCTAssertEqual(carrier.taken.count, 2)
+
         // Removed here: nothing more goes to it.
         RemoteHost.shared.remove(try XCTUnwrap(RemoteHost.shared.devices.first).id)
         XCTAssertTrue(coordinator.send("[ask]", context: [], contextNames: nil))
         _ = await waitUntil(timeout: 5) { coordinator.pendingPermission != nil }
         alerts.look(now: Date().addingTimeInterval(1000))
         await alerts.settled()
-        XCTAssertEqual(carrier.sent.count, 1)
+        XCTAssertEqual(carrier.sent.count, 2)
     }
 
     /// Projects and chats stand under the machine they are on, this Mac's too: the four chats used last, the others behind
