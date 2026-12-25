@@ -54,6 +54,7 @@ Aere Browser the tabs beside the web page when the person asks for them. The rul
   of the screen (measured on iOS 27.3). `stripRoom` is what is missing. Whatever lies over the pages adds it (`ShellMarks`, `AskStage`, `Lessons`), and every page adds
   it inside its stack (`KeepsStripFree`), or it would be laid out anew when the sidebar pushes it aside. `toolbarVerticalBehavior(.disabled)` is no way out: it takes
   `toolbarVerticalEdge` away from the whole app.
+  Above before, below after: [as the left app](images/iphone-agents-layout/split-left.jpg), [as the right one](images/iphone-agents-layout/split-right.jpg).
 - **Aere Browser: no strip, and no clock over a page.** All of the screen is the page's (`iphone-browser.md`; Sanskar, 2026-12-25). Turning the strip off alone
   (`toolbarVerticalBehavior(.disabled)`) isn't enough: iOS then lays the clock over the page, so it is hidden too.
 - **Half open like a book, each pane gets one half and nothing stands in the bend** (`reservedRegions(kind: .division)`). Sheets, alerts and
