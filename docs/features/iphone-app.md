@@ -162,8 +162,11 @@ Once, by the owner:
 
 1. App Store Connect ▸ Apps ▸ + ▸ New App, for each app. No API can do this. The App IDs have to exist first: the script's first run makes them, with iCloud and push.
 2. In each app, TestFlight ▸ Internal Testing ▸ +, with automatic distribution on and oneself as the tester. Such a build needs no review by Apple.
-3. Answer what Apple asks about encryption, for Aere Agents only: Aere Browser's Info says it (Sanskar, 2026-12-24). It is the owner's statement. The facts: Aere Browser uses only what is in iOS. Aere Agents uses Apple's CryptoKit for
-   every algorithm, but brings an SSH library of its own (swift-nio-ssh), and the direct connection (`RemoteSecureLine`) is a protocol of Aere's.
+3. What Apple asks about encryption is the owner's statement, and both apps' Info say it now (Sanskar, 2026-12-24), so no build is asked again.
+   Aere Browser uses only what is in iOS. Aere Agents uses Apple's CryptoKit for every algorithm, but brings an SSH library of its own (swift-nio-ssh), and the
+   direct connection (`RemoteSecureLine`) is a protocol of Aere's. The answers given for it: "Standard encryption algorithms instead of, or in addition to, using or
+   accessing the encryption within Apple's operating system", and not available in France. **Before an App Store release both have to be looked at again**: with France
+   among the countries, Apple wants a French declaration.
 
 On the Mac, Aere's own code for a phone (*Connect an iPhone…* under Your Machines) is hidden until the app is out. A phone on the same Wi-Fi finds the Mac without it. For a tester whose
 Wi-Fi keeps devices apart: `defaults write com.sanskarthapa.Aere-Browser aere.machines.offersPhone -bool YES`, then start Aere again.
