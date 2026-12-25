@@ -67,10 +67,10 @@ final class AgentPaneAgentCommandsUnitTests: AereUnitTestCase {
         let request = AgentChatPermissionRequest(id: "p", toolCall: call, options: [.init(id: "allow", name: "Allow", kind: "allow_once"),
                                                                                      .init(id: "deny", name: "Deny", kind: "reject_once")])
         let card = AgentPanePermissionCard(request: request, agentName: "Codex")
-        let low = card.frame(over: NSRect(x: 0, y: 0, width: 420, height: 280)), high = card.frame(over: NSRect(x: 0, y: 0, width: 420, height: 700))
+        let low = card.frame(over: NSRect(x: 0, y: 0, width: 420, height: 215)), high = card.frame(over: NSRect(x: 0, y: 0, width: 420, height: 700))
         XCTAssertGreaterThanOrEqual(low.minY, 0)
         XCTAssertGreaterThan(high.height, low.height, "more of it where there is room")
-        XCTAssertEqual(card.frame(over: NSRect(x: 0, y: 0, width: 420, height: 280)), low)
+        XCTAssertEqual(card.frame(over: NSRect(x: 0, y: 0, width: 420, height: 215)), low)
     }
 
     func testAManualCardWithNoArgumentsShowsNoCode() {
