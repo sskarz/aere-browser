@@ -230,7 +230,7 @@ nonisolated enum PageLookScript {
           }
           const style = getComputedStyle(el), color = style.color;
           const value = judge(el, style, color, kept, ink), keep = value === 'keep' || (kept && value !== 'turn');
-          mark(el, value || (keep ? null : isPlainLink(el, color) ? 'link' : isPale(el, style, color) ? 'deep' : null));
+          mark(el, value || (keep ? null : inkMark(el, style, color)));
           if (value === 'faint') { continue; }
           // What a person writes: marks in it would be saved or sent with it.
           if (edits(style)) { continue; }
@@ -251,7 +251,7 @@ nonisolated enum PageLookScript {
         return keep === kept ? null : keep ? 'keep' : 'turn';
       };
       /// An icon cut out of its block by a mask: the block's ground is its ink, and turns like one.
-      const isMask = (el, style) => (style.maskImage || style.webkitMaskImage || 'none') !== 'none' && el.childElementCount === 0 && !el.textContent.trim();
+      const isMask = (el, style) => (style.maskImage || style.webkitMaskImage || 'none') !== 'none' && style.backgroundImage === 'none' && el.childElementCount === 0 && !el.textContent.trim();
       /// Whether `el` stays as its makers coloured it: by its own ground, else as what it stands on (`kept`).
       const keeps = (el, style, color, kept, ink) => {
         // Body's ground is the page's, unless the root has one of its own.
@@ -371,13 +371,15 @@ nonisolated enum PageLookScript {
         // One of several is a slide or a tile.
         const alike = [...(el.parentElement || el).children].slice(0, 20).filter((x) => x.localName === el.localName && !x.childElementCount && x.offsetWidth >= innerWidth * 0.9 &&
           getComputedStyle(x).backgroundImage.includes('url('));
-        return alike.length < 2 && isUnderWords(el, box);
+        return alike.length < 2 && isUnderWords(el, box, fills);
       };
-      /// At half of its points or more: a banner that a card reaches into isn't one. The points are in the part that is on
-      /// screen, when that is most of it (or of the window): the last strip of a banner says nothing.
-      const isUnderWords = (el, box) => {
-        const top = Math.max(0, box.top), height = Math.min(innerHeight, box.bottom) - top;
-        if (height < box.height / 2 && height < innerHeight * 0.6) { return false; }
+      /// At half of its points or more: a banner that a card reaches into isn't one. (Behind a window's whole content one
+      /// is enough.) A strip of it says nothing: most of the points have to be on screen, or, when it is taller than the
+      /// window, most of the window has to show it.
+      const isUnderWords = (el, box, fills) => {
+        const tall = box.height > innerHeight, top = tall ? Math.max(0, box.top) : box.top;
+        const height = tall ? Math.min(innerHeight, box.bottom) - top : box.height;
+        if (height < Math.min(box.height, innerHeight) * 0.6) { return false; }
         let seen = 0, under = 0;
         for (const [x, y] of [[0.5, 0.5], [0.5, 0.2], [0.5, 0.8], [0.25, 0.5], [0.75, 0.5], [0.1, 0.1], [0.1, 0.3], [0.1, 0.9]]) {
           const all = el.getRootNode().elementsFromPoint(box.x + box.width * x, top + height * y);
@@ -386,11 +388,13 @@ nonisolated enum PageLookScript {
           const at = all.findIndex((other) => other.contains(el));
           if (all.slice(0, Math.max(at, 0)).some((other) => (PICTURE.test(other.tagName) || !!other.textContent.trim()) && !floats(other, el))) { under += 1; }
         }
-        return under > 0 && under * 2 >= seen;
+        return under > 0 && (fills || (seen > 4 && under * 2 >= seen));
       };
-      /// Whether `el` is in a bar that stays on screen: it only passes over what is `beside` it (Steam's menu).
+      /// Whether `el` is in a low bar that stays on screen: it only passes over what is `beside` it (Steam's menu).
       const floats = (el, beside) => {
-        for (let up = el; up && !up.contains(beside); up = up.parentElement) { if (/fixed|sticky/.test(getComputedStyle(up).position)) { return true; } }
+        for (let up = el; up && !up.contains(beside); up = up.parentElement) {
+          if (/fixed|sticky/.test(getComputedStyle(up).position) && up.offsetHeight < innerHeight / 3) { return true; }
+        }
         return false;
       };
       /// A button's icon drawn as a background: its pixels can't be read, so it gets an outline. Only a few alike are a
@@ -412,14 +416,28 @@ nonisolated enum PageLookScript {
       /// WebKit's own link blue turns into one that is hard to read on a dark ground. (`color` is ours once it is marked.)
       const isPlainLink = (el, color) => target === 'dark' && el.localName === 'a' &&
         (color === 'rgb(0, 0, 238)' || (color === 'rgb(26, 13, 171)' && markOf(el) === 'link'));
-      /// Words in a glaring colour (#ff0, #cf0) are as light when their lightness is turned over: they need more than that.
+      /// Words that need more than to be turned with the ground.
+      const inkMark = (el, style, color) => (isPlainLink(el, color) ? 'link' : isPale(el, style, color) ? 'deep' : null);
+      /// How light a colour is once its lightness is turned over.
+      const turnedLightness = (c) => {
+        const by = 1 - Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b), turned = (v) => Math.min(1, Math.max(0, v + by));
+        return lightness({ r: turned(c.r), g: turned(c.g), b: turned(c.b) });
+      };
+      /// The ground painted nearest to an element, among its parents.
+      const groundUnder = (el) => {
+        for (let up = el.parentElement; up; up = up.parentElement) {
+          const c = ground(getComputedStyle(up));
+          if (c) { return c; }
+        }
+        return null;
+      };
+      /// Words in a glaring colour (#ff0, #cf0) are as light when their lightness is turned over: they need more than that,
+      /// where their ground turns light (a strong blue one doesn't).
       const isPale = (el, style, color) => target === 'light' && el.childElementCount === 0 && groundState(style.backgroundColor) === null &&
         cached(pales, color, () => {
           const c = parse(color);
-          if (!c || c.a < 0.5) { return false; }
-          const by = 1 - Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b), turned = (v) => Math.min(1, Math.max(0, v + by));
-          return lightness({ r: turned(c.r), g: turned(c.g), b: turned(c.b) }) > 0.52;
-        }) && !!el.textContent.trim();
+          return !!c && c.a >= 0.5 && chroma(c) > 0.35 && turnedLightness(c) > 0.52;
+        }) && !!el.textContent.trim() && turnedLightness(groundUnder(el) || { r: 0, g: 0, b: 0 }) > 0.75;
       const edits = (style) => /write/.test(style.webkitUserModify);
       const inEditor = (el) => { const up = el.parentElement; return !!up && edits(getComputedStyle(up)); };
       const entry = (el) => {
@@ -429,9 +447,8 @@ nonisolated enum PageLookScript {
       /// A style="" that changed (often every frame, by an animation): what is inside is looked at only when this flips.
       const recheck = (el) => {
         const [, kept, ink] = entry(el), style = getComputedStyle(el);
-        const value = judge(el, style, style.color, kept, ink);
-        const now = markOf(el);
-        if ((now === 'link' || now === 'deep' ? null : now) !== value) { queue.add(el); }
+        const value = judge(el, style, style.color, kept, ink) || (kept ? null : inkMark(el, style, style.color));
+        if (markOf(el) !== value) { queue.add(el); }
       };
       const closestMark = (el) => {
         while (el) {
@@ -486,7 +503,7 @@ nonisolated enum PageLookScript {
         if (r.type === 'childList') {
           if (r.addedNodes.length) { pictures = new WeakMap(); }
           for (const n of r.addedNodes) { if (isElement(n)) { queue.add(n); } }
-          if (r.addedNodes.length && isElement(r.target) && /faint|halo/.test(markOf(r.target))) { queue.add(r.target); }
+          if (r.addedNodes.length && isElement(r.target) && /faint|halo|deep|invert/.test(markOf(r.target))) { queue.add(r.target); }
           if ([...r.addedNodes, ...r.removedNodes].some((n) => /^(STYLE|LINK)$/.test(n.nodeName))) { rescan = Math.max(rescan, 2); }
           // No frame is drawn in a hidden tab: what waits must not grow without end.
           if (queue.size > 2000 && document.body) { queue.clear(); queue.add(document.body); }
@@ -549,7 +566,22 @@ nonisolated enum PageLookScript {
         plan();
       };
       /// Links, and what can be an icon cut out by a mask: WebKit takes its ink for a ground that is dark already.
-      const HELPED = 'a[href],span:empty,i:empty,div:empty';
+      const ICONS = 'span:empty,i:empty,div:empty';
+      const HELPED = 'a[href],[' + MARK + '],' + ICONS;
+      /// What a click, the pointer or the keyboard can restyle: an icon in it often has the colour of its words.
+      const BUTTON = 'a,button,summary,[role=button],[role=tab],[role=menuitem]';
+      const STATES = ['aria-pressed', 'aria-selected', 'aria-expanded', 'aria-current', 'data-state'];
+      const lookAtIcons = (el) => {
+        if (mode !== 'lifted' || !isElement(el)) { return; }
+        if (el.matches(ICONS)) { links.add(el); }
+        for (const icon of el.querySelectorAll(ICONS)) { links.add(icon); }
+        if (links.size) { plan(); }
+      };
+      const TOUCHES = ['pointerover', 'pointerout', 'focusin', 'focusout'];
+      const touched = (event) => {
+        const button = mode === 'lifted' && isElement(event.target) && event.target.closest(BUTTON);
+        if (button && !(event.relatedTarget instanceof Node && button.contains(event.relatedTarget))) { lookAtIcons(button); }
+      };
       const links = new Set();
       const lift = (until) => {
         wear(document, sheet);
@@ -560,6 +592,7 @@ nonisolated enum PageLookScript {
         }
         queue.clear();
         const known = new Map();
+        let icons = 0;
         do {
           const some = [];
           for (const el of links) {
@@ -569,7 +602,12 @@ nonisolated enum PageLookScript {
             if (el.isConnected && !(el.getAttribute(MARK) === 'ink' && el.matches(':hover'))) { some.push(el); }
           }
           for (const el of some) { if (el.getAttribute(MARK) === 'ink') { el.setAttribute(MARK, 'check'); } }
-          for (const el of some) { mark(el, el.localName !== 'a' ? (isDarkIcon(el) ? 'invert' : null) : isWeakLink(el) && isOnPage(el.parentElement, known) ? 'ink' : null); }
+          for (const el of some) {
+            if (el.localName === 'a') { mark(el, isWeakLink(el) && isOnPage(el.parentElement, known) ? 'ink' : null); }
+            // (Some pages have thousands of empty blocks.)
+            else if (++icons > 16 && performance.now() > until) { links.add(el); }
+            else { mark(el, isDarkIcon(el) ? 'invert' : null); }
+          }
           writeMarks();
         } while (links.size && performance.now() < until);
         if (links.size) { plan(); }
@@ -577,14 +615,11 @@ nonisolated enum PageLookScript {
       /// A dark icon on a ground that WebKit turns dark (not on a dark or a strongly coloured one).
       const isDarkIcon = (el) => {
         const style = getComputedStyle(el);
-        if (!isMask(el, style)) { return false; }
+        if (!isMask(el, style) || el.offsetWidth > 64 || el.offsetHeight > 64) { return false; }
         const c = parse(style.backgroundColor);
         if (!c || c.a < 0.3 || lightness(c) > 0.45 || chroma(c) > 0.35 || (style.filter !== 'none' && markOf(el) !== 'invert')) { return false; }
-        for (let up = el.parentElement; up; up = up.parentElement) {
-          const g = ground(getComputedStyle(up));
-          if (g) { return lightness(g) > 0.62 && chroma(g) < 0.35; }
-        }
-        return true;
+        const under = groundUnder(el);
+        return !under || (lightness(under) > 0.62 && chroma(under) < 0.35);
       };
       const isWeakLink = (el) => {
         const style = getComputedStyle(el), c = parse(style.color);
@@ -646,7 +681,7 @@ nonisolated enum PageLookScript {
       const styling = () => document.readyState === 'loading' && performance.now() < 3000 &&
         [...document.querySelectorAll('link[rel~="stylesheet" i]')].some((l) => !l.sheet && !l.disabled && matchMedia(l.media || 'all').matches);
       const loaded = (event) => {
-        if (event.target.tagName === 'LINK') { again(3); }
+        if (event.target.tagName === 'LINK') { if (/stylesheet/i.test(event.target.rel)) { again(3); } }
         else if (mode === 'turned' && event.target.tagName === 'IMG') {
           const img = event.target, holder = (img.offsetParent || img).parentElement;
           queue.add(img);
@@ -658,7 +693,10 @@ nonisolated enum PageLookScript {
       };
       const again = (why) => { if (target !== 'off') { rescan = Math.max(rescan, why > 0 ? why : 2); plan(); } };
       /// The page's own ground has faded into another.
-      const faded = (event) => { if (event.target === document.documentElement || event.target === document.body) { again(); } };
+      const faded = (event) => {
+        if (event.target === document.documentElement || event.target === document.body) { again(); }
+        else if (/color/.test(event.propertyName)) { lookAtIcons(event.target); }
+      };
       /// A page that needs nothing is only watched for its makers' own switch (an attribute of html or body, a style sheet).
       const watch = () => {
         const wants = mode === 'turned' ? 'all' : mode === 'lifted' ? 'links' : 'roots';
@@ -666,7 +704,7 @@ nonisolated enum PageLookScript {
         watched = wants;
         watcher.disconnect();
         if (wants === 'all') { watcher.observe(document, { ...WATCH, attributeOldValue: true }); }
-        if (wants === 'links') { watcher.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] }); }
+        if (wants === 'links') { watcher.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', ...STATES] }); }
         if (wants === 'roots' && document.head) { watcher.observe(document.head, { childList: true }); }
         for (const el of [document.documentElement, document.body]) {
           if (el) { watcher.observe(el, { attributes: true, attributeOldValue: true }); }
@@ -682,6 +720,7 @@ nonisolated enum PageLookScript {
         document.addEventListener('load', loaded, true);
         document.addEventListener('scroll', scrolled, { capture: true, passive: true });
         document.addEventListener('transitionend', faded, true);
+        for (const name of TOUCHES) { document.addEventListener(name, touched, { capture: true, passive: true }); }
         if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', again, { once: true }); }
         if (document.readyState !== 'complete') { addEventListener('load', () => { again(3); for (const wait of [800, 3000]) { setTimeout(again, wait); } }, { once: true }); }
         // Before the first frame is drawn (style sheets in the head hold it back until they are here).
@@ -693,6 +732,7 @@ nonisolated enum PageLookScript {
         document.removeEventListener('load', loaded, true);
         document.removeEventListener('scroll', scrolled, { capture: true });
         document.removeEventListener('transitionend', faded, true);
+        for (const name of TOUCHES) { document.removeEventListener(name, touched, { capture: true }); }
         clearTimeout(scrolling);
         clearTimeout(lookWait);
         scrolling = lookWait = looked = waiting = 0;
