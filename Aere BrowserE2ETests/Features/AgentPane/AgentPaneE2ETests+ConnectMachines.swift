@@ -253,13 +253,15 @@ final class ConnectingMac {
 
     /// It connects as its own person wanted it to. The line stays its own until the app was told more.
     /// `isPressed`: false: by itself, as a Mac that was connected before does.
-    func come(isPressed: Bool = true) async {
+    /// `isOwn`: over Tailscale, which says that it is the same person's.
+    func come(isPressed: Bool = true, isOwn: Bool = false) async {
         let (here, there) = TestWire.pair()
         wires.append((here, there))
         let line = RemoteDirectLine(.dials, socket: here)
         lines.append(line)
         line.onTheirs = { [weak self, weak line] said in if let self, let line { self.hear(said, on: line) } }
         let theirs = RemoteDirectCenter.shared.take(there)
+        theirs.isFromOwnMachine = isOwn
         theirs.start()
         line.start()
         for _ in 0..<200 where !line.isOpen { try? await Task.sleep(for: .milliseconds(5)) }
@@ -753,6 +755,131 @@ extension AgentPaneE2ETests {
         window.contentView = nil
         _ = await waitUntil(timeout: 5) { RemoteHost.shared.shownCard != nil }
         XCTAssertNotNil(RemoteHost.shared.shownCard)
+    }
+
+    /// Over Tailscale, from another Mac of the same person: the question comes up in the window, without the page.
+    func testAnOwnMacOnTailscaleIsAskedAboutWithoutThePage() async throws {
+        let (controller, window, page, other) = try await connectRig()
+        window.contentView = nil
+        XCTAssertFalse(RemoteDirectCenter.shared.isLooking)
+        // One that was removed here comes back by itself: still nobody is asked.
+        await other.come(isPressed: false, isOwn: true)
+        _ = await waitUntil(timeout: 5) { other.refusal != nil }
+        XCTAssertEqual(other.refusal, .notLooking)
+        XCTAssertNil(RemoteHost.shared.asking)
+
+        await other.come(isOwn: true)
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.shownCard != nil }
+        let card = try XCTUnwrap(RemoteHost.shared.shownCard)
+        XCTAssertEqual(card.code, other.code, "both show the same number")
+        XCTAssertTrue(card.window === controller.window)
+        XCTAssertEqual(RemoteHost.shared.devices, [], "nothing is open before Allow")
+        saveSnapshot(window: try XCTUnwrap(controller.window), "connect-card-without-page")
+        card.onAnswer?(true)
+        _ = await waitUntil(timeout: 5) { other.isWelcome }
+        XCTAssertTrue(other.isWelcome)
+        XCTAssertEqual(RemoteHost.shared.devices.map(\.isUnconfirmed), [true], "the other person has to say yes too")
+        XCTAssertEqual(RemoteMachines.shared.list, [])
+        other.answer = .knows
+        other.ask(.mutual(other.about))
+        _ = await waitUntil(timeout: 5) { RemoteMachines.shared.list.count == 1 }
+        XCTAssertEqual(RemoteMachines.shared.list.map(\.name), ["Studio"])
+        _ = page
+    }
+
+    /// Don't Allow holds without the page too, and so does the limit on tries.
+    func testAnOwnMacCantAskOverAndOverWithoutThePage() async throws {
+        let (_, window, page, other) = try await connectRig()
+        window.contentView = nil
+        await other.come(isOwn: true)
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.shownCard != nil }
+        try XCTUnwrap(RemoteHost.shared.shownCard).onAnswer?(false)
+        _ = await waitUntil(timeout: 5) { other.refusal != nil }
+        XCTAssertEqual(other.refusal, .denied)
+        XCTAssertNil(RemoteHost.shared.shownCard)
+        for _ in 0..<RemoteHost.maxTries {
+            await other.come(isOwn: true)
+            _ = await waitUntil(timeout: 5) { other.refusal != nil }
+            XCTAssertEqual(other.refusal, .tryLater)
+            XCTAssertNil(RemoteHost.shared.asking)
+        }
+        _ = page
+    }
+
+    /// Who it is, is said to the person's own machines and to nobody else.
+    func testOnlyAnOwnMacHearsTheNameWithoutThePage() async throws {
+        let (_, window, page, _) = try await connectRig()
+        window.contentView = nil
+        for isOwn in [false, true] {
+            let (there, here) = TestWire.pair()
+            let line = RemoteDirectLine(.dials, socket: there)
+            var said: [RemoteDirectWord] = []
+            line.onWord = { said.append($0) }
+            let theirs = RemoteDirectCenter.shared.take(here)
+            theirs.isFromOwnMachine = isOwn
+            theirs.start()
+            line.start()
+            _ = await waitUntil(timeout: 5) { line.isOpen }
+            line.say(.whoAreYou)
+            _ = await waitUntil(timeout: 5) { !said.isEmpty }
+            guard case .me(let nearby)? = said.first else { return XCTFail("no answer") }
+            XCTAssertEqual(nearby?.name, isOwn ? RemoteMac.name : nil)
+            line.close()
+        }
+        _ = page
+    }
+
+    /// Tailscale knows the Mac and Aere doesn't answer there: it has its picture and a Connect all the same, which says what is missing and
+    /// goes on by itself.
+    func testConnectWaitsForAereToBeOpenedThere() async throws {
+        let (_, window, page, other) = try await connectRig()
+        func silent(_ name: String, _ number: String) -> RemoteNearbyFinder.Found {
+            .init(name: name, kind: RemoteMachineKind(named: name), sign: nil, route: .init(addresses: [number], port: 47_370), isOverTailscale: true)
+        }
+        let mini = silent("Sam\u{2019}s Mac Mini", "100.64.0.7"), book = silent("Sam\u{2019}s MacBook Air", "100.64.0.8")
+        RemoteNearbyFinder.shared.show([mini, book])
+        XCTAssertEqual(page.foundRows.map(\.name), [mini.name, book.name])
+        XCTAssertEqual(page.foundRows.map { $0.controls.count }, [1, 1], "each can be connected")
+        XCTAssertEqual(mini.kind, .macMini)
+        XCTAssertFalse(page.lookingRow.isHidden)
+        XCTAssertEqual(page.lookingRow.notes.first?.stringValue, "", "what to do is said once")
+        saveSnapshot(window: window, "connect-silent-light")
+
+        try pressConnect(page)
+        XCTAssertEqual(page.pairingView.shown, .opens(name: mini.name))
+        XCTAssertEqual(other.dials, 0)
+        XCTAssertEqual(page.foundRows.map { ($0.controls.first as? NSButton)?.isEnabled }, [false, true], "the other one can be connected instead")
+        saveSnapshot(window: window, "connect-opens-light")
+        window.appearance = NSAppearance(named: .darkAqua)
+        saveSnapshot(window: window, "connect-opens-dark")
+        try press(page.pairingView.cancelButton)
+        XCTAssertEqual(RemotePairing.shared.state, .idle)
+
+        // Another one that comes up is not the one that was pressed.
+        try pressConnect(page)
+        RemoteNearbyFinder.shared.show([other.found, mini, book])
+        XCTAssertEqual(page.pairingView.shown, .opens(name: mini.name))
+        var ready = other.found
+        ready.name = mini.name
+        ready.route = RemoteDirectRoute(addresses: mini.route.addresses, port: 47_371)
+        RemoteNearbyFinder.shared.show([ready, book])
+        _ = await waitUntil(timeout: 5) { self.pairingCode != nil }
+        XCTAssertEqual(pairingCode, other.code, "it went on by itself")
+        try press(page.pairingView.denyButton)
+
+        // The other Mac's person was faster: its question goes first.
+        RemoteNearbyFinder.shared.show([mini])
+        try pressConnect(page)
+        await other.come()
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil }
+        XCTAssertNotNil(RemoteHost.shared.asking)
+        XCTAssertEqual(RemotePairing.shared.state, .idle)
+        RemoteHost.shared.answer(allow: false, code: try XCTUnwrap(other.code))
+
+        // Closing the page ends the waiting.
+        try pressConnect(page)
+        window.contentView = nil
+        XCTAssertEqual(RemotePairing.shared.state, .idle)
     }
 
     /// A port scanner, or something broken: lines that say nothing hold no place for long, and there is room for few.

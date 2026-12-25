@@ -166,6 +166,24 @@ nonisolated public enum RemoteSSH {
         return found.isEmpty ? nil : found
     }
 
+    /// The numbers of the machines that are signed in to Tailscale as the same person as this one. Others can be on the same network: a
+    /// company's, or a machine somebody shared. One with a tag belongs to no person, and all of those say they are the same one's.
+    public static func tailscaleOwnNumbers(inStatus data: Data) -> Set<String> {
+        struct Status: Decodable {
+            struct Machine: Decodable {
+                var UserID: Int64?
+                var Tags: [String]?
+                var TailscaleIPs: [String]?
+                var person: Int64? { (Tags ?? []).isEmpty && UserID != 0 ? UserID : nil }
+            }
+            var BackendState: String?
+            var `Self`: Machine?
+            var Peer: [String: Machine]?
+        }
+        guard let status = try? JSONDecoder().decode(Status.self, from: data), status.BackendState == "Running", let person = status.`Self`?.person else { return [] }
+        return Set((status.Peer ?? [:]).values.filter { $0.person == person }.flatMap { $0.TailscaleIPs ?? [] }.map { $0.lowercased() })
+    }
+
     /// The Macs in `tailscale status --json`, without this one, those that are on first. `linux`: machines with Linux too.
     public static func tailscaleMachines(inStatus data: Data, linux: Bool = false) -> [TailscaleMachine] {
         struct Status: Decodable {

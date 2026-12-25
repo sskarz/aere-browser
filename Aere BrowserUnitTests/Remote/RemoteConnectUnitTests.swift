@@ -31,6 +31,24 @@ final class RemoteConnectUnitTests: XCTestCase {
         XCTAssertEqual(list.map(\.isReady), [true, true, false])
     }
 
+    /// One that didn't answer yet is the one that answers now, whichever way it was found.
+    @MainActor
+    func testAMacIsKnownAgainOnceItAnswers() {
+        let silent = found("Mac mini", sign: nil, ["mini.tail1.ts.net", "100.64.0.2"], tailscale: true)
+        XCTAssertTrue(found("Sam's", sign: a, ["100.64.0.2"]).isSame(as: silent), "its number")
+        XCTAssertTrue(found("mac mini", sign: a).isSame(as: silent), "its name, over Bonjour")
+        XCTAssertFalse(found("Studio", sign: b, ["100.64.0.3"]).isSame(as: silent))
+        XCTAssertFalse(found("Mac mini", sign: a).isSame(as: found("Mac mini", sign: b)), "two of a name")
+    }
+
+    @MainActor
+    func testWhoComesOverTailscale() {
+        XCTAssertEqual(RemoteMac.tailscaleNumber("100.64.0.2"), "100.64.0.2")
+        XCTAssertEqual(RemoteMac.tailscaleNumber("::ffff:100.64.0.2"), "100.64.0.2")
+        XCTAssertEqual(RemoteMac.tailscaleNumber("fd7a:115c:a1e0::2"), "fd7a:115c:a1e0::2")
+        for other in ["192.168.1.7", "100.1.1.1", "fe80::1", "fd00::2"] { XCTAssertNil(RemoteMac.tailscaleNumber(.init(other)), other) }
+    }
+
     /// Its record says where it is on Tailscale, and Tailscale's own list knows its name there too. Aere's port is the one it answered on.
     @MainActor
     func testBothWaysToAMacAreKept() {

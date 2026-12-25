@@ -615,6 +615,26 @@ final class RemoteSSHUnitTests: XCTestCase {
         XCTAssertEqual(RemoteSSH.tailscaleMachines(inStatus: Data("no".utf8)), [])
     }
 
+    /// Only these may raise a question on this Mac while its page is closed.
+    func testWhichMachinesOnTailscaleAreThePersonsOwn() {
+        func own(_ me: String, state: String = "Running") -> Set<String> {
+            RemoteSSH.tailscaleOwnNumbers(inStatus: Data("""
+            {"BackendState":"\(state)","Self":{\(me)"TailscaleIPs":["100.101.1.1"]},"Peer":{
+             "a":{"HostName":"Mac mini","UserID":7,"TailscaleIPs":["100.101.1.2","FD7A:115C:A1E0::2"]},
+             "b":{"HostName":"a colleague's","UserID":8,"TailscaleIPs":["100.101.1.3"]},
+             "c":{"HostName":"a server","UserID":7,"Tags":["tag:server"],"TailscaleIPs":["100.101.1.4"]},
+             "d":{"HostName":"nobody's","TailscaleIPs":["100.101.1.5"]},
+             "e":{"HostName":"no person","UserID":0,"TailscaleIPs":["100.101.1.6"]}}}
+            """.utf8))
+        }
+        XCTAssertEqual(own("\"UserID\":7,"), ["100.101.1.2", "fd7a:115c:a1e0::2"])
+        XCTAssertEqual(own("\"UserID\":7,\"Tags\":[\"tag:server\"],"), [], "all that have a tag say the same person")
+        XCTAssertEqual(own(""), [], "it doesn't say who it is: nobody is")
+        XCTAssertEqual(own("\"UserID\":0,"), [])
+        XCTAssertEqual(own("\"UserID\":7,", state: "Stopped"), [])
+        XCTAssertEqual(RemoteSSH.tailscaleOwnNumbers(inStatus: Data("no".utf8)), [])
+    }
+
     func testWhatSSHSaysInWordsAPersonCanUse() {
         func trouble(_ text: String, _ code: Int32 = 255, connected: Bool = false) -> RemoteTrouble {
             RemoteTrouble(exitCode: code, errorText: text, wasConnected: connected)

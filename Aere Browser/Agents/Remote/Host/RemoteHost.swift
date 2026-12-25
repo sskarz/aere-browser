@@ -202,15 +202,21 @@ final class RemoteHost {
             return nil
         }
         guard AereSettings.shared.agentsEnabled else { return refuse(.notOpen) }
-        guard isSharing || RemoteDirectCenter.shared.isLooking else { return refuse(.notLooking) }
+        guard isSharing || RemoteDirectCenter.shared.isLooking || line.isFromOwnMachine else { return refuse(.notLooking) }
         observe()
         let connection = RemoteHostConnection(host: self, line: line, send: { [weak line] in line?.answer($0) }, close: close)
         connections.append(connection)
         return connection
     }
 
-    /// On a direct line: it is known here, or the person has the page open to connect one.
-    func mayAsk(_ device: String, on line: RemoteDirectLine?) -> Bool { RemoteDirectCenter.shared.isLooking && line?.isToConnect == true || isSharing && devices.contains { $0.id == device } }
+    /// On a direct line: it is known here, or it may be new.
+    func mayAsk(_ device: String, on line: RemoteDirectLine?) -> Bool { mayBeNew(line) || isSharing && devices.contains { $0.id == device } }
+
+    /// Its person pressed Connect there, and the person here has the page open, or it is another machine of their own.
+    private func mayBeNew(_ line: RemoteDirectLine?) -> Bool {
+        guard let line, line.isToConnect else { return false }
+        return RemoteDirectCenter.shared.isLooking || line.isFromOwnMachine
+    }
 
     /// It is allowed here and needn't be asked about: its place in `devices`.
     /// With the switch off it is as if nobody had ever been allowed: the person is asked, and their yes turns it on.
@@ -309,7 +315,7 @@ final class RemoteHost {
             return setDevices(list)
         }
         // Its page may have closed while the handshake went on.
-        guard !connection.isDirect || RemoteDirectCenter.shared.isLooking && connection.line?.isToConnect == true && connection.isCounted else { return connection.refuse(.notLooking) }
+        guard !connection.isDirect || mayBeNew(connection.line) && connection.isCounted else { return connection.refuse(.notLooking) }
         guard asking == nil, unconfirmed == nil, Date() >= quietUntil else { return connection.refuse(.tryLater) }
         // Both people pressed Connect: one of the two is enough.
         guard !connection.isDirect || RemotePairing.shared.yields(to: device, own: connection.identity?.id ?? "") else { return connection.refuse(.tryLater) }
@@ -406,7 +412,7 @@ final class RemoteHost {
     }
 
     private func showCard() {
-        // One that came in directly is on the Your Machines page, which has to be open for it. If it was closed, it is here.
+        // One that came in directly is on the Your Machines page while that is open, and here otherwise.
         guard let asking, shownCard == nil, !(asking.isDirect && RemoteDirectCenter.shared.isLooking) else { return }
         let app = AereAppController.shared
         // Without a window the question waits in Settings and for `aere devices allow`; a window isn't opened for it.

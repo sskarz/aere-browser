@@ -6,13 +6,15 @@
 //  it listens while there is a reason to, answers who it is, hands what the other Mac asks to `RemoteHost`, and gives
 //  `RemoteMachineLink` a line to a Mac, one that is there already if it has room.
 //
-//  It listens only while the Your Machines page is open, or once a Mac was connected this way. A stranger gets a line with
-//  nothing on it: no name, nobody is asked, closed after 20 seconds.
+//  It listens to the whole network only while the Your Machines page is open, or once a Mac was connected this way. A stranger gets a line
+//  with nothing on it: no name, nobody is asked, closed after 20 seconds. Otherwise it listens at this Mac's Tailscale number alone, and
+//  only the person's own machines get a line there: so Connect on one of them raises the question here without the page.
 //
 
 import AereAgentKit
 import AppKit
 import Network
+import SystemConfiguration
 
 @MainActor
 final class RemoteDirectCenter {
@@ -32,6 +34,15 @@ final class RemoteDirectCenter {
     /// What the other Mac asks of this one, by line.
     private var hosts: [ObjectIdentifier: RemoteHostConnection] = [:]
     private var listener: NWListener?
+    /// Who can reach the listener.
+    private enum Place: Equatable {
+        case everywhere
+        /// This Mac's number there.
+        case tailscale(String)
+    }
+    private var place: Place?
+    /// The old listener is on its way out, and the new one wants its port.
+    private var isMoving = false
     /// The port this Mac is reached on now. Nil: it isn't listening.
     private(set) var port: UInt16?
     private var portsLeft: [UInt16] = []
@@ -75,20 +86,30 @@ final class RemoteDirectCenter {
 
     // MARK: Being found
 
-    private var isWanted: Bool {
-        guard AereSettings.shared.agentsEnabled else { return false }
-        return isLooking || RemoteHost.shared.isSharing && RemoteHost.shared.devices.contains { $0.isDirect == true }
+    /// Where this Mac should listen now.
+    private var wanted: Place? {
+        guard AereSettings.shared.agentsEnabled, Self.mayUseTheNetwork else { return nil }
+        if isLooking || RemoteHost.shared.isSharing && RemoteHost.shared.devices.contains(where: { $0.isDirect == true }) { return .everywhere }
+        return Self.mayWaitOnTailscale ? RemoteMac.tailscaleAddresses.first.map(Place.tailscale) : nil
     }
+
+    /// The person's own machines on Tailscale find this Mac without its page.
+    var waitsOnTailscale: Bool { Self.mayUseTheNetwork && Self.mayWaitOnTailscale && RemoteMac.isOnTailscale }
+
+    /// Not a Dev build beside the person's own Aere, unless it is told to: their other Macs would find the wrong one.
+    private static let mayWaitOnTailscale = !AereBuildIdentity.current.isDev || ProcessInfo.processInfo.arguments.contains("--waits-on-tailscale")
 
     /// Tests listen on no port and look at no real network: macOS would ask the person at that Mac about it, for each new build.
     /// `--no-local-network` (Dev builds only): so for a play-test on a Mac somebody uses (`tools/playtest/pt`).
     static let mayUseTheNetwork = !(AereBuildIdentity.isTestProcess || AereLaunchOptions.current.isUITesting
         || AereBuildIdentity.current.isDev && ProcessInfo.processInfo.arguments.contains("--no-local-network"))
 
-    /// Called at launch, and whenever the page, the devices or the agents switch changed.
+    /// Called at launch, and whenever the page, the devices, the agents switch or Tailscale changed.
     func follow() {
         RemoteHost.shared.forgetUnconfirmed()
-        guard isWanted, Self.mayUseTheNetwork else {
+        watchTunnels(AereSettings.shared.agentsEnabled && Self.mayUseTheNetwork && Self.mayWaitOnTailscale)
+        guard !isMoving else { return }
+        guard let wanted else {
             tryAgain?.cancel()
             tryAgain = nil
             guard listener != nil else { return }
@@ -96,7 +117,15 @@ final class RemoteDirectCenter {
             // Those that are connected stay: they are let go when they are removed or switched off.
             return changed()
         }
-        if listener == nil { portsLeft = Array(RemoteDirect.ports); listen() } else { sayWhoThisIs() }
+        if listener == nil {
+            place = wanted
+            portsLeft = Array(RemoteDirect.ports)
+            listen()
+        } else if place == wanted {
+            sayWhoThisIs()
+        } else {
+            return move()
+        }
         lookUpTailscale()
     }
 
@@ -109,6 +138,49 @@ final class RemoteDirectCenter {
         said = nil
     }
 
+    /// Listens in the other place, on the same port if it can: it is free once the old listener is gone.
+    private func move() {
+        guard let old = listener else { return }
+        let before = port
+        isMoving = true
+        stopListening()
+        // What is said of this Mac meanwhile (`about`).
+        port = before
+        old.stateUpdateHandler = { state in
+            guard case .cancelled = state else { return }
+            MainActor.assumeIsolated { RemoteDirectCenter.shared.hasMoved() }
+        }
+        // It always says so. If it ever didn't, this Mac would be deaf until Aere is opened again.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { MainActor.assumeIsolated { RemoteDirectCenter.shared.hasMoved() } }
+    }
+
+    private func hasMoved() {
+        guard isMoving else { return }
+        isMoving = false
+        follow()
+    }
+
+    /// The system tells when a tunnel gets or loses its address: Tailscale came on, or went.
+    private var tunnels: SCDynamicStore?
+
+    private func watchTunnels(_ on: Bool) {
+        guard on != (tunnels != nil) else { return }
+        guard on else {
+            tunnels.map { _ = SCDynamicStoreSetDispatchQueue($0, nil) }
+            tunnels = nil
+            return
+        }
+        guard let store = SCDynamicStoreCreate(nil, "Aere" as CFString, { _, _, _ in MainActor.assumeIsolated { RemoteDirectCenter.shared.tunnelsChanged() } }, nil) else { return }
+        SCDynamicStoreSetNotificationKeys(store, nil, ["State:/Network/Interface/utun[0-9]+/IPv4"] as CFArray)
+        SCDynamicStoreSetDispatchQueue(store, .main)
+        tunnels = store
+    }
+
+    private func tunnelsChanged() {
+        ownMachines = nil
+        follow()
+    }
+
     private func listen() {
         guard let number = portsLeft.first, let port = NWEndpoint.Port(rawValue: number) else {
             // All taken, or no network at all: again in a while.
@@ -119,7 +191,8 @@ final class RemoteDirectCenter {
             return
         }
         portsLeft.removeFirst()
-        guard let made = Self.listener(RemoteTCP.parameters, on: port) else { return listen() }
+        let address: String? = if case .tailscale(let number) = place { number } else { nil }
+        guard let made = Self.listener(RemoteTCP.parameters, on: port, at: address) else { return listen() }
         listener = made
         made.newConnectionHandler = { [weak self] connection in MainActor.assumeIsolated { self?.accept(connection) } }
         made.stateUpdateHandler = { [weak self, weak made] state in
@@ -142,13 +215,18 @@ final class RemoteDirectCenter {
     }
 
     /// No `newConnectionLimit`: that is how many connections it takes in all, not at once, and then it is deaf. `take` sees to how many there are.
-    nonisolated static func listener(_ parameters: NWParameters, on port: NWEndpoint.Port) -> NWListener? { try? NWListener(using: parameters, on: port) }
+    /// `address`: only there. Nil: at every address of this Mac.
+    nonisolated static func listener(_ parameters: NWParameters, on port: NWEndpoint.Port, at address: String? = nil) -> NWListener? {
+        guard let address else { return try? NWListener(using: parameters, on: port) }
+        parameters.requiredLocalEndpoint = .hostPort(host: .init(address), port: port)
+        return try? NWListener(using: parameters)
+    }
 
-    /// The Bonjour record: a mark of this Mac's key, and only while the page is open its name and where it is on Tailscale. Called whenever
-    /// one of these may have changed.
+    /// The Bonjour record: a mark of this Mac's key, and only while the page is open its name and where it is on Tailscale. None while it
+    /// listens on Tailscale alone: Bonjour makes macOS ask about the local network. Called whenever one of these may have changed.
     func sayWhoThisIs() {
         Task { @MainActor [weak self] in
-            guard let identity = await RemoteMac.identity(), let self, let listener = self.listener else { return }
+            guard let identity = await RemoteMac.identity(), let self, let listener = self.listener, self.place == .everywhere else { return }
             let me = self.nearby(identity), record = self.isLooking ? RemoteDirect.record(of: me) : [:]
             guard record != self.said else { return }
             self.said = record
@@ -191,8 +269,44 @@ final class RemoteDirectCenter {
         connection.start(queue: .main)
         let socket = RemoteTCP(connection)
         let line = take(socket)
-        line.start()
-        socket.begin()
+        var isBegun = false
+        func begin() {
+            guard !isBegun else { return }
+            isBegun = true
+            line.start()
+            socket.begin()
+        }
+        // With the page open whoever asks may, and from the local network nobody may without it.
+        guard !isLooking, case .hostPort(let host, _) = connection.endpoint, let number = RemoteMac.tailscaleNumber(host) else {
+            return place == .everywhere ? begin() : drop(line)
+        }
+        let isOpenToAll = place == .everywhere
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            line.isFromOwnMachine = await self.isOwnMachine(number)
+            // Nothing it sent was read yet, and nothing was said to it.
+            if line.isFromOwnMachine || isOpenToAll { begin() } else { self.drop(line) }
+        }
+        // A machine that is known here doesn't wait for a Tailscale that keeps silent.
+        if isOpenToAll { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { MainActor.assumeIsolated { begin() } } }
+    }
+
+    private var ownMachines: (numbers: Set<String>, at: TimeInterval)?
+    private var askingTailscale: Task<Set<String>, Never>?
+
+    /// Whether Tailscale says that this number is another machine of the same person. The number itself can't be forged: Tailscale takes a
+    /// packet only from the machine whose number it has.
+    private func isOwnMachine(_ number: String) async -> Bool {
+        // One that was just added may not be in it yet, and one that was removed doesn't get this far.
+        if let known = ownMachines, ProcessInfo.processInfo.systemUptime - known.at < (known.numbers.contains(number) ? 60 : 2) { return known.numbers.contains(number) }
+        let asking = askingTailscale ?? Task {
+            await RemoteCommand.tailscale(["status", "--json"]).map { RemoteSSH.tailscaleOwnNumbers(inStatus: $0.output) } ?? []
+        }
+        askingTailscale = asking
+        let numbers = await asking.value
+        askingTailscale = nil
+        ownMachines = (numbers, ProcessInfo.processInfo.systemUptime)
+        return numbers.contains(number)
     }
 
     /// A line that came in. (Tests give their own socket.)
@@ -241,7 +355,7 @@ final class RemoteDirectCenter {
         Task { @MainActor [weak self, weak line] in
             guard let identity = await RemoteMac.identity(), let self, let line else { return }
             switch word {
-            case .whoAreYou: line.say(.me(self.isLooking ? self.nearby(identity) : nil))
+            case .whoAreYou: line.say(.me(self.isLooking || line.isFromOwnMachine ? self.nearby(identity) : nil))
             case .areYou(let sign): line.say(.itsMe(proof: sign == RemoteDirect.sign(of: identity.id) ? line.binding.map(identity.presence) : nil))
             case .me, .itsMe, .connects: break
             }
@@ -338,6 +452,8 @@ final class RemoteDirectCenter {
         lines = []
         hosts = [:]
         looking = 0
+        ownMachines = nil
+        isMoving = false
         tryAgain?.cancel()
         tryAgain = nil
         stopListening()
