@@ -39,8 +39,7 @@ enum RemoteHostChats {
 
     /// The chats outside projects: those that are open here, then those that were lately.
     private static func plain() -> [RemoteThread] {
-        let live = ProjectSpaces.allChats.filter(isShownPlain)
-        let open = live.map { chat in
+        let open = ProjectSpaces.allChats.filter(isShownPlain).map { chat in
             let status = ProjectSpaces.status(of: chat)
             var row = RemoteThread(id: chat.projectKey, title: ProjectSpaces.title(of: chat), agent: chat.choice.kind.rawValue, agentName: chat.choice.displayName,
                                    group: group(status.kind), line: status.line, since: chat.turnStartedAt ?? chat.lastTurnEndedAt,
@@ -49,7 +48,7 @@ enum RemoteHostChats {
             sayProblem(of: chat, in: &row)
             return row
         }
-        let rest = asleep().map { saved in
+        let rest = ProjectSpaces.savedChats().prefix(maxChats).map { saved in
             let name = AereAgent(kind: saved.kind).displayName
             return RemoteThread(id: saved.wireKey, title: saved.title ?? name, agent: saved.kind.rawValue, agentName: name, since: saved.savedAt)
         }
@@ -58,14 +57,6 @@ enum RemoteHostChats {
 
     private static func isShownPlain(_ chat: AgentPaneChat) -> Bool {
         chat.projectSpaceID == nil && !chat.isNewChat && chat.phase != .closed && ProjectSpaces.controller(of: chat)?.browser?.isIncognito != true
-    }
-
-    private static func asleep() -> [AgentPaneLastChat] {
-        let open = Set(ProjectSpaces.allChats.compactMap { $0.agentSessionID ?? $0.resume?.id }), closed = Set(AgentPaneClosedChats.load())
-        return AgentPaneRecentChats.load().filter { saved in
-            saved.spaceID == nil && !open.contains(saved.sessionID) && !closed.contains(saved.sessionID) && !ProjectDeletion.isHidden(saved)
-                && !AgentChatRemoval.isGone(saved.sessionID, kind: saved.kind)
-        }
     }
 
     private static func group(_ kind: AgentPaneChatStatus.Kind) -> String {
@@ -123,7 +114,7 @@ enum RemoteHostChats {
             guard isOpen(project), !chat.isNewCoordinatorBox else { return nil }
             return .live(chat)
         }
-        guard let record = ProjectChatStore.record(key) else { return asleep().first { $0.wireKey == key }.map(Found.asleep) }
+        guard let record = ProjectChatStore.record(key) else { return ProjectSpaces.savedChats().first { $0.wireKey == key }.map(Found.asleep) }
         guard isOpen(record.projectID) else { return nil }
         return .saved(record)
     }

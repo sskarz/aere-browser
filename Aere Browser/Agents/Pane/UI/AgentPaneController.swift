@@ -39,8 +39,9 @@ final class AgentPaneController {
     private(set) var chat: AgentPaneChat? {
         didSet { if chat !== oldValue { draftFollowsChat(from: oldValue) } }
     }
-    /// (Project Spaces, step 1) Chats one window holds at most.
-    static var maxChats = 8
+    /// Chats of one window whose agents' programs run at once. A window holds any number: past this the idle ones used
+    /// longest ago go to sleep (`makeRoom`).
+    static var maxAwake = 8
     /// (Agents redesign PR 4) The next chat box on a project's page is a thread (its + was pressed), not the coordinator.
     var threadBoxRequested = false
     /// (PR 4) Card buttons pressed (tests).
@@ -186,7 +187,7 @@ final class AgentPaneController {
         }
         chat = thread
         // (Review) A thread nobody wrote in has no row to come back to: it ends when it leaves the panel, as an empty new
-        // chat does. A saved one that was only read goes back to being saved (it would keep one of the window's 8 places).
+        // chat does. A saved one that was only read goes back to being saved (its agent needn't run).
         // So does one resolved while it was read: it only stayed to be read.
         if let old, !isMoving, old.phase != .closed, Self.endsWhenLeft(old) { host?.closeChat(old, ask: false, reselect: false) }
         view?.closeMenu()
@@ -1043,8 +1044,7 @@ final class AgentPaneController {
         if chat == nil {
             scheduleAutoStart()
             refreshEmpty()
-            // (PR agent commands) A full window keeps saying so (this said "new chat" over it).
-            pane.status = isFull ? "\(Self.maxChats) chats open" : readyChoices.isEmpty ? "no agent ready" : "new chat"
+            pane.status = readyChoices.isEmpty ? "no agent ready" : "new chat"
             pane.needsLayout = true
         }
         refreshRecent()
@@ -1064,7 +1064,7 @@ final class AgentPaneController {
             // Nothing started after all: the page says what it can.
             defer { if self.chat == nil, self.isOpen { self.refreshEmpty(); self.refreshProjectPage() } }
             guard self.isOpen, !self.isClosing, self.chat == nil, self.chatOnItsWay == nil, self.pendingStarts == 0,
-                  AereSettings.shared.agentsEnabled, self.chats.count < Self.maxChats,
+                  AereSettings.shared.agentsEnabled,
                   self.threadBoxRequested || !self.coordinatorIsElsewhere,
                   self.threadBoxRequested || self.coordinatorBlock == nil || self.coordinatorBlock?.project.id != self.currentProjectSpaceID,
                   let choice = AgentPaneAgentPicking.defaultChoice(self.readyChoices, last: AgentPaneLastAgent.load())
@@ -1117,9 +1117,6 @@ final class AgentPaneController {
         refreshTitle()
         let name = chat?.choice.displayName ?? "the agent"
         switch chat?.phase {
-        case nil where AereSettings.shared.agentsEnabled && chats.count >= Self.maxChats:
-            // (Review) Full: say so, rather than a box that does nothing.
-            pane.status = "\(Self.maxChats) chats open"
         case nil where chatOnItsWay != nil:
             pane.status = "starting…"
         case nil:
@@ -1151,9 +1148,7 @@ final class AgentPaneController {
             pane.status = "ended"
         }
         // (Agents redesign PR 2) The new chat box asks the same thing whatever the agent (it may still be starting).
-        if chat == nil, chats.count >= Self.maxChats {
-            pane.composer.placeholder = "This window has \(Self.maxChats) chats. Close one to start another."
-        } else if chat == nil, let saved = chatOnItsWay {
+        if chat == nil, let saved = chatOnItsWay {
             pane.composer.placeholder = "Starting \(AereAgent(kind: saved.kind).displayName)…"
         } else if chat == nil || chat.map({ $0.isNewChat && ($0.phase == .idle || $0.phase == .starting || $0.phase == .ready) }) == true {
             pane.composer.placeholder = newChatPlaceholder
@@ -1231,27 +1226,6 @@ final class AgentPaneController {
         // box nothing was written in gives way whatever its Space.
         if shows, let current = chat, (current.isDisposableWhenEmpty && current.projectSpaceID == nil) || current.isNewChat {
             closeChat(current, ask: false, reselect: false)
-        }
-        // A chat started out of sight (the coordinator's start_thread) at the limit: an empty new chat box makes room.
-        if !shows, chats.count >= Self.maxChats, let box = chats.last(where: { $0.isNewChat }) {
-            if box === panelThread { closePanelThread() } else { closeChat(box, ask: false, reselect: box === chat) }
-        }
-        // (Review) A thread about to open in the panel takes the place of the one there, if nobody wrote in that one.
-        if shows, chats.count >= Self.maxChats, let project, !project.isCoordinator, project.spaceID == browser?.openProjectID,
-           let old = panelThread, Self.endsWhenLeft(old) {
-            setPanelThread(nil)
-        }
-        // (2026-12-16, review) Coordinators nobody wrote to, left behind by looking at other projects, make room too.
-        if chats.count >= Self.maxChats, let box = chats.first(where: {
-            $0 !== chat && $0.isNewCoordinatorBox && $0.resume == nil && ($0.restoredEntries?.isEmpty ?? true) && $0.queuedMessages.isEmpty
-                && $0.attachments.pending.isEmpty
-        }) {
-            closeChat(box, ask: false, reselect: false)
-        }
-        guard chats.count < Self.maxChats else {
-            if isNewChatBox { putCarriedAttachmentsBy() }
-            browser?.rootView.pageNotice.show("A window holds \(Self.maxChats) chats at most. Close one to start another.", kind: .problem)
-            return nil
         }
         // (Project Spaces, step 2) A new chat on a project's page is a thread of the project: it works in the project's
         // folder, or (a git project, unless the picker says "In this folder") its own copy of it.
@@ -1357,6 +1331,7 @@ final class AgentPaneController {
             AgentPaneRecentChats.load().first { $0.sessionID == resume.id && $0.kind == kind }
         } : nil
         if let saved { chat.savedKey = saved.wireKey }
+        chat.usedBefore = saved?.savedAt
         // (#2415) A project's chat has its project's profile, one opened again its own, and one that goes on from another (`profileID`)
         // that one's, whatever Space the window shows by now: its agent would get the logins of the wrong profile.
         chat.profileID = project.flatMap { AereProjects.project($0.spaceID)?.profileID } ?? saved?.profileID
@@ -1530,6 +1505,7 @@ final class AgentPaneController {
             if chat === self.chat { self.chatChanged(change) } else { self.otherChatChanged(chat, change) }
             RemoteHost.shared.chatChanged(chat)
             KeepWorking.shared.chatChanged()
+            if case .phase = change { self.makeRoom() }
             if case .phase = change { ProjectSpaces.changed() } else if case .permission = change { ProjectSpaces.changed() }
         }
         // (PR 2) Codex `/fork`: the copy opens as a chat of its own (the earlier one goes on in the strip).
@@ -1541,6 +1517,38 @@ final class AgentPaneController {
                            profileID: chat.profileID)
         }
     }
+
+    /// More agents run than `maxAwake`: the idle chats used longest ago go to sleep, as they do by themselves after a while
+    /// (what they show stays, and a message wakes them). Never one on screen, at work or waiting for the person: then more
+    /// run for now. Looked at again whenever a chat starts or becomes idle.
+    private func makeRoom(after wait: TimeInterval = 0) {
+        guard !makesRoom, chats.count > Self.maxAwake else { return }
+        makesRoom = true
+        Task { @MainActor [weak self] in
+            if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
+            guard let self else { return }
+            self.makesRoom = false
+            var extra = self.chats.filter(\.isAwake).count - Self.maxAwake, looksAgain = false
+            for chat in self.chats.sorted(by: { $0.lastUsedAt < $1.lastUsedAt })
+            where extra > 0 && chat.isAwake && chat !== self.chat && chat !== self.panelThread && !chat.isAtWork && !self.needsYou(chat) {
+                if chat.isNewCoordinatorBox, chat.resume == nil, chat.restoredEntries?.isEmpty ?? true, chat.attachments.pending.isEmpty {
+                    // (2026-12-16, review) A coordinator nobody wrote to, left behind by looking at another project: it has
+                    // nothing to come back to.
+                    self.closeChat(chat, ask: false, reselect: false)
+                    extra -= 1
+                } else if Date().timeIntervalSince(chat.idleSince) < Self.settles {
+                    looksAgain = true
+                } else if chat.rest() {
+                    extra -= 1
+                }
+            }
+            if extra > 0, looksAgain { self.makeRoom(after: Self.settles) }
+        }
+    }
+
+    private var makesRoom = false
+    /// (Review) A chat that just became idle may be awaited: comments on their way to it, a thread about to be resolved.
+    private static let settles: TimeInterval = 2
 
     /// (Managing things) A plain chat that was deleted, while its Undo shows: it leaves the window and stops what it does, but
     /// its agent and its own copy of the folder stay, so Undo (`takeBack`) really brings it back, also one its agent couldn't
@@ -2255,14 +2263,8 @@ final class AgentPaneController {
             // (2026-12-16, review) A project's page whose coordinator is in another window says so (it starts nothing).
             let elsewhere = coordinatorIsElsewhere && !threadBoxRequested
             saidElsewhere = elsewhere
-            // (PR agent commands) A window with every chat taken says so, and how to make room, never a blank page.
-            let full = !elsewhere && isFull
-            let oldest = full ? oldestIdleChat : nil
-            pane.empty.onAction = { [weak self] in self?.closeOldestAndStart() }
-            pane.empty.show(noAgent: !elsewhere && !full && choicesLoaded && readyChoices.isEmpty,
-                            heading: elsewhere ? "The coordinator is open in another window. Click the project to go there."
-                                : full ? Self.fullHeading : nil,
-                            action: oldest.map { "Close “\(AgentAttentionCaption.singleLine(chatName(of: $0), limit: 40))” and start a new chat" })
+            pane.empty.show(noAgent: !elsewhere && choicesLoaded && readyChoices.isEmpty,
+                            heading: elsewhere ? "The coordinator is open in another window. Click the project to go there." : nil)
             return
         }
         if isThreadPane {
@@ -2281,31 +2283,6 @@ final class AgentPaneController {
         // The + ▸ Folder choice and its menu are the new chat box's: they go with its first message.
         if wasEmpty != pane.showsEmpty { refreshChips() }
     }
-
-    /// (PR agent commands) Every chat this window holds is open (`maxChats`).
-    var isFull: Bool { AereSettings.shared.agentsEnabled && chats.count >= Self.maxChats }
-
-    static var fullHeading: String { "\(maxChats) chats are open. Close one to start another." }
-
-    /// The plain chat (not a project's) used longest ago that isn't doing anything: closing it loses nothing in flight.
-    /// (Review) Not one with commands still running in the background, or files waiting in its box.
-    var oldestIdleChat: AgentPaneChat? {
-        chats.filter {
-            $0.projectSpaceID == nil && !$0.isBusy && $0.pendingPermission == nil && !$0.hasMessageWaiting && $0.phase != .starting
-                && $0.phase != .idle && !$0.worksInBackground && $0.attachments.pending.isEmpty
-        }.min { ($0.lastTurnEndedAt ?? $0.personWroteAt ?? .distantPast) < ($1.lastTurnEndedAt ?? $1.personWroteAt ?? .distantPast) }
-    }
-
-    /// The full window's link: the oldest idle chat closes (asking about its own copy as Close does) and a new chat starts.
-    func closeOldestAndStart() {
-        guard isFull, let oldest = oldestIdleChat else { return }
-        closedForRoom += 1
-        closeChat(oldest, ask: true, reselect: false)
-        refreshPhase()
-        if chat == nil { scheduleAutoStart() }
-    }
-    /// Chats closed with the full window's link (tests).
-    private(set) var closedForRoom = 0
 
     /// A link in an answer opens in a new tab beside the chat (web and mail links only; the renderer drops the rest).
     func openLink(_ url: URL) {
@@ -3184,29 +3161,27 @@ final class AgentPaneController {
     }
 
     /// "Recent" under the new chat box: this window's other chats with their state, then saved chats (this project's on
-    /// its page) whose agent is ready, newest first; five at most (more when more chats are open).
+    /// its page) whose agent is ready, the one used last first; five at most (up to eight when more are open).
     private func refreshRecent() {
         guard let pane = view else { return }
         var items: [AgentPaneRecentItem] = []
         let project = currentProjectSpaceID
-        for open in chats.reversed() where open !== chat && open.projectSpaceID == project && !open.isNewChat {
+        for open in chats.sorted(by: { $0.lastUsedAt > $1.lastUsedAt }) where open !== chat && open.projectSpaceID == project && !open.isNewChat {
             var state = status(of: open).line
             if open.hasUnseenFinish { state = "Ready to review ✓" }
             items.append(AgentPaneRecentItem(kind: open.choice.kind, title: chatName(of: open), state: state,
                                              target: .open(ObjectIdentifier(open))))
         }
-        let ready = Set(readyChoices.map(\.kind))
+        let rows = min(max(5, items.count), 8), ready = Set(readyChoices.map(\.kind))
         for saved in AgentPaneRecentChats.load() where saved.spaceID == project && ready.contains(saved.kind) {
+            if items.count >= rows { break }
             // (Review) `chatHolding`: a chat opened only to read has no agent session yet, but holds this one.
             if chatHolding(saved.sessionID) != nil || ProjectDeletion.isHidden(saved) { continue }
             items.append(AgentPaneRecentItem(kind: saved.kind, title: ProjectSpaces.recentTitle(saved), state: AgentPaneRecentItem.day(saved.savedAt),
                                              target: .saved(saved)))
         }
         let name = project.flatMap { AereProjects.project($0)?.name }
-        // (2026-12-16, review) Every open chat of the window is listed (up to its 8), since Recent is now how the pane
-        // switches between them; saved chats fill up to five rows.
-        let openCount = items.filter { if case .open = $0.target { true } else { false } }.count
-        pane.recentList.show(Array(items.prefix(max(5, openCount))), projectName: name)
+        pane.recentList.show(Array(items.prefix(rows)), projectName: name)
         pane.needsLayout = true
     }
 
@@ -4210,7 +4185,7 @@ enum AgentPaneFeature {
         AereSettings.shared.defaults.removeObject(forKey: AgentPaneController.placementKey)
         // (Project Spaces, step 1)
         AgentPaneChat.restAfter = 600
-        AgentPaneController.maxChats = 8
+        AgentPaneController.maxAwake = 8
         AgentPaneController.testFolderPanelResult = nil
         AgentPaneController.testCopyAnswer = nil
         AgentPaneController.testRevealsInFinder = true

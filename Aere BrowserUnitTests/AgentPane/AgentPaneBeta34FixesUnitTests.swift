@@ -8,6 +8,34 @@ import XCTest
 /// relaunch, and the update card's one line.
 @MainActor
 final class AgentPaneBeta34FixesUnitTests: AereUnitTestCase {
+    // MARK: The sidebar's chat rows
+
+    /// (#2348, play-test 2026-12-24) Scrolling asks each row for its hover area again: a new one never hears that the pointer
+    /// left, so rows stayed lit all the way down a long list.
+    func testAChatRowKeepsItsHoverAreaWhileTheListScrolls() throws {
+        let row = AgentsSideRowView(leading: .agent(.claude), title: "Plan dinners", identifier: "aere.agents.chat.0")
+        // (The tooltip has an area of its own.)
+        func areas() -> [NSTrackingArea] { row.trackingAreas.filter { $0.owner as AnyObject? === row } }
+        row.updateTrackingAreas()
+        let area = try XCTUnwrap(areas().first)
+        row.setFrameOrigin(NSPoint(x: 0, y: 340))
+        row.updateTrackingAreas()
+        XCTAssertEqual(areas().count, 1)
+        XCTAssertTrue(areas().first === area)
+    }
+
+    /// A chat from last December doesn't read as one from this December.
+    func testAChatOverAYearOldShowsItsYear() throws {
+        let calendar = Calendar.current
+        let now = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 12, day: 24, hour: 12)))
+        func ago(_ year: Int, _ month: Int, _ day: Int) throws -> String {
+            AgentsSideRowView.ago(try XCTUnwrap(calendar.date(from: DateComponents(year: year, month: month, day: day, hour: 12))), now: now)
+        }
+        let old = try ago(2025, 12, 19), recent = try ago(2026, 1, 2)
+        XCTAssertTrue(old.hasSuffix(" 2025"), old)
+        XCTAssertTrue(recent.hasPrefix("2 "), recent)
+    }
+
     // MARK: Antigravity's report card
 
     /// Antigravity asks before every MCP tool, with its own envelope. A thread's real report carries `done`, which Aere's
@@ -143,6 +171,32 @@ final class AgentPaneBeta34FixesUnitTests: AereUnitTestCase {
                                                  kind: .codex, agentName: "Codex"))
         XCTAssertEqual(AgentPaneChat.reopenedTitle(AgentPaneResume(id: "s5", cwd: "/tmp/site", title: "claude-code-1a2b"),
                                                    kind: .codex, agentName: "Codex"), "claude-code-1a2b")
+    }
+
+    /// (2026-12-24) The sidebar lists every chat: the saved list keeps them all by when they were used.
+    func testSavedChatsAreKeptByWhenTheyWereUsedAndThreadsPushNoneOut() {
+        clearSavedChats()
+        func chat(_ id: String, day: Double, project: UUID? = nil) -> AgentPaneLastChat {
+            var chat = AgentPaneLastChat(kind: .claude, sessionID: id, cwd: nil, title: id)
+            chat.savedAt = Date(timeIntervalSince1970: 1_700_000_000 + day * 86_400)
+            chat.spaceID = project
+            return chat
+        }
+        for day in [2, 0, 3, 1] as [Double] { AgentPaneRecentChats.record(chat("c\(Int(day))", day: day)) }
+        XCTAssertEqual(AgentPaneRecentChats.load().map(\.sessionID), ["c3", "c2", "c1", "c0"])
+        // Opened to be read (its record is written again with the date it had), it stays where it was; used, it is first.
+        AgentPaneLastChat.save(chat("c1", day: 1), usedAt: chat("c1", day: 1).savedAt!)
+        XCTAssertEqual(AgentPaneRecentChats.load().map(\.sessionID), ["c3", "c2", "c1", "c0"])
+        AgentPaneRecentChats.used("c1", kind: .claude)
+        AgentPaneRecentChats.used("c0", kind: .codex)  // (another agent's)
+        XCTAssertEqual(AgentPaneRecentChats.load().map(\.sessionID), ["c1", "c3", "c2", "c0"])
+
+        let project = UUID()
+        for n in 0..<(AgentPaneRecentChats.maxKeptOfProjects + 10) { AgentPaneRecentChats.record(chat("t\(n)", day: 10 + Double(n), project: project)) }
+        let kept = AgentPaneRecentChats.load()
+        XCTAssertEqual(kept.filter { $0.spaceID == project }.count, AgentPaneRecentChats.maxKeptOfProjects)
+        XCTAssertFalse(kept.contains { $0.sessionID == "t0" }, "the oldest threads go")
+        XCTAssertEqual(kept.filter { $0.spaceID == nil }.map(\.sessionID), ["c1", "c3", "c2", "c0"])
     }
 
     func testRenamingASavedChatRenamesItsRecordInPlace() {

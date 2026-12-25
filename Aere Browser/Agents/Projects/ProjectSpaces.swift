@@ -412,9 +412,22 @@ enum ProjectSpaces {
             ?? AereAgent(kind: saved.kind).displayName
     }
 
+    /// The saved chats outside projects that no window has open, the one used last first, however old: not one the person
+    /// closed (as a closed tab isn't listed) or deleted, nor a project's chat (those are listed in their project only).
+    static func savedChats() -> [AgentPaneLastChat] {
+        // (2026-12-24) Also one that is only starting on its session: it was listed twice until its agent had it.
+        let open = Set(allChats.compactMap { $0.agentSessionID ?? $0.resume?.id }), closed = Set(AgentPaneClosedChats.load())
+        let ofProjects = Set(ProjectChatStore.records.values.flatMap { $0.allSessions.map { AgentChatRemoval.Session(kind: $0.kind, id: $0.id) } })
+        let hidden = AgentChatRemoval.gone.union(ofProjects)
+        return AgentPaneRecentChats.load().filter {
+            $0.spaceID == nil && !open.contains($0.sessionID) && !closed.contains($0.sessionID)
+                && !hidden.contains(.init(kind: $0.kind, id: $0.sessionID))
+        }
+    }
+
     /// An open chat as the lists show it.
     static func chatRow(of chat: AgentPaneChat, isSelected: Bool = false) -> ProjectSectionModel.ChatRow {
-        .init(id: .open(ObjectIdentifier(chat)), kind: chat.choice.kind, title: title(of: chat), at: chat.lastTurnEndedAt ?? Date(),
+        .init(id: .open(ObjectIdentifier(chat)), kind: chat.choice.kind, title: title(of: chat), at: chat.lastUsedAt,
               needsYou: status(of: chat).kind == .needsYou, isSelected: isSelected)
     }
 
@@ -497,28 +510,21 @@ enum ProjectSpaces {
             model.threads = threads(in: open.id).map(row)
             model.workingCount = model.threads.filter { $0.status == .working }.count
         }
-        // The profile's chats that belong to no project: open ones first, then recent ones.
+        // The profile's chats that belong to no project, all of them, the one used last first.
         var chats: [ProjectSectionModel.ChatRow] = []
         for chat in allChats where chat.projectSpaceID == nil && !chat.isNewChat && chat.phase != .closed {
             let profile = chat.profileID ?? controller(of: chat)?.browser?.currentSpace.profileID
             guard profile == space.profileID else { continue }
             chats.append(chatRow(of: chat, isSelected: chat === shownChat))
         }
-        // (2026-12-24) Also one that is only starting on its session: it was listed twice until its agent had it.
-        let openIDs = Set(allChats.compactMap { $0.agentSessionID ?? $0.resume?.id })
-        let closedIDs = Set(AgentPaneClosedChats.load())
         let onItsWay = previewsPage || showsRemote || !browser.isAgentPaneOpen ? nil : browser.agentPaneController.chatOnItsWay?.sessionID
         // (PR 3 review) Only this profile's (records from before profiles were saved aren't listed).
-        for saved in AgentPaneRecentChats.load() where saved.profileID == space.profileID
-            && (saved.spaceID.map({ AereProjects.project($0) == nil }) ?? true) {
-            // (2026-12-16) A chat the person closed (⌘W, its ×) leaves the list, as a closed tab does.
-            guard !openIDs.contains(saved.sessionID), !closedIDs.contains(saved.sessionID), !ProjectDeletion.isHidden(saved)
-            else { continue }
+        // (Perf) The Tabs side doesn't show them.
+        for saved in model.side == .agents ? savedChats() : [] where saved.profileID == space.profileID {
             chats.append(.init(id: .recent(saved), kind: saved.kind, title: recentTitle(saved), at: saved.savedAt ?? .distantPast,
                                needsYou: false, isSelected: onItsWay == saved.sessionID))
-            if chats.count >= 12 { break }
         }
-        model.chats = chats
+        model.chats = chats.sorted { $0.at > $1.at }
         model.agents = agentsNow(of: space, projects: Set(projects.map(\.id)), needYou: waiting)
         return model
     }

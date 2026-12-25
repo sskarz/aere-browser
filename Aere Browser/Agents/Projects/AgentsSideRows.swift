@@ -109,10 +109,7 @@ final class AgentsSideRowView: FlippedDrawnView, InlineRenamableRow {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        if let trackingArea { removeTrackingArea(trackingArea) }
-        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
-        addTrackingArea(area)
-        trackingArea = area
+        refreshHoverArea(&trackingArea, active: .activeInActiveApp)
     }
 
     private var pointerInside = false
@@ -220,7 +217,7 @@ final class AgentsSideRowView: FlippedDrawnView, InlineRenamableRow {
         }
     }
 
-    /// "now", "5m", "3h", "Tue", "12 Dec".
+    /// "now", "5m", "3h", "Tue", "12 Dec", and "Dec 2025" from a year on.
     static func ago(_ date: Date, now: Date = Date()) -> String {
         let seconds = now.timeIntervalSince(date)
         if date == .distantPast { return "" }
@@ -228,7 +225,7 @@ final class AgentsSideRowView: FlippedDrawnView, InlineRenamableRow {
         if seconds < 3600 { return "\(Int(seconds / 60))m" }
         if seconds < 86_400 { return "\(Int(seconds / 3600))h" }
         let formatter = DateFormatter()
-        formatter.dateFormat = seconds < 6 * 86_400 ? "EEE" : "d MMM"
+        formatter.dateFormat = seconds < 6 * 86_400 ? "EEE" : seconds < 365 * 86_400 ? "d MMM" : "MMM yyyy"
         return formatter.string(from: date)
     }
 }

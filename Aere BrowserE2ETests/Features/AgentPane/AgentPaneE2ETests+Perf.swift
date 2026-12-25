@@ -22,6 +22,8 @@ extension AgentPaneE2ETests {
         let space = controller.currentSpace
         let folder = try makePlainFolder("perf-site")
         paneMakeProject(controller, space.id, folder: folder)
+        controller.setProjectSide(.agents)  // where the chats are listed
+        addTeardownBlock { MainActor.assumeIsolated { controller.setProjectSide(.tabs) } }
         let projects = 20
         for index in 0..<projects {
             let project = AereProjects.create(name: "Perf project \(index)", icon: .stamp(.star, .ink), folders: [], coordinator: nil,

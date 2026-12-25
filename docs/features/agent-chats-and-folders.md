@@ -18,7 +18,12 @@ names in code; plain-language settings; anything missing is set up for the perso
   close one with ⌘W on the Agents side or the row's right-click ▸ Close Chat. *(Before: a strip of chips under the
   header, one per chat, with "+N more" and a × on the chat on screen.)*
 - **New Chat** opens the picker for another chat; the chat on screen goes on (an empty chat that isn't
-  doing anything ends, as before). A window holds 8 chats at most.
+  doing anything ends, as before). A window holds any number of chats: past 8 running agents the idle one used longest ago
+  goes to sleep, and a message wakes it.
+- **Chats in the sidebar** (2026-12-24) lists every chat outside projects, the one used last first, however old, in the
+  sidebar's own scrolling. Opening one to read it doesn't move it. Closed and deleted chats and a project's threads aren't
+  listed (`ProjectSpaces.savedChats`). Rows are made as they come into view (`ProjectSectionView.fillChats`).
+  Pictures: [top](images/agent-chat-list/01-list-top.png), [end](images/agent-chat-list/02-list-end.png).
 - *(Superseded by Agents redesign PR 2: the "Work in" card is gone; the same choices are in + ▸ Folder (2026-12-16: no
   longer composer chips), see [agents-redesign.md](agents-redesign.md#pr-2-agent-chip).)* **Work in** at the top of the picker (`AgentPaneWorkplacePicker`): a folder button (recent folders, "Choose a
   folder…", "No folder"). For a git project, two choices: **Its own copy** (default) or **In this folder**. A plain
@@ -134,7 +139,7 @@ names in code; plain-language settings; anything missing is set up for the perso
 ## Tests
 
 `AgentPaneE2ETests+SeveralChats.swift`: several chats side by side (the header naming the chat on screen, switching
-from Recent, a background chat working, closing one, the 8-chat cap), the pane's × keeping talked-in chats, the run limit (waiting, starting when a
+from Recent, a background chat working, closing one), the pane's × keeping talked-in chats, the run limit (waiting, starting when a
 slot frees, Stop on a waiting message, memory pressure), the automatic limit and Settings row, resting and waking (no
 rest before the first message, the transcript not replayed twice, a fresh key for the same session, waking from
 Recent), Work in a plain folder (menu, remembered, recent, gone folders; the folder line under the name), its own copy on a real git project
