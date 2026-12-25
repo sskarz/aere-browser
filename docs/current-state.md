@@ -62,7 +62,7 @@ More decisions, row by row: [playtest/results.md](playtest/results.md) ("DECIDED
 - Tidy Titles and Tidy Tabs were never checked with titles that aren't English.
 - Noted on 2026-12-10, not looked at since: some agent tests keep a web view alive at teardown, so its data store stays "in use" until the test host exits; agents get only part of the text of YouTube, Amazon and Reddit pages ([m18-agent-monitor.md](features/m18-agent-monitor.md), "Real sites").
 
-Each agent page lists its own gaps: [driver](features/m18-agent-driver.md) ("Untested / known limits", "Deferred"), [safety](features/m18-agent-safety.md) ("Gaps").
+Each agent page lists its own gaps: [driver](features/m18-agent-driver.md) ("Known gaps"), [safety](features/m18-agent-safety.md) ("Gaps").
 
 ## Never tried for real
 
