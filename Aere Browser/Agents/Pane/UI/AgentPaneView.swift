@@ -913,14 +913,14 @@ final class AgentPaneView: ScribbleDrawnView {
             let ch = showsComposer ? composerCard.height(forWidth: composerWidth) : 0
             // Cue stands on the box, or whole under the heading while there is no box. Not without room for him.
             let isWhole = ch == 0
+            let line = hasFolderLine ? 6 + AgentPaneFolderLine.height : 0
             let ledge = CuePerchView.Ledge(point: .zero, isNew: true, isLarge: isInTab, isWhole: isWhole)
             let (gap, standsHere): (CGFloat, Bool) = if isWhole {
                 hasCue && room - eh >= 24 + ledge.up + 16 ? (24 + ledge.up, true) : (0, false)
             } else {
-                hasCue ? CuePerchView.gap(isLarge: isInTab, in: room - eh - ch) : (24, false)
+                hasCue ? CuePerchView.gap(isLarge: isInTab, in: room - eh - ch - line) : (24, false)
             }
             // Recent shows the rows that fit under the box.
-            let line = hasFolderLine ? 6 + AgentPaneFolderLine.height : 0
             let fixed = eh + gap + ch + line
             var rows = min(recentList.rows.count, 5)
             while rows > 0, fixed + 22 + recentList.height(forRows: rows) > room - 16 { rows -= 1 }

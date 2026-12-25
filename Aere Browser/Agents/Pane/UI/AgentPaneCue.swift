@@ -165,12 +165,12 @@ final class CuePerchView: CueStageView {
         if swaps, isMoved { figure.blink() }
     }
 
-    /// He was here already, in the picture of the page that slid in with its Space: he doesn't come up again.
+    /// He was here already, in the picture of the page that slid in with its Space: he doesn't come up again. (A new chat
+    /// without its box yet: he still waits for it.)
     func arrive() {
-        if isDucked {
+        if isDucked, !waitsForBox {
             cancel(.comeUp)
             isDucked = false
-            waitsForBox = false
             pose()
         }
         figure.arrive()

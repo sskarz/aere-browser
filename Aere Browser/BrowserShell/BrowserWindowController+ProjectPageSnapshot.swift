@@ -31,7 +31,7 @@ struct ProjectPageSnapshot {
         var dark: Bool
         /// Nil: a chat outside projects.
         var projectID: UUID?
-        /// Each of the project's chats, or the plain one (none: the new chat page): its id, phase and number of entries.
+        /// Each of the project's chats, or the plain one (none: the new chat page): its id, phase, number of entries and name.
         var chats: [String]
     }
 }
@@ -54,7 +54,7 @@ extension BrowserWindowController {
             case .idle, .ready, .resting, .closed, .failed: break
             default: return nil  // working: its page changes while away
             }
-            chats.append("\(ObjectIdentifier(chat).hashValue) \(chat.phase) \(chat.entries.count)")
+            chats.append("\(ObjectIdentifier(chat).hashValue) \(chat.phase) \(chat.entries.count) \(chat.isNaming) \(chat.title ?? "")")
         }
         return .init(size: rootView.container.spacePushContentSize, scale: window?.backingScaleFactor ?? 1,
                      dark: AereTheme.Swatch.isDark(rootView.effectiveAppearance), projectID: project, chats: chats.sorted())

@@ -313,6 +313,15 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(pane.folderContent, .init())
         XCTAssertEqual(pane.workplaceButton.title, "Add folder")
         XCTAssertGreaterThanOrEqual(pane.folderLine.frame.minY, pane.composerCard.frame.maxY, "under the message box")
+        // (Cue's room over the box gives way before the line does, down to a short window.)
+        let tall = try XCTUnwrap(window.contentView).frame.size
+        for height in stride(from: tall.height, through: 520, by: -20) {
+            window.setContentSize(NSSize(width: tall.width, height: height))
+            window.layoutIfNeeded()
+            XCTAssertLessThanOrEqual(pane.folderLine.frame.maxY, pane.bounds.height - 10, "in a window \(height) high")
+        }
+        window.setContentSize(tall)
+        window.layoutIfNeeded()
         let add = try paneOpenMenu("add", in: window)
         XCTAssertNil(add.row("aere.agentPane.add.folder"), "one place for it")
         pane.closeMenu()

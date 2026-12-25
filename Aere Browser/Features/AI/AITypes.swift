@@ -51,7 +51,7 @@ nonisolated enum AIFeature: String, CaseIterable, Sendable, Equatable, Hashable 
     /// (2026-12-22) The "While you were away" line on a project's page says in a few words what each thread worked on.
     /// Automatic (the battery rule holds), yet on with AI: without it the same line has the threads' titles.
     case awaySummary
-    /// (2026-12-25) A short title for an agent chat whose agent gives none (`AgentChatTitles`). Automatic, yet on with AI:
+    /// (2026-12-25) A short title for an agent chat whose agent gives none. Automatic, yet on with AI:
     /// without it the chat is named by the first words of its message.
     case chatTitles
 

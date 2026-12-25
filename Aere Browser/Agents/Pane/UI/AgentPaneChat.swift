@@ -3562,9 +3562,11 @@ final class AgentPaneChat {
     /// Before a message goes: once more the mode that the agent didn't take when the chat was opened again. False: still not.
     private func goBackToMode(_ client: any AgentChatClient) async -> Bool {
         if let mode = modeToStartIn {
+            // (No modes listed yet: nothing goes until they are, or until another one is picked.)
+            guard let option = AgentPanePermissionDefault.option(in: configOptions) else { return false }
             // Said once. A message after that goes in the mode its chips show.
             modeToStartIn = nil
-            guard let option = AgentPanePermissionDefault.option(in: configOptions), AgentPaneOptionsMemory.isValid(mode, for: option) else { return false }
+            guard AgentPaneOptionsMemory.isValid(mode, for: option) else { return false }
             if option.currentValue != mode { owedMode = mode }
         }
         // (No modes listed yet: it is still owed when they come.)
