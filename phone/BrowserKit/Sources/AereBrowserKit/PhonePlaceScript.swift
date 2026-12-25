@@ -14,6 +14,8 @@ public enum PhonePlaceScript {
     public static let laidOut = #"""
     const end = performance.now() + 1000, view = window.visualViewport, frame = () => new Promise(done => requestAnimationFrame(done));
     while (view && performance.now() < end && !widths.some(width => Math.abs(view.width * view.scale - width) < 3)) await frame();
+    // What the page's own scripts do about its new size is in the first picture of it too.
+    window.aereSize?.settle();
     await frame();
     await frame();
     """#

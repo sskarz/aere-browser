@@ -54,6 +54,7 @@ Aere Browser the tabs beside the web page when the person asks for them. The rul
   of the screen (measured on iOS 27.3). `stripRoom` is what is missing. Whatever lies over the pages adds it (`ShellMarks`, `AskStage`, `Lessons`), and every page adds
   it inside its stack (`KeepsStripFree`), or it would be laid out anew when the sidebar pushes it aside. `toolbarVerticalBehavior(.disabled)` is no way out: it takes
   `toolbarVerticalEdge` away from the whole app.
+  In Aere Browser nothing is in that strip, so the pages of Settings use its room and start where their heading does (`StartsAtHeading`).
   Above before, below after: [as the left app](images/iphone-agents-layout/split-left.jpg), [as the right one](images/iphone-agents-layout/split-right.jpg).
 - **Aere Browser: no strip, and no clock over a page.** All of the screen is the page's (`iphone-browser.md`; Sanskar, 2026-12-25). Turning the strip off alone
   (`toolbarVerticalBehavior(.disabled)`) isn't enough: iOS then lays the clock over the page, so it is hidden too.
@@ -74,6 +75,7 @@ The Mac holds it to this, whatever the app shows (`RemotePhoneLimits`, `RemoteHo
 
 - It reads and writes in every chat, also outside projects, starts new ones there in any folder or none, picks their model, thinking and mode, stops a turn, answers questions, starts what a plan proposes, and allows something **once**.
 - It renames, resolves, reopens and deletes a project's threads, and renames, closes and deletes chats outside projects (`RemoteHostEdits`). A project's own chat goes with its project, which only the Mac deletes.
+- It reads, writes, deletes and puts back the notes chats outside projects share, and turns them on and off ([more](earlier-chat-and-memory.md#aere-agents-on-iphone)). Never a project's.
 - "Always allow", a rule for a whole project, tools an agent didn't have, a mode that isn't known to ask (`RemoteOption.Choice.onlyThere`), any other option of an agent's, making projects or folders, sign-ins and letting devices in: only at the Mac.
 - A device says in the handshake what it is (`RemoteDeviceKind`), under its signature. Once let in as a phone it stays one.
 - It gets no sites of the Mac (`RemoteProjects.opensPorts` is nil for it).
@@ -127,8 +129,10 @@ And in the app:
   person's defaults applied (`AgentPaneOptionsMemory.predicted`), for a chat that is there what its chips show on the Mac. It travels apart from the
   chat (`RemoteEvent.options`) and only when it changed, since some agents list hundreds of models. A pick shows at once and goes back if the Mac
   refuses (`PhoneLink.pick`). The Mac answers when the agent has taken it, and a message to that chat waits for it (`RemoteHost.picks`). As on the
-  Mac, model and thinking become the agent's next default, a coordinator's model becomes its project's, and the mode is each chat's own. Agent,
-  Mac and folder stay once a chat has started.
+  Mac, model and thinking become the agent's next default, a coordinator's model becomes its project's, and the mode is each chat's own. Mac and
+  folder stay once a chat has started. So does the agent of a project's chat; outside projects [another one can go on](earlier-chat-and-memory.md#aere-agents-on-iphone).
+  In the message box the thinking level stands beside the model by its own name, never as bars: those were read as the phone's signal. The agent's own
+  default isn't named. Where it's narrow the arrows go first, then the level, and the model's name last.
   An agent nobody chatted with on that Mac yet has sent no list. When a phone connects, Aere starts each of those once, out of sight, two at a
   time, and closes it with nothing said (`RemoteHostOptions.askAgents`). Meanwhile the phone hears that the list is coming
   (`RemoteOptions.isComing`, `PhoneLink.looksForOptions`). One that turns out to be signed out stays in the list without one

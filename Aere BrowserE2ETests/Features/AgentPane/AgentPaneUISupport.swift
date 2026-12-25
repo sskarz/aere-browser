@@ -365,7 +365,8 @@ final class FakePaneChatClient: AgentChatClient {
             await pause()
             throw AgentChatError.agentError(why)
         }
-        if message.contains("[exit]") {
+        // (Not where Aere's note about an earlier chat quotes it.)
+        if message.contains("[exit]"), !message.hasPrefix(EarlierChats.noteStart) {
             emit(.exited(3))
             closed = true
             continuation.finish()

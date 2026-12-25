@@ -32,7 +32,7 @@ enum RemoteHostChats {
                 return thread
             })
         }, opensPorts: true, agents: RemoteHostProjects.agents ?? [], looksForAgents: RemoteHostProjects.agents == nil ? true : nil,
-           about: RemoteDirectCenter.shared.about, chats: plain(), takesPicks: true, saysUsage: true, takesEdits: true)
+           about: RemoteDirectCenter.shared.about, chats: plain(), takesPicks: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true)
     }
 
     /// Another Mac shows the first few and has the rest behind "Show more"; to it about 40 KB with every change. A phone gets only what changed
@@ -187,6 +187,7 @@ enum RemoteHostChats {
             state.folder = RemoteFolderLook.short(folder.path, home: RemoteHostProjects.home)
             if chat.workplace.mode == .ownCopy { state.isOwnCopy = true }
         }
+        if chat.projectSpaceID == nil, let earlier = EarlierChats.chat(before: chat.projectKey), find(earlier) != nil { state.earlier = earlier }
         return state
     }
 }

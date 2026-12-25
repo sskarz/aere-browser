@@ -339,9 +339,11 @@ enum AgentChatRemoval {
             AgentPaneDrafts.forgetClosed(session.id, kind: session.kind)
         }
         // (One that another machine started has the key it got there.)
-        AgentPaneMediaDesk.forget(gone.map { ArtifactCards.chatKey($0.kind, sessionID: $0.id) } + chats.filter { chat in
+        let keys = gone.map { ArtifactCards.chatKey($0.kind, sessionID: $0.id) } + chats.filter { chat in
             chat.projectSpaceID == nil && chat.agentSessionID.map { gone.contains(Session(kind: chat.choice.kind, id: $0)) } ?? false
-        }.map(\.projectKey) + [saved].compactMap { $0 }.filter { gone.contains(Session(kind: $0.kind, id: $0.sessionID)) }.map(\.wireKey))
+        }.map(\.projectKey) + [saved].compactMap { $0 }.filter { gone.contains(Session(kind: $0.kind, id: $0.sessionID)) }.map(\.wireKey)
+        AgentPaneMediaDesk.forget(keys)
+        EarlierChats.forget(keys)
         // An agent that said since launch that it can't isn't started for nothing.
         let requests = gone.filter { !(heardFrom.contains($0.kind) && deletesSessions($0.kind) == false) }
             .map { AgentDeleteQueue.Request(kind: $0.kind, sessionID: $0.id, profileID: profileID) }

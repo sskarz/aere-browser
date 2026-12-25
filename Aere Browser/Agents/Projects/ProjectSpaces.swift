@@ -35,7 +35,8 @@ enum ProjectSpaces {
     /// Posted (no object) when a thread, the coordinator, the inbox or a project changed.
     static let didChangeNotification = Notification.Name("aere.projectSpaces.didChange")
     static let mutedKey = "aere.projects.muted"
-    static let handOffToldKey = "aere.projects.handOffTold"
+    /// (2026-12-25) Another key than before: who agreed to a note going is told once that the whole chat can be looked up.
+    static let handOffToldKey = "aere.projects.handOffTold.wholeChat"
     /// At most this many threads per project at once (the coordinator can't start more; the person can, as before, up to the
     /// window's chat limit).
     static var maxThreadsForCoordinator = 6
@@ -58,7 +59,8 @@ enum ProjectSpaces {
         if ProjectSkill.homeOverride != nil || AgentConnectPolicy.current.mayRepairAtLaunch {
             Task.detached(priority: .utility) {
                 ProjectSkill.migrateInstalled()
-                ArtifactSkill.migrateInstalled()
+                ArtifactSkill.file.migrateInstalled()
+                ChatMemorySkill.file.migrateInstalled()
             }
         }
         // (Agent experience PR C) What a thread said with update_status is its status line.
@@ -599,7 +601,7 @@ enum ProjectSpaces {
 
     // MARK: Hand-off privacy line (step 3)
 
-    /// The first hand-off in a project says once that the note goes to the other agent's provider.
+    /// The first hand-off in a project says once that the note and the chat go to the other agent's provider.
     static func hasToldAboutHandOff(_ spaceID: UUID) -> Bool {
         (AereSettings.shared.defaults.stringArray(forKey: handOffToldKey) ?? []).contains(spaceID.uuidString)
     }

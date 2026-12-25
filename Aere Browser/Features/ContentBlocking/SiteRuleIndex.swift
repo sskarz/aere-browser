@@ -7,9 +7,11 @@
 //  address on the main thread before every page load. The index files each rule under the domains it names; a lookup
 //  collects the rules filed under the host's own names plus those that name no plain domain. It only narrows the list,
 //  in the lists' order: callers still run the exact tests (`ScriptletCatalog.applying`, `AdvancedExceptionRule.matches`).
+//  The iPhone app uses this file too (docs/features/iphone-browser.md): only Foundation and WebKit in here.
 //
 
 import Foundation
+import WebKit
 
 nonisolated struct SiteRuleIndex<Rule: Sendable>: Sendable {
     private let rules: [Rule]
@@ -108,5 +110,50 @@ nonisolated struct SiteRules: Sendable {
               !host.hasSuffix("."), !pattern.contains("|") else { return nil }
         if let next = rest.dropFirst(end.count).first, "?*{".contains(next) { return nil }
         return host
+    }
+}
+
+// MARK: - What one page gets
+
+extension FilterListConverter.ShardPlan {
+    /// (Page speed) The shards among `hashes` that hold only site-specific hiding rules (`siteHidingDomains`) none of which
+    /// can apply on the page at `topURL`. Empty when that can't be told (an unusual address): then every shard is attached.
+    nonisolated func skippedSiteHidingShards(_ hashes: [String], topURL: URL?) -> Set<String> {
+        guard !siteHidingDomains.isEmpty, !hashes.isEmpty,
+              let keys = FilterListConverter.siteHidingKeys(in: topURL) else { return [] }
+        return Set(hashes.filter { hash in siteHidingDomains[hash].map { keys.isDisjoint(with: $0) } ?? false })
+    }
+
+    /// `filed`: this plan's page rules by site; nil tests every rule, with the same answer.
+    nonisolated func documentExceptions(matching url: URL, filed: SiteRules?) -> [FilterListConverter.AdvancedExceptionRule] {
+        let rules = filed?.documentExceptions.candidates(for: url.host?.lowercased() ?? "") ?? documentExceptions
+        return rules.filter { $0.matches(url: url) }
+    }
+
+    /// The scriptlets and extended hiding rules for the page at `url`, on a site where blocking is on.
+    @MainActor func userScripts(for url: URL, filed: SiteRules?) -> [WKUserScript] {
+        let matchingExceptions = documentExceptions(matching: url, filed: filed)
+        if matchingExceptions.contains(where: \.disablesDocument) { return [] }
+
+        let disableJSInject = matchingExceptions.contains(where: \.disablesJSInject)
+        let disableElemhide = matchingExceptions.contains(where: \.disablesElemhide)
+        let disableGenericHide = disableElemhide || matchingExceptions.contains(where: \.disablesGenericHide)
+        let disableSpecificHide = disableElemhide || matchingExceptions.contains(where: \.disablesSpecificHide)
+
+        let host = url.host?.lowercased() ?? ""
+        var scripts: [WKUserScript] = []
+        if !disableJSInject, !scriptlets.isEmpty {
+            let rules = filed?.scriptlets.candidates(for: host) ?? scriptlets
+            if let script = ScriptletCatalog.userScript(for: ScriptletCatalog.matchingRules(from: rules, for: url)) {
+                scripts.append(script)
+            }
+        }
+        if !disableElemhide, !extendedCss.isEmpty {
+            let rules = filed?.extendedCss.candidates(for: host) ?? extendedCss
+            let matched = ExtendedCssEngine.matchingRules(from: rules, for: url,
+                                                          disableGeneric: disableGenericHide, disableSpecific: disableSpecificHide)
+            if let script = ExtendedCssEngine.userScript(for: matched) { scripts.append(script) }
+        }
+        return scripts
     }
 }

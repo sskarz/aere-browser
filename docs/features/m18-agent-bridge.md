@@ -194,7 +194,7 @@ launch.
 
 ### Disconnect
 
-- Takes out the `aere` entry, Aere's skills (`aere`, `aere-projects`, `aere-artifacts`) and both keys, after a question. It changes
+- Takes out the `aere` entry, Aere's skills (`aere`, `aere-projects`, `aere-artifacts`, `aere-memory`) and both keys, after a question. It changes
   nothing when it can't read the file for sure. An `aere` entry that runs something else is the person's own and always stays;
   only what Aere left beside it (a skill, a key) goes, with "Remove What Aere Added…".
 - **Skills:** a text Aere shipped is deleted, one the person changed goes to the Trash. A changed skill text needs its SHA-256 in

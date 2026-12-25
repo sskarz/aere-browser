@@ -23,6 +23,7 @@ struct BrowserSettings: View {
             SettingsPage {
                 if !isWide { sync }
                 SearchCard()
+                TabsCard()
                 PrivacyCard()
             }
         }
@@ -52,6 +53,19 @@ private struct SearchCard: View {
             EnginePicker(engine: Binding { browser.engineID } set: { browser.engineID = $0; show.play(.search(engine: $0, suggests: browser.suggests)) })
             SettingsSwitch(.letters, "Suggestions While You Type", isOn: $browser.suggests) { .search(engine: browser.engineID, suggests: $0) }
             SettingsLink(.clock, "History", to: .history)
+        }
+    }
+}
+
+private struct TabsCard: View {
+    @Environment(BrowserModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        @Bindable var browser = model.browser
+        SettingsCard("Tabs") {
+            SettingsMenu(.drawer, "Put Old Tabs Away", choices: PhoneBrowser.archiveChoices.map { .init(id: $0.id, name: $0.name) }, chosen: $browser.archiveID) { .putAway(isOff: $0 == PhoneBrowser.neverArchive) }
+            SettingsSwitch(.small, "Small Video Window", isOn: $model.hasSmallVideo) { .smallVideo(isOn: $0) }
         }
     }
 }
@@ -86,31 +100,5 @@ private struct EnginePicker: View {
         .sensoryFeedback(.selection, trigger: engine)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Search engine")
-    }
-}
-
-private struct PrivacyCard: View {
-    @Environment(BrowserModel.self) private var model
-    @Environment(SettingsShow.self) private var show
-    @State private var isClearing = false
-
-    var body: some View {
-        let profile = model.sidebar.profile(model.sidebar.space.profile)?.name ?? ""
-        SettingsCard("Privacy") {
-            SettingsButton(.broom, "Clear Website Data", stamp: .web) {
-                show.play(.clear([false, true, true], isSwept: false), touched: "Clear Website Data")
-                isClearing = true
-            }
-        }
-        .background {
-            Color.clear.alert("Clear website data? You\u{2019}ll be signed out of the sites you use in \u{201C}\(profile)\u{201D} on this iPhone.", isPresented: $isClearing) {
-                Button("Clear") {
-                    show.play(.clear([false, true, true], isSwept: true), touched: "Clear Website Data")
-                    Task { await model.clearWebsiteData() }
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: { Text("Your Macs keep theirs.") }
-            .inkButtons()
-        }
     }
 }

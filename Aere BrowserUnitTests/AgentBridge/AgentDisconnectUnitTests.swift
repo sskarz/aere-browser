@@ -264,7 +264,8 @@ final class AgentDisconnectUnitTests: XCTestCase {
         let connector = connector()
         _ = try await AgentConnectFlow.connect(.codex, using: connector)
         ProjectSkill.install(for: .codex, home: home)
-        ArtifactSkill.install(for: .codex, home: home)
+        ArtifactSkill.file.install(for: .codex, home: home)
+        ChatMemorySkill.file.install(for: .codex, home: home)
         try write(".agents/skills/aere-artifacts/notes.txt", "the person's own")
         XCTAssertEqual(AgentClientTokens.shared.entries.count { $0.target == "codex" }, 2)
         let place = try XCTUnwrap(AgentConnectTOML.entry(in: AgentConnectTOML.Document(XCTUnwrap(read(".codex/config.toml"))))?.token)
@@ -351,7 +352,8 @@ final class AgentDisconnectUnitTests: XCTestCase {
     func testEverySkillTextAereWritesIsKnown() {
         for (skill, text) in [("aere", AgentConnectSkill.text(commandPath: "/Users/some one/.agents/skills/aere/aere")),
                               ("aere", AgentConnectSkill.text(commandPath: "/Users/someone/.claude/skills/aere/aere")),
-                              (ProjectSkill.folderName, ProjectSkill.text), (ArtifactSkill.folderName, ArtifactSkill.text)] {
+                              (ProjectSkill.folderName, ProjectSkill.text), (ArtifactSkill.folderName, ArtifactSkill.text),
+                              (ChatMemorySkill.folderName, ChatMemorySkill.text)] {
             XCTAssertTrue(AgentSkillVersions.isShipped(text, skill: skill), "\(skill): add \(AgentSkillVersions.hash(text, skill: skill))")
             XCTAssertFalse(AgentSkillVersions.isShipped(text + "\nMy own note.", skill: skill))
         }
@@ -395,6 +397,8 @@ final class AgentDisconnectUnitTests: XCTestCase {
         XCTAssertNil(read(".agents/skills/aere-projects/SKILL.md"))
         XCTAssertNotNil(read(".claude/skills/aere-artifacts/SKILL.md"))
         XCTAssertNil(read(".claude/skills/aere-projects/SKILL.md"))
+        XCTAssertNotNil(read(".claude/skills/aere-memory/SKILL.md"), "memory across chats is on")
+        XCTAssertNil(read(".config/opencode/skills/aere-memory/SKILL.md"), "a project's chats have the projects skill")
         XCTAssertNotNil(read(".config/opencode/skills/aere-projects/SKILL.md"), "Aere can't connect or disconnect it")
         AgentConnectFlow.disconnected = []
         await AgentConnectFlow.addChatSkills(for: .codex, inProject: true)?.value

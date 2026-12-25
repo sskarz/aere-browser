@@ -25,7 +25,7 @@ struct PageScreen: View {
         let safe = EdgeInsets(top: layout.safe.top, leading: isBeside ? 0 : layout.safe.leading, bottom: 0, trailing: layout.safe.trailing)
         ZStack {
             if let page = model.page {
-                OpenPage(page: page, room: PageRoom(safe: safe, row: corner.map { TopRow(corner: $0, isInPane: true) }, low: layout.low, bar: StageLayout.bar)).id(page.id).transition(.opacity)
+                OpenPage(page: page, room: PageRoom(safe: safe, row: corner.map { TopRow(corner: $0, isInPane: true) }, low: layout.low, bar: layout.address)).id(page.id).transition(.opacity)
             } else { StartPage(top: safe.top).transition(.opacity) }
         }
         // Another tab fades over the one before.
@@ -60,7 +60,7 @@ private struct StartPage: View {
         VStack(spacing: 12) {
             PenDrawing(data: "M14 96C46 20 92 24 84 74C76 124 30 118 52 66C74 14 142 12 150 66C158 120 104 122 118 70C132 18 206 14 214 66C222 118 170 122 184 74C198 26 262 26 306 60", box: CGSize(width: 320, height: 150))
                 .trim(from: 0, to: drawn).stroke(Color.ink, style: .init(lineWidth: 4.5, lineCap: .round, lineJoin: .round)).frame(maxWidth: 280).frame(height: 130).accessibilityHidden(true)
-            Text("Where to first?").font(.display).fontDesign(.serif).multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
+            Text(model.sidebar.isPrivate ? "Nothing here is kept." : "Where to first?").font(.display).fontDesign(.serif).multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
         }
         .padding(.horizontal, 24)
         // Under the card that shows a move.
@@ -91,12 +91,19 @@ private struct OpenPage: View {
                   corner: corner(isMirrored: isMirrored))
             .background(page.ground.color)
             .opacity(page.problem == nil ? 1 : 0)
-            .accessibilityHidden(page.problem != nil)
+            .accessibilityHidden(page.problem != nil || page.reader != nil)
+            .overlay {
+                if page.problem == nil, let reader = page.reader {
+                    ReaderScreen(page: page, content: reader, clear: EdgeInsets(top: max(room.safe.top, room.row?.height ?? 0), leading: room.safe.leading, bottom: room.low + room.bar, trailing: room.safe.trailing)).transition(.opacity)
+                }
+            }
+            .animation(.easeInOut(duration: 0.24), value: page.reader == nil)
             .overlay { if let problem = page.problem { ProblemView(problem: problem, top: room.safe.top, again: { page.reload() }, back: model.canGoBack ? { model.back() } : nil).transition(.opacity) } }
             .animation(.fade, value: page.problem == nil)
             .overlay(alignment: .top) {
                 if page.problem == nil, room.safe.top > 0, room.row == nil { TopFade(color: page.clockGround(inCorner: false).color, height: room.safe.top) }
             }
+            .modifier(PageTranslation.Download(translation: page.translation))
             .modifier(Questions(page: page))
     }
 }
@@ -132,8 +139,8 @@ private struct WebHolder: UIViewRepresentable {
         let isCalm = context.environment.accessibilityReduceMotion
         room.arrange = { [page, hasTabsBeside, insets, least, most, corner] room in
             guard page.web.superview === room else { return }
-            // Only for the tabs' coming and going. (Folded, or under what says that a page can't be shown, it gets a new width for every frame:
-            // a picture of one of them would be blown up.)
+            // Only for the tabs' coming and going. (Folded, iOS has its own way from one to the other. And under what says that a page can't be
+            // shown, it gets a new width for every frame: a picture of one of them would be blown up.)
             let keeps = hasTabsBeside && page.problem == nil, turn = keeps ? room.keepPicture(of: page.web, isCalm: isCalm) : nil
             if !keeps { room.forgetPicture() }
             page.web.frame = room.bounds

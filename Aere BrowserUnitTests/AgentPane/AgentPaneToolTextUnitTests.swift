@@ -112,7 +112,7 @@ final class AgentPaneToolTextUnitTests: XCTestCase {
         let memory = [call(#"mcp__aere__memory {"command":"view","path":"/memories"}"#, "other"),
                       call(#"mcp__aere__memory {"command":"create","path":"/memories/a.md","file_text":"x"}"#, "other"),
                       call("/bin/zsh -lc 'aere read'", "execute")]
-        XCTAssertEqual(AgentPaneToolText.summary(of: memory, dropped: 0), "Used the project's memory 2 times, used the browser")
+        XCTAssertEqual(AgentPaneToolText.summary(of: memory, dropped: 0), "Used Aere's memory 2 times, used the browser")
         // (2026-12-18) Nor are thread or artifact calls.
         let project = [call(#"mcp__aere__resolve_thread {"thread":"t1"}"#, "other"),
                        call(#"mcp__aere__resolve_thread {"thread":"t2"}"#, "other"),

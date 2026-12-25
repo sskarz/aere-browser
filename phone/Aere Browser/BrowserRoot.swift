@@ -36,6 +36,19 @@ struct BrowserRoot: View {
     }
 }
 
+/// Over private tabs while the app is away.
+struct PrivateCover: View {
+    let look: PhoneLook
+    var body: some View {
+        Image(systemName: "theatermasks.fill").font(.system(size: 54, weight: .bold)).foregroundStyle(Color.ink)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .modifier(SpaceInk(look: look))
+            .background { SpacePaper(look: look) }
+            .ignoresSafeArea()
+            .accessibilityHidden(true)
+    }
+}
+
 private struct BrowserView: View {
     @Environment(BrowserModel.self) private var model
 
@@ -48,6 +61,14 @@ private struct BrowserView: View {
         return (["Delete \u{201C}\(item.shownTitle)\u{201D}?"] + after).joined(separator: " ")
     }
 
+    private var deletesSpace: String {
+        guard let space = model.deletingSpace else { return "" }
+        let hasPins = model.sidebar.pinned(in: space.id).contains { $0.feed == nil }, name = "\u{201C}\(space.name)\u{201D}"
+        // Nothing on the phone shows a profile that has no Space. Only a Mac can make one in it.
+        let last = model.sidebar.onlyProfile(of: space.id).map { "The Favorites and sign-ins of \u{201C}\($0.name)\u{201D} are only in this Space. A Mac can bring them back." }
+        return ["Delete \(name)\(hasPins ? " and its pinned tabs" : "")?", model.browser.sync.isOn ? hasPins ? "They go from your Macs too." : "It goes from your Macs too." : nil, last].compactMap { $0 }.joined(separator: " ")
+    }
+
     var body: some View {
         @Bindable var model = model
         BrowserStageView()
@@ -56,6 +77,13 @@ private struct BrowserView: View {
         .background {
             Color.clear.alert(deletes, isPresented: Binding { model.deleting != nil } set: { if !$0 { model.deleting = nil } }, presenting: model.deleting) { item in
                 Button(item.kind == .folder ? "Delete Folder" : "Delete") { model.delete(item.id) }
+                Button("Cancel", role: .cancel) {}
+            }
+            .inkButtons()
+        }
+        .background {
+            Color.clear.alert(deletesSpace, isPresented: Binding { model.deletingSpace != nil } set: { if !$0 { model.deletingSpace = nil } }, presenting: model.deletingSpace) { space in
+                Button("Delete Space") { model.deleteSpace(space.id) }
                 Button("Cancel", role: .cancel) {}
             }
             .inkButtons()

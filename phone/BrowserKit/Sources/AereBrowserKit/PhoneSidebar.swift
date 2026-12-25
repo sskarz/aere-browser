@@ -100,6 +100,10 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
     /// Those of a list are in its order.
     public internal(set) var items: [PhoneItem] = []
     public private(set) var current: UUID
+    /// What was closed here, or put away (`PhoneClosed`). Never sent anywhere. (Nil in files from before there was such a list.)
+    nonisolated var closedList: PhoneClosedList?
+    /// Private tabs (`PhonePrivate`). Never written down.
+    nonisolated var hidden: PhonePrivate?
 
     /// As a new Mac starts: one Space, "Home".
     public init(id: UUID = UUID()) {
@@ -170,14 +174,30 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
 
     public mutating func show(_ id: UUID, now: Date = Date()) {
         guard let item = self[id], item.kind == .tab, let space = home(of: item) else { return }
-        current = space.id
+        leave(now: now)
+        jump(to: space.id)
         select(id, in: space.id)
         change(id) { $0.used = now; $0.entry?.isNew = false }
         // Its folder in Today opens: what is on screen is in the list too.
         if item.section == .today, let folder = item.parent { expand(folder, true) }
     }
 
-    public mutating func go(to space: UUID) { if self.space(space) != nil { current = space } }
+    public nonisolated mutating func go(to space: UUID, now: Date = Date()) {
+        guard space != current, self.space(space) != nil else { return }
+        leave(now: now)
+        jump(to: space)
+    }
+
+    nonisolated mutating func jump(to space: UUID) {
+        if hidden?.space == space, current != space { hidden?.before = current }
+        current = space
+    }
+
+    /// What was on screen until now was in use until now. (A moment before what comes next: the list of open tabs has the newest first.)
+    private nonisolated mutating func leave(now: Date) {
+        guard let shown = self.space.selected, let index = items.firstIndex(where: { $0.id == shown }) else { return }
+        items[index].used = max(items[index].used, now.addingTimeInterval(-0.01))
+    }
 
     /// Its page is somewhere now. `title`: empty when it has none. `start`: the address that led there.
     public mutating func moved(_ id: UUID, to url: URL, title: String, from start: URL? = nil) {
@@ -202,7 +222,7 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
     /// Closes a tab: one in Today goes, a pinned one or Favorite stays and starts at its own address again next time.
     /// Returns what is gone, for Undo.
     @discardableResult
-    public mutating func close(_ id: UUID) -> [PhoneItem] {
+    public mutating func close(_ id: UUID, now: Date = Date()) -> [PhoneItem] {
         guard let item = self[id], item.kind == .tab else { return [] }
         let next = self.next(after: item), folder = self[item.parent]
         if item.section == .today { items.removeAll { $0.id == id } } else { goHome(id) }
@@ -210,11 +230,12 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
         guard item.section == .today else { return [] }
         if let next, spaces.contains(where: { $0.selected == next }), let folder = self[next]?.parent { expand(folder, true) }
         removeEmptyFolders()
+        remember([item], now: now)
         return (folder.map { self[$0.id] == nil ? [$0] : [] } ?? []) + [item]
     }
 
     /// A folder in Today is there for its tabs: it goes with the last one.
-    private nonisolated mutating func removeEmptyFolders() {
+    nonisolated mutating func removeEmptyFolders() {
         let used = Set(items.compactMap(\.parent))
         items.removeAll { $0.kind == .folder && $0.section == .today && !used.contains($0.id) }
     }
@@ -239,21 +260,22 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
 
     /// Closes everything in Today of one Space. Returns what it was, for Undo.
     @discardableResult
-    public mutating func clearToday(in space: UUID) -> [PhoneItem] {
-        close(all: allOfToday(in: space))
+    public mutating func clearToday(in space: UUID, now: Date = Date()) -> [PhoneItem] {
+        close(all: allOfToday(in: space), now: now)
     }
 
     /// Closes a folder in Today with its tabs. Returns what it was, for Undo.
     @discardableResult
-    public mutating func closeFolder(_ id: UUID) -> [PhoneItem] {
+    public mutating func closeFolder(_ id: UUID, now: Date = Date()) -> [PhoneItem] {
         guard let folder = self[id], folder.kind == .folder, folder.section == .today, let space = folder.space else { return [] }
-        return close(all: [folder] + today(in: space, folder: id))
+        return close(all: [folder] + today(in: space, folder: id), now: now)
     }
 
-    private mutating func close(all gone: [PhoneItem]) -> [PhoneItem] {
+    mutating func close(all gone: [PhoneItem], now: Date) -> [PhoneItem] {
         let ids = Set(gone.map(\.id))
         items.removeAll { ids.contains($0.id) }
         for index in spaces.indices where spaces[index].selected.map(ids.contains) == true { spaces[index].selected = nil }
+        remember(gone, now: now)
         return gone
     }
 
@@ -271,6 +293,7 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
             items.insert(item, at: after ?? before.map { $0 + 1 } ?? here.first ?? items.count)
         }
         let ids = Set(gone.map(\.id))
+        forgetClosed(ids)
         // The folder may be gone meanwhile, or have come back somewhere else.
         for index in items.indices where ids.contains(items[index].id) && items[index].section == .today {
             if !isFolder(items[index].parent, in: items[index].space, .today) { items[index].parent = nil }
@@ -282,7 +305,7 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
 
     /// Pins a tab at the end of its Space's pinned tabs, in the folder when one is given. It is pinned with where it is now.
     public mutating func pin(_ id: UUID, folder: UUID? = nil) {
-        guard var item = self[id], item.kind == .tab, let space = home(of: item), folder == nil || isFolder(folder, in: space.id) && self[folder]?.feed == nil,
+        guard var item = self[id], item.kind == .tab, !isPrivate(item), let space = home(of: item), folder == nil || isFolder(folder, in: space.id) && self[folder]?.feed == nil,
               let url = (item.section == .today ? item.url : item.url ?? item.page).flatMap({ SharedSpaceText.address($0.absoluteString) }) else { return }
         item.section = .pinned
         item.space = space.id
@@ -294,7 +317,7 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
     }
 
     public mutating func favorite(_ id: UUID) {
-        guard var item = self[id], item.kind == .tab, let profile = profile(of: item), let url = item.url.flatMap({ SharedSpaceText.address($0.absoluteString) }) else { return }
+        guard var item = self[id], item.kind == .tab, !isPrivate(item), let profile = profile(of: item), let url = item.url.flatMap({ SharedSpaceText.address($0.absoluteString) }) else { return }
         item.section = .favorite
         item.profile = profile.id
         item.space = nil
@@ -305,7 +328,7 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
     }
 
     /// Back to Today, where it is now.
-    public mutating func unpin(_ id: UUID) {
+    public mutating func unpin(_ id: UUID, now: Date = Date()) {
         guard var item = self[id], item.kind == .tab, item.section != .today, let space = home(of: item) else { return }
         let wasShown = item
         item.section = .today
@@ -318,6 +341,8 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
         item.page = nil
         item.pageTitle = nil
         item.pageStart = nil
+        // Its time in Today begins now (`unused`).
+        item.used = now
         items.removeAll { $0.id == id }
         items.insert(item, at: items.firstIndex { $0.section == .today && $0.space == space.id } ?? items.count)
         keepShown(item)
@@ -481,6 +506,7 @@ extension PhoneSidebar {
             item.space = item.space.flatMap { space[$0] } ?? current
             items.append(item)
         }
+        bringClosed(of: old, to: space)
         if let shown = space[old.current] { go(to: shown) }
     }
 
@@ -571,6 +597,7 @@ extension PhoneSidebar {
         spaces.removeAll { $0.id == id }
         let heir = spaces.first { $0.profile == space.profile } ?? spaces[0]
         for index in items.indices where items[index].space == id { items[index].space = heir.id }
+        moveClosed(from: space, to: heir)
         guard current == id else { return }
         current = heir.id
         // What the person was reading stays on the screen, unless it would be loaded with other sign-ins.

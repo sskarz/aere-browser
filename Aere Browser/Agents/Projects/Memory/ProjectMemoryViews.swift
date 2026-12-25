@@ -31,6 +31,7 @@ final class ProjectMemoryRowView: KeyedItemView {
     let deleteButton: ScribbleIconButton
     private let baseID: String
     private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }
+    private var area: NSTrackingArea?
 
     init(item: ProjectContextView.MemoryItem, identifier: String) {
         self.item = item
@@ -126,8 +127,11 @@ final class ProjectMemoryRowView: KeyedItemView {
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
-        trackingAreas.forEach(removeTrackingArea)
-        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self))
+        // (Mini, 2026-12-25) Once: it follows the row by itself, and one that is made anew under the pointer never says that it left.
+        guard area == nil else { return }
+        let area = NSTrackingArea(rect: bounds, options: [.mouseEnteredAndExited, .activeInActiveApp, .inVisibleRect], owner: self)
+        addTrackingArea(area)
+        self.area = area
     }
 
     override func mouseEntered(with event: NSEvent) {
@@ -190,7 +194,7 @@ final class ProjectMemoryEditorCard: OverlayCardView {
     }
 
     let nameBox = ScribbleFieldBox(identifier: "aere.memoryEditor.name", placeholder: "Name")
-    let descriptionBox = ScribbleFieldBox(identifier: "aere.memoryEditor.description", placeholder: "When to read it (one line)")
+    let descriptionBox = ScribbleFieldBox(identifier: "aere.memoryEditor.description", placeholder: "In one line (optional)")
     let bodyBox = ScribbleCodeBox(identifier: "aere.memoryEditor.body", placeholder: "What agents should know")
     let ruleToggle = ScribbleToggle(identifier: "aere.memoryEditor.rule", label: "This is my rule")
     private let ruleLabel = ScribbleLabels.body("This is my rule: agents follow it, and only I can remove it", size: 12)
@@ -200,6 +204,8 @@ final class ProjectMemoryEditorCard: OverlayCardView {
     /// The index: only its text.
     let isIndex: Bool
     var onSave: ((Result) -> Void)?
+    /// As it was opened, and as it was when closing it was held back.
+    private var opened: Result?, held: Result?
 
     init(title: String, isIndex: Bool, name: String = "", description: String = "", body: String = "", isRule: Bool = false) {
         self.isIndex = isIndex
@@ -207,6 +213,7 @@ final class ProjectMemoryEditorCard: OverlayCardView {
         nameBox.field.stringValue = name
         descriptionBox.field.stringValue = description
         bodyBox.text = body
+        bodyBox.tabGoesOn = !isIndex
         ruleToggle.isOn = isRule
         nameBox.field.delegate = self
         descriptionBox.field.delegate = self
@@ -226,6 +233,26 @@ final class ProjectMemoryEditorCard: OverlayCardView {
             [nameBox, descriptionBox, bodyBox, ruleToggle, ruleLabel, errorLabel, saveButton, cancelButton].forEach(addSubview)
             focus(name.isEmpty ? nameBox.field : bodyBox.field)
         }
+        opened = result
+    }
+
+    /// Esc, or a click beside the card, with something written in it: the first one only says so.
+    override func leaveForm() -> Bool {
+        let result = result
+        guard result != opened, result != held else { return false }
+        held = result
+        showError("Not saved yet. Once more throws it away.")
+        return true
+    }
+    override var staysForClickBeside: Bool { leaveForm() }
+
+    /// ⌘Return saves, also from the text, where Return is a new line.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let isReturn = event.keyCode == 36 || event.keyCode == 76
+        guard isReturn, event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command, window?.isKeyWindow == true,
+              (superview as? OverlayView)?.isOutgoing != true else { return super.performKeyEquivalent(with: event) }
+        saveClicked()
+        return true
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }

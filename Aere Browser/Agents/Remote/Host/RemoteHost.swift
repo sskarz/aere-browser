@@ -593,6 +593,10 @@ final class RemoteHost {
                 let on = note.userInfo?["enabled"] as? Bool ?? false
                 MainActor.assumeIsolated { if !on { RemoteHost.shared.endAll(.agentsOff) } }
             },
+            // Whether chats remember.
+            center.addObserver(forName: AereSettings.didChangeNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { RemoteHost.shared.connections.forEach { $0.sayNotes() } }
+            },
         ] + [AgentPaneSignInMemory.didChange, AgentPaneSignInMemory.didOfferAgain].map { name in
             center.addObserver(forName: name, object: nil, queue: .main) { _ in MainActor.assumeIsolated { RemoteHostUsage.signInsChanged(); RemoteHostOptions.signInsChanged() } }
         }

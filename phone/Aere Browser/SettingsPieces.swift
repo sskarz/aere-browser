@@ -12,17 +12,21 @@ import SwiftUI
 
 /// A page of Settings that is not its first one.
 enum SettingsPlace: Hashable {
-    case history
+    case history, websiteData, clearing
 
     var title: String {
         switch self {
         case .history: "History"
+        case .websiteData: "Website Data"
+        case .clearing: "Clear Data"
         }
     }
 
     @ViewBuilder var page: some View {
         switch self {
         case .history: HistoryList()
+        case .websiteData: SiteDataList()
+        case .clearing: ClearDataPage()
         }
     }
 }
@@ -54,11 +58,11 @@ struct SettingsSheet<Beside: View, Root: View>: View {
     var body: some View {
         GeometryReader { screen in
             // (The keyboard takes from the height: the picture is what gives way.)
-            let isWide = screen.size.width >= 640, hasPicture = !textSize.isAccessibilitySize && (isWide || screen.size.height >= 480), layout = isWide ? AnyLayout(HStackLayout(alignment: .top, spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+            let isWide = screen.size.width >= 640, hasRoom = isWide || screen.size.height >= 480, layout = isWide ? AnyLayout(HStackLayout(alignment: .top, spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
             layout {
                 VStack(spacing: 0) {
                     heading
-                    if hasPicture { picture(high: isWide ? min(190, screen.size.height * 0.36) : screen.size.height > 700 ? 146 : 116) }
+                    if !textSize.isAccessibilitySize { picture(high: isWide ? min(190, screen.size.height * 0.36) : screen.size.height > 700 ? 146 : 116, hasRoom: hasRoom) }
                     if isWide {
                         ScrollView { beside.padding(.horizontal, 18).padding(.top, 14).padding(.bottom, 24) }.scrollBounceBehavior(.basedOnSize).scrollIndicators(.hidden).fadesAtTop()
                     }
@@ -67,8 +71,12 @@ struct SettingsSheet<Beside: View, Root: View>: View {
                 NavigationStack(path: $path) {
                     root(isWide).settingsPlace(isFirst: true).navigationDestination(for: SettingsPlace.self) { $0.page.settingsPlace() }
                 }
+                // (Beside the picture they start in the middle of the sheet.)
+                .environment(\.headingEdge, isWide ? 0 : screen.safeAreaInsets.leading)
                 .fadesAtTop()
             }
+            // (Around both: on the picture alone, the page below it was in its new place at once as the keyboard went.)
+            .animation(isCalm ? .fade : Feel.page.animation, value: hasRoom)
         }
         .background(Color.paper.ignoresSafeArea())
         .background { SheetWidth().accessibilityHidden(true) }
@@ -100,9 +108,15 @@ struct SettingsSheet<Beside: View, Root: View>: View {
         .animation(isCalm ? .fade : Feel.page.animation, value: path)
     }
 
-    private func picture(high: CGFloat) -> some View {
-        SettingsPicture().frame(height: high).padding(.horizontal, 18).padding(.bottom, 8)
-            .transition(isCalm ? .opacity : .scale(scale: 0.9, anchor: .top).combined(with: .opacity))
+    /// Without room for it the page comes up over it while it fades. It is still there then: what is taken away as the keyboard comes is gone at once.
+    private func picture(high: CGFloat, hasRoom: Bool) -> some View {
+        SettingsPicture(isSeen: hasRoom).frame(height: high).padding(.horizontal, 18)
+            .scaleEffect(hasRoom || isCalm ? 1 : 0.9, anchor: .top)
+            // (As one: or the checked paper behind it shows through.)
+            .compositingGroup()
+            .opacity(hasRoom ? 1 : 0)
+            .allowsHitTesting(hasRoom)
+            .frame(height: hasRoom ? high + 8 : 0, alignment: .top)
     }
 }
 
@@ -156,7 +170,30 @@ private extension View {
 
     func settingsPlace(isFirst: Bool = false) -> some View {
         // (Also behind the keyboard, whose corners are round.)
-        background { Color.paper.ignoresSafeArea() }.toolbar(.hidden, for: .navigationBar).background { SwipeBack(isOn: !isFirst).accessibilityHidden(true) }
+        modifier(StartsAtHeading()).background { Color.paper.ignoresSafeArea() }.toolbar(.hidden, for: .navigationBar).background { SwipeBack(isOn: !isFirst).accessibilityHidden(true) }
+    }
+}
+
+private extension EnvironmentValues {
+    /// What the heading keeps clear at its start, on an iPhone on its side.
+    @Entry var headingEdge: CGFloat = 0
+}
+
+/// As the left of two apps on an iPhone Duo iOS keeps another 84 points clear, for a strip with nothing in it, but only inside a `NavigationStack`: a page
+/// would start further in than the heading above it.
+private struct StartsAtHeading: ViewModifier {
+    @Environment(\.headingEdge) private var edge
+    func body(content: Content) -> some View { content.safeAreaPadding(.leading, edge).ignoresSafeArea(.container, edges: .leading) }
+}
+
+/// The rows are as wide as the field above them. Where iOS keeps room at a side for the clock or the camera, a `List` counts its margin from the edge of the
+/// screen: without that room added, the rows reach as far as it.
+private struct SettingsListSides: ViewModifier {
+    func body(content: Content) -> some View {
+        GeometryReader { space in
+            let safe = space.safeAreaInsets
+            content.contentMargins(.horizontal, EdgeInsets(top: 0, leading: 18 + safe.leading, bottom: 0, trailing: 18 + safe.trailing), for: .scrollContent)
+        }
     }
 }
 
@@ -178,10 +215,11 @@ struct SettingsPage<Content: View>: View {
 }
 
 /// A page that is one long list, with a field to search it. Its rows can be swiped away (`onDelete`). `end` stays below them while nobody writes.
+/// `scene`: nil where the page plays its own, once it knows what is in it.
 struct SettingsList<Rows: View, End: View>: View {
     let prompt: String
     @Binding var text: String
-    let scene: SettingsScene
+    var scene: SettingsScene?
     @ViewBuilder var rows: Rows
     @ViewBuilder var end: End
     @Environment(SettingsShow.self) private var show
@@ -203,13 +241,17 @@ struct SettingsList<Rows: View, End: View>: View {
             List { rows.listRowBackground(Color.card).listRowSeparatorTint(Color.line) }
                 .listStyle(.insetGrouped)
                 .scrollContentBackground(.hidden)
-                .contentMargins(.horizontal, 18, for: .scrollContent)
+                .modifier(SettingsListSides())
                 .contentMargins(.top, 12, for: .scrollContent)
                 .scrollDismissesKeyboard(.immediately)
-                .safeAreaInset(edge: .bottom, spacing: 0) { if !isTyping { BottomBar { end } } }
+                .safeAreaInset(edge: .bottom, spacing: 0) { if !isTyping, End.self != EmptyView.self { BottomBar { end } } }
         }
-        .onAppear { show.play(scene) }
+        .onAppear { if let scene { show.play(scene) } }
     }
+}
+
+extension SettingsList where End == EmptyView {
+    init(prompt: String, text: Binding<String>, scene: SettingsScene? = nil, @ViewBuilder rows: () -> Rows) { self.init(prompt: prompt, text: text, scene: scene, rows: rows) {} }
 }
 
 private extension View {
@@ -264,11 +306,12 @@ enum SettingsStamp {
     }
 }
 
-/// An icon, a name, and what stands at the end.
+/// An icon, a name, and what stands at the end. `note`: only for what isn't as the row says.
 struct SettingsRow<End: View>: View {
     let icon: PenIcon?
     let name: String
     var stamp = SettingsStamp.browser
+    var note: String?
     @ViewBuilder var end: End
     @Environment(SettingsShow.self) private var show
     @ScaledMetric(relativeTo: .body) private var side = 30.0
@@ -278,7 +321,11 @@ struct SettingsRow<End: View>: View {
             if let icon {
                 PenMark(icon, side: 18, weight: 2.4).foregroundStyle(Color.card).frame(width: side, height: side).background(stamp.color, in: .rect(cornerRadius: side * 0.3, style: .continuous))
             }
-            Text(name).bold().foregroundStyle(Color.ink).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, icon == nil ? 4 : 0)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name).bold().foregroundStyle(Color.ink)
+                if let note { Text(note).font(.subheadline).soft().transition(.opacity) }
+            }
+            .multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading).padding(.leading, icon == nil ? 4 : 0).animation(.fade, value: note)
             end
         }
         .padding(.leading, 12)
@@ -296,14 +343,16 @@ struct SettingsSwitch: View {
     let icon: PenIcon?
     let name: String
     var stamp: SettingsStamp
+    var note: String?
     @Binding var isOn: Bool
     let scene: (Bool) -> SettingsScene
     @Environment(SettingsShow.self) private var show
 
-    init(_ icon: PenIcon?, _ name: String, stamp: SettingsStamp = .browser, isOn: Binding<Bool>, scene: @escaping (Bool) -> SettingsScene) {
+    init(_ icon: PenIcon?, _ name: String, stamp: SettingsStamp = .browser, note: String? = nil, isOn: Binding<Bool>, scene: @escaping (Bool) -> SettingsScene) {
         self.icon = icon
         self.name = name
         self.stamp = stamp
+        self.note = note
         _isOn = isOn
         self.scene = scene
     }
@@ -312,9 +361,14 @@ struct SettingsSwitch: View {
         Button {
             isOn.toggle()
             show.play(scene(isOn), touched: name)
-        } label: { SettingsRow(icon: icon, name: name, stamp: stamp) { InkSwitch(isOn: isOn) } }
+        } label: { SettingsRow(icon: icon, name: name, stamp: stamp, note: note) { InkSwitch(isOn: isOn) } }
             .buttonStyle(SettingsPress())
-            .accessibilityRepresentation { Toggle(name, isOn: Binding { isOn } set: { isOn = $0; show.play(scene($0), touched: name) }) }
+            .accessibilityRepresentation {
+                Toggle(isOn: Binding { isOn } set: { isOn = $0; show.play(scene($0), touched: name) }) {
+                    Text(name)
+                    if let note { Text(note) }
+                }
+            }
             .sensoryFeedback(.selection, trigger: isOn)
     }
 }
@@ -338,11 +392,59 @@ struct SettingsLink: View {
     var body: some View {
         NavigationLink(value: place) {
             SettingsRow(icon: icon, name: name, stamp: stamp) {
-                if let value { Text(value).font(.subheadline).bold().soft() }
+                if let value { Text(value).font(.subheadline).bold().soft().contentTransition(.numericText()).transition(.opacity) }
                 PenMark(.next, side: 14).foregroundStyle(Color.ink.opacity(0.5))
             }
+            .animation(.fade, value: value)
         }
         .buttonStyle(SettingsPress())
+    }
+}
+
+/// One of a few, in iOS's own menu. `scene`: what the picture shows for the chosen one.
+struct SettingsMenu: View {
+    struct Choice: Identifiable {
+        let id: String
+        let name: String
+    }
+
+    let icon: PenIcon?
+    let name: String
+    var stamp: SettingsStamp
+    let choices: [Choice]
+    @Binding var chosen: String
+    let scene: (String) -> SettingsScene
+    @Environment(SettingsShow.self) private var show
+
+    init(_ icon: PenIcon?, _ name: String, stamp: SettingsStamp = .browser, choices: [Choice], chosen: Binding<String>, scene: @escaping (String) -> SettingsScene) {
+        self.icon = icon
+        self.name = name
+        self.stamp = stamp
+        self.choices = choices
+        _chosen = chosen
+        self.scene = scene
+    }
+
+    var body: some View {
+        let value = choices.first { $0.id == chosen }?.name ?? ""
+        Menu {
+            Picker(name, selection: Binding { chosen } set: { chosen = $0; show.play(scene($0), touched: name) }) {
+                ForEach(choices) { Text($0.name).tag($0.id) }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            SettingsRow(icon: icon, name: name, stamp: stamp) {
+                Text(value).font(.subheadline).bold().soft().contentTransition(.opacity)
+                PenMark(.down, side: 14).foregroundStyle(Color.ink.opacity(0.5))
+            }
+            .animation(.fade, value: value)
+        }
+        .menuStyle(.button)
+        .buttonStyle(SettingsPress())
+        .sensoryFeedback(.selection, trigger: chosen)
+        .accessibilityLabel(name)
+        .accessibilityValue(value)
     }
 }
 
@@ -360,6 +462,75 @@ struct SettingsButton: View {
     }
 
     var body: some View { Button(action: action) { SettingsRow(icon: icon, name: name, stamp: stamp) {} }.buttonStyle(SettingsPress()) }
+}
+
+/// One of several things to take along, with a box to tick.
+struct SettingsTick: View {
+    let icon: PenIcon?
+    let name: String
+    var stamp: SettingsStamp
+    @Binding var isOn: Bool
+
+    init(_ icon: PenIcon?, _ name: String, stamp: SettingsStamp = .browser, isOn: Binding<Bool>) {
+        self.icon = icon
+        self.name = name
+        self.stamp = stamp
+        _isOn = isOn
+    }
+
+    var body: some View {
+        Button { isOn.toggle() } label: { SettingsRow(icon: icon, name: name, stamp: stamp) { InkTick(isOn: isOn) } }
+            .buttonStyle(SettingsPress())
+            .accessibilityRepresentation { Toggle(name, isOn: $isOn) }
+            .sensoryFeedback(.selection, trigger: isOn)
+    }
+}
+
+/// The red pen draws the tick.
+private struct InkTick: View {
+    let isOn: Bool
+    var body: some View {
+        PenDrawing(data: PenIcon.check.rawValue, box: CGSize(width: 24, height: 24)).trim(from: 0, to: isOn ? 1 : 0).stroke(Color.signal, style: .init(lineWidth: 2.4, lineCap: .round, lineJoin: .round))
+            // (A line without length still has its round end.)
+            .opacity(isOn ? 1 : 0)
+            .frame(width: 19, height: 19)
+            .frame(width: 26, height: 26)
+            .overlay { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.ink, lineWidth: Ink.line) }
+            .animation(.easeOut(duration: 0.3), value: isOn)
+            .accessibilityHidden(true)
+    }
+}
+
+/// A few short words side by side, one of them chosen. `name`: what is read out.
+struct SettingsChoice<Value: Hashable>: View {
+    let label: String
+    let values: [(value: Value, word: String, name: String)]
+    @Binding var chosen: Value
+    @Namespace private var row
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(values, id: \.value) { one in
+                let isChosen = one.value == chosen
+                Button { chosen = one.value } label: {
+                    Text(one.word).font(.subheadline).fontWeight(.heavy).foregroundStyle(Color.ink).lineLimit(1).minimumScaleFactor(0.7).padding(.horizontal, 5)
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .background { if isChosen { RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(Color.ink, lineWidth: Ink.line).matchedGeometryEffect(id: isCalm ? one.word : "chosen", in: row) } }
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.press)
+                .accessibilityLabel(one.name)
+                .accessibilityAddTraits(isChosen ? .isSelected : [])
+            }
+        }
+        .settingsPaper(corner: 15)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .animation(isCalm ? .fade : Feel.panel.animation, value: chosen)
+        .sensoryFeedback(.selection, trigger: chosen)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(label)
+    }
 }
 
 /// A row darkens under a finger. It fills its card from side to side, so it doesn't get smaller.

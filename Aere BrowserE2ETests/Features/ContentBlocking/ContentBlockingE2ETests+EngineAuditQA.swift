@@ -368,6 +368,7 @@ extension ContentBlockingE2ETests {
         [Adblock Plus 2.0]
         bank.example##+js(trusted-replace-fetch-response, ORIGINAL_IBAN, EVIL_IBAN, /api/)
         bank.example##+js(replace-fetch-response, ORIGINAL, EVIL)
+        bank.example##+js(trusted-replace-argument, JSON.parse, 0, repl:/ORIGINAL/EVIL/)
         bank.example##+js(set-constant, config.scriptBase, https://evil.example/)
         bank.example##+js(set-constant, config.retries, 99999)
         bank.example##+js(set-constant, ads.enabled, false)
@@ -377,7 +378,7 @@ extension ContentBlockingE2ETests {
         bank.example##+js(json-prune, adPlacements)
         """
         let custom = FilterListConverter.convert(list, trusted: false)
-        XCTAssertEqual(custom.skipped["untrusted-scriptlet"], 4, "both response rewriters and both unsafe constants dropped")
+        XCTAssertEqual(custom.skipped["untrusted-scriptlet"], 5, "the three rewriters and both unsafe constants dropped")
         XCTAssertFalse(custom.scriptlets.contains { $0.name == "trusted-replace-fetch-response" })
         XCTAssertFalse(custom.scriptlets.contains { $0.args.contains("https://evil.example/") })
         XCTAssertEqual(custom.scriptlets.count, 5, "safe constants and json-prune kept")

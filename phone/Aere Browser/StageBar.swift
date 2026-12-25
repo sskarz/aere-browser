@@ -24,9 +24,10 @@ struct TheBar: View {
         // iOS's box for Find in Page stands where the bar is.
         let isAway = model.isFinding && kind != .search
         ZStack(alignment: .bottom) {
-            if kind == .address || kind == .name { AddressFace(isName: kind == .name).frame(width: frame.width, height: frame.height).modifier(Grounded()).transition(face) }
-            if kind == .tabs { SpacesRow(width: frame.width).frame(width: frame.width, height: frame.height).modifier(Grounded()).transition(face) }
+            if kind == .address || kind == .name { WithListening(isOn: layout.isListening && kind == .address) { AddressFace(isName: kind == .name).frame(height: kind == .name ? frame.height : StageLayout.bar) }.frame(width: frame.width).modifier(Grounded()).transition(face) }
+            if kind == .tabs { WithListening(isOn: layout.isListening) { SpacesRow(width: frame.width).frame(height: StageLayout.tabsBar) }.frame(width: frame.width).modifier(Grounded()).transition(face) }
             if kind == .menu { MenuFace(most: layout.mostMenu).frame(width: frame.width).modifier(Grounded()).transition(face) }
+            if kind == .space { SpaceFace(most: frame.height).frame(width: frame.width).modifier(Grounded()).transition(face) }
             // It is there at once, on paper of its own: the address would shine through it while it goes.
             if kind == .search { SearchFace(most: frame.maxY - layout.searchTop).frame(width: frame.width).background(Color.card).modifier(Grounded()).transition(isCalm ? .opacity : .asymmetric(insertion: .identity, removal: face)) }
         }
@@ -58,6 +59,18 @@ private struct Grounded: ViewModifier {
 
 // MARK: - The address
 
+/// Above what is there, a page that is read aloud. The rest stays where it is.
+private struct WithListening<Content: View>: View {
+    let isOn: Bool
+    @ViewBuilder let content: Content
+    var body: some View {
+        VStack(spacing: 0) {
+            if isOn { ListenRow().frame(height: StageLayout.listen).transition(.opacity) }
+            content
+        }
+    }
+}
+
 private struct AddressFace: View {
     let isName: Bool
     @Environment(BrowserModel.self) private var model
@@ -70,7 +83,7 @@ private struct AddressFace: View {
         HStack(spacing: 0) {
             Button { model.pressTabs() } label: {
                 // Beside the page they are a sidebar: this puts it away, and brings it back.
-                ZStack { if model.isWide { PenMark(.sidebar, side: 24).transition(.opacity) } else { TabsMark(url: page?.url, isLoading: isLoading, side: 27).transition(.opacity) } }.frame(width: 52, height: 52).motion(value: model.isWide)
+                ZStack { if model.isWide { PenMark(.sidebar, side: 24).transition(.opacity) } else { TabsMark(url: page?.url, isLoading: isLoading || page?.translation.state == .translating, side: 27).transition(.opacity) } }.frame(width: 52, height: 52).motion(value: model.isWide)
             }
                 .buttonStyle(.press).disabled(model.isWide && page == nil).accessibilityLabel(model.tabsName).modifier(Folded(isFolded: !hasButtons))
             Button { if let page, isName { page.stopReading() } else { model.search() } } label: {
@@ -124,7 +137,7 @@ private struct PageAddress: View {
     }
 }
 
-/// The site on screen, and the way to all the others. While its page comes the pen goes round.
+/// The site on screen, and the way to all the others. While its page comes, or is translated, the pen goes round.
 struct TabsMark: View {
     let url: URL?
     let isLoading: Bool
@@ -157,16 +170,42 @@ struct SpacesRow: View {
             Menu {
                 Button("Settings", systemImage: "gearshape") { model.sheet = .settings }
                 Button("History", systemImage: "clock") { model.sheet = .history }
-                Button("New Feed Folder", systemImage: "dot.radiowaves.up.forward") { model.sheet = .feed }
+                Button("New Space", systemImage: "plus.square.on.square") { model.newSpace() }
+                if !model.sidebar.isPrivate { Button("New Feed Folder", systemImage: "dot.radiowaves.up.forward") { model.sheet = .feed } }
                 if model.canSort { Button("Sort Tabs", systemImage: "wand.and.stars") { model.sortTabs() } }
             } label: { PenMark(.gear).foregroundStyle(Color.ink).frame(width: 46, height: 48).contentShape(.rect) }
                 .accessibilityLabel("Settings and more")
             Switcher(width: max(40, width - 100))
-            Button { model.newTab() } label: { PenMark(.plus, weight: 2.6).frame(width: 46, height: 48) }.buttonStyle(.press).accessibilityLabel("New Tab")
+            NewTabButton()
         }
         .padding(.horizontal, 4)
         .foregroundStyle(Color.ink)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+}
+
+/// Held, it has private tabs, and the tabs that were closed or put away.
+private struct NewTabButton: View {
+    @Environment(BrowserModel.self) private var model
+
+    var body: some View {
+        let closed = model.sidebar.closed
+        Menu {
+            Button("New Private Tab", systemImage: "theatermasks") { model.newPrivateTab() }
+            if !closed.isEmpty {
+                Section("Closed") {
+                    rows(closed.prefix(8))
+                    if closed.count > 8 { Menu("More") { rows(closed.dropFirst(8)) } }
+                }
+            }
+        } label: { PenMark(.plus, weight: 2.6).foregroundStyle(Color.ink).frame(width: 46, height: 48).contentShape(.rect) } primaryAction: { model.newTab() }
+        .menuStyle(.button)
+        .buttonStyle(.press)
+        .accessibilityLabel("New Tab")
+    }
+
+    private func rows(_ tabs: ArraySlice<PhoneClosed>) -> some View {
+        ForEach(tabs) { tab in Button { model.reopen(tab.id) } label: { Label { Text(tab.title).lineLimit(1) } icon: { model.menuIcon(for: tab.url) } } }
     }
 }
 
@@ -211,6 +250,7 @@ private struct SpaceTile: View {
     let most: CGFloat
     let go: () -> Void
     @State private var name: CGFloat = 40
+    @Environment(BrowserModel.self) private var model
     @ScaledMetric(relativeTo: .callout) private var size = 16.0
     @Environment(\.phoneScheme) private var phone
 
@@ -231,6 +271,13 @@ private struct SpaceTile: View {
         }
         .buttonStyle(.press)
         .background { Text(space.name).font(.system(size: size, weight: .heavy, design: .rounded)).lineLimit(1).fixedSize().hidden().onGeometryChange(for: CGFloat.self) { $0.size.width } action: { name = $0 } }
+        .contextMenu {
+            if model.sidebar.isPrivate(space: space.id) { Button("Close Private Tabs", systemImage: "xmark") { model.closePrivateTabs() } } else {
+                Button("Edit Space", systemImage: "pencil") { model.editSpace(space.id) }
+                Button("New Space", systemImage: "plus.square.on.square") { model.newSpace() }
+                if model.sidebar.keptSpaces.count > 1 { Button("Delete Space", systemImage: "trash", role: .destructive) { model.deletingSpace = space } }
+            }
+        }
         .id(space.id)
         .accessibilityLabel(space.name)
         .accessibilityAddTraits(amount > 0.5 ? .isSelected : [])
@@ -240,12 +287,92 @@ private struct SpaceTile: View {
 /// Its icon. One that has none shows its first letter: nobody has to know it by its color.
 private struct SpaceMark: View {
     let space: PhoneSpace
+    /// While it is being written.
+    var name: String?
     var body: some View {
         switch space.look.icon {
         case .symbol(let name): Image(systemName: name).font(.system(size: 17, weight: .bold))
         case .emoji(let text): Text(text).font(.system(size: 19))
-        case nil: Text(String(space.name.prefix(1)).uppercased()).font(.system(size: 19, weight: .bold, design: .serif).italic())
+        case nil: Text(String((name ?? space.name).prefix(1)).uppercased()).font(.system(size: 19, weight: .bold, design: .serif).italic())
         }
+    }
+}
+
+/// A Space's name, color and icon. The whole phone shows at once what is chosen.
+private struct SpaceFace: View {
+    /// As high as it may be: on a phone on its side, with the keyboard, it scrolls.
+    let most: CGFloat
+    @FocusState private var isWriting: Bool
+    @Environment(BrowserModel.self) private var model
+    @Environment(BrowserStage.self) private var stage
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 2) {
+                if let space = model.editing.flatMap(model.sidebar.space) {
+                    name(space)
+                    HStack(spacing: 0) { ForEach(PhoneSpaceColor.allCases) { swatch($0, space) } }
+                    HStack(spacing: 0) { ForEach(PhoneSpace.icons, id: \.self) { icon($0, space) } }
+                }
+            }
+            .padding(8)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stage.editHeight = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollIndicators(.hidden)
+        .frame(height: max(0, most))
+        .onAppear { isWriting = model.isNewSpace }
+    }
+
+    private func name(_ space: PhoneSpace) -> some View {
+        @Bindable var model = model
+        let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
+        return HStack(spacing: 11) {
+            SpaceMark(space: space, name: model.editingName.isEmpty ? nil : model.editingName).foregroundStyle(Color.ink).frame(width: 42, height: 40)
+                .modifier(SpaceInk(look: space.look))
+                .background { SpacePaper(look: space.look).clipShape(shape) }
+                .overlay { InkOutline(corner: 13) }
+                .accessibilityHidden(true)
+            TextField("Name", text: $model.editingName, prompt: Text("Name").foregroundStyle(Color.inkSoft))
+                .font(.title3.weight(.semibold)).autocorrectionDisabled().textInputAutocapitalization(.words).submitLabel(.done)
+                .focused($isWriting)
+                .onSubmit { model.leaveSearch() }
+                .frame(minHeight: 52)
+            Button { model.leaveSearch() } label: { PenMark(.check, weight: 2.8).frame(width: 46, height: 48) }.buttonStyle(.press).accessibilityLabel("Done")
+        }
+        .padding(.leading, 6)
+    }
+
+    private func swatch(_ paint: PhoneSpaceColor, _ space: PhoneSpace) -> some View {
+        let isOn = space.paint == paint
+        return Button { model.browser.change { $0.paintSpace(space.id, paint) } } label: {
+            SpacePaper(look: paint.look).clipShape(.circle)
+                .overlay { Circle().strokeBorder(Color.ink.opacity(0.14), lineWidth: 1.5) }
+                .overlay { InkOutline(corner: 14).opacity(isOn ? 1 : 0) }
+                .frame(width: 28, height: 28)
+                .frame(maxWidth: .infinity, minHeight: 46)
+                .contentShape(.rect)
+        }
+        .buttonStyle(InkPress(scale: 0.86))
+        .animation(.fade, value: isOn)
+        .accessibilityLabel(paint.name)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+
+    /// The one it has, pressed again, goes: then its first letter stands there.
+    private func icon(_ name: String, _ space: PhoneSpace) -> some View {
+        let isOn = space.look.icon == .symbol(name)
+        return Button { model.browser.change { $0.setIcon(isOn ? nil : name, ofSpace: space.id) } } label: {
+            Image(systemName: name).font(.system(size: 17, weight: .bold)).foregroundStyle(Color.ink)
+                .frame(width: 34, height: 34)
+                .overlay { InkOutline(corner: 11).opacity(isOn ? 1 : 0) }
+                .frame(maxWidth: .infinity, minHeight: 46)
+                .contentShape(.rect)
+        }
+        .buttonStyle(InkPress(scale: 0.86))
+        .animation(.fade, value: isOn)
+        .accessibilityLabel(PhoneSpace.iconName(name))
+        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
 
@@ -299,6 +426,7 @@ private struct MenuFace: View {
     let most: CGFloat
     @Environment(BrowserModel.self) private var model
     @Environment(BrowserStage.self) private var stage
+    @Environment(\.dynamicTypeSize) private var letters
 
     var body: some View {
         ScrollView { rows }.scrollBounceBehavior(.basedOnSize).scrollIndicators(.hidden).frame(height: max(0, min(stage.menuHeight, most)))
@@ -309,11 +437,22 @@ private struct MenuFace: View {
             if let page = model.page {
                 HStack(spacing: 0) {
                     row("Back", .back) { model.back() }.disabled(!model.canGoBack)
-                    if page.canGoForward { Button { act { page.web.goForward() } } label: { PenMark(.forward).frame(width: 52, height: 50) }.buttonStyle(.press).accessibilityLabel("Forward") }
+                    if page.canGoForward { Button { act { page.closeReader(); page.web.goForward() } } label: { PenMark(.forward).frame(width: 52, height: 50) }.buttonStyle(.press).accessibilityLabel("Forward") }
                 }
                 row("Reload", .reload) { page.reload() }
                 if page.url != nil, page.problem == nil { row("Find in Page", .find) { model.screen = .page; page.find() } }
-                if let item = model.sidebar[page.id], item.section == .today, item.url != nil { row("Pin", .pin) { model.browser.change { $0.pin(item.id) } } }
+                if page.problem == nil, page.hasArticle || page.reader != nil {
+                    Button { act { if page.reader == nil { page.openReader() } else { page.closeReader() } } } label: { line("Reader", .reader).overlay(alignment: .trailing) { if page.reader != nil { PenMark(.check, side: 19).padding(.trailing, 12) } } }
+                        .buttonStyle(.pressRow)
+                        .accessibilityAddTraits(page.reader != nil ? .isSelected : [])
+                }
+                if page.url != nil, page.problem == nil, !page.isFile { row(model.listener.tab == page.id ? "Stop Listening" : "Listen to Page", .speaker) { model.listen() } }
+                if page.problem == nil, page.translation.state != .original { row(page.translation.state == .translating ? "Stop Translating" : "Show Original", .translate) { page.translation.stop() } } else if page.problem == nil, let language = page.translation.offer {
+                    row("Translate to \(language)", .translate) { page.translation.start() }
+                }
+                if page.url != nil, page.problem == nil, !page.isFile { textSize(page) }
+                if page.video == .heard || page.video == .silent { row("Small Video Window", .small) { page.shrinkVideo() } }
+                if let item = model.sidebar[page.id], item.section == .today, item.url != nil, !model.sidebar.isPrivate(item) { row("Pin", .pin) { model.browser.change { $0.pin(item.id) } } }
                 if let url = page.url { row("Share", .share) { model.share(url) } }
                 if model.canBeDesktop {
                     Button { act { model.wantsDesktop.toggle() } } label: {
@@ -324,12 +463,54 @@ private struct MenuFace: View {
                 }
                 Menu {
                     if let url = page.url { Button("Copy Address", systemImage: "link") { act { UIPasteboard.general.url = url; model.say("Address copied") } } }
+                    if page.url != nil, page.problem == nil {
+                        Button("Save as PDF", systemImage: "doc") { act { page.savePDF() } }
+                        Button("Print", systemImage: "printer") { act { page.printPage() } }
+                    }
                     if let item = model.sidebar[page.id] { TabActions(item: item) { model.leaveSearch() } }
+                    if PhonePageRules.isSite(page.url) {
+                        Section(PhonePageRules.shownHost(page.url)) {
+                            if model.browser.blocking.isOn { Toggle("Block Ads Here", isOn: Binding { model.blocksAds(on: page) } set: { blocks in act { model.setBlocksAds(blocks, on: page) } }) }
+                            Toggle("Reject Cookie Banners Here", isOn: Binding { model.rejectsBanners(on: page) } set: { rejects in act { model.setRejectsBanners(rejects, on: page) } })
+                        }
+                    }
                 } label: { line("More", .more).foregroundStyle(Color.ink) }
             }
         }
         .padding(7)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stage.menuHeight = $0 }
+    }
+
+    /// The menu stays: the text behind it shows what was chosen. The number in the middle brings back the site's own.
+    private func textSize(_ page: TabPage) -> some View {
+        // With the largest letters the two buttons have a line of their own.
+        let isLarge = letters.isAccessibilitySize
+        return (isLarge ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))) {
+            Button { page.stepText(0) } label: {
+                HStack(spacing: 13) {
+                    PenMark(.letters)
+                    Text("Text").fontWeight(.bold)
+                    Text("\(page.textSize)%").fontWeight(.semibold).monospacedDigit().contentTransition(.numericText()).soft()
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .padding(.leading, 12)
+                .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.pressRow)
+            .accessibilityLabel("Text Size")
+            .accessibilityValue("\(page.textSize) percent")
+            .accessibilityAdjustableAction { page.stepText($0 == .increment ? 1 : -1) }
+            HStack(spacing: 0) {
+                Button { page.stepText(-1) } label: { Text("A").font(.system(size: isLarge ? 26 : 15, weight: .bold, design: .serif)).frame(width: isLarge ? 70 : 46, height: 50).contentShape(.rect) }
+                    .buttonStyle(.press).disabled(!page.canShrinkText).accessibilityLabel("Smaller Text")
+                Button { page.stepText(1) } label: { Text("A").font(.system(size: isLarge ? 42 : 24, weight: .bold, design: .serif)).frame(width: isLarge ? 70 : 46, height: 50).contentShape(.rect) }
+                    .buttonStyle(.press).disabled(!page.canGrowText).accessibilityLabel("Larger Text")
+            }
+            .padding(.leading, isLarge ? 56 : 0)
+        }
+        .animation(.fade, value: page.textSize)
     }
 
     private func act(_ action: () -> Void) {
@@ -342,7 +523,7 @@ private struct MenuFace: View {
     private func line(_ name: String, _ icon: PenIcon) -> some View {
         HStack(spacing: 13) {
             PenMark(icon)
-            Text(name).fontWeight(.bold).lineLimit(2)
+            Text(name).fontWeight(.bold).lineLimit(letters.isAccessibilitySize ? 3 : 2).minimumScaleFactor(0.8)
         }
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)

@@ -10,6 +10,7 @@ import AereBrowserKit
 import Foundation
 import Network
 import Observation
+import SwiftUI
 import UIKit
 import WebKit
 
@@ -17,8 +18,8 @@ import WebKit
 final class BrowserModel {
     static let shared = BrowserModel()
 
-    /// The search and the menu come up over one of the other two (`isLifted`).
-    enum Screen: Equatable { case page, tabs, search, menu }
+    /// The search, the menu and what a Space looks like (`editing`) come up over one of the other two (`isLifted`).
+    enum Screen: Equatable { case page, tabs, search, menu, space }
     enum Sheet: String, Identifiable {
         case settings, history, join, feed
         var id: Self { self }
@@ -41,17 +42,26 @@ final class BrowserModel {
             if screen == .page || screen == .tabs { under = screen }
             // The keyboard goes at once, in one movement: the field is still there while the search fades, and would hold it until then.
             // (Not in `willSet`: SwiftUI draws while the keyboard is let go, and would never hear that this is another screen.)
-            if oldValue == .search, screen != .search { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+            if oldValue == .space, screen != .space { keepSpaceName() }
+            if oldValue == .search && screen != .search || oldValue == .space && screen != .space { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
         }
     }
     /// What the search or the menu is over, and goes back to.
     private var under = Screen.page
     /// During a search only the list beside it opens Settings: the search is over then.
-    var sheet: Sheet? { didSet { if sheet == .settings, screen == .search { leaveSearch() } } }
+    var sheet: Sheet? { didSet { if sheet == .settings, screen == .search || screen == .space { leaveSearch() } } }
     /// A file that arrived, to be kept or sent on.
     var file: DownloadedFile?
     /// A pinned tab, Favorite or folder, while the person is asked whether it may go from the Macs too.
     var deleting: PhoneItem?
+    /// The same with a Space.
+    var deletingSpace: PhoneSpace?
+    /// The Space that gets another name, color or icon. Its name is written down when the person is done.
+    private(set) var editing: UUID?
+    var editingName = ""
+    @ObservationIgnored private var keptName = ""
+    /// It was just made: the keyboard is there for its name.
+    private(set) var isNewSpace = false
     /// A tab or folder that gets another name. Here, since the list it was pressed in goes when the phone is opened or closed.
     var renaming: PhoneItem?
     /// It is a folder that was just made: the box asks for its first name.
@@ -72,13 +82,16 @@ final class BrowserModel {
 
     @ObservationIgnored private(set) var firstRun: BrowserFirstRun?
     @ObservationIgnored let downloads: PageDownloads
+    /// Reads a page aloud, whatever tab is on screen.
+    let listener = PageListener()
+    @ObservationIgnored let textSizes: TextSizes
     /// Files that arrived while something else was in front.
     @ObservationIgnored private var waiting: [DownloadedFile] = []
     @ObservationIgnored private var showing: Task<Void, Never>?
     /// A page's own box would be seen: it is on screen with nothing before it.
     var canAsk: Bool { !isBusy && !isOnTabs }
     /// The person writes, or has something open. (A page's own box: `isFree`.)
-    private var isBusy: Bool { screen == .search || screen == .menu || sheet != nil || file != nil || deleting != nil || renaming != nil }
+    private var isBusy: Bool { screen == .search || screen == .menu || screen == .space || sheet != nil || file != nil || deleting != nil || deletingSpace != nil || renaming != nil }
     /// Something new may come up by itself.
     var isFree: Bool { !isBusy && page?.question == nil && firstRun?.run == nil }
 
@@ -121,10 +134,16 @@ final class BrowserModel {
     @ObservationIgnored private var openers: [UUID: UUID] = [:]
     @ObservationIgnored private let network = NWPathMonitor()
     @ObservationIgnored private var noteTimer: Task<Void, Never>?
+    @ObservationIgnored private var privateData: WKWebsiteDataStore?
+    @ObservationIgnored private var cover: UIWindow?
+    /// How private tabs were left whose pages aren't ready.
+    @ObservationIgnored private var privatePlaces: [UUID: Data] = [:]
+    /// For `turnVideos`.
+    @ObservationIgnored private var lastShown: UUID?
     @ObservationIgnored private var asking: Task<Void, Never>?
     @ObservationIgnored private var extraTime = UIBackgroundTaskIdentifier.invalid
 
-    private static let askedKey = "browser.lookedForSync", sidebarKey = "browser.showsSidebar", desktopKey = "browser.wantsDesktop", pullKey = "browser.knowsPull", noMacKey = "browser.hasNoMac"
+    private static let askedKey = "browser.lookedForSync", sidebarKey = "browser.showsSidebar", desktopKey = "browser.wantsDesktop", pullKey = "browser.knowsPull", noMacKey = "browser.hasNoMac", putAwayKey = "browser.saidPutAway", smallVideoKey = "browser.smallVideo"
     /// More pages than this at once and iOS starts to end them by itself.
     private static let mostPages = 6
 
@@ -147,6 +166,7 @@ final class BrowserModel {
         let folder = URL.applicationSupportDirectory.appending(path: "Aere Browser", directoryHint: .isDirectory)
         browser = PhoneBrowser(folder: folder, phoneName: UIDevice.current.name, machine: machine)
         #endif
+        textSizes = TextSizes(isDemo: isDemo)
         downloads = PageDownloads(folder: folder.appending(path: "Arrived", directoryHint: .isDirectory))
         showsSidebar = !isDemo && UserDefaults.standard.bool(forKey: Self.sidebarKey)
         knowsPull = !isDemo && UserDefaults.standard.bool(forKey: Self.pullKey)
@@ -155,6 +175,7 @@ final class BrowserModel {
         if sidebar.selected != nil { screen = .page }
         under = screen
         downloads.model = self
+        listener.isEmpty = { [weak self] in self?.say("There is no text to read here") }
         waiting = downloads.arrived()
         network.pathUpdateHandler = { [weak self] _ in MainActor.assumeIsolated { self?.networkChanged() } }
         network.start(queue: .main)
@@ -164,6 +185,13 @@ final class BrowserModel {
         }
         NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.rest(but: 1) }
+        }
+        // (Not with SwiftUI's own word for it, which may come after iOS took its picture for the app switcher.)
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.coverPrivate() }
+        }
+        NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.uncoverPrivate() }
         }
         showSelected()
         // (Started by iOS before the phone was unlocked, it can't tell what is there.)
@@ -180,6 +208,7 @@ final class BrowserModel {
     func wake() {
         endExtraTime()
         browser.wake()
+        putAwayOldTabs()
         // iOS may have ended the page while the app was away.
         page?.showAgain()
         loadWaitingPages()
@@ -188,7 +217,10 @@ final class BrowserModel {
             // As the Mac does: a push that says "something is new" doesn't always come.
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(300))
-                if !Task.isCancelled { self?.browser.wake() }
+                if !Task.isCancelled {
+                    self?.browser.wake()
+                    self?.putAwayOldTabs()
+                }
             }
         }
         lookForMacOnce()
@@ -197,6 +229,7 @@ final class BrowserModel {
     /// What was just changed gets the time to be kept and to go out.
     func leave() {
         asking?.cancel()
+        if screen == .space { keepSpaceName() }
         endExtraTime()
         let time = UIApplication.shared.beginBackgroundTask { [weak self] in self?.endExtraTime() }
         extraTime = time
@@ -222,6 +255,9 @@ final class BrowserModel {
 
     /// They were on the first run's page, and the person went on without them. Settings still has them.
     func declineSpaces() { UserDefaults.standard.set(true, forKey: Self.askedKey) }
+
+    /// A video goes on in iOS's small window when the person goes to another tab, as on the Mac.
+    var hasSmallVideo = UserDefaults.standard.object(forKey: BrowserModel.smallVideoKey) as? Bool ?? true { didSet { UserDefaults.standard.set(hasSmallVideo, forKey: Self.smallVideoKey) } }
 
     /// "I Don't Use a Mac": then nothing on screen speaks of one. Settings does, and Spaces that turn up are still offered once.
     var hasNoMac = UserDefaults.standard.bool(forKey: BrowserModel.noMacKey) { didSet { UserDefaults.standard.set(hasNoMac, forKey: Self.noMacKey) } }
@@ -351,6 +387,44 @@ final class BrowserModel {
         screen = .search
     }
 
+    /// Private tabs have a Space of their own (`PhonePrivate`).
+    func newPrivateTab() {
+        browser.change { $0.openPrivate() }
+        showSelected()
+        newTab()
+    }
+
+    /// Over private tabs while the app is away, and over whatever is in front of them.
+    private func coverPrivate() {
+        guard cover == nil, sidebar.isPrivate, let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = .alert + 1
+        window.rootViewController = UIHostingController(rootView: PrivateCover(look: sidebar.space.look))
+        window.isHidden = false
+        window.layoutIfNeeded()
+        cover = window
+    }
+
+    private func uncoverPrivate() {
+        guard let window = cover else { return }
+        cover = nil
+        UIView.animate(withDuration: 0.2) { window.alpha = 0 } completion: { _ in window.isHidden = true }
+    }
+
+    func closePrivateTabs() {
+        browser.change { $0.closePrivate() }
+        tidyPages()
+    }
+
+    /// Cookies and sign-ins of a profile. Private ones are only in memory, and gone with the last private tab.
+    func websiteData(for website: UUID) -> WKWebsiteDataStore {
+        guard sidebar.isPrivate(website: website) else { return WKWebsiteDataStore(forIdentifier: website) }
+        if let privateData { return privateData }
+        let new = WKWebsiteDataStore.nonPersistent()
+        privateData = new
+        return new
+    }
+
     /// The address in the bar was pressed.
     func search() {
         searchesIn = page?.id
@@ -360,7 +434,17 @@ final class BrowserModel {
     /// Back to what the search, or the menu, was over.
     func leaveSearch() { screen = page == nil ? .tabs : under }
 
-    func pressMenu() { screen = screen == .menu ? under : .menu }
+    /// Reads the page aloud, or ends that.
+    func listen() {
+        guard let page, let item = sidebar[page.id] else { return }
+        if listener.tab == page.id { listener.stop() } else { listener.start(page, title: name(of: item), isPrivate: sidebar.isPrivate(item)) }
+    }
+
+    func pressMenu() {
+        page?.lookForArticle()
+        page?.translation.look()
+        screen = screen == .menu ? under : .menu
+    }
 
     func go(to space: UUID) {
         // (They may be there only because no page was. The next Space's page doesn't take them away from under the finger.)
@@ -371,16 +455,49 @@ final class BrowserModel {
         if isWide { screen = page == nil ? .tabs : .page }
     }
 
+    func editSpace(_ id: UUID) { edit(id, isNew: false) }
+
+    /// It is there at once, and the whole phone has its color.
+    func newSpace() {
+        if isBesideTabs { showsSidebar = true }
+        let id = browser.change { $0.makeSpace() }
+        showSelected()
+        // (It has no page to go back to.)
+        screen = .tabs
+        edit(id, isNew: true)
+    }
+
+    private func edit(_ id: UUID, isNew: Bool) {
+        if id != sidebar.current { go(to: id) }
+        guard let space = sidebar.space(id) else { return }
+        (editing, editingName, isNewSpace) = (id, isNew ? "" : space.name, isNew)
+        keptName = editingName
+        screen = .space
+    }
+
+    /// Only one the person wrote: a Mac may have given it another one meanwhile.
+    private func keepSpaceName() {
+        guard let editing, !editingName.isEmpty, editingName != keptName else { return }
+        keptName = editingName
+        browser.change { $0.renameSpace(editing, to: editingName) }
+    }
+
+    func deleteSpace(_ id: UUID) {
+        dismissNote()
+        browser.change { $0.deleteSpace(id) }
+        tidyPages()
+    }
+
     /// Back: in the page, then to the page that opened this one.
     func back() {
         guard let page else { return }
-        if page.hasPageBehindProblem { page.leaveProblem() } else if page.canGoBack { page.web.goBack() } else if let opener = page.opener, sidebar[opener] != nil {
+        if page.reader != nil, page.problem == nil { page.closeReader() } else if page.hasPageBehindProblem { page.leaveProblem() } else if page.canGoBack { page.web.goBack() } else if let opener = page.opener, sidebar[opener] != nil {
             let id = page.id
             show(opener)
             close(id)
         }
     }
-    var canGoBack: Bool { page.map { $0.hasPageBehindProblem || $0.canGoBack || $0.opener.map { sidebar[$0] != nil } == true } ?? false }
+    var canGoBack: Bool { page.map { $0.reader != nil && $0.problem == nil || $0.hasPageBehindProblem || $0.canGoBack || $0.opener.map { sidebar[$0] != nil } == true } ?? false }
 
     func close(_ id: UUID) {
         let item = sidebar[id]
@@ -389,9 +506,10 @@ final class BrowserModel {
         forget(id)
     }
 
-    /// Only a file came: there is nothing to put back.
+    /// Only a file came, or the page closed its own window: there is nothing to put back.
     func closeEmpty(_ id: UUID) {
         close(id)
+        browser.change { $0.forgetClosed([id]) }
         dismissNote()
     }
 
@@ -423,6 +541,7 @@ final class BrowserModel {
     /// Undo brings all of it back, and what was being read onto the screen again, where it was.
     private func closed(_ words: String? = nil, _ work: (inout PhoneSidebar) -> [PhoneItem]) {
         let read = sidebar.space.selected, opener = read.flatMap { openers[$0] }, was = sidebar.items
+        let hidden = Set(was.filter { sidebar.isPrivate($0) }.map(\.id))
         let gone = browser.change(work)
         // How far each was scrolled and what is behind Back: gone with the tab, unless it comes back.
         let places = gone.compactMap { item -> (id: UUID, state: Data, address: URL?, website: UUID)? in
@@ -431,10 +550,12 @@ final class BrowserModel {
             return state.map { (item.id, $0, item.address, website) }
         }
         gone.forEach { forget($0.id) }
-        if sidebar.space.selected != read { showSelected() }
+        if sidebar.space.selected != read || !hidden.isEmpty { showSelected() }
         if sidebar.selected == nil, screen == .page || screen == .menu { screen = .tabs }
         let count = gone.count { $0.kind == .tab }
         guard count > 0 else { return }
+        // (A private tab is gone for good.)
+        guard !gone.contains(where: { hidden.contains($0.id) }) else { return dismissNote() }
         say(words ?? (count == 1 ? "Closed 1 tab" : "Closed \(count) tabs"), button: "Undo") { [weak self] in
             guard let self else { return }
             browser.change { $0.putBack(gone, was: was) }
@@ -442,6 +563,40 @@ final class BrowserModel {
             guard let read, sidebar[read] != nil, gone.contains(where: { $0.id == read }) else { return }
             openers[read] = opener
             show(read)
+        }
+    }
+
+    /// One that was closed, or put away.
+    func reopen(_ id: UUID) {
+        browser.change { $0.reopen(id) }
+        showSelected()
+        screen = .page
+    }
+
+    /// What nobody used for as long as Settings says (`PhoneClosed`). As on the Mac, a page that plays or listens stays.
+    private func putAwayOldTabs() {
+        guard !isDemo else { return }
+        browser.change {
+            $0.stillShown()
+            $0.forgetOldClosed()
+        }
+        let old = browser.unusedTabs()
+        guard !old.isEmpty else { return }
+        Task { [weak self] in
+            var ids = Set<UUID>()
+            for item in old {
+                let page = self?.pages[item.id]
+                if await page?.isBusy != true { ids.insert(item.id) }
+            }
+            guard let self else { return }
+            // (It took a moment: what was used meanwhile stays too.)
+            ids.formIntersection(browser.unusedTabs().map(\.id))
+            let gone = browser.change { $0.putAway(ids) }
+            gone.forEach { forget($0.id) }
+            guard !gone.isEmpty, note == nil, !UserDefaults.standard.bool(forKey: Self.putAwayKey) else { return }
+            // Once: from then on the person knows where they are.
+            UserDefaults.standard.set(true, forKey: Self.putAwayKey)
+            say("Old tabs are put away", detail: "Hold + to get one back")
         }
     }
 
@@ -506,11 +661,20 @@ final class BrowserModel {
     }
 
     /// Back to Today, which takes it from the Macs' lists too.
-    func unpin(_ id: UUID) {
+    func unpin(_ id: UUID) { unpin(id) { $0.unpin(id) } }
+
+    /// A row was let go there (`PhoneSpaces`).
+    func drop(_ id: UUID, _ place: PhoneSidebar.Drop) {
+        var new = sidebar
+        guard new.drop(id, place) else { return }
+        if sidebar[id]?.section == .pinned, new[id]?.section == .today { unpin(id) { _ = $0.drop(id, place) } } else { browser.change { _ = $0.drop(id, place) } }
+    }
+
+    private func unpin(_ id: UUID, _ how: (inout PhoneSidebar) -> Void) {
         guard let old = sidebar[id], old.section != .today else { return }
         let list = old.section == .favorite ? old.profile.map { sidebar.favorites(of: $0) } : old.space.map { sidebar.pinned(in: $0, folder: old.parent) }
         let neighbor = list.flatMap { list in list.firstIndex { $0.id == id }.flatMap { $0 > 0 ? list[$0 - 1].id : nil } }
-        browser.change { $0.unpin(id) }
+        browser.change(how)
         say("\(old.shownTitle) is in Today now", detail: browser.sync.isOn && old.entry == nil ? "On your Macs it isn\u{2019}t pinned any more" : nil, button: "Undo") { [weak self] in
             self?.browser.change { $0.pinAgain(old, after: neighbor) }
         }
@@ -522,7 +686,7 @@ final class BrowserModel {
         // It comes up by itself, as soon as nothing is in front.
         if isFree { dismissNote() } else {
             say("\(PhonePageRules.title(file.url.lastPathComponent)) is here", button: "Show") { [weak self] in
-                if self?.screen == .search || self?.screen == .menu { self?.leaveSearch() }
+                if self?.screen == .search || self?.screen == .menu || self?.screen == .space { self?.leaveSearch() }
             }
         }
     }
@@ -556,6 +720,7 @@ final class BrowserModel {
     private func loadWaitingPages() {
         guard network.currentPath.status == .satisfied else { return }
         browser.icons.askAgain()
+        browser.blocking.askAgain()
         for page in pages.values where page.problem?.waitsForInternet == true { page.reload() }
     }
 
@@ -585,6 +750,12 @@ final class BrowserModel {
 
     /// The page of what is selected, made when it isn't there.
     func showSelected() {
+        turnVideos()
+        if !sidebar.hasPrivate, privateData != nil {
+            (privateData, privatePlaces) = (nil, [:])
+            textSizes.forgetPrivate()
+            TabPage.forgetPages()
+        }
         guard let item = sidebar.selected, let website = sidebar.profile(of: item)?.website else { return }
         if let page = pages[item.id], page.website == website {
             page.used = Date()
@@ -596,7 +767,7 @@ final class BrowserModel {
         let page = TabPage(id: item.id, website: website, model: self)
         pages[item.id] = page
         page.opener = openers[item.id]
-        if let place = browser.store.place(of: item.id, at: item.address, website: website) { page.restore(place, at: item.address) } else if let url = item.address { page.load(url) }
+        if let place = privatePlaces.removeValue(forKey: item.id) ?? browser.store.place(of: item.id, at: item.address, website: website) { page.restore(place, at: item.address) } else if let url = item.address { page.load(url) }
         rest(but: Self.mostPages)
     }
 
@@ -609,19 +780,34 @@ final class BrowserModel {
         page.opener = opener.id
         openers[id] = opener.id
         pages[id] = page
+        turnVideos()
         screen = .page
         rest(but: Self.mostPages)
         return page
     }
 
+    /// Another tab is on screen: the video of the one before goes on in iOS's small window, and one that is there comes back into its page.
+    private func turnVideos() {
+        let shown = sidebar.space.selected
+        guard shown != lastShown else { return }
+        // (Closed: then its video ends with it.)
+        if hasSmallVideo, let lastShown, sidebar[lastShown] != nil { pages[lastShown]?.shrinkVideo(isLeaving: true) }
+        lastShown = shown
+        if let shown { pages[shown]?.growVideo() }
+    }
+
     private func forget(_ id: UUID) {
         pages.removeValue(forKey: id)?.end()
         openers[id] = nil
+        privatePlaces[id] = nil
         browser.store.forgetPlace(of: id)
     }
 
     /// How far it was scrolled, and what is behind Back.
-    private func keepPlace(_ page: TabPage) { browser.store.keepPlace(of: page.id, page.place, at: sidebar[page.id]?.address, website: page.website) }
+    private func keepPlace(_ page: TabPage) {
+        if sidebar.isPrivate(website: page.website) { return privatePlaces[page.id] = page.place }
+        browser.store.keepPlace(of: page.id, page.place, at: sidebar[page.id]?.address, website: page.website)
+    }
 
     /// Keeps the newest `count` ready, the one on screen always.
     private func rest(but count: Int) {
@@ -633,7 +819,7 @@ final class BrowserModel {
             var next = openers[id]
             while let opener = next, pages[opener] != nil, kept.insert(opener).inserted { next = openers[opener] }
         }
-        for page in old where !kept.contains(page.id) {
+        for page in old where !kept.contains(page.id) && page.video != .small && listener.tab != page.id {
             keepPlace(page)
             pages.removeValue(forKey: page.id)?.end()
         }
@@ -646,37 +832,95 @@ final class BrowserModel {
         openers = openers.filter { known.contains($0.key) }
         browser.store.forgetPlaces(but: known)
         browser.icons.forget(but: Set(sidebar.profiles.map(\.id)))
+        // (A Mac deleted it meanwhile.)
+        if screen == .space, editing.flatMap(sidebar.space) == nil { leaveSearch() }
+        browser.blocking.forget(but: Set(sidebar.profiles.map(\.id)))
         showSelected()
         if sidebar.selected == nil, screen == .page || screen == .menu { screen = .tabs }
     }
 
-    /// Everything sites kept on this phone for the Space's profile: cookies, sign-ins, caches.
-    func clearWebsiteData() async {
-        let profile = sidebar.space.profile, website = sidebar.profile(profile)?.website
-        guard let website else { return }
-        let shown = pages.values.filter { $0.website == website }
+    // MARK: What sites and History left here, for the Space's profile
+
+    private var profile: PhoneProfile? { sidebar.profile(sidebar.keptSpace.profile) }
+
+    /// Counts up whenever something of it was taken away.
+    private(set) var siteDataChanges = 0
+
+    func sitesWithData() async -> [String] {
+        guard let profile else { return [] }
+        return await PhoneSiteData.sites(of: profile.website)
+    }
+
+    /// Cookies, sign-ins, caches and all else of these sites.
+    func forgetData(of sites: Set<String>) async {
+        guard let profile else { return }
+        func isOne(_ url: URL?) -> Bool { sites.contains { PhonePageRules.isHost(url?.host(), within: $0) } }
         dismissNote()
-        await WKWebsiteDataStore(forIdentifier: website).removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
-        browser.icons.forget(profile: profile)
-        forgetPlaces(of: website)
-        shown.forEach { $0.reloadByItself() }
+        await PhoneSiteData.forget(sites, of: profile.website)
+        siteDataChanges += 1
+        textSizes.forget(where: { host in sites.contains { PhonePageRules.isHost(host, within: $0) } })
+        browser.icons.forget(profile: profile.id, sites.compactMap { URL(string: "https://\($0)") }, tabs: tabs(of: profile))
+        forgetPlaces(of: profile.website, where: isOne)
+        for page in pages.values where page.website == profile.website && isOne(page.url) { page.reloadByItself() }
+    }
+
+    func clear(_ range: PhoneSiteData.Range, history: Bool, cookies: Bool, files: Bool) async {
+        guard let profile else { return }
+        let since = range.since
+        if history {
+            // (Only those of that time: another day's pages keep their icons.)
+            if let since { await forgetHistory(browser.store.pages(since: since, profile: profile.id)) } else { forgetHistory() }
+        }
+        guard cookies || files else { return }
+        dismissNote()
+        await PhoneSiteData.clear(cookies: cookies, files: files, since: since, of: profile.website)
+        siteDataChanges += 1
+        if since == nil { browser.icons.forget(profile: profile.id) }
+        if since == nil, cookies { textSizes.forget() }
+        guard cookies else { return }
+        // (All of it: then what was typed into a page goes too. A tab of last week isn't part of the last hour.)
+        if since == nil { forgetPlaces(of: profile.website) }
+        for page in pages.values where page.website == profile.website { page.reloadByItself() }
     }
 
     /// `urls`: nil is all of it. What is behind Back is History too, so it isn't kept: on a page that is ready it stays until that one is put to rest.
     func forgetHistory(_ urls: [URL]? = nil) {
-        guard let profile = sidebar.profile(sidebar.space.profile) else { return }
+        guard let profile else { return }
         // (Undo of a tab closed a moment ago would bring its Back list with it.)
         dismissNote()
         browser.store.forgetHistory(profile: profile.id, urls)
-        // (A site the person still has a tab of keeps its icon.)
-        let tabs = sidebar.items.filter { sidebar.profile(of: $0)?.id == profile.id }.flatMap { [$0.url, $0.address] }.compactMap { $0 }
-        browser.icons.forget(profile: profile.id, urls, tabs: tabs)
+        browser.change { $0.forgetClosed(of: profile.id, urls) }
+        browser.icons.forget(profile: profile.id, urls, tabs: tabs(of: profile))
+        // (They are named after sites.)
+        if urls == nil { textSizes.forget() }
         forgetPlaces(of: profile.website)
     }
 
-    private func forgetPlaces(of website: UUID) {
-        for item in sidebar.items where sidebar.profile(of: item)?.website == website { browser.store.forgetPlace(of: item.id) }
-        for page in pages.values where page.website == website { page.forgetsPlace = true }
+    /// A site the person still has a tab of keeps its icon.
+    private func tabs(of profile: PhoneProfile) -> [URL] { sidebar.items.filter { sidebar.profile(of: $0)?.id == profile.id }.flatMap { [$0.url, $0.address] }.compactMap { $0 } }
+
+    // MARK: One site
+
+    func blocksAds(on page: TabPage) -> Bool { profile(of: page).map { browser.blocking.blocksAds(on: page.url, profile: $0) } ?? false }
+    func rejectsBanners(on page: TabPage) -> Bool { profile(of: page).map { browser.blocking.rejectsBanners(on: page.url, profile: $0) } ?? false }
+
+    func setBlocksAds(_ blocks: Bool, on page: TabPage) {
+        guard let profile = profile(of: page) else { return }
+        browser.blocking.setBlocksAds(blocks, on: page.url, profile: profile)
+        page.reloadByItself()
+    }
+
+    func setRejectsBanners(_ rejects: Bool, on page: TabPage) {
+        guard let profile = profile(of: page) else { return }
+        browser.blocking.setRejectsBanners(rejects, on: page.url, profile: profile)
+        page.reloadByItself()
+    }
+
+    private func profile(of page: TabPage) -> UUID? { sidebar[page.id].flatMap { sidebar.profile(of: $0) }?.id }
+
+    private func forgetPlaces(of website: UUID, where isOne: (URL?) -> Bool = { _ in true }) {
+        for item in sidebar.items where sidebar.profile(of: item)?.website == website && isOne(item.address) { browser.store.forgetPlace(of: item.id) }
+        for page in pages.values where page.website == website && isOne(page.url) { page.forgetsPlace = true }
     }
 
     // MARK: A word at the bottom
@@ -712,9 +956,17 @@ final class BrowserModel {
             if name == "sorted" { sortTabs() }
         }
         if name == "work" { go(to: sidebar.spaces[1].id) }
+        if name == "many" {
+            browser.change { for number in 1...100 { $0.open(URL(string: "https://example.com/\(number)"), title: number % 10 == 0 ? "\(number) " + String(repeating: "A very long title that goes on. ", count: 8) : number % 10 == 5 ? "\(number) \u{0645}\u{0642}\u{0627}\u{0644} \u{0637}\u{0648}\u{064A}\u{0644}" : "Tab \(number)", behind: true) } }
+        }
+        // Any page there is: `-open <address>`.
+        if let url = UserDefaults.standard.string(forKey: "open").flatMap(URL.init(string:)) { browser.change { _ = $0.open(url) } }
         showSelected()
         switch name {
-        case "tabs", "work", "folders", "sorted": screen = .tabs
+        case "tabs", "work", "folders", "sorted", "many": screen = .tabs
+        case "private": newPrivateTab(); open(URL(string: "https://example.com")!)
+        case "space": screen = .tabs; newSpace()
+        case "closed": screen = .tabs; clearToday()
         case "feed": screen = .tabs; sheet = .feed
         case "search": screen = .search
         case "settings": screen = .tabs; sheet = .settings

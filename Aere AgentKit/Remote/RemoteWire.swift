@@ -114,6 +114,12 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     /// (A phone) How much of each agent's plan is used, as each says it now. Answered with `RemoteEvent.usage` for every agent; one nobody
     /// used there for a while is asked first. Only where `RemoteProjects.saysUsage` is said.
     case usage
+    /// (A phone) What the agents there remember across chats (`RemoteEvent.notes`), now and whenever it changes, until it says false. Only
+    /// where `RemoteProjects.keepsNotes` is said, and so for the next two.
+    case notes(Bool)
+    /// (A phone) The text of one. Answered once with `RemoteEvent.note`.
+    case note(id: String, owner: UUID, file: String)
+    case changeNote(id: String, RemoteNoteChange)
     /// A page here loads from a server there (RemotePort.swift). Only where `RemoteProjects.opensPorts` says so.
     case port(stream: Int, RemotePortMessage)
     /// Whether the agents there may use this Mac's browser (`RemoteEvent.browse`). Said after every welcome and when it changed.
@@ -137,9 +143,9 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     public var pressID: String? {
         switch self {
         case .send(let id, _, _, _), .stop(let id, _), .answer(let id, _, _, _, _), .card(let id, _, _, _, _), .move(let id, _, _, _),
-             .register(let id, _), .project(let id, _), .newChat(let id, _, _, _, _, _), .option(let id, _, _, _), .edit(let id, _, _), .alerts(let id, _, _),
-             .tryAlert(let id): id
-        case .watch, .unwatch, .seen, .folders, .usage, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: nil
+             .register(let id, _), .project(let id, _), .newChat(let id, _, _, _, _, _), .option(let id, _, _, _), .edit(let id, _, _), .alerts(let id, _, _), .tryAlert(let id),
+             .changeNote(let id, _): id
+        case .watch, .unwatch, .seen, .folders, .usage, .notes, .note, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: nil
         }
     }
 }
@@ -191,9 +197,13 @@ nonisolated public struct RemoteChatSetup: Codable, Equatable, Sendable {
     public var picks: [String: String]
     /// In a git project: its own copy of it, or right in the folder. Nil: as that Mac did last.
     public var ownCopy: Bool?
-    public init(picks: [String: String] = [:], ownCopy: Bool? = nil) {
+    /// The chat there that this one goes on from, with another agent: it works where that one did, whatever `folder` and `ownCopy` say, and
+    /// its agent can look up what was said there. Only where `RemoteProjects.switchesAgents` is said.
+    public var goesOnFrom: UUID?
+    public init(picks: [String: String] = [:], ownCopy: Bool? = nil, goesOnFrom: UUID? = nil) {
         self.picks = picks
         self.ownCopy = ownCopy
+        self.goesOnFrom = goesOnFrom
     }
 }
 
@@ -289,6 +299,10 @@ nonisolated public enum RemoteEvent: Codable, Equatable, Sendable {
     case options(RemoteOptions)
     /// (To a phone) How full a chat is that it looks at, or an agent's limits. Said again when it changed.
     case usage(RemoteUsage)
+    /// (To a phone that asked) What the agents here remember across chats.
+    case notes(RemoteNotes)
+    /// `text` nil: there is none by that name any more.
+    case note(id: String, text: String?)
     case port(stream: Int, RemotePortMessage)
     case alerts(RemoteAlertOffer)
     /// An agent of `chat` wants something done in the client's browser: one of the app's steps, as JSON. Only to a device that said
@@ -380,9 +394,16 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     public var takesEdits: Bool?
     /// It says to a phone what its agents say about their usage (`RemoteUsage`).
     public var saysUsage: Bool?
+    /// A phone can read and change what its agents remember across chats (`RemoteNotes`).
+    public var keepsNotes: Bool?
+    /// A chat outside projects can go on with another agent (`RemoteChatSetup.goesOnFrom`).
+    public var switchesAgents: Bool?
     public init(_ projects: [RemoteProject], opensPorts: Bool? = nil, agents: [RemoteAgent]? = nil, linuxProgram: String? = nil, looksForAgents: Bool? = nil,
-                about: RemoteAbout? = nil, chats: [RemoteThread]? = nil, addresses: [String]? = nil, takesPicks: Bool? = nil, saysUsage: Bool? = nil, takesEdits: Bool? = nil) {
+                about: RemoteAbout? = nil, chats: [RemoteThread]? = nil, addresses: [String]? = nil, takesPicks: Bool? = nil, saysUsage: Bool? = nil,
+                keepsNotes: Bool? = nil, switchesAgents: Bool? = nil, takesEdits: Bool? = nil) {
         self.takesEdits = takesEdits
+        self.keepsNotes = keepsNotes
+        self.switchesAgents = switchesAgents
         self.takesPicks = takesPicks
         self.saysUsage = saysUsage
         self.addresses = addresses
@@ -505,6 +526,8 @@ nonisolated public struct RemoteChatState: Codable, Equatable, Sendable {
     public var folder: String?
     /// It works in a copy of its own of that folder.
     public var isOwnCopy: Bool?
+    /// The chat outside projects that this one went on from, with another agent, as long as it is there.
+    public var earlier: UUID?
 
     public init(title: String, agent: String, agentName: String, isCoordinator: Bool = false, status: String = "ready",
                 line: String = "", turnSeconds: Double? = nil, turn: Int? = nil, waiting: [String] = [], ask: RemoteAsk? = nil,

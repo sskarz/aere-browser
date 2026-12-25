@@ -777,6 +777,9 @@ final class AgentPaneChat {
     }
     /// The same, and those that still wait here: another chat goes on in this one's place.
     func takeWaitingFromAfar() -> [String] { takeUnsentFromAfar() + personQueue.takeAll { $0.isFromAfar && $0.state == .held }.map(\.text) }
+    /// (iPhone, 2026-12-25) This chat goes on from one with another agent, and the person's next message was written with it: the note about
+    /// that chat goes in the same turn, right before it.
+    var openingNote: (text: String, from: String)?
     static let unsentFromAfarNotice = "Your message from another device wasn't sent."
 
     /// The chat can't go on: what was written there and waits is kept apart from what goes back into the box here.
@@ -1332,7 +1335,13 @@ final class AgentPaneChat {
     /// first message names it). One the person gave it meanwhile stays, and a project's chat is still the same chat.
     private func dropReopenedName() {
         // Unless the earlier chat is still in the list, under its key.
-        if keepsSavedKey, let savedKey, !AgentPaneRecentChats.load().contains(where: { $0.wireKey == savedKey }) { keepGivenKey(savedKey) }
+        if keepsSavedKey, let savedKey, !AgentPaneRecentChats.load().contains(where: { $0.wireKey == savedKey }) {
+            keepGivenKey(savedKey)
+            EarlierChats.drop(savedKey)
+        } else if projectSpaceID == nil, !hasSessionKey {
+            // The earlier chat keeps its key and what it carried on from: this one isn't told of either.
+            projectKey = UUID()
+        }
         reopenFailed = true
         if projectSpaceID == nil, title == reopenedName {
             title = nil
@@ -1459,6 +1468,21 @@ final class AgentPaneChat {
     /// (its notice is the only row) counts as nothing said.
     /// The start failed (or the agent stopped for good).
     var hasFailed: Bool { if case .failed = phase { true } else { false } }
+
+    /// An earlier chat outside projects whose agent still brings back what was said.
+    var isBeingReopened: Bool { resume != nil && projectSpaceID == nil && [.idle, .starting].contains(phase) }
+
+    /// Its agent couldn't bring back what was said, and Aere has no copy: only a project's chats are kept by Aere too.
+    var isUnread: Bool {
+        guard resume != nil, projectSpaceID == nil, !isBeingReopened else { return false }
+        return !entriesToSave.contains { entry in
+            // (Not a card: the one that asks about the project's servers comes before its agent starts.)
+            switch entry.kind {
+            case .user, .agent: true
+            case .activity, .card, .notice: false
+            }
+        }
+    }
 
     /// (Managing things) The sessions of the coordinator this one took over from (another agent was picked): they go when
     /// its project is deleted (`ProjectChatRecord.earlierSessions`).
@@ -1873,7 +1897,28 @@ final class AgentPaneChat {
         guard projectSpaceID == nil, !hasSessionKey else { return }
         hasSessionKey = true
         // One that another machine started kept the key it got there, and has it again when it is opened again.
-        if let savedKey, sessionID == resume?.id { projectKey = savedKey } else { projectKey = ArtifactCards.chatKey(choice.kind, sessionID: sessionID) }
+        if let savedKey, sessionID == resume?.id {
+            projectKey = savedKey
+        } else {
+            let key = ArtifactCards.chatKey(choice.kind, sessionID: sessionID)
+            EarlierChats.move(from: projectKey, to: key)
+            projectKey = key
+        }
+    }
+
+    /// The chat goes on in a new session, which knows only a summary: its agent can look up what was said in the one before.
+    private func keepEarlierSession() { EarlierChats.carry(from: self, to: self) }
+
+    /// The agent tells the note that this chat began with as the person's words when it is opened again: it is Aere's.
+    private func markReplayedNote() async {
+        guard EarlierChats.has(projectKey), let first = entries.first(where: { entry in
+                  // (Not always the first message: a command goes before it.)
+                  if case .user(let text, _) = entry.kind { EarlierChats.isNote(text: text) } else { false }
+              }), first.isReplayed, first.from == nil,
+              let agent = await EarlierChats.record(projectKey)?.parts.last?.agent,
+              let index = entries.firstIndex(where: { $0.id == first.id }) else { return }
+        entries[index].from = EarlierChats.switchSource + agent
+        markDirty(index)
     }
 
     /// The person's other machine started this chat and shows it under `key`: that one stays, whatever its session is called.
@@ -2033,6 +2078,7 @@ final class AgentPaneChat {
             installRestoredEntries()
             // (PR 97 review) A saved chat with no session to reopen carries on from its summary too.
             if hadSavedEntries, summaryIfFresh != nil {
+                keepEarlierSession()
                 appendEntry(.notice(text: "This chat carries on in a new session, starting from a summary.", isProblem: false))
             }
         } else {
@@ -2144,6 +2190,7 @@ final class AgentPaneChat {
                     reopened = true
                     if projectSpaceID == nil {
                         await AereArtifacts.waitUntilLoaded()
+                        await markReplayedNote()
                         guard phase == .starting else { return }
                         restoreReplayedArtifacts()
                     }
@@ -2161,6 +2208,7 @@ final class AgentPaneChat {
                         // (PR 4) A saved project chat: its history shows, and the agent carries on from a summary.
                         if !showsSavedEntries { dropReplayedEntries() }
                         installRestoredEntries()
+                        keepEarlierSession()
                         appendEntry(.notice(text: "\(choice.displayName) couldn't pick this chat up where it left off (\(Self.reopenReason(error, agent: choice.displayName))), so it carries on in a new session, starting from a summary.",
                                             isProblem: false))
                     } else if resumeIsLastChat, Self.isMissingSession(error) {
@@ -2185,6 +2233,7 @@ final class AgentPaneChat {
                 if isOnlyRead, resume != nil, !hasMessageWaiting { throw AgentChatError.notReady("\(choice.displayName) can\u{2019}t reopen its earlier chats.") }
                 if resume != nil, showsSavedEntries || summaryIfFresh != nil {
                     installRestoredEntries()
+                    keepEarlierSession()
                     appendEntry(.notice(text: "\(choice.displayName) can't reopen its earlier chats, so it carries on in a new session, starting from a summary.",
                                         isProblem: false))
                 } else if let resume {
@@ -2508,8 +2557,9 @@ final class AgentPaneChat {
         // Code's `[Pasted text #1]`: every harness gets the words, and the chat shows the message folded. Also those of a
         // queued message (`queuedFiles`).
         // (PR 182 review) Only the person's own message takes what waits in their chat box: a note from Aere or another
-        // agent (`deliver`) never carries off their files or pasted text.
-        let taken = (takesFiles && Self.isThePersons(from) ? attachments.takePending() : []) + queuedFiles
+        // agent (`deliver`) never carries off their files or pasted text. (Mini, 2026-12-25) Nor the summary for the next agent: what
+        // stood in the earlier chat's box waits in this one until the person sends it.
+        let taken = (takesFiles && from == nil ? attachments.takePending() : []) + queuedFiles
         let inlined = AgentPastedText.inline(text, files: isForwarded ? forward?.files ?? [] : taken)
         let text = inlined.text
         let files = inlined.files
@@ -2526,10 +2576,10 @@ final class AgentPaneChat {
         let isWork = setsTitle && !housekeeping
         let namesChat = isWork && from != Self.codexAnswerSource
         // (2026-12-25) Until there is a better name. What the person typed names it, not what they pasted.
-        let named = typedWords.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 } ?? text
+        let named = openingNote?.text ?? typedWords.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 } ?? text
         let firstWords = projectSpaceID == nil ? AgentChatTitle.words(of: named)
             // Code marks (`cart.py`) read as noise in a title: agents, the coordinator above all, write them a lot.
-            : AgentAttentionCaption.singleLine(text.replacingOccurrences(of: "`", with: ""), limit: 80)
+            : AgentAttentionCaption.singleLine((EarlierChats.title(in: named) ?? text).replacingOccurrences(of: "`", with: ""), limit: 80)
         if var last = unsavedLastChat {
             // The agent writes the session with this first prompt: from now on it can be reopened.
             unsavedLastChat = nil
@@ -2544,6 +2594,14 @@ final class AgentPaneChat {
         }
         // (Coordinator inbox) Cards kept while the coordinator chat wasn't there come first.
         if isCoordinator { ProjectInbox.coordinatorReady(self) }
+        // (iPhone) A command has to come first in its message: the note waits for the next one.
+        var opening: [AgentChatContent] = []
+        if let note = openingNote, from == nil, isWork, command == nil {
+            openingNote = nil
+            appendEntry(.user(text: note.text, context: nil))
+            entries[entries.count - 1].from = note.from
+            opening = [.text(note.text)]
+        }
         appendEntry(.user(text: text, context: contextNames))
         entries[entries.count - 1].attachments = files
         entries[entries.count - 1].from = from
@@ -2557,7 +2615,7 @@ final class AgentPaneChat {
         // (PR 97 review) What the agent gets starts with exactly what the bubble shows (`sentText`). (2026-12-17) A
         // forwarded message then has Aere's line and the coordinator's note, which the person's chat doesn't show
         // (Sanskar: like Claude Projects, only the person's own words in the thread).
-        var content: [AgentChatContent] = [.text(raw ?? Self.sentText(text, from: from))] + files.map { $0.content() } + context
+        var content: [AgentChatContent] = opening + [.text(raw ?? Self.sentText(text, from: from))] + files.map { $0.content() } + context
         if isForwarded {
             // (Second review) The person's own Codex command forwarded word for word ("/review the login code"): it goes
             // as the command alone. Codex's own commands take nothing else, and Aere's line about the forward would make
@@ -2751,7 +2809,7 @@ final class AgentPaneChat {
     /// little time; without its title (and at once for other agents) the Mac's own model is asked. A short message is a good name.
     private func findName(for message: String) {
         namingMessage = message
-        guard message.split(whereSeparator: \.isWhitespace).count > AgentChatTitle.shortWords else { return }
+        guard message.split(whereSeparator: \.isWhitespace).count > AgentChatTitle.shortWords, EarlierChats.title(in: message) == nil else { return }
         let agentNames = AgentChatTitles.namesChats(choice.kind)
         guard agentNames || AgentChatTitles.canAsk else { return }
         isNaming = true
@@ -2774,10 +2832,15 @@ final class AgentPaneChat {
 
     /// The message the chat was named by (an agent's title that only repeats it says nothing new).
     private var namingMessage: String?
-    /// The first message, in a chat opened again.
-    private var firstWords: String? {
-        for entry in entries { if case .user(let text, _) = entry.kind { return text } }
-        return nil
+    /// Its name is only the first words of a message.
+    private var isNamedByWords: Bool {
+        guard titleSource == .words else { return false }
+        if let namingMessage { return AgentChatTitle.words(of: namingMessage) == title }
+        // One opened again. (A command before it, or what was pasted into it, named nothing.)
+        return entries.contains { entry in
+            guard case .user(let text, _) = entry.kind else { return false }
+            return AgentChatTitle.words(of: entry.typed ?? text) == title
+        }
     }
 
     private func endNaming() {
@@ -2798,6 +2861,17 @@ final class AgentPaneChat {
         if unsavedLastChat != nil { unsavedLastChat?.title = name }
         ProjectSpaces.changed()
         onChange?(.name)
+    }
+
+    /// It goes on from `earlier` and keeps the name that one was given (by the person, its agent or this Mac's model): the new agent
+    /// doesn't rename it. Only a name made of the first words can still get better.
+    func keepName(of earlier: AgentPaneChat) {
+        guard earlier !== self, projectSpaceID == nil, earlier.projectSpaceID == nil, let name = earlier.title, !name.isEmpty,
+              !earlier.isNamedByWords else { return }
+        title = name
+        titleSource = .person
+        endNaming()
+        keepName()
     }
 
     /// The name is kept with the agent's id of the chat (`AgentChatNames`, for Earlier chats), as soon as there is one.
@@ -3721,7 +3795,8 @@ final class AgentPaneChat {
         if let tool = AgentPanePermissionText.aereTool(call) {
             // (Review) Aere's project tools (report, start_thread…) aren't the browser.
             if ArtifactMCPTools.handles(tool) { return "working on an artifact" }
-            if tool == ProjectMemoryTool.name { return "checking the project's memory" }
+            if tool == EarlierChatTool.name { return "looking up the earlier chat" }
+            if tool == ProjectMemoryTool.name { return "checking Aere's memory" }
             return AgentPanePermissionText.aereToolArguments[tool] != nil ? "working with the project" : "using the browser"
         }
         if title.hasPrefix("aere.") || title.contains("mcp__aere") { return "using the browser" }
@@ -3893,6 +3968,11 @@ final class AgentPaneChat {
             // (#1739) Queued behind the one on screen; one too many is refused at once.
             // The same id again is ignored (answering it would answer the queued one).
             guard !permissionQueue.contains(where: { $0.id == request.id }) else { return }
+            // Its step shows it.
+            if let option = ChatMemory.readingAnswer(for: request, in: self), let client {
+                Task { await client.respond(to: request.id, with: .selected(optionID: option)) }
+                return
+            }
             // (PR 4) Something the person said this project's threads may do without asking: answered at once, said once.
             if let option = ProjectCoordinator.standingAnswer(for: request, in: self), let client {
                 appendEntry(.notice(text: "Allowed without asking (you said this project's threads may: \(ProjectCoordinator.kindName(ProjectCoordinator.rule(for: request, in: self) ?? request.toolCall.kind))): \(AgentAttentionCaption.singleLine(request.toolCall.title, limit: 120))",
@@ -3932,7 +4012,9 @@ final class AgentPaneChat {
             startSkillWatch()
             onChange?(.options)
         case .title(let raw):
-            guard let name = AgentChatTitle.fromAgent(raw, agentName: choice.displayName, message: namingMessage ?? firstWords) else { break }
+            // (The first message, in a chat opened again.)
+            let first = entries.lazy.compactMap { entry -> String? in if case .user(let text, _) = entry.kind { text } else { nil } }.first
+            guard let name = AgentChatTitle.fromAgent(raw, agentName: choice.displayName, message: namingMessage ?? first) else { break }
             AgentChatTitles.named(choice.kind)
             take(name, from: .agent)
         case .turnEnded:
@@ -3995,7 +4077,18 @@ final class AgentPaneChat {
     /// A replayed message of the person: joined to the `.user` row right above, else a new row (capped like answers).
     private func appendReplayedUserText(_ text: String) {
         guard !text.isEmpty else { return }
-        if let last = entries.indices.last, case .user(let earlier, let context) = entries[last].kind {
+        // (iPhone) The note this chat began with and the person's message right after it: two rows, as they were.
+        if EarlierChats.has(projectKey), let end = EarlierChats.endOfOpeningNote(in: text) {
+            let message = String(text[end...].drop(while: \.isWhitespace))
+            replayUserText(String(text[..<end]), joins: false)
+            return replayUserText(message, joins: false)
+        }
+        replayUserText(text, joins: !(entries.last.map { if case .user(let said, _) = $0.kind { EarlierChats.isWholeOpeningNote(said) } else { false } } ?? false))
+    }
+
+    private func replayUserText(_ text: String, joins: Bool) {
+        guard !text.isEmpty else { return }
+        if joins, let last = entries.indices.last, case .user(let earlier, let context) = entries[last].kind {
             let room = Self.maxReplyCharacters - earlier.utf16.count
             guard room > 0 else { return }
             entries[last].kind = .user(text: earlier + (text.utf16.count <= room ? text : String(text.prefix(room))), context: context)

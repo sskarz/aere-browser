@@ -52,6 +52,9 @@ final class RemoteHostConnection {
     private var askedForUsage: Date?
     /// It asks again every five minutes while somebody looks.
     var looksAtUsage: Bool { askedForUsage.map { Date().timeIntervalSince($0) < 330 } ?? false }
+    /// Its page of notes is open there, and what it was told of them.
+    private var followsNotes = false
+    private var saidNotes: RemoteNotes?
     /// To go out with the next list.
     private var addresses: [String]?
     /// The sites of this Mac that are open there.
@@ -133,6 +136,14 @@ final class RemoteHostConnection {
             guard isPhone else { return }
             askedForUsage = Date()
             Task { await RemoteHostUsage.askAgents() }
+        case .notes(let follows):
+            guard isPhone else { return }
+            followsNotes = follows
+            saidNotes = nil
+            sayNotes()
+        case .note(let id, let owner, let file):
+            guard isPhone, id.count <= 100 else { return }
+            send(.note(id: id, text: RemoteHostNotes.text(of: file, owner: owner)))
         case .watch(let key, let have, let most):
             guard watched.contains(key) || watched.count < Self.maxWatched else { return }
             // Also when it is watched already: the device missed something and wants all of it.
@@ -174,7 +185,7 @@ final class RemoteHostConnection {
             guard let device, let host else { return }
             // After what came before it: the chat may only be about to start.
             carryOut(request, id, after: [host.work[device], host.picks[key]]) { host.picks[key] = $0 }
-        case .send, .answer, .card, .move, .register, .project, .newChat, .edit, .alerts, .tryAlert:
+        case .send, .answer, .card, .move, .register, .project, .newChat, .edit, .alerts, .tryAlert, .changeNote:
             guard let id = request.pressID, let device, let host else { return }
             let pick: Task<Void, Never>? = if case .send(_, _, let chat?, _) = request { host.picks[chat] } else { nil }
             carryOut(request, id, after: [host.work[device], pick]) { host.work[device] = $0 }
@@ -336,8 +347,16 @@ final class RemoteHostConnection {
         send(.usage(usage))
     }
 
+    func sayNotes() {
+        guard followsNotes, device != nil else { return }
+        let now = RemoteHostNotes.all()
+        guard now != saidNotes else { return }
+        saidNotes = now
+        send(.notes(now))
+    }
+
     func show(_ projects: RemoteProjects) {
-        defer { sayOptionsOfNewChats(); sayLimits() }
+        defer { sayOptionsOfNewChats(); sayLimits(); sayNotes() }
         guard projects != lastProjects || addresses != nil else { return }
         let hadChats = lastProjects?.chats, had = lastProjects?.projects.reduce(into: [UUID: String?]()) { $0[$1.id] = $1.icon } ?? [:]
         lastProjects = projects
