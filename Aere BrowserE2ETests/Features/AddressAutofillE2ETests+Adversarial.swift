@@ -303,6 +303,7 @@ extension AddressAutofillE2ETests {
         XCTAssertTrue(banner.content.message.hasPrefix("Mary Example — 7 Test Lane, Testville"), banner.content.message)
         XCTAssertEqual(try button("aere.addressSaveButton", in: window).title, "Save")
         XCTAssertNotNil(driver.findView(identifier: "aere.addressNotNowButton", in: window))
+        window.layoutIfNeeded()
         XCTAssertEqual(banner.cardFrame.minY, 14, accuracy: 1, "The banner sits at the top of the page")
         try await pressBanner("aere.addressSaveButton", in: window)
         XCTAssertNil(tab.state.addressOffer)
@@ -831,6 +832,7 @@ extension AddressAutofillE2ETests {
             _ = await waitUntil { self.promptBanner(in: window) != nil }
             let banner = try XCTUnwrap(promptBanner(in: window))
             XCTAssertEqual(AereTheme.Swatch.isDark(banner.effectiveAppearance), dark)
+            window.layoutIfNeeded()
             for id in ["aere.addressSaveButton", "aere.addressNotNowButton"] {
                 XCTAssertTrue(banner.cardFrame.contains(try button(id, in: window).frame.insetBy(dx: 1, dy: 1)), "\(id) inside the banner")
             }
