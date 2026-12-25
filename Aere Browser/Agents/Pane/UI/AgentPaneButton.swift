@@ -107,12 +107,15 @@ final class AgentPaneButton: ScribbleIconButton {
     // MARK: What the agents are doing
 
     private var lastFinish: Date?
+    private var waiting = 0
 
     /// (An agent that has just finished makes him happy for a moment.)
     func show(_ agents: ProjectSectionModel.Agents) {
         peek.agents = agents.needYou > 0 ? .needYou : agents.isWorking ? .working : .resting
-        let help = agents.needYou > 0 ? "\(agents.needYou) waiting for you" : nil
-        if accessibilityHelp() != help { setAccessibilityHelp(help) }
+        if agents.needYou != waiting {
+            waiting = agents.needYou
+            setAccessibilityHelp(waiting > 0 ? "\(waiting) waiting for you" : toolTip)
+        }
         guard let finish = agents.lastFinish, finish > lastFinish ?? .distantPast else { return }
         lastFinish = finish
         if Date().timeIntervalSince(finish) < CueButtonView.happyLength { peek.celebrate() }

@@ -200,6 +200,7 @@ final class CueButtonView: CueStageView {
         for (key, values) in zip(Self.penKeys, [strokes.map(\.start), strokes.map(\.end)]) {
             let run = CueFigure.keys(key, values, CueFigure.penPeriod)
             CueFigure.repeats(run)
+            run.timeOffset = CueFigure.penOffset
             pen.add(run, forKey: key)
         }
     }

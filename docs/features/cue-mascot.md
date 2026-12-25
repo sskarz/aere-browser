@@ -28,14 +28,14 @@ him with it.
 | at work | looks at the pen of the working line; blinks |
 | needs you | comes up, red "!", looks at the question or the pointer on it |
 | done | happy eyes, red check, 2.4 s |
-| stopped by a problem | tilted, red "?" |
+| can't go on (its agent stopped) | tilted, red "?" |
 | another chat is picked | goes down and comes up again |
 
 - `AgentPaneView.layout` says where (`cueLedge`) and keeps `CuePerchView.room` free over the box; `settleParts` passes on how the
   box moves, so both go on the same spring. Where the chat would get too low, and in a thread's panel, an archived project or
   the off note, he isn't there.
 - `AgentPaneController.refreshWorking` says what the agent does. "Done" is a turn that ended well (`lastTurnWentWell`): not one
-  that was stopped, nor one that ended before the chat was opened.
+  that was stopped, nor one that ended before the chat was opened. Another Mac says it of its chats (`RemoteChatState.wentWell`).
 - The button's states come with the sidebar's content (`ProjectSectionModel.agents`): every chat and project of the profile.
 - His view covers the pane under its boxes, takes no clicks and is hidden from VoiceOver. The button's help says
   "2 waiting for you".
@@ -48,8 +48,8 @@ him with it.
 - At rest nothing runs. A `Loop` (the pen while agents work, the voice helper's poses, the teacher's blink) goes at 15 to 30
   frames a second in the render server and ends with its state. Sleep, the blink at work and the end of "done" are one work item
   each.
-- A ghost or a drag picture has him in it: `cacheDisplay` leaves layers out, so `CueStageView.draw` draws him while
-  `ToastMotion.isPicturing`.
+- A ghost or a drag picture has him in it: `cacheDisplay` leaves layers out, so `CueStageView.draw` draws him; on
+  screen nothing calls it.
 
 ## Tests
 

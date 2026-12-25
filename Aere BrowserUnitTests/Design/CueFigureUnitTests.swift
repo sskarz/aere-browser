@@ -29,7 +29,6 @@ final class CueFigureUnitTests: AereUnitTestCase {
         button.show(.init(isWorking: true))
         XCTAssertEqual(button.peek.agents, .working)
         XCTAssertEqual(button.peek.figure.loop, .followPen)
-        XCTAssertNil(button.accessibilityHelp())
 
         button.show(.init(isWorking: true, needYou: 2))
         XCTAssertEqual(button.peek.agents, .needYou, "a question goes before work")
@@ -40,7 +39,7 @@ final class CueFigureUnitTests: AereUnitTestCase {
         let end = Date()
         button.show(.init(lastFinish: end))
         XCTAssertEqual(button.peek.figure.face, .init(eyes: .happy, tilt: -2, isStamped: true))
-        XCTAssertNil(button.accessibilityHelp())
+        XCTAssertEqual(button.accessibilityHelp(), button.toolTip, "nothing waits any more")
     }
 
     func testAnOldFinishIsNoNews() {
@@ -101,6 +100,27 @@ final class CueFigureUnitTests: AereUnitTestCase {
         XCTAssertLessThan(cue.figure.up, 0, "nor does a state bring him back")
         cue.stand(on: .init(point: CGPoint(x: 100, y: 400)), feel: nil, isResized: false)
         XCTAssertEqual(cue.figure.up, 52)
+    }
+
+    /// A new chat without a box shows all of him: he sinks out of sight too, not down onto what is under him.
+    func testAllOfHimSinksBehindHisFootLine() throws {
+        let cue = CuePerchView()
+        cue.show(nil, finish: nil, chat: nil)
+        cue.stand(on: .init(point: CGPoint(x: 100, y: 200), isNew: true, isWhole: true), feel: nil, isResized: false)
+        XCTAssertGreaterThan(cue.figure.up, CueArt.size.height * 0.9)
+        let cut = try XCTUnwrap(cue.figure.cutOff)
+        XCTAssertGreaterThan(cut, CueArt.shadowOffset, "his foot and shadow show")
+        cue.stand(on: nil, feel: nil, isResized: false)
+        XCTAssertGreaterThan(-cue.figure.up, try XCTUnwrap(cue.figure.cutOff) + 8, "also the corner of a tilted card is under it")
+    }
+
+    func testAFinishHeardWhileHeStillWorksIsNews() {
+        let cue = perch(), end = Date()
+        cue.show(.working, finish: nil, chat: chat)
+        cue.show(.working, finish: end, chat: chat)
+        XCTAssertEqual(cue.mood, .work)
+        cue.show(.ready, finish: end, chat: chat)
+        XCTAssertEqual(cue.mood, .done)
     }
 
     func testHeLooksAtTheQuestionThePenAndTheTyping() {

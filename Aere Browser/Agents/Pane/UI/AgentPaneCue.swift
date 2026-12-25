@@ -29,7 +29,7 @@ final class CuePerchView: CueStageView {
         /// In a new chat; `isLarge`: in one that fills the page.
         var isNew = false
         var isLarge = false
-        /// Nothing hides him: he stands under the heading (a new chat with no box yet).
+        /// All of him shows: he stands under the heading (a new chat with no box yet).
         var isWhole = false
 
         var scale: CGFloat { isNew ? (isLarge ? 1.12 : 0.95) : 0.6 }
@@ -46,7 +46,7 @@ final class CuePerchView: CueStageView {
     private static let duckLength: TimeInterval = 0.15
     private static let blinkEvery: TimeInterval = 4.2
     /// Behind the edge, out of sight.
-    private static let under: CGFloat = -14
+    private static let under: CGFloat = -20
 
     private(set) var ledge: Ledge?
     private(set) var isAsleep = false
@@ -87,10 +87,11 @@ final class CuePerchView: CueStageView {
         case .failed: .stuck
         case .starting, .ready, .resting, .ended, nil: .rest
         }
-        let finished = finish.map { $0 > lastFinish ?? .distantPast } ?? false
-        lastFinish = isSame ? finish ?? lastFinish : finish
+        // (While he works or asks, a finish waits: the chat may say so a moment before it is ready.)
+        let finished = new == .rest && finish.map { $0 > lastFinish ?? .distantPast } ?? false
+        if !isSame || finished { lastFinish = finish }
         guard new != agentMood || !isSame || finished else { return }
-        let celebrates = finished && new == .rest && isSame && finish.map { Date().timeIntervalSince($0) < Self.happyLength } == true
+        let celebrates = finished && isSame && finish.map { Date().timeIntervalSince($0) < Self.happyLength } == true
         agentMood = new
         if celebrates || new != .rest || !isSame { setHappy(celebrates) }
         stir()
@@ -117,14 +118,15 @@ final class CuePerchView: CueStageView {
         ledge = new
         guard let new else {
             if old != nil { pose() }
-            return
+            return cancel(.blink)
         }
         // Another chat: he goes down and comes up in it. (Where he can't move, he is just there.)
         let swaps = isOther && old != nil && feel == nil && !isResized && figure.canMove
         let isMoved = old.map { $0.point != new.point || $0.scale != new.scale } ?? true
         if isMoved || old?.isWhole != new.isWhole {
             if swaps || old == nil { figure.rise(to: Self.under, feel: nil) }
-            figure.cut(at: new.isWhole ? nil : 3)
+            // (Whole, he still comes from behind his foot line and sinks behind it.)
+            figure.cut(at: new.isWhole ? 8 : 3)
             figure.stand(at: new.point, scale: new.scale, feel: old == nil ? nil : feel)
         }
         if swaps {
@@ -224,7 +226,7 @@ final class CuePerchView: CueStageView {
     }
 
     private func planBlink() {
-        guard mood == .work, figure.canMove else { return cancel(.blink) }
+        guard ledge != nil, mood == .work, figure.canMove else { return cancel(.blink) }
         guard later[.blink] == nil else { return }
         plan(.blink, in: Self.blinkEvery) { cue in
             cue.figure.blink()

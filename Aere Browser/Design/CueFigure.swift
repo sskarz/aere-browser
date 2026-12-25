@@ -157,6 +157,8 @@ final class CueFigure {
 
     /// One run of the pen along an edge and back.
     static let penPeriod: TimeInterval = 3.9
+    /// Where on its way the pen is now: one clock for the pen and the eyes that follow it.
+    static var penOffset: TimeInterval { CACurrentMediaTime().truncatingRemainder(dividingBy: penPeriod) }
     static let blinkLength: TimeInterval = 0.17
     private static let lidLength: TimeInterval = 0.08
 
@@ -196,6 +198,7 @@ final class CueFigure {
     private(set) var look = CGPoint.zero
     private(set) var place = (point: CGPoint.zero, scale: CGFloat(1))
     private(set) var up: CGFloat = 0
+    private(set) var cutOff: CGFloat?
     private let castsShadow: Bool
     private var drawnShadow: (scale: CGFloat, dark: Bool, pixels: CGFloat)?
 
@@ -336,6 +339,7 @@ final class CueFigure {
 
     /// Nothing of him shows lower than `y` under his edge (nil: nothing is cut off).
     func cut(at y: CGFloat?) {
+        cutOff = y
         quietly {
             opening.masksToBounds = y != nil
             // (Its own coordinates are the edge's.)
@@ -438,7 +442,7 @@ final class CueFigure {
         }
     }
     var isLooping: Bool { loopLayers(loop).contains { $0.animation(forKey: Self.loopKey) != nil } }
-    private static let loopKey = "loop"
+    private static let loopKey = "loop", joinKey = "join"
 
     private func loopLayers(_ loop: Loop?) -> [CALayer] {
         switch loop {
@@ -455,6 +459,7 @@ final class CueFigure {
     private func stop(_ loop: Loop?) {
         let layers = loopLayers(loop).filter { $0.animation(forKey: Self.loopKey) != nil }
         guard !layers.isEmpty else { return }
+        layers.forEach { $0.removeAnimation(forKey: Self.joinKey) }
         let path = switch loop { case .sway: "transform.rotation.z"; case .followPen: "position.x"; default: "" }
         for layer in layers {
             let shown = path.isEmpty ? nil : (layer.presentation()?.value(forKeyPath: path) as? NSNumber).map { CGFloat($0.doubleValue) }
@@ -486,7 +491,19 @@ final class CueFigure {
             Self.repeats(animation)
             // (He gets there first.)
             if loop == .sway { animation.beginTime = layer.convertTime(CACurrentMediaTime(), from: nil) + Feel.hop.length }
+            guard loop == .followPen else {
+                layer.add(animation, forKey: Self.loopKey)
+                continue
+            }
+            // The pen may have been running for a while: his eyes go from where they look to where it is.
+            let from = shown(layer, "position.x").value, wave = 0.95 * CGFloat(sin(Self.penOffset / Self.penPeriod * 2 * .pi))
+            let off = from - (layer === gaze ? Self.gazeX(wave) : Self.glintX(wave))
+            animation.timeOffset = Self.penOffset
             layer.add(animation, forKey: Self.loopKey)
+            let edge = Feel.quiet.edge(from: off, to: 0, velocity: 0)
+            let join = Self.keys("position.x", SplitSpringMath.times(Feel.quiet.length, rate: 60).map(edge.value), Feel.quiet.length)
+            join.isAdditive = true
+            layer.add(join, forKey: Self.joinKey)
         }
     }
 
@@ -606,9 +623,9 @@ class CueStageView: FlippedView {
         figure.color()
     }
 
-    /// A picture of the page that stands in for it (a ghost) has him in it too.
+    /// For pictures (a ghost, a Space's page, the window's capture): on screen he is his layers, and nothing calls this.
     override func draw(_ dirtyRect: NSRect) {
-        guard ToastMotion.isPicturing, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         figure.draw(in: ctx)
     }
 }

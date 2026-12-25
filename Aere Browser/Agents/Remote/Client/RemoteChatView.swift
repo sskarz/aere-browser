@@ -37,6 +37,8 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
     /// Cue, over the box, as in a chat of this Mac's (not in a thread).
     let cue = CuePerchView()
     private var lastFinish: Date?
+    /// The card he looks over, if it isn't the box.
+    private weak var stoodOver: AgentPanePermissionCard?
     private let emptyLabel = SettingsText.wrapping(ScribbleLabels.body("", size: 13))
     private(set) var card: AgentPanePermissionCard?
     /// A question takes the message box's place while the box is empty (`AgentPaneView.questionTakesBox`).
@@ -306,7 +308,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         if isRunning, let state {
             if turn == nil || turn?.number != state.turn { turn = (state.turn, Date().addingTimeInterval(-min(max(0, state.turnSeconds ?? 0), 864_000))) }
         } else {
-            if turn != nil, state.flatMap({ RemoteIn.status($0.status) }) == .ready { lastFinish = Date() }
+            if turn != nil, let state, state.wentWell == true, RemoteIn.status(state.status) == .ready { lastFinish = Date() }
             turn = nil
         }
         refreshWorking()
@@ -554,7 +556,10 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
             ledge = .init(point: CGPoint(x: x, y: top))
             bottom = min(bottom, top - 8 - CuePerchView.room)
         }
-        cue.stand(on: ledge, feel: isResized ? nil : .quiet, isResized: isResized)
+        // (He glides when a card comes or goes. A box that grows with what is typed is there at once, and he with it.)
+        let isOtherCard = card !== stoodOver
+        stoodOver = card
+        cue.stand(on: ledge, feel: isOtherCard && !isResized ? .quiet : nil, isResized: isResized)
     }
 
     override func layout() {

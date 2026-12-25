@@ -126,7 +126,7 @@ final class LearnUnitTests: AereUnitTestCase {
             for target in targets {
                 let card = CueInk.place(size, target: target, page: page, in: bounds)
                 XCTAssertTrue(bounds.contains(card), "\(card) in \(bounds) for \(String(describing: target))")
-                XCTAssertGreaterThanOrEqual(card.minY - CuePeekView.rise, 0, "Cue looks over the card's top, in the window")
+                XCTAssertGreaterThanOrEqual(card.minY - CueTeacherView.rise, 0, "Cue looks over the card's top, in the window")
                 if let target { XCTAssertFalse(card.intersects(target), "\(card) covers \(target)") }
             }
         }
