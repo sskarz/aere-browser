@@ -157,7 +157,7 @@ struct SpacesRow: View {
             Menu {
                 Button("Settings", systemImage: "gearshape") { model.sheet = .settings }
                 Button("History", systemImage: "clock") { model.sheet = .history }
-                Button("New Feed Folder", systemImage: "dot.radiowaves.up.forward") { model.sheet = .feed }
+                if !model.sidebar.isPrivate { Button("New Feed Folder", systemImage: "dot.radiowaves.up.forward") { model.sheet = .feed } }
                 if model.canSort { Button("Sort Tabs", systemImage: "wand.and.stars") { model.sortTabs() } }
             } label: { PenMark(.gear).foregroundStyle(Color.ink).frame(width: 46, height: 48).contentShape(.rect) }
                 .accessibilityLabel("Settings and more")
@@ -170,23 +170,22 @@ struct SpacesRow: View {
     }
 }
 
-/// Held, it has the tabs that were closed or put away.
+/// Held, it has private tabs, and the tabs that were closed or put away.
 private struct NewTabButton: View {
     @Environment(BrowserModel.self) private var model
 
     var body: some View {
         let closed = model.sidebar.closed
-        Group {
-            if closed.isEmpty { Button { model.newTab() } label: { mark } } else {
-                Menu {
-                    Section("Closed") {
-                        rows(closed.prefix(8))
-                        if closed.count > 8 { Menu("More") { rows(closed.dropFirst(8)) } }
-                    }
-                } label: { mark.foregroundStyle(Color.ink) } primaryAction: { model.newTab() }
-                    .menuStyle(.button)
+        Menu {
+            Button("New Private Tab", systemImage: "theatermasks") { model.newPrivateTab() }
+            if !closed.isEmpty {
+                Section("Closed") {
+                    rows(closed.prefix(8))
+                    if closed.count > 8 { Menu("More") { rows(closed.dropFirst(8)) } }
+                }
             }
-        }
+        } label: { PenMark(.plus, weight: 2.6).foregroundStyle(Color.ink).frame(width: 46, height: 48).contentShape(.rect) } primaryAction: { model.newTab() }
+        .menuStyle(.button)
         .buttonStyle(.press)
         .accessibilityLabel("New Tab")
     }
@@ -194,8 +193,6 @@ private struct NewTabButton: View {
     private func rows(_ tabs: ArraySlice<PhoneClosed>) -> some View {
         ForEach(tabs) { tab in Button { model.reopen(tab.id) } label: { Label { Text(tab.title).lineLimit(1) } icon: { model.menuIcon(for: tab.url) } } }
     }
-
-    private var mark: some View { PenMark(.plus, weight: 2.6).frame(width: 46, height: 48).contentShape(.rect) }
 }
 
 private struct Switcher: View {
@@ -239,6 +236,7 @@ private struct SpaceTile: View {
     let most: CGFloat
     let go: () -> Void
     @State private var name: CGFloat = 40
+    @Environment(BrowserModel.self) private var model
     @ScaledMetric(relativeTo: .callout) private var size = 16.0
     @Environment(\.phoneScheme) private var phone
 
@@ -259,6 +257,7 @@ private struct SpaceTile: View {
         }
         .buttonStyle(.press)
         .background { Text(space.name).font(.system(size: size, weight: .heavy, design: .rounded)).lineLimit(1).fixedSize().hidden().onGeometryChange(for: CGFloat.self) { $0.size.width } action: { name = $0 } }
+        .contextMenu { if model.sidebar.isPrivate(space: space.id) { Button("Close Private Tabs", systemImage: "xmark") { model.closePrivateTabs() } } }
         .id(space.id)
         .accessibilityLabel(space.name)
         .accessibilityAddTraits(amount > 0.5 ? .isSelected : [])
@@ -342,7 +341,7 @@ private struct MenuFace: View {
                 row("Reload", .reload) { page.reload() }
                 if page.url != nil, page.problem == nil { row("Find in Page", .find) { model.screen = .page; page.find() } }
                 if page.video == .heard || page.video == .silent { row("Small Video Window", .small) { page.shrinkVideo() } }
-                if let item = model.sidebar[page.id], item.section == .today, item.url != nil { row("Pin", .pin) { model.browser.change { $0.pin(item.id) } } }
+                if let item = model.sidebar[page.id], item.section == .today, item.url != nil, !model.sidebar.isPrivate(item) { row("Pin", .pin) { model.browser.change { $0.pin(item.id) } } }
                 if let url = page.url { row("Share", .share) { model.share(url) } }
                 if model.canBeDesktop {
                     Button { act { model.wantsDesktop.toggle() } } label: {

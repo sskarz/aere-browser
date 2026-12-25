@@ -121,6 +121,9 @@ final class BrowserModel {
     @ObservationIgnored private var openers: [UUID: UUID] = [:]
     @ObservationIgnored private let network = NWPathMonitor()
     @ObservationIgnored private var noteTimer: Task<Void, Never>?
+    @ObservationIgnored private var privateData: WKWebsiteDataStore?
+    /// How private tabs were left whose pages aren't ready.
+    @ObservationIgnored private var privatePlaces: [UUID: Data] = [:]
     /// For `turnVideos`.
     @ObservationIgnored private var lastShown: UUID?
     @ObservationIgnored private var asking: Task<Void, Never>?
@@ -360,6 +363,27 @@ final class BrowserModel {
         screen = .search
     }
 
+    /// Private tabs have a Space of their own (`PhonePrivate`).
+    func newPrivateTab() {
+        browser.change { $0.openPrivate() }
+        showSelected()
+        newTab()
+    }
+
+    func closePrivateTabs() {
+        browser.change { $0.closePrivate() }
+        tidyPages()
+    }
+
+    /// Cookies and sign-ins of a profile. Private ones are only in memory, and gone with the last private tab.
+    func websiteData(for website: UUID) -> WKWebsiteDataStore {
+        guard sidebar.isPrivate(website: website) else { return WKWebsiteDataStore(forIdentifier: website) }
+        if let privateData { return privateData }
+        let new = WKWebsiteDataStore.nonPersistent()
+        privateData = new
+        return new
+    }
+
     /// The address in the bar was pressed.
     func search() {
         searchesIn = page?.id
@@ -432,7 +456,7 @@ final class BrowserModel {
 
     /// Undo brings all of it back, and what was being read onto the screen again, where it was.
     private func closed(_ words: String? = nil, _ work: (inout PhoneSidebar) -> [PhoneItem]) {
-        let read = sidebar.space.selected, opener = read.flatMap { openers[$0] }, was = sidebar.items
+        let read = sidebar.space.selected, opener = read.flatMap { openers[$0] }, was = sidebar.items, isPrivate = sidebar.isPrivate
         let gone = browser.change(work)
         // How far each was scrolled and what is behind Back: gone with the tab, unless it comes back.
         let places = gone.compactMap { item -> (id: UUID, state: Data, address: URL?, website: UUID)? in
@@ -441,10 +465,12 @@ final class BrowserModel {
             return state.map { (item.id, $0, item.address, website) }
         }
         gone.forEach { forget($0.id) }
-        if sidebar.space.selected != read { showSelected() }
+        if sidebar.space.selected != read || isPrivate { showSelected() }
         if sidebar.selected == nil, screen == .page || screen == .menu { screen = .tabs }
         let count = gone.count { $0.kind == .tab }
         guard count > 0 else { return }
+        // (A private tab is gone for good.)
+        guard !isPrivate else { return dismissNote() }
         say(words ?? (count == 1 ? "Closed 1 tab" : "Closed \(count) tabs"), button: "Undo") { [weak self] in
             guard let self else { return }
             browser.change { $0.putBack(gone, was: was) }
@@ -630,6 +656,7 @@ final class BrowserModel {
     /// The page of what is selected, made when it isn't there.
     func showSelected() {
         turnVideos()
+        if !sidebar.hasPrivate { (privateData, privatePlaces) = (nil, [:]) }
         guard let item = sidebar.selected, let website = sidebar.profile(of: item)?.website else { return }
         if let page = pages[item.id], page.website == website {
             page.used = Date()
@@ -641,7 +668,7 @@ final class BrowserModel {
         let page = TabPage(id: item.id, website: website, model: self)
         pages[item.id] = page
         page.opener = openers[item.id]
-        if let place = browser.store.place(of: item.id, at: item.address, website: website) { page.restore(place, at: item.address) } else if let url = item.address { page.load(url) }
+        if let place = privatePlaces.removeValue(forKey: item.id) ?? browser.store.place(of: item.id, at: item.address, website: website) { page.restore(place, at: item.address) } else if let url = item.address { page.load(url) }
         rest(but: Self.mostPages)
     }
 
@@ -673,11 +700,15 @@ final class BrowserModel {
     private func forget(_ id: UUID) {
         pages.removeValue(forKey: id)?.end()
         openers[id] = nil
+        privatePlaces[id] = nil
         browser.store.forgetPlace(of: id)
     }
 
     /// How far it was scrolled, and what is behind Back.
-    private func keepPlace(_ page: TabPage) { browser.store.keepPlace(of: page.id, page.place, at: sidebar[page.id]?.address, website: page.website) }
+    private func keepPlace(_ page: TabPage) {
+        if sidebar.isPrivate(website: page.website) { return privatePlaces[page.id] = page.place }
+        browser.store.keepPlace(of: page.id, page.place, at: sidebar[page.id]?.address, website: page.website)
+    }
 
     /// Keeps the newest `count` ready, the one on screen always.
     private func rest(but count: Int) {
@@ -708,7 +739,7 @@ final class BrowserModel {
 
     /// Everything sites kept on this phone for the Space's profile: cookies, sign-ins, caches.
     func clearWebsiteData() async {
-        let profile = sidebar.space.profile, website = sidebar.profile(profile)?.website
+        let profile = sidebar.keptSpace.profile, website = sidebar.profile(profile)?.website
         guard let website else { return }
         let shown = pages.values.filter { $0.website == website }
         dismissNote()
@@ -720,7 +751,7 @@ final class BrowserModel {
 
     /// `urls`: nil is all of it. What is behind Back is History too, so it isn't kept: on a page that is ready it stays until that one is put to rest.
     func forgetHistory(_ urls: [URL]? = nil) {
-        guard let profile = sidebar.profile(sidebar.space.profile) else { return }
+        guard let profile = sidebar.profile(sidebar.keptSpace.profile) else { return }
         // (Undo of a tab closed a moment ago would bring its Back list with it.)
         dismissNote()
         browser.store.forgetHistory(profile: profile.id, urls)
@@ -772,6 +803,7 @@ final class BrowserModel {
         showSelected()
         switch name {
         case "tabs", "work", "folders", "sorted": screen = .tabs
+        case "private": newPrivateTab(); open(URL(string: "https://example.com")!)
         case "closed": screen = .tabs; clearToday()
         case "feed": screen = .tabs; sheet = .feed
         case "search": screen = .search

@@ -102,6 +102,8 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
     public private(set) var current: UUID
     /// What was closed here, or put away (`PhoneClosed`). Never sent anywhere. (Nil in files from before there was such a list.)
     nonisolated var closedList: PhoneClosedList?
+    /// Private tabs (`PhonePrivate`). Never written down.
+    nonisolated var hidden: PhonePrivate?
 
     /// As a new Mac starts: one Space, "Home".
     public init(id: UUID = UUID()) {
@@ -173,23 +175,28 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
     public mutating func show(_ id: UUID, now: Date = Date()) {
         guard let item = self[id], item.kind == .tab, let space = home(of: item) else { return }
         leave(now: now)
-        current = space.id
+        jump(to: space.id)
         select(id, in: space.id)
         change(id) { $0.used = now; $0.entry?.isNew = false }
         // Its folder in Today opens: what is on screen is in the list too.
         if item.section == .today, let folder = item.parent { expand(folder, true) }
     }
 
-    public mutating func go(to space: UUID, now: Date = Date()) {
+    public nonisolated mutating func go(to space: UUID, now: Date = Date()) {
         guard space != current, self.space(space) != nil else { return }
         leave(now: now)
+        jump(to: space)
+    }
+
+    nonisolated mutating func jump(to space: UUID) {
+        if hidden?.space == space, current != space { hidden?.before = current }
         current = space
     }
 
     /// What was on screen until now was in use until now. (A moment before what comes next: the list of open tabs has the newest first.)
-    private mutating func leave(now: Date) {
-        guard let shown = self.space.selected else { return }
-        change(shown) { $0.used = max($0.used, now.addingTimeInterval(-0.01)) }
+    private nonisolated mutating func leave(now: Date) {
+        guard let shown = self.space.selected, let index = items.firstIndex(where: { $0.id == shown }) else { return }
+        items[index].used = max(items[index].used, now.addingTimeInterval(-0.01))
     }
 
     /// Its page is somewhere now. `title`: empty when it has none. `start`: the address that led there.
@@ -298,7 +305,7 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
 
     /// Pins a tab at the end of its Space's pinned tabs, in the folder when one is given. It is pinned with where it is now.
     public mutating func pin(_ id: UUID, folder: UUID? = nil) {
-        guard var item = self[id], item.kind == .tab, let space = home(of: item), folder == nil || isFolder(folder, in: space.id) && self[folder]?.feed == nil,
+        guard var item = self[id], item.kind == .tab, !isPrivate(item), let space = home(of: item), folder == nil || isFolder(folder, in: space.id) && self[folder]?.feed == nil,
               let url = (item.section == .today ? item.url : item.url ?? item.page).flatMap({ SharedSpaceText.address($0.absoluteString) }) else { return }
         item.section = .pinned
         item.space = space.id
@@ -310,7 +317,7 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
     }
 
     public mutating func favorite(_ id: UUID) {
-        guard var item = self[id], item.kind == .tab, let profile = profile(of: item), let url = item.url.flatMap({ SharedSpaceText.address($0.absoluteString) }) else { return }
+        guard var item = self[id], item.kind == .tab, !isPrivate(item), let profile = profile(of: item), let url = item.url.flatMap({ SharedSpaceText.address($0.absoluteString) }) else { return }
         item.section = .favorite
         item.profile = profile.id
         item.space = nil

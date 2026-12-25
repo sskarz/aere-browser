@@ -60,7 +60,7 @@ private struct StartPage: View {
         VStack(spacing: 12) {
             PenDrawing(data: "M14 96C46 20 92 24 84 74C76 124 30 118 52 66C74 14 142 12 150 66C158 120 104 122 118 70C132 18 206 14 214 66C222 118 170 122 184 74C198 26 262 26 306 60", box: CGSize(width: 320, height: 150))
                 .trim(from: 0, to: drawn).stroke(Color.ink, style: .init(lineWidth: 4.5, lineCap: .round, lineJoin: .round)).frame(maxWidth: 280).frame(height: 130).accessibilityHidden(true)
-            Text("Where to first?").font(.display).fontDesign(.serif).multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
+            Text(model.sidebar.isPrivate ? "Nothing here is kept." : "Where to first?").font(.display).fontDesign(.serif).multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
         }
         .padding(.horizontal, 24)
         // Under the card that shows a move.

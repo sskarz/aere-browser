@@ -80,7 +80,7 @@ extension BrowserModel {
 
     /// Of the profile the person is in: all that is listed is in it.
     func icon(for url: URL?) -> UIImage? {
-        guard let icon = browser.icons.icon(for: url, profile: sidebar.space.profile) else { return nil }
+        guard let icon = browser.icons.icon(for: url, profile: sidebar.keptSpace.profile) else { return nil }
         if let image = Self.images.object(forKey: icon.id as NSUUID) { return image }
         guard let image = UIImage(data: icon.png) else { return nil }
         Self.images.setObject(image, forKey: icon.id as NSUUID)
@@ -103,5 +103,6 @@ extension BrowserModel {
         return Image(uiImage: image)
     }
 
-    func wantIcon(for url: URL?) { browser.icons.want(url, profile: sidebar.space.profile) }
+    /// (A private tab's site isn't asked: what it sends would be kept.)
+    func wantIcon(for url: URL?) { if !sidebar.isPrivate { browser.icons.want(url, profile: sidebar.space.profile) } }
 }

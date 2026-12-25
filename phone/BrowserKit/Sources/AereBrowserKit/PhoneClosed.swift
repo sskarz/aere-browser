@@ -53,7 +53,7 @@ extension PhoneSidebar {
     /// Only pages: a file or an empty tab is nothing to come back to.
     nonisolated mutating func remember(_ gone: [PhoneItem], now: Date) {
         var pages = Set<String>()
-        let new = gone.filter { $0.kind == .tab && $0.section == .today && ["http", "https"].contains($0.url?.scheme?.lowercased() ?? "") }.compactMap { item -> PhoneClosed? in
+        let new = gone.filter { $0.kind == .tab && $0.section == .today && !isPrivate($0) && ["http", "https"].contains($0.url?.scheme?.lowercased() ?? "") }.compactMap { item -> PhoneClosed? in
             // The same page twice is one row.
             guard pages.insert("\(item.space?.uuidString ?? "") \(item.url?.absoluteString ?? "")").inserted else { return nil }
             var item = item
@@ -121,7 +121,7 @@ extension PhoneSidebar {
     /// The tabs in Today nobody used for so long. Never the one on screen. `start`: when that time last got shorter (`PhoneBrowser.archiveAfter`).
     public nonisolated func unused(for time: TimeInterval, since start: Date, now: Date = Date()) -> [PhoneItem] {
         let shown = space.selected
-        return items.filter { $0.section == .today && $0.kind == .tab && $0.id != shown && now.timeIntervalSince(max($0.used, start)) >= time }
+        return items.filter { $0.section == .today && $0.kind == .tab && !isPrivate($0) && $0.id != shown && now.timeIntervalSince(max($0.used, start)) >= time }
     }
 
     @discardableResult

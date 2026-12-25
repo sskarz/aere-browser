@@ -12,7 +12,7 @@ Real iCloud, a real iPhone and a real iPhone Duo are untried.
 | Screen | What |
 |---|---|
 | A page (`PageScreen`) | The page on the whole screen, behind the clock and behind one bar: the tabs (the site's icon), the address, and "…" with Back, Forward, Reload, Find in Page (iOS's own box, in the bar's place), Pin, Share. Reading down leaves only the site's name, turning around brings the bar back. Pulling the bar up lifts the page off its Space |
-| Spaces and tabs (`BrowserStage`, `SpaceLists`) | The Space's color fills the screen, with the page as a card at the top and below it pinned tabs with their folders and Today, which can have folders too. Above the thumb a tray of Favorites, then the bar: the Spaces as tiles in their colors, the gear, New Tab (held: the tabs that were closed). A swipe goes to the next Space |
+| Spaces and tabs (`BrowserStage`, `SpaceLists`) | The Space's color fills the screen, with the page as a card at the top and below it pinned tabs with their folders and Today, which can have folders too. Above the thumb a tray of Favorites, then the bar: the Spaces as tiles in their colors, the gear, New Tab (held: private tabs, and those that were closed). A swipe goes to the next Space |
 | New feed folder (`FeedScreen`) | The address of a feed or of a GitHub repository. The page that is open offers its own |
 | Search (`SearchFace`) | The bar grows: the rows of the Mac's Command Bar, the best one right above the field and the keyboard |
 | The first run (`BrowserFirstRunView`), and later `JoinScreen` | The Spaces in the person's iCloud, before anything changes, or a color and some sites for who has none ([more](iphone-first-run.md)). `JoinScreen` comes by itself once, when a Mac puts some there later |
@@ -27,7 +27,7 @@ a day. What is new goes into "…" or the Space's menu first, not into the bar.
 and a feed folder, which fills itself with what a site or a repository has new.
 
 Not there yet: private GitHub repositories and "waits for my review" (they need a token, which only the Mac keeps), making or changing a Space, dragging tabs into another order,
-"Put it back" for a Space that a Mac deleted, private tabs, blocking ads, extensions, an iPad layout.
+"Put it back" for a Space that a Mac deleted, blocking ads, extensions, an iPad layout.
 How it gets onto a real iPhone: [TestFlight](iphone-app.md#testflight).
 Being the iPhone's default browser and using passkeys need Apple's web browser entitlement, which has to be asked for.
 
@@ -44,6 +44,9 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
 - **A video goes on in iOS's small window** (`PhoneVideoScript`, in every frame) when the person goes to another tab, if it can be heard, and comes back into its page with the tab. Settings ▸ Tabs
   turns that off; "…" ▸ Small Video Window does it by hand. When the person leaves the *app*, iOS does it by itself only for a video that fills the screen or is in the small window already: for one inside a page
   Apple has no API ([its answer](https://developer.apple.com/forums/thread/849984)), and a request made while the app goes away is refused. That needs the background mode `audio`, which also lets a page's `<audio>` go on. A player inside a shadow root isn't found.
+- **Private tabs are a Space that is never written down** (`PhonePrivate`): dark, with cookies that are only in memory, and gone with its last tab or with the app. The screens see it in the
+  sidebar; the disk, sync and the list of open tabs only get `PhoneSidebar.kept`, which doesn't have it. No History, no icons fetched, no suggestions from the search engine, no Undo, and nothing there can be pinned.
+  In the app switcher a cover is over them.
 - **What is open on the Macs is a list under Today** (`PhoneOpenTabs`, `DeviceLists`), and what is open here is one there. A press opens the page here; no list
   opens or closes a tab anywhere. Search offers up to two of them. Settings ▸ Sync ▸ Open Tabs turns it off for this phone. The rules are [sync's](sync-design.md#open-tabs-2026-12-25).
 - **The same rules as the Mac, not similar ones.** What counts as an address, which row is first, what may go to a search engine, how two

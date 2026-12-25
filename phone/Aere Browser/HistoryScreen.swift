@@ -20,7 +20,7 @@ struct HistoryList: View {
     @State private var text = ""
     @State private var isClearing = false
 
-    private var profile: UUID { model.sidebar.space.profile }
+    private var profile: UUID { model.sidebar.keptSpace.profile }
 
     var body: some View {
         SettingsList(prompt: "Search History", text: $text, scene: .history) {

@@ -109,7 +109,7 @@ private struct PrivacyCard: View {
     @State private var isClearing = false
 
     var body: some View {
-        let profile = model.sidebar.profile(model.sidebar.space.profile)?.name ?? ""
+        let profile = model.sidebar.profile(model.sidebar.keptSpace.profile)?.name ?? ""
         SettingsCard("Privacy") {
             SettingsButton(.broom, "Clear Website Data", stamp: .web) {
                 show.play(.clear([false, true, true], isSwept: false), touched: "Clear Website Data")

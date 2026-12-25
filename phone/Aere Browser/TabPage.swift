@@ -152,7 +152,7 @@ final class TabPage: NSObject {
         self.model = model
         let configuration = given ?? WKWebViewConfiguration()
         if given == nil {
-            configuration.websiteDataStore = WKWebsiteDataStore(forIdentifier: website)
+            configuration.websiteDataStore = model.websiteData(for: website)
             // Sites that look for Safari's name give others an old page. It is WebKit, as Safari is.
             configuration.applicationNameForUserAgent = "Version/\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion).0 Mobile/15E148 Safari/604.1"
             configuration.allowsInlineMediaPlayback = true
@@ -228,7 +228,8 @@ final class TabPage: NSObject {
         guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""), let model else { return }
         let title = web.title ?? ""
         model.browser.change { $0.moved(id, to: url, title: title, from: item.initialURL) }
-        guard let profile = model.sidebar[id].flatMap({ model.sidebar.profile(of: $0) })?.id else { return }
+        // (Private: written down nowhere.)
+        guard !model.sidebar.isPrivate(website: website), let profile = model.sidebar[id].flatMap({ model.sidebar.profile(of: $0) })?.id else { return }
         if visited != url, !isLoading {
             visited = url
             model.browser.store.visited(url, title: title, profile: profile)
@@ -239,7 +240,7 @@ final class TabPage: NSObject {
 
     /// `page`: the one that names them, which may not be there any more.
     fileprivate func heardIcons(_ icons: Any, of page: URL?) {
-        guard let model, let profile = model.sidebar[id].flatMap({ model.sidebar.profile(of: $0) })?.id else { return }
+        guard let model, !model.sidebar.isPrivate(website: website), let profile = model.sidebar[id].flatMap({ model.sidebar.profile(of: $0) })?.id else { return }
         model.browser.icons.said(icons, page: page, profile: profile)
     }
 

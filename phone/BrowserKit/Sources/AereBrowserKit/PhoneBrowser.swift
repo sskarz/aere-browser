@@ -24,7 +24,8 @@ public final class PhoneBrowser {
         store = PhoneStore(folder: folder)
         self.defaults = defaults
         let kept = store.kept()
-        sidebar = kept?.sidebar ?? PhoneSidebar()
+        // (Private tabs are never in there. If they were, they would go now.)
+        sidebar = kept?.sidebar.kept ?? PhoneSidebar()
         sync = PhoneSync(transport: transport, store: store, phoneName: phoneName, machine: machine)
         self.feeds = feeds ?? PhoneFeeds()
         self.icons = icons ?? PhoneIcons(folder: nil)
@@ -38,8 +39,9 @@ public final class PhoneBrowser {
         }
         openDevices = Set(defaults.stringArray(forKey: Self.openDevicesKey) ?? [])
         // (Never an empty one instead: sync would take it for tabs the person deleted.)
-        sync.sidebar = { [unowned self] in sidebar }
-        sync.setSidebar = { [unowned self] in sidebar = $0 }
+        // Nor private tabs (`PhonePrivate`).
+        sync.sidebar = { [unowned self] in sidebar.kept }
+        sync.setSidebar = { [unowned self] in sidebar = $0.withPrivate(of: sidebar) }
         sync.resume(kept)
         self.feeds.browser = self
     }
@@ -65,11 +67,12 @@ public final class PhoneBrowser {
             let kept = store.kept()
             if let kept {
                 // What was opened meanwhile comes along.
-                let meanwhile = sidebar.allOfToday(in: sidebar.current)
-                sidebar = kept.sidebar
-                sidebar.putBack(meanwhile)
+                let old = sidebar, meanwhile = old.kept.allOfToday(in: old.kept.current)
+                var new = kept.sidebar.kept
+                new.putBack(meanwhile)
+                sidebar = new.withPrivate(of: old)
             }
-            store.keep(sidebar)
+            store.keep(sidebar.kept)
             sync.resume(kept)
         }
         sync.wake()
@@ -90,6 +93,7 @@ public final class PhoneBrowser {
     public func change<Answer>(_ body: (inout PhoneSidebar) -> Answer) -> Answer {
         var new = sidebar
         let answer = body(&new)
+        new.tidyPrivate(before: sidebar)
         guard new != sidebar else { return answer }
         sidebar = new
         sync.sidebarChanged()
@@ -105,7 +109,7 @@ public final class PhoneBrowser {
     private func saveNow() {
         saving?.cancel()
         saving = nil
-        store.keep(sidebar)
+        store.keep(sidebar.kept)
     }
 
     // MARK: Other devices (`PhoneOpenTabs`)
@@ -158,6 +162,8 @@ public final class PhoneBrowser {
 
     /// At once, from what the phone knows. `suggestions` as `suggest` answered for this text or the start of it.
     public func rows(for text: String, suggestions: [String] = []) async -> [PhoneSearchRow] {
+        // Private: only what is open there, and where the text itself leads.
+        guard !sidebar.isPrivate else { return PhoneSearch.rows(for: text, in: sidebar, hits: [], engine: engine) }
         let hits = await store.search(text, profile: sidebar.space.profile, limit: HistorySuggestions.fetchLimit)
         return PhoneSearch.rows(for: text, in: sidebar, hits: hits, suggestions: suggestions, others: sync.others, engine: engine)
     }
@@ -166,7 +172,7 @@ public final class PhoneBrowser {
     /// Asks the search engine, when what is typed may go there.
     public func suggest(for text: String) async -> [String] {
         let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard suggests, SearchSuggestionPolicy.verdict(for: query) == .send, let template = engine.suggestionTemplate,
+        guard suggests, !sidebar.isPrivate, SearchSuggestionPolicy.verdict(for: query) == .send, let template = engine.suggestionTemplate,
               let url = AddressResolver.searchURL(for: query, template: template), case .suggestions(let list) = await SearchSuggestionFetcher.fetch(url, for: query, userAgent: Self.userAgent) else { return [] }
         return list
     }

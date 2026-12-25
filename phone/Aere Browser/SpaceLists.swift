@@ -221,7 +221,7 @@ private struct SyncNote: View {
         let sync = model.browser.sync
         if let trouble = sync.trouble, sync.isOn, trouble != .offline {
             line(trouble.words.title, "Sync Settings", .settings).transition(.opacity)
-        } else if !sync.isOn, sync.stopped != nil || model.sidebar.spaces.count == 1 && !model.hasNoMac {
+        } else if !sync.isOn, sync.stopped != nil || model.sidebar.spaces.count == 1 && !model.hasNoMac && !model.sidebar.isPrivate {
             line(sync.stopped?.words ?? "Your Spaces and pinned tabs from your Mac.", "Bring Over", .join).transition(.opacity)
         }
     }
@@ -382,8 +382,9 @@ struct TabActions: View {
 
     var body: some View {
         if item.isAway { Button("Back to Its Pinned Page", systemImage: "arrow.uturn.backward") { done(); model.goHome(item.id) } }
-        if item.section != .pinned { Button("Pin", systemImage: "pin") { done(); model.browser.change { $0.pin(item.id) } }.disabled(item.url == nil) }
-        if item.section != .favorite { Button("Add to Favorites", systemImage: "star") { done(); model.browser.change { $0.favorite(item.id) } }.disabled(item.url == nil) }
+        let isPrivate = model.sidebar.isPrivate(item)
+        if item.section != .pinned, !isPrivate { Button("Pin", systemImage: "pin") { done(); model.browser.change { $0.pin(item.id) } }.disabled(item.url == nil) }
+        if item.section != .favorite, !isPrivate { Button("Add to Favorites", systemImage: "star") { done(); model.browser.change { $0.favorite(item.id) } }.disabled(item.url == nil) }
         if item.section != .today { Button(item.section == .pinned ? "Unpin" : "Remove from Favorites", systemImage: "pin.slash") { done(); model.unpin(item.id) } }
         if item.section != .favorite {
             Menu("Move to Folder", systemImage: "folder") {

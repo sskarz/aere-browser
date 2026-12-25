@@ -18,6 +18,9 @@ struct BrowserRoot: View {
         BrowserView()
             .accessibilityHidden(isFirstRun)
             .overlay { if let firstRun = model.firstRun { BrowserFirstRunView(firstRun: firstRun) } }
+            // iOS takes its picture for the app switcher then.
+            .overlay { if phase == .background, model.sidebar.isPrivate { PrivateCover().transition(.asymmetric(insertion: .identity, removal: .opacity)) } }
+            .animation(phase == .background ? nil : .fade, value: phase == .background)
             .environment(model)
             .withoutStrip()
             .findsHomeRoom()
@@ -33,6 +36,20 @@ struct BrowserRoot: View {
                 default: break
                 }
             }
+    }
+}
+
+/// Over private tabs while the app is away.
+private struct PrivateCover: View {
+    @Environment(BrowserModel.self) private var model
+    var body: some View {
+        let look = model.sidebar.space.look
+        Image(systemName: "theatermasks.fill").font(.system(size: 54, weight: .bold)).foregroundStyle(Color.ink)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .modifier(SpaceInk(look: look))
+            .background { SpacePaper(look: look) }
+            .ignoresSafeArea()
+            .accessibilityHidden(true)
     }
 }
 
