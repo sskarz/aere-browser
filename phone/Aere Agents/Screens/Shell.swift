@@ -51,8 +51,7 @@ struct Shell: View {
         GeometryReader { space in
             let plan = ShellPlan(width: space.size.width, bend: space.upright, isWide: isWide, hasSide: hasSide, hasPanel: panel != nil, isLarge: textSize.isAccessibilitySize)
             ZStack(alignment: .topLeading) {
-                Sidebar(isOut: hasSide || app.isSideOut)
-                    .environment(\.topRow, row(isAtClock: corner?.isLeading == true))
+                Sidebar(isOut: hasSide || app.isSideOut, isSeen: hasSide || app.isSideOut || held != nil)
                     .frame(width: plan.side)
                     .background(Color.card.ignoresSafeArea())
                     .overlay(alignment: .trailing) { if isWide { edge } }
@@ -64,7 +63,6 @@ struct Shell: View {
                     .accessibilityHidden(!hasSide && !app.isSideOut)
 
                 TabPages(tab: app.tab)
-                    .environment(\.topRow, row(isAtClock: corner.map { $0.isLeading ? !hasSide : panel == nil } ?? false))
                     .environment(\.rowButtons, buttons(ofPanel: false))
                     .environment(\.barLift, hasTabs ? TabMarks.room : 0)
                     .environment(\.barWidest, isWide ? 560 : Floating.widest)
@@ -80,7 +78,6 @@ struct Shell: View {
 
                 if let panel {
                     PanelPages(threads: panel[0])
-                        .environment(\.topRow, row(isAtClock: corner?.isLeading == false))
                         .environment(\.rowButtons, buttons(ofPanel: true))
                         .frame(width: plan.panel.width)
                         .background(Color.paper.ignoresSafeArea())
@@ -92,6 +89,7 @@ struct Shell: View {
             }
             .overlay { ShellMarks(plan: plan, out: out, hasTabs: hasTabs).zIndex(4) }
             // (More than the line that leads home takes: `homeRoom` is only known after the first moment.)
+            .environment(\.topRow, strip != nil ? .free : corner.map { TopRow(corner: $0, isInPane: true) })
             .environment(\.isOverKeyboard, space.safeAreaInsets.bottom > homeRoom + 44)
             .gesture(FingerPan(begins: begins, moved: { _, by in moved(by.width / plan.side) }, ended: { _, _, speed in ended(speed.width) }))
             .animation(Feel.page.moving(isCalm), value: app.isSideOut)
@@ -103,6 +101,11 @@ struct Shell: View {
         // Seen in the bend of a half open phone.
         .background(Color.paper.ignoresSafeArea())
         .onChange(of: width == .regular && !app.shown.links.isEmpty, initial: true) { _, isWide in
+            // The threads go to the other side, or over the page: made anew there. (Their search doesn't go along.)
+            if app.isWide != isWide, app.path.contains(where: \.isThreads) {
+                Keyboard.putAway()
+                app.searchesThreads = false
+            }
             app.isWide = isWide
             app.isSideOut = false
         }
@@ -114,16 +117,16 @@ struct Shell: View {
     /// In a row below the page. With iOS's strip on a phone that isn't wide they are in there, and beside the sidebar it has the same.
     private var hasTabs: Bool { app.isWide ? !app.hasSide : strip == nil }
 
-    private func row(isAtClock: Bool) -> TopRow? { strip != nil ? .free : corner.map { TopRow(corner: $0, isInPane: isAtClock) } }
-
-    /// What `ShellMarks` puts over each of them.
+    /// What `ShellMarks` puts over each of them, and the clock.
     private func buttons(ofPanel: Bool) -> RowButtons {
-        let one: CGFloat = 46 + 14 + 9, hasLead = app.lead != nil, hasRow = strip == nil
-        let clock = hasRow && corner?.isLeading == false ? corner?.size.width ?? 0 : 0
-        let acts = hasRow && !app.acts.isEmpty ? clock + CGFloat(app.acts.count) * 44 + 2 + 14 + 9 : 0
-        if ofPanel { return RowButtons(trailing: acts) }
-        let side: CGFloat = app.isWide && !app.hasSide ? one : 0
-        return RowButtons(leading: side + (hasRow && hasLead ? (side > 0 ? 46 + 9 : one) : 0), trailing: app.panel == nil ? acts : 0)
+        // (Beside iOS's strip there is no row, only the button of the sidebar.)
+        let hasRow = strip == nil, all = app.acts.count, clock = hasRow ? corner?.size.width ?? 0 : 0
+        let after = (corner?.isLeading == false ? clock : 0) + (hasRow && all > 0 ? CGFloat(all) * 44 + 2 + 14 : 0)
+        let trailing = after > 0 ? after + 9 : 0
+        if ofPanel { return RowButtons(trailing: trailing) }
+        let count = (app.isWide && !app.hasSide ? 1 : 0) + (hasRow && app.lead != nil ? 1 : 0)
+        let before = (corner?.isLeading == true && !app.hasSide ? clock : 0) + (count > 0 ? CGFloat(count) * (46 + 9) + 5 : 0)
+        return RowButtons(leading: before > 0 ? before + 9 : 0, trailing: app.panel == nil ? trailing : 0)
     }
 
     // MARK: The finger that pulls it out
@@ -261,7 +264,7 @@ extension AppModel {
         switch act {
         case .side: toggleSide()
         case .back: goBack()
-        case .macs: sheet = .macs
+        case .macs: showMacs()
         case .search: search()
         case .new: newChat()
         case .threads: if panel == nil { openThreads() } else { closePanel() }
@@ -352,7 +355,7 @@ private struct InRow: ViewModifier {
     @Environment(\.clockStrip) private var strip
     @Environment(\.clockCorner) private var corner
     func body(content: Content) -> some View {
-        content.modifier(AtTop()).environment(\.topRow, strip != nil ? .free : corner.map { TopRow(corner: $0, isInPane: true) })
+        content.modifier(AtTop())
     }
 }
 

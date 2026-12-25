@@ -424,7 +424,8 @@ struct SetupCard: View {
 
     private var own: some View {
         ForEach([true, false], id: \.self) { isOwn in
-            row(isOwn ? "Own copy" : "Your files", note: isOwn ? "You merge it" : "Changes them", isPicked: app.ownsCopy == isOwn) { PenMark(isOwn ? .copy : .here, side: 21) } action: {
+            row(isOwn ? "Own copy" : "Your files", note: isOwn ? "You merge it" : "Changes them", isPicked: app.takesOwnCopy == isOwn) { PenMark(isOwn ? .copy : .here, side: 21) } action: {
+                app.message.ownCopy = nil
                 app.ownsCopy = isOwn
                 close()
             }
@@ -435,10 +436,10 @@ struct SetupCard: View {
     @ViewBuilder private var places: some View {
         let start = looks[""] ?? nil, recent = start?.recent ?? []
         if wanted.isEmpty {
-            if app.message.folder != nil { row("No folder", isPicked: false) { PenMark(.none, side: 21) } action: { take(nil) } }
+            if app.folder != nil { row("No folder", isPicked: false) { PenMark(.none, side: 21) } action: { take(nil) } }
             if recent.isEmpty { folders(in: nil) } else {
                 ForEach(recent.prefix(6)) { folder in
-                    row(folder.name, isPicked: app.message.folder?.path == folder.path) { PenMark(.folder, side: 21) } action: { take(folder) }
+                    row(folder.name, isPicked: app.folder?.path == folder.path) { PenMark(.folder, side: 21) } action: { take(folder) }
                 }
                 if let link {
                     Button { go(.folder(path: nil, name: link.name)) } label: { deeper(link.name) { MacMark(link: link, side: 26, hasLamp: false) } }.buttonStyle(.pressRow)
@@ -446,7 +447,7 @@ struct SetupCard: View {
             }
         } else {
             let known = recent + (start?.folders ?? []).filter { folder in !recent.contains { $0.path == folder.path } }, hits = known.filter { isWanted($0.name) }
-            ForEach(hits) { folder in row(folder.name, isPicked: app.message.folder?.path == folder.path) { PenMark(.folder, side: 21) } action: { take(folder) } }
+            ForEach(hits) { folder in row(folder.name, isPicked: app.folder?.path == folder.path) { PenMark(.folder, side: 21) } action: { take(folder) } }
             if start == nil { folders(in: nil) } else if hits.isEmpty { nothing("Nothing found") }
         }
     }
@@ -462,7 +463,17 @@ struct SetupCard: View {
                         }
                         if let problem = look.problem { nothing(problem) } else if all.isEmpty { nothing(look.folders.isEmpty ? "Empty" : "Nothing found") }
                     }
-                } else { nothing("\(link?.name ?? "The Mac") isn\u{2019}t answering") }
+                } else {
+                    HStack {
+                        nothing("\(link?.name ?? "The Mac") isn\u{2019}t answering").frame(maxWidth: .infinity, alignment: .leading)
+                        Button("Try Again") {
+                            looks[path ?? ""] = nil
+                            Task { await self.look(in: path) }
+                        }
+                        .buttonStyle(.inkSmall)
+                    }
+                    .padding(.trailing, 4)
+                }
             } else { LoopMark(side: 24).frame(maxWidth: .infinity, minHeight: 92) }
         }
     }
@@ -483,7 +494,7 @@ struct SetupCard: View {
     }
 
     private func take(_ folder: RemoteFolders.Folder?) {
-        app.message.folder = folder
+        if let link { app.take(folder, on: link.id) }
         Keyboard.putAway()
         close()
     }
@@ -656,7 +667,7 @@ private struct WithSetupCard: ViewModifier {
                 ZStack {
                     if let asks = setup {
                         // Below the clock and the buttons at the top, where they are not in the strip at the side.
-                        SetupCard(asks: asks, setup: $setup, link: link, chat: chat, room: min(380, max(130, top - 11 - (strip == nil ? 112 : 12)))).id(asks)
+                        SetupCard(asks: asks, setup: $setup, link: link, chat: chat, room: min(380, max(130, top - 11 - (strip == nil ? 112 : 12)))).id("\(asks) \(link?.id.uuidString ?? "")")
                             .transition(isCalm ? .opacity : .scale(scale: 0.3, anchor: UnitPoint(x: start(of: asks), y: 1)).combined(with: .opacity))
                     }
                 }

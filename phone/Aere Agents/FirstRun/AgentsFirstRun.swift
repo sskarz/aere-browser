@@ -62,9 +62,9 @@ final class AgentsFirstRun {
         switch end {
         case .connected:
             Task {
-                // The Mac says what it has a moment later. With no project there is nobody to tell anything.
-                for _ in 0..<30 where !app.hasProjects { try? await Task.sleep(for: .milliseconds(100)) }
-                if app.hasProjects, app.demo == nil { app.teach(hasQuestions: false) }
+                // The Mac says what it has a moment later. Without an agent or a project there is nobody to tell anything.
+                for _ in 0..<30 where app.addressee == nil { try? await Task.sleep(for: .milliseconds(100)) }
+                if app.addressee != nil, app.demo == nil { app.teach(hasQuestions: false) }
             }
         case .lookAround:
             app.lookAround()

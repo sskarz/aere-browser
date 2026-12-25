@@ -44,7 +44,7 @@ Aere Browser the tabs beside the web page when the person asks for them. The rul
 
 - **Layout follows the room there is** (`horizontalSizeClass`), never the device, the screen's size or its orientation. A large iPhone on its
   side gets the same two panes.
-- **Opening, closing and folding keep the page, what is written in it and how far it is scrolled** (a list starts at its top again). `Shell` keeps the page the same view with and without the others, and the pages' path is one
+- **Opening, closing and folding keep the page, what is written in it and how far it is scrolled** (a list starts at its top again, and a thread beside its project's chat at its newest line). `Shell` keeps the page the same view with and without the others, and the pages' path is one
   list for all. A view that exists only in one of the two forgets what was written in it.
 - **Aere Agents: the clock, Wi-Fi and battery stand in iOS's strip at the side**, one below the other, closed and open on its side (Sanskar on a real one, 2026-12-25).
   iOS keeps every screen clear of the strip (`clockStrip` in `Panes.swift` says on which side it is), so the app paints what is behind it and puts the page's buttons below the clock and, closed, the tabs at its end (`ShellMarks`).
@@ -198,4 +198,4 @@ digits, a wrong machine at the Mac's address, large chats, new session keys in t
 setup keys. The Mac's side: `RemoteHostUnitTests`, `RemoteKitUnitTests`, `RemoteSetupUnitTests`, `RemoteCardUnitTests`.
 
 Pictures of one page without touching the screen (Debug builds): `xcrun simctl launch <device> com.sanskarthapa.Aere-Agents -demo YES -page
-ask`; also `project`, `chat`, `question`, `write`, `setUp`, `macs`.
+ask`; also `projects`, `needs`, `side`, `search`, `who`, `mac`, `folder`, `project`, `threads`, `thread`, `chat`, `question`, `write`, `setUp`, `macs`.

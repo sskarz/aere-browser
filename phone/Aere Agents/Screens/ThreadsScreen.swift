@@ -54,7 +54,8 @@ struct ThreadsScreen: View {
         .onInk(corner: 16, shadow: 3)
         .padding(.bottom, 12)
         .padding(.trailing, 4)
-        .onAppear { isSearching = true }
+        // (Not when the person comes back to what they found.)
+        .onAppear { if words.isEmpty { isSearching = true } }
     }
 
     @ViewBuilder private func group(_ title: String, _ key: String, _ threads: [RemoteThread], isLooking: Bool) -> some View {
@@ -85,6 +86,8 @@ private struct ThreadRow: View {
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     if thread.isUnseen == true { NeedDot().alignmentGuide(.firstTextBaseline) { $0[.bottom] }.accessibilityHidden(false).accessibilityLabel("New") }
+                    // What its coordinator calls it.
+                    if let label = thread.label { Text(verbatim: label).font(.caption.weight(.semibold)).soft() }
                     if let since = thread.since { TimelineView(.everyMinute) { _ in Text(PhoneText.ago(since)).font(.caption.weight(.semibold)).soft() } }
                 }
                 .padding(.horizontal, 6)

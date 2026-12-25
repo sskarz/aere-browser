@@ -67,8 +67,11 @@ struct NewMessage: Codable, Equatable {
     var text = ""
     /// Nil: the person picks.
     var addressee: Addressee?
-    /// Where the agent works. Nil: in none of the person's folders. Never picked for them.
+    /// Where the agent works, and the Mac that folder is on (`AppModel.folder`). Nil: in none of the person's. Never picked for them.
     var folder: RemoteFolders.Folder?
+    var folderMac: UUID?
+    /// Only for this chat: as in the one it is like. Nil: as `AppModel.ownsCopy`.
+    var ownCopy: Bool?
     var isEmpty: Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 }
 
@@ -113,7 +116,6 @@ final class AppModel {
     private static let messageKey = "newMessage", lastKey = "newMessage.last", sideKey = "sidebarBeside", picksKey = "newMessage.picks", ownKey = "newMessage.ownCopy"
 
     var shown: PhoneMacs { demo ?? macs }
-    var hasProjects: Bool { shown.links.contains { !$0.projects.isEmpty } }
     /// What needs the person, as the tab and the sidebar have it.
     var needsSomething: Bool { deck.count > 0 || shown.links.contains { !$0.undelivered.isEmpty } }
     /// Its card is over what it is about: a tab's first page, or a question that is open. That one starts below it.
@@ -197,8 +199,6 @@ final class AppModel {
     private var last: Addressee? { didSet { if demo == nil { UserDefaults.standard.set(last.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.lastKey) } } }
 
     func address(_ to: Addressee) {
-        // Its folders are other ones.
-        if to.mac != addressedMac?.id { message.folder = nil }
         message.addressee = to
         last = to
     }
@@ -211,6 +211,17 @@ final class AppModel {
         if let to = all.first(where: { $0 == .agent(mac: link.id, kind ?? "") }) ?? all.first { address(to) }
     }
 
+    /// The folder of the new chat. Of the Mac it runs on: one that was picked on another isn't there.
+    var folder: RemoteFolders.Folder? { message.folderMac == addressedMac?.id ? message.folder : nil }
+
+    func take(_ folder: RemoteFolders.Folder?, on mac: UUID) {
+        holdAddressee()
+        (message.folder, message.folderMac, message.ownCopy) = (folder, folder == nil ? nil : mac, nil)
+    }
+
+    /// From now on it is for this one, whoever comes or goes meanwhile.
+    private func holdAddressee() { if message.addressee == nil { message.addressee = addressee } }
+
     // MARK: How a new chat works
 
     /// What was picked for each agent on each Mac. The next chat has it too.
@@ -219,6 +230,9 @@ final class AppModel {
     }
     /// In a git project's folder the agent has a copy of its own.
     var ownsCopy = AppModel.keptOwn { didSet { if demo == nil { UserDefaults.standard.set(ownsCopy, forKey: Self.ownKey) } } }
+
+    /// For the chat that is being written.
+    var takesOwnCopy: Bool { message.ownCopy ?? ownsCopy }
 
     private static var keptPicks: [String: [String: String]] { UserDefaults.standard.dictionary(forKey: picksKey) as? [String: [String: String]] ?? [:] }
     private static var keptOwn: Bool { UserDefaults.standard.object(forKey: ownKey) as? Bool ?? true }
@@ -239,11 +253,13 @@ final class AppModel {
         picks["\(mac) \(kind)", default: [:]][option] = value
     }
 
-    /// Only what is another than that Mac would start with, and is still offered: it fills in the rest.
+    /// The mode as it is on screen: that Mac's own may be another by now, and a chat starts in the one that was seen or not at all. Of the
+    /// rest only what is another than there.
     private func picked(of to: Addressee) -> [String: String] {
-        guard case .agent(let mac, let kind) = to, let mine = picks["\(mac) \(kind)"] else { return [:] }
-        let there = shown[mac]?.options(for: kind) ?? []
-        return mine.filter { pick in there.contains { $0.id == pick.key && $0.value != pick.value && RemotePhoneLimits.mayPick(pick.value, for: $0) } }
+        guard case .agent(let mac, let kind) = to else { return [:] }
+        let there = Dictionary((shown[mac]?.options(for: kind) ?? []).map { ($0.id, $0.value) }) { $1 }
+        let mine = options(of: to).filter { RemotePhoneLimits.mayPick($0.value, for: $0) && ($0.kind == "mode" || $0.value != there[$0.id]) }
+        return Dictionary(mine.map { ($0.id, $0.value) }) { $1 }
     }
 
     /// Another one where `chat` runs, with the same agent.
@@ -251,14 +267,16 @@ final class AppModel {
         let state = chat.flatMap { link.chats[$0]?.state }
         if let kind = state?.agent, link.agents?.contains(where: { $0.kind == kind }) == true { address(.agent(mac: link.id, kind)) } else { address(link) }
         if let chat { for option in link.options(in: chat) ?? [] where RemotePhoneLimits.mayPick(option.value, for: option) { pick(option.value, for: option.id) } }
-        message.folder = state?.folder.map { RemoteFolders.Folder(path: $0, name: ($0 as NSString).lastPathComponent, isGit: state?.isOwnCopy == true) }
-        if state?.isOwnCopy == true { ownsCopy = true }
+        // Without a copy of its own it worked in the folder itself, whether that is a git project or not.
+        take(state?.folder.map { RemoteFolders.Folder(path: $0, name: ($0 as NSString).lastPathComponent, isGit: state?.isOwnCopy) }, on: link.id)
+        if message.folder != nil { message.ownCopy = state?.isOwnCopy ?? false }
         newChat()
     }
 
     func write() {
         guard !isWriting else { return }
         bringMessageBack()
+        holdAddressee()
         asking = nil
         // Before the card goes: the keyboard is this box's from now on.
         isWriting = true
@@ -266,18 +284,22 @@ final class AppModel {
         coach.did("write")
     }
 
-    /// What was written stays, and is there the next time.
-    func stopWriting() {
-        if isWriting { Keyboard.putAway() }
+    /// What was written stays, and is there the next time. `isGone`: the keyboard is, or belongs to another field already.
+    func stopWriting(isGone: Bool = false) {
+        if isWriting, !isGone { Keyboard.putAway() }
         isWriting = false
         if message.isEmpty { message.addressee = nil }
     }
 
     func sendMessage() {
+        // First: a correction that iOS still has for the last word belongs to it, not to the empty box afterwards.
+        Keyboard.putAway()
         guard let to = addressee, !message.isEmpty, let link = shown[to.mac] else { return }
         let page: Page
         switch to {
-        case .agent(let mac, let kind): page = .chat(mac: mac, project: RemoteWire.noProject, link.startChat(agent: kind, text: message.text, folder: message.folder?.path, ownCopy: message.folder?.isGit.map { $0 && ownsCopy }, picks: picked(of: to)))
+        case .agent(let mac, let kind):
+            let folder = message.folderMac == mac ? message.folder : nil
+            page = .chat(mac: mac, project: RemoteWire.noProject, link.startChat(agent: kind, text: message.text, folder: folder?.path, ownCopy: folder == nil ? nil : folder?.isGit == true ? takesOwnCopy : message.ownCopy, picks: picked(of: to)))
         case .project(let mac, let id):
             guard let project = link.project(id) else { return }
             link.send(message.text, project: id, chat: project.coordinator?.id)
@@ -401,9 +423,12 @@ final class AppModel {
 
     func newChat() { show(.chats) }
 
+    /// The pretend one isn't one of them: there, the way to a real one.
+    func showMacs() { if demo == nil { sheet = .macs } else { AgentsFirstRun.shared.connect(self) } }
+
     func goBack() {
-        if !path.isEmpty { path.removeLast() }
-        searchesThreads = false
+        // Back at the threads their search is as it was left.
+        if !path.isEmpty, path.removeLast().isThreads { searchesThreads = false }
     }
 
     func toggleSide() {

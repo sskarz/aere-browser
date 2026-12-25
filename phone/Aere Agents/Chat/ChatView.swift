@@ -200,6 +200,7 @@ private struct WriteBox: View {
     var body: some View {
         let state = chat.flatMap { link.chats[$0]?.state }, agent = state?.agent ?? chat.flatMap { link.thread($0)?.agent }
         let options = chat.flatMap { link.options(in: $0) } ?? [], folder = state?.folder.map { RemoteFolders.Folder(path: $0, name: ($0 as NSString).lastPathComponent) }
+        let canStop = chat != nil && state.map { PhoneText.canStop($0) } == true, ends: CGFloat = canStop && !isEmpty ? 96 : 52
         // How it works, once there is something to send, or it was asked for.
         let hasKeyboard = isOverKeyboard && isMine, hasChips = !options.isEmpty && (hasKeyboard || !isEmpty || setup == .who)
         // The card has the room of the keyboard.
@@ -222,20 +223,20 @@ private struct WriteBox: View {
                             .padding(.top, 14).padding(.bottom, hasChips ? 6 : 14).frame(maxWidth: .infinity, minHeight: hasChips ? nil : Floating.height, alignment: .leading)
                             .padding(.leading, agent == nil || hasChips ? 18 : 6)
                             // (Send is there.)
-                            .padding(.trailing, hasChips ? 17 : 52)
+                            .padding(.trailing, hasChips ? 17 : ends)
                             // Above and below the line too.
                             .contentShape(.rect).onTapGesture { isWriting = true }
                     }
                     if hasChips {
                         SetupChips(name: state?.agentName ?? "", options: options, setup: asks) { if let agent { AgentMark(kind: agent, side: 19) } }
-                            .disabled(!link.isOn).padding(.leading, 7).padding(.trailing, 52).transition(.opacity)
+                            .disabled(!link.isOn).padding(.leading, 7).padding(.trailing, ends).transition(.opacity)
                     }
                 }
                 .overlay(alignment: .bottomTrailing) {
-                    ZStack {
-                        // What is written while it works waits in line: then it can be sent.
-                        if let chat, let state, PhoneText.canStop(state), isEmpty { StopButton(link: link, chat: chat, height: hasChips ? 48 : tall).transition(.scale(scale: 0.6).combined(with: .opacity)) }
-                        else {
+                    HStack(spacing: -8) {
+                        // What is written while it works waits in line. Stop stays beside it.
+                        if canStop, let chat { StopButton(link: link, chat: chat, isQuiet: !isEmpty, height: hasChips ? 48 : tall).transition(.scale(scale: 0.6).combined(with: .opacity)) }
+                        if !canStop || !isEmpty {
                             SendButton(isOn: !isEmpty, height: hasChips ? 48 : tall) {
                                 send(draft)
                                 draft = ""
@@ -244,7 +245,7 @@ private struct WriteBox: View {
                         }
                     }
                     .animation(.fade, value: isEmpty)
-                    .animation(.fade, value: state.map { PhoneText.canStop($0) })
+                    .animation(.fade, value: canStop)
                 }
             }
             .setupCard(asks, link: link, chat: chat)
@@ -261,10 +262,12 @@ private struct WriteBox: View {
     }
 }
 
-/// Where Send is, while something runs.
+/// Where Send is, while something runs, and beside it once there is something to send.
 private struct StopButton: View {
     let link: PhoneLink
     let chat: UUID
+    /// Send is beside it.
+    let isQuiet: Bool
     let height: CGFloat
     @State private var isAsking = false
     @State private var isSending = false
@@ -272,7 +275,7 @@ private struct StopButton: View {
 
     var body: some View {
         Button { isAsking = true } label: {
-            PenMark(.stop, side: 19, weight: 2.7).foregroundStyle(Color.card).frame(width: 38, height: 38).background(Color.ink, in: .rect(cornerRadius: 12, style: .continuous))
+            PenMark(.stop, side: 19, weight: 2.7).foregroundStyle(isQuiet ? Color.ink : .card).frame(width: 38, height: 38).background(Color.ink.opacity(isQuiet ? 0.1 : 1), in: .rect(cornerRadius: 12, style: .continuous))
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge).frame(width: 52, height: height).contentShape(.rect)
         }
         .buttonStyle(.press)

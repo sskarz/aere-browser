@@ -19,7 +19,7 @@ struct Composer: View {
 
     var body: some View {
         @Bindable var app = app
-        let to = app.addressee, link = app.addressedMac, options = app.options(of: to), folder = app.message.folder
+        let to = app.addressee, link = app.addressedMac, options = app.options(of: to), folder = app.folder
         let looks = link?.looksForAgents == true || app.shown.links.allSatisfy { !$0.isFresh && $0.trouble == nil }
         VStack(alignment: .leading, spacing: 5) {
             InkBar {
@@ -40,12 +40,12 @@ struct Composer: View {
             }
             .place("composer")
             .setupCard($app.setup, link: link)
-            if !isOverKeyboard || height != .compact { WhereLine(link: link, folder: folder, isOwnCopy: folder?.isGit == true ? app.ownsCopy : nil, isNew: true, setup: Binding { app.setup } set: { app.ask($0) }) }
+            if !isOverKeyboard || height != .compact { WhereLine(link: link, folder: folder, isOwnCopy: folder?.isGit == true ? app.takesOwnCopy : nil, isNew: true, setup: Binding { app.setup } set: { app.ask($0) }) }
         }
         .standsAtBottom()
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
         .onAppear { app.bringMessageBack() }
-        .onChange(of: isFocused) { if isFocused { app.write() } else if app.isWriting { app.stopWriting() } }
+        .onChange(of: isFocused) { if isFocused { app.write() } else if app.isWriting { app.stopWriting(isGone: true) } }
         .onChange(of: app.isWriting, initial: true) { if isFocused != app.isWriting { isFocused = app.isWriting } }
         .accessibilityAction(.escape) { app.setup = nil; app.stopWriting() }
     }

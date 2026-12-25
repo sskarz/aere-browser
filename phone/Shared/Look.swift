@@ -157,18 +157,6 @@ private struct HomeRoom: ViewModifier {
     }
 }
 
-/// What scrolls runs on behind the clock, and fades there so that the clock can be read.
-struct ClockFade: View {
-    var color: Color = .paper
-    var strength = 0.9
-    var body: some View {
-        Color.clear.frame(height: 6)
-            .background { LinearGradient(colors: [color.opacity(strength), color.opacity(0)], startPoint: .top, endPoint: .bottom).ignoresSafeArea(edges: [.top, .horizontal]) }
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-    }
-}
-
 // MARK: - Motion
 
 extension View {

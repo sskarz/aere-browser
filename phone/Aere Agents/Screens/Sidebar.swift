@@ -17,6 +17,8 @@ struct Sidebar: View {
     @FocusState private var isSearching: Bool
     @AppStorage("sidebarProjects") private var showsProjects = true
     @AppStorage("sidebarChats") private var showsChats = true
+    /// Any of it is on screen. What moves in it stands still otherwise.
+    let isSeen: Bool
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.isOverKeyboard) private var isOverKeyboard
@@ -107,7 +109,7 @@ struct Sidebar: View {
 
     private var bottom: some View {
         HStack(spacing: 10) {
-            round(.gear, "Your Macs") { app.sheet = .macs }
+            round(.gear, "Your Macs") { app.showMacs() }
             HStack(spacing: 8) {
                 PenMark(.search, side: 18).soft()
                 TextField("Search", text: $words, prompt: Text("Search").foregroundStyle(Color.inkSoft)).focused($isSearching).submitLabel(.search).autocorrectionDisabled()
@@ -147,7 +149,7 @@ struct Sidebar: View {
         return SideRow(title: row.title, isShown: app.isWide && app.path.contains(row.page)) {
             if let project = row.project { ProjectMark(stored: project.icon, side: 26) } else { AgentMark(kind: row.thread?.agent ?? "") }
         } end: {
-            RowState(group: row.link.isFresh ? group : "", isUnseen: row.thread?.isUnseen == true)
+            RowState(group: row.link.isFresh && (isSeen || group != "working") ? group : "", isUnseen: row.thread?.isUnseen == true)
             // On which of them.
             if !isAlone { MacMark(link: row.link, hasLamp: false).opacity(row.link.isOn ? 0.9 : 0.4) }
         } action: {

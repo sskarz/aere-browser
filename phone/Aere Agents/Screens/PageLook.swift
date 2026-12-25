@@ -56,7 +56,7 @@ struct TopLine: View {
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     var body: some View {
-        let isAway = isAtRest == true, side = max(buttons.leading, buttons.trailing, 14)
+        let isAway = isAtRest == true
         HStack(spacing: 9) {
             mark
             Text(verbatim: title).font(.system(.callout, design: .rounded, weight: .heavy)).lineLimit(1).contentTransition(.opacity)
@@ -73,8 +73,10 @@ struct TopLine: View {
         .accessibilityAddTraits(.isHeader)
         .accessibilityHidden(isAway)
         .frame(maxWidth: 420)
-        .padding(.horizontal, side)
+        // In the middle of what the buttons leave: beside the clock of an iPhone Duo that isn't the page's.
         .frame(maxWidth: .infinity)
+        .padding(.leading, max(14, buttons.leading))
+        .padding(.trailing, max(14, buttons.trailing))
         .modifier(AtTop(isOver: buttons.isEmpty && isAtRest != nil))
         // What scrolls away under it fades.
         .background {

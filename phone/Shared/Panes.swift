@@ -96,9 +96,6 @@ extension EnvironmentValues {
 extension View {
     func findsClockCorner() -> some View { modifier(FindsClockCorner()) }
 
-    /// Up into the row beside the clock, for what scrolls. In a pane that has the clock, only as far as the clock.
-    func startsAtTop(_ row: TopRow?) -> some View { ignoresSafeArea(.container, edges: row?.taken == 0 ? .top : []) }
-
     /// No strip with the clock at the side of an iPhone Duo, as iOS has it: the width is the app's. The clock lies over the app then, unless it is hidden too.
     @ViewBuilder func withoutStrip() -> some View {
         if #available(iOS 27.1, *) { toolbarVerticalBehavior(.disabled) } else { self }
