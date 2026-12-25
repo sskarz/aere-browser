@@ -21,7 +21,7 @@ public enum PhoneSizeScript {
       const patience = 1500;
       /** So long without another width, and it is the one that stays. (Near the end of a fold the same one comes for two or three frames.) */
       const calm = 100;
-      let told = null, last = null, still = 0, until = 0, frame = 0, timer = 0, isOurs = false, isOwed = false, left = 0, sides = 0, width = 0, movedAt = -Infinity;
+      let told = null, last = null, still = 0, until = 0, frame = 0, timer = 0, isOurs = false, isOwed = false, isPinched = false, left = 0, sides = 0, width = 0, movedAt = -Infinity;
 
       const now = () => [innerWidth, innerHeight, document.documentElement?.clientWidth ?? 0, document.documentElement?.clientHeight ?? 0];
       const isSame = (a, b) => a !== null && b !== null && a.every((each, index) => Math.abs(each - b[index]) < 1);
@@ -61,7 +61,7 @@ public enum PhoneSizeScript {
         const size = now();
         still = isSame(size, last) ? still + 1 : 0;
         last = size;
-        if (isCalm() && still >= 1) settle();
+        if (isCalm() && still >= 1 && !isPinched) settle();
         if (performance.now() < until) frame = requestAnimationFrame(step);
       }
       function watch(given) {
@@ -81,7 +81,7 @@ public enum PhoneSizeScript {
         if (event.target !== window) return;
         if (!isOurs && event.isTrusted) {
           watch();
-          if (!isTrue() || !isCalm() && !isForPhones()) {
+          if (!isTrue() || isPinched || !isCalm() && !isForPhones()) {
             isOwed = true;
             event.stopImmediatePropagation();
             return;
@@ -90,8 +90,18 @@ public enum PhoneSizeScript {
         isOwed = false;
         told = now();
       }, true);
-      // Two fingers make the page larger: that is no new size of the screen.
-      addEventListener("touchstart", event => { if (event.touches.length > 1) until = 0; }, { capture: true, passive: true });
+      // Two fingers make the page larger or smaller, and WebKit says every size on the way but not always the last one. That one counts.
+      function fingers(event) {
+        const wasPinched = isPinched;
+        isPinched = event.type !== "touchcancel" && event.touches.length > 1;
+        if (wasPinched && !isPinched) watch();
+      }
+      for (const name of ["touchstart", "touchend", "touchcancel"]) addEventListener(name, fingers, { capture: true, passive: true });
+      // (It springs back once the fingers are gone, or goes on without a word when WebKit has taken the touch.)
+      window.visualViewport?.addEventListener("resize", () => {
+        until = Math.max(until, performance.now() + 300);
+        if (!frame) frame = requestAnimationFrame(step);
+      });
       // While it wasn't on screen nothing was drawn. And back to a page that was only put aside: it may have been folded since.
       document.addEventListener("visibilitychange", () => { if (!document.hidden) watch(); });
       addEventListener("pageshow", event => { if (event.persisted) watch(); });
