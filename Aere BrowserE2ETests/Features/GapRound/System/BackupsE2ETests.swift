@@ -817,7 +817,7 @@ final class BackupsE2ETests: AereE2ETestCase {
         let workspace = try workspace, center = BackupCenter.shared
         let profileID = try XCTUnwrap(workspace.spaces.first?.profileID)
         try XCTUnwrap(app.store).recordVisit(profileID: profileID, url: page, title: "Secret plans")
-        let first = try await backUp(), second = try await backUp(Date().addingTimeInterval(1))
+        let first = try await backUp(Date().addingTimeInterval(-86_400)), second = try await backUp()
         let before = try BackupFiles.readManifest(first.url)
 
         await workspace.clearBrowsingData(profileID: profileID, since: nil, history: true, siteData: false, cache: false)
@@ -832,7 +832,7 @@ final class BackupsE2ETests: AereE2ETestCase {
         // Quit before it was done, with a backup waiting to be swapped in.
         try XCTUnwrap(app.store).recordVisit(profileID: profileID, url: page, title: "Secret plans")
         let third = try await backUp(Date().addingTimeInterval(2))
-        let owed = [HistoryClearing(profileID: profileID, pages: .since(nil), date: Date().addingTimeInterval(10))]
+        let owed = [HistoryClearing(profileID: profileID, pages: .since(nil), date: Date().addingTimeInterval(10))]  // (after `third`)
         AereSettings.shared.defaults.set(try JSONEncoder().encode(owed), forKey: BackupCenter.toClearKey)
         try writePendingMarker(third.name, in: backupsDirectory)
         launch(id)

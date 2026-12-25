@@ -29,6 +29,8 @@ nonisolated struct PageDownloadStarts: Equatable, Sendable {
 
     /// The load Aere is about to make, or that carries another one on: taken by the next main-frame decision.
     private(set) var next: Load?
+    /// The main-frame load that was decided last. It counts (`load`) once it is allowed: one that is stopped changes nothing.
+    private var decided = Load.byItself
     /// The main-frame load on its way.
     private(set) var load = Load.byItself
     /// The page on screen was reached by a press, and that hasn't paid for a download yet.
@@ -39,34 +41,39 @@ nonisolated struct PageDownloadStarts: Equatable, Sendable {
     private var spentPress: TimeInterval?
 
     /// Aere loads an address: the person's, unless it is the first one of a tab a press on a link opened.
-    mutating func willLoadAddress(byExtension: Bool = false) {
-        if next != .press { next = byExtension ? .byItself : .address }
+    mutating func willLoadAddress() {
+        if next != .press { next = .address }
     }
+
+    /// The address is on the page that is open (`#part`): nothing is loaded.
+    mutating func staysOnPage() { next = nil }
 
     /// A press on a link opened this tab.
     mutating func openedByPress() { next = .press }
 
     /// The load being decided is cancelled and made again at another address (https, a cleaned address, another Mac's).
-    mutating func carriesOn() { next = load }
+    mutating func carriesOn() { next = decided }
 
     /// A main-frame load of a new document is being decided. `pressed`: WebKit's word for a press behind it.
     mutating func decides(redirect: Bool, history: Bool, pressed: Bool, lastPress: TimeInterval?) {
         if redirect { return }
         defer { next = nil }
         if let next {
-            load = next
-        } else if history {
-            load = .byItself
-        } else if pressed || isUnspent(lastPress) || arrivalPays {
-            load = .press
+            decided = next
+        } else if !history, pressed || isUnspent(lastPress) || arrivalPays {
+            decided = .press
         } else {
-            load = .byItself
+            decided = .byItself
         }
     }
+
+    /// The load decided last goes ahead.
+    mutating func wasAllowed() { load = decided }
 
     mutating func pageDidCommit() {
         arrivalPays = load == .press
         load = .byItself
+        decided = .byItself
         answer = nil
         spentPress = nil
     }

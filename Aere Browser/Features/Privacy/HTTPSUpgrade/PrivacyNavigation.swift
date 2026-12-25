@@ -253,6 +253,9 @@ final class PrivacyNavigation {
         markAnswered()
     }
 
+    /// The answer is a file, from whichever host the address led to.
+    func didReceiveFile() { if attempt != nil { markAnswered() } }
+
     /// Returns true when the failure was an upgraded load's and Aere fell back to http (no error card).
     func didFailProvisional(_ navigation: WKNavigation?, error: Error, tab: WebKitTab) -> Bool {
         guard let current = attempt, let navigation, navigation === current.navigation else { return false }

@@ -71,6 +71,8 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
     // MARK: State
 
     let grants = AgentGrants()
+    /// Sessions whose Strict mode is being switched.
+    private var strictStarts: [AgentSessionID: Task<Void, Never>] = [:]
     let presenter = AgentGrantPresenter()
     let strict = AgentStrictMode()
     /// Origins a session's own navigation call just opened (same-origin redirects and the load itself pass the gate for
@@ -311,8 +313,14 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
 
     /// Before a session's next step: the switch in Settings (`AereSettings.agentsStrict`), on or off since the last one.
     func followStrictSetting(_ session: any AgentSessionContext) async {
+        // (Two steps at once: the second waits for the first one's list.)
+        if let running = strictStarts[session.id] { await running.value }
         let on = AereSettings.shared.agentsStrict
-        if strict.isEnabled(session.id) != on { await setStrictMode(on, for: session) }
+        guard on ? !strict.isReady(session.id) : strict.isEnabled(session.id) else { return }
+        let start = Task { await setStrictMode(on, for: session) }
+        strictStarts[session.id] = start
+        await start.value
+        if strictStarts[session.id] == start { strictStarts[session.id] = nil }
     }
 
     func userTyped(_ url: URL, in tab: WebKitTab) {

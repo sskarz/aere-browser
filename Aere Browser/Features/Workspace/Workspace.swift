@@ -2576,10 +2576,11 @@ final class Workspace {
             // (Owner 2026-12-16) ⇧⌘T forgets the pages closed in that time, and so does an Undo still on screen.
             cleared.note(.history(since: since), profileID: profileID)
             for tabs in windowTabs.allObjects { tabs.clearClosedPages(of: profileID, since: since) }
-            await deleteHistory(profileID: profileID, since: since)
-            OpenedNameAddresses.clear(profileID: profileID, since: since)  // (Decisions 2026-12-13)
+            await BackupCenter.shared.clearHistory(.since(since), of: profileID) {
+                await deleteHistory(profileID: profileID, since: since)
+                OpenedNameAddresses.clear(profileID: profileID, since: since)  // (Decisions 2026-12-13)
+            }
             engine.downloads.forgetFinished(profileID: profileID, since: since)
-            BackupCenter.shared.clearHistory(.init(profileID: profileID, pages: .since(since)))
         }
         // (M12e) Notification permissions are site data: they go with cookies (answers given in the range).
         if siteData {
@@ -2607,7 +2608,10 @@ final class Workspace {
         let site = Self.site(ofHost: host)
         guard !site.isEmpty else { return }
         cleared.note(.site(site), profileID: profileID)
-        await deleteHistory(profileID: profileID, host: site)
+        await BackupCenter.shared.clearHistory(.site(site), of: profileID) {
+            await deleteHistory(profileID: profileID, host: site)
+            OpenedNameAddresses.forgetSite(site, profileID: profileID)
+        }
         engine.downloads.forgetFinished(profileID: profileID) { item in
             item.sourceURL.map { AereStore.host(of: $0, isWithin: site) } ?? false
         }
@@ -2624,7 +2628,6 @@ final class Workspace {
         CertificateExceptions.forget(site: site, profileID: profileID)
         await forgetAgentGrants(of: site, profileID: profileID)
         PrivacyHousekeeping.siteForgotten(host: site, profileID: profileID)
-        BackupCenter.shared.clearHistory(.init(profileID: profileID, pages: .site(site)))
         cleared.note(.site(site), profileID: profileID)
     }
 

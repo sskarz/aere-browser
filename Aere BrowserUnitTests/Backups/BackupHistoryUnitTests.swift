@@ -139,14 +139,34 @@ final class BackupHistoryUnitTests: AereUnitTestCase {
         XCTAssertEqual(try pages(in: backup.url), ["kept.test"])
     }
 
-    /// Aere quit before it was done, and a day later it goes on: what was visited since stays.
-    func testANewerBackupKeepsWhatWasVisitedAfterTheClearing() async throws {
+    /// Aere quit before it was done, and a day later it goes on: what was visited or imported since stays, old visits too.
+    func testABackupMadeAfterTheClearingStaysAsItIs() async throws {
         let backup = try await makeBackup(at: now)
         XCTAssertTrue(clear(.since(nil), at: day(-1)))
-        XCTAssertEqual(try pages(in: backup.url), ["zebra.test"])
+        XCTAssertEqual(try pages(in: backup.url), ["news.quagga.test", "kept.test", "zebra.test"])
+        XCTAssertEqual(try BackupFiles.verify(backup.url), backup.manifest)
     }
 
-    /// What a restore set aside: a database with its write-ahead log, no manifest, removed 30 days after its date.
+    /// Otherwise it is tried again at every start.
+    func testAFolderSetAsideThatIsNoDatabaseCountsAsDone() throws {
+        let replaced = root.appendingPathComponent(BackupFiles.replacedPrefix + BackupFiles.timestampName(day(-2)), isDirectory: true)
+        try FileManager.default.createDirectory(at: replaced, withIntermediateDirectories: true)
+        let junk = Data(repeating: 7, count: 8192), database = replaced.appendingPathComponent(BackupFiles.databaseName)
+        try junk.write(to: database)
+        XCTAssertTrue(clear(.since(nil)))
+        XCTAssertEqual(try Data(contentsOf: database), junk)
+    }
+
+    /// The next backup must not get the words of cleared pages from the search index.
+    func testABackupMadeAfterClearingHasNoneOfItsWords() async throws {
+        _ = try await makeBackup(at: day(-1))
+        await (try XCTUnwrap(store)).deleteHistory(profileID: profile, since: nil)
+        let next = try await makeBackup(at: now)
+        let bytes = try Data(contentsOf: next.url.appendingPathComponent(BackupFiles.databaseName))
+        XCTAssertNil(bytes.range(of: Data("marmot".utf8)))
+    }
+
+    /// What a restore set aside: no manifest, removed 30 days after its date.
     func testWhatARestoreSetAsideLosesItAndKeepsItsDate() async throws {
         let replaced = root.appendingPathComponent(BackupFiles.replacedPrefix + BackupFiles.timestampName(day(-2)), isDirectory: true)
         try FileManager.default.createDirectory(at: replaced, withIntermediateDirectories: true)
