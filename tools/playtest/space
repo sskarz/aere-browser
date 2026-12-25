@@ -64,7 +64,10 @@ mine() {                                                # the number of this che
   for i in {1..$SPACES}; do [[ "$(owner_of $i | cut -d' ' -f1)" == "$KEY" ]] && { print $i; return 0; }; done
   return 1
 }
-idle() { [[ -n "$(find "$LOCKS/$1/used" -maxdepth 0 -mmin "+$IDLE_MINUTES" 2>/dev/null)" ]]; }
+idle() {   # nobody used it for a while, or a lock without its files (a start that was killed; an older script's takeover)
+  [[ -e "$LOCKS/$1/used" && -e "$LOCKS/$1/owner" ]] || { [[ -n "$(find "$LOCKS/$1" -maxdepth 0 -mmin +2 2>/dev/null)" ]]; return; }
+  [[ -n "$(find "$LOCKS/$1/used" -maxdepth 0 -mmin "+$IDLE_MINUTES" 2>/dev/null)" ]]
+}
 vm_of() { cat "$LOCKS/$1/vm" 2>/dev/null || print "aere-space-$1"; }
 agents_space() {                                        # the number of the space that runs the agents' virtual Mac, or nothing
   local i
@@ -90,9 +93,9 @@ vm_state() {
 
 shut_down() {   # shut_down <vm>: a normal shutdown, so what was written (a renewed sign-in too) is on its disk
   local i
-  [[ "$(vm_state "$1")" == running ]] || return 0
+  [[ "$(vm_state "$1")" == stopped ]] && return 0
   tart exec "$1" /usr/bin/sudo /sbin/shutdown -h now >/dev/null 2>&1
-  for i in {1..60}; do [[ "$(vm_state "$1")" == running ]] || return 0; sleep 2; done
+  for i in {1..60}; do [[ "$(vm_state "$1")" == stopped ]] && return 0; sleep 2; done
   return 1
 }
 
@@ -135,13 +138,17 @@ take() {   # take <wait minutes> [vm]: sets n to a space that is now this checko
     sleep 10
   done
 }
-release() { end_vm "$1"; drop_lock "$LOCKS/$1"; }
+release() {   # only while it is still this checkout's: after an idle hour another one may have taken it over
+  [[ "$(owner_of "$1" | cut -d' ' -f1)" == "$KEY" ]] || { print -u2 "space: another checkout has taken space $1 over"; return 1; }
+  end_vm "$1"; drop_lock "$LOCKS/$1"
+}
 
 guest() { tart exec "$VM" "$@"; }
 
 boot() {   # boot <vm>: starts it without a window, sound or shared clipboard and waits until its user is logged in
   local log="$LOCKS/$1.log" i
-  nohup tart run --no-graphics --no-audio --no-clipboard "$1" >"$log" 2>&1 </dev/null &!
+  # In a session of its own: Ctrl-C in this Terminal would otherwise reach tart too, which cuts the guest's power.
+  nohup /usr/bin/perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' tart run --no-graphics --no-audio --no-clipboard "$1" >"$log" 2>&1 </dev/null &!
   for i in {1..90}; do
     # The Dock is up once the user is logged in; before that there is no screen to click on.
     tart exec "$1" /usr/bin/pgrep -x Dock >/dev/null 2>&1 && return 0
@@ -189,6 +196,7 @@ setup_agents() {
     tart clone "$VM_BASE" "$VM_AGENTS" && tart set "$VM_AGENTS" --random-mac || die "could not copy the base"
   fi
   boot_agents 0
+  freshen_agents      # an update must not take the last play-test's leftovers for the clean state
   # The adapter Aere itself would install for Claude Code, in the version this checkout pins.
   adapter="$(sed -n 's/.*static let claudeVersion = "\([0-9.]*\)".*/\1/p' "$ROOT/Aere Browser/Agents/Pane/Launch/AgentAdapterInstaller.swift")"
   [[ -n "$adapter" ]] || die "found no version for claude-agent-acp in AgentAdapterInstaller.swift"
@@ -208,33 +216,34 @@ setup_agents() {
   print "==> Ready: $VM_AGENTS"
 }
 
-# What the agents keep in their home, and the files among it that hold a sign-in (the rest of the sign-ins are in the
-# guest's Keychain). Sign-ins are never put in the archive: an old one brought back could end the current one.
-AGENT_FILES='state=(.claude .claude.json .codex .gemini .config/opencode .local/share/opencode .local/state/opencode)
-  secret=(.claude/.credentials.json .codex/auth.json .local/share/opencode/auth.json)
-  kept="$HOME/.aere-space/agents.tar"
-  cd "$HOME" || exit 1'
+# What the agents keep in their home, and how to tell the files among it that hold a sign-in (most sign-ins are in the
+# guest's Keychain). Those are never put in the archive and never deleted: an old one brought back could end the current one.
+AGENT_FILES='set -e; setopt null_glob; cd "$HOME"
+  state=(.claude .claude.json .codex .gemini .config/opencode .local/share/opencode .local/state/opencode)
+  settings=(! -type d ! -name auth.json ! -iname "*oauth*" ! -iname "*token*" ! -iname "*credential*" ! -iname "*creds*")
+  kept=.aere-space; there=()
+  for f in $state; do if [[ -e "$f" ]]; then there+=("$f"); fi; done
+  '
 
-remember_agents() {   # how the agents' folders look when nobody has used them yet; every start --agents goes back to it
+remember_agents() {   # the home as it is when nobody has used the agents yet; every start --agents goes back to it
   guest /bin/zsh -c "$AGENT_FILES"'
-    setopt null_glob
-    mkdir -p -m 700 "${kept:h}"
-    there=(); for f in $state; do [[ -e "$f" ]] && there+=("$f"); done
-    (( $#there )) || { rm -f "$kept"; exit 0; }
-    tar "${(@)secret/#/--exclude=}" -cf "$kept.new" -- $there && mv -f "$kept.new" "$kept"' || die "could not remember the agents' settings"
+    mkdir -p -m 700 $kept
+    if (( $#there )); then find $there $settings -print0 | tar --null -T - -cf $kept/agents.new; mv -f $kept/agents.new $kept/agents.tar; fi
+    print -rl -- *(D) > $kept/home' || die "could not remember the agents' settings"
 }
 
 freshen_agents() {   # the last play-test's app, data, chats, projects and agent settings go; the sign-ins stay
   guest /bin/zsh -c "$AGENT_FILES"'
-    setopt null_glob
-    rm -rf /tmp/aere-playtest* Library/{WebKit,Caches,HTTPStorages}/com.sanskarthapa.Aere-Browser.dev.playtest* \
-      Library/"Saved Application State"/com.sanskarthapa.Aere-Browser.dev.playtest* \
-      Library/Preferences/com.sanskarthapa.Aere-Browser.dev.playtest*.plist \
+    id=com.sanskarthapa.Aere-Browser.dev.playtest
+    rm -rf /tmp/aere-playtest* "$1/tools/playtest" Library/{WebKit,Caches,HTTPStorages}/$id* \
+      Library/"Saved Application State"/$id* Library/Preferences/$id*.plist \
       Library/"Application Support"/"Aere Browser Dev playtest"* Documents/*(D) Desktop/*(D) Downloads/*(D)
-    skip=(); for f in $secret; do skip+=(! -path "$f"); done
-    for f in $state; do [[ -e "$f" ]] && find "$f" ! -type d $skip -delete; done
-    for f in $state; do [[ -d "$f" ]] && find "$f" -mindepth 1 -type d -empty -delete; done
-    [[ ! -f "$kept" ]] || tar -xf "$kept"' || die "could not clean the agents' virtual Mac"
+    if (( $#there )); then find $there $settings -delete; fi
+    if [[ -f $kept/home ]]; then
+      before=("${(@f)$(<$kept/home)}" ${state%%/*})     # the agents'"'"' own folders can hold a sign-in: never whole
+      for f in *(D); do if (( ! ${before[(Ie)$f]} )); then rm -rf -- "$f"; fi; done
+    fi
+    if [[ -f $kept/agents.tar ]]; then tar -xf $kept/agents.tar; fi' - "$ROOT" || die "could not clean the agents' virtual Mac"
 }
 
 # Asks each agent itself. Only yes or no is printed: the answers can hold an address or more.
@@ -266,6 +275,8 @@ cmd_signin() {
     if agent_signed_in $a; then print "\n✓ ${title[$a]} is signed in already"; continue; fi
     print "\n── ${title[$a]} ──"
     tart exec -i -t "$VM" /bin/zsh -lc "${login[$a]}"
+    [[ "$(mine)" == "$n" ]] || die "another checkout took the virtual Mac over after an idle hour; run this again"
+    : > "$LOCKS/$n/used"
     if agent_signed_in $a; then print "✓ ${title[$a]} is signed in"; else print "✗ ${title[$a]} is not signed in. Run this again to retry; the others are kept."; fi
   done
   remember_agents
