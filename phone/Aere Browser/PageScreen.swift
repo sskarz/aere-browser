@@ -47,6 +47,8 @@ private struct PageRoom {
     let safe: EdgeInsets
     let row: TopRow?
     let strip: HorizontalEdge?
+    /// None where the strip is at the other side of the tabs.
+    var stripWidth: CGFloat { strip == .leading ? safe.leading : strip == .trailing ? safe.trailing : 0 }
     var belowBar: CGFloat { Floating.belowBar(safe.bottom) }
 
     /// `isCornerFree`: the page starts at the top of the screen, and what its header had under the clock is beside it.
@@ -79,7 +81,7 @@ private struct OpenPage: View {
     /// It is drawn on the page. A high sheet over it is as light or dark as the phone; the one for a file leaves the page behind the clock.
     private var clock: UIStatusBarStyle? {
         let isDark = (shade ?? page.ground).isDark
-        guard page.problem == nil, model.sheet == nil, isDark != (scheme == .dark) else { return nil }
+        guard page.problem == nil, model.sheet == nil, room.strip == nil || room.stripWidth > 0, isDark != (scheme == .dark) else { return nil }
         return isDark ? .lightContent : .darkContent
     }
 
@@ -106,7 +108,7 @@ private struct OpenPage: View {
                 if page.problem == nil, let row = room.row, row.taken > 0, page.isCornerFree { CornerFade(row: row, depth: page.cornerDepth, color: (shade ?? page.ground).color, strength: shade == nil ? 0.55 : 0.85) }
             }
             .overlay {
-                if page.problem == nil, let strip = room.strip { StripPaper(color: (shade ?? page.ground).color, edge: strip, width: strip == .leading ? room.safe.leading : room.safe.trailing) }
+                if page.problem == nil, let strip = room.strip { StripPaper(color: (shade ?? page.ground).color, edge: strip, width: room.stripWidth) }
             }
             .background { ClockInk(style: clock).accessibilityHidden(true) }
             .modifier(Questions(page: page))

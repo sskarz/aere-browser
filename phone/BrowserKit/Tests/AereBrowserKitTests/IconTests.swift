@@ -87,6 +87,42 @@ private actor Site {
         #expect(await eventually { await site.asked.count == 4 })
     }
 
+    @Test func aGuessThatFailedDoesntKeepTheOpenPageFromSaying() async {
+        let site = Site(), icons = store(site), page = url("https://a.com/"), named = [["href": "https://a.com/i.png", "rel": "icon", "sizes": "64x64"]]
+        await site.say(.none)
+        icons.want(page, profile: me)
+        #expect(await eventually { await site.asked.count == 1 })
+        try? await Task.sleep(for: .milliseconds(50))
+        await site.say(.icon(Data([2])))
+        icons.said(named, page: page, profile: me)
+        #expect(await eventually { icons.icon(for: page, profile: me)?.png == Data([2]) })
+        // Nor does one that is still on its way, and that one doesn't come back over it.
+        let other = url("https://b.com/")
+        icons.want(other, profile: me)
+        icons.said(named, page: other, profile: me)
+        #expect(await eventually { icons.icon(for: other, profile: me) != nil })
+        let shown = icons.icon(for: other, profile: me)
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(icons.icon(for: other, profile: me) == shown)
+    }
+
+    @Test func whatWasOutOfReachIsAskedForAgainWithAConnection() async {
+        let site = Site(), icons = store(site), page = url("https://a.com/")
+        await site.say(.unreachable)
+        icons.want(page, profile: me)
+        #expect(await eventually { await site.asked.count == 1 })
+        try? await Task.sleep(for: .milliseconds(50))
+        await site.say(.icon(Data([1])))
+        icons.want(page, profile: me)
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(await site.asked.count == 1)
+        let turn = icons.turn
+        icons.askAgain()
+        #expect(icons.turn != turn)
+        icons.want(page, profile: me)
+        #expect(await eventually { icons.icon(for: page, profile: me) != nil })
+    }
+
     @Test func iconsAreThereAtTheNextStartUntilTheyAreDeleted() async throws {
         let folder = URL.temporaryDirectory.appending(path: UUID().uuidString), site = Site(), page = url("https://a.com/"), other = url("https://b.com/")
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -114,6 +150,24 @@ private actor Site {
         #expect(icons.icon(for: page, profile: me) == nil)
         icons.want(page, profile: me)
         #expect(await eventually { icons.icon(for: page, profile: me) != nil })
+    }
+
+    @Test func deletingOnesIconsLeavesTheOthersOnTheirWay() async {
+        let site = Site(), icons = store(site), you = UUID()
+        for number in 0..<10 { for profile in [me, you] { icons.want(url("https://s\(number).com/"), profile: profile) } }
+        icons.forget(profile: me, [url("https://s9.com/")])
+        icons.forget(but: [me])
+        #expect(await eventually { (0..<9).allSatisfy { icons.icon(for: url("https://s\($0).com/"), profile: me) != nil } })
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(icons.icon(for: url("https://s9.com/"), profile: me) == nil)
+        #expect((0..<10).allSatisfy { icons.icon(for: url("https://s\($0).com/"), profile: you) == nil })
+    }
+
+    @Test func aPageShutOffFromItsSiteHasNoIcon() {
+        #expect(PhoneIcons.page(scheme: "", host: "", port: 0) == nil)
+        #expect(PhoneIcons.page(scheme: "about", host: "", port: 0) == nil)
+        #expect(PhoneIcons.page(scheme: "https", host: "a.com", port: 0) == url("https://a.com/"))
+        #expect(PhoneIcons.page(scheme: "http", host: "a.com", port: 8080) == url("http://a.com:8080/"))
     }
 
     @Test func manyTabsWaitForEachOther() async {

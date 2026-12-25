@@ -35,6 +35,12 @@ public final class PhoneIcons {
         let origin: String
     }
 
+    /// The page that is open and a guess about it don't stand in each other's way.
+    private nonisolated struct Asked: Hashable {
+        let key: Key
+        let isGuess: Bool
+    }
+
     private struct Entry {
         let icon: Icon
         let date: Date
@@ -45,18 +51,21 @@ public final class PhoneIcons {
     /// A tab nobody opens has its icon asked for again after so long.
     nonisolated static let staysGuessed: TimeInterval = 30 * 24 * 3600
     private nonisolated static let mostAtOnce = 4
+    private nonisolated static let restsUnreached: TimeInterval = 60
 
     /// Read by every view that shows an icon: one has come or gone.
     private var changes = 0
+    /// Another one: what was asked for with `want` and isn't there may be asked for again.
+    public private(set) var turn = 0
     /// Nil: looked for on the disk, and not there.
     @ObservationIgnored private var known: [Key: Entry?] = [:]
-    @ObservationIgnored private var busy: Set<Key> = []
-    @ObservationIgnored private var waiting: [(key: Key, page: URL)] = []
+    /// What is on its way, by its number: an answer that isn't waited for any more is dropped.
+    @ObservationIgnored private var busy: [Key: (number: Int, isGuess: Bool)] = [:]
+    @ObservationIgnored private var lastNumber = 0
+    @ObservationIgnored private var waiting: [(key: Key, page: URL, number: Int)] = []
     @ObservationIgnored private var guessing = 0
     /// Not asked again before then.
-    @ObservationIgnored private var rests: [Key: Date] = [:]
-    /// Icons were deleted: what was asked for before that doesn't come back.
-    @ObservationIgnored private var round = 0
+    @ObservationIgnored private var rests: [Asked: Date] = [:]
     /// The last ones `forget(but:)` heard of.
     @ObservationIgnored private var profiles: Set<UUID>?
     @ObservationIgnored private let folder: URL?
@@ -78,62 +87,85 @@ public final class PhoneIcons {
 
     /// The person has a tab there. Nothing happens when its icon is known.
     public func want(_ url: URL?, profile: UUID, now: Date = Date()) {
-        guard let url, let key = Self.key(url, profile), let start = URL(string: key.origin + "/"), Self.isPublic(url), mayAsk(key, now) else { return }
+        guard let url, let key = Self.key(url, profile), let start = URL(string: key.origin + "/"), Self.isPublic(url), mayAsk(key, isGuess: true, now) else { return }
         if let entry = entry(key), now.timeIntervalSince(entry.date) < Self.staysNew + Self.staysGuessed { return }
-        busy.insert(key)
-        waiting.append((key, start))
+        waiting.append((key, start, begin(key, isGuess: true)))
         goOn()
     }
 
     /// A page is there and named its icons. `message`: as `script` sends it, so whatever the page likes.
     public func said(_ message: Any?, page: URL?, profile: UUID, now: Date = Date()) {
-        guard let page, let key = Self.key(page, profile), Self.isPublic(page), mayAsk(key, now) else { return }
+        guard let page, let key = Self.key(page, profile), Self.isPublic(page), mayAsk(key, isGuess: false, now) else { return }
         if let entry = entry(key), now.timeIntervalSince(entry.date) < Self.staysNew { return }
-        let icons = Self.icons(Self.declared(message), origin: key.origin), round = round
-        busy.insert(key)
-        Task { [fetch] in arrived(await fetch(icons), for: key, round, isGuess: false) }
+        let icons = Self.icons(Self.declared(message), origin: key.origin)
+        // (It knows better than a guess that is on its way.)
+        waiting.removeAll { $0.key == key }
+        let number = begin(key, isGuess: false)
+        Task { [fetch] in arrived(await Self.get(icons, fetch), for: key, number) }
+    }
+
+    /// There is a connection again, or the person came back.
+    public func askAgain(now: Date = Date()) {
+        rests = rests.filter { $0.value > now + Self.restsUnreached }
+        turn += 1
     }
 
     /// The person deleted what sites left on this phone, or History. `urls`: nil is all of the profile's.
     public func forget(profile: UUID, _ urls: [URL]? = nil) {
         let keys = urls.map { Set($0.compactMap { Self.key($0, profile) }) }
-        round += 1
-        busy = []
-        waiting = []
-        for key in Set(known.keys).union(rests.keys) where key.profile == profile && keys?.contains(key) != false {
-            known[key] = nil
-            rests[key] = nil
-        }
-        changes += 1
+        drop { $0.profile == profile && keys?.contains($0) != false }
         guard let folder else { return }
         if let keys { keys.forEach { file($0).map { try? FileManager.default.removeItem(at: $0) } } } else { try? FileManager.default.removeItem(at: folder.appending(path: profile.uuidString)) }
     }
 
     /// Those of profiles that are gone.
     public func forget(but profiles: Set<UUID>) {
-        guard let folder, profiles != self.profiles else { return }
+        guard profiles != self.profiles else { return }
         self.profiles = profiles
+        drop { !profiles.contains($0.profile) }
+        guard let folder else { return }
         let kept = Set(profiles.map(\.uuidString))
         for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] where !kept.contains(name) { try? FileManager.default.removeItem(at: folder.appending(path: name)) }
     }
 
+    private func drop(_ isGone: (Key) -> Bool) {
+        known = known.filter { !isGone($0.key) }
+        rests = rests.filter { !isGone($0.key.key) }
+        busy = busy.filter { !isGone($0.key) }
+        waiting.removeAll { isGone($0.key) }
+        changes += 1
+        turn += 1
+    }
+
     // MARK: Asking
 
-    private func mayAsk(_ key: Key, _ now: Date) -> Bool { !busy.contains(key) && rests[key].map { $0 > now } != true }
+    private func mayAsk(_ key: Key, isGuess: Bool, _ now: Date) -> Bool {
+        if let other = busy[key], isGuess || !other.isGuess { return false }
+        return rests[Asked(key: key, isGuess: isGuess)].map { $0 > now } != true
+    }
+
+    private func begin(_ key: Key, isGuess: Bool) -> Int {
+        lastNumber += 1
+        busy[key] = (lastNumber, isGuess)
+        return lastNumber
+    }
 
     /// A few at a time: a Mac can bring a hundred tabs at once.
     private func goOn() {
         while guessing < Self.mostAtOnce, !waiting.isEmpty {
-            let (key, page) = waiting.removeFirst(), round = round
+            let (key, page, number) = waiting.removeFirst()
             guessing += 1
             Task { [read, fetch] in
                 let answer = await Self.guess(page, origin: key.origin, read, fetch)
                 guessing -= 1
-                arrived(answer, for: key, round, isGuess: true)
+                arrived(answer, for: key, number)
                 goOn()
             }
         }
     }
+
+    /// Off the main actor: what is downloaded is decoded on the way.
+    @concurrent private nonisolated static func get(_ icons: [URL], _ fetch: Fetch) async -> Answer { await fetch(icons) }
 
     @concurrent private nonisolated static func guess(_ page: URL, origin: String, _ read: Read, _ fetch: Fetch) async -> Answer {
         let start = await read(page)
@@ -142,14 +174,15 @@ public final class PhoneIcons {
         return await fetch(icons(said, origin: origin))
     }
 
-    private func arrived(_ answer: Answer, for key: Key, _ round: Int, isGuess: Bool, now: Date = Date()) {
-        guard round == self.round else { return }
-        busy.remove(key)
+    private func arrived(_ answer: Answer, for key: Key, _ number: Int, now: Date = Date()) {
+        guard let ask = busy[key], ask.number == number else { return }
+        let isGuess = ask.isGuess, asked = Asked(key: key, isGuess: isGuess)
+        busy[key] = nil
         guard case .icon(let png) = answer else {
-            rests[key] = now + (answer == .unreachable ? 60 : 3600)
+            rests[asked] = now + (answer == .unreachable ? Self.restsUnreached : 3600)
             return
         }
-        rests[key] = nil
+        rests[asked] = nil
         // A guess is old from the start: the page itself knows better, once it is open.
         let date = isGuess ? now - Self.staysNew : now
         known[key] = .some(Entry(icon: Icon(png: png), date: date))
@@ -274,6 +307,12 @@ public final class PhoneIcons {
         return !["local", "localhost", "localdomain", "internal", "intranet", "lan", "home", "corp", "private", "arpa"].contains(String(last))
     }
 
+    /// The page a message came from, as WebKit has it: without a scheme or host for one that is shut off from its own site (`Content-Security-Policy: sandbox`).
+    public nonisolated static func page(scheme: String, host: String, port: Int) -> URL? {
+        guard ["http", "https"].contains(scheme), !host.isEmpty else { return nil }
+        return URL(string: "\(scheme)://\(host)\(port > 0 ? ":\(port)" : "")/")
+    }
+
     private nonisolated static func isSameSite(_ one: URL, _ other: URL) -> Bool {
         func name(_ url: URL) -> String {
             let host = url.host()?.lowercased() ?? ""
@@ -292,7 +331,7 @@ public final class PhoneIcons {
     private nonisolated static func fileName(_ origin: String) -> String { SiteIconFetch.fileStem(for: origin) + ".png" }
 
     private nonisolated static let askServer: Fetch = { icons in
-        let outcome = await SiteIconFetch.fetchFirst(icons, userAgent: PhoneBrowser.userAgent)
+        let outcome = await SiteIconFetch.fetchFirst(icons, userAgent: PhoneBrowser.userAgent, redirects: StaysPublic())
         if let png = outcome.png64 { return .icon(png) }
         return !outcome.rejections.isEmpty && outcome.rejections.allSatisfy { $0.hasPrefix("failed:") } ? .unreachable : .none
     }
@@ -302,7 +341,7 @@ public final class PhoneIcons {
         request.httpShouldHandleCookies = false
         request.setValue(PhoneBrowser.userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("text/html", forHTTPHeaderField: "Accept")
-        guard let (bytes, response) = try? await SiteIconFetch.session.bytes(for: request) else { return nil }
+        guard let (bytes, response) = try? await SiteIconFetch.session.bytes(for: request, delegate: StaysPublic()) else { return nil }
         defer { bytes.task.cancel() }
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode), http.mimeType?.contains("html") == true, let address = http.url else { return nil }
         // Icons are named at the start.
@@ -312,6 +351,14 @@ public final class PhoneIcons {
             if data.count >= SiteIconFetch.maxBytes || (byte == UInt8(ascii: ">") && data.suffix(7).elementsEqual("</head>".utf8)) { break }
         } } catch {}
         return (String(decoding: data, as: UTF8.self), address)
+    }
+
+    /// A site can't send the app on to an address in the person's own network either.
+    private nonisolated final class StaysPublic: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                        completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+            completionHandler(request.url.map(PhoneIcons.isPublic) == true ? request : nil)
+        }
     }
     #endif
 }

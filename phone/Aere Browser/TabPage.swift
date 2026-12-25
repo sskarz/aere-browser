@@ -569,11 +569,7 @@ private final class IconMessages: NSObject, WKScriptMessageHandler {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame else { return }
         let origin = message.frameInfo.securityOrigin
-        var parts = URLComponents()
-        parts.scheme = origin.protocol
-        parts.host = origin.host
-        if origin.port != 0 { parts.port = origin.port }
-        page?.heardIcons(message.body, of: parts.url)
+        page?.heardIcons(message.body, of: PhoneIcons.page(scheme: origin.protocol, host: origin.host, port: origin.port))
     }
 }
 

@@ -40,7 +40,7 @@ private struct Rising<Paper: View>: ViewModifier {
 private struct RisingEdge: View {
     static let shape = UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26, style: .continuous)
     @Environment(\.colorScheme) private var scheme
-    // (Its other sides are outside the screen.)
+    // (Its other sides are outside the screen, except where it ends at the clock's strip.)
     var body: some View { if scheme == .dark { Self.shape.stroke(Color.ink.opacity(0.22), lineWidth: 1).padding([.horizontal, .bottom], -1) } }
 }
 

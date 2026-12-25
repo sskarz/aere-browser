@@ -50,13 +50,13 @@ struct SitePicture: View {
             }
         }
         .motion(value: image == nil)
-        // (Again when it was deleted with the website data.)
-        .task(id: Asked(url: url, isThere: image != nil)) { if mayAsk { model.wantIcon(for: url) } }
+        // (Again when it was deleted with the website data, or there is a connection again.)
+        .task(id: Asked(url: url, turn: model.browser.icons.turn)) { if mayAsk { model.wantIcon(for: url) } }
     }
 
     private struct Asked: Equatable {
         let url: URL?
-        let isThere: Bool
+        let turn: Int
     }
 }
 

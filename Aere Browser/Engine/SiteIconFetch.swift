@@ -76,12 +76,12 @@ nonisolated enum SiteIconFetch {
         return URLSession(configuration: configuration)
     }()
 
-    /// `userAgent`: nil is the system's own.
-    static func fetchFirst(_ candidates: [URL], userAgent: String? = nil) async -> FetchOutcome {
+    /// `userAgent`: nil is the system's own. `redirects` may refuse where a site sends the request on to.
+    static func fetchFirst(_ candidates: [URL], userAgent: String? = nil, redirects: (any URLSessionTaskDelegate)? = nil) async -> FetchOutcome {
         var outcome = FetchOutcome()
         for url in candidates {
             if Task.isCancelled { break }
-            switch await download(url, userAgent: userAgent) {
+            switch await download(url, userAgent: userAgent, redirects: redirects) {
             case .success(let data):
                 if let (png32, png64) = decode(data) {
                     outcome.png32 = png32
@@ -102,13 +102,13 @@ nonisolated enum SiteIconFetch {
     }
 
     /// GET `url`, cut off past `maxBytes`. http(s) only, also after redirects.
-    static func download(_ url: URL, userAgent: String? = nil) async -> DownloadResult {
+    static func download(_ url: URL, userAgent: String? = nil, redirects: (any URLSessionTaskDelegate)? = nil) async -> DownloadResult {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return .failure("refused") }
         var request = URLRequest(url: url)
         request.httpShouldHandleCookies = false
         if let userAgent { request.setValue(userAgent, forHTTPHeaderField: "User-Agent") }
         do {
-            let (bytes, response) = try await session.bytes(for: request)
+            let (bytes, response) = try await session.bytes(for: request, delegate: redirects)
             guard let http = response as? HTTPURLResponse else {
                 bytes.task.cancel()
                 return .failure("failed")

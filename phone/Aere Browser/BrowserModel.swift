@@ -472,6 +472,7 @@ final class BrowserModel {
     /// "Aere loads this page when you're back online."
     private func loadWaitingPages() {
         guard network.currentPath.status == .satisfied else { return }
+        browser.icons.askAgain()
         for page in pages.values where page.problem?.waitsForInternet == true { page.reload() }
     }
 
@@ -585,7 +586,7 @@ final class BrowserModel {
         dismissNote()
         browser.store.forgetHistory(profile: profile.id, urls)
         // (A site the person still has a tab of keeps its icon.)
-        let hosts = Set(sidebar.items.flatMap { [$0.url?.host(), $0.address?.host()] })
+        let hosts = Set(sidebar.items.filter { sidebar.profile(of: $0)?.id == profile.id }.flatMap { [$0.url?.host(), $0.address?.host()] })
         browser.icons.forget(profile: profile.id, urls?.filter { !hosts.contains($0.host()) })
         forgetPlaces(of: profile.website)
     }
