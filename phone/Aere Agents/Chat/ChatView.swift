@@ -42,8 +42,9 @@ struct ChatView: View {
         var top: CGFloat = 0
         /// Where the page ended before it last grew, and the lowest there was to see: without the keyboard.
         var end: CGFloat = 0, bottom: CGFloat = 0
-        /// Where the newest line ends, and what is to be seen, with the keyboard.
-        var newest: CGFloat = 0, edge: CGFloat = 0
+        /// Where the newest line ends.
+        var newest: CGFloat = 0
+        var isFar = false
         /// The first message there was when the page last changed its size.
         var first: Int?
     }
@@ -77,7 +78,6 @@ struct ChatView: View {
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { old, new in
                         seen.end = new.height == old.height ? new.maxY : old.maxY
                         seen.newest = new.maxY
-                        look()
                         // While it only scrolls nothing came, or it isn't laid out yet.
                         if seen.first != nil, new.height == old.height { return }
                         // Asked here: `onChange` of the messages comes only after this.
@@ -89,11 +89,15 @@ struct ChatView: View {
                 }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { old, new in
                     seen.top = new.minY
-                    seen.edge = new.maxY
-                    look()
                     // The newest line was to be seen, and the box rose over it. (iOS keeps the end in sight only of a chat longer than the page.)
                     if old.width == new.width, new.maxY < old.maxY, seen.newest > new.maxY, seen.newest <= old.maxY + 1 { rises += 1 }
                     seen.bottom = old.width == new.width ? max(seen.bottom, new.maxY) : new.maxY
+                }
+                // (The room at the bottom is left out: for a moment it is wrong while the keyboard comes and goes.)
+                .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { _, now in
+                    seen.isFar = now.contentSize.height - now.contentOffset.y - now.contentInsets.top - now.containerSize.height > 260
+                    // Once iOS is done: a chat that opens is at its top for a moment, and the button stayed.
+                    if isAway != seen.isFar { Task { if isAway != seen.isFar { isAway = seen.isFar } } }
                 }
                 .defaultScrollAnchor(.bottom)
                 .defaultScrollAnchor(.top, for: .alignment)
@@ -126,11 +130,6 @@ struct ChatView: View {
         .onPaper()
         .watching(chat, on: link)
         .onChange(of: shown?.state.isUnseen, initial: true) { if let chat { link.saySeen(chat) } }
-    }
-
-    private func look() {
-        let now = seen.newest - seen.edge > 260
-        if isAway != now { isAway = now }
     }
 
     private var jump: some View {
