@@ -147,8 +147,9 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(slow.isBeingReopened)
         let count = panes.chats.count
         panes.switchAgent(of: slow, to: codex)
-        try await Task.sleep(for: .milliseconds(400))
-        XCTAssertEqual(panes.chats.count, count, "it waits")
+        XCTAssertNotNil(panes.switchWait, "it waits")
+        let early = await waitUntil(timeout: 0.4) { panes.chats.count != count }
+        XCTAssertFalse(early, "it waits")
         rig.launcher.holdsLoads = false
         _ = await waitUntil(timeout: 8) { panes.chat !== slow && !note(panes.chat ?? slow).isEmpty }
         let after = try XCTUnwrap(panes.chat)

@@ -3216,7 +3216,7 @@ final class AgentPaneController {
     /// Chats continued with another agent (tests).
     private(set) var agentSwitches = 0
     /// An agent was picked while the chat was still being opened: the switch goes on once it is. The latest pick counts.
-    private var switchWait: Task<Void, Never>?
+    private(set) var switchWait: Task<Void, Never>?
 
     /// Where a chat works that goes on from `chat` with another agent. `chat` rests when the two share a copy.
     static func placeToGoOn(from chat: AgentPaneChat) async -> AgentChatWorkplace {
