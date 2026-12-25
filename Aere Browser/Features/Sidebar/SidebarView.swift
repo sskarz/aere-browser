@@ -93,6 +93,8 @@ enum SidebarMenuTarget: Equatable {
     /// The Agents side: a project, and a chat outside projects (`ChatRow.key`).
     case project(UUID)
     case chat(String)
+    /// (Your Machines) "Show more" under this Mac's chats.
+    case moreChats
 }
 
 final class SidebarView: FlippedDrawnView {
@@ -571,7 +573,7 @@ final class SidebarView: FlippedDrawnView {
             old != content.currentSpaceID && content.spaces.contains { $0.id == old }
         } ?? false
         let side = sideLeaving(for: content)
-        let place = listPlace(for: content)
+        let place = listPlace(for: content), scrolled = scrollView.contentView.bounds.minY
         self.content = content
         favoritesGrid.setTiles(content.favorites, selectedID: content.selectedID, settles: sameSpace && settlesChanges)
         projectSection.apply(content.project, settles: sameSpace && settlesChanges)
@@ -698,7 +700,11 @@ final class SidebarView: FlippedDrawnView {
         newEaselButton.isHidden = content.isIncognito || !showsEaselButton
         needsLayout = true
         layoutSubtreeIfNeeded()
-        if let place { scrollList(to: place) }
+        let cut = projectSection.takeCutAbove()
+        if let place { scrollList(to: place) } else if sameSpace, side == nil {
+            if cut > 0 { scrollList(to: scrolled - cut) }
+            settleList(from: scrolled - cut)
+        }
         if let side { settleSide(side) } else if sameSpace { blendRows(from: before) }
         fadeGoneRows(goneRows)
         keepTidyThreadsOnTop()
@@ -732,6 +738,18 @@ final class SidebarView: FlippedDrawnView {
         let clip = scrollView.contentView
         clip.scroll(to: NSPoint(x: 0, y: min(max(0, place), max(0, listView.frame.height - clip.bounds.height))))
         scrollView.reflectScrolledClipView(clip)
+    }
+
+    /// Fewer rows than before, and the list was near its end: it has moved down by what isn't there any more, and settles there.
+    private func settleList(from scrolled: CGFloat) {
+        let moved = scrollView.contentView.bounds.minY - scrolled
+        guard settlesChanges, hidesTabSections, moved < -0.5 else { return }
+        let place = InkSettle.place(of: listView)
+        guard let run = InkSettle(in: self) else { return }
+        run.take(over: listMotion)
+        run.glide(listView, by: CGVector(dx: 0, dy: moved + place.shift.dy), speed: place.speed)
+        listMotion = run
+        run.start()
     }
 
     private func setSpaces(_ spaces: [SidebarContent.SpaceEntry], current: UUID?, settles: Bool) {
@@ -876,7 +894,7 @@ final class SidebarView: FlippedDrawnView {
         case .item(let id): row(for: id) ?? favoritesGrid.tiles.first { $0.dragItemID == id }
         case .space(let id): spaceDots.first { $0.entry.id == id }
         case .extensionAction: nil
-        case .project, .chat: projectSection.row(for: target)
+        case .project, .chat, .moreChats: projectSection.row(for: target)
         }
     }
 
@@ -1044,6 +1062,7 @@ final class SidebarView: FlippedDrawnView {
     var leavingParts: [(part: NSView, ghost: InkGhostView)] = []
     var chromeMotion: InkSettle?
     var sideMotion: InkSettle?
+    private var listMotion: InkSettle?
     var goneMotion: InkSettle?
     var dotMotion: InkSettle?
     /// When the Space shown came in.

@@ -471,6 +471,8 @@ enum ProjectSpaces {
         if !model.machines.isEmpty {
             model.thisMac = RemoteMac.name
             model.thisMacKind = RemoteMac.kind
+            model.isThisMacFolded = MachineFolds.contains(MachineFolds.thisMac)
+            model.showsAllChats = browser.remote.showsAllChats.contains(MachineFolds.thisMac)
         }
         waiting += model.machines.flatMap(\.projects).reduce(0) { $0 + $1.needsYou } + model.machines.flatMap(\.chats).filter(\.needsYou).count
         if let open {
@@ -711,7 +713,21 @@ struct ProjectSectionModel: Equatable {
         var chats: [MachineChat] = []
         /// Something new can be asked for there: it has a +.
         var hasPlus = false
+        /// Only its name shows.
+        var isFolded = false
+        /// All its chats are listed, not only the first few.
+        var showsAll = false
+
+        var isEmpty: Bool { projects.isEmpty && chats.isEmpty }
+        var shownProjects: [ProjectRow] { isFolded ? [] : projects }
+        var shownChats: ArraySlice<MachineChat> { isFolded ? [] : showsAll ? chats[...] : chats.prefix(ProjectSectionModel.fewChats) }
+        var hasMore: Bool { !isFolded && chats.count > ProjectSectionModel.fewChats }
+        /// How much waits for the person in what doesn't show: under its name, or behind "Show more".
+        var hiddenNeeds: Int { (isFolded ? projects.reduce(0) { $0 + $1.needsYou } : 0) + chats.dropFirst(shownChats.count).filter(\.needsYou).count }
     }
+
+    /// (Your Machines) The chats listed under a machine before "Show more".
+    static let fewChats = 4
 
     struct MachineChat: Equatable {
         var id: UUID
@@ -777,6 +793,18 @@ struct ProjectSectionModel: Equatable {
     /// This Mac's name, for its own projects' heading beside those.
     var thisMac = ""
     var thisMacKind: RemoteMachineKind = .mac
+    /// With other machines in the list this Mac's projects and chats stand under its name, as theirs do.
+    var isByMachine: Bool { !machines.isEmpty }
+    var isThisMacFolded = false
+    var showsAllChats = false
+    private var isFolded: Bool { isByMachine && isThisMacFolded }
+    var shownProjects: [ProjectRow] { isFolded ? [] : projects }
+    var showsArchived: Bool { !isFolded && archivedCount > 0 }
+    /// How many of `chats` are listed, from the first.
+    var shownChatCount: Int { !isByMachine || (showsAllChats && !isFolded) ? chats.count : isFolded ? 0 : min(Self.fewChats, chats.count) }
+    var hasMoreChats: Bool { isByMachine && !isFolded && chats.count > Self.fewChats }
+    /// As a machine's (`MachineGroup.hiddenNeeds`).
+    var hiddenNeeds: Int { (isFolded ? projects.reduce(0) { $0 + $1.needsYou } : 0) + chats.dropFirst(shownChatCount).filter(\.needsYou).count }
     var chats: [ChatRow] = []
     var finished: [Finished] = []
     /// Waiting on the person across the profile's projects (the switch's red count on the Tabs side; its only number).
