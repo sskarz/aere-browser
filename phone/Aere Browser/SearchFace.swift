@@ -142,7 +142,7 @@ private struct RowView: View {
     }
 }
 
-nonisolated private struct Line: Shape {
+nonisolated struct Line: Shape {
     func path(in rect: CGRect) -> Path { Path { $0.move(to: CGPoint(x: rect.minX, y: rect.midY)); $0.addLine(to: CGPoint(x: rect.maxX, y: rect.midY)) } }
 }
 

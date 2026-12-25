@@ -401,6 +401,53 @@ struct SettingsLink: View {
     }
 }
 
+/// One of a few, in iOS's own menu. `scene`: what the picture shows for the chosen one.
+struct SettingsMenu: View {
+    struct Choice: Identifiable {
+        let id: String
+        let name: String
+    }
+
+    let icon: PenIcon?
+    let name: String
+    var stamp: SettingsStamp
+    let choices: [Choice]
+    @Binding var chosen: String
+    let scene: (String) -> SettingsScene
+    @Environment(SettingsShow.self) private var show
+
+    init(_ icon: PenIcon?, _ name: String, stamp: SettingsStamp = .browser, choices: [Choice], chosen: Binding<String>, scene: @escaping (String) -> SettingsScene) {
+        self.icon = icon
+        self.name = name
+        self.stamp = stamp
+        self.choices = choices
+        _chosen = chosen
+        self.scene = scene
+    }
+
+    var body: some View {
+        let value = choices.first { $0.id == chosen }?.name ?? ""
+        Menu {
+            Picker(name, selection: Binding { chosen } set: { chosen = $0; show.play(scene($0), touched: name) }) {
+                ForEach(choices) { Text($0.name).tag($0.id) }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            SettingsRow(icon: icon, name: name, stamp: stamp) {
+                Text(value).font(.subheadline).bold().soft().contentTransition(.opacity)
+                PenMark(.down, side: 14).foregroundStyle(Color.ink.opacity(0.5))
+            }
+            .animation(.fade, value: value)
+        }
+        .menuStyle(.button)
+        .buttonStyle(SettingsPress())
+        .sensoryFeedback(.selection, trigger: chosen)
+        .accessibilityLabel(name)
+        .accessibilityValue(value)
+    }
+}
+
 struct SettingsButton: View {
     let icon: PenIcon?
     let name: String

@@ -24,7 +24,7 @@ Aere Browser and Aere Agents are drawn with the same pen (`phone/Shared/Ink.swif
 One stage (`BrowserStage`) has everything on it, and one number says how far the page is lifted. So a finger can stop anywhere between the page and the tabs.
 
 - **The Space's color fills the screen.** The page is a card on it that takes the height the tabs leave, and grows to the whole screen when it is opened. It is drawn at full size and only scaled: WebKit lays nothing out while it moves.
-- **One bar** (`StageBar`) is the address, the row of Spaces, the search and the menu, one after the other. Pulled up, it brings the tabs. A drawn `Grip` on the bar and on the lifted page's lower edge says that they can be pulled, and moves a little until it was done once.
+- **One bar** (`StageBar`) is the address, the row of Spaces, the search, the menu and what a Space looks like, one after the other. Pulled up, it brings the tabs. A drawn `Grip` on the bar and on the lifted page's lower edge says that they can be pulled, and moves a little until it was done once.
 - **Every Space is a tile in its own color**, the one the person is in has an outline and its name. No button stands for "the next one" without saying so.
 - **Favorites are a tray** of one row above the thumb, not a grid.
 - What stands on the Space's color is dark or light with the Space (`SpaceInk`), the page's own boxes with the phone (`phoneScheme`).
@@ -35,7 +35,7 @@ One stage (`BrowserStage`) has everything on it, and one number says how far the
 
 From a [playable mockup](https://claude.ai/artifact/Gj4sctq7Njt8X4WFn2eQvS) (2026-12-25). The pieces are in `SettingsPieces.swift`, for every page of it.
 
-- **One page of cards** (`SettingsCard`): Sync, Search, Privacy. The stamps have the colors these things have in the Mac's Settings.
+- **One page of cards** (`SettingsCard`): Sync, Search, Tabs, Privacy. The stamps have the colors these things have in the Mac's Settings.
 - **The picture on top** (`SettingsPicture`) acts out what was touched last, on or off as it is now. It plays once and stays as it ends, so nothing runs while nobody does anything; a tap plays it again.
   It is there instead of words below the rows. A new row brings its scene (`SettingsScene`), worked out from the time, on 340 by 140 points. It gives way to the keyboard and to the largest text.
 - **The heading and the picture stay** while pages change below them (`SettingsSheet`, `SettingsPlace`). On an open iPhone Duo they are a column of their own with Sync below.
