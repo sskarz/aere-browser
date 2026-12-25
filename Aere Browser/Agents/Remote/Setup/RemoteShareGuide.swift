@@ -43,7 +43,7 @@ final class RemoteShareGuide: NSObject {
     private lazy var tailscale = step("tailscale", "Tailscale", "", "Get Tailscale", #selector(tailscalePressed))
     private lazy var linkBox = RemoteGuideLinkBox(button: button("Copy Link", "copy", #selector(copyPressed)))
     private lazy var qr = RemoteGuideQR()
-    /// The iPhone app isn't out yet: its code shows only where this was set by hand.
+    /// The iPhone app isn't out yet: its code, here and in Settings, Your Machines, shows only where this was set by hand.
     static let phoneKey = "aere.machines.offersPhone"
     static var offersPhone: Bool { AereSettings.shared.defaults.bool(forKey: phoneKey) }
     private let problemText = RemoteGuideText("", .problem, identifier: "aere.guide.host.problem")

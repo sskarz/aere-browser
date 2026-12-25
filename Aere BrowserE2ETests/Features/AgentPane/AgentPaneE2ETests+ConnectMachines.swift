@@ -662,6 +662,12 @@ extension AgentPaneE2ETests {
 
     /// An iPhone that can't see this Mac scans its code: where this Mac is, and nothing that lets anybody in. The question is on the page.
     func testTheCodeForAnIPhone() async throws {
+        func ids(in view: NSView) -> [String] { [view.accessibilityIdentifier()] + view.subviews.flatMap { ids(in: $0) } }
+        let usual = ids(in: RemoteSettingsView(frame: NSRect(x: 0, y: 0, width: AereSettingsTabsView.pageWidth, height: 900)))
+        XCTAssertTrue(usual.contains("aere.settings.machines.address"))
+        XCTAssertFalse(usual.contains("aere.settings.machines.phone"), "not offered until the app is out")
+        AereSettings.shared.defaults.set(true, forKey: RemoteShareGuide.phoneKey)
+        addTeardownBlock { MainActor.assumeIsolated { AereSettings.shared.defaults.removeObject(forKey: RemoteShareGuide.phoneKey) } }
         let (_, window, page, other) = try await connectRig()
         RemoteDirectCenter.portOverride = 47_371
         RemoteMac.tailscaleOverride = false
