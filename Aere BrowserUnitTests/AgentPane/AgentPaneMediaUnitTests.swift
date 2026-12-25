@@ -293,6 +293,27 @@ final class AgentPaneMediaUnitTests: AereUnitTestCase {
         guard case .file(_, .png) = await chat.media.find(slow) else { return XCTFail("not found after a press") }
     }
 
+    func testASoundKeepsItsNameBesideItsPlayer() async throws {
+        try png.write(to: folder.appendingPathComponent("tone.mp3"))
+        let tile = AgentPaneMediaTile(item: item("tone.mp3"), desk: makeChat().media)
+        tile.load()
+        let isFound = await waitUntil(timeout: 5, pollIntervalMilliseconds: 20) { tile.found != nil }
+        XCTAssertTrue(isFound)
+        let before = tile.shape
+        tile.activate(byPointer: true)
+        let player = try XCTUnwrap(tile.player)
+        guard case .line(let wide) = tile.shape, case .line(let narrow) = before else { return XCTFail("a sound is a line") }
+        XCTAssertGreaterThan(wide, narrow)
+        for (width, isBeside) in [(wide, true), (180, false)] {
+            tile.frame = NSRect(x: 0, y: 0, width: width, height: AgentPaneMediaView.lineHeight)
+            tile.layout()
+            XCTAssertEqual(player.frame.minX > 42, isBeside, "\(width)")
+            XCTAssertEqual(player.frame.maxX, width, accuracy: 0.5)
+        }
+        AgentPaneMediaPlayer.stopAll()
+        XCTAssertEqual(tile.shape, before)
+    }
+
     func testWhatThePersonWroteCountsButNotAnAgentsReplayOrPastedText() {
         let address = URL(string: "https://photos-aere-test.com/me.png")!
         func wrote(_ change: (inout AgentPaneEntry) -> Void = { _ in }) -> Bool {
