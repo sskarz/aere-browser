@@ -1611,8 +1611,9 @@ final class AereAppController {
         }
     }
 
+    /// `interfaceStyle`: the launch argument, which wins over Settings ▸ Appearance.
     static func applyAppearance(_ interfaceStyle: String?) {
-        switch interfaceStyle?.lowercased() {
+        switch interfaceStyle?.lowercased() ?? AereSettings.shared.look.rawValue {
         case "dark":
             NSApp.appearance = NSAppearance(named: .darkAqua)
         case "light":
@@ -1642,7 +1643,6 @@ final class AereAppDelegate: NSObject, NSApplicationDelegate {
         // (Sign-in Slip) Before any window is restored: macOS may have launched Aere only for an app's sign-in.
         AppSignInCenter.shared.install(launchOptions: launchOptions)
         if !launchOptions.isUITesting { WebKitTabEngine.prewarmWebProcess() }
-        // Nothing has set an appearance yet, so "no style" leaves it as it is (nil).
         AereAppController.applyAppearance(launchOptions.interfaceStyle)
 
         guard launchOptions.isNonIntrusiveTesting else { return }
@@ -1931,9 +1931,9 @@ struct BrowserCommands: Commands {
                 .disabled(!PageMenuModel.shared.pageActionsEnabled)
             Button("Mute or Unmute Tab") { AereAppController.shared.currentBrowser?.toggleMute() }
                 .disabled(!PageMenuModel.shared.pageActionsEnabled)
-            // (2026-12-10) Forced dark per site (privacy area): toggles this site's answer and redraws the page.
+            // (PageLook) Turns this site to the other look, live.
             Button("Dark Appearance for This Site") {
-                if let browser = AereAppController.shared.currentBrowser { _ = ForceDark.toggle(in: browser) }
+                if let browser = AereAppController.shared.currentBrowser { _ = PageLook.toggle(in: browser) }
             }
                 .disabled(!PageMenuModel.shared.pageActionsEnabled)
             // (M15a) The Split View's layout.

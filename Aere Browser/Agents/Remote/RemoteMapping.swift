@@ -124,6 +124,9 @@ enum RemoteOut {
 
 @MainActor
 enum RemoteIn {
+    /// (nil: a status this version doesn't know.)
+    static func status(_ word: String) -> AgentPaneChatStatus.Kind? { word == "needsYou" ? .needsYou : .init(rawValue: word) }
+
     static func entry(_ remote: RemoteEntry, startedAt: Date = Date()) -> AgentPaneEntry {
         let kind: AgentPaneEntry.Kind
         switch remote.kind {

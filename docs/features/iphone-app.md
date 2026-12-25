@@ -44,9 +44,11 @@ beside the web page when the person asks for them (`Panes`). The rules, for ever
   side gets the same two panes.
 - **Opening, closing and folding keep the page, what is written in it and how far it is scrolled** (a list starts at its top again). `Panes` keeps its `main` view the same with and without the list, and the pages' path is one
   list for both. A view that exists only in one of the two forgets what was written in it.
-- **The clock, Wi-Fi and battery stand in iOS's strip at the side**, one below the other, closed and open on its side (Sanskar on a real one, 2026-12-25). Turned off
-  (`toolbarVerticalBehavior(.disabled)`, as it was until then) iOS lays them side by side over the page, as on no other app of the phone. iOS keeps every screen clear of the strip (`clockStrip` in
-  `Panes.swift` says on which side it is), so the app paints what is behind it and puts Back and one or two more buttons below the clock (`StripButtons`, `Strip`). Open and upright there is no strip: the clock has a corner at the top (`clockCorner`).
+- **Aere Agents: the clock, Wi-Fi and battery stand in iOS's strip at the side**, one below the other, closed and open on its side (Sanskar on a real one, 2026-12-25).
+  iOS keeps every screen clear of the strip (`clockStrip` in `Panes.swift` says on which side it is), so the app paints what is behind it and puts Back below the clock (`Strip`).
+  Open and upright there is no strip: the clock has a corner at the top (`clockCorner`).
+- **Aere Browser: no strip, and no clock over a page.** All of the screen is the page's (`iphone-browser.md`; Sanskar, 2026-12-25). Turning the strip off alone
+  (`toolbarVerticalBehavior(.disabled)`) isn't enough: iOS then lays the clock over the page, so it is hidden too.
 - **Half open like a book, each pane gets one half and nothing stands in the bend** (`reservedRegions(kind: .division)`). Sheets, alerts and
   menus move by themselves. A single page or a list may run across it, so nothing to press stands alone in the middle of one.
 - **On its side a closed phone is low**: `BottomBar` puts its buttons beside each other then.

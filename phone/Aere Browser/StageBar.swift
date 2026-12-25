@@ -3,7 +3,7 @@
 //  Aere Browser (iPhone)
 //
 //  (New look, 2026-12-25) The one bar at the bottom. It is the address of the page, then the Spaces, the search or the menu, and grows from
-//  one into the other. Beside it: the tray with the essential tabs, and the buttons in an iPhone Duo's strip.
+//  one into the other. Beside it: the tray with the essential tabs.
 //
 
 import AereBrowserKit
@@ -24,8 +24,8 @@ struct TheBar: View {
         // iOS's box for Find in Page stands where the bar is.
         let isAway = model.isFinding && kind != .search
         ZStack(alignment: .bottom) {
-            if kind == .address || kind == .name { AddressFace(isThin: layout.strip != nil, isName: kind == .name).frame(width: frame.width, height: frame.height).modifier(Grounded()).transition(face) }
-            if kind == .tabs { SpacesRow(width: frame.width, hasPlus: layout.strip == nil).frame(width: frame.width, height: frame.height).modifier(Grounded()).transition(face) }
+            if kind == .address || kind == .name { AddressFace(isName: kind == .name).frame(width: frame.width, height: frame.height).modifier(Grounded()).transition(face) }
+            if kind == .tabs { SpacesRow(width: frame.width).frame(width: frame.width, height: frame.height).modifier(Grounded()).transition(face) }
             if kind == .menu { MenuFace(most: layout.mostMenu).frame(width: frame.width).modifier(Grounded()).transition(face) }
             // It is there at once, on paper of its own: the address would shine through it while it goes.
             if kind == .search { SearchFace(most: frame.maxY - layout.searchTop).frame(width: frame.width).background(Color.card).modifier(Grounded()).transition(isCalm ? .opacity : .asymmetric(insertion: .identity, removal: face)) }
@@ -59,8 +59,6 @@ private struct Grounded: ViewModifier {
 // MARK: - The address
 
 private struct AddressFace: View {
-    /// The buttons are in iOS's strip.
-    let isThin: Bool
     let isName: Bool
     @Environment(BrowserModel.self) private var model
     @Environment(BrowserStage.self) private var stage
@@ -68,10 +66,13 @@ private struct AddressFace: View {
     @ScaledMetric(relativeTo: .callout) private var small = 14.0
 
     var body: some View {
-        let page = model.page, isLoading = page?.isLoading == true && page?.problem == nil, hasButtons = !isThin && !isName
+        let page = model.page, isLoading = page?.isLoading == true && page?.problem == nil, hasButtons = !isName
         HStack(spacing: 0) {
-            Button { model.pressTabs() } label: { TabsMark(url: page?.url, isLoading: isLoading, side: 27).frame(width: 52, height: 52) }
-                .buttonStyle(.press).accessibilityLabel(model.tabsName).modifier(Folded(isFolded: !hasButtons))
+            Button { model.pressTabs() } label: {
+                // Beside the page they are a sidebar: this puts it away, and brings it back.
+                ZStack { if model.isWide { PenMark(.sidebar, side: 24).transition(.opacity) } else { TabsMark(url: page?.url, isLoading: isLoading, side: 27).transition(.opacity) } }.frame(width: 52, height: 52).motion(value: model.isWide)
+            }
+                .buttonStyle(.press).disabled(model.isWide && page == nil).accessibilityLabel(model.tabsName).modifier(Folded(isFolded: !hasButtons))
             Button { if let page, isName { page.stopReading() } else { model.search() } } label: {
                 PageAddress(url: page?.url).font(.system(size: isName ? small : size, weight: .heavy, design: .rounded)).frame(maxWidth: .infinity, maxHeight: .infinity).padding(.horizontal, hasButtons ? 0 : 14)
             }
@@ -147,8 +148,6 @@ struct TabsMark: View {
 /// Every Space is a tile in its own color. Only the one the person is in spells its name.
 struct SpacesRow: View {
     let width: CGFloat
-    /// Not where iOS's strip has one already.
-    let hasPlus: Bool
     @Environment(BrowserModel.self) private var model
 
     var body: some View {
@@ -160,8 +159,8 @@ struct SpacesRow: View {
                 if model.canSort { Button("Sort Tabs", systemImage: "wand.and.stars") { model.sortTabs() } }
             } label: { PenMark(.gear).foregroundStyle(Color.ink).frame(width: 46, height: 48).contentShape(.rect) }
                 .accessibilityLabel("Settings and more")
-            Switcher(width: max(40, width - (hasPlus ? 100 : 54)))
-            if hasPlus { Button { model.newTab() } label: { PenMark(.plus, weight: 2.6).frame(width: 46, height: 48) }.buttonStyle(.press).accessibilityLabel("New Tab") }
+            Switcher(width: max(40, width - 100))
+            Button { model.newTab() } label: { PenMark(.plus, weight: 2.6).frame(width: 46, height: 48) }.buttonStyle(.press).accessibilityLabel("New Tab")
         }
         .padding(.horizontal, 4)
         .foregroundStyle(Color.ink)
@@ -291,30 +290,6 @@ struct Tray: View {
     }
 }
 
-// MARK: - In iOS's strip
-
-struct StripButtons: View {
-    @Environment(BrowserModel.self) private var model
-
-    var body: some View {
-        let page = model.page
-        VStack(spacing: 6) {
-            button(model.tabsName) { model.pressTabs() } label: { TabsMark(url: page?.url, isLoading: page?.isLoading == true && page?.problem == nil, side: 30).padding(1).overlay { if page != nil { InkOutline(corner: 9) } } }
-            button("Back") { model.back() } label: { PenMark(.back, side: 24) }.disabled(!model.canGoBack)
-            button("More for this page") { model.pressMenu() } label: { PenMark(.more, side: 24, weight: 2.8) }.disabled(page == nil)
-            Spacer(minLength: 0)
-            button("New Tab") { model.newTab() } label: { PenMark(.plus, side: 24, weight: 2.6).frame(width: 50, height: 50).onInk(corner: 16, shadow: 3.5) }
-        }
-        .foregroundStyle(Color.ink)
-        .dynamicTypeSize(.large)
-        .frame(maxWidth: .infinity)
-    }
-
-    private func button(_ name: String, _ action: @escaping () -> Void, @ViewBuilder label: () -> some View) -> some View {
-        Button(action: action) { label().frame(width: 54, height: 52) }.buttonStyle(.press).accessibilityLabel(name)
-    }
-}
-
 // MARK: - The menu
 
 private struct MenuFace: View {
@@ -338,6 +313,13 @@ private struct MenuFace: View {
                 if page.url != nil, page.problem == nil { row("Find in Page", .find) { model.screen = .page; page.find() } }
                 if let item = model.sidebar[page.id], item.section == .today, item.url != nil { row("Pin", .pin) { model.browser.change { $0.pin(item.id) } } }
                 if let url = page.url { row("Share", .share) { model.share(url) } }
+                if model.canBeDesktop {
+                    Button { act { model.wantsDesktop.toggle() } } label: {
+                        line("Desktop Websites", .mac).overlay(alignment: .trailing) { if model.wantsDesktop { PenMark(.check, side: 19).padding(.trailing, 12) } }
+                    }
+                    .buttonStyle(.pressRow)
+                    .accessibilityAddTraits(model.wantsDesktop ? .isSelected : [])
+                }
                 Menu {
                     if let url = page.url { Button("Copy Address", systemImage: "link") { act { UIPasteboard.general.url = url; model.say("Address copied") } } }
                     if let item = model.sidebar[page.id] { TabActions(item: item) { model.leaveSearch() } }
