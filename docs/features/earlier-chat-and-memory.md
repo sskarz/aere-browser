@@ -53,10 +53,33 @@ profile, in `<storage>/Project Memory/<profile id>/`. A profile that is deleted 
 
 ## Aere Agents on iPhone
 
-Agents run on the Mac, so a chat started on the phone has both parts already.
+Agents run on the Mac, so a chat started on the phone has both parts already. From a
+[playable mockup](https://claude.ai/artifact/HhTe6jouCTZKnvGkf2skVX), the phone also has:
+
+**Notes**, under each Mac in Your Macs (`NotesScreen`): read, write, delete with Undo, and the switch. They stay on that Mac.
+
+- `RemoteRequest.notes(true)` asks for the list, and the Mac sends it again after each change (`RemoteHostConnection.sayNotes`). A note's text comes when it is
+  opened (`.note`). `.changeNote` is a press like any other: it has an id and is done once.
+- `RemoteHostNotes` lets a phone at the notes of the profiles that are there, never at a project's or the index, with the store's own limits. What a phone writes is signed
+  as the person's.
+- A note is saved on the way out of its page. One that didn't get there stays on top of the list with the reason, as long as the app runs (`PhoneLink.unsavedNotes`).
+- With several profiles on that Mac the notes stand under their names, and + asks for which one.
+
+**Another agent in a chat that runs**, outside projects: the agents stand above the models in the card over its box, while nothing runs there. What is picked shows in the box, and the next
+message goes to it (`AppModel.goOn`).
+
+- That is `newChat` with `RemoteChatSetup.goesOnFrom`. The Mac takes the place of the earlier chat (its folder, or the same copy), hands over its record, and sends the short
+  note in one turn with the message (`AgentPaneChat.openingNote`). On the Mac's own Switch Agent the note goes by itself, because there is no message yet.
+- The new chat takes the old one's place on the phone. "From your chat with Claude Code" at its top leads there (`RemoteChatState.earlier`). Once that chat is
+  deleted it unfolds what the agent was told.
+- Refused while the earlier chat works, asks something or is still being opened.
+- The first time, the phone says that what was said goes to the new agent's provider too.
+
+A Mac with an older Aere says neither (`RemoteProjects.keepsNotes`, `switchesAgents`), and the phone shows neither.
 
 ## Tests
 
 - Unit: `EarlierChatUnitTests`, `ChatMemoryUnitTests`, `ContextBudgetUnitTests` (budgets, the plain chat's fixture),
   `AgentDisconnectUnitTests` (the skill's hash; Disconnect takes it out).
 - E2E: `AgentPaneE2ETests+EarlierChat`, `AgentSettingsE2ETests+Memory`.
+- iPhone: `PhoneLinkTests`, `PhoneDemoTests` (the app's side, also on Linux), `RemoteKitUnitTests`, `RemoteHostUnitTests`, `AgentPaneE2ETests+YourMachines` (the Mac's).

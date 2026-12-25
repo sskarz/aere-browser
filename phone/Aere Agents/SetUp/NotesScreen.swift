@@ -1,0 +1,318 @@
+//
+//  NotesScreen.swift
+//  Aere Agents
+//
+//  What the agents on one Mac remember across chats (docs/features/earlier-chat-and-memory.md, "Aere Agents on iPhone"): read, written, deleted
+//  and put back from here. The notes are that Mac's, nothing is saved anywhere.
+//
+
+import AereAgentKit
+import AerePhoneKit
+import Foundation
+import Observation
+import SwiftUI
+import UIKit
+
+/// What opens from a Mac in `MacsScreen`.
+enum NotesPage: Hashable {
+    case notes(mac: UUID)
+    /// `by`: who wrote it. Nil: a new one.
+    case note(mac: UUID, PhoneNoteDraft, by: String?)
+}
+
+/// The note that was deleted last, to have it back.
+@Observable
+final class DeletedNote {
+    private struct Place { let link: PhoneLink, file: String, owner: UUID, deleting: Task<String?, Never> }
+    private var last: Place?
+    var problem: String?
+    @ObservationIgnored private var timer: Task<Void, Never>?
+
+    /// Of that Mac's.
+    func isOffered(on link: PhoneLink) -> Bool { last?.link === link }
+
+    func delete(_ file: String, of owner: UUID, on link: PhoneLink) {
+        let deleting = Task { await link.deleteNote(file, owner: owner) }
+        last = Place(link: link, file: file, owner: owner, deleting: deleting)
+        timer?.cancel()
+        timer = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(8))
+            if !Task.isCancelled { self?.last = nil }
+        }
+        UIAccessibility.post(notification: .announcement, argument: "Deleted")
+        Task {
+            guard let problem = await deleting.value else { return }
+            // It is still there.
+            if last?.deleting == deleting { last = nil }
+            self.problem = problem
+        }
+    }
+
+    func undo() {
+        guard let place = last else { return }
+        last = nil
+        // Not before it is gone.
+        Task { if await place.deleting.value == nil { problem = await place.link.putNoteBack(place.file, owner: place.owner) } }
+    }
+}
+
+/// In a Mac's card.
+struct NotesRow: View {
+    let link: PhoneLink
+
+    var body: some View {
+        if link.keepsNotes {
+            NavigationLink(value: NotesPage.notes(mac: link.id)) {
+                HStack(spacing: 11) {
+                    PenMark(.note, side: 20)
+                    Text("Notes").frame(maxWidth: .infinity, alignment: .leading)
+                    if !link.unsavedNotes.isEmpty { NeedDot() }
+                    if let count = link.shownNotes?.count, count > 0 { Text(verbatim: "\(count)").soft().monospacedDigit().contentTransition(.numericText()).transition(.opacity) }
+                    PenMark(.next, side: 13, weight: 2.8).soft()
+                }
+                .frame(minHeight: 44)
+                .contentShape(.rect)
+                .animation(.fade, value: link.shownNotes?.count)
+            }
+            .buttonStyle(.pressRow)
+            .accessibilityValue(link.unsavedNotes.isEmpty ? "" : "One wasn\u{2019}t saved")
+            .task { await link.followNotes() }
+        }
+    }
+}
+
+struct NotesScreen: View {
+    let link: PhoneLink
+    let deleted: DeletedNote
+    @Binding var pages: [NotesPage]
+    /// What the switch was just set to, until that Mac says so.
+    @State private var wanted: Bool?
+    @State private var problem: String?
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    var body: some View {
+        let notes = link.shownNotes, isOn = wanted ?? notes?.isOn ?? true
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                if let trouble = link.troubleText { TroubleView(link: link, text: trouble).padding(.bottom, 14) }
+                if let notes {
+                    Toggle(isOn: Binding { isOn } set: { remember($0) }) { Text("Remember across chats").bold() }.frame(minHeight: 50).disabled(!link.isOn)
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(link.unsavedNotes) { unsaved($0) }
+                        let shown = notes.groups.filter { !$0.notes.isEmpty }
+                        ForEach(shown) { group in
+                            if let name = group.name, notes.groups.count > 1 { Text(verbatim: name).font(.system(.subheadline, design: .rounded, weight: .heavy)).soft().padding(.top, 18).padding(.bottom, 4).accessibilityAddTraits(.isHeader) }
+                            ForEach(group.notes) { row($0, of: group.id) }
+                        }
+                        if shown.isEmpty, link.unsavedNotes.isEmpty { Text("Nothing yet").soft().frame(maxWidth: .infinity, minHeight: 120).transition(.opacity) }
+                    }
+                    .opacity(isOn ? 1 : 0.5)
+                    .animation(.fade, value: isOn)
+                    .animation(Feel.quiet.moving(isCalm) ?? .fade, value: notes.groups)
+                    .animation(.fade, value: link.unsavedNotes)
+                } else if link.troubleText == nil { LoopMark(side: 30).frame(maxWidth: .infinity, minHeight: 160).accessibilityLabel("Loading") }
+            }
+            .frame(maxWidth: 640)
+            .frame(maxWidth: .infinity)
+            .padding(18)
+            .padding(.bottom, 60)
+        }
+        .overlay(alignment: .bottom) { undo }
+        .onPaper()
+        .navigationTitle("Notes")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .primaryAction) { if let groups = notes?.groups, let first = groups.first { new(in: groups, first) } } }
+        .task { await link.followNotes() }
+        .onChange(of: notes?.isOn) { if notes?.isOn == wanted { wanted = nil } }
+        // (Behind it, so that only the question's button is in ink.)
+        .background {
+            let words = problem ?? deleted.problem
+            Color.clear.alert("That didn\u{2019}t work", isPresented: Binding { words != nil } set: { if !$0 { (problem, deleted.problem) = (nil, nil) } }) { Button("OK") {} } message: { Text(verbatim: words ?? "") }.inkQuestion()
+        }
+    }
+
+    private func remember(_ on: Bool) {
+        wanted = on
+        Task {
+            let why = await link.setRemembering(on)
+            // (Pressed again meanwhile: that one's to say.)
+            guard wanted == on else { return }
+            if why != nil || link.shownNotes?.isOn == on { wanted = nil }
+            problem = why
+        }
+    }
+
+    /// With several profiles there: in which.
+    @ViewBuilder private func new(in groups: [RemoteNotes.Group], _ first: RemoteNotes.Group) -> some View {
+        let mark = PenMark(.plus, side: 20).foregroundStyle(Color.ink).frame(width: 44, height: 44).contentShape(.rect)
+        if groups.count > 1 {
+            Menu { ForEach(groups) { group in Button(group.name ?? "") { write(PhoneNoteDraft(owner: group.id)) } } } label: { mark }.accessibilityLabel("New Note")
+        } else { Button { write(PhoneNoteDraft(owner: first.id)) } label: { mark }.accessibilityLabel("New Note") }
+    }
+
+    private func write(_ draft: PhoneNoteDraft, by: String? = nil) { pages.append(.note(mac: link.id, draft, by: by)) }
+
+    private func row(_ note: RemoteNote, of owner: UUID) -> some View {
+        let edit = { write(PhoneNoteDraft(owner: owner, file: note.file, name: note.name), by: note.by) }
+        return line(note.name, below: note.line, action: edit) {
+            if let changed = note.changed { TimelineView(.everyMinute) { _ in Text(PhoneText.ago(changed)).font(.small).soft() } }
+        }
+        .contextMenu {
+            Button("Edit", systemImage: "pencil", action: edit)
+            Button("Delete", systemImage: "trash", role: .destructive) { deleted.delete(note.file, of: owner, on: link) }
+        }
+    }
+
+    /// One that was written here and didn't get there.
+    private func unsaved(_ draft: PhoneNoteDraft) -> some View {
+        line(draft.name.isEmpty ? draft.text : draft.name, below: draft.problem ?? "", isProblem: true) { write(draft) } end: { NeedDot() }
+            .contextMenu { Button("Remove", systemImage: "trash", role: .destructive) { link.dropUnsavedNote(draft.id) } }
+    }
+
+    private func line(_ name: String, below: String, isProblem: Bool = false, action: @escaping () -> Void, @ViewBuilder end: () -> some View) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 10) {
+                    Text(verbatim: name).bold().lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                    end()
+                }
+                if !below.isEmpty { Text(verbatim: below).font(.subheadline).foregroundStyle(isProblem ? Color.signal : .inkSoft).lineLimit(isProblem ? 3 : 1).multilineTextAlignment(.leading) }
+            }
+            .padding(.vertical, 11)
+            .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+            .overlay(alignment: .top) { Rectangle().fill(Color.line).frame(height: 1.5) }
+            .background(Color.paper)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.pressRow)
+        .transition(.opacity)
+    }
+
+    private var undo: some View {
+        ZStack {
+            if deleted.isOffered(on: link) {
+                HStack(spacing: 11) {
+                    PenMark(.bin, side: 19)
+                    Text("Deleted").font(.subheadline.bold())
+                    Button("Undo") { deleted.undo() }.font(.subheadline.bold()).foregroundStyle(Color.signal).frame(minWidth: 44, minHeight: 44).contentShape(.rect)
+                }
+                .padding(.leading, 16)
+                .padding(.trailing, 10)
+                .padding(.vertical, 3)
+                .onInk(corner: 16)
+                .padding(.bottom, 14)
+                .transition(isCalm ? .opacity : .opacity.combined(with: .offset(y: 26)))
+            }
+        }
+        .animation(isCalm ? .fade : Feel.panel.animation, value: deleted.isOffered(on: link))
+    }
+}
+
+/// One note. What was written is saved on the way out.
+struct NoteScreen: View {
+    let link: PhoneLink
+    let deleted: DeletedNote
+    let by: String?
+    private let start: PhoneNoteDraft
+    @State private var draft: PhoneNoteDraft
+    /// As that Mac has it. Nil: its text isn't here yet.
+    @State private var there: PhoneNoteDraft?
+    @State private var problem: PhoneNoteText?
+    /// Counts the times somebody asked for it again.
+    @State private var tries = 0
+    /// Deleted from here: nothing of it is saved.
+    @State private var isDone = false
+    @FocusState private var focus: Field?
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.verticalSizeClass) private var height
+    private enum Field { case name, text }
+
+    init(link: PhoneLink, deleted: DeletedNote, draft: PhoneNoteDraft, by: String?) {
+        (self.link, self.deleted, self.by, start) = (link, deleted, by, draft)
+        _draft = State(initialValue: draft)
+        _there = State(initialValue: Self.hasText(draft) ? draft : nil)
+    }
+
+    /// A new one, or one that was written here.
+    private static func hasText(_ draft: PhoneNoteDraft) -> Bool { draft.file == nil || draft.problem != nil }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let why = start.problem { Text(verbatim: why).font(.subheadline).foregroundStyle(Color.signal) }
+            TextField("Name", text: $draft.name, prompt: Text("Name").foregroundStyle(Color.inkSoft)).font(.headline2).fontDesign(.serif).focused($focus, equals: .name).submitLabel(.next).onSubmit { focus = .text }
+                .frame(minHeight: 44)
+                .disabled(there == nil)
+            ZStack(alignment: .topLeading) {
+                if there != nil {
+                    // (iOS's own stands 5 points in.)
+                    TextEditor(text: $draft.text).scrollContentBackground(.hidden).focused($focus, equals: .text).padding(.horizontal, -5).accessibilityLabel("Note")
+                    if draft.text.isEmpty { Text("What agents should know").soft().padding(.top, 8).allowsHitTesting(false).accessibilityHidden(true) }
+                } else if let problem {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(problem == .gone ? "It was deleted on \(link.name)." : "\(link.name) isn\u{2019}t answering").soft()
+                        if problem != .gone { Button("Try Again") { tries += 1 }.buttonStyle(.inkSmall) }
+                    }
+                    .padding(.top, 8)
+                    .transition(.inTurn)
+                } else { LoopMark(side: 26).frame(maxWidth: .infinity, minHeight: 120).accessibilityLabel("Loading").transition(.inTurn) }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            if let by, focus == nil { Text(verbatim: by).font(.small).soft().transition(.opacity) }
+        }
+        .animation(.fade, value: there == nil)
+        .animation(.fade, value: problem)
+        // On its side, above a keyboard, the largest letters would leave no line of it to see.
+        .dynamicTypeSize(...(height == .compact ? DynamicTypeSize.xxxLarge : .accessibility5))
+        .frame(maxWidth: 640)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 10)
+        .onPaper()
+        .navigationTitle("Note")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                if draft.file != nil, problem != .gone { Button { delete() } label: { PenMark(.bin, side: 20).foregroundStyle(Color.ink).frame(width: 44, height: 44).contentShape(.rect) }.accessibilityLabel("Delete") }
+            }
+        }
+        // Read again once somebody asks for it, or that Mac is back.
+        .task(id: "\(tries) \(link.isOn)") { if there == nil, problem != .gone { await read() } }
+        // Once the page is there: the keyboard would come up in the middle of its way.
+        .task {
+            guard start.isEmpty, start.file == nil else { return }
+            try? await Task.sleep(for: .milliseconds(450))
+            if focus == nil, !Task.isCancelled { focus = .name }
+        }
+        // Back, or the whole sheet is put away.
+        .onDisappear { save() }
+    }
+
+    private func read() async {
+        guard let file = start.file else { return }
+        problem = nil
+        switch await link.text(of: file, owner: start.owner) {
+        case .text(let text):
+            guard there == nil else { return }
+            draft.text = text
+            there = draft
+        case let other: if !Task.isCancelled { problem = other }
+        }
+    }
+
+    private func save() {
+        // One that didn't get there is tried again by looking at it.
+        guard !isDone, let there, draft != there || start.problem != nil else { return }
+        var draft = draft
+        draft.problem = nil
+        link.save(draft)
+    }
+
+    private func delete() {
+        guard let file = draft.file else { return }
+        isDone = true
+        Keyboard.putAway()
+        link.dropUnsavedNote(draft.id)
+        deleted.delete(file, of: draft.owner, on: link)
+        dismiss()
+    }
+}

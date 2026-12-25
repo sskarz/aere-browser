@@ -213,11 +213,15 @@ struct SetupCard: View {
     @State private var looks: [String: RemoteFolders?] = [:]
     @State private var tall: CGFloat = 0
     @State private var headTall: CGFloat = 0
+    /// The agent that was pressed for a chat that runs, the first time.
+    @State private var asked: Addressee?
     @FocusState private var hasKeyboard: Bool
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
-    private var options: [RemoteOption] { chat.map { link?.options(in: $0) ?? [] } ?? app.options(of: app.addressee) }
+    /// Who the card is about when it isn't the chat's own agent: whoever gets a new chat, or this one's next message.
+    private var to: Addressee? { chat == nil ? app.addressee : app.nextAgent(of: chat) }
+    private var options: [RemoteOption] { chat.flatMap { app.nextAgent(of: $0) == nil ? link?.options(in: $0) ?? [] : nil } ?? app.options(of: to) }
     private var wanted: String { words.trimmingCharacters(in: .whitespaces) }
     private func isWanted(_ name: String) -> Bool { wanted.isEmpty || name.localizedStandardContains(wanted) }
 
@@ -249,6 +253,16 @@ struct SetupCard: View {
         .animation(Feel.quiet.moving(isCalm), value: room)
         // Of the whole card: a page that goes while it is asked for would take the answer with it.
         .onChange(of: next) { (words, deep) = ("", next) }
+        .background {
+            Color.clear.alert("Go on with \(app.name(of: asked))?", isPresented: Binding { asked != nil } set: { if !$0 { asked = nil } }, presenting: asked) { to in
+                Button("Go On") {
+                    app.knowsWhereItGoes = true
+                    choose(to)
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in Text("It can look up this chat, so what was said here goes to its provider too.") }
+                .inkQuestion()
+        }
         // Asked again when that Mac is back.
         .task(id: "\(link?.isOn == true) \(folderOnScreen ?? "")") { if asks == .folder { await look(in: folderOnScreen) } }
         .accessibilityAddTraits(.isModal)
@@ -349,8 +363,7 @@ struct SetupCard: View {
     // MARK: Who, and how
 
     @ViewBuilder private var who: some View {
-        let all = chat == nil ? app.addressedMac.map { app.addressees(on: $0) } ?? [] : [], options = options
-        let looks = chat == nil && app.looksForOptions(of: app.addressee), hasAgents = all.contains { if case .agent = $0 { true } else { false } }
+        let all = everyone(for: chat), options = options, looks = app.looksForOptions(of: to), hasAgents = all.contains { if case .agent = $0 { true } else { false } }
         if all.count > 1 || options.isEmpty {
             // Agents beside each other, projects (an older Aere there) and very large letters below each other.
             if hasAgents {
@@ -362,7 +375,7 @@ struct SetupCard: View {
             } else { ForEach(all, id: \.self) { line($0) } }
         }
         if looks, options.isEmpty { LoopMark(side: 24).frame(maxWidth: .infinity, minHeight: 92).accessibilityLabel("Loading").transition(.inTurn) }
-        if chat == nil, !looks, app.isSignedOut(app.addressee) { nothing("Sign in on your Mac").transition(.inTurn) }
+        if !looks, app.isSignedOut(to) { nothing("Sign in on your Mac").transition(.inTurn) }
         ForEach(options.sorted { Self.place(of: $0) < Self.place(of: $1) }) { option in
             Group {
                 if option.kind == "thought_level", option.offered.count > 1 { ThinkLine(option: option) { pick($0, for: option) } }
@@ -376,7 +389,20 @@ struct SetupCard: View {
             }
             .transition(.inTurn)
         }
-        if let chat, let problem = link?.pickProblem(in: chat) { Text(verbatim: problem).font(.footnote).foregroundStyle(Color.signal).padding(9).transition(.opacity) }
+        if let chat, to == nil, let problem = link?.pickProblem(in: chat) { Text(verbatim: problem).font(.footnote).foregroundStyle(Color.signal).padding(9).transition(.opacity) }
+    }
+
+    /// Whoever can be picked. For a chat that runs only while another one can take it over, or was picked to.
+    private func everyone(for chat: UUID?) -> [Addressee] {
+        guard let chat else { return app.addressedMac.map { app.addressees(on: $0) } ?? [] }
+        guard let link, link.mayGoOn(from: chat) || app.nextAgent(of: chat) != nil else { return [] }
+        return app.addressees(on: link)
+    }
+
+    /// The agent of a chat that runs.
+    private var own: Addressee? {
+        guard let chat, let link, let kind = link.chats[chat]?.state.agent ?? link.thread(chat)?.agent else { return nil }
+        return .agent(mac: link.id, kind)
     }
 
     /// The model first, what it may do last, as they are read on the chips.
@@ -391,11 +417,11 @@ struct SetupCard: View {
 
     private func pick(_ value: String, for option: RemoteOption) {
         guard value != option.value else { return }
-        if let chat { link?.pick(value, for: option.id, in: chat) } else { app.pick(value, for: option.id) }
+        if let chat, to == nil { link?.pick(value, for: option.id, in: chat) } else { app.pick(value, for: option.id, of: to) }
     }
 
     private func tile(_ to: Addressee) -> some View {
-        let isPicked = app.addressee == to
+        let isPicked = to == self.to ?? own
         return Button { choose(to) } label: {
             VStack(spacing: 5) {
                 WhoMark(to: to, side: 22).overlay(alignment: .topTrailing) { NearlyOut(to: to).offset(x: 17, y: -4) }
@@ -416,12 +442,15 @@ struct SetupCard: View {
     private func scarcity(of to: Addressee) -> String? { app.scarce(to)?.line() }
 
     private func line(_ to: Addressee) -> some View {
-        row(app.name(of: to), note: scarcity(of: to), isPicked: app.addressee == to) { WhoMark(to: to, side: 22) } action: { choose(to) }
+        row(app.name(of: to), note: scarcity(of: to), isPicked: to == self.to ?? own) { WhoMark(to: to, side: 22) } action: { choose(to) }
     }
 
     /// Without more to pick or to say that was all.
     private func choose(_ to: Addressee) {
-        withAnimation(.fade) { app.address(to) }
+        if let chat {
+            if to != own, !app.knowsWhereItGoes { return asked = to }
+            withAnimation(.fade) { app.hand(chat, to: to == own ? nil : to) }
+        } else { withAnimation(.fade) { app.address(to) } }
         if app.options(of: to).isEmpty, !app.looksForOptions(of: to), !app.isSignedOut(to) { close() }
     }
 

@@ -215,16 +215,19 @@ private struct WriteBox: View {
     @ScaledMetric(relativeTo: .body) private var line = 22.0
     private var tall: CGFloat { max(Floating.height, line + 28) }
 
+    private func nextKind(_ next: Addressee?) -> String? { if case .agent(_, let kind)? = next { kind } else { nil } }
     private var isEmpty: Bool { draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
-        let state = chat.flatMap { link.chats[$0]?.state }, agent = state?.agent ?? chat.flatMap { link.thread($0)?.agent }
+        let state = chat.flatMap { link.chats[$0]?.state }, next = app.nextAgent(of: chat), agent = nextKind(next) ?? state?.agent ?? chat.flatMap { link.thread($0)?.agent }
         // Of a new chat its Mac hasn't got yet: what was picked for it here.
         let start = state != nil ? nil : chat.flatMap { link.start(of: $0) }, isOwnCopy = state?.isOwnCopy ?? start?.setup?.ownCopy
-        let options = chat.flatMap { link.options(in: $0) } ?? [], folder = (state?.folder ?? start?.folder).map { RemoteFolders.Folder(path: $0, name: ($0 as NSString).lastPathComponent) }
+        let options = next == nil ? chat.flatMap { link.options(in: $0) } ?? [] : app.options(of: next), folder = (state?.folder ?? start?.folder).map { RemoteFolders.Folder(path: $0, name: ($0 as NSString).lastPathComponent) }
         let canStop = chat != nil && state.map { PhoneText.canStop($0) } == true, ends: CGFloat = canStop && !isEmpty ? 96 : 52
-        // How it works, once there is something to send, or it was asked for.
-        let hasKeyboard = isOverKeyboard && isMine, hasChips = !options.isEmpty && ((isMine && keyboard > 0) || !isEmpty || setup == .who)
+        // How it works, once there is something to send, or it was asked for. An agent that was picked for the next message stays in sight.
+        let hasKeyboard = isOverKeyboard && isMine, hasChips = next != nil || !options.isEmpty && ((isMine && keyboard > 0) || !isEmpty || setup == .who)
+        // Another agent can take over, or was picked to.
+        let mayGoOn = chat.map { link.mayGoOn(from: $0) } == true, name = next == nil ? state?.agentName ?? "" : app.name(of: next)
         // The card has the room of the keyboard.
         let asks = Binding { setup } set: { new in
             if new != setup, new != nil || !isWriting { Keyboard.putAway() }
@@ -235,8 +238,8 @@ private struct WriteBox: View {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(alignment: .bottom, spacing: 0) {
                         if let agent, !hasChips {
-                            Button { if options.isEmpty { isWriting = true } else { asks.wrappedValue = .who } } label: { AgentMark(kind: agent).frame(height: tall).padding(.leading, 15).padding(.trailing, 5).contentShape(.rect) }
-                                .buttonStyle(.press).accessibilityLabel(state?.agentName ?? agent).accessibilityHidden(options.isEmpty).modifier(ComesLate(waits: isMine)).transition(.opacity)
+                            Button { if options.isEmpty, !mayGoOn { isWriting = true } else { asks.wrappedValue = .who } } label: { AgentMark(kind: agent).frame(height: tall).padding(.leading, 15).padding(.trailing, 5).contentShape(.rect) }
+                                .buttonStyle(.press).accessibilityLabel(state?.agentName ?? agent).accessibilityHidden(options.isEmpty && !mayGoOn).modifier(ComesLate(waits: isMine)).transition(.opacity)
                         }
                         TextField(placeholder, text: $draft, prompt: Text(placeholder).foregroundStyle(Color.inkSoft), axis: .vertical).lineLimit(1...(height == .compact ? 3 : 8)).focused($isWriting).accessibilityLabel(placeholder)
                             // Made anew for another size of letters: it kept the height it had for larger ones.
@@ -250,7 +253,7 @@ private struct WriteBox: View {
                             .contentShape(.rect).onTapGesture { isWriting = true }
                     }
                     if hasChips {
-                        SetupChips(name: state?.agentName ?? "", options: options, setup: asks) { if let agent { AgentMark(kind: agent, side: 19) } }
+                        SetupChips(name: app.isSignedOut(next) ? "Sign in to \(name)" : name, options: options, setup: asks) { if let agent { AgentMark(kind: agent, side: 19) } }
                             .disabled(!link.isOn).padding(.leading, 7).padding(.trailing, ends)
                             .modifier(ComesLate(waits: isMine || setup == .who)).transition(.leavesAtOnce)
                     }
@@ -260,9 +263,17 @@ private struct WriteBox: View {
                         // What is written while it works waits in line. Stop stays beside it.
                         if canStop, let chat { StopButton(link: link, chat: chat, isQuiet: !isEmpty, height: hasChips ? 48 : tall).transition(.scale(scale: 0.6).combined(with: .opacity)) }
                         if !canStop || !isEmpty {
-                            SendButton(isOn: !isEmpty, height: hasChips ? 48 : tall) {
-                                send(draft)
-                                draft = ""
+                            SendButton(isOn: !isEmpty && (next == nil || mayGoOn), height: hasChips ? 48 : tall) {
+                                if let chat, next != nil {
+                                    // A correction that iOS still has for the last word belongs to it.
+                                    Keyboard.putAway()
+                                    let text = draft
+                                    draft = ""
+                                    app.goOn(from: chat, with: text)
+                                } else {
+                                    send(draft)
+                                    draft = ""
+                                }
                             }
                             .transition(.scale(scale: 0.6).combined(with: .opacity))
                         }
