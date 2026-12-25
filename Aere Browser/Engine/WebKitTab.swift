@@ -511,6 +511,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         // (M12d) The page (and its translation) goes with the web view.
         engine?.translation?.tabDidLoseDocument(self)
         guard let webView else { return }
+        // Its answer to a close goes with it.
+        awaitingTryClose = false
         // (Closed-tab audio, 2026-12-12) Releasing a WKWebView does not stop its sound: the page keeps playing until
         // WebKit frees it, and anything still holding it (a picture-in-picture presentation, a pending script reply,
         // a fading tab-switch ghost) keeps it alive. So the page is silenced before it goes.

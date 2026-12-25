@@ -120,6 +120,8 @@ extension WebKitTab {
             return true
         }
         guard pendingCloseRequest == nil else { return false }
+        // The page's own alert or question holds it up: it couldn't be asked, and what is typed in it would go unasked.
+        if state.pendingPrompt?.blocksPage == true { cancelPendingPrompt() }
         guard let closesNow = Self.tryClose(webView), !closesNow else {
             completion(.leave)
             return true

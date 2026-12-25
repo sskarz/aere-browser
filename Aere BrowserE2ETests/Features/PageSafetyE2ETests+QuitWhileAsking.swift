@@ -25,6 +25,7 @@ extension PageSafetyE2ETests {
         try await scenario("a slow page is waited for") { try await caseSlowPageIsWaitedFor() }
         try await scenario("WebKit's late yes after Stay") { try await caseLateYesAfterStayClosesNothing() }
         try await scenario("⌘R asking, ⌘W") { try await caseCloseWhileReloadAsks() }
+        try await scenario("the page's alert is up, ⌘W") { try await caseCloseUnderAnAlertAsks() }
         try await scenario("a hung page wakes up") { try await caseHungPageIsAskedOnce() }
         try await scenario("⌘Q while a folder's Delete asks") { try await caseQuitWhileAFolderDeleteAsks() }
     }
@@ -259,6 +260,22 @@ extension PageSafetyE2ETests {
         let closed = await waitUntil(timeout: 5) { tab.isClosed }
         XCTAssertTrue(closed)
         XCTAssertEqual(tab.leaveQuestionsShown, 1)
+    }
+
+    /// A page behind its own alert can't be asked, so the alert goes first.
+    private func caseCloseUnderAnAlertAsks() async throws {
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        registerUnloadRoutes()
+        let opened = try await openTabAndWait(fixtureURL("/unload"))
+        let tab = try XCTUnwrap(opened as? WebKitTab)
+        try await touch(tab, in: window)
+        _ = try await js("setTimeout(() => alert('Saved!'), 0); 0", in: tab)
+        let alerted = await waitUntil(timeout: 5) { tab.state.pendingPrompt?.kind == .alert }
+        XCTAssertTrue(alerted)
+        driver.sendKeyEquivalent(characters: "w", modifierFlags: .command, keyCode: 13, in: window)
+        let asked = await waitUntil(timeout: 5) { tab.state.pendingPrompt?.kind == .beforeUnload }
+        XCTAssertTrue(asked)
+        XCTAssertFalse(tab.isClosed)
     }
 
     /// WebKit gives a page 50 ms and then says it may go. A page that needs longer still asks, and one that has nothing
