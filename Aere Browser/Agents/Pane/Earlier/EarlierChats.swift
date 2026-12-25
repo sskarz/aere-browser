@@ -94,7 +94,8 @@ enum EarlierChats {
     /// `next` carries on from `chat` as it is now, and from what that one carried on from. Before `next` starts: its agent
     /// is told of its tools once.
     static func carry(from chat: AgentPaneChat, to next: AgentPaneChat) {
-        carry(ProjectChatStore.stored(chat.entriesToSave, limit: AgentPaneChat.maxEntries), key: chat.projectKey, kind: chat.choice.kind,
+        // (Mini, 2026-12-25) Of one that couldn't be opened there is only Aere's line why.
+        carry(chat.isUnread ? [] : ProjectChatStore.stored(chat.entriesToSave, limit: AgentPaneChat.maxEntries), key: chat.projectKey, kind: chat.choice.kind,
               title: ProjectSpaces.title(of: chat), isInProject: chat.projectSpaceID != nil, to: next.projectKey)
         next.keepName(of: chat)
     }

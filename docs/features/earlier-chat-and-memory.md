@@ -30,6 +30,9 @@ couldn't be opened again, begins with Aere's short summary. The rest is in the `
 - Only a chat that carries on is offered it, from its first connection on. The summary and one line of the server's instructions
   name it. Every other chat's tool list stays the same bytes.
 - A chat that couldn't be opened again and says "This is a new one" gets no record: the earlier chat keeps it.
+- A chat outside projects is only with its agent. If that one can't open it any more (signed out, removed), there is nothing to
+  pass on (`AgentPaneChat.isUnread`): the sheet and the note say so, and the new chat isn't offered the tool, unless the unread
+  chat had itself gone on from another. The phone is refused. While a chat is still being opened, the switch waits for it.
 - The first time, the sheet says that the note goes to the new agent's provider, and so does whatever it looks up.
 - Artifacts of the earlier chats stay in reach of a chat outside projects (`ArtifactMaker.owns`).
 - **It goes with its chats.** Deleting a chat takes its record, and takes that chat out of every other record. A record whose chat

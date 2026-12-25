@@ -1457,6 +1457,20 @@ final class AgentPaneChat {
     /// The start failed (or the agent stopped for good).
     var hasFailed: Bool { if case .failed = phase { true } else { false } }
 
+    /// An earlier chat outside projects whose agent still brings back what was said.
+    var isBeingReopened: Bool { resume != nil && projectSpaceID == nil && [.idle, .starting].contains(phase) }
+
+    /// Its agent couldn't bring back what was said, and Aere has no copy: only a project's chats are kept by Aere too.
+    var isUnread: Bool {
+        guard resume != nil, projectSpaceID == nil, !isBeingReopened else { return false }
+        return !entriesToSave.contains { entry in
+            switch entry.kind {
+            case .user, .agent, .activity, .card: true
+            case .notice: false
+            }
+        }
+    }
+
     /// (Managing things) The sessions of the coordinator this one took over from (another agent was picked): they go when
     /// its project is deleted (`ProjectChatRecord.earlierSessions`).
     var earlierSessions: [ProjectChatRecord.Session] = []

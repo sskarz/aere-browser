@@ -3213,6 +3213,8 @@ final class AgentPaneController {
 
     /// Chats continued with another agent (tests).
     private(set) var agentSwitches = 0
+    /// An agent was picked while the chat was still being opened: the switch goes on once it is. The latest pick counts.
+    private var switchWait: Task<Void, Never>?
 
     /// Where a chat works that goes on from `chat` with another agent. `chat` rests when the two share a copy.
     static func placeToGoOn(from chat: AgentPaneChat) async -> AgentChatWorkplace {
@@ -3247,21 +3249,40 @@ final class AgentPaneController {
     /// short summary of `chat` (Hand to's note: what it was asked, where it works, where it got to), shown in the
     /// transcript as Aere's message. Nothing is added to how the agent runs. The old chat stays in the strip.
     func switchAgent(of chat: AgentPaneChat, to choice: AgentPaneAgentChoice) {
+        switchWait?.cancel()
+        switchWait = nil
+        guard chat.isBeingReopened else { return goOn(from: chat, with: choice) }
+        // (Mini, 2026-12-25) Its agent still brings back what was said: without it there is nothing to pass on.
+        switchWait = Task { [weak self, weak chat] in
+            let end = Date().addingTimeInterval(30)
+            while let chat, chat.isBeingReopened, Date() < end {
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+            }
+            // The person went elsewhere meanwhile: no sheet over what they do now.
+            guard let self, let chat, !Task.isCancelled, chat.phase != .closed, self.chat === chat else { return }
+            self.switchWait = nil
+            self.goOn(from: chat, with: choice)
+        }
+    }
+
+    private func goOn(from chat: AgentPaneChat, with choice: AgentPaneAgentChoice) {
         guard let browser else { return }
         // The transcript puts "From " in front of `from` itself (it read "From From your chat with …").
         let from = EarlierChats.switchSource + chat.choice.displayName
         // (PR 2 review) As Hand to: the note can be edited first, and the first time it says where the note goes.
         let told = chat.projectSpaceID.map { ProjectSpaces.hasToldAboutHandOff($0) }
             ?? AereSettings.shared.defaults.bool(forKey: Self.toldAboutSwitchKey)
-        let privacy = told ? nil : BrowserWindowController.handOffPrivacyLine(choice)
+        // Nothing of the chat goes along then, so nothing is told yet.
+        let isEmpty = chat.isUnread && !EarlierChats.has(chat.projectKey), unreadBy = chat.isUnread ? chat.choice.displayName : nil
+        let privacy = told || isEmpty ? nil : BrowserWindowController.handOffPrivacyLine(choice)
         Self.lastSwitchPrivacyLine = privacy
         Task { [weak self] in
             guard let note = await browser.askForHandOffNote(BrowserWindowController.handOffNote(for: chat), to: choice,
-                                                             privacy: privacy, switching: true),
+                                                             privacy: privacy, switching: true, unreadBy: unreadBy),
                   let self, !browser.isClosingWindow else { return }
             if let spaceID = chat.projectSpaceID {
                 ProjectSpaces.noteToldAboutHandOff(spaceID)
-            } else {
+            } else if !isEmpty {
                 AereSettings.shared.defaults.set(true, forKey: Self.toldAboutSwitchKey)
             }
             let place = await Self.placeToGoOn(from: chat)

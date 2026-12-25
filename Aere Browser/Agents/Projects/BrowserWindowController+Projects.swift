@@ -404,6 +404,13 @@ extension BrowserWindowController {
         if let folder = chat.workplace.workingFolder {
             parts.append("Work in \(folder.path)" + (chat.workplace.branch.map { " (branch \($0))" } ?? "") + ".")
         }
+        // (Mini, 2026-12-25) It promised the whole chat when there was nothing of it.
+        if chat.isUnread {
+            parts.append("What was said there can't be read: \(chat.choice.displayName) couldn't open it."
+                + (EarlierChats.has(chat.projectKey) ? " " + EarlierChatTool.pointerPastUnread : ""))
+            parts.append(messageFollows ? EarlierChats.messageFollows : "Ask what to go on with.")
+            return parts.joined(separator: "\n\n")
+        }
         func clip(_ text: String, _ limit: Int) -> String {
             text.count > limit ? String(text.prefix(limit)) + "…" : text
         }
@@ -503,7 +510,8 @@ extension BrowserWindowController {
     }
 
     /// The editable note sheet of Hand to, and (PR 2 review) of the agent chip's "Switch agent" (`switching`).
-    func askForHandOffNote(_ note: String, to choice: AgentPaneAgentChoice, privacy: String?, switching: Bool = false) async -> String? {
+    func askForHandOffNote(_ note: String, to choice: AgentPaneAgentChoice, privacy: String?, switching: Bool = false,
+                            unreadBy: String? = nil) async -> String? {
         if let answer = Self.testHandOffAnswer { return answer(note) }
         if isTesting { return note }
         guard let window else { return nil }
@@ -512,6 +520,9 @@ extension BrowserWindowController {
         var info = switching
             ? "\(choice.displayName) starts a new chat with this short summary as its first message, in the same folder, and can look up the rest of this chat. Edit it as you like. This chat stays."
             : "\(choice.displayName) starts with this note as its first message, in the same folder, and can look up the rest of this chat. Edit it as you like."
+        if let unreadBy {
+            info = "\(unreadBy) couldn't open this chat, so \(choice.displayName) can't get what was said in it. It starts a new chat in the same folder. This chat stays."
+        }
         if let privacy { info += "\n\n" + privacy }
         alert.informativeText = info
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 440, height: 200))

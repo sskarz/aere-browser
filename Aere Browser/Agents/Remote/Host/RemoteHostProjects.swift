@@ -196,7 +196,10 @@ enum RemoteHostProjects {
         repeat {
             switch RemoteHostChats.find(key) {
             case .live(let chat)? where chat.projectSpaceID == nil:
-                if ![.idle, .starting].contains(chat.phase) { return (chat, nil) }
+                if ![.idle, .starting].contains(chat.phase) {
+                    guard chat.isUnread else { return (chat, nil) }
+                    return (nil, "\(chat.choice.displayName) can\u{2019}t open the earlier chat, so nothing can go on from it.")
+                }
             case .asleep(let saved)?:
                 open(saved)
                 if let why = openProblem(of: key) { return (nil, "The earlier chat can\u{2019}t be opened: \(why)") }

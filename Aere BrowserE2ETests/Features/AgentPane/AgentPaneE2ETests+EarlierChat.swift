@@ -105,6 +105,55 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(again.title, "Export button")
     }
 
+    /// (Mini, 2026-12-25) The earlier chat's agent can't open it any more: nothing is promised that isn't there. One that is still
+    /// being opened is waited for.
+    func testAChatThatCannotBeReadPromisesNothing() async throws {
+        useOwnFolders()
+        let rig = paneRig()
+        let codex = AgentPaneAgentChoice(kind: .codex, displayName: "Codex", isAvailable: true, unavailableReason: nil, models: [])
+        let claude = AgentPaneAgentChoice(kind: .claude, displayName: "Claude Code", isAvailable: true, unavailableReason: nil, models: [])
+        rig.launcher.choiceList = [claude, codex]
+        rig.launcher.historyByKind[.claude] = [AgentChatSessionSummary(id: "old-trip", title: "", cwd: nil, updatedAt: nil)]
+        rig.launcher.replay["old-trip"] = [("Two days in Porto", "Start in Ribeira.")]
+        let (controller, _) = try paneWindow()
+        let panes = controller.agentPaneController
+        let trip = AgentPaneResume(id: "old-trip", cwd: nil, title: "A weekend in Porto")
+        func note(_ chat: AgentPaneChat) -> String {
+            chat.entries.lazy.compactMap { if case .user(let text, _) = $0.kind { text } else { nil } }.first ?? ""
+        }
+
+        rig.launcher.startErrorsByKind[.claude] = .launchFailed("The agent stopped (exit 1).")
+        let gone = try XCTUnwrap(panes.startChat(claude, resume: trip))
+        _ = await waitUntil(timeout: 5) { gone.hasFailed }
+        XCTAssertTrue(gone.isUnread)
+        panes.switchAgent(of: gone, to: codex)
+        _ = await waitUntil(timeout: 8) { panes.chat !== gone && !note(panes.chat ?? gone).isEmpty }
+        let next = try XCTUnwrap(panes.chat)
+        XCTAssertEqual(next.choice.kind, .codex)
+        XCTAssertTrue(note(next).contains("What was said there can't be read: Claude Code couldn't open it."), note(next))
+        XCTAssertFalse(note(next).contains(EarlierChatTool.name), note(next))
+        XCTAssertNil(AgentPaneController.lastSwitchPrivacyLine, "nothing of it went anywhere")
+        XCTAssertFalse(EarlierChats.has(next.projectKey))
+        let names = await projectToolNames(try projectMCP(next))
+        XCTAssertFalse(names.contains(EarlierChatTool.name))
+
+        // Picked while its agent still brings it back.
+        rig.launcher.startErrorsByKind = [:]
+        rig.launcher.holdsLoads = true
+        let slow = try XCTUnwrap(panes.startChat(claude, resume: trip))
+        _ = await waitUntil(timeout: 5) { rig.launcher.clients.last?.loaded == ["old-trip"] }
+        XCTAssertTrue(slow.isBeingReopened)
+        let count = panes.chats.count
+        panes.switchAgent(of: slow, to: codex)
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(panes.chats.count, count, "it waits")
+        rig.launcher.holdsLoads = false
+        _ = await waitUntil(timeout: 8) { panes.chat !== slow && !note(panes.chat ?? slow).isEmpty }
+        let after = try XCTUnwrap(panes.chat)
+        XCTAssertTrue(note(after).contains("Two days in Porto"), note(after))
+        XCTAssertTrue(EarlierChats.has(after.projectKey))
+    }
+
     func testChatsOutsideProjectsShareAMemoryUntilItIsSwitchedOff() async throws {
         useOwnFolders()
         let rig = paneRig()

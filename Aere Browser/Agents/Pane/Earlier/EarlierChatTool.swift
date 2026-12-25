@@ -38,6 +38,9 @@ enum EarlierChatTool {
     /// What the first message of a chat that carries on says of the tool.
     static let pointer = "This is only a summary: Aere's \(name) tool has the whole earlier chat, word for word."
 
+    /// The same for a chat that couldn't be read, when it had itself gone on from another.
+    static let pointerPastUnread = "Aere's \(name) tool has the chat before that one."
+
     static func definition() -> [String: Any] {
         let number: [String: Any] = ["type": "integer", "minimum": 1]
         let description = "Read the chat this one carries on from, word for word. Without arguments: its latest messages. "
