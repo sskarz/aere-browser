@@ -72,7 +72,7 @@ private struct SpaceList: View {
             }
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize)
-            // Where the person is, in a long list.
+            // Where the person is, in a long list. (No further than it takes: the headings stay whole.)
             .onAppear { reveal(in: reader) }
             .onChange(of: stage.rises) { reveal(in: reader) }
             .onChange(of: model.isBesideTabs) { reveal(in: reader) }
@@ -85,7 +85,7 @@ private struct SpaceList: View {
         return "\(sync.isOn)\(sync.trouble?.words.title ?? "")\(sync.stopped?.words ?? "")\(model.hasNoMac)\(model.sidebar.spaces.count)"
     }
 
-    private func reveal(in reader: ScrollViewProxy) { if let shown = space.selected { reader.scrollTo(shown, anchor: .center) } }
+    private func reveal(in reader: ScrollViewProxy) { if let shown = space.selected { reader.scrollTo(shown) } }
 
     /// What moves a row when it changes.
     private struct Rows: Equatable {

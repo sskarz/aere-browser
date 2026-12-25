@@ -171,6 +171,7 @@ enum RemoteHostChats {
                                     ask: chat.pendingPermission.map { RemoteOut.ask($0, holdsTurn: !chat.localQuestions.contains($0.id)) },
                                     asksMore: max(0, chat.permissionQueue.count - 1), closed: closed)
         if chat.hasUnseenFinish || chat.turnProblem != nil { state.isUnseen = true }
+        if chat.lastTurnWentWell { state.wentWell = true }
         return state
     }
 }

@@ -206,106 +206,45 @@ final class LearnStampView: FlippedDrawnView {
 
 // MARK: - Cue, looking over the card
 
-/// Cue behind the card's top edge: the index card with eyes, 85 × 63.
-final class CuePeekView: NSView {
+/// Cue behind the card's top edge (docs/features/cue-mascot.md).
+final class CueTeacherView: CueStageView {
     static let size = NSSize(width: 85, height: 63)
-    /// How far above the card it comes.
+    /// How far above the card he comes.
     static let rise: CGFloat = 35
 
-    private let body = PictureLayer(), rule = PictureLayer(), eyes = PictureLayer(), pupils = PictureLayer(), smile = PictureLayer()
-    private let head = CALayer()
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: NSRect(origin: .zero, size: Self.size))
-        wantsLayer = true
-        setAccessibilityElement(false)
-        head.frame = CGRect(origin: .zero, size: Self.size)
-        layer?.addSublayer(head)
-        [body, rule, eyes, smile].forEach(head.addSublayer)
-        eyes.addSublayer(pupils)
-        let place = CGAffineTransform(translationX: Self.size.width / 2, y: Self.size.height / 2).scaledBy(x: 1.25, y: 1.25)
-        func set(_ part: PictureLayer, _ data: CGPath) {
-            var move = place
-            part.path = data.copy(using: &move)
-            part.frame = head.bounds
-            part.lineCap = .round
-        }
-        set(body, CGPath(roundedRect: CGRect(x: -30, y: -21, width: 60, height: 42), cornerWidth: 5, cornerHeight: 5, transform: nil))
-        set(rule, PicturePath.path("M-28 -12h56"))
-        func ovals(_ rx: CGFloat, _ ry: CGFloat) -> CGPath {
-            let path = CGMutablePath()
-            for x in [CGFloat(-9), 9] { path.addEllipse(in: CGRect(x: x - rx, y: -4 - ry, width: 2 * rx, height: 2 * ry)) }
-            return path
-        }
-        set(eyes, ovals(4.2, 5.2))
-        set(pupils, ovals(2.2, 2.2))
-        set(smile, PicturePath.path("M-13.2 -2q4.2-6.5 8.4 0M4.8 -2q4.2-6.5 8.4 0"))
-        // A blink closes the eyes about their own middle.
-        eyes.anchorPoint = CGPoint(x: 0.5, y: (Self.size.height / 2 - 4 * 1.25) / Self.size.height)
-        eyes.position = CGPoint(x: Self.size.width / 2, y: Self.size.height / 2 - 4 * 1.25)
-        body.lineWidth = 2.6
-        rule.lineWidth = 1.9
-        smile.lineWidth = 3
-        smile.isHidden = true
-        ink()
+    init() {
+        super.init(castsShadow: false)
+        frame.size = Self.size
+        figure.stand(at: CGPoint(x: Self.size.width / 2, y: Self.rise), scale: 0.62, feel: nil)
+        figure.rise(to: Self.rise, feel: nil)
+        figure.show(.init(tilt: 0), animated: false)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    override var isFlipped: Bool { true }
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        ink()
-    }
-
-    private func ink() {
-        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        func color(_ swatch: AereTheme.Swatch) -> CGColor { swatch.cgColor(dark: dark) }
-        body.fillColor = color(.settingsCard)
-        body.strokeColor = color(.ink)
-        rule.fillColor = nil
-        rule.strokeColor = color(.accent).copy(alpha: 0.85)
-        eyes.fillColor = color(.ink)
-        pupils.fillColor = color(.settingsCard)
-        smile.fillColor = nil
-        smile.strokeColor = color(.ink)
-    }
-
     /// Looks from the card's top edge toward a point `dx`, `dy` away.
     func look(dx: CGFloat, dy: CGFloat) {
         let angle = atan2(dy, dx)
-        pupils.setAffineTransform(CGAffineTransform(translationX: cos(angle) * 2.4, y: sin(angle) * 2.5))
+        figure.look(cos(angle), sin(angle))
     }
 
-    /// Glad: its eyes smile.
+    /// Glad: his eyes smile.
     var isHappy = false {
         didSet {
-            eyes.isHidden = isHappy
-            smile.isHidden = !isHappy
+            guard isHappy != oldValue else { return }
+            figure.loop = isHappy ? nil : .blink
+            figure.show(.init(eyes: isHappy ? .happy : .open, tilt: 0))
         }
     }
 
-    func startBlinking() {
-        let blink = CAKeyframeAnimation(keyPath: "transform.scale.y")
-        blink.values = [1, 1, 0.08, 1]
-        blink.keyTimes = [0, 0.92, 0.955, 1]
-        blink.duration = 4.4
-        blink.repeatCount = .infinity
-        eyes.add(blink, forKey: "blink")
-    }
+    func startBlinking() { figure.loop = .blink }
 
     func hop(after delay: TimeInterval) {
-        func pose(_ y: CGFloat, _ degrees: CGFloat) -> CATransform3D {
-            CATransform3DRotate(CATransform3DMakeTranslation(0, y, 0), degrees * .pi / 180, 0, 0, 1)
+        for (wait, up) in [(delay, Self.rise + 13), (delay + 0.2, Self.rise)] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+                MainActor.assumeIsolated { self?.figure.rise(to: up) }
+            }
         }
-        let hop = CAKeyframeAnimation(keyPath: "transform")
-        hop.values = [pose(0, 0), pose(-13, -5), pose(0, 2), pose(0, 0)]
-        hop.keyTimes = [0, 0.35, 0.7, 1]
-        hop.duration = 0.6
-        hop.timingFunctions = Array(repeating: CAMediaTimingFunction(controlPoints: 0.3, 0.7, 0.4, 1), count: 3)
-        ToastMotion.add(hop, to: head, key: "hop", delay: delay)
     }
 }
 
@@ -489,7 +428,7 @@ final class CuePipsView: FlippedDrawnView {
 /// Shows one card at a time over a window.
 final class CueCardLayer: NSView {
     private(set) var cardView: CueCardView?
-    private var peek: CuePeekView?
+    private var peek: CueTeacherView?
     private var fingers: CueFingersView?
     private var stamp: LearnStampView?
     private let line = PictureLayer()
@@ -557,7 +496,7 @@ final class CueCardLayer: NSView {
         turn += 1
         self.target = target
         self.way = way
-        let view = CueCardView(card), peek = CuePeekView(), fingers = CueFingersView()
+        let view = CueCardView(card), peek = CueTeacherView(), fingers = CueFingersView()
         view.onGo = { [weak self] in self?.onGo?() }
         view.onOther = { [weak self] in self?.onOther?() }
         view.onClose = { [weak self] in self?.onClose?() }
@@ -626,7 +565,7 @@ final class CueCardLayer: NSView {
         let paper = CueInk.place(cardView.paperSize, target: shownTarget, page: page(), in: bounds)
         cardView.frame = CueCardView.frame(for: paper)
         cardView.needsLayout = true
-        let seat = NSRect(x: paper.maxX - 112, y: paper.minY - CuePeekView.rise, width: CuePeekView.size.width, height: CuePeekView.size.height)
+        let seat = NSRect(x: paper.maxX - 112, y: paper.minY - CueTeacherView.rise, width: CueTeacherView.size.width, height: CueTeacherView.size.height)
         peek.frame = seat
         fingers.frame = seat
         stamp?.frame = Self.stampFrame(paper)
