@@ -352,6 +352,34 @@ final class AppModel {
         }
     }
 
+    /// A message that didn't get there goes away. `edits`: back into a box.
+    func takeBack(_ message: PhoneLink.Outgoing, on link: PhoneLink, edits: Bool = false) {
+        let project = RemoteWire.noProject
+        guard message.startsChat == true, let chat = message.chat, link.outgoing(project: project, chat: chat).count == 1 else {
+            return edits ? link.edit(message.id) : link.discard(message.id)
+        }
+        // Its chat is nowhere without it: back to the one it went on from, with what is still in the box.
+        let page = Page.chat(mac: link.id, project: project, chat), written = link.draft(project: project, chat: chat)
+        if let before = message.start?.setup?.goesOnFrom {
+            Keyboard.putAway()
+            let words = [edits ? message.text : "", written, link.draft(project: project, chat: before)].filter { !$0.isEmpty }.joined(separator: "\n\n")
+            link.discard(message.id)
+            link.setDraft("", project: project, chat: chat)
+            link.setDraft(words, project: project, chat: before)
+            if let kind = message.start?.agent, !words.isEmpty { nextAgents[before] = .agent(mac: link.id, kind) }
+            replace(page, with: .chat(mac: link.id, project: project, before))
+        } else if edits { link.edit(message.id) } else if written.isEmpty {
+            link.discard(message.id)
+            replace(page, with: nil)
+        } else {
+            // What was written on starts it.
+            link.edit(message.id)
+            link.setDraft(written, project: project, chat: chat)
+        }
+    }
+
+    private func replace(_ page: Page, with other: Page?) { paths = paths.mapValues { $0.compactMap { $0 == page ? other : $0 } } }
+
     func write() {
         guard !isWriting else { return }
         bringMessageBack()

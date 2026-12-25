@@ -61,7 +61,7 @@ struct ChatView: View {
                             if let shown { all(of: shown, chat) }
                             else if link.gone.contains(chat) { NoticeView(text: "This chat isn\u{2019}t on \(link.name) any more.") }
                             // (Not for one that starts with a message here: that Mac has nothing of it yet.)
-                            else if link.trouble == nil, !outgoing.contains(where: { $0.startsChat == true }) { LoopMark(side: 34).frame(maxWidth: .infinity).padding(.top, 60) }
+                            else if link.trouble == nil, link.start(of: chat) == nil { LoopMark(side: 34).frame(maxWidth: .infinity).padding(.top, 60) }
                         } else if outgoing.isEmpty {
                             Text("What should it do?").font(.headline2).fontDesign(.serif).soft().frame(maxWidth: .infinity).padding(.top, 70)
                         }
@@ -195,6 +195,7 @@ private struct OnThePage: ViewModifier {
 private struct OutgoingView: View {
     let link: PhoneLink
     let message: PhoneLink.Outgoing
+    @Environment(AppModel.self) private var app
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 6) {
@@ -202,8 +203,8 @@ private struct OutgoingView: View {
             if let problem = message.problem {
                 Text(problem).font(.small).foregroundStyle(Color.signal).multilineTextAlignment(.trailing)
                 HStack(spacing: 9) {
-                    Button("Remove") { link.discard(message.id) }.buttonStyle(.inkSmall)
-                    Button("Edit") { link.edit(message.id) }.buttonStyle(.inkSmall)
+                    Button("Remove") { app.takeBack(message, on: link) }.buttonStyle(.inkSmall)
+                    Button("Edit") { app.takeBack(message, on: link, edits: true) }.buttonStyle(.inkSmall)
                     if !message.isTooLong { Button("Send Again") { link.sendAgain(message.id) }.buttonStyle(.inkSmall) }
                 }
             } else {

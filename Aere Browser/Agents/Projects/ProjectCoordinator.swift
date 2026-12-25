@@ -789,7 +789,7 @@ enum ProjectCoordinator {
         // Its title comes after its first turn: until then, its first message names it.
         let firstMessage = thread.entries.lazy.compactMap { if case .user(let text, _) = $0.kind { text } else { nil } }.first
         let first = firstMessage ?? thread.queuedMessages.first?.text
-        let title = thread.title ?? first.map { String(AgentAttentionCaption.singleLine($0, limit: 80)) } ?? ProjectSpaces.title(of: thread)
+        let title = thread.title ?? first.map { AgentAttentionCaption.singleLine(EarlierChats.title(in: $0) ?? $0, limit: 80) } ?? ProjectSpaces.title(of: thread)
         // (Coordinator inbox) Never dropped: kept until the coordinator chat is there.
         ProjectInbox.post(AgentPaneCard(kind: .threadStarted(thread: thread.projectKey, label: ProjectSpaces.threadID(of: thread) ?? "",
                                                              agent: thread.choice.kind, title: title)), in: project)
