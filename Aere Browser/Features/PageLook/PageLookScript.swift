@@ -589,8 +589,8 @@ nonisolated enum PageLookScript {
         wear(document, sheet);
         for (const el of queue) {
           if (!el.isConnected) { continue; }
-          if (el.matches(HELPED)) { links.add(el); }
-          for (const link of el.querySelectorAll(HELPED)) { links.add(link); }
+          for (const link of el.querySelectorAll(HELPED)) { links.add(link); if (shades.has(link)) { lookAfterFade(); } }
+          if (shades.has(el)) { lookAfterFade(); }
           // A shade is the block itself, or in a holder of its own.
           links.add(el);
           for (const child of el === document.body || el.childElementCount < 4 ? [...el.children].slice(-40) : []) { links.add(child); }
@@ -611,7 +611,7 @@ nonisolated enum PageLookScript {
             if (el instanceof SVGElement) { continue; }
             if (el.localName === 'a' && el.textContent.trim()) { mark(el, isWeakLink(el) && isOnPage(el.parentElement, known) ? 'ink' : null); }
             // (Some pages have thousands of empty blocks.)
-            else if (++icons > 16 && performance.now() > until) { links.add(el); }
+            else if (++icons > 16 && performance.now() > until && el.getAttribute(MARK) !== 'check') { links.add(el); }
             else { const style = getComputedStyle(el); mark(el, isDarkIcon(el, style) ? 'invert' : shadeMark(el, style)); }
           }
           writeMarks();
@@ -628,7 +628,7 @@ nonisolated enum PageLookScript {
         // Many are opened and closed by their style="".
         watcher.observe(el, { attributes: true, attributeFilter: ['class', 'style', ...STATES] });
         if (el.offsetWidth < innerWidth * 0.95 || el.offsetHeight < innerHeight * 0.95) { return null; }
-        shades.add(el);
+        if (!shades.has(el)) { shades.add(el); lookAfterFade(); }
         if (c.a >= 0.5) { return 'dark'; }
         if (!/all|background/.test(style.transitionProperty) || !/[1-9]/.test(style.transitionDuration)) { return 'shade'; }
         const free = (style.filter === 'none' || markOf(el) === 'dim') && (style.backdropFilter || style.webkitBackdropFilter || 'none') === 'none';
@@ -637,26 +637,51 @@ nonisolated enum PageLookScript {
       /// Light icons laid over a shade that they aren't in (a photo's close button): WebKit turns them dark, for the page's
       /// own ground. (Words it gets right.) The sheet turns them back as long as the shade is there.
       const shades = new Set();
+      /// Shades open and close with a fade: looked at once more when it is over.
+      let fading = 0;
+      const lookAfterFade = () => {
+        if (fading) { return; }
+        fading = setTimeout(() => {
+          fading = 0;
+          for (const shade of shades) { links.add(shade); }
+          if (mode === 'lifted') { plan(); }
+        }, 600);
+      };
+      const isOpen = (shade) => {
+        if (!/shade|dim|dark/.test(markOf(shade)) || !shade.checkVisibility({ opacityProperty: true, visibilityProperty: true })) { return false; }
+        const box = shade.getBoundingClientRect();
+        return box.left < innerWidth / 4 && box.right > innerWidth * 0.75 && box.top < innerHeight / 4 && box.bottom > innerHeight * 0.75;
+      };
       const lightIcons = () => {
         for (const shade of shades) {
-          if (!shade.isConnected || !/shade|dim|dark/.test(markOf(shade))) { shades.delete(shade); continue; }
-          for (let beside = shade.nextElementSibling, n = 0; beside && n < 20; beside = beside.nextElementSibling, n += 1) {
-            for (const icon of [...(beside.localName === 'svg' ? [beside] : beside.querySelectorAll('svg'))].slice(0, 20)) {
-              mark(icon, isLightIcon(icon, beside) ? 'light' : null);
+          if (!shade.isConnected) { shades.delete(shade); continue; }
+          const icons = isOpen(shade) ? 'svg' : 'svg[' + MARK + ']';
+          let left = 40;
+          for (let beside = shade.nextElementSibling; beside && left > 0; beside = beside.nextElementSibling) {
+            for (const icon of beside.matches(icons) ? [beside] : beside.querySelectorAll(icons)) {
+              if (--left < 0) { break; }
+              mark(icon, icons === 'svg' && isLightIcon(icon, beside) ? 'light' : null);
             }
           }
         }
         writeMarks();
       };
+      /// All that is drawn in it is light, and so far WebKit has only the page's ground to go by.
       const isLightIcon = (icon, holder) => {
-        const inks = [icon, ...icon.querySelectorAll('path,circle,rect,line,polyline,polygon,use')].slice(icon.childElementCount ? 1 : 0, 6);
-        const light = (color) => { const c = parse(color); return !!c && c.a > 0.3 && lightness(c) > 0.65 && chroma(c) < 0.35; };
-        if (!inks.some((el) => { const style = getComputedStyle(el); return light(style.fill) || light(style.stroke); })) { return false; }
+        if (icon.parentElement.closest('svg')) { return false; }
+        const inks = [...icon.querySelectorAll('path,circle,ellipse,rect,line,polyline,polygon,use,text,image')]
+          .filter((el) => !el.closest('defs,clipPath,mask,symbol,pattern')).slice(0, 12)
+          .flatMap((el) => { const style = getComputedStyle(el); return el.localName === 'image' ? ['image'] : [style.fill, style.stroke]; })
+          .filter((ink) => ink !== 'none' && parse(ink)?.a !== 0);
+        if (!inks.length || !inks.every((ink) => { const c = /^(url|image)/.test(ink) ? null : parse(ink); return !!c && lightness(c) > 0.65 && chroma(c) < 0.35; })) { return false; }
         if (getComputedStyle(icon).filter !== 'none' && markOf(icon) !== 'light') { return false; }
-        for (let up = icon; up; up = up.parentElement) {
+        let above = false;
+        for (let up = icon; up && up !== document.body; up = up.parentElement) {
           const style = getComputedStyle(up), c = parse(style.backgroundColor);
-          if (!c || c.a >= 0.2 || style.backgroundImage !== 'none') { return false; }
-          if (up === holder) { break; }
+          if (!c || style.backgroundImage !== 'none') { return false; }
+          // (Around the shade and its neighbour a light ground is as good as the page's.)
+          if (c.a >= 0.2 && (!above || lightness(c) < 0.62)) { return false; }
+          above = above || up === holder;
         }
         return true;
       };
@@ -715,6 +740,8 @@ nonisolated enum PageLookScript {
         links.clear();
         floating.clear();
         shades.clear();
+        clearTimeout(fading);
+        fading = 0;
         if (!sheet) { return; }
         shed(document, sheet);
         for (const root of [document, ...shadows]) {

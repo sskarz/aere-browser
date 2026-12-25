@@ -293,6 +293,13 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
             let gone = await waitUntilAsync(timeout: 5) { (try? await self.js(ids, in: tab) as? String) == "link,icon" }
             XCTAssertTrue(gone, "\(id): a shade the page clears is gone")
         }
+        // A shade that is closed by its opacity says nothing about the icons after it, and one dark shape isn't a light icon.
+        _ = try await js("""
+        document.body.insertAdjacentHTML('beforeend', '<div id="closed" style="position:fixed;inset:0;background:rgba(0,0,0,.6);opacity:0;visibility:hidden"></div>' +
+          '<div><svg id="dark" width="24" height="24"><rect width="24" height="24" fill="#111"/><defs><clipPath id="clip"><rect width="24" height="24" fill="white"/></clipPath></defs></svg></div>'); 0
+        """, in: tab)
+        let seen = await waitUntilAsync(timeout: 5) { (try? await self.js(ids, in: tab) as? String) == "link,icon,closed" }
+        XCTAssertTrue(seen)
         try forceDark(false, for: url, profile: tab.profile)
         let clean = await waitUntilAsync(timeout: 5) { (try? await self.js("document.querySelectorAll('[data-aere-look]').length", in: tab) as? Int) == 0 }
         XCTAssertTrue(clean)
