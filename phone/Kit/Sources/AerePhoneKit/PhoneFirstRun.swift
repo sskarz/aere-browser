@@ -73,8 +73,10 @@ public final class PhoneFirstRun {
         case nobody
         /// The person here said that the numbers differ.
         case differs
-        /// It left the network, or the line dropped.
+        /// It left the network.
         case gone
+        /// The line broke off, and the Mac is still there.
+        case dropped
         /// It is on this network, or its code was scanned, and nothing gets through to it.
         case apart(RemoteWhere.Apart)
         /// The Mac answers, Aere there doesn't.
@@ -268,7 +270,7 @@ public final class PhoneFirstRun {
                 page = .find
             // The code only says where that Mac was then: with Tailscale on now it has another.
             case .apart(let why) where isFromCode && [.offOnBoth, .offThere].contains(why) && !isSeen: page = .scan
-            case .nobody, .gone, .apart, .notOpen, .old, .other: if let chosen { connect(newest(chosen)) } else { page = .find }
+            case .nobody, .gone, .dropped, .apart, .notOpen, .old, .other: if let chosen { connect(newest(chosen)) } else { page = .find }
             }
         case .find, .several, .wait, .scan, .done: break
         }
@@ -350,7 +352,7 @@ public final class PhoneFirstRun {
             guard link == nil, !isFromCode, let chosen, !found.contains(where: { $0.sign == chosen.sign }) else { break }
             self.chosen = nil
             page = found.isEmpty ? .find : .several
-        case .trouble(.gone), .trouble(.apart), .trouble(.notOpen), .trouble(.old):
+        case .trouble(.gone), .trouble(.dropped), .trouble(.apart), .trouble(.notOpen), .trouble(.old):
             guard let chosen else { break }
             guard let now = found.first(where: { $0.sign == chosen.sign }) else { hasVanished = true; break }
             // It is back, or can be reached in a way it couldn't before.
@@ -497,7 +499,8 @@ public final class PhoneFirstRun {
         case .notLooking: isFromCode ? .trouble(.notOpen) : .find
         case .denied, .unanswered: .trouble(.nobody)
         case .unreachable where isOffline, .lost where isOffline: .trouble(.other(text))
-        case .unreachable where !isFromCode && !isSeen, .lost: .trouble(.gone)
+        case .unreachable where !isFromCode && !isSeen, .lost where !isFromCode && !isSeen: .trouble(.gone)
+        case .lost: .trouble(.dropped)
         case .unreachable: unreachable()
         case .nothingAnswers, .aereNotOpen: .trouble(.notOpen)
         case .hostNeedsUpdate: .trouble(.old)

@@ -69,6 +69,7 @@ extension PhoneFirstRun {
         case .nobody: say("Not connected", "It needs a yes on both, so nothing was shared.", "Try Again")
         case .differs: say("Good that you looked", "Another device may have answered. Nothing was shared with it.", "Look Again")
         case .gone: say("\(name) went away", "It may be asleep, or Aere was closed there. Open it, then try again.", "Try Again")
+        case .dropped: say("The connection to \(name) dropped", "Nothing was shared. Keep Aere open there, then try again.", "Try Again")
         case .apart(let why): say("Can\u{2019}t get through to \(name)", words(for: why), "Try Again")
         case .notOpen: say("Open Aere on \(name)", "Go to Settings, Your Machines there. Then try again.", "Try Again")
         case .old: say("\(name) needs a newer Aere", "On your Mac: Aere, Check for Updates. Then try again.", "Try Again")
@@ -84,8 +85,8 @@ extension PhoneFirstRun {
         case .older: why + "Over Tailscale it needs the newest Aere. On your Mac: Aere, Check for Updates."
         case .offOnBoth: why + "Turn on Tailscale on both, then try again."
         case .offHere: why + "Your Mac has Tailscale on. Turn it on here too, then try again."
-        case .offThere: why + "This iPhone has Tailscale on. Turn it on on your Mac too, then try again."
-        case .onBoth: "Tailscale is on on both. Check that they use the same Tailscale account and that your Mac is awake."
+        case .offThere: why + "This iPhone has Tailscale on. Your Mac needs it too. Turn it on there, then try again."
+        case .onBoth: "Both have Tailscale on. Check that they use the same Tailscale account and that your Mac is awake."
         }
     }
 }

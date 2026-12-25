@@ -179,7 +179,7 @@ struct RemoteTroubleText: Equatable {
                 case .offOnBoth, .older: (why + "Turn on Tailscale on both, or put both on another network.", .tryAgain)
                 case .offHere: (why + "\(name) has Tailscale on. Turn it on here too, then try again.", .tailscale(isInstalled: true))
                 case .offThere: (why + "This Mac has Tailscale on. Turn it on there too, with the newest Aere, then try again.", .tryAgain)
-                case .onBoth: ("Tailscale is on on both. Wake \(name), and check that both use the same Tailscale account.", .tryAgain)
+                case .onBoth: ("Both have Tailscale on. Wake \(name), and check that both use the same Tailscale account.", .tryAgain)
                 }
                 return ("Can\u{2019}t get through to \(name)", detail, help)
             }

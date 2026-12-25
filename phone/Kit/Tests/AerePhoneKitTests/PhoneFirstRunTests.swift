@@ -319,9 +319,9 @@ final class PhoneFirstRunTests: XCTestCase {
         let stage = Stage(), run = stage.run(.mac)
         await digits(stage, run)
         stage.mac.drop()
-        await wait("gone") { run.page == .trouble(.gone) }
+        await wait("dropped") { run.page == .trouble(.dropped) }
         await rest()
-        XCTAssertEqual(run.page, .trouble(.gone), "still in the list of the network: that says nothing")
+        XCTAssertEqual(run.page, .trouble(.dropped), "still in the list of the network: that says nothing")
         XCTAssertFalse(run.words.detail.contains("Tailscale"), "it was reached a moment ago")
         stage.finder.found = []
         await rest()
@@ -704,7 +704,7 @@ final class PhoneFirstRunTests: XCTestCase {
 
     @MainActor func testEveryPageSaysSomethingAndCanBeLeft() async {
         let text = PhoneTroubleText(.tryLater, name: "Mac mini")
-        for page in [PhoneFirstRun.Page.hello, .find, .mac, .several, .digits, .wait, .alerts, .help, .scan] + [.refused, .nobody, .differs, .gone, .notOpen, .apart(.offOnBoth), .apart(.offHere), .apart(.offThere), .apart(.onBoth), .apart(.older), .old, .other(text), .code(text)].map(PhoneFirstRun.Page.trouble) {
+        for page in [PhoneFirstRun.Page.hello, .find, .mac, .several, .digits, .wait, .alerts, .help, .scan] + [.refused, .nobody, .differs, .gone, .dropped, .notOpen, .apart(.offOnBoth), .apart(.offHere), .apart(.offThere), .apart(.onBoth), .apart(.older), .old, .other(text), .code(text)].map(PhoneFirstRun.Page.trouble) {
             let run = Stage().run()
             run.show(page)
             XCTAssertFalse(run.words.title.isEmpty, "\(page)")
