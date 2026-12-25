@@ -119,10 +119,10 @@ final class AgentPaneMediaUnitTests: AereUnitTestCase {
         XCTAssertEqual(found.count, 3, text)
         guard found.count == 3, case .media(let items) = found[1], let target = items.first?.target else { return XCTFail(text) }
         XCTAssertEqual(items.first?.words, "A dot")
-        XCTAssertTrue(target.hasPrefix(AgentPaneMediaDesk.scheme))
+        XCTAssertTrue(target.hasPrefix(AgentPaneMediaItem.keptScheme))
         let kept = AgentPaneMediaDesk.folder(of: chat.projectKey)
         await chat.media.writeAll()
-        XCTAssertEqual(try Data(contentsOf: kept.appendingPathComponent(String(target.dropFirst(AgentPaneMediaDesk.scheme.count)))), png)
+        XCTAssertEqual(try Data(contentsOf: kept.appendingPathComponent(String(target.dropFirst(AgentPaneMediaItem.keptScheme.count)))), png)
         XCTAssertEqual(chat.media.knownSize(of: items[0]), NSSize(width: 2, height: 1), "its row has its height before it is drawn")
         chat.handle(.media(AgentChatMedia(source: .data(png), type: .png)))
         await chat.media.writeAll()
@@ -427,10 +427,10 @@ final class AgentPaneMediaUnitTests: AereUnitTestCase {
         chat.handle(.toolCallUpdate(step))
         let named = await chat.media.find(item("/Library/Private/shown.png"))
         XCTAssertEqual(named, .asks)
-        for bad in [AgentPaneMediaDesk.folder(of: chat.projectKey).path + "/../../x.png", AgentPaneMediaDesk.scheme + "../x.png", "/bin/ls"] {
+        for bad in [AgentPaneMediaDesk.folder(of: chat.projectKey).path + "/../../x.png", AgentPaneMediaItem.keptScheme + "../x.png", "/bin/ls"] {
             XCTAssertNil(chat.media.knownSize(of: item(bad)), bad)
         }
-        let climbing = await chat.media.find(item(AgentPaneMediaDesk.scheme + "../x.png"))
+        let climbing = await chat.media.find(item(AgentPaneMediaItem.keptScheme + "../x.png"))
         XCTAssertEqual(climbing, .missing)
         chat.media.allow(item("/Library/Private/secret.png"))
         let allowed = await chat.media.find(item("/Library/Private/secret.png"))
