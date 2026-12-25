@@ -104,6 +104,8 @@ private struct FingerRest: UIGestureRecognizerRepresentable {
         var begins: () -> Bool
         init(begins: @escaping () -> Bool) { self.begins = begins }
         func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool { begins() }
+        /// A button waits until the finger is up before it is pressed, so this one gets its turn. Scrolling and swipes don't wait.
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool { !(other is UIPanGestureRecognizer) }
     }
 }
 
