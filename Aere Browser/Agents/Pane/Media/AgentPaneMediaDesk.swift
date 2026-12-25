@@ -51,6 +51,14 @@ final class AgentPaneMediaDesk {
     private var waitedWithPressed: Set<String> = []
     private var waiting: Set<String> = []
     private var allowedFiles: Set<String> = []
+    /// Web addresses whose site sends on to somewhere they may not go without a press. Each look would be another request there.
+    private var sentElsewhere: Set<String> = []
+    /// What took too long to look at. That work may still hold its thread, so only a press looks again.
+    private var tookTooLong: Set<String> = []
+    /// Asks the web (another in tests).
+    var fetch: @Sendable @concurrent (URL, LinkFetcher.Want) async -> LinkFetchResult = { [agent = LinkPreviewService.userAgent] url, want in
+        await LinkFetcher.fetch(url, userAgent: agent, timeout: 25, maxBytes: AgentPaneMediaDesk.maxPictureBytes, want: want)
+    }
     /// What is on its way or was found, by address: the same picture twice in a chat loads once.
     private var finding: [String: Task<AgentPaneMediaFound, Never>] = [:]
     /// Pictures already drawn: a row made again shows them at once.
@@ -185,7 +193,9 @@ final class AgentPaneMediaDesk {
             }.value
         }
         if let picture = pictures.object(forKey: key as NSString) { return picture }
-        guard let picture = await AgentPaneMediaGate.drawing.run(atMost: 20, orElse: nil, { await AgentPanePicture.read(file, type) }) else {
+        let drawn = await AgentPaneMediaGate.drawing.run(atMost: 20) { await AgentPanePicture.read(file, type) }
+        if drawn == nil { gaveUp(on: item) }
+        guard let picture = drawn ?? nil else {
             // (Maybe it is still being written.)
             finding[item.target] = nil
             waitsForFiles = true
@@ -295,6 +305,7 @@ final class AgentPaneMediaDesk {
     // MARK: Finding
 
     func find(_ item: AgentPaneMediaItem) async -> AgentPaneMediaFound {
+        if tookTooLong.contains(item.target) { return .missing }
         if let running = finding[item.target] { return await running.value }
         let task = Task { await look(for: item.target) }
         finding[item.target] = task
@@ -318,6 +329,11 @@ final class AgentPaneMediaDesk {
         waitsForFiles = false
         NotificationCenter.default.post(name: Self.didAllowNotification, object: self)
     }
+
+    func gaveUp(on item: AgentPaneMediaItem) { tookTooLong.insert(item.target) }
+
+    /// The person pressed one that didn't show.
+    func lookAfresh(_ item: AgentPaneMediaItem) { tookTooLong.remove(item.target) }
 
     /// The person pressed it: it shows, and so do others of its host that wait beside it.
     func allow(_ item: AgentPaneMediaItem) {
@@ -396,10 +412,12 @@ final class AgentPaneMediaDesk {
         guard let path = Self.path(target, base: base) else { return .missing }
         let isNamed = allowedFiles.contains(path) || Self.namesFile(path, in: chat?.entries ?? [])
         let home = FileManager.default.homeDirectoryForCurrentUser
-        return await AgentPaneMediaGate.finding.run(atMost: 10, orElse: .missing) {
+        let found = await AgentPaneMediaGate.finding.run(atMost: 10) {
             let places = AgentPaneMediaPlaces.chatFolders(roots, home: home) + [folder] + AgentPaneMediaPlaces.agentFolders(home: home)
             return AgentPaneMediaPlaces.find(path, inside: places, isAllowed: isNamed)
         }
+        if found == nil { tookTooLong.insert(target) }
+        return found ?? .missing
     }
 
     /// Whether a finished step of the chat worked with this very file: the agent has read or made it already.
@@ -545,12 +563,12 @@ final class AgentPaneMediaDesk {
         if let type, type.kind != .picture { return .web(url, type) }
         let name = Self.webName(url)
         if let file = await Task.detached(priority: .userInitiated, operation: { Self.keptPicture(of: url, in: folder) }).value, let type = AgentMediaType(fileName: file.path) { return .file(file, type) }
+        let isPressed = pressed.contains(url.absoluteString)
+        guard isPressed || !sentElsewhere.contains(url.absoluteString) else { return .asks }
         let leave = leave(for: url)
         guard leave != .asks else { return .asks }
-        let isPressed = pressed.contains(url.absoluteString)
-        let agent = LinkPreviewService.userAgent
-        let site = Self.site(url)
-        return await AgentPaneMediaGate.loading.run(atMost: 40, orElse: .offline) {
+        let site = Self.site(url), fetch = fetch
+        let found: AgentPaneMediaFound? = await AgentPaneMediaGate.loading.run(atMost: 40) {
             let want = LinkFetcher.Want(accept: "image/avif,image/webp,image/png,image/svg+xml,image/*;q=0.9,video/*;q=0.5,audio/*;q=0.5",
                                         takes: { !$0.hasPrefix("text/html") && !$0.hasPrefix("application/xhtml") },
                                         // (Video and sound load nothing before they are played.)
@@ -564,7 +582,7 @@ final class AgentPaneMediaDesk {
                                             }
                                         },
                                         isAskedFor: isPressed)
-            switch await LinkFetcher.fetch(url, userAgent: agent, timeout: 25, maxBytes: Self.maxPictureBytes, want: want) {
+            switch await fetch(url, want) {
             case .page(let data, let mime, _, let truncated):
                 guard let type = AgentMediaType.sniffed(data) ?? AgentMediaType(mime: mime ?? "") else { return .missing }
                 // (A video behind an address without an ending: played from there.)
@@ -572,11 +590,13 @@ final class AgentPaneMediaDesk {
                 guard !truncated, let file = Self.keep(data, type, in: folder, as: name) else { return .missing }
                 return .file(folder.appendingPathComponent(file), type)
             case .failed(let why): return ["offline", "timedOut", "unreachable", "network"].contains(why) ? .offline : .missing
-            case .refused(.notWeb) where leave != .anywhere: return .asks  // (sent on to another host)
+            case .refused(.notWeb) where !isPressed: return .asks  // (sent on to where only a press may go)
             case .refused(.unresolvable), .refused(.privateAddress): return .offline
             case .refused, .unsupported: return .missing
             }
         }
+        if found == .asks { sentElsewhere.insert(url.absoluteString) }
+        return found ?? .offline
     }
 }
 
@@ -589,14 +609,15 @@ actor AgentPaneMediaGate {
 
     init(_ places: Int) { free = places }
 
-    func run<T: Sendable>(atMost seconds: Double, orElse late: T, _ work: @escaping @Sendable @concurrent () async -> T) async -> T {
+    /// Nil when it took longer than `seconds` (it can't be stopped, and may still hold its thread).
+    func run<T: Sendable>(atMost seconds: Double, _ work: @escaping @Sendable @concurrent () async -> T) async -> T? {
         if free > 0 { free -= 1 } else { await withCheckedContinuation { waiting.append($0) } }
         defer { if waiting.isEmpty { free += 1 } else { waiting.removeFirst().resume() } }
-        return await withCheckedContinuation { (continuation: CheckedContinuation<T, Never>) in
+        return await withCheckedContinuation { (continuation: CheckedContinuation<T?, Never>) in
             let answer = AgentPaneFirstAnswer(continuation)
             let limit = Task.detached {
                 try await Task.sleep(for: .seconds(seconds))
-                answer.give(late)
+                answer.give(nil)
             }
             Task.detached(priority: .userInitiated) {
                 answer.give(await work())

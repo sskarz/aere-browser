@@ -256,6 +256,7 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
         guard loading == nil else { return }
         wasLine = true
         found = nil
+        desk?.lookAfresh(item)
         load()
     }
 
@@ -463,7 +464,7 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
         default: nil
         }
         // (Where a press leads: the host it asks, or the page the picture is a link to.)
-        let place = item.link.flatMap(AgentPaneMediaDesk.webAddress)?.host() ?? hostName
+        let place = (found == .asks ? nil : item.link.flatMap(AgentPaneMediaDesk.webAddress)?.host()) ?? hostName
         let tip = [name.isEmpty ? nil : name, place].compactMap { $0 }.joined(separator: "\n")
         toolTip = tip.isEmpty ? nil : tip
         setAccessibilityLabel([what, place].compactMap { $0 }.joined(separator: ", "))
