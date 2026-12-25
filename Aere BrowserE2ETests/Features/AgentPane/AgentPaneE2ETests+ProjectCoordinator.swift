@@ -120,7 +120,7 @@ extension AgentPaneE2ETests {
         XCTAssertNil(driver.findView(identifier: "aere.coordinator.mode", in: window), "no Starts threads / Plans first")
         XCTAssertFalse(pane.projectHero.isHidden)
         XCTAssertEqual(pane.projectHero.nameLabel.stringValue, "What\u{2019}s next for coord-site?")
-        XCTAssertEqual(pane.projectHero.nameLabel.accessibilityValue() as? String, "coord-site")
+        XCTAssertEqual(pane.projectHero.nameLabel.accessibilityValue() as? String, "What\u{2019}s next for coord-site?", "VoiceOver reads the sentence")
         XCTAssertEqual(pane.composer.placeholder, "What should we work on in coord-site?")
         XCTAssertTrue(ProjectChatStore.records(in: space.id).isEmpty, "made on the first message")
         let skill = home.appendingPathComponent(".claude/skills/aere-projects/SKILL.md")

@@ -70,6 +70,8 @@ final class CuePerchView: CueStageView {
 
     init() {
         super.init(castsShadow: true)
+        // (Nothing of him shows until he has a place: a thread's panel never gives him one.)
+        figure.cut(at: 3)
         figure.rise(to: Self.under, feel: nil)
     }
 
@@ -124,10 +126,12 @@ final class CuePerchView: CueStageView {
         let swaps = isOther && old != nil && feel == nil && !isResized && figure.canMove
         let isMoved = old.map { $0.point != new.point || $0.scale != new.scale } ?? true
         if isMoved || old?.isWhole != new.isWhole {
-            if swaps || old == nil { figure.rise(to: Self.under, feel: nil) }
+            // (From an edge to where there is none he doesn't glide: nothing would hide his lower half on the way.)
+            let isLifted = old.map { new.isWhole && !$0.isWhole } ?? true
+            if swaps || isLifted { figure.rise(to: Self.under, feel: nil) }
             // (Whole, he still comes from behind his foot line and sinks behind it.)
             figure.cut(at: new.isWhole ? 16 : 3)
-            figure.stand(at: new.point, scale: new.scale, feel: old == nil ? nil : feel)
+            figure.stand(at: new.point, scale: new.scale, feel: isLifted ? nil : feel)
         }
         if swaps {
             isDucked = !isMoved
@@ -143,6 +147,16 @@ final class CuePerchView: CueStageView {
         guard old != new || swaps else { return watch() }
         pose()
         if swaps, isMoved { figure.blink() }
+    }
+
+    /// He was here already, in the picture of the page that slid in with its Space: he doesn't come up again.
+    func arrive() {
+        if isDucked {
+            cancel(.comeUp)
+            isDucked = false
+            pose()
+        }
+        figure.arrive()
     }
 
     // MARK: Poses

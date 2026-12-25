@@ -34,6 +34,8 @@ him with it.
 - `AgentPaneView.layout` says where (`cueLedge`) and keeps `CuePerchView.room` free over the box; `settleParts` passes on how the
   box moves, so both go on the same spring. Where the chat would get too low, and in a thread's panel, an archived project or
   the off note, he isn't there.
+- He shows only once he has a place, and stays under the edge until he is given one. After a slide between Spaces he is simply
+  there (`CuePerchView.arrive`): the picture that slid had him in it already.
 - `AgentPaneController.refreshWorking` says what the agent does. "Done" is a turn that ended well (`lastTurnWentWell`): not one
   that was stopped, nor one that ended before the chat was opened. Another Mac says it of its chats (`RemoteChatState.wentWell`).
 - The button's states come with the sidebar's content (`ProjectSectionModel.agents`): every chat and project of the profile.
@@ -55,6 +57,7 @@ him with it.
 
 [The button](cue-mascot/button.png), [the pane](cue-mascot/pane.png), [a tab](cue-mascot/tab.png) and
 [the voice helper](cue-mascot/voice.png), light and dark, made by `CueStillsUnitTests` (opt-in, its header has the command).
+From the play-test of 2026-12-24, real agents on a test copy: [docs/pr-screenshots/cue](../pr-screenshots/cue).
 
 ## Tests
 

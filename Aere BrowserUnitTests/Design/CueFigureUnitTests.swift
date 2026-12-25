@@ -102,6 +102,15 @@ final class CueFigureUnitTests: AereUnitTestCase {
         XCTAssertEqual(cue.figure.up, 52)
     }
 
+    /// A thread's panel, an archived project and agents turned off never give him a place.
+    func testNothingOfHimShowsBeforeHeHasAPlace() throws {
+        let cue = CuePerchView()
+        cue.show(.ready, finish: nil, chat: chat)
+        cue.stand(on: nil, feel: nil, isResized: false)
+        XCTAssertNil(cue.ledge)
+        XCTAssertGreaterThan(-cue.figure.up, try XCTUnwrap(cue.figure.cutOff) + 8)
+    }
+
     /// A new chat without a box shows all of him: he sinks out of sight too, not down onto what is under him.
     func testAllOfHimSinksBehindHisFootLine() throws {
         let cue = CuePerchView()

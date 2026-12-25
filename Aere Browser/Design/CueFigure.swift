@@ -565,6 +565,16 @@ final class CueFigure {
         layer.add(Self.keys(path, SplitSpringMath.times(length, rate: 60).map(edge.value), length), forKey: path)
     }
 
+    /// What moves is there at once.
+    func arrive() {
+        for layer in [ground, sized, lift, lean, stamp, badge] {
+            for key in runs.keys where key.layer == ObjectIdentifier(layer) {
+                layer.removeAnimation(forKey: key.path)
+                runs[key] = nil
+            }
+        }
+    }
+
     /// Reduce Motion: what he shows now fades into what he shows next.
     func fadeIfReduced() {
         guard moves == false else { return }

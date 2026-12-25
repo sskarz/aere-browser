@@ -284,7 +284,6 @@ final class ProjectEmptyHeroView: FlippedDrawnView {
 
     func show(name: String) {
         nameLabel.stringValue = "What\u{2019}s next for \(name)?"
-        nameLabel.setAccessibilityValue(name)
         needsLayout = true
         needsDisplay = true
     }
