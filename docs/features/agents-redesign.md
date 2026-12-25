@@ -248,7 +248,7 @@ The agent is a chip in the composer, not a first step. There is no chooser scree
 - **Recent** under the box (`aere.agentPane.recent`, rows `aere.agentPane.recent.<n>`; "Recent in <project>" in a
   project): this window's other chats with their state ("Working · 4 min", "Ready to review ✓", "Needs you…"), then
   saved chats (`AgentPaneRecentChats`, `aere.agentPane.recentChats`, ids and titles only; the sidebar's Chats has them all) whose agent
-  is ready, the one used last first, five at most. A click reopens the chat; the top row replaces "Keep going" (the pane no longer
+  is ready, the one used last first, five at most. Outside projects only the chats of the window's profile. A click reopens the chat; the top row replaces "Keep going" (the pane no longer
   reopens the last chat by itself).
 
 ### The agent menu

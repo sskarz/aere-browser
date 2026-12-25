@@ -531,6 +531,7 @@ final class AgentPaneController {
         }
         let pane = view ?? makeView()
         view = pane
+        shownProfileID = browser.currentSpace.profileID
         AgentPaneButton.noteOpened()
         startObserving()
         if !asDesk { openedBeside = (browser.currentSpaceID, DeskChat(chat: chat)) }
@@ -2157,6 +2158,9 @@ final class AgentPaneController {
     func projectContextChanged() {
         guard view != nil else { return }
         refreshWorkplace()
+        let profile = browser?.currentSpace.profileID, isOtherProfile = profile != shownProfileID
+        shownProfileID = profile
+        if isOtherProfile { refreshRecent() }
         // (Agents redesign PR 2) A new chat box started for another Space starts again for this one (a project's thread,
         // or an ordinary chat).
         if let chat, chat.isDisposableWhenEmpty, chat.projectSpaceID != currentProjectSpaceID {
@@ -2167,6 +2171,15 @@ final class AgentPaneController {
             } else {
                 restartNewChat()
             }
+        } else if isOtherProfile, let chat, chat.isNewChat, chat.projectSpaceID == nil, chat.profileID != profile {
+            // (2026-12-25) For another profile's too, as it was set: it would go on with that one's sign-ins and memory.
+            let picks = chat.shownPicks, mode = chat.modeOfFirstMessage
+            leavesKeyboard = !hasFocus
+            defer { leavesKeyboard = false }
+            restartNewChat()
+            guard let next = self.chat, next !== chat else { return }
+            next.carryPicks(picks)
+            if let mode { next.mustStart(in: mode) }
         }
     }
 
@@ -3531,6 +3544,14 @@ final class AgentPaneController {
 
     // MARK: Recent (Agents redesign PR 2)
 
+    /// The profile the pane was last on screen with.
+    private var shownProfileID: UUID?
+
+    /// The window's Space was deleted (another one shows), or belongs to another profile now.
+    func followProfile() {
+        if view != nil, browser?.currentSpace.profileID != shownProfileID { projectContextChanged() }
+    }
+
     /// (Managing things) A chat was renamed or deleted: the lists on screen follow.
     func chatListChanged() {
         refreshRecent()
@@ -3540,11 +3561,13 @@ final class AgentPaneController {
 
     /// "Recent" under the new chat box: this window's other chats with their state, then saved chats (this project's on
     /// its page) whose agent is ready, the one used last first; five at most (up to eight when more are open).
+    /// (2026-12-25) Outside projects only those of the window's profile, as in the sidebar: it named every profile's chats.
     private func refreshRecent() {
-        guard let pane = view else { return }
+        guard let pane = view, let profile = browser?.currentSpace.profileID else { return }
         var items: [AgentPaneRecentItem] = []
         let project = currentProjectSpaceID
         for open in chats.sorted(by: { $0.lastUsedAt > $1.lastUsedAt }) where open !== chat && open.projectSpaceID == project && !open.isNewChat {
+            guard project != nil || (open.profileID ?? profile) == profile else { continue }
             var state = status(of: open).line
             if open.hasUnseenFinish { state = "Ready to review ✓" }
             items.append(AgentPaneRecentItem(kind: open.choice.kind, title: chatName(of: open), state: state,
@@ -3553,6 +3576,7 @@ final class AgentPaneController {
         let rows = min(max(5, items.count), 8), ready = Set(readyChoices.map(\.kind))
         for saved in AgentPaneRecentChats.load() where saved.spaceID == project && ready.contains(saved.kind) {
             if items.count >= rows { break }
+            guard project != nil || saved.profileID == profile else { continue }
             // (Review) `chatHolding`: a chat opened only to read has no agent session yet, but holds this one.
             if chatHolding(saved.sessionID) != nil || ProjectDeletion.isHidden(saved) { continue }
             items.append(AgentPaneRecentItem(kind: saved.kind, title: ProjectSpaces.recentTitle(saved), state: AgentPaneRecentItem.day(saved.savedAt),
