@@ -11,10 +11,10 @@ import SwiftUI
 import UIKit
 
 extension GeometryProxy {
-    /// The bend of a phone that is half open, where it runs from top to bottom.
+    /// The bend of a phone that is half open, where it runs from top to bottom. Beside another app it is at this one's edge: nothing to give way to.
     var upright: CGRect? {
         guard #available(iOS 27.1, *) else { return nil }
-        return reservedRegions(kind: .division).map(\.frame).first { $0.height > $0.width && $0.minX > 0 }
+        return reservedRegions(kind: .division).map(\.frame).first { $0.height > $0.width && $0.minX > 0 && $0.maxX < size.width - 1 }
     }
 }
 

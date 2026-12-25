@@ -220,8 +220,17 @@ extension Page {
             // On every page: opened from an alert, the first one is never on screen.
             let swipe = SwipeBack(isOn: canGoBack).accessibilityHidden(true)
             // What was written for one project never ends up in another.
-            content.background { swipe }.navigationDestination(for: Page.self) { page in PageView(page: page).id(page).background { swipe } }
+            content.modifier(KeepsStripFree()).background { swipe }.navigationDestination(for: Page.self) { page in PageView(page: page).id(page).modifier(KeepsStripFree()).background { swipe } }
         }
+    }
+}
+
+/// In the half without the clock iOS keeps a page clear of the strip only while it is at the edge of the screen. Pushed aside, all of it would be laid out
+/// anew: what is missing is added here.
+private struct KeepsStripFree: ViewModifier {
+    @Environment(\.stripRoom) private var room
+    func body(content: Content) -> some View {
+        GeometryReader { space in content.safeAreaPadding(.leading, max(0, room - space.safeAreaInsets.leading)) }
     }
 }
 
@@ -235,6 +244,7 @@ private struct PageView: View {
             case .project(_, let project): ProjectScreen(link: link, project: project)
             case .threads(_, let project): ThreadsScreen(link: link, project: project)
             case .chat(_, let project, let chat): ThreadScreen(link: link, project: project, chat: chat)
+            case .usage(let mac): UsageScreen(mac: mac)
             }
         } else { GoneView(text: "That Mac isn\u{2019}t on this iPhone any more.") }
     }
@@ -272,6 +282,7 @@ extension AppModel {
         case .project(let mac, let id):
             guard let threads = shown[mac]?.project(id)?.threads, !threads.isEmpty else { return [] }
             return [ShellAct(id: .threads, icon: .threads, name: "Threads", hasDot: threads.contains { $0.group == "needsYou" || $0.isUnseen == true })]
+        case .usage: return beside
         case .threads: return beside + [ShellAct(id: .find, icon: .search, name: "Search")]
         case .chat(_, RemoteWire.noProject, _): return [new]
         case .chat(let mac, _, let chat):
@@ -307,6 +318,7 @@ private struct ShellMarks: View {
     @Environment(AppModel.self) private var app
     @Environment(\.clockStrip) private var strip
     @Environment(\.clockCorner) private var corner
+    @Environment(\.stripRoom) private var stripRoom
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     var body: some View {
@@ -355,7 +367,7 @@ private struct ShellMarks: View {
 
     /// Below the clock.
     private func inStrip(_ edge: HorizontalEdge, _ space: GeometryProxy) -> some View {
-        let safe = space.safeAreaInsets, width = edge == .leading ? safe.leading : safe.trailing
+        let safe = space.safeAreaInsets, width = edge == .leading ? safe.leading + stripRoom : safe.trailing
         return VStack(spacing: 11) {
             Pill(acts: app.lead.map { [$0] } ?? [], isUpright: true, isGoneWhenEmpty: true)
             Pill(acts: app.acts, isUpright: true)
@@ -366,7 +378,7 @@ private struct ShellMarks: View {
         .padding(.top, max(corner?.size.height ?? 0, safe.top) + 8)
         .padding(.bottom, 24)
         .frame(width: width, height: space.size.height + safe.top + safe.bottom)
-        .offset(x: edge == .leading ? -width : space.size.width, y: -safe.top)
+        .offset(x: edge == .leading ? -safe.leading : space.size.width, y: -safe.top)
         .animation(Feel.panel.moving(isCalm) ?? .fade, value: app.lead)
     }
 }

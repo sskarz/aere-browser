@@ -25,6 +25,8 @@ final class FakeMac: @unchecked Sendable {
         var options: [String: [RemoteOption]]? = nil
         var chatOptions: [UUID: [RemoteOption]] = [:]
         var folders: RemoteFolders? = nil
+        /// What its agents say about their limits when it is asked. Nil: an Aere that doesn't say it.
+        var usage: [RemoteUsage]? = nil
         /// What it says to the next press instead of doing it.
         var refusal: String? = nil
         var chats: [UUID: RemoteChat] = [:]
@@ -89,6 +91,7 @@ final class FakeMac: @unchecked Sendable {
                 kept.chatOptions[id].map { line.send(.options(RemoteOptions(agent: chat.state.agent, chat: id, options: $0))) }
             } else { line.send(.gone(chat: id)) }
             case .folders(let id, _): if let folders = kept.folders { line.send(.folders(id: id, folders)) }
+            case .usage: for usage in kept.usage ?? [] { line.send(.usage(usage)) }
             default:
                 guard let id = request.pressID else { return }
                 if let refusal = kept.refusal {
@@ -154,7 +157,7 @@ final class FakeMac: @unchecked Sendable {
                     }
                     device = id
                     say(.line(RemoteWire.line(RemoteGreeting.welcome(app: "1"))))
-                    send(.projects(RemoteProjects(mac.kept.projects, agents: mac.kept.agents, chats: mac.kept.plain, takesPicks: mac.kept.options == nil ? nil : true)))
+                    send(.projects(RemoteProjects(mac.kept.projects, agents: mac.kept.agents, chats: mac.kept.plain, takesPicks: mac.kept.options == nil ? nil : true, saysUsage: mac.kept.usage == nil ? nil : true)))
                     for (agent, options) in mac.kept.options ?? [:] { send(.options(RemoteOptions(agent: agent, options: options))) }
                     mac.kept.offer.map { send(.alerts($0)) }
                 }
