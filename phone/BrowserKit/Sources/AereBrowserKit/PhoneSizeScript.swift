@@ -24,6 +24,8 @@ public enum PhoneSizeScript {
       /** `told`: the size the page knows. `isOwed`: a `resize` was kept from it. */
       let told = null, isOwed = false, isOurs = false, last = null, still = 0, until = 0, frame = 0, timer = 0, left = 0;
       let width = outerWidth, movedAt = -Infinity, pinchedUntil = 0;
+      /** The size changed while the page was still coming, and it hasn't been looked at since. */
+      let isUnsure = false, isMending = false;
 
       const root = () => document.documentElement;
       // (In an old page without a doctype the root is as high as all of the page, and the body as the screen.)
@@ -70,14 +72,39 @@ public enum PhoneSizeScript {
         const size = now();
         still = last && isSame(size.inner, last.inner) && isSame(size.client, last.client) ? still + 1 : 0;
         last = size;
-        if (isCalm() && still >= 1 && !isPinched()) settle();
+        if (isCalm() && still >= 1 && !isPinched() && !isMending) {
+          if (isUnsure && document.readyState === "complete") mend(); else settle();
+        }
         if (performance.now() < until) frame = requestAnimationFrame(step);
+      }
+      const isWider = () => innerWidth > (root()?.clientWidth ?? 0) + 1;
+      /**
+       * While a page is still coming, WebKit keeps the zoom from before: a script that measures it then finds 1440 instead of 980, and the part that
+       * gets 1440 holds the page there for good. So what is too wide is cut off for a few frames, the page hears its size without it, and then
+       * nothing is cut off any more: a page that is meant to be that wide is as before. Once for each page, and only if its size changed that early.
+       */
+      function mend() {
+        isUnsure = false;
+        const parts = [root(), document.body].filter(Boolean);
+        if (!isWider() || !parts.length) return settle();
+        isMending = true;
+        const before = parts.map(each => [each, each.style.getPropertyValue("overflow-x"), each.style.getPropertyPriority("overflow-x")]);
+        for (const each of parts) each.style.setProperty("overflow-x", "clip", "important");
+        const end = performance.now() + 500;
+        const next = () => {
+          if (isWider() && performance.now() < end) return requestAnimationFrame(next);
+          if (!isWider()) say();
+          for (const [each, value, priority] of before) if (value) each.style.setProperty("overflow-x", value, priority); else each.style.removeProperty("overflow-x");
+          isMending = false;
+        };
+        requestAnimationFrame(next);
       }
       function look(time) {
         until = Math.max(until, performance.now() + time);
         if (!frame) frame = requestAnimationFrame(step);
       }
       function watch() {
+        if (document.readyState !== "complete") isUnsure = true;
         left = 3;
         still = 0;
         look(patience);
@@ -121,6 +148,8 @@ public enum PhoneSizeScript {
       // What the page's scripts found as they ran is its first size, unless they missed one meanwhile.
       function begin() { if (!isOwed) told ??= now(); }
       if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", begin); else begin();
+      // (The page's own answer to this comes after it.)
+      addEventListener("load", () => { if (isUnsure) look(patience); });
     })();
     """#
 }

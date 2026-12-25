@@ -48,6 +48,14 @@ import Testing
         #expect(try heard("addEventListener('resize', () => size(951, innerWidth + 16, 951 / (innerWidth + 16))); ready(); wait(200); innerHeight = 700; resize(); wait(3000); heard") == [980])
     }
 
+    @Test("A part that got a wrong width while the page came is measured again") func mends() throws {
+        #expect(try heard("size(647, 980, .66); aereSize.watch(); size(951, 1440, .66); load(); wait(2000); heard") == [980])
+    }
+
+    @Test("A page that is as wide by itself stays as it is") func staysWide() throws {
+        #expect(try heard("load(); size(951, 1440, .66); aereSize.watch(); wait(3000); [heard.length, Object.keys(cut).length]") == [0, 0])
+    }
+
     @Test("Numbers that never fit come in the end") func neverRight() throws {
         #expect(try heard("ready(); wait(200); size(647, 667, .66); resize(); wait(1000); heard.push(-1); wait(1000); heard") == [-1, 667])
     }
@@ -69,7 +77,9 @@ import Testing
       const all = hooks[where][name] ?? [];
       for (const { each } of [...all.filter(one => one.isFirst), ...all.filter(one => !one.isFirst)]) { if (isStopped) break; each(event); }
     };
-    var window = globalThis, document = { documentElement: { clientWidth: 980, clientHeight: 886 }, compatMode: "CSS1Compat", readyState: "loading", hidden: false, addEventListener: on("document") };
+    /** What is cut off, and that makes the page as wide as its view. */
+    const cut = {}, style = { getPropertyValue: () => "", getPropertyPriority: () => "", setProperty(name, value) { cut[name] = value; size(951, 980, 951 / 980); }, removeProperty(name) { delete cut[name]; } };
+    var window = globalThis, document = { documentElement: { clientWidth: 980, clientHeight: 886, style }, compatMode: "CSS1Compat", readyState: "loading", hidden: false, addEventListener: on("document") };
     var innerWidth = 980, innerHeight = 603, outerWidth = 951, visualViewport = { width: 980, scale: 951 / 980, addEventListener: on("view") };
     var performance = { now: () => clock }, addEventListener = on("window"), Event = function (type) { this.type = type; }, dispatchEvent = event => fire("window", event.type, { isTrusted: false });
     var requestAnimationFrame = job => frames.push(job), setTimeout = (job, wait) => jobs.push({ job, at: clock + wait }), clearTimeout = id => { if (jobs[id - 1]) jobs[id - 1].job = null; };
@@ -88,6 +98,7 @@ import Testing
     }
     const resize = () => fire("window", "resize");
     function ready() { document.readyState = "complete"; fire("document", "DOMContentLoaded"); }
+    function load() { ready(); fire("window", "load"); }
     addEventListener("resize", () => heard.push(innerWidth));
     """#
 }
