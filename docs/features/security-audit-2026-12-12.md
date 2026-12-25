@@ -24,7 +24,7 @@ messaging, certificate handling, private-window storage and the Sparkle wiring h
 | AG-2 | Medium | A trailing-dot host (`checkout.stripe.com.`) slipped past agent hard blocks | Patched, test added |
 | SC-1 | Medium | `update-appcast.sh` could run a planted `sign_update` from shared `/tmp` and hand it the Sparkle key | Patched (owner / mode / symlink checks) |
 | SC-2 | Medium | Release and Dev builds reused fixed `/tmp` build folders another account could pre-seed | Patched (dmg, install-dev, e2e and bench scripts) |
-| SC-3 | Medium | The Sparkle private key sits as a plain file in the home folder | Partly patched (script refuses loose permissions); **owner action: keep it in the Keychain and delete the file** |
+| SC-3 | Medium | The Sparkle private key sits as a plain file in the home folder | Patched 2026-12-24: releases sign from the Mini's Keychain, the file is deleted |
 | AG-6 | Medium | Agent adapters' npm dependencies aren't lock-pinned; Aere's `node_modules/.bin` is first on the agent's PATH | Versions patched 2026-12-24: `npm install --before` the review day (`AgentAdapterInstaller.packagesReviewed`); PATH order stays |
 | DA-1 | Medium | Backups (7 daily, 4 weekly, `Replaced-*`) keep history and notes after Clear History / profile deletion | Patched 2026-12-24 for history: Clear History and Forget This Site reach the backups and `Replaced-*` (`BackupHistory.swift`), which go after 30 days. A deleted profile and deleted notes stay in the backups until they are rotated out |
 | SC-4 | Low | Sparkle's `SUVerifyUpdateBeforeExtraction` was off | Patched (`Info.plist`); signed feed left for later |
