@@ -143,6 +143,14 @@ extension MediaE2ETests {
                 (browser.selectedTab as? WebKitTab)?.contentView?.superview === pane
             }
             XCTAssertTrue(nextShown, "The next tab is in the card")
+            // (#2432) WebKit's picture of the gone page stayed over every page that came next, and took the clicks. Here
+            // WebKit never takes it away.
+            XCTAssertNil(placeholder.superview, "WebKit's picture of the gone page left the card with it")
+            let next = try XCTUnwrap((browser.selectedTab as? WebKitTab)?.webView)
+            let reached = await self.waitUntil(timeout: 4) {
+                pane.hitTest(NSPoint(x: pane.frame.midX, y: pane.frame.midY))?.isDescendant(of: next) == true
+            }
+            XCTAssertTrue(reached, "A click in the card reaches the next page")
 
             // Fullscreen over: the page goes; once macOS is back on the browser's Space the window re-reads its place.
             let gone = await self.waitUntil(timeout: 6) { webView.superview == nil }
@@ -152,6 +160,73 @@ extension MediaE2ETests {
             let reread = await self.waitUntil(timeout: 4) { browser.isAwayFromScreen }
             XCTAssertTrue(reread, "The window re-reads its place once the page has gone")
             XCTAssertFalse(miniplayer.isPresented, "Nothing popped into the miniplayer")
+        }
+    }
+
+    /// (#2432) Another tab chosen while a video is in full screen: WebKit's picture of its page doesn't stay over that tab,
+    /// and choosing the video's tab again ends full screen as Esc does, and shows the page when that is over.
+    func testSwitchingTabsDuringVideoFullscreenLeavesNothingOverThePage() async throws {
+        try await scenario("Tabs switched while a video is in fullscreen: nothing covers the other tab, the page comes back") {
+            let env = try await self.firstContactStart()
+            let standIn = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 450), styleMask: [.borderless],
+                                   backing: .buffered, defer: false)
+            standIn.isReleasedWhenClosed = false
+            let placeholder = NSView()
+            defer {
+                placeholder.removeFromSuperview()
+                standIn.close()
+                WebKitTab.elementFullscreenOverride = [:]
+                self.firstContactFinish()
+            }
+            let browser = env.browser
+            let videoTab = try XCTUnwrap(env.video as? WebKitTab)
+            browser.jumpToTab(id: env.video.id)
+            let back = await self.waitUntil(timeout: 8) { !env.auto.miniplayer.isPresented && env.videoWV.window === env.window }
+            XCTAssertTrue(back, "Selecting the video's tab puts the video back in the page")
+            let webView = env.videoWV
+            let pane = try XCTUnwrap(webView.superview)
+            placeholder.frame = webView.frame
+            pane.replaceSubview(webView, with: placeholder)
+            standIn.contentView?.addSubview(webView)
+            WebKitTab.elementFullscreenOverride[env.video.id] = true
+            NotificationCenter.default.post(name: WebKitTab.elementFullscreenDidChange, object: videoTab)
+            (pane as? TabPaneView)?.show(tab: env.video)  // what a refresh of the card does
+            XCTAssertTrue(placeholder.superview === pane, "While its tab is shown the picture stays: WebKit needs its place")
+            XCTAssertTrue(webView.superview === standIn.contentView, "…and the page stays in fullscreen")
+
+            // Counts what asks WebKit to leave fullscreen (Aere's own script world).
+            videoTab.callInAereWorld("Document.prototype.webkitExitFullscreen = () => { window.__left = (window.__left || 0) + 1; };")
+
+            browser.jumpToTab(id: env.page.id)
+            let other = await self.waitUntil(timeout: 4) { env.pageWV.superview === pane }
+            XCTAssertTrue(other, "The other tab is in the card")
+            XCTAssertNil(placeholder.superview, "Nothing of the page in fullscreen is left over it")
+
+            browser.jumpToTab(id: env.video.id)
+            XCTAssertTrue(webView.superview === standIn.contentView, "The page isn't pulled out of fullscreen")
+            let asked = await videoTab.evaluateInAereWorld("return window.__left || 0;") as? Int
+            XCTAssertEqual(asked, 1, "…it is asked to leave, once: the card would stay empty")
+
+            // Fullscreen over: WebKit has no place to put the page back.
+            WebKitTab.elementFullscreenOverride[env.video.id] = false
+            webView.removeFromSuperview()
+            let returned = await self.waitUntil(timeout: 4) { webView.superview === pane }
+            XCTAssertTrue(returned, "The page is in its card again")
+
+            // In fullscreen from this window, and its tab chosen in a second one meanwhile: WebKit puts the page back here,
+            // and the window it was chosen in last gets it.
+            pane.replaceSubview(webView, with: placeholder)
+            standIn.contentView?.addSubview(webView)
+            WebKitTab.elementFullscreenOverride[env.video.id] = true
+            let second = try XCTUnwrap(self.app.openBrowserWindow())
+            defer { second.window?.close() }
+            XCTAssertEqual(second.selectedItemID, env.video.id)
+            XCTAssertTrue(webView.superview === standIn.contentView, "A new window doesn't pull it out of fullscreen")
+            WebKitTab.elementFullscreenOverride[env.video.id] = false
+            pane.replaceSubview(placeholder, with: webView)
+            AereAppController.shared.pageMayBeFree(videoTab)  // WebKit's state change says so in the app
+            let taken = await self.waitUntil(timeout: 4) { webView.window === second.window }
+            XCTAssertTrue(taken, "The second window has its page")
         }
     }
 }
