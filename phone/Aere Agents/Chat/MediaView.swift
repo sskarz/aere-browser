@@ -169,7 +169,8 @@ private struct MediaTile: View {
             if let image { Color.clear.overlay { Image(uiImage: image).resizable().scaledToFill() }.transition(.opacity) }
             if opens != nil { MediaWait(progress: item.progress).transition(.opacity) }
             else if item.kind == .video, known != nil { PenMark(.play, side: 20, weight: 2.6).foregroundStyle(.white).dynamicTypeSize(.large).frame(width: 48, height: 48).background(.black.opacity(0.55), in: .circle).transition(.opacity) }
-            else if image == nil { LoopMark(side: 24).transition(.opacity) }
+            // (Far away nothing is drawn, and a mark that turns there would cost all the same.)
+            else if image == nil, place != .far { LoopMark(side: 24).transition(.opacity) }
         }
         .overlay(alignment: .bottomLeading) { if known == .web, let host { Text(verbatim: host).font(.small).soft().lineLimit(1).truncationMode(.head).padding(12) } }
         .clipShape(.rect(cornerRadius: 12))
@@ -180,7 +181,7 @@ private struct MediaTile: View {
     private var row: some View {
         HStack(spacing: 11) {
             Group {
-                if item.isWaiting || item.state == .looking { LoopMark(side: 16) }
+                if place != .far, item.isWaiting || item.state == .looking { LoopMark(side: 16) }
                 else if opens != nil { MediaWait(progress: item.progress, side: 18) }
                 else { PenMark(mark, side: 19) }
             }
