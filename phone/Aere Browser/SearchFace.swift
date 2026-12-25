@@ -2,29 +2,37 @@
 //  SearchScreen.swift
 //  Aere Browser (iPhone)
 //
-//  Where to? Over the page, with the best answer right above the field and the keyboard.
+//  Where to? The bar grows out of the address, with the best answer right above the field and the keyboard.
 //
 
 import AereBrowserKit
 import Foundation
 import SwiftUI
 
-struct SearchScreen: View {
+struct SearchFace: View {
+    /// As high as it may be.
+    let most: CGFloat
     @Environment(BrowserModel.self) private var model
+    @Environment(BrowserStage.self) private var stage
+    @Environment(\.accessibilityReduceMotion) private var isCalm
     @State private var text = ""
     @State private var rows: [PhoneSearchRow] = []
     @State private var suggestions: [String] = []
+    /// The first rows come one after the other, from the field up.
+    @State private var hasCome = false
+    @State private var rowsHeight: CGFloat = 0
+    @State private var fieldHeight: CGFloat = 60
     @FocusState private var isWriting: Bool
 
     var body: some View {
         VStack(spacing: 0) {
-            if let note = model.note { NoteView(note: note).padding(.top, 10).transition(.opacity) }
-            AsHighAsNeeded { answers }
-            field
+            answers.frame(height: max(0, min(rowsHeight, most - fieldHeight)))
+            field.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fieldHeight = $0 }
         }
-        .rising(on: Color.paper)
         .onAppear { isWriting = true }
+        .onChange(of: rowsHeight + fieldHeight, initial: true) { stage.searchHeight = rowsHeight + fieldHeight }
         .task(id: text) { await look() }
+        .task { try? await Task.sleep(for: .milliseconds(400)); hasCome = true }
     }
 
     private var answers: some View {
@@ -32,35 +40,42 @@ struct SearchScreen: View {
             VStack(alignment: .leading, spacing: 0) {
                 // Read from the best on, whatever the eye sees first.
                 ForEach(Array(rows.enumerated().reversed()), id: \.element.id) { index, row in
-                    RowView(row: row, isFirst: index == 0 && !text.isEmpty) { model.perform(row.action) }.accessibilitySortPriority(Double(rows.count - index))
+                    RowView(row: row, isFirst: index == 0 && !text.isEmpty) { model.perform(row.action) }
+                        .accessibilitySortPriority(Double(rows.count - index))
+                        .modifier(ComesUp(wait: hasCome ? nil : 0.05 + Double(index) * 0.026))
                 }
             }
             .accessibilityElement(children: .contain)
-            .padding(.horizontal, 10)
-            .padding(.top, 12)
+            .padding(.horizontal, 6)
+            .padding(.top, 7)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { rowsHeight = rows.isEmpty ? 0 : $0 }
         }
-        .softTop()
         .defaultScrollAnchor(.bottom)
         .scrollBounceBehavior(.basedOnSize)
+        .scrollIndicators(.hidden)
         .scrollDismissesKeyboard(.never)
     }
 
     private var field: some View {
-        HStack(spacing: 9) {
-            TextField("Search or enter an address", text: $text, prompt: Text("Search or enter an address").foregroundStyle(Color.inkSoft))
+        HStack(spacing: 11) {
+            PenMark(.search)
+            TextField("Search or enter an address", text: $text, prompt: Text("Search or address").foregroundStyle(Color.inkSoft))
                 .font(.title3.weight(.semibold))
                 .keyboardType(.webSearch).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.go)
                 .focused($isWriting)
                 .onSubmit { Task { await go() } }
-                .frame(minHeight: 52)
+                .frame(minHeight: 58)
             if !text.isEmpty {
-                Button { text = "" } label: { Image(systemName: "xmark.circle.fill").soft().frame(width: 40, height: 52).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("Clear")
+                Button { text = "" } label: { PenMark(.close, side: 17).opacity(0.7).frame(width: 40, height: 52) }.buttonStyle(.press).accessibilityLabel("Clear")
             } else if model.searchesIn != nil, let url = model.page?.url {
-                Button("Edit Address") { text = url.absoluteString }.buttonStyle(.plain).font(.small).foregroundStyle(Color.ink).frame(minHeight: 52).contentShape(.rect)
+                Button("Edit") { text = url.absoluteString }.buttonStyle(.word).accessibilityLabel("Edit Address")
             }
         }
-        .padding(.leading, 22)
-        .padding(.trailing, 14)
+        .padding(.leading, 16)
+        .padding(.trailing, 10)
+        .overlay(alignment: .top) {
+            Line().stroke(Color.line, style: .init(lineWidth: 2, lineCap: .round, dash: [0.1, 5])).frame(height: 2).padding(.horizontal, 14).opacity(rows.isEmpty ? 0 : 1).accessibilityHidden(true)
+        }
     }
 
     private func look() async {
@@ -69,14 +84,14 @@ struct SearchScreen: View {
         suggestions = start.isEmpty ? [] : suggestions.filter { $0.lowercased().hasPrefix(start) }
         let known = await model.browser.rows(for: text, suggestions: suggestions)
         guard !Task.isCancelled else { return }
-        rows = known
+        withAnimation(hasCome ? Feel.quiet.moving(isCalm) : nil) { rows = known }
         try? await Task.sleep(for: .milliseconds(120))
         guard !Task.isCancelled else { return }
         let new = await model.browser.suggest(for: text)
         guard !Task.isCancelled, !new.isEmpty else { return }
         suggestions = new
         let all = await model.browser.rows(for: text, suggestions: new)
-        if !Task.isCancelled { rows = all }
+        if !Task.isCancelled { withAnimation(Feel.quiet.moving(isCalm)) { rows = all } }
     }
 
     /// What Return does is decided for what is written now, not for the rows of a letter ago.
@@ -103,8 +118,8 @@ private struct RowView: View {
             HStack(spacing: 12) {
                 Group {
                     switch row.kind {
-                    case .search, .suggestion: Image(systemName: "magnifyingglass").font(.body.bold()).soft()
-                    case .history: Image(systemName: "clock").font(.body.bold()).soft()
+                    case .search, .suggestion: PenMark(.search, side: 20).soft()
+                    case .history: PenMark(.clock, side: 20).soft()
                     case .address, .site, .tab: SiteMark(url: row.page, title: row.title, paper: .line, isTab: row.kind == .tab)
                     }
                 }
@@ -118,11 +133,25 @@ private struct RowView: View {
                 }
             }
             .padding(.horizontal, 10)
-            .frame(minHeight: 44)
-            .background { if isFirst { UnevenRoundedRectangle.drawn(13).fill(Color.card) } }
-            .contentShape(.rect)
+            .frame(minHeight: 50)
+            .background { if isFirst { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.ink.opacity(0.07)) } }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressRow)
         .accessibilityLabel(row.kind == .suggestion ? row.title : "\(row.title), \(row.detail)")
+    }
+}
+
+nonisolated private struct Line: Shape {
+    func path(in rect: CGRect) -> Path { Path { $0.move(to: CGPoint(x: rect.minX, y: rect.midY)); $0.addLine(to: CGPoint(x: rect.maxX, y: rect.midY)) } }
+}
+
+/// `wait` nil: it is just there.
+private struct ComesUp: ViewModifier {
+    let wait: Double?
+    @State private var isThere = false
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+    func body(content: Content) -> some View {
+        content.opacity(isThere || wait == nil ? 1 : 0).offset(y: isThere || wait == nil || isCalm ? 0 : 16)
+            .onAppear { withAnimation(isCalm ? .fade : Feel.panel.animation.delay(wait ?? 0)) { isThere = true } }
     }
 }

@@ -248,6 +248,9 @@ final class TabPage: NSObject {
         if isAtSide, old.left != insets.left { scroll.contentOffset.x = -insets.left }
     }
 
+    /// What is behind the clock where that lies on the page.
+    func clockGround(inCorner: Bool) -> Ground { (inCorner && isCornerFree ? cornerGround : isAtTop ? topGround : nil) ?? ground }
+
     func stopReading() {
         reading.show()
         if isReading { isReading = false }

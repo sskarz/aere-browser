@@ -1,0 +1,424 @@
+//
+//  Ink.swift
+//  Aere Browser and Aere Agents (iPhone)
+//
+//  (New look, 2026-12-25) What both apps are drawn with: the springs of the Mac's InkSettle, cards with an ink outline and a printed
+//  shadow, headings underlined by the red pen, icons of one pen, and the marks for "something is on its way" (docs/features/iphone-look.md).
+//
+
+import Foundation
+import SwiftUI
+import UIKit
+
+// MARK: - How things move
+
+/// How far past its mark something goes and how fast, as on the Mac (docs/features/smooth-transitions.md).
+nonisolated enum Feel {
+    /// What is as large as the screen, or lands on it. What travels far. What fills the screen: no further than its mark. The rest. Drawings.
+    case panel, far, page, quiet, soft
+
+    var spring: Spring {
+        let (damping, speed): (Double, Double) = switch self {
+        case .panel: (0.72, 17)
+        case .far: (0.82, 16)
+        case .page: (0.98, 16)
+        case .quiet: (0.86, 24)
+        case .soft: (1, 9)
+        }
+        return Spring(mass: 1, stiffness: speed * speed, damping: 2 * damping * speed)
+    }
+
+    var animation: Animation { .spring(spring) }
+    /// Nil for people who asked for less motion: things are where they belong at once, and only fade.
+    func moving(_ isCalm: Bool) -> Animation? { isCalm ? nil : animation }
+}
+
+extension Animation {
+    /// The only one there is with less motion.
+    static let fade = Animation.easeInOut(duration: 0.14)
+}
+
+/// Under a finger: no animation, and what comes after goes on at the finger's speed.
+func followFinger(_ body: () -> Void) {
+    var transaction = Transaction()
+    transaction.isContinuous = true
+    transaction.tracksVelocity = true
+    withTransaction(transaction, body)
+}
+
+/// New rows come from just above, and what goes fades where it was.
+struct Settling: Transition {
+    func body(content: Content, phase: TransitionPhase) -> some View { content.modifier(Settled(phase: phase)) }
+}
+
+private struct Settled: ViewModifier {
+    let phase: TransitionPhase
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+    func body(content: Content) -> some View {
+        let comes = phase == .willAppear && !isCalm
+        content.opacity(phase.isIdentity ? 1 : 0).offset(y: comes ? -10 : 0).scaleEffect(comes ? 0.97 : 1)
+    }
+}
+
+/// Smaller while a finger is on it.
+struct InkPress: ButtonStyle {
+    var scale = 0.9
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.contentShape(.rect)
+            .scaleEffect(configuration.isPressed && !isCalm ? scale : 1)
+            .opacity(!isEnabled ? 0.35 : configuration.isPressed ? 0.7 : 1)
+            .animation(isCalm ? .fade : Feel.panel.animation, value: configuration.isPressed)
+    }
+}
+
+extension ButtonStyle where Self == InkPress {
+    static var press: InkPress { InkPress() }
+    /// For what is as wide as the screen.
+    static var pressRow: InkPress { InkPress(scale: 0.98) }
+}
+
+// MARK: - Paper with an outline
+
+enum Ink {
+    static let line: CGFloat = 2.2
+}
+
+/// The shadow of Aere's cards: small squares, as a stamp leaves them.
+struct CheckerPaper: View {
+    private static let tile = UIGraphicsImageRenderer(size: CGSize(width: 5, height: 5)).image { context in
+        for place in [CGPoint.zero, CGPoint(x: 2.5, y: 2.5)] { context.fill(CGRect(origin: place, size: CGSize(width: 2.5, height: 2.5))) }
+    }.withRenderingMode(.alwaysTemplate)
+
+    var body: some View { Image(uiImage: Self.tile).resizable(resizingMode: .tile).foregroundStyle(Color.ink).accessibilityHidden(true) }
+}
+
+/// Behind whatever lies on the page: paper, its outline and its shadow.
+struct InkSurface: View {
+    var corner: CGFloat = 18
+    var fill = Color.card
+    /// 0: it lies flat.
+    var shadow: CGFloat = 5
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: corner, style: .continuous)
+        ZStack {
+            if shadow > 0 { CheckerPaper().clipShape(shape).offset(x: shadow, y: shadow) }
+            shape.fill(fill)
+            InkOutline(corner: corner)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// Around something, not over it.
+struct InkOutline: View {
+    var corner: CGFloat = 18
+    var color = Color.ink
+    var body: some View { RoundedRectangle(cornerRadius: corner + Ink.line / 2, style: .continuous).stroke(color, lineWidth: Ink.line).padding(-Ink.line / 2).allowsHitTesting(false) }
+}
+
+extension View {
+    func onInk(corner: CGFloat = 18, fill: Color = .card, shadow: CGFloat = 5) -> some View { background { InkSurface(corner: corner, fill: fill, shadow: shadow) } }
+}
+
+/// Paper has dots, whatever color it is.
+struct PaperDots: View {
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        Canvas { canvas, size in
+            var dots = Path()
+            for x in stride(from: 9, to: size.width, by: 18) { for y in stride(from: 9, to: size.height, by: 18) { dots.addEllipse(in: CGRect(x: x - 1.2, y: y - 1.2, width: 2.4, height: 2.4)) } }
+            canvas.fill(dots, with: .color(scheme == .dark ? .white.opacity(0.08) : .black.opacity(0.11)))
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+// MARK: - The pen
+
+/// A word with the red pen under it.
+struct PenHeading: View {
+    let text: String
+    @ScaledMetric(relativeTo: .headline) private var size = 19.0
+    var body: some View {
+        Text(text).font(.system(size: size, weight: .bold, design: .serif).italic()).fontDesign(.serif).lineLimit(1)
+            .overlay(alignment: .bottom) {
+                PenDrawing(data: "M1 3.2C20 1.6 52 4.6 79 1.8", box: CGSize(width: 80, height: 6), fills: true).stroke(Color.signal, style: .init(lineWidth: 2.4, lineCap: .round)).frame(height: 6).offset(y: 5)
+            }
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// Icons, all by the same pen, 24 by 24.
+nonisolated enum PenIcon: String, CaseIterable {
+    case back = "M15 4.5C12 7.3 9.6 9.8 7.8 12.1 9.9 14.7 12.3 17 15.2 19.5"
+    case forward = "M9 4.5C12 7.3 14.4 9.8 16.2 12.1 14.1 14.7 11.7 17 8.8 19.5"
+    case plus = "M12 4.5V19.5M4.5 12H19.5"
+    case close = "M6 6L18 18M18 6L6 18"
+    case search = "M10.5 4A6.5 6.5 0 1 0 10.6 17 6.5 6.5 0 0 0 10.5 4M15.5 15.5L20.5 20.5"
+    case more = "M4.5 12A.7 .7 0 1 0 4.5 11.9M11.7 12A.7 .7 0 1 0 11.7 11.9M18.9 12A.7 .7 0 1 0 18.9 11.9"
+    case gear = "M12 8.6A3.4 3.4 0 1 0 12.1 15.4 3.4 3.4 0 0 0 12 8.6M12 2.8V5.5M12 18.5V21.2M2.8 12H5.5M18.5 12H21.2M5.5 5.5L7.4 7.4M16.6 16.6L18.5 18.5M18.5 5.5L16.6 7.4M7.4 16.6L5.5 18.5"
+    case folder = "M3.5 18.5V6.5C3.5 5.4 4.2 5 5 5H9.3L11.5 7.5H19C20 7.5 20.5 8 20.5 9V18C20.5 19 20 19.5 19 19.5H4.6C3.9 19.5 3.5 19.1 3.5 18.5Z"
+    case reload = "M19 12A7 7 0 1 1 16.5 6.6M17.3 2.8L16.9 7 12.7 6.7"
+    case share = "M12 15V3.5M8 7L12 3.2 16 7M6 11H5V20.5H19V11H18"
+    case pin = "M9 3.5H15.5L14.6 9.5 17.5 13H6.8L9.7 9.5 9 3.5M12.1 13V20.5"
+    case find = "M4 6H14M4 11H10M4 16H9M15.5 11A3.8 3.8 0 1 0 15.6 18.6 3.8 3.8 0 0 0 15.5 11M18.3 17.7L21 20.5"
+    case send = "M12 19.5V5M6 10.5C8.3 9 10.3 7.1 12 4.6 13.7 7.1 15.7 9 18 10.5"
+    case broom = "M19.5 4L12.5 11.5M10 10L14.5 14.5C13 18 10 20 5 20 6.5 18.5 5.5 17 4 16.5 6 13 7.5 11 10 10Z"
+    case check = "M5 12.5C7 14.3 8.6 16.2 10 18.5 12.5 12.8 15.5 8.6 19.5 5.5"
+    case next = "M8 5L15.5 12 8 19"
+    case down = "M5 9L12 16 19 9"
+    case clock = "M12 3.5A8.5 8.5 0 1 0 12.1 20.5 8.5 8.5 0 0 0 12 3.5M12 7.5V12.5L15.5 14.5"
+    case bell = "M6 16.5C7.5 14.5 6.5 12 7.2 9.5 8 6 16 6 16.8 9.5 17.5 12 16.5 14.5 18 16.5ZM10 19.5C11 20.8 13 20.8 14 19.5"
+    case stop = "M7 7H17V17H7Z"
+    case face = "M4 8V5.5C4 4.5 4.5 4 5.5 4H8M16 4H18.5C19.5 4 20 4.5 20 5.5V8M20 16V18.5C20 19.5 19.5 20 18.5 20H16M8 20H5.5C4.5 20 4 19.5 4 18.5V16M9 9V10.5M15 9V10.5M12 9.5V13H11M9 15.5C10.8 16.9 13.2 16.9 15 15.5"
+    case mac = "M4 4.5H20V16H4ZM10 16L9.5 20H14.5L14 16M7.5 20H16.5"
+    case bolt = "M13 3L5.5 13.5H11L10 21 18.5 10H13Z"
+    case grid = "M4 4H10V10H4ZM14 4H20V10H14ZM4 14H10V20H4ZM14 14H20V20H14Z"
+    case house = "M4 11.5L12 4.5 20 11.5M6 10.5V19.5H18V10.5M10 19.5V14H14V19.5"
+    case leaf = "M5 19C4 11 9 5 19.5 4.5 20 14 14 19.5 7 17.5M5 20C7 15 10 12 14 10"
+    case brief = "M4 8H20V19H4ZM9 8V5H15V8M4 13H20"
+}
+
+struct PenMark: View {
+    let icon: PenIcon
+    @ScaledMetric private var side: CGFloat
+    private let weight: CGFloat
+
+    init(_ icon: PenIcon, side: CGFloat = 22, weight: CGFloat = 2.2) {
+        self.icon = icon
+        self.weight = weight
+        _side = ScaledMetric(wrappedValue: side, relativeTo: .body)
+    }
+
+    var body: some View {
+        PenDrawing(data: icon.rawValue, box: CGSize(width: 24, height: 24)).stroke(style: .init(lineWidth: weight * side / 24, lineCap: .round, lineJoin: .round))
+            .frame(width: side, height: side).accessibilityHidden(true)
+    }
+}
+
+/// What an SVG path says (only M, L, H, V, C, A with round arcs, Z, all absolute), scaled to its frame.
+nonisolated struct PenDrawing: Shape {
+    let data: String
+    let box: CGSize
+    /// Stretched to the frame, or as large as fits.
+    var fills = false
+
+    func path(in rect: CGRect) -> Path {
+        let across = rect.width / box.width, up = rect.height / box.height
+        let scale = min(across, up)
+        let move = fills ? CGAffineTransform(a: across, b: 0, c: 0, d: up, tx: rect.minX, ty: rect.minY)
+            : CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: rect.midX - box.width * scale / 2, ty: rect.midY - box.height * scale / 2)
+        return Self.read(data).applying(move)
+    }
+
+    private static let known = PenCache()
+
+    static func read(_ data: String) -> Path {
+        if let path = known[data] { return path }
+        var path = Path(), at = CGPoint.zero, start = CGPoint.zero, command: Character = "M", numbers: [CGFloat] = []
+        func step() {
+            func point(_ index: Int) -> CGPoint { CGPoint(x: numbers[index], y: numbers[index + 1]) }
+            switch command {
+            // More points after the first one are lines.
+            case "M" where numbers.count == 2: at = point(0); start = at; path.move(to: at); command = "L"
+            case "L" where numbers.count == 2: at = point(0); path.addLine(to: at)
+            case "H" where numbers.count == 1: at.x = numbers[0]; path.addLine(to: at)
+            case "V" where numbers.count == 1: at.y = numbers[0]; path.addLine(to: at)
+            case "C" where numbers.count == 6: at = point(4); path.addCurve(to: at, control1: point(0), control2: point(2))
+            case "A" where numbers.count == 7: arc(&path, from: at, to: point(5), radius: numbers[0], isLarge: numbers[3] != 0, isClockwise: numbers[4] != 0); at = point(5)
+            default: return
+            }
+            numbers = []
+        }
+        var text = ""
+        func number() { if let value = Double(text) { numbers.append(CGFloat(value)); step() }; text = "" }
+        for letter in data {
+            switch letter {
+            case "0"..."9": text.append(letter)
+            case ".": if text.contains(".") { number() }; text.append(letter)
+            case "-": if !text.isEmpty { number() }; text.append(letter)
+            case " ", ",", "\n": number()
+            case "Z": number(); path.closeSubpath(); at = start
+            default: number(); command = letter; numbers = []
+            }
+        }
+        number()
+        known[data] = path
+        return path
+    }
+
+    private static func arc(_ path: inout Path, from: CGPoint, to: CGPoint, radius: CGFloat, isLarge: Bool, isClockwise: Bool) {
+        let dx = to.x - from.x, dy = to.y - from.y, half = hypot(dx, dy) / 2
+        guard half > 0 else { return }
+        let radius = max(radius, half), rise = (radius * radius - half * half).squareRoot() * (isLarge == isClockwise ? -1 : 1)
+        let center = CGPoint(x: (from.x + to.x) / 2 - dy / (2 * half) * rise, y: (from.y + to.y) / 2 + dx / (2 * half) * rise)
+        // (SwiftUI's clockwise is the other way round where y goes down.)
+        path.addArc(center: center, radius: radius, startAngle: .radians(atan2(from.y - center.y, from.x - center.x)), endAngle: .radians(atan2(to.y - center.y, to.x - center.x)), clockwise: !isClockwise)
+    }
+}
+
+nonisolated private final class PenCache: @unchecked Sendable {
+    private let lock = NSLock()
+    private var paths: [String: Path] = [:]
+    subscript(_ data: String) -> Path? {
+        get { lock.withLock { paths[data] } }
+        set { lock.withLock { paths[data] = newValue } }
+    }
+}
+
+// MARK: - Something is on its way
+
+/// For a moment: the pen goes round and round. Used wherever iOS's grey wheel would be.
+struct LoopMark: View {
+    var side: CGFloat = 22
+    var color = Color.signal
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: isCalm ? 1 / 10 : nil)) { time in
+            let seconds = time.date.timeIntervalSinceReferenceDate, at = isCalm ? 0 : (seconds / 1.1).truncatingRemainder(dividingBy: 1), style = StrokeStyle(lineWidth: side / 9, lineCap: .round)
+            ZStack {
+                PenRound().stroke(Color.ink.opacity(0.16), style: style)
+                PenRound().trim(from: at, to: min(1, at + 0.36)).stroke(color, style: style)
+                PenRound().trim(from: 0, to: max(0, at - 0.64)).stroke(color, style: style)
+            }
+            // With less motion it stays where it is and fades a little, on and on.
+            .opacity(isCalm ? 0.65 + 0.35 * cos(seconds * .pi) : 1)
+        }
+        .frame(width: side, height: side)
+        .padding(side * 0.06)
+        .accessibilityElement()
+        .accessibilityLabel("One moment")
+    }
+}
+
+/// Closed, and not quite round.
+nonisolated private struct PenRound: Shape {
+    func path(in rect: CGRect) -> Path {
+        PenDrawing(data: "M14 2.5C6 1.4 1.8 6.6 2.2 12.6 2.6 18.8 7.4 22.2 12.8 21.8 18.6 21.4 22.2 17 21.8 11.4 21.4 6 18.6 3.2 14 2.5Z", box: CGSize(width: 24, height: 24)).path(in: rect)
+    }
+}
+
+/// For as long as something works: ink that runs along a line.
+struct InkLine: View {
+    var color = Color.signal
+    var line: CGFloat = 2.6
+    /// Fades in at its start, as if it came out of the paper.
+    var isSoft = true
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: isCalm ? 1 / 10 : nil)) { time in
+            let seconds = time.date.timeIntervalSinceReferenceDate
+            Squiggle(run: isCalm ? 0 : (seconds / 0.62).truncatingRemainder(dividingBy: 1)).stroke(color, style: .init(lineWidth: line, lineCap: .round, lineJoin: .round))
+                .opacity(isCalm ? 0.65 + 0.35 * cos(seconds * .pi) : 1)
+        }
+        .clipped()
+        .mask { if isSoft { LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: UnitPoint(x: 0.6, y: 0.5)) } else { Rectangle() } }
+        .accessibilityHidden(true)
+    }
+}
+
+/// `run`: how much of one wave it has gone on.
+nonisolated struct Squiggle: Shape {
+    var run = 0.0
+    var wave: CGFloat = 24
+
+    func path(in rect: CGRect) -> Path {
+        let half = wave / 2, high = max(0, rect.height / 2 - 1.5)
+        return Path { path in
+            var x = rect.minX - wave + wave * run, up = true
+            path.move(to: CGPoint(x: x, y: rect.midY))
+            while x < rect.maxX + wave {
+                let end = CGPoint(x: x + half, y: rect.midY), y = rect.midY + (up ? -high : high) * 1.33
+                path.addCurve(to: end, control1: CGPoint(x: x + half * 0.33, y: y), control2: CGPoint(x: x + half * 0.67, y: y))
+                x += half
+                up.toggle()
+            }
+        }
+    }
+}
+
+/// Said beside what works: the line, and what it does.
+struct WorkingLine: View {
+    let text: String
+    var body: some View {
+        HStack(spacing: 12) {
+            InkLine().frame(width: 46, height: 14)
+            Text(text).contentTransition(.opacity)
+        }
+        .animation(.fade, value: text)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Drawn when something is done.
+struct DrawnTick: View {
+    let isOn: Bool
+    var color = Color.signal
+    var side: CGFloat = 58
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+    var body: some View {
+        PenDrawing(data: PenIcon.check.rawValue, box: CGSize(width: 24, height: 24)).trim(from: 0, to: isOn ? 1 : 0)
+            .stroke(color, style: .init(lineWidth: side / 8, lineCap: .round, lineJoin: .round))
+            .frame(width: side, height: side)
+            .opacity(isOn ? 1 : 0)
+            .animation(isCalm ? .fade : .easeOut(duration: 0.4), value: isOn)
+            .accessibilityHidden(true)
+    }
+}
+
+// MARK: - Fingers
+
+/// A finger that goes one way. It never takes what a list or a button is meant to have: it begins only where `begins` says so.
+struct FingerPan: UIGestureRecognizerRepresentable {
+    enum Way { case sideways, upright }
+
+    /// `way`, and the direction: left and up are less than 0.
+    let begins: (_ way: Way, _ direction: CGFloat) -> Bool
+    let moved: (_ way: Way, _ by: CGSize) -> Void
+    /// `velocity`: points in a second.
+    let ended: (_ way: Way, _ by: CGSize, _ velocity: CGSize) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Judge { Judge(begins: begins) }
+
+    func makeUIGestureRecognizer(context: Context) -> UIPanGestureRecognizer {
+        let pan = UIPanGestureRecognizer()
+        pan.maximumNumberOfTouches = 1
+        pan.delegate = context.coordinator
+        return pan
+    }
+
+    func updateUIGestureRecognizer(_ pan: UIPanGestureRecognizer, context: Context) { context.coordinator.begins = begins }
+
+    func handleUIGestureRecognizerAction(_ pan: UIPanGestureRecognizer, context: Context) {
+        // (In the window: what is moved may be what the finger is on.)
+        let by = pan.translation(in: pan.view?.window), way = context.coordinator.way
+        switch pan.state {
+        case .began, .changed: moved(way, CGSize(width: by.x, height: by.y))
+        case .ended:
+            let velocity = pan.velocity(in: pan.view?.window)
+            ended(way, CGSize(width: by.x, height: by.y), CGSize(width: velocity.x, height: velocity.y))
+        // A call, or another finger: back to where it was.
+        case .cancelled, .failed: ended(way, .zero, .zero)
+        default: break
+        }
+    }
+
+    final class Judge: NSObject, UIGestureRecognizerDelegate {
+        var begins: (Way, CGFloat) -> Bool
+        private(set) var way = Way.upright
+        init(begins: @escaping (Way, CGFloat) -> Bool) { self.begins = begins }
+
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard let pan = recognizer as? UIPanGestureRecognizer else { return true }
+            let speed = pan.velocity(in: pan.view?.window)
+            way = abs(speed.x) > abs(speed.y) ? .sideways : .upright
+            return begins(way, way == .sideways ? speed.x : speed.y)
+        }
+    }
+}
