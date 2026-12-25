@@ -12,12 +12,14 @@ import SwiftUI
 
 struct ChatsHome: View {
     @Environment(AppModel.self) private var app
+    /// Too low for the drawing: a screen on its side, with the keyboard.
+    @State private var isLow = false
 
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
                 ForEach(app.shown.links) { MacTrouble(link: $0) }
-                Greeting()
+                Greeting(isLow: isLow)
             }
             .frame(maxWidth: 520)
             .frame(maxWidth: .infinity)
@@ -25,6 +27,7 @@ struct ChatsHome: View {
             .padding(.vertical, 10)
             .motion(value: app.shown.links.map { $0.trouble == nil })
         }
+        .onGeometryChange(for: Bool.self) { $0.size.height < 190 } action: { isLow = $0 }
         // In the middle of what the box and the keyboard leave.
         .defaultScrollAnchor(.center, for: .alignment)
         .scrollDismissesKeyboard(.interactively)
@@ -47,6 +50,7 @@ private struct TopRoom: View {
 
 /// How things stand, as a drawing and in words.
 private struct Greeting: View {
+    let isLow: Bool
     @Environment(AppModel.self) private var app
     @Environment(\.isOverKeyboard) private var isOverKeyboard
 
@@ -65,7 +69,7 @@ private struct Greeting: View {
     var body: some View {
         let needs = app.deck.count > 0
         VStack(spacing: 12) {
-            HomeMac(needs: app.deck.count, isWorking: isWorking, isAway: isAway).scaleEffect(1.12).padding(.vertical, 6)
+            if !isLow { HomeMac(needs: app.deck.count, isWorking: isWorking, isAway: isAway).scaleEffect(1.12).padding(.vertical, 6).transition(.opacity) }
             Button { app.show(.needs) } label: {
                 Text(title).font(.display).fontDesign(.serif).multilineTextAlignment(.center).contentTransition(.opacity).frame(minHeight: 44).contentShape(.rect)
             }
@@ -77,6 +81,7 @@ private struct Greeting: View {
             if app.demo != nil, !isOverKeyboard { Button("Connect Your Mac") { AgentsFirstRun.shared.connect(app) }.buttonStyle(.inkSmall) }
         }
         .animation(.fade, value: title)
+        .animation(.fade, value: isLow)
     }
 }
 
