@@ -6714,7 +6714,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `testBackForwardAndHibernationRestoreTheLookOfEachSite`; both directions by hand in a virtual Mac.
 - **Lesson:** A setting of the web view changed during a navigation reaches the page that leaves, not the one that comes back from the cache. Apply it again once that page is there (see also 1190).
 
-### 2440. An agent said it can't show a photo in the chat, and it was right (2026-12-25)
+### 2445. An agent said it can't show a photo in the chat, and it was right (2026-12-25)
 - **Area:** Agent chats
 - **Symptom:** Asked for a product's picture, Antigravity answered "I can't display product photos directly in this chat".
 - **Root Cause:** Answers were drawn as text only, on purpose (a web picture's address can carry the chat to its owner), and both chat clients read only the text of what agents hand over: pictures and sounds in answers, in tools' results and Codex's own pictures were dropped without a word.

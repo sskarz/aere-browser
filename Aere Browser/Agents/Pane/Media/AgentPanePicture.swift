@@ -70,7 +70,10 @@ nonisolated final class AgentPanePicture: @unchecked Sendable {
 
     /// A video's first picture.
     private static func poster(of file: URL) async -> AgentPanePicture? {
-        let frames = AVAssetImageGenerator(asset: AVURLAsset(url: file))
+        let frames = AVAssetImageGenerator(asset: AVURLAsset(url: file, options: [
+            // (A video file can name others, on the web too.)
+            AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue,
+        ]))
         frames.appliesPreferredTrackTransform = true
         frames.maximumSize = CGSize(width: maxPixels, height: maxPixels)
         guard let image = try? await frames.image(at: .zero).image else { return nil }
@@ -123,7 +126,7 @@ nonisolated final class AgentPaneVectorCheck: NSObject, XMLParserDelegate {
     private static func isOwn(style: String) -> Bool {
         // (A backslash can spell any of it another way.)
         guard !style.contains("\\"), !style.localizedCaseInsensitiveContains("@import") else { return false }
-        return addresses(in: style).allSatisfy { isOwn($0) || $0.lowercased().hasPrefix("data:") }
+        return addresses(in: style).allSatisfy { isOwn($0) || $0.lowercased().hasPrefix("data:") && !$0.lowercased().hasPrefix("data:image/svg") }
     }
 
     private static func addresses(in style: String) -> [String] {
@@ -163,9 +166,12 @@ nonisolated final class AgentPaneVectorCheck: NSObject, XMLParserDelegate {
         parts[names[names.count - 1], default: 0] += 1
         use("<" + element)
         if element == "style" { isInStyle = true }
+        if element == "script" || element == "foreignobject" { isBad = true }
         for (key, value) in attributes {
             let key = key.lowercased()
-            if key == "class" {
+            if key == "src" || key.hasSuffix(":src") || key.hasPrefix("on") {
+                isBad = true
+            } else if key == "class" {
                 for name in value.split(whereSeparator: \.isWhitespace).prefix(20) { use("." + name) }
             } else if key == "href" || key.hasSuffix(":href") {
                 // (Where a link in it leads to isn't drawn.)

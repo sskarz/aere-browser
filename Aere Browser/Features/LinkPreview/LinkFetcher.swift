@@ -34,6 +34,8 @@ nonisolated final class LinkFetcher: NSObject, URLSessionDataDelegate, @unchecke
     struct Want: Sendable {
         var accept: String
         var takes: @Sendable (String) -> Bool
+        /// An answer of this type is all there is to know: its bytes aren't asked for (`.page` with none, `truncated`).
+        var endsAt: @Sendable (String) -> Bool = { _ in false }
         /// Whether a redirect to this address may be followed (it is checked by `LinkSafety` as well).
         var follows: @Sendable (URL) -> Bool = { _ in true }
         /// The person asked for it: addresses that carry a key or look like an action are fine (`LinkSafety.looksLikeAction`).
@@ -149,8 +151,12 @@ nonisolated final class LinkFetcher: NSObject, URLSessionDataDelegate, @unchecke
             lock.withLock { unsupported = true }
             return completionHandler(.cancel)
         }
-        lock.withLock { self.response = http }
-        completionHandler(.allow)
+        let ends = (200..<300).contains(http.statusCode) && want.endsAt(type)
+        lock.withLock {
+            self.response = http
+            if ends { truncated = true }
+        }
+        completionHandler(ends ? .cancel : .allow)
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {

@@ -201,6 +201,39 @@ final class AgentPaneMediaUnitTests: AereUnitTestCase {
         chat.media.allow(item(all[9]))
         let pressed = await chat.media.find(item(all[9]))
         XCTAssertEqual(pressed, .offline, "the person pressed it")
+        let same = await chat.media.find(item("https://img9.shop-aere-test.com/later.png?chat=secret"))
+        XCTAssertEqual(same, .asks, "one written after the press waits for its own")
+    }
+
+    func testAPressShowsWhatWaitedOfItsHostAndNothingElse() async {
+        LinkSafety.setResolverForTests { _ in nil }
+        defer { LinkSafety.setResolverForTests(nil) }
+        let desk = makeChat().media
+        let host = "https://pictures-aere-test.com/"
+        for address in [host + "1.png", host + "2.png", host + "3.png?token=abc", "https://other-aere-test.com/1.png"] {
+            let found = await desk.find(item(address))
+            XCTAssertEqual(found, .asks, address)
+        }
+        desk.allow(item(host + "1.png"))
+        for (address, expected) in [(host + "1.png", AgentPaneMediaFound.offline), (host + "2.png", .offline), (host + "3.png?token=abc", .asks),
+                                    (host + "4.png", .asks), ("https://other-aere-test.com/1.png", .asks)] {
+            let found = await desk.find(item(address))
+            XCTAssertEqual(found, expected, address)
+        }
+        XCTAssertTrue(AgentPaneMediaDesk.mayBeAsked(URL(string: host + "1.png")!))
+        for address in ["https://shop-aere-test.com/checkout/1.png", "https://a-aere-test.com/oauth/authorize?x=1", host + "logout"] {
+            XCTAssertFalse(AgentPaneMediaDesk.mayBeAsked(URL(string: address)!), address)
+        }
+    }
+
+    func testALineSaysItsRealHostApartFromTheAgentsWords() async {
+        let chat = makeChat()
+        let tile = AgentPaneMediaTile(item: item("https://sound-aere-test.com/a.mp3", "Song   music.apple.com"), desk: chat.media)
+        tile.load()
+        let isFound = await waitUntil(timeout: 5, pollIntervalMilliseconds: 20) { tile.found != nil }
+        XCTAssertTrue(isFound)
+        XCTAssertEqual(tile.toolTip, "Song   music.apple.com\nsound-aere-test.com")
+        XCTAssertEqual(tile.accessibilityLabel(), "Song   music.apple.com, sound-aere-test.com")
     }
 
     func testWhatThePersonWroteCountsButNotAnAgentsReplayOrPastedText() {
@@ -365,6 +398,10 @@ final class AgentPaneMediaUnitTests: AereUnitTestCase {
         let start = Date()
         _ = isFine((0..<250).map { "<g id=\"n\($0)\">" }.joined() + String(repeating: "<use href=\"#x\"/>", count: 100_000) + String(repeating: "</g>", count: 250))
         XCTAssertLessThan(Date().timeIntervalSince(start), 5)
+        for unwanted in ["<script>1</script>", "<foreignObject/>", "<path onclick=\"a\"/>", "<image src=\"a.png\"/>", "<image href=\"data:image/svg+xml;base64,AA\"/>",
+                         "<style>.a{fill:url(data:image/svg+xml;base64,AA)}</style>"] {
+            XCTAssertFalse(isFine(unwanted), unwanted)
+        }
         XCTAssertFalse(isFine(String(repeating: "<g>", count: 400) + String(repeating: "</g>", count: 400)))
     }
 
@@ -392,6 +429,43 @@ final class AgentPaneMediaUnitTests: AereUnitTestCase {
         XCTAssertFalse(files.fileExists(atPath: ancient.path))
         XCTAssertFalse(files.fileExists(atPath: older.path))
         XCTAssertTrue(files.fileExists(atPath: newest.path))
+    }
+
+    func testADeletedChatsPicturesDontComeBackAndAMovedChatKeepsThem() async throws {
+        let files = FileManager.default
+        let chat = makeChat()
+        let old = chat.projectKey, new = UUID()
+        addTeardownBlock { MainActor.assumeIsolated { try? files.removeItem(at: AgentPaneMediaDesk.folder(of: new)) } }
+        let words = chat.media.markdown(for: AgentChatMedia(source: .data(png), type: .png))
+        AgentPaneMediaDesk.move(from: old, to: new)
+        chat.projectKey = new
+        guard case .media(let items)? = pieces(words).first else { return XCTFail(words) }
+        let found = await chat.media.find(items[0])
+        guard case .file(let file, .png) = found else { return XCTFail("\(found)") }
+        XCTAssertEqual(try Data(contentsOf: file), png)
+        XCTAssertFalse(files.fileExists(atPath: AgentPaneMediaDesk.folder(of: old).path))
+        AgentPaneMediaDesk.forget([new])
+        _ = chat.media.markdown(for: AgentChatMedia(source: .data(png), type: .png))
+        await chat.media.writeAll()
+        XCTAssertFalse(files.fileExists(atPath: AgentPaneMediaDesk.folder(of: new).path))
+    }
+
+    func testOnlyOldPlayersFoldersAreSwept() throws {
+        let files = FileManager.default
+        for (name, hours) in [("aere-player-old", 48.0), ("aere-player-new", 1), ("other", 48)] {
+            let one = folder.appendingPathComponent(name, isDirectory: true)
+            try files.createDirectory(at: one, withIntermediateDirectories: true)
+            try files.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -hours * 3600)], ofItemAtPath: one.path)
+        }
+        AgentPaneMediaDesk.sweepPlayers(folder)
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: folder.path).sorted(), ["aere-player-new", "other"])
+    }
+
+    func testWorkThatNeverEndsGivesItsPlaceBack() async {
+        let gate = AgentPaneMediaGate(1)
+        let late = await gate.run(atMost: 0.05, orElse: "late") { try? await Task.sleep(for: .seconds(30)); return "never" }
+        let next = await gate.run(atMost: 5, orElse: "late") { "done" }
+        XCTAssertEqual([late, next], ["late", "done"])
     }
 
     func testAgentsAreToldWhatAChatShows() {
