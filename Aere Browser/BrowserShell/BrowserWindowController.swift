@@ -2269,6 +2269,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         commandBar.dismiss()
         let item = workspace.newEasel(in: currentSpace)
         noteMove(.sketchbook)
+        showTabsSide(forOwnTab: item.id)
         selectTab(id: item.id)
         return item.id
     }
