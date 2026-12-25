@@ -108,6 +108,8 @@ And in the app:
   A new chat gets its id from the phone and is in the list at once (`startChat`). If its first message doesn't arrive, it stays there as "Not sent"
   (also while the message is changed, `PhoneMac.unstarted`), and the next message to it starts it. The chat in the Mac's list means that the first
   message did arrive: it isn't sent again.
+  One whose agent fails before that message goes is in the list too, under "Needs you", with the message as waiting (`AgentPaneChat.isFromAfar`). The next
+  one starts the agent again and takes it along, in the mode and on the model picked for the first.
 - **What can be picked** is each agent's own list, never one of Aere's (`RemoteHostOptions`): for a new chat the one the agent sent last, with the
   person's defaults applied (`AgentPaneOptionsMemory.predicted`), for a chat that is there what its chips show on the Mac. It travels apart from the
   chat (`RemoteEvent.options`) and only when it changed, since some agents list hundreds of models. A pick shows at once and goes back if the Mac

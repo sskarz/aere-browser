@@ -713,6 +713,9 @@ final class AgentPaneChat {
     /// (Review) What a message with only files says (the person didn't write it: never put back in the box as theirs).
     static func filesOnlyText(_ count: Int) -> String { count == 1 ? "Take a look at this file." : "Take a look at these files." }
 
+    /// Started from another device: words that didn't go wait here for the next message from there, not in this Mac's box.
+    var isFromAfar = false
+
     /// The person's words that weren't sent, once: the pane puts them back in its box.
     func takeUnsentText() -> String? {
         defer { unsentText = nil }
