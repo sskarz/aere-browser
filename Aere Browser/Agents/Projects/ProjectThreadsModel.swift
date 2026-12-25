@@ -216,7 +216,7 @@ struct ProjectThreadsModel: Equatable {
         guard chat.phase == .running, let last = chat.entries.last, case .activity(let activity) = last.kind, activity.isRunning,
               let tool = activity.tools.last(where: { $0.status != .completed && $0.status != .failed }) ?? activity.tools.last,
               !tool.title.isEmpty else { return nil }
-        return AgentAttentionCaption.singleLine(tool.title, limit: 90)
+        return AgentAttentionCaption.singleLine(AgentPanePermissionText.stepLine(tool).map { "Aere: " + $0 } ?? AgentPaneToolText.line(for: tool), limit: 90)
     }
 
     @MainActor

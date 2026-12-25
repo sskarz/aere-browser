@@ -6659,3 +6659,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** The profile belongs to the chat: its project's, the one kept for it (`AgentChatProfiles`), or that of the chat it goes on from. Only a new chat takes the window's. When the profile is gone, the agent gets no logins.
 - **Verification:** `testAChatsSessionUsesItsOwnProfileWhateverTheWindowShows`, `testSwitchingAgentMidChatStartsANewChatWithASummary`, `testCodexForkOpensTheCopyAsAChatOfItsOwn`, `testTryAgainKeepsTheChatsOwnSettings`.
 - **Lesson:** What decides whose data is used is passed along from the start, never looked up from what happens to be on screen. After such a fix, list every caller.
+
+### 2416. Nothing could be dropped into a pinned folder (2026-12-24)
+- **Area:** Sidebar, drag and drop
+- **Symptom:** The mark was drawn one row below the pointer, and what was dropped on a pinned folder landed under the next row.
+- **Root Cause:** The pointer's place in the list was compared with the rows' frames in their section. Both were the same until the Tabs | Agents switch moved the section down. Today had its own conversion and stayed right.
+- **Files / Symbols:** `SidebarView.dropTarget(atWindowPoint:)`.
+- **Fix / Mitigation:** The pinned rows are compared with the pointer's place in `pinnedSection`.
+- **Verification:** `testADropInPinnedLandsWhereThePointerIsBelowTheSwitch`; found by hand with a real drag.
+- **Lesson:** A point and a frame are compared only in the same view's coordinates, also where the two views happen to start at the same place. Moving a container is a reason to look for who reads its children's frames.
