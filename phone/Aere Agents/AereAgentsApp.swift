@@ -49,6 +49,7 @@ struct RootView: View {
         @Bindable var app = app
         let firstRun = AgentsFirstRun.shared
         Shell()
+            .endsNaming()
             .accessibilityHidden(firstRun.run != nil || app.asking != nil || app.held != nil)
             .overlay { if let asking = app.asking { AskStage(asking: asking).id(asking).safeAreaPadding(.leading, stripRoom) } }
             .overlay { if let held = app.held { HoldCard(held: held).id(held.id).safeAreaPadding(.leading, stripRoom) } }

@@ -236,12 +236,14 @@ struct NameField: View {
                 Keyboard.putAway()
                 finish()
             }
-            .onAppear {
-                isOn = true
+            .onAppear { isOn = true }
+            .onChange(of: isOn) {
+                guard isOn else { return finish() }
+                // (Before it has the focus nothing can be selected in it.)
                 let words = app.newName
                 if words == name { picked = TextSelection(range: words.startIndex..<words.endIndex) }
             }
-            .onChange(of: isOn) { if !isOn { finish() } }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { app.nameFrame = $0 }
             .accessibilityLabel("Name")
     }
 
@@ -249,6 +251,26 @@ struct NameField: View {
         guard !isOver else { return }
         isOver = true
         done(app.newName)
+    }
+}
+
+extension View {
+    /// A tap beside the field that a name is typed in ends it, and does what it does besides.
+    func endsNaming() -> some View { modifier(EndsNaming()) }
+}
+
+private struct EndsNaming: ViewModifier {
+    @Environment(AppModel.self) private var app
+
+    func body(content: Content) -> some View {
+        content.simultaneousGesture(SpatialTapGesture(coordinateSpace: .global).onEnded { tap in
+            guard !app.nameFrame.insetBy(dx: -12, dy: -12).contains(tap.location) else { return }
+            Task {
+                // Another field that was tapped has the keyboard by then.
+                try? await Task.sleep(for: .milliseconds(60))
+                if app.naming != nil { Keyboard.putAway() }
+            }
+        }, including: app.naming == nil ? .subviews : .all)
     }
 }
 
