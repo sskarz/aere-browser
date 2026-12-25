@@ -330,7 +330,14 @@ private struct StageParts: View {
             Color.clear.contentShape(.rect).frame(width: list.width).offset(x: list.minX).allowsHitTesting(hasTabs).gesture(swipe)
             SpaceLists(width: list.width, clip: list.height)
                 .frame(width: list.width, height: list.height)
-                .mask(alignment: .top) { Rectangle().frame(height: isSearched ? min(list.height, max(0, bar.maxY - 18 - list.minY)) : list.height) }
+                .mask(alignment: .top) {
+                    // (On a phone on its side it is seen beside the search, and ends softly there.)
+                    VStack(spacing: 0) {
+                        Rectangle()
+                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: isSearched ? 24 : 0)
+                    }
+                    .frame(height: isSearched ? min(list.height, max(0, bar.maxY - 18 - list.minY)) : list.height)
+                }
                 .offset(x: list.minX + aside, y: list.minY + behind)
                 .opacity(shown)
                 .allowsHitTesting(shown > 0.5 && !isCovered)
