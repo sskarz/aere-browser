@@ -40,6 +40,8 @@ struct ChatView: View {
         var top: CGFloat = 0
         /// Where the page ended before it last grew, and the lowest there was to see: without the keyboard.
         var end: CGFloat = 0, bottom: CGFloat = 0
+        /// Where the newest line ends, and what is to be seen, with the keyboard.
+        var newest: CGFloat = 0, edge: CGFloat = 0
         /// The first message there was when the page last changed its size.
         var first: Int?
     }
@@ -72,6 +74,8 @@ struct ChatView: View {
                     .id(Self.all)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { old, new in
                         seen.end = new.height == old.height ? new.maxY : old.maxY
+                        seen.newest = new.maxY
+                        look()
                         // While it only scrolls nothing came, or it isn't laid out yet.
                         if seen.first != nil, new.height == old.height { return }
                         // Asked here: `onChange` of the messages comes only after this.
@@ -83,12 +87,13 @@ struct ChatView: View {
                 }
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { old, new in
                     seen.top = new.minY
+                    seen.edge = new.maxY
+                    look()
                     seen.bottom = old.width == new.width ? max(seen.bottom, new.maxY) : new.maxY
                 }
                 .defaultScrollAnchor(.bottom)
                 .defaultScrollAnchor(.top, for: .alignment)
                 // Earlier ones came: what was at the top stays there.
-                .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height + $0.contentInsets.bottom - $0.contentOffset.y - $0.containerSize.height > 260 } action: { _, now in isAway = now }
                 .onChange(of: jumps) { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } }
                 .onChange(of: place) { page.scrollTo(Self.place, anchor: .top) }
                 // A question comes in below: to it, unless the person reads further up.
@@ -116,6 +121,11 @@ struct ChatView: View {
         .onPaper()
         .watching(chat, on: link)
         .onChange(of: shown?.state.isUnseen, initial: true) { if let chat { link.saySeen(chat) } }
+    }
+
+    private func look() {
+        let now = seen.newest - seen.edge > 260
+        if isAway != now { isAway = now }
     }
 
     private var jump: some View {

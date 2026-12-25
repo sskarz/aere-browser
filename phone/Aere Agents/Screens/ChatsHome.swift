@@ -48,6 +48,7 @@ private struct TopRoom: View {
 /// How things stand, as a drawing and in words.
 private struct Greeting: View {
     @Environment(AppModel.self) private var app
+    @Environment(\.isOverKeyboard) private var isOverKeyboard
 
     private static let numbers = ["One thing needs", "Two things need", "Three things need", "Four things need", "Five things need", "Six things need", "Seven things need", "Eight things need", "Nine things need"]
 
@@ -73,7 +74,7 @@ private struct Greeting: View {
             .allowsHitTesting(needs)
             .accessibilityRemoveTraits(needs ? [] : .isButton)
             .accessibilityAddTraits(.isHeader)
-            if app.demo != nil { Button("Connect Your Mac") { AgentsFirstRun.shared.connect(app) }.buttonStyle(.inkSmall) }
+            if app.demo != nil, !isOverKeyboard { Button("Connect Your Mac") { AgentsFirstRun.shared.connect(app) }.buttonStyle(.inkSmall) }
         }
         .animation(.fade, value: title)
     }

@@ -66,7 +66,9 @@ struct Shell: View {
                     .environment(\.rowButtons, buttons(ofPanel: false))
                     .environment(\.barLift, hasTabs ? TabMarks.room : 0)
                     .environment(\.barWidest, isWide ? 560 : Floating.widest)
-                    .frame(width: plan.page.width)
+                    // To the edge of the screen, below iOS's strip too: pushed aside, away from that edge, iOS would take the strip's width off it a second time,
+                    // and all of it be laid out anew on the way.
+                    .frame(width: plan.page.width + (isWide ? 0 : space.safeAreaInsets.trailing))
                     .background(Color.paper.ignoresSafeArea())
                     .overlay(alignment: .leading) { if !isWide { edge.opacity(min(1, shift * 8)) } }
                     .overlay {

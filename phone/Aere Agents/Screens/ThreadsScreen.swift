@@ -73,6 +73,9 @@ private struct ThreadRow: View {
     let thread: RemoteThread
     @Environment(AppModel.self) private var app
 
+    /// An agent's last words, without the marks of code and bold ones.
+    private static func plain(_ line: String) -> String { line.replacing(/```\w*\s?|`|\*\*/, with: "") }
+
     var body: some View {
         let pulls = (thread.pulls ?? []).compactMap(URL.init(string:)).filter { PhoneText.mayOpen($0) }
         VStack(alignment: .leading, spacing: 0) {
@@ -81,7 +84,7 @@ private struct ThreadRow: View {
                     ThreadMark(group: link.isFresh || thread.group != "working" ? thread.group : "idle").alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
                     VStack(alignment: .leading, spacing: 1) {
                         Text(verbatim: thread.title).bold().lineLimit(2)
-                        if !thread.line.isEmpty { Text(verbatim: thread.line).font(.subheadline).soft().lineLimit(2) }
+                        if !thread.line.isEmpty { Text(verbatim: Self.plain(thread.line)).font(.subheadline).soft().lineLimit(2) }
                     }
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
