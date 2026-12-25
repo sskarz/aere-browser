@@ -293,6 +293,7 @@ final class CuePeekView: NSView {
         blink.keyTimes = [0, 0.92, 0.955, 1]
         blink.duration = 4.4
         blink.repeatCount = .infinity
+        blink.isRemovedOnCompletion = false
         eyes.add(blink, forKey: "blink")
     }
 
@@ -825,6 +826,7 @@ private final class CueGhostView: FlippedDrawnView {
             motion.timingFunctions = timing
             motion.duration = seconds
             motion.repeatCount = .infinity
+            motion.isRemovedOnCompletion = false
             motion.beginTime = CACurrentMediaTime() + delay
             layer.add(motion, forKey: "aere.cueGhost.\(path)")
         }

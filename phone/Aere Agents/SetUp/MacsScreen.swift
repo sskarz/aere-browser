@@ -23,7 +23,10 @@ struct MacsScreen: View {
                             HStack(spacing: 12) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(link.name).bold()
-                                    Text(link.isOn ? "Connected" : link.troubleText?.title ?? "Connecting").font(.subheadline).soft()
+                                    HStack(spacing: 6) {
+                                        Text(link.isOn ? "Connected" : link.troubleText?.title ?? "Connecting").font(.subheadline).soft()
+                                        if !link.isOn, link.trouble == nil { ProgressView().controlSize(.mini).accessibilityHidden(true) }
+                                    }
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 Button("Remove") { removing = link }.buttonStyle(.inkSmall)

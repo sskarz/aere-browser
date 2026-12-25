@@ -114,6 +114,7 @@ final class AINoticeView: NSView {
                 -ToastMotionMath.wave($0, index: i, hz: T.waveHz, height: Double(T.waveHeight))
             }
             animation.repeatCount = .infinity
+            animation.isRemovedOnCompletion = false
             ToastMotion.add(animation, to: dot, key: "aere.toast.wave", delay: T.waveStart)
         }
     }

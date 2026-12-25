@@ -40,6 +40,8 @@ struct FirstRunScene: Equatable {
     var isDone = false
     var hasAlert = false
     var cue: Peek?
+    /// The phone waits for something: the loops run along the line, and the cursor in the title blinks. Nothing on the page may look stuck.
+    var isWaiting = false
 
     /// The phone, and a Mac that isn't connected yet.
     static let tangled = FirstRunScene(macs: [.mac], hasLine: true)
@@ -50,14 +52,19 @@ struct FirstRunDrawing: View {
     let words: String
     /// Without motion one page's drawing fades into the next one's.
     var page = ""
+    /// How far the loops ran in the waits before this one, and since when they run now: they go on from where they were.
+    @State private var ran = 0.0
+    @State private var runsSince: Date?
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
+    /// Seconds until a loop is where the next one was.
+    private static let loopTime = 1.5
     static let side: CGFloat = 360
 
     var body: some View {
         GeometryReader { space in
             let scale = min(space.size.width, space.size.height) / Self.side
-            ZStack { ZStack { all }.id(isCalm ? page : "").transition(.opacity) }
+            ZStack { TimelineView(.animation(minimumInterval: 1 / 60, paused: !runs)) { time in ZStack { all(run: run(at: time.date)) } }.id(isCalm ? page : "").transition(.opacity) }
                 .frame(width: Self.side, height: Self.side)
                 .scaleEffect(scale)
                 .position(x: space.size.width / 2, y: space.size.height / 2)
@@ -67,19 +74,29 @@ struct FirstRunDrawing: View {
         .environment(\.layoutDirection, .leftToRight)
         .animation(isCalm ? .easeInOut(duration: 0.25) : .spring(duration: 0.7, bounce: 0.22), value: isCalm ? nil : scene)
         .animation(isCalm ? .easeInOut(duration: 0.25) : nil, value: page)
+        .onChange(of: runs, initial: true) { _, runs in
+            if runs { runsSince = .now } else { (ran, runsSince) = (run(at: .now), nil) }
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(words)
         .accessibilityAddTraits(.isImage)
     }
 
-    @ViewBuilder private var all: some View {
+    private var runs: Bool { scene.isWaiting && !isCalm }
+
+    /// In loops. Whole ones look the same, so the number stays small.
+    private func run(at date: Date) -> Double {
+        (ran + (runsSince.map { max(0, date.timeIntervalSince($0)) } ?? 0) / Self.loopTime).truncatingRemainder(dividingBy: 1)
+    }
+
+    @ViewBuilder private func all(run: Double) -> some View {
         let hasTwo = scene.macs.count > 1 && scene.hasLine, kind = scene.macs.first ?? .mac
         let foot = 146 + (MachinePicture.foot(kind) - MachinePicture.middle(kind)) * 3.9
         Group {
-            UntangledLine(tangle: scene.tangle, spread: hasTwo ? 1 : 0, foot: foot)
+            UntangledLine(tangle: scene.tangle, spread: hasTwo ? 1 : 0, foot: foot, run: run)
                 .stroke(scene.tangle > 0.5 ? Color.inkSoft : .ink, style: StrokeStyle(lineWidth: scene.isDone ? 5 : 4, lineCap: .round, lineJoin: .round))
                 .opacity(scene.hasLine ? 1 : 0)
-            UntangledLine(tangle: scene.tangle, spread: 1, foot: foot, isSecond: true)
+            UntangledLine(tangle: scene.tangle, spread: 1, foot: foot, isSecond: true, run: run)
                 .stroke(Color.ink, style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round))
                 .opacity(hasTwo ? 1 : 0)
         }
@@ -94,7 +111,7 @@ struct FirstRunDrawing: View {
         }
         if hasTwo, scene.macs[0] == scene.macs[1] { machine(scene.macs[1], isShown: true, x: 256, y: 220, scale: 3).transition(.opacity) }
         SmallDigits(digits: scene.digits).scaleEffect(scene.digits.isEmpty ? 0.7 : 1).position(x: 250, y: 78).opacity(scene.digits.isEmpty ? 0 : 1)
-        ForEach(slips) { SlipView(slip: $0.slip, isEmpty: $0.isEmpty).scaleEffect($0.scale).rotationEffect(.degrees($0.turn)).position(x: $0.x, y: $0.y).opacity($0.opacity) }
+        ForEach(slips) { SlipView(slip: $0.slip, isEmpty: $0.isEmpty, run: run).scaleEffect($0.scale).rotationEffect(.degrees($0.turn)).position(x: $0.x, y: $0.y).opacity($0.opacity) }
         AlertSlip().rotationEffect(.degrees(-1.5)).scaleEffect(scene.hasAlert ? 1 : 0.7).position(x: 180, y: scene.hasAlert ? 128 : 40).opacity(scene.hasAlert ? 1 : 0)
         Tick().scaleEffect(scene.isDone ? 1 : 0.2).position(x: 196, y: 254).opacity(scene.isDone ? 1 : 0)
     }
@@ -159,6 +176,8 @@ nonisolated struct UntangledLine: Shape {
     var spread: Double
     var foot: Double
     var isSecond = false
+    /// The loops' way along the line, in loops. Not animated: whoever draws it says where it is now.
+    var run = 0.0
 
     var animatableData: AnimatablePair<Double, AnimatablePair<Double, Double>> {
         get { AnimatablePair(tangle, AnimatablePair(spread, foot)) }
@@ -174,7 +193,7 @@ nonisolated struct UntangledLine: Shape {
         let middle = CGPoint(x: plain.x + (150 - plain.x) * e, y: isSecond ? plain.y : plain.y + (110 + k * 10 - plain.y) * e)
         return Path { path in
             for step in 0...132 {
-                let t = Double(step) / 132, u = 1 - t, round = 19 * k * sin(.pi * t), angle = t * .pi * 12
+                let t = Double(step) / 132, u = 1 - t, round = 19 * k * sin(.pi * t), angle = (t * 6 - run) * 2 * .pi
                 let x = u * u * start.x + 2 * u * t * middle.x + t * t * end.x, y = u * u * start.y + 2 * u * t * middle.y + t * t * end.y
                 let point = CGPoint(x: x + round * sin(angle), y: y - round * (1 - cos(angle)) * 0.9)
                 if step == 0 { path.move(to: point) } else { path.addLine(to: point) }
@@ -295,6 +314,8 @@ nonisolated private struct CueCard: Shape {
 private struct SlipView: View {
     let slip: FirstRunScene.Slip
     let isEmpty: Bool
+    /// The dashes go around, one dash and one gap for each loop.
+    let run: Double
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -302,7 +323,7 @@ private struct SlipView: View {
         ZStack {
             Checker(side: 2.5).fill(Color.ink).clipShape(shape).offset(x: 7, y: 8).opacity(isEmpty ? 0 : 1)
             shape.fill(paper?.color ?? .card).opacity(isEmpty ? 0 : 1)
-            shape.stroke(Color.ink, style: StrokeStyle(lineWidth: 3, dash: isEmpty ? [9, 9] : []))
+            shape.stroke(Color.ink, style: StrokeStyle(lineWidth: 3, dash: isEmpty ? [9, 9] : [], dashPhase: isEmpty ? -18 * run : 0))
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(verbatim: slip.name).font(.system(size: 25, weight: .bold, design: .serif)).italic().lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                 Text(verbatim: slip.pins).font(.system(size: 14, weight: .bold, design: .rounded)).fixedSize()

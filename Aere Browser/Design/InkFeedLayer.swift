@@ -171,6 +171,8 @@ nonisolated final class InkFeedLayer: CALayer {
         slide.toValue = -Self.speed(for: geometry) * CGFloat(Self.period)
         slide.duration = Self.period
         slide.repeatCount = .infinity
+        // Core Animation takes the others away while the window is off the screen, and nobody would start them again.
+        slide.isRemovedOnCompletion = false
         slide.beginTime = line.convertTime(epoch, from: nil)
         line.add(slide, forKey: "feed")
         guard showsPen else { return }
@@ -182,6 +184,7 @@ nonisolated final class InkFeedLayer: CALayer {
         bob.calculationMode = .linear
         bob.duration = Self.period
         bob.repeatCount = .infinity
+        bob.isRemovedOnCompletion = false
         bob.beginTime = pen.convertTime(epoch, from: nil)
         pen.add(bob, forKey: "pen")
     }
