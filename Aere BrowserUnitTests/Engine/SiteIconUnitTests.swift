@@ -19,7 +19,7 @@ final class SiteIconUnitTests: AereUnitTestCase {
             XCTAssertTrue(CGImageDestinationFinalize(file))
             return data as Data
         }
-        XCTAssertNil(SiteIconFetch.decode(try picture(0)))
-        XCTAssertNotNil(SiteIconFetch.decode(try picture(3)))
+        XCTAssertNil(SiteIconFetch.decode(try picture(0)) as (Data, Data)?)
+        XCTAssertNotNil(SiteIconFetch.decode(try picture(3)) as (Data, Data)?)
     }
 }
