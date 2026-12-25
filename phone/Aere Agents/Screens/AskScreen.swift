@@ -98,7 +98,7 @@ struct AskScreen: View {
                                  answer: { option, words in answer(option, words, as: option == AgentChatQuestion.skipID ? AgentChatQuestion.skipID : "send") },
                                  move: { back in send(as: back ? "back" : "keep", isGiven: !back) { .move(id: $0, chat: chat, request: shown.id, back: back) } })
                 } else {
-                    PermissionView(ask: PhoneAsk(shown, mac: link.name), place: [link.name, link.project(project)?.folderLine ?? ""].filter { !$0.isEmpty }.joined(separator: ", "), isOff: isOff, phase: phase,
+                    PermissionView(ask: PhoneAsk(shown), place: [link.name, link.project(project)?.folderLine ?? ""].filter { !$0.isEmpty }.joined(separator: ", "), isOff: isOff, phase: phase,
                                    allow: { option in allow(option) }, deny: { option in answer(option.id, nil, as: option.id) })
                 }
             }
@@ -242,6 +242,7 @@ private struct PermissionView: View {
                     }
                 }
                 Color.clear.frame(height: 1).accessibilityHidden(true).onScrollVisibilityChange(threshold: 1) { if $0 { isRead = true } }
+                if ask.allow.isEmpty, !ask.isCut { Text("This can only be allowed on the Mac.").font(.subheadline.bold()).foregroundStyle(Color.signal) }
                 if ask.isCut {
                     Label("This is only the start of it. Read the rest and allow it on the Mac.", systemImage: "scissors").font(.subheadline.bold()).foregroundStyle(Color.signal)
                 }

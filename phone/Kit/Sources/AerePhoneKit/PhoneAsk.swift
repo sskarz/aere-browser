@@ -21,10 +21,8 @@ public struct PhoneAsk: Equatable, Sendable {
         case note(String)
     }
 
-    /// "run this", for "Let t4 run this?".
+    /// "run this", for "Let it run this?".
     public var verb: String
-    /// "It will run exactly this on Mac mini".
-    public var lead: String
     public var parts: [Part] = []
     /// The agent's own words for it.
     public var why: String?
@@ -42,7 +40,7 @@ public struct PhoneAsk: Equatable, Sendable {
     /// itself (`RemoteTool.isCut`).
     static let titleLimit = 299
 
-    public init(_ ask: RemoteAsk, mac: String) {
+    public init(_ ask: RemoteAsk) {
         var tool = ask.tool
         let hasWholePlan = tool.takePlanFromDetail()
         let title = tool.title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -52,18 +50,18 @@ public struct PhoneAsk: Equatable, Sendable {
         var input = RemoteAskText.object(whole)
         let reason = tool.input != nil && RemoteAskText.object(detail) == nil && !Self.looksLikeJSON(detail) ? detail : ""
         let kind = tool.kind.lowercased()
-        (verb, lead) = switch kind {
-        case "execute": ("run this", "It will run exactly this on \(mac)")
-        case "edit": ("change this", "It will change this on \(mac)")
-        case "delete": ("delete this", "It will delete this on \(mac)")
-        case "move": ("move this", "It will move this on \(mac)")
-        case "read": ("read this", "It will read this on \(mac)")
-        case "search": ("search for this", "It will search on \(mac)")
-        case "fetch": ("open this", "It will open this from \(mac)")
-        default: ("do this", "It asks \(mac) for exactly this")
+        verb = switch kind {
+        case "execute": "run this"
+        case "edit": "change this"
+        case "delete": "delete this"
+        case "move": "move this"
+        case "read": "read this"
+        case "search": "search for this"
+        case "fetch": "open this"
+        default: "do this"
         }
         isCut = tool.isCut == true || !hasWholePlan
-        if tool.plan != nil { (verb, lead) = ("go ahead with its plan", "What it will do on \(mac)") }
+        if tool.plan != nil { verb = "go ahead with its plan" }
         why = (!reason.isEmpty ? reason : tool.summary ?? input?["description"] as? String).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
 
         // The input has the command as it is; the title may be a shortened one.

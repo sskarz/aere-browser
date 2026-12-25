@@ -260,7 +260,7 @@ private struct NeedCard: View {
 
     @ViewBuilder private var title: some View {
         if let ask, ask.question == nil {
-            let asked = PhoneAsk(ask, mac: link.name)
+            let asked = PhoneAsk(ask)
             VStack(alignment: .leading, spacing: 9) {
                 Text("Let it \(asked.verb)?").font(.headline)
                 if case .code(let text)? = asked.parts.first {
