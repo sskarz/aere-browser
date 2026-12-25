@@ -6,8 +6,8 @@ import XCTest
 
 /// (PR agent commands, from the slash-command / MCP audit 2026-12-17) In a real window with real keys and clicks, a fake
 /// agent behind the chat: the "/" menu lists every command and the keys move through it, a command that shows nothing
-/// says it ran, a start that fails keeps the person's message (Try again sends it), a full window says so and makes
-/// room, and an agent installed while Aere runs shows in the picker.
+/// says it ran, a start that fails keeps the person's message (Try again sends it), one chat more than run at once
+/// just opens, and an agent installed while Aere runs shows in the picker.
 extension AgentPaneE2ETests {
     private func paneArrow(_ up: Bool, in window: NSWindow) {
         let key = up ? NSUpArrowFunctionKey : NSDownArrowFunctionKey
@@ -378,55 +378,53 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(old == nil || old!.isHiddenOrHasHiddenAncestor, "an old line has no link")
     }
 
-    // MARK: A full window
+    // MARK: More chats than run at once
 
-    func testAFullWindowSaysSoAndClosesTheOldestChatToMakeRoom() async throws {
+    func testOneMoreChatJustOpensAndTheOldestIdleOneSleeps() async throws {
         let rig = paneRig()
-        let limit = AgentPaneController.maxChats
-        AgentPaneController.maxChats = 2
-        defer { AgentPaneController.maxChats = limit }
+        rig.launcher.historyByKind[.claude] = []  // it reopens its chats
+        AgentPaneController.maxAwake = 2
+        defer { AgentPaneController.maxAwake = 8 }
         let (controller, window) = try paneWindow()
-        _ = try await paneOpenChat(rig, in: controller, window: window)
-        let pane = try paneView(controller)
         let panes = controller.agentPaneController
-        try await paneSend("First chat", controller: controller, window: window)
-        let oldest = try XCTUnwrap(panes.chat)
-        _ = await waitUntil(timeout: 5) { oldest.phase == .ready && oldest.entries.count >= 2 }
-        paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
-        _ = await waitUntil(timeout: 5) { panes.chat != nil && panes.chat !== oldest && panes.chat?.phase == .ready }
-        try await paneSend("Second chat", controller: controller, window: window)
-        let second = try XCTUnwrap(panes.chat)
-        _ = await waitUntil(timeout: 5) { second.phase == .ready && second.entries.count >= 2 }
-
-        // The window is full: never a blank page.
-        paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
-        _ = await waitUntil(timeout: 3) {
-            panes.chat == nil && pane.empty.title.stringValue == "2 chats are open. Close one to start another."
-                && pane.status == "2 chats open"
+        func talk(_ text: String) async throws -> AgentPaneChat {
+            let last = panes.chat
+            if last != nil { paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window) }
+            _ = await waitUntil(timeout: 5) { panes.chat !== last && panes.chat?.isNewChat == true && panes.chat?.phase == .ready }
+            try await paneSend(text, controller: controller, window: window)
+            return try XCTUnwrap(panes.chat)
         }
-        window.layoutIfNeeded()
-        XCTAssertNil(panes.chat, "nothing starts in a full window")
-        XCTAssertEqual(pane.empty.title.stringValue, "2 chats are open. Close one to start another.")
-        XCTAssertFalse(pane.empty.isHiddenOrHasHiddenAncestor)
-        XCTAssertEqual(pane.status, "2 chats open", "the status keeps saying so")
-        let link = try paneFind("aere.agentPane.closeOldest", in: window)
-        XCTAssertFalse(link.isHiddenOrHasHiddenAncestor)
-        XCTAssertTrue((link as? AgentPaneLinkButton)?.title.contains("First chat") == true, "it names the chat it closes")
-        await paneSnapshot(window, "agent-pane-full-window-light")
-        await paneSnapshot(window, "agent-pane-full-window-dark")
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        try await paneSend("First chat", controller: controller, window: window)
+        let first = try XCTUnwrap(panes.chat)
+        _ = await paneWaitTurn(controller)
+        // At work, and waiting for the person: these never sleep, however old.
+        let busy = try await talk("[slow] keep going")
+        _ = await waitUntil(timeout: 5) { busy.isRunning }
+        let asking = try await talk("[ask] may I?")
+        _ = await waitUntil(timeout: 10) { asking.pendingPermission != nil && first.phase == .resting }
+        XCTAssertEqual(first.phase, .resting, "the idle one sleeps")
+        XCTAssertFalse(first.entries.isEmpty, "and keeps what it shows")
+        let last = try await talk("Last chat")
+        _ = await paneWaitTurn(controller)
+        XCTAssertEqual(panes.chats.count, 4, "none was refused or closed")
+        XCTAssertTrue(busy.isRunning)
+        XCTAssertNotNil(asking.pendingPermission)
+        XCTAssertEqual(last.phase, .ready)
+        XCTAssertTrue(panes.chat === last)
 
-        // (Review) A chat with files waiting in its box isn't the one that closes.
-        let file = try oldest.attachments.add(data: Data("a".utf8), name: "a.txt", mimeType: "text/plain")
-        XCTAssertTrue(panes.oldestIdleChat === second, "the oldest has a file waiting")
-        oldest.attachments.remove(file.id)
-        XCTAssertTrue(panes.oldestIdleChat === oldest)
-
-        paneClick(link, in: window)
-        XCTAssertEqual(panes.closedForRoom, 1)
-        _ = await waitUntil(timeout: 5) { panes.chat?.isNewChat == true }
-        XCTAssertFalse(panes.chats.contains { $0 === oldest }, "the oldest idle chat closed")
-        XCTAssertTrue(panes.chats.contains { $0 === second }, "the other stays")
-        XCTAssertFalse(pane.composerCard.isHidden, "a new chat box to write in")
+        // Opened again it is read as it was; a message wakes it, and the one that is idle now sleeps instead.
+        paneShowChat(controller, first)
+        XCTAssertTrue(paneTranscriptText(controller).contains("First chat"))
+        try await paneSend("Back again", controller: controller, window: window)
+        _ = await waitUntil(timeout: 12) { first.phase == .ready && last.phase == .resting }
+        XCTAssertTrue(paneTranscriptText(controller).contains("You said: Back again"))
+        XCTAssertEqual(last.phase, .resting)
+        XCTAssertTrue(busy.isRunning)
+        XCTAssertNotNil(asking.pendingPermission)
+        busy.cancel()
+        asking.cancel()
+        _ = await waitUntil(timeout: 5) { !busy.isBusy && !asking.isBusy }
     }
 
     // MARK: A newly installed agent

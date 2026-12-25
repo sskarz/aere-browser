@@ -25,7 +25,7 @@ import AppKit
 @MainActor
 enum AgentPaneClosedChats {
     static let defaultsKey = "aere.agentPane.closedChats"
-    static let maxKept = 200
+    static let maxKept = AgentPaneRecentChats.maxKept
 
     static func load() -> [String] {
         AereSettings.shared.defaults.stringArray(forKey: defaultsKey) ?? []
@@ -213,6 +213,16 @@ enum AgentChatRemoval {
         isPending(sessionID, kind: kind) || AgentDeletedChats.contains(sessionID, kind: kind)
     }
 
+    /// All of those at once, for a list of many chats.
+    static var gone: Set<Session> {
+        var gone = Set(pending.values.flatMap { entry in entry.sessionIDs.map { Session(kind: entry.kind, id: $0) } })
+        for (raw, ids) in AgentDeletedChats.load() {
+            guard let kind = AgentPaneAgentKind(rawValue: raw) else { continue }
+            gone.formUnion(ids.map { Session(kind: kind, id: $0) })
+        }
+        return gone
+    }
+
     /// The chat leaves every list and stops now (in every window that has it open); `finish` runs after the Undo time.
     @discardableResult
     static func begin(kind: AgentPaneAgentKind, sessionID: String?, title: String, profileID: UUID?, open: AgentPaneChat?,
@@ -225,7 +235,7 @@ enum AgentChatRemoval {
         if saved == nil, let sessionID, let chat = live.first(where: \.canBeReopened) {
             saved = AgentPaneLastChat(kind: kind, sessionID: sessionID, cwd: chat.sessionWorkingFolder, title: chat.title)
             saved?.profileID = profileID
-            saved?.savedAt = chat.lastTurnEndedAt ?? Date()
+            saved?.savedAt = chat.lastUsedAt
         }
         let aside = live.compactMap { chat in ProjectSpaces.controller(of: chat).map { (chat: chat, controller: $0) } }
         for (chat, controller) in aside { controller.setAside(chat) }

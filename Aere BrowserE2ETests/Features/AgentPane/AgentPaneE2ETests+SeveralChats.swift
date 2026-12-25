@@ -78,19 +78,6 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(panes.chats.count, 1)
         XCTAssertTrue(panes.chat === panes.chats.first)
         XCTAssertEqual(pane.titleLabel.stringValue, "hello B")
-
-        // At most `maxChats` in a window.
-        AgentPaneController.maxChats = 2
-        paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
-        try await panePickAgent(.claude, window: window)
-        _ = await waitUntil(timeout: 5) { panes.chats.count == 2 && panes.chat?.phase == .ready }
-        try await paneSend("third", controller: controller, window: window)
-        _ = await paneWaitTurn(controller)
-        paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
-        let before = rig.launcher.clients.count
-        try await Task.sleep(for: .milliseconds(200))
-        XCTAssertEqual(rig.launcher.clients.count, before, "no third chat")
-        XCTAssertEqual(panes.chats.count, 2)
     }
 
     func testThePanesCloseKeepsChatsThatWereTalkedIn() async throws {

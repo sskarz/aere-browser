@@ -510,7 +510,7 @@ enum ProjectMCPTools {
         let started = owner.startChat(choice, workplace: place, project: start, shows: false)
         if started == nil { AereProjects.removeEmptyThreadScratch(place) }  // (Cleanup review) it didn't start after all
         guard let thread = started, let id = ProjectSpaces.threadID(of: thread) else {
-            return .failure(Refusal(text: "Aere couldn't start another chat in that window (it holds \(AgentPaneController.maxChats) at most)."))
+            return .failure(Refusal(text: "Aere couldn't start another chat in that window."))
         }
         // Before its chip is made (that waits for this turn of the main actor); no title: its first message names it.
         if let title { thread.rename(title) }

@@ -151,7 +151,7 @@ enum ArtifactCommentSending {
             let isFound = await pane.findAgents(within: findTimeout)
             if let live = liveChat() { return await deliver(id, to: target, live, isReopened: false) }
             guard let record = ProjectChatStore.record(key) else { return .kept(why: "\(target.spoken) isn’t there any more. Pick another chat in the ▾ menu.") }
-            if let why = reopenProblem(record, target, knows: isFound ? pane.knownChoices : nil, isFull: isFull(pane)) { return .kept(why: why) }
+            if let why = reopenProblem(record, target, knows: isFound ? pane.knownChoices : nil) { return .kept(why: why) }
             guard let woken = pane.reopenProjectChat(record, shows: false) else {
                 return .kept(why: "\(target.title) couldn’t be opened again. Your comments are still here.")
             }
@@ -176,18 +176,13 @@ enum ArtifactCommentSending {
         NotificationCenter.default.post(name: ArtifactComments.changed, object: id)
     }
 
-    /// No room for one more chat in the window (an empty new chat box gives way).
-    private static func isFull(_ pane: AgentPaneController) -> Bool {
-        pane.chats.count >= AgentPaneController.maxChats && !pane.chats.contains(where: \.isNewChat)
-    }
-
     /// Why a sleeping chat can't be reopened (nil: it can). `knows`: the agents found on this Mac (nil: still looking).
-    static func reopenProblem(_ record: ProjectChatRecord, _ target: ArtifactCommentTarget, knows: [AgentPaneAgentChoice]?, isFull: Bool) -> String? {
+    static func reopenProblem(_ record: ProjectChatRecord, _ target: ArtifactCommentTarget, knows: [AgentPaneAgentChoice]?) -> String? {
         guard let knows else { return "Aere is still looking for the agents on this Mac. Try again in a moment." }
         guard knows.contains(where: { $0.kind == record.kind && $0.isAvailable }) else {
             return "\(AereAgent(kind: record.kind).displayName) isn’t set up on this Mac any more, so \(target.spoken) can’t be reopened."
         }
-        return isFull ? "This window has \(AgentPaneController.maxChats) chats. Close one to reopen \(target.spoken), then send your comments." : nil
+        return nil
     }
 
     /// Waits for `chat` where it must start first, then sends. (`send` ends `waking`.)
