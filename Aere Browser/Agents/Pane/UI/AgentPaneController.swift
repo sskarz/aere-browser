@@ -77,6 +77,8 @@ final class AgentPaneController {
     private weak var chatBeforeDesk: AgentPaneChat?
     /// The desk came up by itself with its Space's chat (`openAsDesk(for:)`): the chat the pane had always comes back.
     private var deskSwappedChat = false
+    /// The Space `chatBeforeDesk` was used in, from before the desk came up by itself.
+    private var spaceBeforeDesk: UUID?
     /// The Space the person last opened the pane in beside a page, and the chat it opened with.
     private var openedBeside: (space: UUID, chat: DeskChat)?
     private struct DeskChat { weak var chat: AgentPaneChat? }
@@ -599,12 +601,13 @@ final class AgentPaneController {
     /// `space`, on its Agents side with no project open, came on screen: the desk with the chat it had last (nil: a new one),
     /// not the one another Space left in the pane.
     func openAsDesk(for space: Space) {
-        let before = chat, last = deskChat(in: space), wasDesk = isDesk
+        let before = chat, last = deskChat(in: space), wasDesk = isDesk, home = before?.usedInSpace
         if last !== before { select(last) }
         last?.usedInSpace = space.id
         openAsDesk()
         if !wasDesk, deskWasBeside || deskWasTab {
             chatBeforeDesk = before
+            spaceBeforeDesk = home
             deskSwappedChat = true
         }
         if let chat, chat.isOnScreen(), browser?.remote.space != space.id { chat.markSeen() }
@@ -614,7 +617,7 @@ final class AgentPaneController {
     /// Space. A chat the person opened, picked or wrote to here goes over there instead, as do unsent words.
     func opensOwnChat(in space: Space) -> Bool {
         guard isOpen else { return true }
-        guard let chat, let home = chat.usedInSpace, home != space.id, !(chat.isNewChat && newChatBoxHasDraft) else { return false }
+        guard let chat, chat.usedInSpace != space.id, !(chat.isNewChat && newChatBoxHasDraft) else { return false }
         return openedBeside?.space != space.id || openedBeside?.chat.chat !== chat
     }
 
@@ -668,7 +671,7 @@ final class AgentPaneController {
         guard chat == nil || chat?.projectSpaceID != nil || swapped else { return }
         if swapped, let box = chat, box !== before, box.isNewChat { closeChat(box, ask: false, reselect: false) }
         if let back = chats.first(where: { $0 === before }) ?? chats.last(where: { $0.projectSpaceID == nil }) {
-            let home = back.usedInSpace
+            let home = swapped && back === before ? spaceBeforeDesk : back.usedInSpace
             if back !== chat { select(back) }
             back.usedInSpace = home  // (it came back by itself)
         } else if chat != nil {
@@ -681,7 +684,7 @@ final class AgentPaneController {
     func settleAfterDelete() {
         guard isOpen, chat == nil, let browser, !browser.isClosingWindow else { return }
         if isDesk { return browser.showOpenProjectOnAgentsSide() }
-        if let plain = chats.last(where: { $0.projectSpaceID == nil }) { select(plain) } else { putAway(animated: false) }
+        if let plain = chats.last(where: { $0.projectSpaceID == nil }) { selectByItself(plain) } else { putAway(animated: false) }
     }
 
     /// (2026-12-16, review) The open project's coordinator is in another window: this window's page never starts an agent
@@ -1529,6 +1532,13 @@ final class AgentPaneController {
         return .sameFolder(url)
     }
 
+    /// `select`, for a chat the person didn't pick: it stays the chat of the Space it was used in.
+    private func selectByItself(_ chat: AgentPaneChat) {
+        let home = chat.usedInSpace
+        select(chat)
+        chat.usedInSpace = home
+    }
+
     /// (Project Spaces, step 1) Shows `chat` (nil: a new chat, started with the default agent). A resting chat stays resting until
     /// a message is sent to it.
     func select(_ chat: AgentPaneChat?) {
@@ -1713,7 +1723,7 @@ final class AgentPaneController {
                 // empty box making room for a thread doesn't start the coordinator in that room.)
                 if chat.isNewChat, ProjectSpaces.coordinator(in: project.id) == nil { select(nil) } else { returnToCoordinator(of: project) }
             } else if reselect, let next = nextChat(after: chat, at: index) {
-                select(next)
+                selectByItself(next)
             } else if view != nil {
                 select(nil)
             }
@@ -2610,7 +2620,6 @@ final class AgentPaneController {
             chat.showNote("Codex's /\(slash.name) takes only typed words. The files and selection stay here for your next message.")
             return
         }
-        chat.usedInSpace = browser.currentSpaceID
         // (2026-12-17) While the agent works (or starts), the message is queued the way its harness does it.
         if chat.acceptsQueuedMessage {
             guard !text.isEmpty || hasFiles else { return }
@@ -2627,6 +2636,7 @@ final class AgentPaneController {
                 return
             }
             queuedMessages += 1
+            chat.usedInSpace = browser.currentSpaceID
             if let session = chat.openSessionID {
                 AgentPaneContext.audit(gathered, session: session, agentName: chat.choice.displayName)
             }
@@ -2663,6 +2673,7 @@ final class AgentPaneController {
             return
         }
         sentMessages += 1
+        chat.usedInSpace = browser.currentSpaceID
         if let session = chat.openSessionID {
             AgentPaneContext.audit(gathered, session: session, agentName: chat.choice.displayName)
         }
@@ -3305,7 +3316,8 @@ final class AgentPaneController {
         let unsent = next == nil ? [] : failed.takeUnsentFromAfar()
         // (The same one again: only once.)
         let isTaken = next?.takeFromAfar(unsent + (unsent.contains(text) ? [] : [text]))
-        if wasHere { select(shown) } else if wasInPanel, let next {
+        shown.usedInSpace = failed.usedInSpace
+        if wasHere { selectByItself(shown) } else if wasInPanel, let next {
             setPanelThread(next)
             browser?.refreshProjectDesk()
         }

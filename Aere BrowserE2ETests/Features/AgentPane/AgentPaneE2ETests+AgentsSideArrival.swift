@@ -194,10 +194,10 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(panes.view?.composer.string, "Book a table")
     }
 
-    /// The pane opened beside the page with a new chat that was talked in.
+    /// A new chat beside the page (the pane opens for it) that was talked in.
     private func talkBesideThePage(_ controller: BrowserWindowController, _ window: NSWindow, _ text: String) async throws -> AgentPaneChat {
         let panes = controller.agentPaneController
-        XCTAssertTrue(panePressShortcut(in: window))
+        if !panes.isOpen { XCTAssertTrue(panePressShortcut(in: window)) }
         panes.openForNewChat(animated: false)
         try await panePickAgent(.claude, window: window)
         _ = await waitUntil(timeout: 5) { panes.chat?.phase == .ready }
@@ -210,7 +210,7 @@ extension AgentPaneE2ETests {
     func testClosingAChatNeverBringsAnotherSpacesChat() async throws {
         _ = paneRig()
         let (controller, window) = try paneWindow()
-        let (_, second) = try await twoSpaces(controller)
+        let (first, second) = try await twoSpaces(controller)
         let panes = controller.agentPaneController
         let mine = try await talkOnAgentsSide(controller, window, "Plan my trip")
         controller.flipProjectSide()
@@ -228,10 +228,34 @@ extension AgentPaneE2ETests {
 
         // With another chat of this Space, that one shows.
         let one = try await talkOnAgentsSide(controller, window, "Fix the login")
+        controller.switchToSpace(first)
+        _ = try await talkOnAgentsSide(controller, window, "Book a table")
+        controller.switchToSpace(second)
+        _ = await waitUntil(timeout: 3) { panes.chat === one }
         _ = try await talkOnAgentsSide(controller, window, "Fix the logout")
         XCTAssertTrue(driver.sendKeyEquivalent(characters: "w", modifierFlags: .command, keyCode: 13, in: window))
         _ = await waitUntil(timeout: 5) { panes.chat === one }
         XCTAssertTrue(panes.chat === one)
+    }
+
+    /// Closed beside a page, a chat gives way to any other of the window: that one doesn't become this Space's by it.
+    func testAChatThatComesUpByItselfStaysItsOwnSpaces() async throws {
+        _ = paneRig()
+        let (controller, window) = try paneWindow()
+        let (_, second) = try await twoSpaces(controller)
+        let panes = controller.agentPaneController
+        let mine = try await talkOnAgentsSide(controller, window, "Plan my trip")
+        controller.flipProjectSide()
+        XCTAssertTrue(panePressShortcut(in: window))
+        controller.switchToSpace(second)
+        controller.openTab(url: fixtureURL("/pane/page"))
+        XCTAssertTrue(!panes.isInTab && panes.chat === mine)
+        _ = try await talkBesideThePage(controller, window, "Sum up this page")
+        panes.endChat()
+        XCTAssertTrue(!panes.isInTab && panes.chat === mine)
+        controller.flipProjectSide()
+        _ = await waitUntil(timeout: 5) { panes.chat?.isNewChat == true }
+        XCTAssertTrue(controller.showsProjectDesk && panes.chat?.isNewChat == true, "a new chat, not the other Space's")
     }
 
     func testCommandJLeavesAChatThatCameAlongBesideThePage() async throws {

@@ -85,6 +85,7 @@ extension BrowserWindowController {
                 pane.openAsDesk(for: currentSpace)
             } else {
                 pane.openAsDesk()
+                if openProject == nil { pane.chat?.usedInSpace = space }  // it went over: this Space's from now on
             }
             showOpenProjectOnAgentsSide()
         }
