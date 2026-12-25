@@ -303,6 +303,7 @@ extension AddressAutofillE2ETests {
         XCTAssertTrue(banner.content.message.hasPrefix("Mary Example — 7 Test Lane, Testville"), banner.content.message)
         XCTAssertEqual(try button("aere.addressSaveButton", in: window).title, "Save")
         XCTAssertNotNil(driver.findView(identifier: "aere.addressNotNowButton", in: window))
+        window.layoutIfNeeded()
         XCTAssertEqual(banner.cardFrame.minY, 14, accuracy: 1, "The banner sits at the top of the page")
         try await pressBanner("aere.addressSaveButton", in: window)
         XCTAssertNil(tab.state.addressOffer)
@@ -426,7 +427,7 @@ extension AddressAutofillE2ETests {
         try button("aere.addressSaveButton", in: window).performClick(nil)
         try await Task.sleep(for: .seconds(0.2))
         XCTAssertTrue(manager.addresses(profileID: personal).isEmpty, "A press right as the address changed saves nothing")
-        try await Task.sleep(for: .seconds(TabNoticeView.answerDelay))
+        await waitUntilTakesAnswers("aere.addressSaveButton", in: window)
         try button("aere.addressSaveButton", in: window).performClick(nil)
         _ = await waitUntil { !manager.addresses(profileID: personal).isEmpty }
         XCTAssertEqual(manager.addresses(profileID: personal).map(\.name), ["Swapped In"])
@@ -460,7 +461,7 @@ extension AddressAutofillE2ETests {
                                      "The message stays above the buttons")
         }
         await saveComposedSnapshot(window: window2, "m12f-qa-long-banner")
-        try await Task.sleep(for: .seconds(TabNoticeView.answerDelay))
+        await waitUntilTakesAnswers("aere.addressNotNowButton", in: window2)
         try button("aere.addressNotNowButton", in: window2).performClick(nil)
 
         // The right profile: a submit in a Work tab saves to Work.
@@ -472,7 +473,7 @@ extension AddressAutofillE2ETests {
         _ = await waitUntil(timeout: 8) { workTab.state.addressOffer != nil }
         XCTAssertEqual(workTab.state.addressOffer?.profileID, work.id)
         _ = await waitUntil { self.banner(in: window)?.content.message.hasPrefix("Work Person") == true }
-        try await Task.sleep(for: .seconds(TabNoticeView.answerDelay + 0.1))
+        await waitUntilTakesAnswers("aere.addressSaveButton", in: window)
         try button("aere.addressSaveButton", in: window).performClick(nil)
         _ = await waitUntil { !manager.addresses(profileID: work.id).isEmpty }
         XCTAssertEqual(manager.addresses(profileID: work.id).map(\.name), ["Work Person"])
@@ -831,6 +832,7 @@ extension AddressAutofillE2ETests {
             _ = await waitUntil { self.promptBanner(in: window) != nil }
             let banner = try XCTUnwrap(promptBanner(in: window))
             XCTAssertEqual(AereTheme.Swatch.isDark(banner.effectiveAppearance), dark)
+            window.layoutIfNeeded()
             for id in ["aere.addressSaveButton", "aere.addressNotNowButton"] {
                 XCTAssertTrue(banner.cardFrame.contains(try button(id, in: window).frame.insetBy(dx: 1, dy: 1)), "\(id) inside the banner")
             }

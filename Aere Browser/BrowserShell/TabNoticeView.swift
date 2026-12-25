@@ -75,13 +75,13 @@ final class TabNoticeView: ScribbleDrawnView {
     /// (M12e) Presses ignored because they came too soon (tests).
     private(set) var ignoredEarlyPresses = 0
 
+    /// Whether a press counts by now.
+    var takesAnswers: Bool { !content.guardsAnswers || ProcessInfo.processInfo.systemUptime - shownAt >= Self.answerDelay }
+
     private var acceptsAnswer: Bool {
-        guard content.guardsAnswers else { return true }
-        guard ProcessInfo.processInfo.systemUptime - shownAt >= Self.answerDelay else {
-            ignoredEarlyPresses += 1
-            return false
-        }
-        return true
+        let isTaken = takesAnswers
+        if !isTaken { ignoredEarlyPresses += 1 }
+        return isTaken
     }
 
     var onPrimary: ((String?) -> Void)?

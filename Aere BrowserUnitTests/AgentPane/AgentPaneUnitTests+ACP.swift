@@ -333,8 +333,7 @@ extension AgentPaneUnitTests {
         _ = try await client.newSession(AgentChatSessionOptions(mcpServer: server))
         _ = try await client.prompt([.text("background tests")])
         let idleAgain = AgentChatEvent.background(tasks: 0, inTurn: false)
-        let deadline = Date().addingTimeInterval(8)
-        while background(log).count < 6, Date() < deadline { try? await Task.sleep(for: .milliseconds(20)) }
+        _ = await waitUntil(timeout: 8) { background(log).count >= 6 }
         XCTAssertEqual(background(log), [
             .background(tasks: 0, inTurn: true), .background(tasks: 1, inTurn: true), .background(tasks: 1, inTurn: false),
             .background(tasks: 0, inTurn: false), .background(tasks: 0, inTurn: true), idleAgain,

@@ -27,8 +27,7 @@ extension AgentDriverE2ETests {
         Task { @MainActor in
             do { box.result = .success(try await operation()) } catch { box.result = .failure(error) }
         }
-        let deadline = Date().addingTimeInterval(seconds)
-        while box.result == nil, Date() < deadline { try? await Task.sleep(for: .milliseconds(5)) }
+        _ = await waitUntil(timeout: seconds, pollIntervalMilliseconds: 5) { box.result != nil }
         return box.result
     }
 

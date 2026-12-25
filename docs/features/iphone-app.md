@@ -119,6 +119,12 @@ And in the app:
   refuses (`PhoneLink.pick`). The Mac answers when the agent has taken it, and a message to that chat waits for it (`RemoteHost.picks`). As on the
   Mac, model and thinking become the agent's next default, a coordinator's model becomes its project's, and the mode is each chat's own. Agent,
   Mac and folder stay once a chat has started.
+  An agent nobody chatted with on that Mac yet has sent no list. When a phone connects, Aere starts each of those once, out of sight, two at a
+  time, and closes it with nothing said (`RemoteHostOptions.askAgents`). Meanwhile the phone hears that the list is coming
+  (`RemoteOptions.isComing`, `PhoneLink.looksForOptions`). One that turns out to be signed out stays in the list without one
+  (`RemoteAgent.isSignedOut`): Settings ▸ AI Agents says so, the phone's chip reads "Sign in to Codex", and it is asked again once it is signed
+  in. That can be out of date, so Send stays on. OpenCode isn't asked where a key for it is saved in Aere: reading that would put macOS'
+  Touch ID question on a Mac where nobody may be. A chat never starts with another agent than the one picked.
 - **Only what Aere understands can be picked from a phone**: model, thinking and mode. Another option of an agent's may be a permission too
   (Copilot has one that allows everything), so the Mac doesn't send those. Of the modes, those whose name says that they ask, and the one new
   chats start in anyway (`mayBePickedFromAfar`); one Aere doesn't know stays at the Mac, and so does "Your Codex config", which may say never.

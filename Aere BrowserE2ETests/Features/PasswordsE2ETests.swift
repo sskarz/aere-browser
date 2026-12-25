@@ -179,7 +179,7 @@ final class PasswordsE2ETests: AereE2ETestCase {
     /// clicks on its card only).
     /// Waits out the banner's answer guard (#186), then presses for real through hit testing.
     func pressBanner(_ identifier: String, in window: NSWindow, file: StaticString = #filePath, line: UInt = #line) async throws {
-        try await Task.sleep(for: .seconds(TabNoticeView.answerDelay + 0.05))
+        await waitUntilTakesAnswers(identifier, in: window, file: file, line: line)
         let control = try button(identifier, in: window)
         window.layoutIfNeeded()
         let root = try XCTUnwrap(window.contentView)
@@ -515,6 +515,7 @@ final class PasswordsE2ETests: AereE2ETestCase {
         let pageHit = root.hitTest(root.superview?.convert(below, from: nil) ?? below)
         XCTAssertTrue(pageHit === web || pageHit?.isDescendant(of: web) == true,
                       "Clicks outside the banner reach the page (hit \(String(describing: pageHit)))")
+        window.layoutIfNeeded()
         XCTAssertEqual(banner.cardFrame.minY, 14, accuracy: 1, "The banner sits at the top of the page")
         try assertNoLeak(password, in: window, "save prompt")
         await saveComposedSnapshot(window: window, "m12c-save-prompt-light")
@@ -1426,6 +1427,7 @@ final class PasswordsE2ETests: AereE2ETestCase {
             _ = await waitForLoad(of: tab, title: "Welcome")
             let banner = try XCTUnwrap(promptBanner(in: window))
             XCTAssertEqual(AereTheme.Swatch.isDark(banner.effectiveAppearance), dark)
+            window.layoutIfNeeded()
             let card = banner.cardFrame
             for id in ["aere.passwordSaveButton", "aere.passwordNeverButton", "aere.passwordNotNowButton"] {
                 let control = try button(id, in: window)

@@ -135,7 +135,7 @@ final class SpaceSuggestE2ETests: AereE2ETestCase {
 
     /// Presses a banner button the way a click would, after its answer guard has passed.
     func pressBanner(_ identifier: String, in window: NSWindow, file: StaticString = #filePath, line: UInt = #line) async throws {
-        try await Task.sleep(for: .seconds(TabNoticeView.answerDelay + 0.1))
+        await waitUntilTakesAnswers(identifier, in: window, file: file, line: line)
         let control = try XCTUnwrap(driver.findView(identifier: identifier, in: window) as? ScribbleNSButton, file: file, line: line)
         window.layoutIfNeeded()
         let root = try XCTUnwrap(window.contentView)

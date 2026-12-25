@@ -45,6 +45,7 @@ final class RemoteHostConnection {
     private var lastProjects: RemoteProjects?
     /// What this phone was told can be picked, by agent and by chat.
     private var saidOptions: [String: [AgentChatConfigOption]] = [:]
+    private var saidComing: Set<String> = []
     /// To go out with the next list.
     private var addresses: [String]?
     /// The sites of this Mac that are open there.
@@ -209,7 +210,10 @@ final class RemoteHostConnection {
             offerAlerts()
             sayWhereThisMacIs()
         }
-        Task { await RemoteHostProjects.lookForAgents() }
+        Task {
+            await RemoteHostProjects.lookForAgents()
+            await RemoteHostOptions.askAgents()
+        }
         host?.followPullStates()
     }
 
@@ -282,16 +286,18 @@ final class RemoteHostConnection {
     private func sayOptionsOfNewChats() {
         guard isPhone else { return }
         for agent in RemoteHostProjects.agents ?? [] {
-            say(AgentPaneAgentKind(rawValue: agent.kind).map { AgentPaneOptionsMemory.predicted(for: $0) } ?? [], of: agent.kind, in: nil)
+            guard let kind = AgentPaneAgentKind(rawValue: agent.kind) else { continue }
+            say(AgentPaneOptionsMemory.predicted(for: kind), of: agent.kind, in: nil, isComing: RemoteHostOptions.asking.contains(kind))
         }
     }
 
-    private func say(_ options: [AgentChatConfigOption], of agent: String, in chat: UUID?) {
+    private func say(_ options: [AgentChatConfigOption], of agent: String, in chat: UUID?, isComing: Bool = false) {
         let key = chat?.uuidString ?? agent
         // The first time also that there is none: the phone may have a list from before.
-        guard options != saidOptions[key] else { return }
+        guard options != saidOptions[key] || isComing != saidComing.contains(key) else { return }
         saidOptions[key] = options
-        send(.options(RemoteOptions(agent: agent, chat: chat, options: AgentPaneAgentKind(rawValue: agent).map { RemoteHostOptions.wire(options, of: $0) } ?? [])))
+        if isComing { saidComing.insert(key) } else { saidComing.remove(key) }
+        send(.options(RemoteOptions(agent: agent, chat: chat, options: AgentPaneAgentKind(rawValue: agent).map { RemoteHostOptions.wire(options, of: $0) } ?? [], isComing: isComing ? true : nil)))
     }
 
     func show(_ projects: RemoteProjects) {

@@ -211,16 +211,26 @@ final class AppModel {
     /// start chats has only its projects.
     func addressees(on link: PhoneLink) -> [Addressee] {
         if let agents = link.agents, !agents.isEmpty { return agents.map { .agent(mac: link.id, $0.kind) } }
+        if isWithoutAgents(link) { return [] }
         if link.isFresh, !link.looksForAgents { return link.projects.map { .project(mac: link.id, $0.id) } }
         return last.map { $0.mac == link.id ? [$0] : [] } ?? []
     }
+
+    /// Somebody has to sign in to one there first.
+    func isWithoutAgents(_ link: PhoneLink) -> Bool { link.isFresh && !link.looksForAgents && link.agents?.isEmpty == true }
 
     /// Who gets the message that is being written: whoever was picked, or got the last one. What is written may have been for one that is gone:
     /// that one isn't swapped.
     var addressee: Addressee? {
         let all = shown.links.flatMap { addressees(on: $0) }
         if let picked = message.addressee, all.contains(picked) || !message.isEmpty { return all.contains(picked) ? picked : nil }
-        return last.flatMap { all.contains($0) ? $0 : nil } ?? all.first
+        return last.flatMap { all.contains($0) ? $0 : nil } ?? all.first { !isSignedOut($0) } ?? all.first
+    }
+
+    /// Its Mac found it so. It may be out of date, so a message can be sent all the same.
+    func isSignedOut(_ to: Addressee?) -> Bool {
+        guard case .agent(let mac, let kind)? = to, options(of: to).isEmpty else { return false }
+        return shown[mac]?.agents?.contains { $0.kind == kind && $0.isSignedOut == true } == true
     }
 
     /// The Mac a new chat runs on.
@@ -276,6 +286,11 @@ final class AppModel {
             if let value = mine[option.id], RemotePhoneLimits.mayPick(value, for: option) { option.value = value }
             return option
         }
+    }
+
+    /// Its Mac is only now asking the agent what it offers.
+    func looksForOptions(of to: Addressee?) -> Bool {
+        if case .agent(let mac, let kind)? = to { shown[mac]?.looksForOptions(of: kind) == true } else { false }
     }
 
     func pick(_ value: String, for option: String) {

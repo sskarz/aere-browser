@@ -18,6 +18,23 @@ extension AereE2ETestCase {
         NavigationAwaiter(tab: tab, webView: try webView(of: tab), driver: driver)
     }
 
+    // MARK: Cards that ignore early presses
+
+    /// Waits until the card with the button `identifier` (or the card itself) takes presses: a card a page or an extension
+    /// can bring up ignores them in its first moment (`answerDelay`).
+    func waitUntilTakesAnswers(_ identifier: String, in window: NSWindow, file: StaticString = #filePath, line: UInt = #line) async {
+        let ready = await waitUntil {
+            var view = self.driver.findView(identifier: identifier, in: window)
+            while let shown = view {
+                if let notice = shown as? TabNoticeView { return notice.takesAnswers }
+                if let card = shown as? ExtensionSiteAccessCard { return card.takesAnswers }
+                view = shown.superview
+            }
+            return false
+        }
+        XCTAssertTrue(ready, "The card with \(identifier) takes answers", file: file, line: line)
+    }
+
     // MARK: Rendering
 
     /// Resolves after the page drew its next frame (two requestAnimationFrame callbacks: the first runs before the
@@ -169,6 +186,38 @@ extension AereE2ETestCase {
     static func cookieScheduleEnded(_ manager: CookieBannerManager, tabID: UUID, since mark: Int) -> Bool {
         let progress = cookieScheduleProgress(manager, tabID: tabID, since: mark)
         return progress.topEnded && progress.unendedFrames.isEmpty
+    }
+}
+
+/// A beat on the main actor every 5 ms: how long it was held up at most, from the start until `stop()`.
+@MainActor
+final class MainActorHeartbeat {
+    private var longest: TimeInterval = 0
+    private var last = ProcessInfo.processInfo.systemUptime
+    private var task: Task<Void, Never>?
+
+    init() {
+        task = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(5))
+                guard let self else { return }
+                self.beat()
+            }
+        }
+    }
+
+    private func beat() {
+        let now = ProcessInfo.processInfo.systemUptime
+        longest = max(longest, now - last)
+        last = now
+    }
+
+    /// Ends it. The longest time between two beats in seconds, the time since the last one included.
+    func stop() -> TimeInterval {
+        if task != nil { beat() }
+        task?.cancel()
+        task = nil
+        return longest
     }
 }
 
