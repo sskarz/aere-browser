@@ -502,7 +502,6 @@ extension SidebarView: NSDraggingSource {
 
         // The tab list. (Flip side) Not while a project shows its Agents side (no tab rows there).
         guard scrollView.frame.contains(p), !hidesTabSections else { return nil }
-        let local = listView.convert(point, from: nil)
         let width = listView.bounds.width
         func line(_ y: CGFloat, depth: Int, in container: NSView) -> SidebarDropIndicatorView.Mark {
             let a = convert(NSPoint(x: 6 + CGFloat(depth) * 14, y: y), from: container)
@@ -510,8 +509,9 @@ extension SidebarView: NSDraggingSource {
             return .line(from: a, to: b)
         }
 
-        if local.y < todaySection.frame.minY - 4 {
-            // Pinned.
+        if listView.convert(point, from: nil).y < todaySection.frame.minY - 4 {
+            // Pinned. (Its rows' frames are the section's, which begins below the Tabs | Agents switch, #2416.)
+            let local = pinnedSection.convert(point, from: nil)
             let rows = pinnedRows
             guard let first = rows.first, let last = rows.last else {
                 return (.section(.pinned, index: nil), .box(convert(pinnedPlaceholder.frame.insetBy(dx: -2, dy: -4),

@@ -122,6 +122,7 @@ enum AgentPaneToolText {
         let title = call.kind == "execute" ? shellCommand(raw) : raw
         guard !title.isEmpty else { return nil }
         let shown = line(for: call)
+        if call.kind != "execute", shown == capitalized(AgentAttentionCaption.singleLine(AgentAttentionCaption.withoutMarks(title), limit: 160)) { return nil }
         return shown.caseInsensitiveCompare(title) == .orderedSame || shown.hasSuffix(title) ? nil : title
     }
 
@@ -138,6 +139,17 @@ enum AgentPaneToolText {
         let title = placeholderTitles.contains(fullTitle.lowercased()) ? "" : fullTitle
         // The input is parsed only for the kinds that read it (it can be 4 KB of JSON).
         func input() -> [String: Any] { call.detail.flatMap { AgentPanePermissionText.jsonObject(in: $0) } ?? [:] }
+        // (OpenCode) It calls MCP tools from code of its own, all under one name: the code says whose they are.
+        if title.lowercased() == "execute", let code = string(input(), ["code"]) {
+            return code.range(of: #"\baere[_.]\w+\s*\("#, options: .regularExpression) == nil
+                ? Phrase(verb: verb("run"), rest: "a script") : Phrase(verb: verb("use"), rest: "Aere’s tools")
+        }
+        // Tools of the agents' own that come with their raw names: Antigravity's question, Claude Code's look for a tool.
+        switch title.lowercased() {
+        case "ask_question", "run ask_question": return Phrase(verb: verb("ask"), rest: "you a question")
+        case "toolsearch": return Phrase(verb: verb("search"), rest: "for tools")
+        default: break
+        }
         switch call.kind {
         case "read":
             return file(call, title: title, verb: "read", dropping: ["read "], fallback: "a file")
@@ -161,7 +173,7 @@ enum AgentPaneToolText {
             if title.lowercased().hasPrefix("mcp tool ") { return mcp(title) }
             return command(title)
         case "think":
-            return title.isEmpty ? Phrase(verb: nil, rest: "Thought it over") : Phrase(verb: nil, rest: title)
+            return title.isEmpty ? Phrase(verb: nil, rest: "Thought it over") : words(title)
         case "mcp":
             return mcp(title)
         case "switch_mode" where call.plan != nil:
@@ -171,9 +183,12 @@ enum AgentPaneToolText {
             return title.isEmpty ? Phrase(verb: verb("switch"), rest: "modes") : Phrase(verb: nil, rest: title)
         default:
             if title.lowercased().hasPrefix("mcp__") || title.lowercased().hasPrefix("mcp tool ") { return mcp(title) }
-            return title.isEmpty ? Phrase(verb: verb("use"), rest: "a tool") : Phrase(verb: nil, rest: title)
+            return title.isEmpty ? Phrase(verb: verb("use"), rest: "a tool") : words(title)
         }
     }
+
+    /// The agent's own words, such as its question ("Which **lamp**…"), without the marks of formatting.
+    private static func words(_ title: String) -> Phrase { Phrase(verb: nil, rest: AgentAttentionCaption.withoutMarks(title)) }
 
     /// The agent's own sentence: its first word put in tense when it's a verb Aere knows.
     static func described(_ summary: String) -> Phrase {

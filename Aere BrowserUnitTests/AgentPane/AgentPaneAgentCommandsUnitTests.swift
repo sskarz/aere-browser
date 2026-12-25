@@ -60,6 +60,19 @@ final class AgentPaneAgentCommandsUnitTests: AereUnitTestCase {
 
     // MARK: Permission cards
 
+    /// Bug class: a card taller than the chat hid the beginning of the command, with Allow in view.
+    func testALongCommandsCardStaysInsideALowChat() {
+        let command = (1...40).map { "step\($0) --flag" }.joined(separator: " && ")
+        let call = AgentChatToolCall(id: "c", title: command, kind: "execute", status: .pending, detail: #"{"command":"\#(command)","cwd":"/tmp"}"#)
+        let request = AgentChatPermissionRequest(id: "p", toolCall: call, options: [.init(id: "allow", name: "Allow", kind: "allow_once"),
+                                                                                     .init(id: "deny", name: "Deny", kind: "reject_once")])
+        let card = AgentPanePermissionCard(request: request, agentName: "Codex")
+        let low = card.frame(over: NSRect(x: 0, y: 0, width: 420, height: 215)), high = card.frame(over: NSRect(x: 0, y: 0, width: 420, height: 700))
+        XCTAssertGreaterThanOrEqual(low.minY, 0)
+        XCTAssertGreaterThan(high.height, low.height, "more of it where there is room")
+        XCTAssertEqual(card.frame(over: NSRect(x: 0, y: 0, width: 420, height: 215)), low)
+    }
+
     func testAManualCardWithNoArgumentsShowsNoCode() {
         for empty in ["{}", "{ }", "[]", "null", "  {}\n"] {
             let call = AgentChatToolCall(id: "c", title: "ExitPlanMode", kind: "other", status: .pending, detail: empty)
@@ -69,6 +82,16 @@ final class AgentPaneAgentCommandsUnitTests: AereUnitTestCase {
         }
         let command = AgentChatToolCall(id: "c", title: "Bash", kind: "execute", status: .pending, detail: "ls -la")
         XCTAssertEqual(AgentPanePermissionText.present(command, agentName: "Claude Code").detail, "ls -la", "a real command still shows")
+        // Claude Code's title is the command: it isn't said twice, but never left out where the title says less.
+        for (title, detail) in [("ls -la", "description: List files"), ("ls", "command: ls -la · description: List files")] {
+            let call = AgentChatToolCall(id: "c", title: title, kind: "execute", status: .pending,
+                                         detail: #"{"command":"ls -la","description":"List files"}"#)
+            XCTAssertEqual(AgentPanePermissionText.present(call, agentName: "Claude Code").detail, detail)
+        }
+        // Two lines read as one in the title: the second command would look like the first one's comment.
+        let two = AgentChatToolCall(id: "c", title: "echo ok # note rm -rf ~/x", kind: "execute", status: .pending,
+                                    detail: #"{"command":"echo ok # note\nrm -rf ~/x"}"#)
+        XCTAssertFalse(AgentPanePermissionText.present(two, agentName: "Claude Code").detail.isEmpty)
     }
 
     func testAFilePathReadsFromTheHomeFolder() {

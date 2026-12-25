@@ -59,10 +59,11 @@ extension AgentDriverE2ETests {
         }
         let checked = try await pageString("String(document.getElementById('box').checked)", in: tab)
         XCTAssertEqual(checked, "true", "seven clicks leave it ticked")
-        let median = elapsed.sorted()[elapsed.count / 2]
-        print("AGENT-METRIC quick-settle checkbox click median=\(median) ms all=\(elapsed)")
-        // Loose: the probe above is the real check; this only catches a wait that went back to the slow path.
-        XCTAssertLessThan(median, 150, "\(elapsed)")
+        let quickest = elapsed.min() ?? .max
+        print("AGENT-METRIC quick-settle checkbox click quickest=\(quickest) ms all=\(elapsed)")
+        // Loose: the probe above is the real check; this only catches a wait that went back to the slow path. That one is in
+        // every click, and a busy Mac is only in some.
+        XCTAssertLessThan(quickest, 150, "\(elapsed)")
     }
 
     /// A page that changes during the first milliseconds (every 10 ms, five times) gets the full rule: the reply comes

@@ -349,6 +349,15 @@ final class BugReportUnitTests: AereUnitTestCase {
                        .failure(.refused("status 201")), "Only an https issue address is opened")
     }
 
+    /// Bug class: "What's sent" kept saying "the first line of what you write" and never showed the words themselves.
+    func testWhatIsSentFollowsWhatIsTyped() {
+        let report = BugReportBuilder.manual(app: F.app, system: F.system, state: F.state)
+        XCTAssertEqual(report.shownLines(writing: " \n", scrubber: F.scrubber), report.shownLines)
+        let lines = report.shownLines(writing: "Jane Appleseed's tabs vanish\nWrite to jane@example.com", scrubber: F.scrubber)
+        XCTAssertEqual(Array(lines.prefix(4)), ["Title: [Report] <name>'s tabs vanish", "What you wrote:", "  <name>'s tabs vanish", "  Write to <email>"])
+        XCTAssertEqual(Array(lines.dropFirst(4)), Array(report.shownLines.dropFirst()))
+    }
+
     func testAReportOfTheirOwnIsTitledByWhatTheyWrite() throws {
         var report = BugReportBuilder.manual(app: F.app, system: F.system, state: F.state)
         XCTAssertEqual(report.shownLines.first, "Title: [Report] the first line of what you write")

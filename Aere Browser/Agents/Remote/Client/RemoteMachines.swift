@@ -173,7 +173,10 @@ final class RemoteMachines {
             links.values.forEach { $0.close() }
             let hadAny = !links.isEmpty
             links = [:]
-            observers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
+            observers.forEach {
+                NSWorkspace.shared.notificationCenter.removeObserver($0)
+                NotificationCenter.default.removeObserver($0)
+            }
             observers = []
             network?.cancel()
             network = nil
@@ -206,6 +209,12 @@ final class RemoteMachines {
                 MainActor.assumeIsolated {
                     RemoteMachines.shared.links.values.forEach { $0.sleep() }
                     RemoteDirectCenter.shared.closeAll()
+                }
+            },
+            // macOS says nothing when its switch for the local network was turned on, so a Mac's row kept asking for it.
+            NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated {
+                    for link in RemoteMachines.shared.links.values where link.state == .trouble(.localNetworkOff) { link.connect() }
                 }
             },
         ]

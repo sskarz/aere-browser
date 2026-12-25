@@ -1637,6 +1637,12 @@ final class Workspace {
 
     /// Folders whose `restoreDeleted` is running (it awaits the store before it puts anything back).
     private var restoringFolders: Set<UUID> = []
+    /// What only this Mac had in a Space that another Mac deleted, for Put It Back (until Aere quits).
+    private struct SyncKeptThings {
+        var pinned: [DeletedItem] = []
+        var today: [UUID] = []
+    }
+    private var syncKept: [UUID: SyncKeptThings] = [:]
     /// `restoreDeleted` is at work on it.
     func isRestoring(_ id: UUID) -> Bool { restoringFolders.contains(id) }
 
@@ -1833,8 +1839,11 @@ final class Workspace {
                 switch taken[record.id] {
                 case .tab:
                     break  // the snapshot's record has its pinned address and back/forward list
-                case .easel(_, let stored):
+                case .easel(_, var stored):
+                    // (Review) Its row says its Space again: it lost it in the archive when that Space moved to another profile.
+                    stored.spaceID = record.spaceID
                     easels[record.id] = stored
+                    if let spaceID = record.spaceID { store?.moveEasel(record.id, to: spaceID) }
                     if stored.damagedDocument != nil { easelDamage[record.id] = EaselDamage() }
                 case .note(_, let stored):
                     noteStored[record.id] = stored
@@ -1845,7 +1854,8 @@ final class Workspace {
                 }
             } else if archivedSince.contains(record.id) {
                 continue
-            } else if let easel = row.easel {
+            } else if var easel = row.easel {
+                easel.spaceID = record.spaceID
                 easels[record.id] = easel
             } else if let note = row.note {
                 noteStored[record.id] = note
@@ -2701,7 +2711,7 @@ final class Workspace {
             stored.spaceID = space.id
             easels[id] = stored
             if stored.damagedDocument != nil { easelDamage[id] = EaselDamage() }
-            store.saveEasel(stored)
+            store.moveEasel(id, to: space.id)
             placeToday(item, after: nil, in: space)
             notify()
             return item
@@ -3645,13 +3655,35 @@ extension Workspace {
     @discardableResult
     func syncRemoveSpace(_ id: UUID) -> Bool {
         guard let space = space(id), visibleSpaces.count > 1 else { return false }
+        var kept = SyncKeptThings()
         performBatch {
-            for item in items.values where item.spaceID == id && item.kind != .folder && !liveFolders.isLiveItem(item.id) {
-                if item.section == .today { archive(item.id) } else { delete(item.id) }
+            for item in items.values.sorted(by: { $0.sortOrder < $1.sortOrder })
+                where item.spaceID == id && item.kind != .folder && !liveFolders.isLiveItem(item.id) {
+                if item.section == .today {
+                    if item.dataProfileID == nil { kept.today.append(item.id) }
+                    archive(item.id)
+                } else {
+                    let isSynced = item.kind == .tab
+                    if let deleted = delete(item.id), !isSynced { kept.pinned.append(deleted) }
+                }
             }
             try? deleteSpace(space.id)
         }
-        return self.space(id) == nil
+        let isGone = self.space(id) == nil
+        if isGone { syncKept[id] = kept }
+        return isGone
+    }
+
+    /// Put It Back, once the Space is here again: its Today list, notes and Sketchbooks, which iCloud never had. What was taken
+    /// out of the Library since, or is too old, stays as it is.
+    func syncPutBackOwnThings(in id: UUID) async {
+        guard space(id) != nil, let kept = syncKept.removeValue(forKey: id) else { return }
+        for deleted in kept.pinned { await restoreDeleted(deleted) }
+        // Each goes to the top of Today, so the first one goes last.
+        for item in kept.today.reversed() {
+            guard let space = space(id) else { return }
+            _ = await restoreArchived(item, into: space)
+        }
     }
 }
 

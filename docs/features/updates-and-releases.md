@@ -38,7 +38,7 @@ Sparkle's standard windows are gone. `AereUpdater` now creates `SPUUpdater(hostB
 | `installing` | "Updating Aere…" with the working mark | — | — |
 | `checking` (Check for Updates…) | "Looking for updates…" with the working mark | × | × → cancellation |
 | `upToDate` | "You're up to date" + this version, a tick; hides after 4 s | × | acknowledgement |
-| `failed(message)` | "Couldn't update" + one line (network errors: "Aere couldn't reach the update server…") | × | acknowledgement |
+| `failed(message)` | "Couldn't update" + one line that says what went wrong; a check you asked for has tried a second time by then (lesson 2411) | × | acknowledgement |
 
 Restart answers whichever question is pending: the delegate's `updater(_:willInstallUpdateOnQuit:immediateInstallationBlock:)` (returns true: the usual path, a scheduled check with automatic install on downloaded in the background) runs the immediate block; `showReady(toInstallAndRelaunch:)` gets `.install`; a `showUpdateFound` whose stage is already downloaded gets `.install` and the following relaunch question is answered `.install` without asking again. Later leaves a downloaded update to install at quit. A failure of a check nobody asked for is acknowledged silently; an information-only item is dismissed. `Offer.name` turns the appcast title "Aere Browser 1.0.0 (v1.0.0-beta.6)" into "Beta 6" (else the short version); `Offer.firstLine` takes the notes' first non-empty line without Markdown / HTML / a leading "Beta 6:" label, ≤ 110 characters.
 

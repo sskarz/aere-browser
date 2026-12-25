@@ -177,6 +177,30 @@ extension AgentSafetyE2ETests {
         XCTAssertEqual(tab.state.title, "Safety Home", "the page is untouched")
     }
 
+    /// Bug class (#2415): a project's thread that woke while its window showed a Space of another profile got that profile's logins.
+    func testAChatsSessionUsesItsOwnProfileWhateverTheWindowShows() async throws {
+        _ = realRig()
+        let settings = AereSettings.shared, was = settings.agentsUseSignedInSessions
+        settings.setAgentsUseSignedInSessions(true, consentAt: Date())
+        defer { settings.setAgentsUseSignedInSessions(was, consentAt: was ? Date() : nil) }
+        let browser = try self.browser, own = browser.currentSpace
+        let work = try workspace.createProfileWithSpace(name: "Work").space
+        browser.switchToSpace(work.id)
+        XCTAssertEqual(browser.currentSpace.profileID, work.profileID)
+        func profile(_ wanted: UUID?) async throws -> AgentSession {
+            let handle = try await AgentSessionManager.shared.openSession(for: .test("Pane Agent"), homeWindow: browser, profileID: wanted)
+            return try XCTUnwrap(handle as? AgentSession)
+        }
+        let chats = try await profile(own.profileID)
+        XCTAssertEqual(chats.profileID, own.profileID)
+        XCTAssertTrue(chats.usesSignedInSessions)
+        let new = try await profile(nil)
+        XCTAssertEqual(new.profileID, work.profileID, "a new chat: the one the window shows")
+        let gone = try await profile(UUID())
+        XCTAssertFalse(gone.usesSignedInSessions, "its profile was deleted: nobody's logins")
+        for session in [chats, new, gone] { AgentSessionManager.shared.closeSession(session.id) }
+    }
+
     /// The same for a session from outside (no home window, its own tabs in the Agents Space): the lent tab stays open.
     func testEndingAnOutsideSessionLeavesALentTabOpen() async throws {
         _ = realRig()

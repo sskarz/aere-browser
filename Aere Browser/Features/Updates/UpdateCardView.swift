@@ -75,8 +75,9 @@ final class UpdateCardView: FlippedDrawnView {
         ScribbleLabels.identify(titleLabel, "aere.updateCard.title")
         ScribbleLabels.identify(noteLabel, "aere.updateCard.note")
         ScribbleLabels.identify(percentLabel, "aere.updateCard.progress")
+        titleLabel.lineBreakMode = .byTruncatingTail
         noteLabel.lineBreakMode = .byWordWrapping
-        noteLabel.maximumNumberOfLines = 2
+        noteLabel.maximumNumberOfLines = 3
         noteLabel.cell?.truncatesLastVisibleLine = true
         for view: NSView in [titleLabel, noteLabel, percentLabel, primaryButton, laterButton, closeButton] { addSubview(view) }
         isHidden = true
@@ -131,6 +132,8 @@ final class UpdateCardView: FlippedDrawnView {
         }
         titleLabel.stringValue = title
         noteLabel.stringValue = note
+        titleLabel.toolTip = title.isEmpty ? nil : title
+        noteLabel.toolTip = note.isEmpty ? nil : note
         noteLabel.isHidden = note.isEmpty
         primaryButton.isHidden = primary == nil
         if let primary {
@@ -187,7 +190,7 @@ final class UpdateCardView: FlippedDrawnView {
         var height: CGFloat = 12 + 20
         if !noteLabel.isHidden {
             noteLabel.preferredMaxLayoutWidth = textWidth
-            height += 2 + min(noteLabel.fittingSize.height, 32)
+            height += 2 + min(noteLabel.fittingSize.height, noteLimit)
         }
         if showsProgress { height += 22 }
         if !primaryButton.isHidden { height += 10 + 28 }
@@ -196,6 +199,17 @@ final class UpdateCardView: FlippedDrawnView {
     }
 
     private static let textX: CGFloat = 60
+    /// Two lines; three for what went wrong, which is no use without its end.
+    private var noteLimit: CGFloat { if case .failed = phase { 48 } else { 32 } }
+
+    /// The title as large as fits on its line beside the ×.
+    private func fitTitle(_ width: CGFloat) {
+        var size: CGFloat = 15
+        func font() -> NSFont { AereTheme.nsTitleFont(size: size) }
+        // (The label's own margins are 2 pt a side.)
+        while size > 11, (titleLabel.stringValue as NSString).size(withAttributes: [.font: font()]).width + 4 > width { size -= 0.5 }
+        if titleLabel.font != font() { titleLabel.font = font() }
+    }
 
     override func layout() {
         super.layout()
@@ -203,12 +217,13 @@ final class UpdateCardView: FlippedDrawnView {
         let face = NSRect(x: 0, y: 0, width: bounds.width - off, height: bounds.height - off)
         let textWidth = face.width - Self.textX - (closeButton.isHidden ? 12 : 34)
         var y: CGFloat = 11
+        fitTitle(textWidth)
         let titleHeight = titleLabel.fittingSize.height
         titleLabel.frame = NSRect(x: Self.textX, y: y, width: textWidth, height: titleHeight)
         y += 21
         if !noteLabel.isHidden {
             noteLabel.preferredMaxLayoutWidth = textWidth
-            let height = min(noteLabel.fittingSize.height, 32)
+            let height = min(noteLabel.fittingSize.height, noteLimit)
             noteLabel.frame = NSRect(x: Self.textX, y: y + 1, width: textWidth, height: height)
             y += 2 + height
         }

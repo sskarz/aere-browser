@@ -189,6 +189,8 @@ extension AgentPaneE2ETests {
         let (controller, window) = try paneWindow()
         let client = try await paneOpenChat(rig, in: controller, window: window)
         let pane = try paneView(controller)
+        let logins = UUID()  // (#2415) that chat's profile; the window shows another
+        AgentChatProfiles.set(logins, of: "s-2", kind: .claude)
         window.layoutIfNeeded()
         XCTAssertFalse(pane.historyButton.isHidden, "the agent lists its chats, so the history button shows")
 
@@ -221,6 +223,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(text.contains("the login is broken"), text)
         XCTAssertTrue(text.contains("Found it in auth.js"), text)
         XCTAssertEqual(AgentPaneLastChat.load()?.sessionID, "s-2")
+        XCTAssertEqual(controller.agentPaneController.chat?.profileID, logins, "not the window's logins")
     }
 
     /// (Fix: endless "Asking Antigravity for its chats…") An agent that never answers the list: the menu says so after

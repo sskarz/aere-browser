@@ -159,6 +159,26 @@ extension AgentPaneE2ETests {
 
     // MARK: Flip side
 
+    /// Bug class (#2416): with the Tabs | Agents switch above the list, every drop in Pinned landed about a row too low, so
+    /// nothing could go into a folder by pointing at it.
+    func testADropInPinnedLandsWhereThePointerIsBelowTheSwitch() async throws {
+        _ = paneRig()
+        let (controller, window) = try paneWindow()
+        let space = controller.currentSpace
+        let first = controller.workspace.newFolder(in: space, name: "First")
+        let second = controller.workspace.newFolder(in: space, name: "Second")
+        paneMakeProject(controller, space.id, folder: try makePlainFolder("drop-site"))
+        controller.setProjectSide(.tabs)  // a Space without tabs of its own opens on its Agents side
+        let sidebar = controller.rootView.sidebar
+        _ = await waitUntil(timeout: 3) { sidebar.pinnedRows.count == 2 && !sidebar.projectSection.isHidden }
+        window.layoutIfNeeded()
+        XCTAssertGreaterThan(sidebar.pinnedSection.frame.minY, 0, "the switch is above it")
+        for (row, folder) in zip(sidebar.pinnedRows, [first, second].sorted { $0.sortOrder < $1.sortOrder }) {
+            let middle = row.convert(NSPoint(x: row.bounds.midX, y: row.bounds.midY), to: nil)
+            XCTAssertEqual(sidebar.dropTarget(atWindowPoint: middle)?.0, .intoFolder(folder.id, index: nil), folder.title)
+        }
+    }
+
     func testTheSwitchFlipsBetweenTabsAndAgentsAndEachSpaceRemembers() async throws {
         _ = paneRig()
         let folder = try makePlainFolder("flip-site")

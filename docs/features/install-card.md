@@ -28,7 +28,7 @@ Shown before anything else at launch; the browser (and first-run onboarding) sta
 | When | Card |
 | --- | --- |
 | Opened from the disk image (`InstallLocation.current` = `.diskImage`, also through App Translocation) | "Aere is still on the disk image": Not now / Move to Applications |
-| Move to Applications | bar fills while `InstallMover.copy` copies under a temporary name next to `/Applications/Aere Browser.app`, drops the quarantine flag, then trashes an older copy and swaps the new one in (a failed copy leaves the old app alone), then a shell waits for this process to quit, ejects the disk image and opens the copy with `--installed-from-disk-image`. A newer build of Aere already there (an old disk image opened after an update) is kept: nothing is copied, the hand-over opens it |
+| Move to Applications | bar fills while `InstallMover.copy` copies under a temporary name next to `/Applications/Aere Browser.app`, drops the quarantine flag, then swaps the new one in and trashes the older copy last (a failed step puts the old app back), then a shell waits for this process to quit, ejects the disk image and opens the copy with `--installed-from-disk-image`. A newer build of Aere already there (an old disk image opened after an update) is kept: nothing is copied, the hand-over opens it |
 | The copy opened with `--installed-from-disk-image` | "Aere is in Applications": ink ring + red tick draw in, a burst of ink marks, Let's go |
 | First launch from an Applications folder with no database yet | "Aere is installed" (same drawing); "Put away the disk image" when a mounted read-only volume still holds Aere |
 | Copy failed (no permission, another Aere open from Applications, other) | "Aere couldn't move itself": Not now / Show the disk image |

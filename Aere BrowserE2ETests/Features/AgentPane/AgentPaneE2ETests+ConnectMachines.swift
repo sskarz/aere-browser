@@ -616,7 +616,7 @@ extension AgentPaneE2ETests {
             (.hostNeedsUpdate, "Studio needs a newer Aere", "Try Again"),
             (.thisMacNeedsUpdate, "This Mac needs a newer Aere", "Update Aere\u{2026}"),
             (.localNetworkOff, "macOS doesn\u{2019}t let Aere look for your Macs", "Open System Settings"),
-            (.offline, "This Mac is offline", nil),
+            (.offline, "This Mac is offline", "Try Again"),
         ]
         func expect(_ title: String, _ button: String?, _ what: String) async {
             _ = await waitUntil(timeout: 5) { page.problemRow?.name == title }

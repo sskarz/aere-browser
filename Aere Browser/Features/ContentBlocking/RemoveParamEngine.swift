@@ -184,7 +184,7 @@ nonisolated enum RemoveParamEngine {
             if let regexPattern = rule.urlRegexPattern {
                 let options: NSRegularExpression.Options = rule.matchCase ? [] : [.caseInsensitive]
                 guard let regex = FilterRegexCache.regex(regexPattern, options: options),
-                      regex.firstMatch(in: absolute, range: NSRange(absolute.startIndex..., in: absolute)) != nil else {
+                      FilterRegexCache.matches(regex, absolute) == true else {
                     continue
                 }
             }
@@ -268,7 +268,7 @@ nonisolated enum RemoveParamEngine {
             } else {
                 target = name
             }
-            let hit = regex.firstMatch(in: target, range: NSRange(target.startIndex..., in: target)) != nil
+            guard let hit = FilterRegexCache.matches(regex, target) else { return false }
             return negated ? !hit : hit
         }
     }

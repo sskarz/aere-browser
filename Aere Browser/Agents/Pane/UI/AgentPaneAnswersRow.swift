@@ -23,6 +23,7 @@ final class AgentPaneAnswersRow: AgentPaneRowView {
     private static let pad: CGFloat = 12
     private static let textX: CGFloat = 36
     private static let headHeight: CGFloat = 36
+    private static let shortTopic = 40
 
     override init(entry: AgentPaneEntry) {
         super.init(entry: entry)
@@ -59,7 +60,7 @@ final class AgentPaneAnswersRow: AgentPaneRowView {
         lines = isFolded ? [] : answers.map { answered in
             let topic = AgentPaneRowView.label(answered.topic, font: AereTheme.nsBodyFont(size: 12.5), swatch: .inkSecondary, selectable: false)
             let isGiven = !answered.isSkipped && !answered.words.isEmpty
-            let answer = AgentPaneRowView.label(answered.line, font: AereTheme.nsBodyFont(size: 12.5, weight: .medium),
+            let answer = AgentPaneRowView.label(AgentAttentionCaption.withoutMarks(answered.line), font: AereTheme.nsBodyFont(size: 12.5, weight: .medium),
                                                 swatch: isGiven ? .ink : .inkSecondary)
             addSubview(topic)
             addSubview(answer)
@@ -97,9 +98,9 @@ final class AgentPaneAnswersRow: AgentPaneRowView {
             foldButton.frame = NSRect(x: 0, y: 0, width: width, height: Self.headHeight)
         }
         guard !lines.isEmpty else { return Self.headHeight }
-        // The topic beside its answer, or above it in a narrow pane.
+        // The topic beside its answer; above it in a narrow pane, or when it is a whole question (it had no short name).
         let inner = max(60, width - Self.textX - Self.pad)
-        let isWide = inner >= 320
+        let isWide = inner >= 320 && lines.allSatisfy { $0.topic.stringValue.count <= Self.shortTopic }
         let topicWidth = isWide ? min(150, floor(inner * 0.34)) : inner
         let answerX = Self.textX + (isWide ? topicWidth + 12 : 0)
         let answerWidth = isWide ? inner - topicWidth - 12 : inner

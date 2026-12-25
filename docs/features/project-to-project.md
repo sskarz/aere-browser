@@ -55,9 +55,9 @@ adding overhead to the tooling?" A project's coordinator can now write to the co
 - **Same profile, this Mac, not archived.** Projects of another profile aren't named either.
 - **A project nobody has written in** has no coordinator yet; another agent doesn't start one. One asleep since Aere
   restarted is woken, except when its agent was changed meanwhile: that one starts when the person opens the project.
-- **Woken only in a window that shows its own profile**, because a chat browses with the profile its window shows when it
-  starts. With no such window the sender is told to ask the person to open that project. (Waking a thread of the same
-  project has no such check yet.)
+- **Woken only in a window that shows its own profile**, so that the person sees where it works. With no such window the
+  sender is told to ask the person to open that project. Whatever the window shows, a project's chat browses with its
+  project's profile (lesson 2415).
 - **If a woken agent can't start**, its message is lost. The sender is told that it was asleep, and what to do if nothing
   comes back.
 
