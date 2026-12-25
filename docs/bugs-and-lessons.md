@@ -6701,6 +6701,6 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Symptom:** Scrolled far down the chats, ⌘J to Tabs and ⌘J back showed the list's top.
 - **Root Cause:** Both sides share one scroll view. The shorter Tabs list pulled it up, and nothing remembered where the chats were. `SidebarView.apply` also scrolled to the selected tab's row while that row was hidden on the Agents side.
 - **Files / Symbols:** `SidebarView.apply`, `listPlace(for:)`, `scrollList(to:)`.
-- **Fix / Mitigation:** Each side's place is kept while the Space stays the same, and only the Tabs side scrolls to the selected tab.
+- **Fix / Mitigation:** Each side's place is kept while the Space stays the same, and only the Tabs side scrolls to the selected tab. Another Space's chats start at the top.
 - **Verification:** `testTheChatListKeepsItsPlaceWhileTabsAreInFront`.
 - **Lesson:** Two lists in one scroll view need a place each.

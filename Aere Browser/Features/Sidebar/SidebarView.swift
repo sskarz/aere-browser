@@ -717,11 +717,11 @@ final class SidebarView: FlippedDrawnView {
     /// Where Tabs and Agents were scrolled to in the Space shown.
     private var listPlaces: [ProjectSide: CGFloat] = [:]
 
-    /// Keeps where the list is when `next` shows its other side; where that side was left (nil: the same side stays).
+    /// Keeps where the list is when `next` shows its other side; where that side was left (nil: the list stays put).
     private func listPlace(for next: SidebarContent) -> CGFloat? {
         guard content.currentSpaceID == next.currentSpaceID else {
             listPlaces = [:]
-            return nil
+            return next.project?.side == .agents ? 0 : nil  // its chats from the top, as the slide's preview shows them
         }
         guard let old = content.project?.side, let new = next.project?.side, old != new else { return nil }
         listPlaces[old] = scrollView.contentView.bounds.minY

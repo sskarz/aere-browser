@@ -159,9 +159,17 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(clip.bounds.minY, 900, accuracy: 1)
         XCTAssertTrue(section.chatRows.contains { !$0.visibleRect.isEmpty }, "with its rows there")
 
-        // A change to the list leaves it where it is, whatever tab is selected behind it.
-        controller.reloadSidebar()
+        // A tab selected behind the list doesn't pull it to that tab's hidden row.
+        var content = sidebar.content
+        content.selectedID = try XCTUnwrap(sidebar.rows.first).tab.id
+        sidebar.apply(content)
         XCTAssertEqual(clip.bounds.minY, 900, accuracy: 1)
+
+        // Another Space's chats start at the top.
+        content.currentSpaceID = UUID()
+        sidebar.apply(content)
+        XCTAssertEqual(clip.bounds.minY, 0, accuracy: 1)
+        controller.reloadSidebar()
     }
 
     func testCloseChatOnARowTakesChatsOutOfTheList() async throws {
