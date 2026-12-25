@@ -135,6 +135,7 @@ extension AgentPaneE2ETests {
     func testTheChatListKeepsItsPlaceWhileTabsAreInFront() async throws {
         _ = paneRig()
         let (controller, window) = try paneWindow()
+        _ = try await openTabAndWait(fixtureURL("/pane/page"))
         plainAgentsSide(controller)
         for index in 0..<80 {
             var chat = AgentPaneLastChat(kind: .claude, sessionID: "old-\(index)", cwd: nil, title: "Chat \(index)")

@@ -228,6 +228,42 @@ extension BrowserShellE2ETests {
         downloads.clearInactive()
     }
 
+    /// (Owner 2026-12-24) A file nobody asked for: the page starts it itself, by a timer. Aere asks, once for all of them.
+    func testADownloadThePageStartsItselfAsksFirst() async throws {
+        relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        registerDownloadTypeRoutes()
+        fixtureServer.registerRoute("/dl/pushy") { _ in
+            .html("""
+            <!doctype html><title>Pushy</title><a id="a" download="table.csv" href="data:text/csv,a%2Cb">csv</a>
+            <script>
+              setTimeout(() => { location.href = '/dl/setup.dmg'; }, 300);
+              setTimeout(() => document.getElementById('a').click(), 900);
+            </script>
+            """)
+        }
+        let downloads = try browser.engine.downloads
+        let count = downloads.items.count
+        let tab = try await openTabAndWait(fixtureURL("/dl/pushy"))
+        var asked = await waitUntil { tab.state.pendingPrompt != nil }
+        XCTAssertTrue(asked)
+        XCTAssertEqual(tab.state.pendingPrompt?.kind, .permission)
+        XCTAssertEqual(tab.state.pendingPrompt?.title, "Download “setup.dmg”?")
+        try await Task.sleep(for: .milliseconds(1200))
+        tab.state.pendingPrompt?.resolve(accepted: false, answered: true)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertNil(tab.state.pendingPrompt, "one question for both")
+        XCTAssertFalse(downloads.items.dropFirst(count).contains { $0.status == .finished })
+        XCTAssertEqual(tab.state.title, "Pushy")
+
+        let before = downloads.items.count
+        tab.load(fixtureURL("/dl/pushy"))
+        asked = await waitUntil { tab.state.pendingPrompt != nil }
+        XCTAssertTrue(asked, "a new visit asks again")
+        tab.state.pendingPrompt?.resolve(accepted: true, answered: true)
+        _ = await finishedDownload(after: before, in: downloads, "allowed")
+        downloads.clearInactive()
+    }
+
     /// The name rules on their own (no WebKit): data: / blob: files WebKit calls "Unknown", and missing extensions.
     func testDownloadFilenameForInlineFilesAndMissingExtensions() throws {
         func response(_ mime: String?, _ url: String) -> URLResponse {

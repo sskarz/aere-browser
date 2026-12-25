@@ -61,7 +61,7 @@ final class AgentsOnboardingRow: NSObject, OnboardingExtraRow {
 final class AgentsOnboardingRowView: NSView {
     let toggle: ScribbleToggle
     let label = ScribbleLabels.body("Use your coding agents in Aere", size: 13, swatch: .ink, weight: .medium)
-    let note = ScribbleLabels.body("Next, Aere finds the agents on this Mac and sets them up. They only get the sites you allow.",
+    let note = ScribbleLabels.body("They only get the sites you allow.",
                                    size: 12, swatch: .inkSecondary)
 
     override init(frame frameRect: NSRect) {

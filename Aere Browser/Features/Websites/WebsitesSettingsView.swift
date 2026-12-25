@@ -136,9 +136,8 @@ final class WebsiteAnswerRowView: KeyedItemView {
 final class WebsitesSettingsView: ScribbleDrawnView, AereSettingsPage, NSTextFieldDelegate {
     /// The open website (the list is under the window's own title).
     private let titleLabel = ScribbleLabels.title("Websites", size: 18)
-    private let hintLabel = ScribbleLabels.body("What Aere remembers about each website: the answers you gave it and the data it keeps.", size: 12, swatch: .settingsInkSecondary)
     private let profilePicker = ScribbleMenuButton(identifier: "aere.websites.profile", title: "")
-    let searchBox = ScribbleFieldBox(identifier: "aere.websites.search", placeholder: "Search by site, or by what it may do")
+    let searchBox = ScribbleFieldBox(identifier: "aere.websites.search", placeholder: "Search sites or permissions")
     private let siteScroll = NSScrollView()
     private let siteList = SettingsListDocumentView()
     private let siteKeys = KeyedItemList(markIdentifier: "aere.websites.focusMark")
@@ -172,7 +171,6 @@ final class WebsitesSettingsView: ScribbleDrawnView, AereSettingsPage, NSTextFie
         ScribbleLabels.identify(noteLabel, "aere.websites.note")
         noteLabel.lineBreakMode = .byWordWrapping
         noteLabel.maximumNumberOfLines = 2
-        hintLabel.lineBreakMode = .byTruncatingTail
         backButton = .make("‹ All Websites", identifier: "aere.websites.back", target: self, action: #selector(backClicked))
         forgetButton = .make("Forget This Site…", identifier: "aere.websites.forget", target: self, action: #selector(forgetClicked))
         [backButton, forgetButton].forEach { $0.look = .flat }
@@ -190,7 +188,7 @@ final class WebsitesSettingsView: ScribbleDrawnView, AereSettingsPage, NSTextFie
         }
         siteKeys.onLeaveTop = { [weak self] in self?.window?.makeFirstResponder(self?.searchBox.field) }
         answerKeys.onEscape = { [weak self] in self?.backClicked() }
-        [titleLabel, hintLabel, profilePicker, searchBox, siteScroll, noteLabel, backButton, answerScroll, forgetButton].forEach(addSubview)
+        [titleLabel, profilePicker, searchBox, siteScroll, noteLabel, backButton, answerScroll, forgetButton].forEach(addSubview)
         observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] note in
             let window = note.object as? NSWindow
             MainActor.assumeIsolated {
@@ -415,7 +413,7 @@ final class WebsitesSettingsView: ScribbleDrawnView, AereSettingsPage, NSTextFie
         let isOpen = openSite != nil
         if !isOpen { titleLabel.stringValue = "Websites" }
         titleLabel.isHidden = !isOpen
-        [hintLabel, searchBox, siteScroll].forEach { $0.isHidden = isOpen }
+        [searchBox, siteScroll].forEach { $0.isHidden = isOpen }
         [backButton, answerScroll, forgetButton].forEach { $0.isHidden = !isOpen }
         if isOpen { noteLabel.stringValue = answerRows.isEmpty ? "Nothing is remembered about this website any more." : "" }
         if isOpen { profilePicker.isHidden = true }
@@ -435,8 +433,7 @@ final class WebsitesSettingsView: ScribbleDrawnView, AereSettingsPage, NSTextFie
         } else {
             let picker = profilePicker.isHidden ? NSSize.zero : profilePicker.intrinsicContentSize
             profilePicker.frame = NSRect(x: bounds.width - x - picker.width, y: 0, width: picker.width, height: buttonHeight)
-            hintLabel.frame = NSRect(x: x + 3, y: (buttonHeight - 17) / 2, width: width - 6 - (picker.width > 0 ? picker.width + 12 : 0), height: 17)
-            searchBox.frame = NSRect(x: x, y: buttonHeight + 6, width: width, height: 36)
+            searchBox.frame = NSRect(x: x, y: profilePicker.isHidden ? 0 : buttonHeight + 6, width: width, height: 36)
             y = searchBox.frame.maxY + 12
         }
         let noteHeight: CGFloat = noteLabel.stringValue.isEmpty ? 0 : 24

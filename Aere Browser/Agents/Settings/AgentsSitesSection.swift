@@ -69,7 +69,7 @@ final class AgentsSitesSection: AgentsSectionView, NSTextFieldDelegate {
     /// Rows drawn at most (a source with tens of thousands of grants must not build tens of thousands of views).
     static let maxRows = 200
     let unavailableLabel = ScribbleLabels.body("Site grants aren't available in this build.", size: 12, swatch: .settingsInkSecondary)
-    let emptyLabel = ScribbleLabels.body("No sites yet. An agent asks first; you can also add one here.", size: 12, swatch: .settingsInkSecondary)
+    let emptyLabel = ScribbleLabels.body("No sites yet.", size: 12, swatch: .settingsInkSecondary)
     let moreLabel = ScribbleLabels.body("", size: 12, swatch: .settingsInkSecondary)
     let addField = ScribbleFieldBox(identifier: "aere.settings.agents.grantAddField", placeholder: "example.com")
     let addLevel = ScribbleMenuButton.popUp(identifier: "aere.settings.agents.grantAddLevel", title: "Read",

@@ -242,7 +242,7 @@ struct InstallCardView: View {
             VStack(spacing: 12) {
                 appIcon
                 title("Aere is still on the disk image")
-                bodyText("Move it to Applications so it stays after you eject the disk image and keeps getting updates.")
+                bodyText("Move it to Applications to keep it and get updates.")
                 HStack(spacing: 10) {
                     ScribbleActionButton(title: "Not now", identifier: "aere.install.later", action: { model.onLater() })
                     ScribbleActionButton(title: "Move to Applications", identifier: "aere.install.move", style: .primary,
@@ -380,7 +380,7 @@ private struct InstallCelebration: View {
 
     private var message: String {
         if model.leftoverDiskImage != nil { return "All set. You can put the disk image away now." }
-        if model.justMoved { return "All set. The disk image was put away, and Aere keeps itself up to date." }
+        if model.justMoved { return "All set." }
         return "All set. Let’s make it yours."
     }
 

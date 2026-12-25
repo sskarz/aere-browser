@@ -9,20 +9,19 @@ its note, then four blocks. Developer tools and Cursor are gone.
 
 ### The four blocks
 
-1. **Your agents** (`AgentsConnectSection`, `aere.settings.agents.connect`). The subtitle
-   `aere.settings.agents.connectSubtitle` reads "New chats start with the one you used last". There is one row per agent
+1. **Your agents** (`AgentsConnectSection`, `aere.settings.agents.connect`). There is one row per agent
    of the roster, in this order: Claude Code, Codex, Antigravity, GitHub Copilot and OpenCode. Each row has its logo, a
    plain-words status and its sign-in:
-   - Claude Code: "✓ Ready · signs itself in — Uses your Claude plan".
-   - Codex: "✓ Ready · signs in with ChatGPT", with the ChatGPT line under it (`AgentAccountsSectionView`): "ChatGPT plan ·
+   - Claude Code: "✓ Ready · your Claude plan".
+   - Codex: "✓ Ready · your ChatGPT sign-in", with the ChatGPT line under it (`AgentAccountsSectionView`): "ChatGPT plan ·
      Signed in as … · Sign Out".
-   - Antigravity: "✓ Ready — Uses your Google account".
-   - GitHub Copilot: "✓ Ready — Uses your GitHub account".
-   - OpenCode: "✓ Ready · uses the keys below — N services". N is the number of rows in "Your own keys"; with no rows it
-     reads "none added yet".
+   - Antigravity: "✓ Ready · your Google account".
+   - GitHub Copilot: "✓ Ready · your GitHub account".
+   - OpenCode: "✓ Ready · your keys below · N services". N is the number of rows in "Your own keys"; with no rows it
+     reads "none yet".
    - An agent that isn't on this Mac says "Not on this Mac yet" and has a **Set it up** button, which runs the same
-     one-press setup as the Agent pane. An agent that is here but not set up says "On this Mac · needs a one-time setup"
-     or "On this Mac · not connected to Aere yet".
+     one-press setup as the Agent pane. An agent that is here but not set up says "Needs a one-time setup"
+     or "Not connected yet".
    - **Connecting** has no preview card. A press is the go-ahead, and it also installs Aere's skill. In the Release app a
      connected agent without the skill gets it by itself, once per launch (`installMissingSkills`). When Agents are turned
      off or the connector is replaced while connecting, nothing is written ("Settings changed while connecting …").
@@ -37,7 +36,7 @@ its note, then four blocks. Developer tools and Cursor are gone.
    Settings uses its own longer words for each state.
 
 2. **Your own keys** (`AgentKeysSectionView`, `aere.settings.agents.keys`, file `Settings/Accounts/AgentKeysSection.swift`).
-   The note reads "Optional. Only for agents that use them (today, OpenCode). Keys stay in your Mac's Keychain." It sits
+   The note reads "For OpenCode. Kept in your Keychain." It sits
    next to the **+ Add a service** menu (`.keys.add`). The table has these columns: Service · Key or address · Used by ·
    Status · ⋯. Only services the person added get a row; an empty table is one line (`.keys.empty`).
    - The menu offers:
@@ -84,9 +83,8 @@ its note, then four blocks. Developer tools and Cursor are gone.
      (`aere.settings.agents.projectAnswers`, off; [project-to-project.md](project-to-project.md)).
    - The floating monitor (`AgentsMonitorSection`).
 
-4. **▸ More** (`aere.settings.agents.moreToggle`, value `shown` | `hidden`, title "▸ More" / "▾ More"). Its summary
-   (`aere.settings.agents.moreSummary`) reads "Connect automatically · Running now · Activity log · Apps that connect without asking · Agents
-   working at once · Saved copies".
+4. **▸ More** (`aere.settings.agents.moreToggle`, value `shown` | `hidden`, title "▸ More" / "▾ More"). The search
+   finds it by what is folded in it.
    - It is folded by default and remembered in the same key as before, `aere.settings.agents.showAdvanced`.
    - Unfolded, it holds:
      - Connect agents automatically (`AgentsAutoConnectSection`; the switch keeps its id `aere.settings.agents.autoConnect`)
@@ -130,10 +128,9 @@ New ids:
 
 | Block | Ids |
 |---|---|
-| Your agents | `aere.settings.agents.connectSubtitle` |
 | Your own keys | `aere.settings.agents.keys.*` (header comment of `AgentKeysSection.swift`) |
-| What agents can do | `aere.settings.agents.browse`, `.browseNote`, `.sitesToggle` |
-| More | `aere.settings.agents.moreToggle`, `.moreSummary`, `.autoConnectSection`, `.autoConnectNote`, `.runLimitSection` |
+| What agents can do | `aere.settings.agents.browse`, `.sitesToggle` |
+| More | `aere.settings.agents.moreToggle`, `.autoConnectSection`, `.runLimitSection` |
 
 Removed ids:
 
@@ -258,15 +255,15 @@ The agent is a chip in the composer, not a first step. There is no chooser scree
 ### The agent menu
 
 - Before the first message: **"Pick an agent"**. Only ready agents, each with its logo, name and a plain line
-  ("Last used · ready", "Ready · signs in with ChatGPT", "Ready", "Uses your keys or a local model"), footnote "Only
-  agents that are ready show here. Models and modes come from the agent you pick." Items keep
+  ("Last used · ready", "Ready · your ChatGPT sign-in", "Ready", "Your keys or a local model"), footnote "Add
+  more in Settings ▸ AI Agents." Items keep
   `aere.agentPane.agent.<kind>`.
 - Not installed, can't chat, or just said it isn't signed in (`AgentPaneSignInMemory`, cleared when Settings ▸ AI
   Agents loads or a chat with it starts; not when the pane looks again, so New Chat doesn't retry it): not listed.
-  Setup lives only in Settings and onboarding. (Nightly review) Its Settings row says "Signed out · sign in to use it"
+  Setup lives only in Settings and onboarding. (Nightly review) Its Settings row says "Signed out"
   with "Sign in…", which opens the agent's own sign-in in Aere's sign-in sheet (2026-12-16,
   `agent-sign-in-sheet-2026-12-16.md`; it used to open Terminal).
-- **No agent ready:** one quiet line, "No agent is ready yet. Add one in Settings ▸ AI Agents."
+- **No agent ready:** one quiet line, "Add an agent in Settings ▸ AI Agents."
   (`aere.agentPane.noAgent`), opening Settings ▸ AI Agents (`AgentPaneController.openAgentSettings()`). A project's
   first-run card says the same (`aere.project.noAgent`).
 - **Signed out at start:** the transcript says "<Agent> isn't signed in. Sign in from Settings ▸ AI Agents, then start
@@ -275,8 +272,7 @@ The agent is a chip in the composer, not a first step. There is no chooser scree
 ### Switch agent (mid-chat)
 
 - After the first message the chip's menu is **"Switch agent"**: the current agent says "This chat", the others
-  "Continue in a new chat", with the note "Each agent keeps its own memory of a chat, so switching starts a new chat
-  that gets a short summary of this one. Nothing is lost here."
+  "Continue in a new chat".
 - Picking one starts a new chat in the same folder (and branch, for an own copy) whose first message is Hand to's
   summary (`BrowserWindowController.handOffNote(for:)`), shown in the transcript as Aere's message "From your chat
   with <agent>". Nothing is injected into how the agent runs. The old chat stays in the strip.
@@ -388,7 +384,7 @@ Tests: `AgentPaneE2ETests+ProjectFlipSide.swift`.
 
 From + by Projects, the Command Bar ("New Project"), File ▸ New Project…, the + menu by the Space dots, or folders
 dropped on the sidebar (a folder that already has its project opens that project). The sheet
-(`ProjectSheet.swift`): "New project", "A name, an icon, and the folders agents may work in.", the name, the 12
+(`ProjectSheet.swift`): "New project", the name, the 12
 stamps and 6 colours ("or drop in any picture"), "Folders agents can work in" with + Add folder (each row: name,
 parent path · git / plain folder, the mode menu, ×), the note about scratch folders, the coordinator menu ("The one
 you used last. Threads can use any agent."), Cancel and Create project. Only the name is required.

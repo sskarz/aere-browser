@@ -1856,7 +1856,7 @@ nonisolated final class AereStore: @unchecked Sendable {
     func deleteHistory(profileID: UUID, host: String) async -> Int {
         let site = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
         guard !site.isEmpty else { return 0 }
-        return await read(0) { db in
+        let removed = await read(0) { db in
             let doomed = try db.rows("SELECT id, url FROM history WHERE profile_id = ?", [.uuid(profileID)]) { row -> Int? in
                 guard let url = row.string(1).flatMap(URL.init(string:)), Self.host(of: url, isWithin: site) else { return nil }
                 return row.int(0)
@@ -1866,13 +1866,21 @@ nonisolated final class AereStore: @unchecked Sendable {
             }
             return doomed.count
         }
+        if removed > 0 { forgetWordsOfDeletedPages() }
+        return removed
     }
+
+    /// The search index keeps the words of deleted pages, for a while and in every backup, until it is written anew.
+    private func forgetWordsOfDeletedPages() {
+        write("forgetWordsOfDeletedPages") { db in try db.execute(Self.rebuildHistoryIndex) }
+    }
+    nonisolated static let rebuildHistoryIndex = "INSERT INTO history_fts(history_fts) VALUES ('rebuild')"
 
     /// (M12a) Deletes the profile's pages last visited at or after `since` (nil: all of its history). A page
     /// is one row with its latest visit, so a page also visited before `since` goes too (as in Safari).
     @discardableResult
     func deleteHistory(profileID: UUID, since: Date?) async -> Int {
-        await read(0) { db in
+        let removed = await read(0) { db in
             if let since {
                 try db.run("DELETE FROM history WHERE profile_id = ? AND last_visit_at >= ?",
                            [.uuid(profileID), .date(since)])
@@ -1881,6 +1889,8 @@ nonisolated final class AereStore: @unchecked Sendable {
             }
             return db.changes
         }
+        if removed > 0 { forgetWordsOfDeletedPages() }
+        return removed
     }
 
     /// What `takeHistory` took: the page with its visits, and its vector in the history index (nil: it had none).

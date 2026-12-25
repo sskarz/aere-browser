@@ -99,9 +99,9 @@ Left as they are, on purpose:
 ### Default browser in Dev
 
 The Dev build keeps the button and names itself, so it is clear which app becomes the default:
-- Settings: "Make Aere Browser Dev Your Default Browser"; after a press: "Asked macOS to make Aere Browser Dev the default. Confirm in its dialog." (shorter than the Release note so it fits the 480-pt pane).
-- Onboarding's Customize step: "Make Aere Browser Dev your default browser", with the same note.
-- Release keeps "Make Aere Your Default Browser" / "Make Aere your default browser" and its note word for word.
+- Settings: "Make Aere Browser Dev Your Default Browser". macOS asks the person itself; once it is the default, the row says so and the button is off.
+- Onboarding's Customize step: "Make Aere Browser Dev your default browser".
+- Release keeps "Make Aere Your Default Browser" / "Make Aere your default browser".
 
 Hiding it was rejected: the owner may want to try the Dev build as the default for a while, and the request still goes through macOS's own confirmation.
 

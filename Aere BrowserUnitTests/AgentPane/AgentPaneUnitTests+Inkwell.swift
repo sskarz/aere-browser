@@ -277,7 +277,7 @@ extension AgentPaneUnitTests {
         usage.contextSize = 200_000
         XCTAssertTrue(AgentInkwell.hasSomethingToShow(usage))
         var items = AgentInkwell.items(usage, agent: "OpenCode", details: false, offersContextCommand: false, now: now)
-        XCTAssertEqual(items.map(\.title), ["Context", "84k of 200k tokens", "OpenCode doesn't report plan limits, so none are shown."])
+        XCTAssertEqual(items.map(\.title), ["Context", "84k of 200k tokens", "OpenCode doesn't report plan limits."])
         XCTAssertEqual(items[1].value, "42% full")
         XCTAssertFalse(items.contains { $0.id == AgentInkwell.detailsID }, "nothing under Details: no Details row")
 
@@ -538,7 +538,7 @@ extension AgentPaneUnitTests {
         let old = AgentInkwell.items(AgentChatUsage(), agent: "Antigravity", details: false, offersContextCommand: false, tooOldForLimits: "1.5.29")
         XCTAssertTrue(old.contains { $0.title == "Antigravity 1.5.29 doesn't report plan limits. A newer one does." })
         XCTAssertTrue(old.contains { $0.id == AgentInkwell.updateAgentID && $0.title == "Update Antigravity" })
-        XCTAssertFalse(old.contains { $0.title.contains("so none are shown") })
+        XCTAssertFalse(old.contains { $0.title.hasSuffix("doesn't report plan limits.") })
         // While (and after) an update runs, the menu says so instead of offering it again.
         let updating = AgentInkwell.items(AgentChatUsage(), agent: "Antigravity", details: false, offersContextCommand: false,
                                           tooOldForLimits: "1.5.29", updateNote: "Updating Antigravity…")
@@ -548,7 +548,7 @@ extension AgentPaneUnitTests {
         XCTAssertTrue(unknown.contains { $0.title.hasPrefix("This version of Antigravity") })
         let current = AgentInkwell.items(AgentChatUsage(), agent: "Antigravity", details: false, offersContextCommand: false)
         XCTAssertFalse(current.contains { $0.id == AgentInkwell.updateAgentID })
-        XCTAssertTrue(current.contains { $0.title == "Antigravity doesn't report plan limits, so none are shown." })
+        XCTAssertTrue(current.contains { $0.title == "Antigravity doesn't report plan limits." })
     }
     /// (2026-12-20) "Update Antigravity" counts as running from the moment it's pressed (before its Task starts), so a
     /// second press, or Settings' Update, is refused instead of starting it twice.

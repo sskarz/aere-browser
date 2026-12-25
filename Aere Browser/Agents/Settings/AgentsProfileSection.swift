@@ -7,7 +7,7 @@
 //  choice already stored (`AereSettings.agentsConsoleCapture`).
 //
 //    `aere.settings.agents.profile`              the section
-//    `aere.settings.agents.profileNote`          agents work in a hidden Agent profile with nothing signed in
+//    `aere.settings.agents.profileNote`          while it is on: each site still asks first
 //    `aere.settings.agents.signedInSessions`     "Let agents use my signed-in sessions" (key `aere.agents.useSignedInSessions`)
 //    `aere.settings.agents.consentCard`          shown when the switch is turned on: `consentAgree` / `consentCancel`,
 //                                                guarded for 0.5 s; Agree stores the time (`aere.agents.signedInConsentAt`)
@@ -25,8 +25,8 @@ final class AgentsProfileSection: AgentsRowsSection {
 
     private(set) var toggle: ScribbleToggle!
     let noteLabel = SettingsText.note(AgentsProfileSection.offNote)
-    private static let offNote = "While this is off, agents use a separate, empty profile. Turning it on asks you first."
-    private static let onNote = "Agents use the sites you’re signed in to. Each site still asks you first."
+    private static let offNote = ""
+    private static let onNote = "Each site still asks you first."
     let infoLabel = AgentsLayout.valueLabel(swatch: .settingsInkSecondary)
     let card: AgentsInlineCardView
 
