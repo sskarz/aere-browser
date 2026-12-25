@@ -52,7 +52,7 @@ nonisolated enum PageLookScript {
       /// Why the page is judged again: 1 its root was styled, 2 a sheet or a picture came, 3 its root got another class.
       let rescan = 0;
       let shadows = new Set(), roomFor = 200;
-      const logos = new Map(), grounds = new Map(), inks = new Map(), others = new Map();
+      const logos = new Map(), grounds = new Map(), inks = new Map(), pales = new Map(), others = new Map();
       let pen = null;
       let stack = [], switches = 0, settled = false;
       const queue = new Set(), restyled = new Set();
@@ -165,6 +165,7 @@ nonisolated enum PageLookScript {
       const marks = () =>
         '[' + MARK + '=turn]{-apple-color-filter:' + TURN[target] + '!important}' +
         '[' + MARK + '=keep]{-apple-color-filter:none!important}' +
+        '[' + MARK + '=deep]{-apple-color-filter:' + TURN[target] + ' brightness(.5)!important}' +
         ':where([' + MARK + '=link]){color:#1a0dab}' +
         '[' + MARK + '=faint]{filter:opacity(.1)!important}' +
         '[' + MARK + '=halo]{filter:' + HALO[target] + '!important}' +
@@ -229,7 +230,7 @@ nonisolated enum PageLookScript {
           }
           const style = getComputedStyle(el), color = style.color;
           const value = judge(el, style, color, kept, ink), keep = value === 'keep' || (kept && value !== 'turn');
-          mark(el, value || (!keep && isPlainLink(el, color) ? 'link' : null));
+          mark(el, value || (keep ? null : isPlainLink(el, color) ? 'link' : isPale(el, style, color) ? 'deep' : null));
           if (value === 'faint') { continue; }
           // What a person writes: marks in it would be saved or sent with it.
           if (edits(style)) { continue; }
@@ -369,11 +370,18 @@ nonisolated enum PageLookScript {
           getComputedStyle(x).backgroundImage.includes('url('));
         return alike.length < 2 && isUnderWords(el, box);
       };
-      const isUnderWords = (el, box) => [[0.5, 0.5], [0.5, 0.2], [0.5, 0.8], [0.25, 0.5], [0.75, 0.5], [0.1, 0.1], [0.1, 0.3], [0.1, 0.9]].some(([x, y]) => {
-        const all = el.getRootNode().elementsFromPoint(box.x + box.width * x, box.y + box.height * y);
-        const at = all.findIndex((other) => other.contains(el));
-        return all.slice(0, Math.max(at, 0)).some((other) => (PICTURE.test(other.tagName) || !!other.textContent.trim()) && !floats(other, el));
-      });
+      /// At half of its points or more: a banner that a card reaches into isn't one.
+      const isUnderWords = (el, box) => {
+        let seen = 0, under = 0;
+        for (const [x, y] of [[0.5, 0.5], [0.5, 0.2], [0.5, 0.8], [0.25, 0.5], [0.75, 0.5], [0.1, 0.1], [0.1, 0.3], [0.1, 0.9]]) {
+          const all = el.getRootNode().elementsFromPoint(box.x + box.width * x, box.y + box.height * y);
+          if (!all.length) { continue; }
+          seen += 1;
+          const at = all.findIndex((other) => other.contains(el));
+          if (all.slice(0, Math.max(at, 0)).some((other) => (PICTURE.test(other.tagName) || !!other.textContent.trim()) && !floats(other, el))) { under += 1; }
+        }
+        return under > 0 && under * 2 >= seen;
+      };
       /// Whether `el` is in a bar that stays on screen: it only passes over what is `beside` it (Steam's menu).
       const floats = (el, beside) => {
         for (let up = el; up && !up.contains(beside); up = up.parentElement) { if (/fixed|sticky/.test(getComputedStyle(up).position)) { return true; } }
@@ -398,6 +406,14 @@ nonisolated enum PageLookScript {
       /// WebKit's own link blue turns into one that is hard to read on a dark ground. (`color` is ours once it is marked.)
       const isPlainLink = (el, color) => target === 'dark' && el.localName === 'a' &&
         (color === 'rgb(0, 0, 238)' || (color === 'rgb(26, 13, 171)' && markOf(el) === 'link'));
+      /// Words in a glaring colour (#ff0, #cf0) are as light when their lightness is turned over: they need more than that.
+      const isPale = (el, style, color) => target === 'light' && el.childElementCount === 0 && groundState(style.backgroundColor) === null &&
+        cached(pales, color, () => {
+          const c = parse(color);
+          if (!c || c.a < 0.5) { return false; }
+          const by = 1 - Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b), turned = (v) => Math.min(1, Math.max(0, v + by));
+          return lightness({ r: turned(c.r), g: turned(c.g), b: turned(c.b) }) > 0.62;
+        }) && !!el.textContent.trim();
       const edits = (style) => /write/.test(style.webkitUserModify);
       const inEditor = (el) => { const up = el.parentElement; return !!up && edits(getComputedStyle(up)); };
       const entry = (el) => {
@@ -409,7 +425,7 @@ nonisolated enum PageLookScript {
         const [, kept, ink] = entry(el), style = getComputedStyle(el);
         const value = judge(el, style, style.color, kept, ink);
         const now = markOf(el);
-        if ((now === 'link' ? null : now) !== value) { queue.add(el); }
+        if ((now === 'link' || now === 'deep' ? null : now) !== value) { queue.add(el); }
       };
       const closestMark = (el) => {
         while (el) {
@@ -609,7 +625,7 @@ nonisolated enum PageLookScript {
       const styling = () => document.readyState === 'loading' && performance.now() < 3000 &&
         [...document.querySelectorAll('link[rel~="stylesheet" i]')].some((l) => !l.sheet && !l.disabled && matchMedia(l.media || 'all').matches);
       const loaded = (event) => {
-        if (event.target.tagName === 'LINK') { again(); }
+        if (event.target.tagName === 'LINK') { again(3); }
         else if (mode === 'turned' && event.target.tagName === 'IMG') {
           const img = event.target, holder = (img.offsetParent || img).parentElement;
           queue.add(img);
@@ -646,7 +662,7 @@ nonisolated enum PageLookScript {
         document.addEventListener('scroll', scrolled, { capture: true, passive: true });
         document.addEventListener('transitionend', faded, true);
         if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', again, { once: true }); }
-        if (document.readyState !== 'complete') { addEventListener('load', () => { again(); for (const wait of [800, 3000]) { setTimeout(again, wait); } }, { once: true }); }
+        if (document.readyState !== 'complete') { addEventListener('load', () => { again(3); for (const wait of [800, 3000]) { setTimeout(again, wait); } }, { once: true }); }
         // Before the first frame is drawn (style sheets in the head hold it back until they are here).
         plan();
       };
@@ -661,7 +677,7 @@ nonisolated enum PageLookScript {
         scrolling = lookWait = looked = waiting = 0;
         if (frame) { cancelAnimationFrame(frame); frame = 0; }
         clear();
-        for (const map of [logos, grounds, inks, others]) { map.clear(); }
+        for (const map of [logos, grounds, inks, pales, others]) { map.clear(); }
         switches = 0;
         settled = false;
       };
