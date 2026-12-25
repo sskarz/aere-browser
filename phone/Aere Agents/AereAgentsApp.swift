@@ -85,7 +85,7 @@ private struct FindsStripRoom: ViewModifier {
 
     func body(content: Content) -> some View {
         GeometryReader { space in
-            content.environment(\.stripRoom, strip == .leading ? max(0, Self.width - space.safeAreaInsets.leading) : 0)
+            content.environment(\.stripRoom, strip == .leading && space.safeAreaInsets.leading < 1 ? Self.width : 0)
         }
     }
 }
