@@ -612,7 +612,8 @@ final class SiteForceDarkByScriptE2ETests: AereE2ETestCase {
     func testATabOpenedByAPageHasSwitchesOfItsOwn() async throws {
         relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Dark"])
         registerPages()
-        let opener = try XCTUnwrap(try await openTabAndWait(fixtureURL("/look/light")) as? WebKitTab)
+        let openerTab = try await openTabAndWait(fixtureURL("/look/light"))
+        let opener = try XCTUnwrap(openerTab as? WebKitTab)
         _ = await waitUntil { (try? self.webView(of: opener).window) != nil }
         _ = try await js("window.open('/look/light', '_blank'); 0", in: opener)
         let engine = try XCTUnwrap(try browser.engine as? WebKitTabEngine)
