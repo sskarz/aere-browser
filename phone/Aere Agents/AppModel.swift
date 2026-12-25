@@ -229,7 +229,7 @@ final class AppModel {
         let mine = picks["\(mac) \(kind)"] ?? [:]
         return there.map { option in
             var option = option
-            if let value = mine[option.id], option.takes(value) { option.value = value }
+            if let value = mine[option.id], RemotePhoneLimits.mayPick(value, for: option) { option.value = value }
             return option
         }
     }
@@ -239,19 +239,20 @@ final class AppModel {
         picks["\(mac) \(kind)", default: [:]][option] = value
     }
 
-    /// Only what was picked here, and is still offered: the rest is as that agent has it.
+    /// Only what is another than that Mac would start with, and is still offered: it fills in the rest.
     private func picked(of to: Addressee) -> [String: String] {
         guard case .agent(let mac, let kind) = to, let mine = picks["\(mac) \(kind)"] else { return [:] }
-        return mine.filter { pick in options(of: to).contains { $0.id == pick.key && $0.value == pick.value } }
+        let there = shown[mac]?.options(for: kind) ?? []
+        return mine.filter { pick in there.contains { $0.id == pick.key && $0.value != pick.value && RemotePhoneLimits.mayPick(pick.value, for: $0) } }
     }
 
     /// Another one where `chat` runs, with the same agent.
     func newChat(on link: PhoneLink, like chat: UUID?) {
         let state = chat.flatMap { link.chats[$0]?.state }
         if let kind = state?.agent, link.agents?.contains(where: { $0.kind == kind }) == true { address(.agent(mac: link.id, kind)) } else { address(link) }
-        if let chat { for option in link.options(in: chat) ?? [] where option.takes(option.value) { pick(option.value, for: option.id) } }
-        message.folder = state?.folder.map { RemoteFolders.Folder(path: $0, name: ($0 as NSString).lastPathComponent, isGit: state?.isOwnCopy != nil) }
-        if let isOwn = state?.isOwnCopy { ownsCopy = isOwn }
+        if let chat { for option in link.options(in: chat) ?? [] where RemotePhoneLimits.mayPick(option.value, for: option) { pick(option.value, for: option.id) } }
+        message.folder = state?.folder.map { RemoteFolders.Folder(path: $0, name: ($0 as NSString).lastPathComponent, isGit: state?.isOwnCopy == true) }
+        if state?.isOwnCopy == true { ownsCopy = true }
         newChat()
     }
 
@@ -276,7 +277,7 @@ final class AppModel {
         guard let to = addressee, !message.isEmpty, let link = shown[to.mac] else { return }
         let page: Page
         switch to {
-        case .agent(let mac, let kind): page = .chat(mac: mac, project: RemoteWire.noProject, link.startChat(agent: kind, text: message.text, folder: message.folder?.path, ownCopy: message.folder?.isGit == true ? ownsCopy : nil, picks: picked(of: to)))
+        case .agent(let mac, let kind): page = .chat(mac: mac, project: RemoteWire.noProject, link.startChat(agent: kind, text: message.text, folder: message.folder?.path, ownCopy: message.folder?.isGit.map { $0 && ownsCopy }, picks: picked(of: to)))
         case .project(let mac, let id):
             guard let project = link.project(id) else { return }
             link.send(message.text, project: id, chat: project.coordinator?.id)

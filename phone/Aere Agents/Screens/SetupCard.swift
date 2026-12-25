@@ -25,8 +25,6 @@ enum Setup: Hashable {
 extension RemoteOption {
     /// What can be picked from here, and what is picked now.
     var offered: [Choice] { choices.filter { $0.onlyThere != true || $0.value == value } }
-    var now: Choice? { choices.first { $0.value == value } }
-    func takes(_ value: String) -> Bool { isSwitch ? value == "true" || value == "false" : choices.contains { $0.value == value && $0.onlyThere != true } }
 
     /// "Claude Opus 5 (recommended)" and "OpenCode / Big Pickle": without what is said around the name.
     static func short(_ name: String) -> String {
@@ -46,8 +44,8 @@ struct SetupChips<Mark: View>: View {
     @ViewBuilder var mark: Mark
 
     var body: some View {
-        let model = options.first { $0.kind == "model" }?.now, mode = options.first { $0.kind == "mode" }?.now
-        let think = options.first { $0.kind == "thought_level" && !$0.isSwitch }
+        let model = options.first { $0.kind == "model" }?.choice, mode = options.first { $0.kind == "mode" }?.choice
+        let think = options.first { $0.kind == "thought_level" }
         HStack(spacing: 0) {
             chip("Picks who does it") {
                 mark
@@ -91,7 +89,7 @@ private struct ThinkBars: View {
             }
         }
         .accessibilityElement()
-        .accessibilityLabel("Thinking: \(option.now?.name ?? option.value)")
+        .accessibilityLabel("Thinking: \(option.choice?.name ?? option.value)")
     }
 }
 
@@ -331,8 +329,7 @@ struct SetupCard: View {
             } else { ForEach(all, id: \.self) { line($0) } }
         }
         ForEach(options.sorted { Self.place(of: $0) < Self.place(of: $1) }) { option in
-            if option.isSwitch { row(option.name, isPicked: option.value == "true") { EmptyView() } action: { pick(option.value == "true" ? "false" : "true", for: option) } }
-            else if option.kind == "thought_level", option.offered.count > 1 { ThinkLine(option: option) { pick($0, for: option) } }
+            if option.kind == "thought_level", option.offered.count > 1 { ThinkLine(option: option) { pick($0, for: option) } }
             else if option.kind == "model", option.offered.count <= 5 { choices(of: option) }
             else if option.kind == "mode" {
                 ViewThatFits(in: .horizontal) {
@@ -389,7 +386,7 @@ struct SetupCard: View {
             HStack(spacing: 8) {
                 Text(verbatim: option.name).bold().lineLimit(1)
                 Spacer(minLength: 4)
-                Text(verbatim: option.now.map { RemoteOption.short($0.name) } ?? option.value).soft().lineLimit(1).contentTransition(.opacity)
+                Text(verbatim: option.choice.map { RemoteOption.short($0.name) } ?? option.value).soft().lineLimit(1).contentTransition(.opacity)
                 PenMark(.next, side: 13, weight: 2.8).soft()
             }
             .padding(.horizontal, 9)
