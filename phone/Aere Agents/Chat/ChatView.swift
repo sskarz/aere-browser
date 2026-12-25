@@ -244,7 +244,8 @@ private struct WriteBox: View {
                     }
                     if hasChips {
                         SetupChips(name: state?.agentName ?? "", options: options, setup: asks) { if let agent { AgentMark(kind: agent, side: 19) } }
-                            .disabled(!link.isOn).padding(.leading, 7).padding(.trailing, ends).transition(.opacity)
+                            .disabled(!link.isOn).padding(.leading, 7).padding(.trailing, ends)
+                            .modifier(ComesLate()).transition(.opacity)
                     }
                 }
                 .overlay(alignment: .bottomTrailing) {
@@ -274,6 +275,16 @@ private struct WriteBox: View {
         .onChange(of: app.path) { (isWriting, setup) = (false, nil) }
         // A question opened over this page.
         .onChange(of: app.asking) { if app.asking != nil { (isWriting, setup) = (false, nil) } }
+    }
+}
+
+/// The chips are at once where they will be, which is below the box until it has grown: they show when it has. (iOS moves the box, with the
+/// keyboard, and no transition runs in that.)
+private struct ComesLate: ViewModifier {
+    @State private var isIn = false
+
+    func body(content: Content) -> some View {
+        content.opacity(isIn ? 1 : 0).onAppear { withAnimation(.fade.delay(0.12)) { isIn = true } }
     }
 }
 
