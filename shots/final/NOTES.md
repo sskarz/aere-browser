@@ -1,8 +1,8 @@
 # iPhone apps with the last fixes: tried on the simulator
 
 Mac mini, 2026-12-24, iOS 27.3, simulated iPhone Duo and iPhone 17 Pro. Signed ad hoc, Debug. Code: 83fbdbb8, with a small remote control
-for the test that is not committed. `f2-*` and `q-new-*` also have the title fix (0.53) that is now 3fed5fc0. 3fed5fc0 itself was not rebuilt for the phone;
-the phone code is the same. `up` is upright, `side` is on its side.
+for the test that is not committed. `f2-*` and `q-new-*` also have the title fix (0.53) that is now 3fed5fc0. Both apps were
+also built on a clean 3fed5fc0 afterwards; the pictures are from the build before it, with the same phone code. `up` is upright, `side` is on its side.
 
 ## First run on the closed Duo
 
@@ -25,6 +25,12 @@ the phone code is the same. `up` is upright, `side` is on its side.
 `q-old-*` is main at 169dc654, not the newest main. `q-new-*` is this branch. Compared by eye.
 Aere Browser first run, page, tabs and search, and Aere Agents first run, list and chat, each upright and on its side: the same but for the icons.
 The black shape in `q-new-tabs-side` is the simulator's camera cutout.
+
+## Tests on 3fed5fc0
+
+Mac app: `tools/unit.sh --quick` 1116 of 1116. `tools/e2e.sh --premerge` (3 workers, no preflight) 1457 of 1457 unit tests and 111 of 111 E2E tests, 0 flaky,
+the two icon tests among them. The script says this change reaches the whole app and asks for the full suite before the merge; that was not run.
+BrowserKit: `swift test`, 128 of 128.
 
 ## Not tried
 
