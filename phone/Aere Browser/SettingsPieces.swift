@@ -174,6 +174,17 @@ private struct StartsAtHeading: ViewModifier {
     func body(content: Content) -> some View { content.safeAreaPadding(.leading, edge).ignoresSafeArea(.container, edges: .leading) }
 }
 
+/// The rows are as wide as the field above them. Where iOS keeps room at a side for the clock or the camera, a `List` counts its margin from the edge of the
+/// screen: without that room added, the rows reach as far as it.
+private struct SettingsListSides: ViewModifier {
+    func body(content: Content) -> some View {
+        GeometryReader { space in
+            let safe = space.safeAreaInsets
+            content.contentMargins(.horizontal, EdgeInsets(top: 0, leading: 18 + safe.leading, bottom: 0, trailing: 18 + safe.trailing), for: .scrollContent)
+        }
+    }
+}
+
 // MARK: - Pages
 
 /// A page of cards. `scene`: what the picture shows as it opens.
@@ -223,16 +234,6 @@ struct SettingsList<Rows: View, End: View>: View {
                 .safeAreaInset(edge: .bottom, spacing: 0) { if !isTyping { BottomBar { end } } }
         }
         .onAppear { show.play(scene) }
-    }
-}
-
-/// The rows are as wide as the field above them. Where iOS keeps room at a side for the clock or the camera, a `List` counts its margin from the edge of the
-/// screen: without that room added, the rows reach as far as it.
-private struct SettingsListSides: ViewModifier {
-    func body(content: Content) -> some View {
-        GeometryReader { space in
-            content.contentMargins(.leading, 18 + space.safeAreaInsets.leading, for: .scrollContent).contentMargins(.trailing, 18 + space.safeAreaInsets.trailing, for: .scrollContent)
-        }
     }
 }
 
