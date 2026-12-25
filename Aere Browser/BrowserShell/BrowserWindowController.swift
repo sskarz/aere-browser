@@ -2178,7 +2178,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             AereAppController.shared.openIncognitoWindow()
         case .darkAppearance:
             commandBar.dismiss()
-            _ = ForceDark.toggle(in: self)
+            _ = PageLook.toggle(in: self)
         case .developerMode:
             commandBar.dismiss()
             toggleDeveloperModeForSite()

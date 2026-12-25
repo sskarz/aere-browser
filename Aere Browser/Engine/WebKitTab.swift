@@ -251,7 +251,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         self.profile = profile
         self.spaceID = spaceID
         super.init()
-        installWebView(configuration: relatedConfiguration)
+        PageLook.separatePreferences(of: relatedConfiguration)
+        installWebView(configuration: relatedConfiguration, url: nil)
     }
 
     var contentView: NSView? { webView }
@@ -274,7 +275,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         engine?.contentConfigurator?.rebuildUserScripts(of: self)
     }
 
-    private func installWebView(configuration: WKWebViewConfiguration) {
+    /// `url`: the page it is made for.
+    private func installWebView(configuration: WKWebViewConfiguration, url: URL?) {
         let webView = AereWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), configuration: configuration)
         webView.tab = self
         webView.navigationDelegate = self
@@ -288,7 +290,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         webView.pageZoom = pageZoom
         if AereLaunchOptions.current.isNonIntrusiveTesting { Self.ignoreWindowOcclusion(webView) }
         self.webView = webView
-        ForceDark.prepare(self, destination: state.url)
+        // A page's own window without an address keeps the look of the page that writes it.
+        if let url { PageLook.prepare(self, destination: url) }
         if state.isHibernated { state.isHibernated = false }
         startObserving()
         // (M13a) Sound: WebKit's "playing audio" flag, and the tab's mute carried over to a new web view.
@@ -336,7 +339,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     func wake() {
         guard webView == nil, !isClosed, let engine else { return }
         if savedInteractionState != nil || state.url != nil { state.wokeFromSleep = true }
-        installWebView(configuration: engine.makeConfiguration(for: self))
+        installWebView(configuration: engine.makeConfiguration(for: self), url: state.url)
         // (Learn Aere) A practice page is written by the app; WebKit would ask the network for its saved one.
         if let url = state.url, PracticePage.isPractice(url, profileID: profile.id) {
             savedInteractionState = nil
@@ -712,7 +715,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         pendingScrollRestore = nil
         SleepPictures.shared.drop(id)
         boundExtensionOrigin = Self.extensionOrigin(of: url)
-        installWebView(configuration: engine.makeConfiguration(for: self, initialURL: url))
+        installWebView(configuration: engine.makeConfiguration(for: self, initialURL: url), url: url)
         if let saved = savedInteractionState, boundExtensionOrigin == nil {
             savedInteractionState = nil
             webView?.interactionState = saved
@@ -737,7 +740,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         let frame = webView?.frame ?? NSRect(x: 0, y: 0, width: 800, height: 600)
         tearDownWebView()
         boundExtensionOrigin = needed
-        installWebView(configuration: engine.makeConfiguration(for: self, initialURL: url))
+        installWebView(configuration: engine.makeConfiguration(for: self, initialURL: url), url: url)
         if let newView = webView, let superview {
             newView.frame = frame
             newView.autoresizingMask = [.width, .height]
@@ -1624,7 +1627,7 @@ extension WebKitTab: WKNavigationDelegate {
     /// (Quick settle) Whether a main-frame navigation action loads a new document: everything except a plain GET to the
     /// same address with only the fragment changed (`#section` links). Reloads, resubmissions and back/forward always
     /// count, even to the same address.
-    private static func loadsNewDocument(_ action: WKNavigationAction, current: URL?) -> Bool {
+    static func loadsNewDocument(_ action: WKNavigationAction, current: URL?) -> Bool {
         switch action.navigationType {
         case .reload, .formResubmitted, .backForward: return true
         default: break
@@ -2128,7 +2131,7 @@ extension WebKitTab: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
-        ForceDark.navigationEndedWithoutCommit(self)
+        PageLook.navigationEndedWithoutCommit(self)
         // (2026-12-22) The agent's text file: never one of the person's downloads.
         if let url = textFileURL, url == navigationResponse.response.url, let open = AgentNavigationHooks.openAsText {
             textFileURL = nil
@@ -2207,7 +2210,7 @@ extension WebKitTab: WKNavigationDelegate {
         commitWaiters.values.forEach { $0() }
         // (Privacy) Upgraded / fell back to http (`state.httpsUpgradeStatus`).
         privacyNavigation.didCommit(navigation, tab: self)
-        ForceDark.didCommit(self)
+        PageLook.didCommit(self)
         // (M16d) The link under the pointer belonged to the old page.
         if hoveredLinkURL != nil { handleLinkHover(url: nil, flags: []) }
         restoreSkipsURLs = []
@@ -2263,6 +2266,7 @@ extension WebKitTab: WKNavigationDelegate {
                     """)
             }
         }
+        PageLook.didFinish(self)
         detectReaderAvailability()
         detectFeed()
         engine?.translation?.tabDidFinishLoading(self)
@@ -2273,7 +2277,7 @@ extension WebKitTab: WKNavigationDelegate {
         isRestoringSession = false
         restoreDidCommit = false
         restoreSkipsURLs = []
-        ForceDark.navigationEndedWithoutCommit(self)
+        PageLook.navigationEndedWithoutCommit(self)
         // (Privacy) An upgraded https load that failed falls back to http instead of showing the error.
         firstLoadHeaderNames = []
         if privacyNavigation.didFailProvisional(navigation, error: error, tab: self) { return }
@@ -2292,6 +2296,7 @@ extension WebKitTab: WKNavigationDelegate {
         // The restored page failed after it committed: no finish will consume the restore flag.
         isRestoringSession = false
         restoreDidCommit = false
+        PageLook.navigationEndedWithoutCommit(self)
         handleFailure(error)
     }
 

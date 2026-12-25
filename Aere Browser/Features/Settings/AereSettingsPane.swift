@@ -220,7 +220,13 @@ final class AereSettingsPaneView: SettingsFormView {
     }
 
     private var appearanceRows: [Section] {
-        [("Sidebar", [
+        [("Light and dark", [
+            SettingsRowSpec(label: "Look", control: .menu(
+                identifier: "aere.settings.look", choices: AereLook.allCases.map { ($0.rawValue, $0.label) },
+                selected: { Self.settings.look.rawValue }, set: { raw in AereLook(rawValue: raw).map { Self.settings.look = $0 } })),
+            onOff("websitesMatchLookToggle", "Websites match", { Self.settings.websitesMatchLook }, { Self.settings.websitesMatchLook = $0 }),
+        ]),
+        ("Sidebar", [
             SettingsRowSpec(label: "Position", control: .sides(identifier: "aere.settings.sidebarOnRightToggle", label: "Show the sidebar on the right",
                                                                isOn: { Self.settings.sidebarOnRight }, set: { Self.settings.setSidebarOnRight($0) }),
                             tutorial: .sidebarSide),
