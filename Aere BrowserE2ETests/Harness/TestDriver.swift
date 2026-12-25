@@ -66,7 +66,7 @@ final class TestDriver {
         }
     }
 
-    private func findView(identifier: String, under view: NSView) -> NSView? {
+    func findView(identifier: String, under view: NSView) -> NSView? {
         // (#480) A card fading out after its dismissal is hidden from accessibility and from lookups.
         if view.isAccessibilityHidden() { return nil }
         if view.accessibilityIdentifier() == identifier || view.identifier?.rawValue == identifier {

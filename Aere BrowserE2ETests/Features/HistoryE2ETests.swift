@@ -610,6 +610,37 @@ final class HistoryE2ETests: AereE2ETestCase {
         XCTAssertEqual(others, 1)
     }
 
+    /// Pages agents visited are in a hidden profile with no History card: they go with the person's. Other profiles keep theirs.
+    func testClearingHistoryTakesThePagesAgentsVisited() async throws {
+        _ = relaunchSession(storageID: nil, arguments: [])
+        let workspace = try browser.workspace, store = try store, mine = try profileID
+        let work = try workspace.createProfileWithSpace(name: "Work").profile.id
+        let agent = try workspace.createProfileWithSpace(name: "Agent").profile.id
+        workspace.setAgentProfile(agent)
+        let old = try XCTUnwrap(URL(string: "https://old.example/1")), new = try XCTUnwrap(URL(string: "https://www.new.example/1"))
+        for id in [mine, work, agent] {
+            store.recordVisit(profileID: id, url: old, title: "Old", at: Date().addingTimeInterval(-86_400 * 3))
+            store.recordVisit(profileID: id, url: new, title: "New", at: Date())
+        }
+        func counts() async -> [Int] {
+            var counts: [Int] = []
+            for id in [mine, work, agent] { counts.append(await store.historyCount(profileID: id)) }
+            return counts
+        }
+        let before = await counts()
+        XCTAssertEqual(before, [2, 2, 2])
+
+        await workspace.clearBrowsingData(profileID: mine, since: nil, history: false, siteData: true, cache: false)
+        let kept = await counts()
+        XCTAssertEqual(kept, [2, 2, 2], "Only cookies and site data")
+        await workspace.clearBrowsingData(profileID: mine, since: Workspace.ClearRange.lastHour.since(), history: true, siteData: false, cache: false)
+        let lastHour = await counts()
+        XCTAssertEqual(lastHour, [1, 2, 1])
+        await workspace.forgetSite(host: "old.example", profileID: mine)
+        let forgotten = await counts()
+        XCTAssertEqual(forgotten, [0, 2, 0])
+    }
+
     // MARK: Card: open, delete, cap, Esc
 
     func caseOpeningAndDeletingRowsAndTheListCap() async throws {

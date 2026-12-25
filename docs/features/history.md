@@ -29,7 +29,7 @@ Opened from History ▸ Clear History…, the Command Bar, or the History card. 
 
 | Box | What goes |
 |---|---|
-| Browsing history | Rows whose last visit is in the range; also pages that ⇧⌘T could reopen (below), names typed to open pages, finished downloads in the list and the Privacy Report of the range. Downloaded files stay |
+| Browsing history | Rows whose last visit is in the range, those of pages agents visited too (their hidden profile has no History card); also pages that ⇧⌘T could reopen (below), names typed to open pages, finished downloads in the list and the Privacy Report of the range. Downloaded files stay |
 | Cookies and site data | Every WebKit data type except the caches (`WebKitTabEngine.siteDataTypes`), and answers to notification requests given in the range |
 | Cached files | WebKit's caches; with "everything" also the site icons, which have no dates |
 | Agent activity log | Only shown while agents are on; not ticked by default |
@@ -42,7 +42,7 @@ Opened from History ▸ Clear History…, the Command Bar, or the History card. 
 
 ### Forget This Site
 
-In Site Settings and in Settings ▸ Websites & Extensions ▸ All websites. It asks first, then removes the site's history, all its website data, and every answer given for it: notifications, camera, microphone, location, pop-ups, auto-play, dark look, zoom, blocking, HTTPS, links, cookie banners, developer bar (#2240). Also finished downloads from it in the list (the files stay), "Never for This Site" for passwords, accepted certificate warnings, its rows in the Privacy Report, that it wants to be visited securely (HSTS), and what agents were allowed there. Saved passwords, addresses and the site's icon stay. It is not offered in private windows.
+In Site Settings and in Settings ▸ Websites & Extensions ▸ All websites. It asks first, then removes the site's history (agents' visits too), all its website data, and every answer given for it: notifications, camera, microphone, location, pop-ups, auto-play, dark look, zoom, blocking, HTTPS, links, cookie banners, developer bar (#2240). Also finished downloads from it in the list (the files stay), "Never for This Site" for passwords, accepted certificate warnings, its rows in the Privacy Report, that it wants to be visited securely (HSTS), and what agents were allowed there. Saved passwords, addresses and the site's icon stay. It is not offered in private windows.
 
 ### Private windows
 
