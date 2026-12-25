@@ -251,7 +251,7 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         fixtureServer.registerRoute("/sm/links") { _ in
             .html("""
             <!doctype html><html><head><meta charset="utf-8"><title>Links</title><style>body{margin:0;background:#fff;color:#222}
-            p{margin:20px;font:60px/80px Menlo}a{color:#22e;text-decoration:none}.active{background:#1a56db;color:#fff}</style></head>
+            p{margin:20px;font:60px/80px Menlo}a{color:#22e;text-decoration:none;transition:color .2s}.active{background:#1a56db;color:#fff}</style></head>
             <body><p><a id="link" href="/x">███</a></p><p><a id="tab" href="/y">███</a></p><p><a id="red" href="/z" style="color:#c00">███</a></p></body></html>
             """)
         }
@@ -652,11 +652,11 @@ final class SiteForceDarkByScriptE2ETests: AereE2ETestCase {
         }
         fixtureServer.registerRoute("/look/shop") { _ in
             .html("""
-            <!doctype html><title>Shop</title><style>body{margin:0;color:#ccd;background:url(/look/dark.svg) repeat,#1b2838}
-            #arrow{position:absolute;top:400px;left:10px;width:24px;height:36px;background:url(/look/white.svg)}
+            <!doctype html><title>Shop</title><style>body{margin:0;transition:all .3s;color:#ccd;background:url(/look/dark.svg) repeat,#1b2838}
+            #arrow{position:absolute;top:400px;left:10px;width:24px;height:36px;cursor:pointer;background:url(/look/white.svg)}
             #back{position:absolute;inset:0;max-height:500px;background:url(/look/dark.svg) center/cover}#words{position:relative;height:3000px}</style>
             <body><div id="ground" style="height:60px"></div><div style="position:relative"><div id="back"></div>
-            <div id="words"><svg id="ink" width="80" height="80" style="position:absolute;top:100px;color:#fff"><rect width="80" height="80" fill="currentColor"/></svg><i id="arrow"></i><i id="over" style="position:absolute;top:300px;width:80px;height:80px"></i></div></div>
+            <div id="words"><svg id="ink" width="80" height="80" style="position:absolute;top:100px;color:#fff"><rect width="80" height="80" fill="currentColor"/></svg><i id="arrow"></i><p style="margin:0;padding:200px 100px 0;height:20px">Words of the shop</p><i id="over" style="position:absolute;top:300px;width:80px;height:80px"></i></div></div>
             """)
         }
         fixtureServer.registerRoute("/look/header") { _ in
@@ -693,6 +693,11 @@ final class SiteForceDarkByScriptE2ETests: AereE2ETestCase {
         _ = try await js("scrollTo(0, 0); 0", in: page)
         let again = await waitUntilAsync(timeout: 5) { (try? await self.color(of: "#icon", in: page)).map { self.light($0) > 0.9 } ?? false }
         XCTAssertTrue(again)
+        // A photo opened over the page is what the person wants to see: not a faint pattern.
+        _ = try await js("(() => { const d = document.createElement('div'); d.id = 'photo'; d.style = 'position:fixed;inset:0;z-index:99;background:url(/look/red.svg) center/cover'; document.body.append(d); })()", in: page)
+        _ = await (page as? WebKitTab)?.evaluateInAereWorld("await new Promise((r) => setTimeout(r, 300));")
+        let photo = try await color(of: "#photo", in: page)
+        XCTAssertGreaterThan(photo.r - max(photo.g, photo.b), 0.6, "\(photo)")
     }
 
     /// A tab that a page opens has switches of its own: its look doesn't change its opener's.
