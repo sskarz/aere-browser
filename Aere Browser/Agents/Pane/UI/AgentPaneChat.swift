@@ -695,10 +695,15 @@ final class AgentPaneChat {
     var writtenSessionID: String? { sessionOnDisk ? agentSessionID : nil }
     /// (Review) The chat's own settings as its chips show them (model, mode, thinking…): Try again carries them over.
     var shownPicks: [String: String] {
-        var picks = Dictionary(shownOptions.map { ($0.id, $0.currentValue) }, uniquingKeysWith: { _, last in last })
+        // Its agent may have failed before it listed any: then what was picked is all there is.
+        var picks = pendingPicks
+        for option in shownOptions { picks[option.id] = option.currentValue }
         if let owedMode, let id = permissionOption?.id { picks[id] = owedMode }
         return picks
     }
+    /// The mode its first message has to go in, when none went yet: the same goes for the chat that starts in its place. (One the agent
+    /// wrote is reopened in its mode anyway.)
+    var modeOfFirstMessage: String? { modeToStartIn ?? (writtenSessionID == nil ? owedMode : nil) }
     /// (Review) Settings to take over before the agent lists its own (Try again): applied as the person's picks.
     func carryPicks(_ picks: [String: String]) {
         guard beforeFirstList, !picks.isEmpty else { return }
