@@ -374,6 +374,8 @@ nonisolated public struct RemoteChatState: Codable, Equatable, Sendable {
     public var closed: String?
     /// A turn ended and the person hasn't looked at it since, on any Mac.
     public var isUnseen: Bool?
+    /// The last turn did what it was asked: not stopped, nor ended by a problem. (Nil also from an older Aere.)
+    public var wentWell: Bool?
 
     public init(title: String, agent: String, agentName: String, isCoordinator: Bool = false, status: String = "ready",
                 line: String = "", turnSeconds: Double? = nil, turn: Int? = nil, waiting: [String] = [], ask: RemoteAsk? = nil,

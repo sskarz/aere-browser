@@ -2,7 +2,7 @@
 //  PhoneCornerScript.swift
 //  AereBrowserKit
 //
-//  (iPhone browser) An iPhone Duo has its clock and battery in one corner. A page starts at the very top there, and what its header has in that corner
+//  (iPhone browser) A closed iPhone Duo has its camera in one corner. A page starts at the very top there, and what its header has in that corner
 //  moves aside, so that it can be seen and pressed (docs/features/iphone-browser.md, "The corner"). WebKit knows no such corner, so this script does
 //  it, in a world of its own that the page can't reach. It says when it can't: the page then starts below the corner.
 //
@@ -19,9 +19,9 @@ public enum PhoneCornerScript {
         ["width": width, "height": height, "isLeft": isLeft, "page": page, "isKnown": isKnown || isRow, "isRow": isRow]
     }
 
-    /// Asks the app for the corner, then tells it `{ isFree, color, depth }` whenever one of them changed. `color`: red, green and blue behind the corner, or null.
+    /// Asks the app for the corner, then tells it `{ isFree, color }` whenever one of them changed. `color`: red, green and blue behind the corner, or null.
     /// `address` and `page`: which page that was, and how wide, because it can be another one by the time the app hears it.
-    /// `depth`: how much of the corner's height has it, from the top. Where the page starts below the corner, `color` is what the page starts with.
+    /// Where the page starts below the corner, `color` is what the page starts with.
     public static let source = #"""
     (() => {
       const app = window.webkit?.messageHandlers?.aereCorner;
@@ -90,11 +90,11 @@ public enum PhoneCornerScript {
       }
       const above = element => element.parentElement ?? (element.getRootNode() instanceof ShadowRoot ? element.getRootNode().host : null);
 
-      /** What can be seen there, down to the first layer that nothing shines through. */
-      function under(root, x, y, found) {
+      /** What can be seen there, down to the first layer that nothing shines through. `roots`: where it has looked. (One shadow root in another finds its way back to the first.) */
+      function under(root, x, y, found, roots = new Set([root])) {
         for (const element of root.elementsFromPoint(x, y)) {
           found.add(element);
-          if (element.shadowRoot && element.shadowRoot !== root) under(element.shadowRoot, x, y, found);
+          if (element.shadowRoot && !roots.has(element.shadowRoot)) under(element.shadowRoot, x, y, found, roots.add(element.shadowRoot));
           const style = getComputedStyle(element);
           if (alpha(style.backgroundColor) > 0.95 && Number(style.opacity) > 0.95) return;
         }
@@ -441,13 +441,6 @@ public enum PhoneCornerScript {
         const said = [...document.querySelectorAll("meta[name=theme-color]")].find(each => !each.media || matchMedia(each.media).matches)?.content;
         return said && CSS.supports("color", said) ? rgb(said) : null;
       }
-      /** Down to where the color behind the clock is another one: a header can be lower than the corner. */
-      function depth(area, shade) {
-        const x = (area.left + area.right) / 2;
-        let y = area.bottom / 2;
-        while (shade && y < area.bottom && isSame(color(x, y), shade)) y += area.bottom / 20;
-        return shade ? Math.min(1, y / area.bottom) : 1;
-      }
       /** Where everything stands that was changed: on the screen, and on the page. */
       function places() {
         const boxes = [...changed.keys()].map(each => each.getBoundingClientRect());
@@ -495,7 +488,7 @@ public enum PhoneCornerScript {
         const middle = (here.left + here.right) / 2;
         // (Below the corner: what the page starts with. Scrolled on, that is out of sight.)
         if (isFree) shade = color(middle, here.bottom / 2); else if (isAtTop) shade = corner.isRow ? edges(here) : color(middle, here.slack);
-        const news = { isFree, isAtTop: isFree || isAtTop, color: shade, depth: isFree ? depth(here, shade) : 1, address: location.href, page: corner.page }, text = JSON.stringify(news);
+        const news = { isFree, isAtTop: isFree || isAtTop, color: shade, address: location.href, page: corner.page }, text = JSON.stringify(news);
         if (text !== told) { told = text; tell(news); }
       }
       function lookIn(milliseconds) {

@@ -964,7 +964,7 @@ final class ProjectTabRowView: FlippedDrawnView {
                 ctx.strokePath()
             }
         }
-        // The agent's nib: this tab is one the thread's agent opened.
+        // Cue: this tab is one the thread's agent opened.
         let glyphRect = CGRect(x: 4, y: (bounds.height - 16) / 2, width: 16, height: 16)
         ctx.addPath(ScribbleGlyph.agent.path(in: glyphRect, seed: seed))
         ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))

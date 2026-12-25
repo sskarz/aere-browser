@@ -1243,6 +1243,8 @@ final class AgentPaneWorkingView: FlippedView {
     let elapsed = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11), swatch: .inkSecondary, selectable: false)
     static let height: CGFloat = 28
     private static let markWidth: CGFloat = 64
+    /// Where the pen writes (Cue looks at it).
+    static let penPoint = CGPoint(x: markWidth - 7, y: 16)
     /// Animations running (tests: none while hidden or under Reduce Motion).
     var isAnimating: Bool { mark.isAnimating }
 
@@ -1362,7 +1364,7 @@ final class AgentPaneWorkingView: FlippedView {
     private func layOutMark() {
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         mark.frame = CGRect(x: 0, y: 0, width: Self.markWidth, height: Self.height)
-        mark.configure(geometry: .init(penX: Self.markWidth - 7, midY: 16, amplitude: 4.6, wavelength: 23, lineWidth: 2,
+        mark.configure(geometry: .init(penX: Self.penPoint.x, midY: Self.penPoint.y, amplitude: 4.6, wavelength: 23, lineWidth: 2,
                                        fadeLeft: 24),
                        ink: AereTheme.Swatch.ink.cgColor(dark: dark), penColor: AereTheme.Swatch.accent.cgColor(dark: dark))
     }

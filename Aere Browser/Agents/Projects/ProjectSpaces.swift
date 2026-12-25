@@ -527,7 +527,26 @@ enum ProjectSpaces {
                                needsYou: false, isSelected: onItsWay == saved.sessionID))
         }
         model.chats = chats.sorted { $0.at > $1.at }
+        model.agents = agentsNow(of: space, projects: Set(projects.map(\.id)), needYou: waiting)
         return model
+    }
+
+    /// What the agents of `space`'s profile are doing, in its projects and in its other chats: Cue on the sidebar's Agents
+    /// button shows it (docs/features/cue-mascot.md).
+    private static func agentsNow(of space: Space, projects: Set<UUID>, needYou: Int) -> ProjectSectionModel.Agents {
+        var agents = ProjectSectionModel.Agents(needYou: needYou)
+        for chat in allChats where !chat.isNewChat && chat.phase != .closed {
+            let isHere = chat.projectSpaceID.map(projects.contains)
+                ?? ((chat.profileID ?? controller(of: chat)?.browser?.currentSpace.profileID) == space.profileID)
+            guard isHere else { continue }
+            let status = status(of: chat).kind
+            // (A project's questions are counted already.)
+            if status == .needsYou, chat.projectSpaceID == nil { agents.needYou += 1 }
+            if status == .working {
+                agents.isWorking = true
+            } else if chat.lastTurnWentWell, let end = chat.lastTurnEndedAt { agents.lastFinish = max(end, agents.lastFinish ?? end) }
+        }
+        return agents
     }
 
     /// The tabs `chat`'s agent opened that this window shows in `space`. (Lend a tab) Not a tab the person lent it: that
@@ -690,6 +709,14 @@ struct ProjectSectionModel: Equatable {
         var isQuestion: Bool
     }
 
+    /// What the profile's agents are doing.
+    struct Agents: Equatable {
+        var isWorking = false
+        var needYou = 0
+        /// When one last finished what it was asked.
+        var lastFinish: Date?
+    }
+
     /// (PR 3) A project's row on the Agents side.
     struct ProjectRow: Equatable {
         var id: UUID
@@ -807,4 +834,5 @@ struct ProjectSectionModel: Equatable {
     var finished: [Finished] = []
     /// Waiting on the person across the profile's projects (the switch's red count on the Tabs side; its only number).
     var waitingCount = 0
+    var agents = Agents()
 }
