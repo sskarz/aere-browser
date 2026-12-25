@@ -1285,10 +1285,10 @@ final class AgentPaneChat {
     /// The earlier session couldn't be reopened and a new one starts: a plain chat drops the earlier chat's name (its
     /// first message names it). One the person gave it meanwhile stays, and a project's chat is still the same chat.
     private func dropReopenedName() {
-        reopenFailed = true
-        if projectSpaceID == nil, title == reopenedName { title = nil }
         // Unless the earlier chat is still in the list, under its key.
         if keepsSavedKey, let savedKey, !AgentPaneRecentChats.load().contains(where: { $0.wireKey == savedKey }) { keepGivenKey(savedKey) }
+        reopenFailed = true
+        if projectSpaceID == nil, title == reopenedName { title = nil }
     }
 
     /// `isProjectChat`: a project's coordinator or thread (its name comes with `resume`, from its own record).
