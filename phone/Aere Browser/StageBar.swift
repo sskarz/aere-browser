@@ -1,0 +1,367 @@
+//
+//  StageBar.swift
+//  Aere Browser (iPhone)
+//
+//  (New look, 2026-12-25) The one bar at the bottom. It is the address of the page, then the Spaces, the search or the menu, and grows from
+//  one into the other. Beside it: the tray with the essential tabs, and the buttons in an iPhone Duo's strip.
+//
+
+import AereBrowserKit
+import Foundation
+import SwiftUI
+import UIKit
+import WebKit
+
+struct TheBar: View {
+    let layout: StageLayout
+    let kind: StageLayout.Bar
+    let frame: CGRect
+    @Environment(BrowserModel.self) private var model
+    @Environment(BrowserStage.self) private var stage
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    var body: some View {
+        // iOS's box for Find in Page stands where the bar is.
+        let isAway = model.isFinding && kind != .search
+        ZStack(alignment: .bottom) {
+            if kind == .address || kind == .name { AddressFace(isThin: layout.strip != nil, isName: kind == .name).frame(width: frame.width, height: frame.height).modifier(Grounded()).transition(face) }
+            if kind == .tabs { SpacesRow(width: frame.width, hasPlus: layout.strip == nil).frame(width: frame.width, height: frame.height).modifier(Grounded()).transition(face) }
+            if kind == .menu { MenuFace(most: layout.mostMenu).frame(width: frame.width).modifier(Grounded()).transition(face) }
+            // It is there at once, on paper of its own: the address would shine through it while it goes.
+            if kind == .search { SearchFace(most: frame.maxY - layout.searchTop).frame(width: frame.width).background(Color.card).modifier(Grounded()).transition(isCalm ? .opacity : .asymmetric(insertion: .identity, removal: face)) }
+        }
+        // What comes in it moves with it from the start.
+        .geometryGroup()
+        .frame(width: frame.width, height: frame.height, alignment: .bottom)
+        .clipShape(.rect(cornerRadius: 18, style: .continuous))
+        .onInk(corner: min(18, frame.height / 2))
+        .geometryGroup()
+        .offset(x: frame.minX, y: frame.minY + (isAway ? 90 : 0))
+        .opacity(isAway ? 0 : 1)
+        .allowsHitTesting(!isAway)
+        .accessibilityHidden(isAway)
+        .animation(Feel.quiet.moving(isCalm), value: isAway)
+        // What stands in it has to fit. The address is in the search too, as large as the person likes.
+        .dynamicTypeSize(...(kind == .search || kind == .menu ? .accessibility5 : .accessibility1))
+    }
+
+    /// One goes up as the next one comes from below.
+    private var face: AnyTransition {
+        isCalm ? .opacity : .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.16).delay(0.02)).combined(with: .offset(y: 14)), removal: .opacity.animation(.easeOut(duration: 0.2)).combined(with: .offset(y: -14)))
+    }
+}
+
+/// It stands on the bar's lower edge, and counts as nothing: whatever else comes or goes, that place stays the same.
+private struct Grounded: ViewModifier {
+    func body(content: Content) -> some View { content.frame(height: 0, alignment: .bottom) }
+}
+
+// MARK: - The address
+
+private struct AddressFace: View {
+    /// The buttons are in iOS's strip.
+    let isThin: Bool
+    let isName: Bool
+    @Environment(BrowserModel.self) private var model
+    @Environment(BrowserStage.self) private var stage
+    @ScaledMetric(relativeTo: .callout) private var size = 16.0
+    @ScaledMetric(relativeTo: .callout) private var small = 14.0
+
+    var body: some View {
+        let page = model.page, isLoading = page?.isLoading == true && page?.problem == nil, hasButtons = !isThin && !isName
+        HStack(spacing: 0) {
+            Button { model.pressTabs() } label: { TabsMark(url: page?.url, isLoading: isLoading, side: 27).frame(width: 52, height: 52) }
+                .buttonStyle(.press).accessibilityLabel(model.tabsName).modifier(Folded(isFolded: !hasButtons))
+            Button { if let page, isName { page.stopReading() } else { model.search() } } label: {
+                PageAddress(url: page?.url).font(.system(size: isName ? small : size, weight: .heavy, design: .rounded)).frame(maxWidth: .infinity, maxHeight: .infinity).padding(.horizontal, hasButtons ? 0 : 14)
+            }
+            .buttonStyle(.pressRow)
+            .accessibilityHint(isName ? "Shows the bar" : "Search or enter an address")
+            Button { model.pressMenu() } label: { PenMark(.more, weight: 2.8).frame(width: 52, height: 52) }
+                .buttonStyle(.press).disabled(page == nil).accessibilityLabel("More for this page").modifier(Folded(isFolded: !hasButtons))
+        }
+        .overlay(alignment: .bottom) {
+            // The ink runs as far as the page has come.
+            GeometryReader { space in
+                // (Only while it loads: it is drawn anew with every frame.)
+                if isLoading { InkLine(line: 2.2, isSoft: false).frame(width: max(0, (space.size.width - 28) * max(0.12, page?.progress ?? 0)), height: 7).padding(.leading, 14).transition(.opacity) }
+            }
+            .frame(height: 9)
+            .animation(.easeOut(duration: 0.25), value: isLoading)
+            .animation(.easeOut(duration: 0.3), value: page?.progress)
+            .allowsHitTesting(false)
+        }
+        // Read down, the bar is as wide as this.
+        .background { PageAddress(url: page?.url).font(.system(size: small, weight: .heavy, design: .rounded)).fixedSize().hidden().onGeometryChange(for: CGFloat.self) { $0.size.width } action: { stage.nameWidth = $0 }.accessibilityHidden(true) }
+        .id(page?.id)
+        .transition(.opacity)
+    }
+}
+
+private struct Folded: ViewModifier {
+    let isFolded: Bool
+    func body(content: Content) -> some View { content.frame(width: isFolded ? 0 : 52).opacity(isFolded ? 0 : 1).allowsHitTesting(!isFolded).accessibilityHidden(isFolded) }
+}
+
+/// Where the person is. Always the page that is there, and always on screen (docs/features/iphone-browser.md, "Rules").
+private struct PageAddress: View {
+    let url: URL?
+
+    var body: some View {
+        let host = PhonePageRules.shownHost(url), isPlain = PhonePageRules.isPlain(url)
+        HStack(spacing: 6) {
+            // The end of an address says whose it is.
+            Text(host.isEmpty ? "Search" : host).lineLimit(1).truncationMode(.head).contentTransition(.opacity)
+            if isPlain { Text("Not private").foregroundStyle(Color.signal).lineLimit(1).fixedSize().transition(.opacity) }
+        }
+        .animation(.fade, value: host)
+        .animation(.fade, value: isPlain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(host.isEmpty ? "Search or enter an address" : isPlain ? "\(host), not private" : host)
+    }
+}
+
+/// The site on screen, and the way to all the others. While its page comes the pen goes round.
+struct TabsMark: View {
+    let url: URL?
+    let isLoading: Bool
+    let side: CGFloat
+    @Environment(BrowserModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    var body: some View {
+        ZStack {
+            if isLoading { LoopMark(side: side * 0.86).transition(.opacity) } else if url == nil { PenMark(.grid, side: side * 0.8).transition(.opacity) } else {
+                SitePicture(url: url, letter: PhonePageRules.letter(for: url), size: side * 0.55, picture: side, mayAsk: false)
+                    .frame(width: side, height: side)
+                    .modifier(IconPaper(url: url, paper: model.icon(for: url) == nil ? .line : .card, corner: side * 0.27))
+                    .transition(isCalm ? .opacity : .scale(scale: 0.5).combined(with: .opacity))
+            }
+        }
+        .animation(isCalm ? .fade : Feel.panel.animation, value: isLoading)
+    }
+}
+
+// MARK: - The Spaces
+
+/// Every Space is a tile in its own color. Only the one the person is in spells its name.
+struct SpacesRow: View {
+    let width: CGFloat
+    /// Not where iOS's strip has one already.
+    let hasPlus: Bool
+    @Environment(BrowserModel.self) private var model
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Menu {
+                Button("Settings", systemImage: "gearshape") { model.sheet = .settings }
+                Button("History", systemImage: "clock") { model.sheet = .history }
+                Button("New Feed Folder", systemImage: "dot.radiowaves.up.forward") { model.sheet = .feed }
+                if model.canSort { Button("Sort Tabs", systemImage: "wand.and.stars") { model.sortTabs() } }
+            } label: { PenMark(.gear).foregroundStyle(Color.ink).frame(width: 46, height: 48).contentShape(.rect) }
+                .accessibilityLabel("Settings and more")
+            Switcher(width: max(40, width - (hasPlus ? 100 : 54)))
+            if hasPlus { Button { model.newTab() } label: { PenMark(.plus, weight: 2.6).frame(width: 46, height: 48) }.buttonStyle(.press).accessibilityLabel("New Tab") }
+        }
+        .padding(.horizontal, 4)
+        .foregroundStyle(Color.ink)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+}
+
+private struct Switcher: View {
+    let width: CGFloat
+    @Environment(BrowserModel.self) private var model
+    @Environment(BrowserStage.self) private var stage
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    /// How much of the name there is room for. All of them are in sight if that is possible at all: then the name gets shorter, or only its icon is left.
+    private var most: CGFloat {
+        let count = CGFloat(model.sidebar.spaces.count), icons = count * 42 + (count - 1) * 7 + 8, room = width - icons - 14
+        return room >= 44 ? min(room, width - 60) : icons <= width ? 0 : width - 60
+    }
+
+    var body: some View {
+        let most = most
+        ScrollViewReader { reader in
+            ScrollView(.horizontal) {
+                HStack(spacing: 7) {
+                    ForEach(Array(model.sidebar.spaces.enumerated()), id: \.element.id) { index, space in
+                        SpaceTile(space: space, amount: max(0, 1 - abs(Double(index) - stage.across)), most: most) { if !stage.isHeld { model.go(to: space.id) } }
+                    }
+                }
+                .padding(.horizontal, 4)
+                .frame(minWidth: width, minHeight: 48)
+            }
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .onChange(of: model.sidebar.current, initial: true) { withAnimation(Feel.far.moving(isCalm)) { reader.scrollTo(model.sidebar.current, anchor: .center) } }
+        }
+        .frame(width: width)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Spaces")
+    }
+}
+
+/// `amount`: how much of it is the one the person is in.
+private struct SpaceTile: View {
+    let space: PhoneSpace
+    let amount: Double
+    let most: CGFloat
+    let go: () -> Void
+    @State private var name: CGFloat = 40
+    @ScaledMetric(relativeTo: .callout) private var size = 16.0
+    @Environment(\.phoneScheme) private var phone
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 13, style: .continuous), written = min(name, most)
+        Button(action: go) {
+            HStack(spacing: 0) {
+                SpaceMark(space: space).frame(width: 42, height: 40)
+                Text(space.name).font(.system(size: size, weight: .heavy, design: .rounded)).lineLimit(1).frame(maxWidth: written, alignment: .leading)
+                    .frame(width: written > 0 ? amount * (written + 14) : 0, alignment: .leading).clipped().opacity(amount * 2 - 1)
+            }
+            .foregroundStyle(Color.ink)
+            .modifier(SpaceInk(look: space.look))
+            .background { SpacePaper(look: space.look).clipShape(shape) }
+            .environment(\.colorScheme, phone)
+            .overlay { shape.strokeBorder(Color.ink.opacity(0.14), lineWidth: 1.5).opacity(1 - amount) }
+            .overlay { InkOutline(corner: 13).opacity(amount) }
+        }
+        .buttonStyle(.press)
+        .background { Text(space.name).font(.system(size: size, weight: .heavy, design: .rounded)).lineLimit(1).fixedSize().hidden().onGeometryChange(for: CGFloat.self) { $0.size.width } action: { name = $0 } }
+        .id(space.id)
+        .accessibilityLabel(space.name)
+        .accessibilityAddTraits(amount > 0.5 ? .isSelected : [])
+    }
+}
+
+/// Its icon. One that has none shows its first letter: nobody has to know it by its color.
+private struct SpaceMark: View {
+    let space: PhoneSpace
+    var body: some View {
+        switch space.look.icon {
+        case .symbol(let name): Image(systemName: name).font(.system(size: 17, weight: .bold))
+        case .emoji(let text): Text(text).font(.system(size: 19))
+        case nil: Text(String(space.name.prefix(1)).uppercased()).font(.system(size: 19, weight: .bold, design: .serif).italic())
+        }
+    }
+}
+
+// MARK: - The essential tabs
+
+/// All of them in one row above the thumb. When they don't fit it slides.
+struct Tray: View {
+    let width: CGFloat
+    @Environment(BrowserModel.self) private var model
+    @Environment(BrowserStage.self) private var stage
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    var body: some View {
+        let space = model.sidebar.space, items = model.sidebar.favorites(of: space.profile), room = width - 10, each = max(39, room / CGFloat(max(1, items.count)))
+        let marks = PhonePageRules.marks(for: items.map { (url: $0.url, title: $0.shownTitle) })
+        ScrollView(.horizontal) {
+            HStack(spacing: 0) {
+                ForEach(Array(zip(items, marks)), id: \.0.id) { item, mark in
+                    let isShown = item.id == space.selected
+                    Button { if !stage.isHeld { model.show(item.id) } } label: {
+                        SitePicture(url: item.url, letter: mark, size: 16, picture: 31, mayAsk: true)
+                            .frame(width: 31, height: 31)
+                            .modifier(IconPaper(url: item.url, paper: model.icon(for: item.url) == nil ? .line : .card, corner: 8.5))
+                            .frame(width: each, height: StageLayout.tray)
+                            .overlay(alignment: .bottom) { Capsule().fill(Color.signal).frame(width: 14, height: 3).scaleEffect(x: isShown ? 1 : 0).padding(.bottom, 5).animation(Feel.panel.moving(isCalm), value: isShown) }
+                    }
+                    .buttonStyle(InkPress(scale: 0.86))
+                    .contextMenu { TabActions(item: item) }
+                    .accessibilityLabel(item.shownTitle)
+                    .accessibilityAddTraits(isShown ? .isSelected : [])
+                    .transition(isCalm ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
+                }
+            }
+            .padding(.horizontal, 5)
+        }
+        .scrollIndicators(.hidden)
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .clipShape(.rect(cornerRadius: 18, style: .continuous))
+        .onInk(corner: 18, shadow: 0)
+        .animation(Feel.panel.moving(isCalm), value: items.map(\.id))
+        .dynamicTypeSize(.large)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Favorites")
+    }
+}
+
+// MARK: - In iOS's strip
+
+struct StripButtons: View {
+    @Environment(BrowserModel.self) private var model
+
+    var body: some View {
+        let page = model.page
+        VStack(spacing: 6) {
+            button(model.tabsName) { model.pressTabs() } label: { TabsMark(url: page?.url, isLoading: page?.isLoading == true && page?.problem == nil, side: 30).padding(1).overlay { if page != nil { InkOutline(corner: 9) } } }
+            button("Back") { model.back() } label: { PenMark(.back, side: 24) }.disabled(!model.canGoBack)
+            button("More for this page") { model.pressMenu() } label: { PenMark(.more, side: 24, weight: 2.8) }.disabled(page == nil)
+            Spacer(minLength: 0)
+            button("New Tab") { model.newTab() } label: { PenMark(.plus, side: 24, weight: 2.6).frame(width: 50, height: 50).onInk(corner: 16, shadow: 3.5) }
+        }
+        .foregroundStyle(Color.ink)
+        .dynamicTypeSize(.large)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func button(_ name: String, _ action: @escaping () -> Void, @ViewBuilder label: () -> some View) -> some View {
+        Button(action: action) { label().frame(width: 54, height: 52) }.buttonStyle(.press).accessibilityLabel(name)
+    }
+}
+
+// MARK: - The menu
+
+private struct MenuFace: View {
+    /// As high as it may be: with the largest letters it scrolls.
+    let most: CGFloat
+    @Environment(BrowserModel.self) private var model
+    @Environment(BrowserStage.self) private var stage
+
+    var body: some View {
+        ScrollView { rows }.scrollBounceBehavior(.basedOnSize).scrollIndicators(.hidden).frame(height: max(0, min(stage.menuHeight, most)))
+    }
+
+    private var rows: some View {
+        VStack(spacing: 0) {
+            if let page = model.page {
+                HStack(spacing: 0) {
+                    row("Back", .back) { model.back() }.disabled(!model.canGoBack)
+                    if page.canGoForward { Button { act { page.web.goForward() } } label: { PenMark(.forward).frame(width: 52, height: 50) }.buttonStyle(.press).accessibilityLabel("Forward") }
+                }
+                row("Reload", .reload) { page.reload() }
+                if page.url != nil, page.problem == nil { row("Find in Page", .find) { model.screen = .page; page.find() } }
+                if let item = model.sidebar[page.id], item.section == .today, item.url != nil { row("Pin", .pin) { model.browser.change { $0.pin(item.id) } } }
+                if let url = page.url { row("Share", .share) { model.share(url) } }
+                Menu {
+                    if let url = page.url { Button("Copy Address", systemImage: "link") { act { UIPasteboard.general.url = url; model.say("Address copied") } } }
+                    if let item = model.sidebar[page.id] { TabActions(item: item) { model.leaveSearch() } }
+                } label: { line("More", .more).foregroundStyle(Color.ink) }
+            }
+        }
+        .padding(7)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stage.menuHeight = $0 }
+    }
+
+    private func act(_ action: () -> Void) {
+        model.leaveSearch()
+        action()
+    }
+
+    private func row(_ name: String, _ icon: PenIcon, _ action: @escaping () -> Void) -> some View { Button { act(action) } label: { line(name, icon) }.buttonStyle(.pressRow) }
+
+    private func line(_ name: String, _ icon: PenIcon) -> some View {
+        HStack(spacing: 13) {
+            PenMark(icon)
+            Text(name).fontWeight(.bold).lineLimit(2)
+        }
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+        .contentShape(.rect)
+    }
+}

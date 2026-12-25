@@ -17,7 +17,8 @@ import WebKit
 final class BrowserModel {
     static let shared = BrowserModel()
 
-    enum Screen: Equatable { case page, tabs, search }
+    /// The search and the menu come up over one of the other two (`isLifted`).
+    enum Screen: Equatable { case page, tabs, search, menu }
     enum Sheet: String, Identifiable {
         case settings, history, join, feed
         var id: Self { self }
@@ -35,7 +36,9 @@ final class BrowserModel {
 
     let browser: PhoneBrowser
     let isDemo: Bool
-    var screen: Screen
+    var screen: Screen { didSet { if screen == .page || screen == .tabs { under = screen } } }
+    /// What the search or the menu is over, and goes back to.
+    private var under = Screen.page
     /// During a search only the list beside it opens Settings: the search is over then.
     var sheet: Sheet? { didSet { if sheet == .settings, screen == .search { leaveSearch() } } }
     /// A file that arrived, to be kept or sent on.
@@ -68,7 +71,7 @@ final class BrowserModel {
     /// A page's own box would be seen: it is on screen with nothing before it.
     var canAsk: Bool { !isBusy && !isOnTabs }
     /// The person writes, or has something open. (A page's own box: `isFree`.)
-    private var isBusy: Bool { screen == .search || sheet != nil || file != nil || deleting != nil || renaming != nil }
+    private var isBusy: Bool { screen == .search || screen == .menu || sheet != nil || file != nil || deleting != nil || renaming != nil }
     /// Something new may come up by itself.
     var isFree: Bool { !isBusy && page?.question == nil && firstRun?.run == nil }
 
@@ -80,6 +83,8 @@ final class BrowserModel {
     var isBesideTabs: Bool { isWide && (showsSidebar || page == nil) }
     /// The tabs are all there is on screen.
     var isOnTabs: Bool { screen == .tabs && !isWide }
+    /// The page is a small card, with the tabs below it: also while something is searched from there.
+    var isLifted: Bool { !isWide && under == .tabs }
     /// iOS's box for Find in Page is there: it goes from side to side at the bottom, also under the tabs beside the page.
     var isFinding: Bool { page?.isFinding == true }
     /// What the button for them does.
@@ -92,7 +97,7 @@ final class BrowserModel {
     @ObservationIgnored private var asking: Task<Void, Never>?
     @ObservationIgnored private var extraTime = UIBackgroundTaskIdentifier.invalid
 
-    private static let askedKey = "browser.lookedForSync", sidebarKey = "browser.showsSidebar"
+    private static let askedKey = "browser.lookedForSync", sidebarKey = "browser.showsSidebar", noMacKey = "browser.hasNoMac"
     /// More pages than this at once and iOS starts to end them by itself.
     private static let mostPages = 6
 
@@ -119,6 +124,7 @@ final class BrowserModel {
         showsSidebar = !isDemo && UserDefaults.standard.bool(forKey: Self.sidebarKey)
         screen = .tabs
         if sidebar.selected != nil { screen = .page }
+        under = screen
         downloads.model = self
         waiting = downloads.arrived()
         network.pathUpdateHandler = { [weak self] _ in MainActor.assumeIsolated { self?.networkChanged() } }
@@ -188,6 +194,9 @@ final class BrowserModel {
     /// They were on the first run's page, and the person went on without them. Settings still has them.
     func declineSpaces() { UserDefaults.standard.set(true, forKey: Self.askedKey) }
 
+    /// "I Don't Use a Mac": then nothing on screen speaks of one. Settings does, and Spaces that turn up are still offered once.
+    var hasNoMac = UserDefaults.standard.bool(forKey: BrowserModel.noMacKey) { didSet { UserDefaults.standard.set(hasNoMac, forKey: Self.noMacKey) } }
+
     /// A Mac put Spaces into iCloud after the first run: offer them, once.
     private func lookForMacOnce() {
         guard !isDemo, firstRun?.run == nil, sheet != .join, !browser.sync.isOn, !UserDefaults.standard.bool(forKey: Self.askedKey) else { return }
@@ -211,9 +220,10 @@ final class BrowserModel {
     func resize(isWide: Bool) {
         guard isWide != self.isWide else { return }
         self.isWide = isWide
-        guard isWide, screen == .tabs else { return }
+        guard isWide, under == .tabs else { return }
         showsSidebar = true
-        if page != nil { screen = .page }
+        guard page != nil else { return }
+        if screen == .tabs { screen = .page } else { under = .page }
     }
 
     /// Something was opened, closed or turned with a box in front that has a field: iOS leaves that box under the keyboard. Without the keyboard it
@@ -238,11 +248,32 @@ final class BrowserModel {
         return url
     }
 
+    // MARK: The first moves
+
+    let coach = Coach()
+
+    /// Right after the first run, in the real thing.
+    func teach(hasSpaces: Bool) {
+        let isStrip = isWide || hasStrip
+        var moves: [Coach.Move] = []
+        if hasSpaces {
+            if sidebar.spaces.count > 1 { moves.append(.init(id: "swipe", words: "Swipe sideways to your next Space")) }
+            moves.append(.init(id: "open", words: "Tap a tab"))
+        } else {
+            moves.append(sidebar.favorites(of: sidebar.space.profile).isEmpty ? .init(id: "type", words: "Tap + to go somewhere") : .init(id: "open", words: "Tap one of your sites"))
+        }
+        if !isWide { moves.append(.init(id: "pull", words: isStrip ? "Your tabs are under this icon" : "Pull the bar up for your tabs")) }
+        if moves.first?.id != "type" { moves.append(.init(id: "type", words: isWide ? "Tap the address to search" : "Tap + to go somewhere new")) }
+        coach.run(moves)
+    }
+
+    /// iOS's strip with the clock is there, and the buttons are in it.
+    @ObservationIgnored var hasStrip = false
+
     func showTabs() { if isWide { showsSidebar = true } else { screen = .tabs } }
 
     func pressTabs() {
-        Tip.tabs.end()
-        if isWide { showsSidebar.toggle() } else { screen = .tabs }
+        if isWide { showsSidebar.toggle() } else { screen = isLifted ? .page : .tabs }
     }
 
     func perform(_ action: PhoneSearchRow.Action) {
@@ -288,7 +319,10 @@ final class BrowserModel {
         screen = .search
     }
 
-    func leaveSearch() { screen = page == nil ? .tabs : .page }
+    /// Back to what the search, or the menu, was over.
+    func leaveSearch() { screen = page == nil ? .tabs : under }
+
+    func pressMenu() { screen = screen == .menu ? under : .menu }
 
     func go(to space: UUID) {
         browser.change { $0.go(to: space) }
@@ -358,7 +392,7 @@ final class BrowserModel {
         }
         gone.forEach { forget($0.id) }
         if sidebar.space.selected != read { showSelected() }
-        if sidebar.selected == nil, screen == .page { screen = .tabs }
+        if sidebar.selected == nil, screen == .page || screen == .menu { screen = .tabs }
         let count = gone.count { $0.kind == .tab }
         guard count > 0 else { return }
         say(words ?? (count == 1 ? "Closed 1 tab" : "Closed \(count) tabs"), button: "Undo") { [weak self] in
@@ -448,7 +482,7 @@ final class BrowserModel {
         // It comes up by itself, as soon as nothing is in front.
         if isFree { dismissNote() } else {
             say("\(PhonePageRules.title(file.url.lastPathComponent)) is here", button: "Show") { [weak self] in
-                if self?.screen == .search { self?.leaveSearch() }
+                if self?.screen == .search || self?.screen == .menu { self?.leaveSearch() }
             }
         }
     }
@@ -463,6 +497,15 @@ final class BrowserModel {
             }
             self?.showing = nil
         }
+    }
+
+    /// iOS's own sheet, over the page. (A `ShareLink` would go with the menu it is in.)
+    func share(_ url: URL) {
+        guard let window = page?.web.window, let root = window.rootViewController else { return }
+        let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+        sheet.popoverPresentationController?.sourceView = root.view
+        sheet.popoverPresentationController?.sourceRect = CGRect(x: root.view.bounds.midX, y: root.view.bounds.maxY - 60, width: 1, height: 1)
+        root.present(sheet, animated: true)
     }
 
     static var isPresenting: Bool {
@@ -495,7 +538,7 @@ final class BrowserModel {
     func delete(_ id: UUID) {
         forget(id)
         browser.change { $0.delete(id) }
-        if sidebar.selected == nil, screen == .page { screen = .tabs }
+        if sidebar.selected == nil, screen == .page || screen == .menu { screen = .tabs }
     }
 
     // MARK: Pages
@@ -564,7 +607,7 @@ final class BrowserModel {
         browser.store.forgetPlaces(but: known)
         browser.icons.forget(but: Set(sidebar.profiles.map(\.id)))
         showSelected()
-        if sidebar.selected == nil, screen == .page { screen = .tabs }
+        if sidebar.selected == nil, screen == .page || screen == .menu { screen = .tabs }
     }
 
     /// Everything sites kept on this phone for the Space's profile: cookies, sign-ins, caches.

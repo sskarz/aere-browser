@@ -115,6 +115,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [Aere Agents for iPhone](features/iphone-app.md) ·
 [Aere Browser for iPhone](features/iphone-browser.md) ·
 [the first runs of both iPhone apps](features/iphone-first-run.md) ·
+[how both iPhone apps look and move](features/iphone-look.md) ·
 [M18b agent monitor: live picture-in-picture of agent tabs, attention signals, real-site tests](features/m18-agent-monitor.md) ·
 [pages: sign-in sheet, leave page, certificate details, connection lost](features/pages-2026-12-13.md)
 
