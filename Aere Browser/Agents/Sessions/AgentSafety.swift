@@ -326,6 +326,10 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
     /// The person asked for other sites to be blocked: without the list no step goes on.
     func followStrictSettingOrStop(_ session: any AgentSessionContext) async throws {
         await followStrictSetting(session)
+        // (A grant that changes while the first list is made replaces it by a newer one, which isn't there yet.)
+        for _ in 0..<2 where AereSettings.shared.agentsStrict && !strict.isReady(session.id) && strict.isEnabled(session.id) {
+            await followStrictSetting(session)
+        }
         guard AereSettings.shared.agentsStrict, !strict.isReady(session.id) else { return }
         throw Self.blocked("Strict mode is on, but Aere couldn't make its list of allowed sites.",
                            next: "Try again. If it stays, tell the user: they can switch Strict mode off in Settings > AI Agents.")

@@ -219,6 +219,8 @@ A worker's console and requests never reach the agent (from reading, not run).
 
 Pages and fields:
 
+- A card's end date counts as an ordinary field when it is a dropdown without `autocomplete`, or a date with a day in it labelled only
+  "Expiry date".
 - **Named keys go where the focus is.** Tab, Enter, Space and arrows need act on the page's origin only: Tab can move into a frame of another
   site without a grant, and Enter press its button. A fix needs the driver to report the focused frame's origin at the press.
 - A card or code field that only CSS or a picture labels counts as text. So does the text of an editable table cell or list item (#1672; from reading).

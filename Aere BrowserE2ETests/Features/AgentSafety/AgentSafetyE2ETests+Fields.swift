@@ -61,6 +61,8 @@ extension AgentSafetyE2ETests {
             <input id="plain" aria-label="Plain field">
             <input id="exp" type="month" autocomplete="cc-exp" aria-label="Card end">
             <input id="named" type="date" aria-label="Credit card expiry">
+            <input id="short" name="ccExpDate" type="date" aria-label="Valid until">
+            <select id="year" autocomplete="cc-exp-year" aria-label="End year"><option value="">Year</option><option>2031</option></select>
             <input id="month" type="month" aria-label="Plain month">
             <input id="passport" type="date" aria-label="Passport expiry date">
             """)
@@ -269,10 +271,12 @@ extension AgentSafetyE2ETests {
             try await AgentDriver.shared.select(AgentTabID(tab.id), ref: try XCTUnwrap(card.ref), values: ["2031-04"])
         }
         XCTAssertEqual(direct?.code, .blocked, "\(String(describing: direct))")
-        let named = try select("Credit card expiry", "2031-04-01")
-        let refusedToo = await fieldsError("select on a date that names a card") { try await session.perform(named) }
-        XCTAssertEqual(refusedToo?.code, .blocked, "\(String(describing: refusedToo))")
-        for id in ["exp", "named"] {
+        for (label, value) in [("Credit card expiry", "2031-04-01"), ("Valid until", "2031-04-01"), ("End year", "2031")] {
+            let step = try select(label, value)
+            let error = await fieldsError(label) { try await session.perform(step) }
+            XCTAssertEqual(error?.code, .blocked, "\(label): \(String(describing: error))")
+        }
+        for id in ["exp", "named", "short", "year"] {
             let kept = try await fieldsValue(id, in: tab)
             XCTAssertEqual(kept, "", id)
         }

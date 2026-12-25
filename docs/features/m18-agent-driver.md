@@ -141,8 +141,9 @@ Errors say what to do next: a stale ref names the nearest match, a cover its own
 `AgentTargetScript`; a field that fits several is the stricter kind.
 
 - **The driver refuses the first three itself,** right before the text goes in and again before the last key: the session looked earlier,
-  and the page may have changed the field since (#1670). So it does for `key` into the focused field and for `select` on a date field
-  (#2444). No answer counts as secret. A date with a day in it that only says "expires" isn't a card's.
+  and the page may have changed the field since (#1670). So it does for `key` into the focused field and for `select`
+  (#2444). No answer counts as secret. A date with a day in it that only says "expires" isn't a card's; dropdowns are only when they say
+  `cc-exp…` in `autocomplete`.
 - **A field that was a password stays one:** after "show password", when the element is swapped for one with the same `id` or `name`
   (#1658), and in a child frame from before the engine came (#1653). A field masked by CSS is a password too (#1654).
 - Their value never leaves the page: `(hidden, N chars)` in reads, `inspect` and diffs (#1672), `(hidden)` in text mode.
