@@ -462,6 +462,7 @@ final class TabPage: NSObject {
     /// It is on screen again. iOS may have ended it meanwhile.
     func showAgain() {
         stopReading()
+        findText()
         guard hasCrashed else { return }
         hasCrashed = false
         reloadByItself()
@@ -471,6 +472,7 @@ final class TabPage: NSObject {
     func end() {
         answer(nil)
         isOver = true
+        translation.reset()
         if model?.listener.tab == id { model?.listener.stop() }
         if video == .small { web.closeAllMediaPresentations {} }
         watching = []
@@ -535,16 +537,25 @@ final class TabPage: NSObject {
     func run(_ script: String, _ arguments: [String: Any] = [:]) async -> Any? { try? await web.callAsyncJavaScript(script, arguments: arguments, in: nil, contentWorld: .corner) }
     func say(_ text: String) { if model?.page === self { model?.say(text) } }
 
-    func setText(_ size: Int, keeps: Bool = true) {
-        guard size != textSize else { return }
+    func setText(_ size: Int) {
         textSize = size
-        if keeps { model?.textSizes.set(size, for: web.backForwardList.currentItem?.url, isPrivate: isPrivate) }
-        web.callAsyncJavaScript(Self.textScript, arguments: ["size": size], in: nil, in: .corner)
+        model?.textSizes.set(size, for: web.backForwardList.currentItem?.url, isPrivate: isPrivate)
+        writeText()
+    }
+
+    /// What the site has now. (Always written: a page that comes back with Back has the size it was left with.)
+    private func findText() {
+        textSize = model?.textSizes.of(web.backForwardList.currentItem?.url, isPrivate: isPrivate) ?? 100
+        writeText()
+    }
+
+    private func writeText() {
+        web.callAsyncJavaScript(Self.textScript, arguments: ["size": textSize], in: nil, in: .corner)
     }
 
     /// False: there is no room for it.
     func keepFile(_ data: Data, named name: String) -> Bool {
-        guard let model, let file = model.downloads.add(data, named: name) else { return false }
+        guard let model, let file = model.downloads.add(data, named: name, kind: "pdf") else { return false }
         model.arrived(file)
         return true
     }
@@ -881,8 +892,7 @@ extension TabPage: WKNavigationDelegate {
         commits += 1
         (reader, hasArticle) = (nil, false)
         translation.reset()
-        textSize = 100
-        if let model { setText(model.textSizes.of(webView.backForwardList.currentItem?.url, isPrivate: isPrivate), keeps: false) }
+        findText()
         model?.listener.moved(id, to: webView.backForwardList.currentItem?.url)
         // It was for the page before.
         if isFinding { web.findInteraction?.dismissFindNavigator() }

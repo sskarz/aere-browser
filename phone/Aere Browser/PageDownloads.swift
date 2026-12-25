@@ -52,12 +52,12 @@ final class PageDownloads: NSObject, WKDownloadDelegate {
     }
 
     /// Something this app made itself. Nil: there is no room for it.
-    func add(_ data: Data, named name: String) -> DownloadedFile? {
+    func add(_ data: Data, named name: String, kind: String) -> DownloadedFile? {
         let folder = Self.coming.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         // (A page's title can have anything in it, and be as long as it likes.)
-        let end = (name as NSString).pathExtension, bad = CharacterSet(charactersIn: "/:\\").union(.controlCharacters)
-        let start = (name as NSString).deletingPathExtension.components(separatedBy: bad).joined(separator: " ").prefix(80).trimmingCharacters(in: CharacterSet(charactersIn: ". "))
-        let file = folder.appending(path: "\(start.isEmpty ? "Page" : start).\(end)", directoryHint: .notDirectory)
+        let bad = CharacterSet(charactersIn: "/:\\").union(.controlCharacters)
+        let start = name.components(separatedBy: bad).joined(separator: " ").prefix(80).trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        let file = folder.appending(path: "\(start.isEmpty ? "Page" : start).\(kind)", directoryHint: .notDirectory)
         guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil, (try? data.write(to: file)) != nil else { return nil }
         return DownloadedFile(url: keep(file) ?? file)
     }

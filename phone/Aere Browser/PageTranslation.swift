@@ -10,7 +10,7 @@ import AereBrowserKit
 import Foundation
 import Observation
 import SwiftUI
-import Translation
+@preconcurrency import Translation
 import WebKit
 
 @Observable
@@ -28,7 +28,8 @@ final class PageTranslation {
     @ObservationIgnored private var queue: [(id: Int, text: String)] = []
     /// Of this translation. The page's script checks it too: a late answer never gets into another page.
     @ObservationIgnored private var turn = 0
-    @ObservationIgnored private var isAtWork = false
+    /// The translation whose batches are on their way.
+    @ObservationIgnored private var working = 0
 
     static let target = TranslationLanguage.systemPreferred
     private static let sessions = AppleTranslationSessions()
@@ -71,7 +72,8 @@ final class PageTranslation {
     }
 
     private func found(_ new: String?, _ commit: Int) {
-        guard page?.commits == commit, let new else { return }
+        // (In the phone's own language there is nothing to offer. It may not be all there yet: the next menu asks again.)
+        guard page?.commits == commit, let new, new != Self.target else { return }
         language = new
     }
 
@@ -102,10 +104,15 @@ final class PageTranslation {
             let begun = await page.run("return window.__aereTranslate?.begin(turn, 30000, 600000)", ["turn": turn]) as? [String: Any]
             guard self.turn == turn else { return }
             queue = Self.items(begun?["items"], most: 30_000)
-            guard !queue.isEmpty else { return stop() }
+            guard !queue.isEmpty else {
+                stop()
+                return page.say("There is no text to translate here")
+            }
+            let isCut = begun?["truncated"] as? Bool == true
             await work(source, turn)
             guard self.turn == turn else { return }
             state = .translated
+            if isCut { page.say("This page is too long to translate all of it") }
             page.refreshReader()
         }
     }
@@ -129,16 +136,9 @@ final class PageTranslation {
 
     /// One batch after the other, each written into the page as it comes.
     private func work(_ source: String, _ turn: Int) async {
-        guard !isAtWork else { return }
-        isAtWork = true
-        defer {
-            isAtWork = false
-            // (Another page's text came while the last batch of this one was on its way.)
-            if self.turn != turn, !queue.isEmpty, let source = language {
-                let turn = self.turn
-                Task { [weak self] in await self?.work(source, turn) }
-            }
-        }
+        guard working != turn else { return }
+        working = turn
+        defer { if working == turn { working = 0 } }
         while self.turn == turn, !queue.isEmpty, let page {
             var count = 0, letters = 0
             for item in queue {

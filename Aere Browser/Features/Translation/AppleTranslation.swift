@@ -9,7 +9,8 @@
 
 import Foundation
 import NaturalLanguage
-import Translation
+// (Its session isn't marked Sendable, and the iPhone app is built in Swift 6 mode.)
+@preconcurrency import Translation
 
 /// Whether a language pair can be translated on this Mac.
 nonisolated enum TranslationAvailability: String, Sendable, Equatable {

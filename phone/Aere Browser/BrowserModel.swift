@@ -442,6 +442,7 @@ final class BrowserModel {
 
     func pressMenu() {
         page?.lookForArticle()
+        page?.translation.look()
         screen = screen == .menu ? under : .menu
     }
 

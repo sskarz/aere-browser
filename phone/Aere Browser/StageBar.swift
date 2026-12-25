@@ -483,6 +483,7 @@ private struct MenuFace: View {
                     Text("\(page.textSize)%").fontWeight(.semibold).monospacedDigit().contentTransition(.numericText()).soft()
                 }
                 .lineLimit(1)
+                .minimumScaleFactor(0.5)
                 .padding(.leading, 12)
                 .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
                 .contentShape(.rect)
