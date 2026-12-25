@@ -178,6 +178,8 @@ struct SetupCard: View {
     }
     @State private var deep: [Deep] = []
     @State private var isGoingBack = false
+    /// What `deep` is about to be.
+    @State private var next: [Deep] = []
     @State private var words = ""
     /// What that Mac said is in each folder, "" where to begin. One that didn't answer has a nil in it.
     @State private var looks: [String: RemoteFolders?] = [:]
@@ -217,7 +219,9 @@ struct SetupCard: View {
         .animation(Feel.quiet.moving(isCalm) ?? .fade, value: tall)
         .animation(Feel.quiet.moving(isCalm) ?? .fade, value: room)
         // Of the whole card: a page that goes while it is asked for would take the answer with it.
-        .task(id: folderOnScreen) { if asks == .folder { await look(in: folderOnScreen) } }
+        .onChange(of: next) { (words, deep) = ("", next) }
+        // Asked again when that Mac is back.
+        .task(id: "\(link?.isOn == true) \(folderOnScreen ?? "")") { if asks == .folder { await look(in: folderOnScreen) } }
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape) { if deep.isEmpty { setup = nil } else { back() } }
     }
@@ -268,21 +272,17 @@ struct SetupCard: View {
     }
 
     private func go(_ page: Deep) {
-        turn(isBack: false) { deep.append(page) }
+        turn(to: deep + [page], isBack: false)
     }
 
     private func back() {
-        turn(isBack: true) { if !deep.isEmpty { deep.removeLast() } }
+        turn(to: deep.dropLast(), isBack: true)
     }
 
-    /// The page on screen has to know which way before it goes.
-    private func turn(isBack: Bool, _ change: @escaping () -> Void) {
+    /// The page on screen has to know which way before it goes: `deep` follows once it was drawn with that.
+    private func turn(to pages: [Deep], isBack: Bool) {
         Keyboard.putAway()
-        isGoingBack = isBack
-        Task {
-            words = ""
-            change()
-        }
+        (isGoingBack, next) = (isBack, pages)
     }
 
     private var folderOnScreen: String? { if case .folder(let path, _)? = deep.last { path } else { nil } }

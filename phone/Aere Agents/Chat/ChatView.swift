@@ -185,6 +185,8 @@ private struct WriteBox: View {
     @Binding var draft: String
     let send: (String) -> Void
     @FocusState private var isWriting: Bool
+    /// The keyboard came for this box, not for one beside it. Until it is gone, which is later than the focus.
+    @State private var isMine = false
     @Environment(AppModel.self) private var app
     @Environment(\.verticalSizeClass) private var height
     @Environment(\.dynamicTypeSize) private var textSize
@@ -199,7 +201,7 @@ private struct WriteBox: View {
         let state = chat.flatMap { link.chats[$0]?.state }, agent = state?.agent ?? chat.flatMap { link.thread($0)?.agent }
         let options = chat.flatMap { link.options(in: $0) } ?? [], folder = state?.folder.map { RemoteFolders.Folder(path: $0, name: ($0 as NSString).lastPathComponent) }
         // How it works, once there is something to send, or it was asked for.
-        let hasChips = !options.isEmpty && (isOverKeyboard || !isEmpty || setup == .who)
+        let hasKeyboard = isOverKeyboard && isMine, hasChips = !options.isEmpty && (hasKeyboard || !isEmpty || setup == .who)
         // The card has the room of the keyboard.
         let asks = Binding { setup } set: { new in
             if new != setup, new != nil || !isWriting { Keyboard.putAway() }
@@ -246,11 +248,12 @@ private struct WriteBox: View {
                 }
             }
             .setupCard(asks, link: link, chat: chat)
-            if !isOverKeyboard { WhereLine(link: link, folder: folder, isOwnCopy: state?.isOwnCopy == true ? true : nil, setup: asks).transition(.opacity) }
+            if !hasKeyboard { WhereLine(link: link, folder: folder, isOwnCopy: state?.isOwnCopy == true ? true : nil, setup: asks).transition(.opacity) }
         }
         // (What comes and goes with the keyboard has no motion of its own: it takes the keyboard's.)
         .standsAtBottom()
-        .onChange(of: isWriting) { if isWriting { setup = nil } }
+        .onChange(of: isWriting) { if isWriting { (isMine, setup) = (true, nil) } }
+        .onChange(of: isOverKeyboard) { if !isOverKeyboard { isMine = false } }
         // Left in the field, iOS brings the keyboard back with this page, but over the bar: nothing makes room for it then.
         .onChange(of: app.path) { (isWriting, setup) = (false, nil) }
         // A question opened over this page.
