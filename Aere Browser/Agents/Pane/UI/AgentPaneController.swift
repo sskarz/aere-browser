@@ -1235,7 +1235,7 @@ final class AgentPaneController {
             pane.composer.placeholder = chat.map { Self.whileWorkingPlaceholder($0) } ?? "Steer \(name) after this turn…"
         case .failed(let why):
             pane.status = AgentAttentionCaption.singleLine(why, limit: 60)
-            pane.composer.placeholder = "Start a new chat to try again"
+            pane.composer.placeholder = chat?.takesMessageAgain == true ? "Ask \(name)…" : "Start a new chat to try again"
             restoreUnsentText()
         case .closed:
             pane.status = "ended"
@@ -2694,6 +2694,7 @@ final class AgentPaneController {
             refreshChips()
             return
         }
+        if chat.takesMessageAgain, !text.isEmpty || hasFiles { return retryFailedChat() }
         guard !text.isEmpty || hasFiles, chat.phase == .ready || chat.phase == .resting else { return }
         // (2026-12-17) Only pasted text: the pasted words are the message (`AgentPaneChat.send` puts them in).
         let realFiles = chat.attachments.pending.filter { !AgentPastedText.goesInline($0) }
@@ -3503,7 +3504,7 @@ final class AgentPaneController {
         if failed.projectSpaceID != nil { next.setPickedModel(failed.pickedModel) }
         next.carryPicks(picks)
         if let mode { next.mustStart(in: mode) }
-        if !failed.notesItself { next.openingNote = failed.openingNote }
+        if !failed.notesItself { next.openingNote = failed.owedNote }
         if let files { next.attachments.adopt(files) }
         return next
     }
@@ -3555,7 +3556,9 @@ final class AgentPaneController {
         }
         let rows = min(max(5, items.count), 8), ready = Set(readyChoices.map(\.kind))
         let profile = chat?.profileID ?? browser?.currentSpace.profileID
-        for saved in AgentPaneRecentChats.load() where saved.spaceID == project && ready.contains(saved.kind) {
+        for saved in AgentPaneRecentChats.load() where saved.spaceID == project {
+            // One whose agent isn't there has Aere's copy.
+            guard ready.contains(saved.kind) || ChatCopies.has(saved.wireKey, profile: saved.profileID) else { continue }
             // Another profile's (one from before says none).
             if let its = saved.profileID, its != profile { continue }
             if items.count >= rows { break }

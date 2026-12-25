@@ -44,7 +44,6 @@ final class ChatCopiesUnitTests: AereUnitTestCase {
         let key = try keep("Two days in Porto", profile: home)
         let its = await ChatCopies.copy(of: key, profile: home)
         XCTAssertEqual(its?.entries.map(\.text), ["Two days in Porto"])
-        XCTAssertNil(its?.startsEarlier)
         let others = await ChatCopies.copy(of: key, profile: work), nobodys = await ChatCopies.copy(of: key, profile: nil)
         XCTAssertNil(others)
         XCTAssertNil(nobodys)
@@ -91,9 +90,78 @@ final class ChatCopiesUnitTests: AereUnitTestCase {
 
     func testOneChatKeepsItsEnd() {
         let long = String(repeating: "a", count: ChatCopy.maxCharacters / 2)
-        let copy = ChatCopy(entries: [Entry(type: "user", text: "first"), Entry(type: "agent", text: long), Entry(type: "user", text: long)], startsEarlier: true)
+        let copy = ChatCopy(entries: [Entry(type: "user", text: "first"), Entry(type: "agent", text: long), Entry(type: "user", text: long)])
         XCTAssertEqual(copy.trimmed().entries.map(\.type), ["agent", "user"])
-        XCTAssertEqual(copy.trimmed().startsEarlier, true)
+    }
+
+    private func told(_ rows: String...) -> [AgentPaneEntry] {
+        rows.enumerated().map { index, row in
+            AgentPaneEntry(id: index, kind: row.hasPrefix("> ") ? .user(text: String(row.dropFirst(2)), context: nil) : .agent(text: row))
+        }
+    }
+
+    /// The copy and what was told, joined; nil: what was told is all of it.
+    private func joined(_ copy: ChatCopy, _ told: [AgentPaneEntry], isWhole: Bool = true) -> [String]? {
+        guard let (rows, from) = copy.join(told, isWhole: isWhole) else { return nil }
+        return copy.entries.prefix(rows).map(\.text) + told.dropFirst(from).map { entry in
+            switch entry.kind {
+            case .user(let text, _), .agent(let text): text
+            default: ""
+            }
+        }
+    }
+
+    /// What the agent told and the copy make one chat: nothing is lost, and nothing stands there twice.
+    func testAnAgentThatToldOnlyAPartIsFilledIn() {
+        let copy = ChatCopy(entries: [Entry(type: "user", text: "Porto?"), Entry(type: "agent", text: "Two days."),
+                                      Entry(type: "user", text: "With rain?"), Entry(type: "agent", text: "Museums.")])
+        let all = copy.entries.map(\.text)
+        // All of it, in the agent's own words, and with what was written elsewhere since.
+        XCTAssertNil(joined(copy, told("> Porto?", "Two days, by the river.", "> With  rain?\nhttps://example.com", "Museums.", "> Thanks", "Any time.")))
+        // Nothing, or it didn't get to the end.
+        XCTAssertEqual(joined(copy, []), all)
+        XCTAssertEqual(joined(copy, told("> Porto?", "Two days."), isWhole: false), all)
+        // Only the end: as it is here, and with more.
+        XCTAssertEqual(joined(copy, told("> With rain?", "Museums.")), all)
+        XCTAssertEqual(joined(copy, told("> With rain?", "Museums.", "> Which?", "Serralves.")), all + ["Which?", "Serralves."])
+        // A new session Aere has nothing of yet.
+        XCTAssertEqual(joined(copy, told("> Which?", "Serralves.")), all + ["Which?", "Serralves."])
+        // Aere ended before the last answer came.
+        let unanswered = ChatCopy(entries: Array(copy.entries.dropLast()))
+        XCTAssertEqual(joined(unanswered, told("> With rain?", "Museums.")), all)
+        XCTAssertEqual(joined(unanswered, told("> With rain?")), Array(all.dropLast()))
+        // A message that only begins alike is another one, and a note that quotes one isn't it.
+        XCTAssertNotNil(joined(copy, told("> Porto?!", "Yes.")))
+        XCTAssertNotNil(joined(copy, told("> \(EarlierChats.noteStart)Trip\" (Codex). Porto? \(EarlierChats.messageFollows)", "> With rain?", "Museums.")))
+        // One that begins with a command is known by the first real message.
+        let commanded = ChatCopy(entries: [Entry(type: "user", text: "/model")] + copy.entries)
+        XCTAssertNil(joined(commanded, told("> Porto?", "Two days.", "> With rain?", "Museums.")))
+    }
+
+    /// What a deleted profile's chats kept of earlier ones isn't in its folder, and goes too.
+    func testADeletedProfileLeavesNothingInTheEarlierChats() async {
+        EarlierChats.resetForTests()
+        EarlierChats.folderOverride = root.appendingPathComponent("Earlier Chats", isDirectory: true)
+        AgentPaneRecentChats.clear()
+        defer {
+            EarlierChats.resetForTests()
+            EarlierChats.folderOverride = nil
+            AgentPaneRecentChats.clear()
+        }
+        func chat(_ id: String, of profile: UUID) -> UUID {
+            var chat = AgentPaneLastChat(kind: .claude, sessionID: id, cwd: nil, title: id)
+            chat.profileID = profile
+            AgentPaneRecentChats.record(chat)
+            EarlierChats.carry([Entry(type: "user", text: "Porto?")], key: chat.wireKey, kind: .claude, title: id, isInProject: false, to: chat.wireKey)
+            return chat.wireKey
+        }
+        let (gone, stays) = (chat("one", of: home), chat("two", of: work))
+        ChatCopies.profileWasDeleted(home)
+        EarlierChats.flushNow()
+        let its = await EarlierChats.record(gone), others = await EarlierChats.record(stays)
+        XCTAssertNil(its)
+        XCTAssertNotNil(others)
+        XCTAssertEqual(AgentPaneRecentChats.load().map(\.sessionID), ["two"])
     }
 
     /// The session another chat went on from is opened again on its own: it doesn't take that chat's key.

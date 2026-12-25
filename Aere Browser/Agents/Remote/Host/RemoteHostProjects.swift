@@ -147,6 +147,14 @@ enum RemoteHostProjects {
         case .saved?: return nil
         }
         var source: AgentPaneChat?
+        if let earlier = setup?.goesOnFrom { needed.insert(earlier) }
+        defer {
+            if let earlier = setup?.goesOnFrom { needed.remove(earlier) }
+            // Opened only for this, and its agent couldn't: it sleeps again. (Not one whose copy of the project the next one may need.)
+            if let source, source.hasFailed, source.isOnlyRead, [.none, .sameFolder].contains(source.workplace.mode), let its = ProjectSpaces.controller(of: source), its.chat !== source {
+                its.closeChat(source, ask: false, reselect: false)
+            }
+        }
         if let earlier = setup?.goesOnFrom {
             let (chat, problem) = await opened(earlier)
             guard let chat else { return problem }
@@ -180,10 +188,6 @@ enum RemoteHostProjects {
         if let source {
             chat.openingNote = (BrowserWindowController.handOffNote(for: source, messageFollows: true), EarlierChats.switchSource + source.choice.displayName)
             EarlierChats.carry(from: source, to: chat)
-            // Opened only for this, and its agent couldn't: it sleeps again. (Not one whose copy of the project the next one may need.)
-            if source.hasFailed, source.isOnlyRead, [.none, .sameFolder].contains(source.workplace.mode), let its = ProjectSpaces.controller(of: source), its.chat !== source {
-                its.closeChat(source, ask: false, reselect: false)
-            }
         }
         _ = chat.takeFromAfar([text])
         // As picked in the box before the agent said what it has: only what it offered last time.
@@ -194,8 +198,6 @@ enum RemoteHostProjects {
 
     /// The chat outside projects that another agent goes on from, with what was said in it: one that isn't open here is opened first. Else why not.
     private static func opened(_ key: UUID) async -> (AgentPaneChat?, String?) {
-        needed.insert(key)
-        defer { needed.remove(key) }
         // What was looked at is Aere's copy: that is enough to go on from.
         if shown[key] != nil { openings[key] = nil }
         let end = Date().addingTimeInterval(30)

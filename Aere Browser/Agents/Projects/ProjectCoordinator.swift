@@ -824,6 +824,11 @@ enum ProjectCoordinator {
         }
     }
 
+    /// Aere quits: what was said in the chats outside projects since their copies were written.
+    static func saveCopiesAtQuit() {
+        for chat in ProjectSpaces.allChats where chat.projectSpaceID == nil && (chat.isBusy || pendingSaves.contains(ObjectIdentifier(chat))) { saveNow(chat) }
+    }
+
     static func saveNow(_ chat: AgentPaneChat) {
         guard chat.hasBeenTalkedIn else { return }
         guard let project = chat.projectSpaceID else { return ChatCopies.save(chat) }

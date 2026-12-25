@@ -51,12 +51,17 @@ their agent, and went with it: signed out, taken off this Mac, or its session cl
   files. Written after each turn and when an old chat is opened (`ProjectCoordinator.persist`), off the main thread. Nothing in the UI is about it.
 - **The agent's own stays what shows.** The copy stands in only when the agent can't bring the chat back (`AgentPaneChat.showCopy`), with the
   same line as before that says why. From there everything works as in any chat: reading, Switch agent, the phone.
-- **The agent runs, but doesn't have the session (any more).** The same chat goes on in a new one, under its key and name. Nothing is sent by opening
-  it: Aere's note goes with the person's next message (`openingNote`), and the agent looks up the rest with `earlier_chat`. Until that message the
-  lists know the chat by its old session (`listedSessionID`), so looking changes nothing. From then on the agent has only the end of the chat, so the
-  copy is what shows when it is opened (`ChatCopy.startsEarlier`). A session the agent still has, but couldn't open, is deleted with the chat
-  (`AgentPaneLastChat.earlierSessions`); opened from the agent's History it is a chat of its own (`AgentPaneRecentChats.freeKey`).
-- **It goes with its chat** (once Undo is over) **and with its profile.** A profile reads only its own folder. Private windows have no agents.
+- **The agent runs, but can't open the session.** The same chat goes on in a new one, under its key and name. Nothing is sent by opening
+  it: Aere's note goes with the person's next message (`openingNote`), and the agent looks up the rest with `earlier_chat`. Until the agent really gets
+  that message, the lists know the chat by its old session (`listedSessionID`), so looking, or a stopped message, changes nothing. The old session
+  is deleted with the chat (`AgentPaneLastChat.earlierSessions`), unless it was opened from the agent's History since: there it is a chat of its own
+  (`AgentPaneRecentChats.freeKey`).
+- **The agent opens it, but tells only a part** (nothing at all, only what came after a new session or its own summing up, or it stopped half way).
+  `ChatCopy.join` puts the copy and what was told together by the person's messages, so the copy never gets shorter. The first message
+  of the copy among those told means that the agent told everything.
+- **A chat that failed, with what was said in it on screen,** takes the next message: it is opened again for it (`takesMessageAgain`).
+- **It goes with its chat** (once Undo is over) **and with its profile,** as does what those chats kept of earlier ones. A profile reads only its
+  own folder. Private windows have no agents.
 - **Limits:** the 400 to 500 rows a chat shows and 2 million characters each; chats that Aere doesn't list any more, 90 days; all together 200 MB, the
   oldest go first (looked at once a launch).
 - **The phone** gets the copy, with why, for a chat that sleeps and can't be opened (`RemoteHostProjects.copy(of:)`), and another agent can go on

@@ -306,7 +306,9 @@ extension BrowserWindowController {
         // chats stay for its own Spaces.
         closedAgentChats.removeAll { saved in
             AgentDeletedChats.contains(saved.sessionID, kind: saved.kind)
-                || ProjectSpaces.allChats.contains { $0.agentSessionID == saved.sessionID && $0.phase != .closed }
+                || ProjectSpaces.allChats.contains { ($0.listedSessionID == saved.sessionID || $0.sessionsBefore.contains(saved.sessionID)) && $0.phase != .closed }
+                // It went on in a new session since, and was closed again.
+                || AgentPaneRecentChats.load().contains { $0.earlierSessions?.contains(saved.sessionID) == true && $0.wireKey == saved.wireKey }
         }
         guard let index = closedAgentChats.lastIndex(where: { $0.profileID == profile && !AgentChatRemoval.isGone($0.sessionID, kind: $0.kind) })
         else { return false }

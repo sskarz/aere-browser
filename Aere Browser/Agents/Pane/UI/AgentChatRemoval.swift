@@ -265,7 +265,9 @@ enum AgentChatRemoval {
     static func finish(_ key: UUID, askAgent: Bool) {
         guard let entry = pending.removeValue(forKey: key) else { return }
         entry.timer?.cancel()
-        let ids = entry.sessionIDs.union(entry.saved?.earlierSessions ?? []).union(entry.aside.flatMap(\.chat.sessionsBefore))
+        let ids = entry.sessionIDs
+        // What it went on from goes with it, but not a chat that was opened from there since (`forget` looks).
+        let earlier = Set(entry.saved?.earlierSessions ?? []).union(entry.aside.flatMap(\.chat.sessionsBefore)).subtracting(ids)
         let closing = entry.aside.map(\.chat)
         let folders = Set([entry.saved?.cwd].compactMap { $0 } + closing.compactMap { $0.sessionWorkingFolder ?? $0.resume?.cwd })
         // (2026-12-25) Its folder of its own goes with it, once nothing writes there any more.
@@ -282,7 +284,8 @@ enum AgentChatRemoval {
             }
         }
         for (chat, controller) in entry.aside {
-            chat.leavesSessionToDelete = true  // (`forget`, below)
+            // (`forget`, below. A new one that nothing was written in goes as it ends.)
+            chat.leavesSessionToDelete = chat.agentSessionID.map(ids.contains) ?? true
             controller.endSetAside(chat)
         }
         guard !ids.isEmpty else { return ProjectSpaces.changed() }
@@ -297,7 +300,7 @@ enum AgentChatRemoval {
         // (Review) A project's thread that holds the same session keeps it: only Aere's plain-chat records go.
         let kept = ids.filter { belongsToProject($0, kind: entry.kind) }
         kept.forEach(AgentPaneClosedChats.remove)
-        forget(ids.subtracting(kept).map { Session(kind: entry.kind, id: $0) }, profileID: entry.profileID, askAgents: askAgent,
+        forget(ids.union(earlier).subtracting(kept).map { Session(kind: entry.kind, id: $0) }, profileID: entry.profileID, askAgents: askAgent,
                told: entry.saidItKeeps ? [entry.kind] : [], after: entry.aside.map(\.chat), saved: entry.saved, window: entry.window)
     }
 

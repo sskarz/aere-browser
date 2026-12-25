@@ -168,8 +168,8 @@ enum EarlierChats {
     }
 
     /// How a note ends that the person's message follows in the same turn (`AgentPaneChat.openingNote`).
-    static let messageFollows = "What the person writes next comes right after this note."
-    static func endOfOpeningNote(in text: String) -> String.Index? { text.hasPrefix(noteStart) ? text.range(of: messageFollows)?.upperBound : nil }
+    nonisolated static let messageFollows = "What the person writes next comes right after this note."
+    nonisolated static func endOfOpeningNote(in text: String) -> String.Index? { text.hasPrefix(noteStart) ? text.range(of: messageFollows)?.upperBound : nil }
     static func isWholeOpeningNote(_ text: String) -> Bool { endOfOpeningNote(in: text) == text.endIndex }
 
     /// Whether a message from `from` is the note a chat that carries on begins with.
