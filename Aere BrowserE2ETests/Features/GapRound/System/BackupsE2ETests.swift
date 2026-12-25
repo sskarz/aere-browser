@@ -731,19 +731,10 @@ final class BackupsE2ETests: AereE2ETestCase {
             }
         }
         store.flush()
-        var longestGap: TimeInterval = 0
-        let ticker = Task { @MainActor in
-            var last = Date()
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(5))
-                let now = Date()
-                longestGap = max(longestGap, now.timeIntervalSince(last))
-                last = now
-            }
-        }
+        let beat = MainActorHeartbeat()
         let started = Date()
         let listing = try await backUp(day(0))
-        ticker.cancel()
+        let longestGap = beat.stop()
         let seconds = Date().timeIntervalSince(started)
         print("BACKUP-METRIC bytes=\(listing.bytes) seconds=\(String(format: "%.2f", seconds)) longestMainActorGap=\(String(format: "%.3f", longestGap))")
         XCTAssertGreaterThan(listing.bytes, 40_000_000)

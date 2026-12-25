@@ -179,7 +179,7 @@ final class PasswordsE2ETests: AereE2ETestCase {
     /// clicks on its card only).
     /// Waits out the banner's answer guard (#186), then presses for real through hit testing.
     func pressBanner(_ identifier: String, in window: NSWindow, file: StaticString = #filePath, line: UInt = #line) async throws {
-        try await Task.sleep(for: .seconds(TabNoticeView.answerDelay + 0.05))
+        await waitUntilTakesAnswers(identifier, in: window, file: file, line: line)
         let control = try button(identifier, in: window)
         window.layoutIfNeeded()
         let root = try XCTUnwrap(window.contentView)

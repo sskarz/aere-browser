@@ -117,21 +117,12 @@ final class TidyTabsE2ETests: AereE2ETestCase {
         let controller = try browser
         controller.tidy.strategy = strategy
         controller.tidy.deadlineSeconds = 60
-        var last = Date()
-        var maxStall = 0.0
-        let beat = Task { @MainActor in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(5))
-                let now = Date()
-                maxStall = max(maxStall, now.timeIntervalSince(last) - 0.005)
-                last = now
-            }
-        }
+        let beat = MainActorHeartbeat()
         let started = Date()
         controller.tidyToday()
         _ = await waitUntil(timeout: 60) { !controller.tidy.isRunning }
         let total = Date().timeIntervalSince(started)
-        beat.cancel()
+        let maxStall = beat.stop()
         print("M16-TIDY-METRIC suite=scale label=\(label) strategy=\(strategy.rawValue) result=\(controller.tidy.lastResult) calls=\(controller.tidy.lastCalls) maxMainStall=\(String(format: "%.3f", maxStall))s total=\(String(format: "%.2f", total))s")
         return (controller.tidy.lastResult, maxStall, total)
     }

@@ -609,20 +609,11 @@ extension PageAIE2ETests {
             let window = startQA()
             let tab = try await openAIPage("/qa/huge")
             // A heartbeat on the main actor shows how long the main thread is blocked while the page is read.
-            var longest: TimeInterval = 0
-            var last = Date()
-            let beat = Task { @MainActor in
-                while !Task.isCancelled {
-                    let now = Date()
-                    longest = max(longest, now.timeIntervalSince(last))
-                    last = now
-                    try? await Task.sleep(for: .milliseconds(5))
-                }
-            }
+            let beat = MainActorHeartbeat()
             let started = Date()
             let page = await tab.extractAIPageText()
             let elapsed = Date().timeIntervalSince(started)
-            beat.cancel()
+            let longest = beat.stop()
             let text = try XCTUnwrap(page)
             print("M16-METRIC qa huge page: extraction \(String(format: "%.0f", elapsed * 1000)) ms, longest main-thread gap \(String(format: "%.0f", longest * 1000)) ms, \(text.text.count) chars, capped \(text.wasCapped)")
             XCTAssertTrue(text.wasCapped)

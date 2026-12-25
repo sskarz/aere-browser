@@ -86,10 +86,7 @@ extension AppIdentityE2ETests {
         XCTAssertEqual(card.titleLabel.stringValue, "Fetching fresh ink…")
         XCTAssertFalse(card.percentLabel.isHidden)
         XCTAssertFalse(card.closeButton.isHidden, "× stops a download")
-        let deadline = Date().addingTimeInterval(8)
-        while center.phase != .ready, Date() < deadline {
-            try await Task.sleep(nanoseconds: 50_000_000)
-        }
+        _ = await waitUntil(timeout: 8) { center.phase == .ready }
         XCTAssertEqual(center.phase, .ready)
         await settle(window)
         XCTAssertEqual(card.primaryButton.title, "Restart")

@@ -268,7 +268,7 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         defer { fresh.close() }
         AereArtifacts.load(from: fresh)
         await AereArtifacts.waitUntilLoaded()
-        for _ in 0..<200 where AereSettings.shared.defaults.stringArray(forKey: "aere.artifacts.toRemove") != nil { try await Task.sleep(for: .milliseconds(10)) }
+        _ = await waitUntil { AereSettings.shared.defaults.stringArray(forKey: "aere.artifacts.toRemove") == nil }
         XCTAssertEqual([kept, left, unknown].map { ArtifactFiles.text($0, version: 1, file: "doc.md", storage: scratch) }, ["k", nil, "x"])
     }
 
@@ -311,7 +311,7 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         XCTAssertNotNil(AereArtifacts.artifact(id), "another profile's stay")
         AereArtifacts.profileWasDeleted(profile)
         XCTAssertNil(AereArtifacts.artifact(id))
-        for _ in 0..<200 where ArtifactFiles.text(id, version: 1, file: "doc.md", storage: scratch) != nil { try await Task.sleep(for: .milliseconds(10)) }
+        _ = await waitUntil { ArtifactFiles.text(id, version: 1, file: "doc.md", storage: self.scratch) == nil }
         XCTAssertNil(ArtifactFiles.text(id, version: 1, file: "doc.md", storage: scratch))
         let late = await run("create_artifact", chat, "chat", ["title": "Late", "kind": "doc", "content": "x"])
         XCTAssertTrue(late.isError, "nothing is saved for a profile that is gone")
@@ -344,7 +344,7 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         ProjectDeletion.finish(project.id)
         XCTAssertNil(AereArtifacts.all[id])
         XCTAssertNil(ArtifactMCPTools.pageErrors[id], "what its page logged goes too")
-        for _ in 0..<200 where ArtifactFiles.text(id, version: 1, file: "doc.md", storage: scratch) != nil { try await Task.sleep(for: .milliseconds(10)) }
+        _ = await waitUntil { ArtifactFiles.text(id, version: 1, file: "doc.md", storage: self.scratch) == nil }
         XCTAssertNil(ArtifactFiles.text(id, version: 1, file: "doc.md", storage: scratch))
     }
 
