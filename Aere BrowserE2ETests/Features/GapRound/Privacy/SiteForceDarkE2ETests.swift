@@ -143,7 +143,7 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         tokenAfter = try await loadToken(of: tab)
         XCTAssertEqual(tokenAfter, before)
         let restored = try webView(of: tab).appearance
-        XCTAssertNil(restored, "The web view's own appearance is given back")
+        XCTAssertEqual(restored?.bestMatch(from: [.aqua, .darkAqua]), .aqua, "In a dark Aere, off is an answer of its own: light")
 
         // The View menu / Command Bar entry point flips the same answer.
         XCTAssertEqual(PageLook.isDark(in: try browser), false)
@@ -596,7 +596,7 @@ final class SiteForceDarkByScriptE2ETests: AereE2ETestCase {
     func testALightPageStaysLightUnderADialog() async throws {
         relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         fixtureServer.registerRoute("/look/hero") { _ in
-            .html("<!doctype html><body style='margin:0;background:#fff'><div style='height:1500px;background:#111;color:#fff'>Hero</div><div style='height:900px'>")
+            .html("<!doctype html><title>Hero</title><body style='margin:0;background:#fff'><div style='height:1500px;background:#111;color:#fff'>Hero</div><div style='height:900px'>")
         }
         let tab = try await openTabAndWait(fixtureURL("/look/hero"))
         _ = await waitUntil { (try? self.webView(of: tab).window) != nil }

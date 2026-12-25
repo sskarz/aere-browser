@@ -193,6 +193,8 @@ nonisolated enum PageLookScript {
         logos.set(src, result);
         return result;
       };
+      /// Light drawn over the page's ground (YouTube's ambient mode): wide, takes no clicks. It turns with the ground it lies on.
+      const isGlow = (canvas) => getComputedStyle(canvas).pointerEvents === 'none' && canvas.getBoundingClientRect().width >= innerWidth * 0.9;
       /// Marks what is on the stack and in it, until `until`. An entry: the element, whether it inherits "keep", its
       /// parent's text colour.
       const walk = (until) => {
@@ -204,6 +206,7 @@ nonisolated enum PageLookScript {
           if (SKIP.test(el.tagName)) { continue; }
           if (PICTURE.test(el.tagName)) {
             if (el.tagName === 'IMG') { mark(el, kept ? null : logoMark(el)); }
+            if (el.tagName === 'CANVAS') { mark(el, !kept && isGlow(el) ? 'invert' : null); }
             if (el.tagName !== 'PICTURE') { continue; }
           }
           const style = getComputedStyle(el), color = style.color;
@@ -245,7 +248,7 @@ nonisolated enum PageLookScript {
           const picture = other === el ? null : pictureIn(other);
           if (!picture) { continue; }
           const r = picture.getBoundingClientRect();
-          if (r.width <= 80 || r.height <= 60) { continue; }
+          if (r.width <= 80 || r.height <= 60 || (picture.tagName === 'CANVAS' && isGlow(picture))) { continue; }
           box = box || el.getBoundingClientRect();
           const x = box.x + box.width / 2, y = box.y + box.height / 2;
           if (r.left <= x && r.right >= x && r.top <= y && r.bottom >= y) { return true; }

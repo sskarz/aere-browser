@@ -48,7 +48,7 @@ Changes are live, without a reload. That includes macOS changing its look while 
 
 - A page that says `color-scheme: light only` comes out mixed under Adaptive Dark Mode: its ground stays white, controls and frames turn.
 - Aere's script leaves some things alone on purpose: pages with a picture as their background, players in a frame, and what is inside a text editor (its marks would be saved with the text), so a dark code block there turns light.
-- Pages drawn on a canvas (documents, maps) keep their colours.
+- Pages drawn on a canvas (documents, maps) keep their colours. A wide canvas that takes no clicks is decoration (YouTube's ambient light) and is turned with the page.
 - Export as PDF shows what is on screen.
 
 ## Tests
