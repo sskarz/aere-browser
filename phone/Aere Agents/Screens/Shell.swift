@@ -220,8 +220,17 @@ extension Page {
             // On every page: opened from an alert, the first one is never on screen.
             let swipe = SwipeBack(isOn: canGoBack).accessibilityHidden(true)
             // What was written for one project never ends up in another.
-            content.background { swipe }.navigationDestination(for: Page.self) { page in PageView(page: page).id(page).background { swipe } }
+            content.modifier(KeepsStripFree()).background { swipe }.navigationDestination(for: Page.self) { page in PageView(page: page).id(page).modifier(KeepsStripFree()).background { swipe } }
         }
+    }
+}
+
+/// In the half without the clock iOS keeps a page clear of the strip only while it is at the edge of the screen. Pushed aside, all of it would be laid out
+/// anew: what is missing is added here.
+private struct KeepsStripFree: ViewModifier {
+    @Environment(\.stripRoom) private var room
+    func body(content: Content) -> some View {
+        GeometryReader { space in content.safeAreaPadding(.leading, max(0, room - space.safeAreaInsets.leading)) }
     }
 }
 
@@ -304,11 +313,10 @@ private struct ShellMarks: View {
     let plan: ShellPlan
     let out: CGFloat
     let hasTabs: Bool
-    /// What iOS gives a strip at the least.
-    private static let strip: CGFloat = 84
     @Environment(AppModel.self) private var app
     @Environment(\.clockStrip) private var strip
     @Environment(\.clockCorner) private var corner
+    @Environment(\.stripRoom) private var stripRoom
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     var body: some View {
@@ -357,8 +365,7 @@ private struct ShellMarks: View {
 
     /// Below the clock.
     private func inStrip(_ edge: HorizontalEdge, _ space: GeometryProxy) -> some View {
-        // Beside another app the half without the clock has a strip too, but only its navigation stack keeps clear of it, not the screen.
-        let safe = space.safeAreaInsets, kept = edge == .leading ? safe.leading : safe.trailing, width = max(kept, Self.strip)
+        let safe = space.safeAreaInsets, width = edge == .leading ? safe.leading + stripRoom : safe.trailing
         return VStack(spacing: 11) {
             Pill(acts: app.lead.map { [$0] } ?? [], isUpright: true, isGoneWhenEmpty: true)
             Pill(acts: app.acts, isUpright: true)
@@ -369,7 +376,7 @@ private struct ShellMarks: View {
         .padding(.top, max(corner?.size.height ?? 0, safe.top) + 8)
         .padding(.bottom, 24)
         .frame(width: width, height: space.size.height + safe.top + safe.bottom)
-        .offset(x: edge == .leading ? -kept : space.size.width + kept - width, y: -safe.top)
+        .offset(x: edge == .leading ? -safe.leading : space.size.width, y: -safe.top)
         .animation(Feel.panel.moving(isCalm) ?? .fade, value: app.lead)
     }
 }
