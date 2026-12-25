@@ -234,6 +234,13 @@ cmd_start() {
   own_dir "$BASE"; own_dir "$SESSION"
   (( keep )) || wipe_data
   mkdir -p "$SESSION/shots" "$SESSION/Downloads"
+  # The agents' environment comes from the login shell. This one keeps the `aere` command they know from the installed Aere's
+  # skill from reaching that Aere, the person's own browser. (A chat's own tools name this copy's socket themselves.)
+  print -r -- "#!/bin/zsh -f
+export AERE_SOCKET=${(q)SESSION}/no-aere.sock AERE_HELPER_NO_LAUNCH=1 SHELL=${(q)SHELL:-/bin/zsh}
+exec \"\$SHELL\" \"\$@\"" > "$SESSION/agent-shell"
+  chmod 700 "$SESSION/agent-shell"
+  export AERE_PLAYTEST_AGENT_SHELL="$SESSION/agent-shell"
   local -a args
   args=("--ui-testing-downloads-dir=$SESSION/Downloads" "--state-dump=$SESSION/state.json")
   if [[ "$mode" == test ]]; then
