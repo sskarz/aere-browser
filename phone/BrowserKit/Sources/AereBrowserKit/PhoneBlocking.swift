@@ -40,8 +40,9 @@ public final class PhoneBlocking {
         var failures = 0
         /// Because there was no connection.
         var wasOffline = false
-        /// The index had come, so it was the big part of the work that failed. (Optional: older files don't say it.)
-        var hadIndex: Bool?
+        /// The same for the big part of the work alone, once the index is there. (Optional: older files don't say it.)
+        var partsFailed: Date?
+        var partsFailures: Int?
     }
 
     nonisolated static let index = "index.json"
@@ -201,12 +202,12 @@ public final class PhoneBlocking {
     private static func isOver(_ time: TimeInterval, since date: Date?, now: Date = Date()) -> Bool { date.map { now.timeIntervalSince($0) >= time || $0 > now } ?? true }
 
     /// Every day: some sites, YouTube first of all, change what the scripts have to do that often. At once without any rules. After a failure
-    /// it waits, longer each time. (Without rules and with nothing there but a small question that got no answer, never longer than a minute:
+    /// it waits, longer each time. (Without rules and with nothing but the small index that couldn't be had, never longer than a minute:
     /// the rules may be there when the person opens the app the next time.)
     static func isDue(_ asked: Asked, hasRules: Bool, now: Date = Date()) -> Bool {
         let pauses: [TimeInterval] = [0, 1, 5, 15, 60, 360]
-        let failures = hasRules || asked.hadIndex == true ? asked.failures : 1
-        guard isOver(pauses[min(max(failures, 1), pauses.count - 1)] * 60, since: asked.failed, now: now) else { return false }
+        func hasWaited(_ failures: Int, since date: Date?) -> Bool { isOver(pauses[min(max(failures, 1), pauses.count - 1)] * 60, since: date, now: now) }
+        guard hasWaited(hasRules ? asked.failures : 1, since: asked.failed), hasWaited(asked.partsFailures ?? 1, since: asked.partsFailed) else { return false }
         return !hasRules || isOver(24 * 3600, since: asked.answered, now: now)
     }
     /// The parts only every three days: mostly all with rules that block are new then, some two megabytes, and WebKit has work with them.
@@ -251,7 +252,7 @@ public final class PhoneBlocking {
         (self.before, wasAway) = (before, false)
         defer { self.before = nil }
         // (Written down first: if iOS ends the app because the rules take too much memory, that counts as a failure too.)
-        (asked.failed, asked.failures, asked.wasOffline, asked.hadIndex) = (Date(), asked.failures + 1, false, nil)
+        (asked.failed, asked.failures, asked.wasOffline) = (Date(), asked.failures + 1, false)
         Self.write(asked, in: folder)
         do {
             switch await fetch(source.appending(path: Self.index), rules == nil ? nil : asked.etag) {
@@ -265,11 +266,9 @@ public final class PhoneBlocking {
                     (new.hashes, new.siteHidingDomains, asked.etag) = (old.hashes, old.siteHidingDomains, nil)
                 } else { asked.parts = Date() }
                 if new.key != rules?.key || new.hashes != rules?.plan.hashes {
-                    if rules == nil {
-                        // (Questions without an answer don't count here.)
-                        (asked.hadIndex, asked.failures) = (true, before.hadIndex == true ? asked.failures : 1)
-                        Self.write(asked, in: folder)
-                    }
+                    (asked.partsFailed, asked.partsFailures) = (Date(), (asked.partsFailures ?? 0) + 1)
+                    // (Put away meanwhile: what `sleep` wrote stands.)
+                    if isAwake { Self.write(asked, in: folder) }
                     let rules = try await install(new, blocker, loads: true)
                     guard isOn else { throw Problem.other }
                     use(rules)
@@ -277,13 +276,14 @@ public final class PhoneBlocking {
                     await blocker.removeFilterShards(keeping: Set(new.hashes.map { "f" + $0 }))
                 }
             }
-            (asked.answered, asked.failed, asked.failures, asked.hadIndex) = (Date(), nil, 0, nil)
+            (asked.answered, asked.failed, asked.failures, asked.partsFailed, asked.partsFailures) = (Date(), nil, 0, nil, nil)
         } catch {
             // (Put away or turned off in the middle of it is no failure. What is there already isn't loaded twice.)
             let failed = asked
             asked = before
             if isAwake, !wasAway, isOn {
-                (asked.failed, asked.failures, asked.wasOffline, asked.hadIndex) = (failed.failed, failed.failures, error as? Problem == .offline, failed.hadIndex)
+                (asked.failed, asked.failures, asked.wasOffline) = (failed.failed, failed.failures, error as? Problem == .offline)
+                if !asked.wasOffline { (asked.partsFailed, asked.partsFailures) = (failed.partsFailed, failed.partsFailures) }
             }
         }
         self.asked = asked
