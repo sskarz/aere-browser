@@ -530,14 +530,14 @@ extension BrowserWindowController {
         alert.accessoryView = scroll
         alert.addButton(withTitle: switching ? "Start New Chat" : "Hand Off")
         alert.addButton(withTitle: "Cancel")
+        // (Mini, 2026-12-25) It opened scrolled down: the text gets its height only in the sheet.
+        @MainActor func toTop() {
+            text.layoutManager?.ensureLayout(forCharacterRange: NSRange(location: 0, length: (text.string as NSString).length))
+            scroll.contentView.scroll(to: .zero)
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
         let response: NSApplication.ModalResponse = await withCheckedContinuation { continuation in
             alert.beginSheetModal(for: window) { continuation.resume(returning: $0) }
-            // (Mini, 2026-12-25) It opened scrolled down: the text gets its height only in the sheet.
-            func toTop() {
-                text.layoutManager?.ensureLayout(forCharacterRange: NSRange(location: 0, length: (text.string as NSString).length))
-                scroll.contentView.scroll(to: .zero)
-                scroll.reflectScrolledClipView(scroll.contentView)
-            }
             toTop()
             DispatchQueue.main.async { toTop() }
         }
