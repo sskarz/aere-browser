@@ -9,14 +9,17 @@ Aere Browser and Aere Agents each have their own first run. Neither mentions the
 | Which page comes when, its words (Aere Agents) | `phone/Kit`: `PhoneFirstRun`, `PhoneFirstRunWords` |
 | Finding a Mac on the Wi-Fi, and the direct connection to it | `phone/Kit`: `PhoneMacFinder`, `PhoneDirect` |
 | Which page comes when, its words (Aere Browser) | `phone/BrowserKit`: `PhoneSpacesRun` |
-| The page, the drawing, the tips, the pictures of the machines | `phone/Shared/FirstRun/`, in both apps |
+| The page, the drawing, the film on the drawn Mac, the lessons, the pictures of the machines | `phone/Shared/FirstRun/`, in both apps |
 | What starts and ends it | `phone/Aere Agents/FirstRun/`, `phone/Aere Browser/FirstRun/` |
 
 The logic has no SwiftUI in it and takes its surroundings as a "world" (the Macs, the finder, iCloud, a clock that can run faster), so its tests run without a phone.
 
 ## Aere Browser
 
-Its name, then the Spaces found in iCloud, then the tabs or the search, with one tip at the tabs button. It asks no question of iOS.
+Its name, then the Spaces found in iCloud, then the app with three moves to try. While there are none, a film shows where Sync is on the Mac, and the Spaces come by themselves once it is on.
+Who has none makes one of their own: a color, and some sites to pick. It asks no question of iOS.
+
+- The icons of the sites to pick are fetched from those sites when that page opens (`PhoneStart.offered`).
 
 - The phone only ever joins the copy in iCloud. A Mac starts it.
 - Not Now with Spaces on the page: they aren't offered again by themselves. Settings still has them.
@@ -26,7 +29,7 @@ Its name, then the Spaces found in iCloud, then the tabs or the search, with one
 
 ## Aere Agents
 
-Its name, then the Mac shows up by itself, the same number stands on both, and the person presses Allow on the Mac. Then alerts, if this Mac can send them, and the projects with one tip at New Message. The same pages, from the second on, add another Mac later.
+Its name, then the Mac shows up by itself, the same number stands on both, and the person presses Allow on the Mac. Then alerts, if this Mac can send them, and the projects with one move to try: writing a message. Look Around First has four, with the pretend Mac's questions. The same pages, from the second on, add another Mac later.
 
 - `PhoneMacFinder` looks for `_aere-direct._tcp`, the service two Macs find each other with. It needs `NSBonjourServices` and `NSLocalNetworkUsageDescription` in the app's Info.
 - No API tells whether Local Network is allowed. After a No the browser still says "ready" first and "waiting: PolicyDenied" a moment later, so a refusal counts only once it has stood for 0.8 seconds.
@@ -34,7 +37,7 @@ Its name, then the Mac shows up by itself, the same number stands on both, and t
 - A Wi-Fi that keeps devices apart often still lets Bonjour through. The Mac says its Tailscale addresses there, and Connect tries them at the same time as the network's own.
 - A phone that doesn't see the Mac at all (mobile data, another network) scans its code: Settings, Your Machines, It Doesn't Show Up, Connect an iPhone (hidden for now, see [Your Machines](your-machines.md)). Or its link is pasted. The number is compared all the same.
 - Somebody who said No to Local Network can still use the code: Connect Another Way.
-- When nothing gets through, the page says where Tailscale is missing (`PhoneFirstRun.Trouble.apart`). It says that the Mac went away only when it left the network or the line dropped, and goes on by itself once Tailscale is on.
+- When nothing gets through, the cord falls short of a sleeping Mac, and the page says where Tailscale is missing (`PhoneFirstRun.Trouble.apart`). It says that the Mac went away only when it left the network or the line dropped, and goes on by itself once Tailscale is on.
 - Look Around First opens the pretend Mac of `PhoneDemo`. Connect Your Mac in there goes straight to looking.
 
 ## Rules for a new page

@@ -84,13 +84,4 @@ public struct PhoneNeed: Equatable, Identifiable, Sendable {
 extension RemoteProject {
     /// Its coordinator first.
     public var chats: [RemoteThread] { (coordinator.map { [$0] } ?? []) + threads }
-
-    /// "needs you", "2 working", "1 to review", "idle".
-    public var shortLine: String {
-        func count(_ group: String) -> Int { chats.filter { $0.group == group }.count }
-        if chats.contains(where: { $0.group == "needsYou" }) { return "needs you" }
-        if count("working") > 0 { return "\(count("working")) working" }
-        if count("review") > 0 { return "\(count("review")) to review" }
-        return "idle"
-    }
 }

@@ -41,7 +41,7 @@ struct Panes<Side: View, Main: View>: View {
     }
 }
 
-private extension GeometryProxy {
+extension GeometryProxy {
     /// The bend of a phone that is half open, where it runs from top to bottom.
     var upright: CGRect? {
         guard #available(iOS 27.1, *) else { return nil }
