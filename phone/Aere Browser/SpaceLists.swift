@@ -417,6 +417,7 @@ private struct FolderRow: View {
                 Button("Delete Folder", systemImage: "trash", role: .destructive) { model.deleting = item }
             }
         }
+        .menuOrder(.priority)
     }
 
     /// Of a feed: what is new. Of a closed folder in Today: what is in it, since those tabs are open.
@@ -465,6 +466,8 @@ private struct TabRow: View {
         .anchorPreference(key: ShownRow.self, value: .bounds) { isShown ? $0 : nil }
         .carried(item)
         .contextMenu { TabActions(item: item) }
+        // (Above the row, too: a finger that only wants to carry it up slides over what is nearest, and that isn't to be "Close Tab".)
+        .menuOrder(.priority)
     }
 
     private func small(_ icon: PenIcon, _ name: String, _ action: @escaping () -> Void) -> some View {

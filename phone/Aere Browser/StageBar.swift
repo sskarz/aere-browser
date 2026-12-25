@@ -371,6 +371,7 @@ private struct SpaceFace: View {
         }
         .buttonStyle(InkPress(scale: 0.86))
         .animation(.fade, value: isOn)
+        .accessibilityLabel(PhoneSpace.iconName(name))
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }

@@ -40,6 +40,10 @@ import Testing
         #expect(Set(PhoneSpaceColor.allCases.map(\.encoded)).count == PhoneSpaceColor.allCases.count)
     }
 
+    @Test func everyIconHasAName() {
+        #expect(PhoneSpace.icons.map(PhoneSpace.iconName) == ["House", "Briefcase", "Book", "Heart", "Star", "Music", "Airplane", "Leaf"])
+    }
+
     @Test func aDeletedSpaceLeavesWhatIsOpen() {
         var sidebar = PhoneSidebar()
         let home = sidebar.current, id = sidebar.makeSpace(), open = sidebar.open(url("open"))

@@ -32,6 +32,8 @@ public nonisolated enum PhoneSpaceColor: String, CaseIterable, Identifiable, Sen
 extension PhoneSpace {
     /// Some of the Mac's, one row of them.
     public nonisolated static let icons = ["house", "briefcase", "book", "heart", "star", "music.note", "airplane", "leaf"]
+    /// What VoiceOver says. (By itself it says "Airplane Mode" and "Song".)
+    public nonisolated static func iconName(_ icon: String) -> String { icon == "music.note" ? "Music" : icon.capitalized }
     public nonisolated var paint: PhoneSpaceColor? { color.flatMap { color in PhoneSpaceColor.allCases.first { $0.encoded == color } } }
 }
 
