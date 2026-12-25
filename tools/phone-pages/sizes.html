@@ -1,0 +1,57 @@
+<!doctype html>
+<!-- A page whose parts get their size from a script, as old portals do. ?viewport=none|device|1024, ?by=inner|client, ?wait=ms.
+     It says every size it hears about to serve.py, and draws a red frame where its parts don't fill it. -->
+<html>
+<head>
+<meta charset="utf-8">
+<title>Sizes</title>
+<script>
+const asked = new URLSearchParams(location.search), viewport = asked.get("viewport") ?? "none", by = asked.get("by") ?? "inner", wait = Number(asked.get("wait") ?? 0);
+if (viewport !== "none") document.write(`<meta name="viewport" content="width=${viewport === "device" ? "device-width, initial-scale=1, viewport-fit=cover" : viewport}">`);
+</script>
+<style>
+html, body { margin: 0; font: 16px Arial; }
+#head { background: #b5cdf0; padding: 6px; }
+#black { background: #000; color: #fff; padding: 10px; border-bottom: 4px solid #fc3; display: flex; justify-content: space-between; }
+iframe { border: 0; display: block; background: #eef; }
+#full { position: absolute; top: 0; left: 0; width: 100vw; height: 100dvh; box-sizing: border-box; border: 2px dashed #0a0; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="head">Favorites &gt; Main Menu &gt; Self Service</div>
+<div id="black"><b>Student Center</b><span id="end">END</span></div>
+<iframe id="frame" srcdoc="<body style='margin:0;font:16px Arial'><div style='width:100%;box-sizing:border-box;border:3px solid #06c;height:97vh'>The inner page, as wide as its frame<p>Finances<p>Account Inquiry</div>"></iframe>
+<div id="full"></div>
+<script>
+const frame = document.getElementById("frame"), root = document.documentElement;
+const size = () => ({ inner: [innerWidth, innerHeight], client: [root.clientWidth, root.clientHeight], outer: [outerWidth, outerHeight], screen: [screen.width, screen.height],
+  view: visualViewport ? [visualViewport.width, visualViewport.height, visualViewport.scale].map(n => Math.round(n * 1000) / 1000) : null, frame: [frame.offsetWidth, frame.offsetHeight] });
+function say(what) { fetch("/log", { method: "POST", body: JSON.stringify({ page: location.search, at: Math.round(performance.now()), what, ...size() }), keepalive: true }).catch(() => {}); }
+let sets = 0;
+function fit() {
+  const [width, height] = by === "inner" ? [innerWidth, innerHeight] : [root.clientWidth, root.clientHeight];
+  frame.style.width = width + "px";
+  frame.style.height = height - frame.offsetTop + "px";
+  sets += 1;
+}
+let timer;
+const resized = event => { wait ? (clearTimeout(timer), timer = setTimeout(fit, wait)) : fit(); say(event.type + (event.isTrusted ? "" : " (ours)")); };
+fit();
+say("start");
+addEventListener("load", () => { fit(); say("load"); });
+addEventListener("resize", resized);
+addEventListener("orientationchange", event => say(event.type));
+visualViewport?.addEventListener("resize", () => say("view"));
+new ResizeObserver(() => say("root")).observe(root);
+/** What a test asks: does everything fill the page? */
+window.check = () => ({ ok: Math.abs(frame.offsetWidth - (by === "inner" ? innerWidth : root.clientWidth)) < 2 && Math.abs(frame.offsetTop + frame.offsetHeight - (by === "inner" ? innerHeight : root.clientHeight)) < 2, sets, ...size() });
+let before = "";
+setInterval(() => {
+  const now = check(), text = JSON.stringify(now);
+  frame.style.outline = now.ok ? "" : "6px solid red";
+  document.title = now.ok ? "Fits" : "Wrong size";
+  if (text !== before) { before = text; say(now.ok ? "fits" : "WRONG"); }
+}, 500);
+</script>
+</body>
+</html>
