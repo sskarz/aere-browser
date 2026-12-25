@@ -26,6 +26,8 @@ public struct PhoneMac: Codable, Equatable, Identifiable, Sendable {
     /// Its agents, and what can be picked for a new chat with each, as it last said: the page of a new chat is whole at once.
     var agents: [RemoteAgent]?
     var options: [String: [RemoteOption]]?
+    /// What each agent said last about its limits. Nil: its Aere doesn't say that to a phone yet.
+    var usage: [String: RemoteUsage]?
     /// When that was last true.
     public var seen: Date?
     /// The name of the key its alerts open with (`RemoteAlertKey.name`). Nil: it sends this phone none.

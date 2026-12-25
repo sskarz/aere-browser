@@ -1840,6 +1840,82 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(panes.chats.count, held)
     }
 
+    /// (iPhone, 2026-12-25) The phone's Usage page: agents nobody used are asked out of sight, once, and what a chat's agent says later goes there
+    /// by itself. Never the account.
+    func testThePhoneHearsEachAgentsUsage() async throws {
+        let (rig, controller, _, _, _, _) = try await machinesRig()
+        let panes = controller.agentPaneController, chats = panes.chats.count
+        rig.launcher.choiceList = [.claude, .codex, .opencode].map { AgentPaneAgentChoice(kind: $0, displayName: $0.rawValue, isAvailable: true, unavailableReason: nil, models: []) }
+        func usage(_ percent: Double, account: String? = nil) -> AgentChatUsage {
+            var usage = AgentChatUsage()
+            usage.accountLabel = account
+            usage.isSubscription = true
+            usage.pools = [.init(id: "plan", label: "Plan usage", meters: [.init(id: "week", label: "Weekly limit", usedPercent: percent)]), .init(id: "extra", label: "Extra usage", description: "Not set up")]
+            return usage
+        }
+        rig.launcher.usageOnStartByKind = [.claude: usage(31, account: "Claude Max")]
+        rig.launcher.signedOut = [.codex]
+        rig.launcher.claudeKeepsSessions()
+        RemoteHostUsage.asksInTests = true
+        AgentPaneLastAgent.save(.codex)
+        addTeardownBlock { @MainActor in AgentPaneSignInMemory.set(.codex, needsSignIn: false) }
+        let phone = try await allowedPhone(), before = rig.launcher.clients.count
+        func said(_ agent: String, in chat: UUID? = nil) -> RemoteUsage? {
+            phone.events.reversed().lazy.compactMap { if case .usage(let said) = $0, said.agent == agent, said.chat == chat { said } else { nil } }.first
+        }
+        XCTAssertEqual(phone.projects.last?.saysUsage, true)
+        XCTAssertNil(said("claude"), "nobody looks at it, so nobody is asked")
+        phone.ask(.usage)
+        _ = await waitUntil(timeout: 5) { said("claude")?.isComing == true }
+        _ = await waitUntil(timeout: 8) { ["claude", "codex", "opencode"].allSatisfy { said($0) != nil && said($0)?.isComing == nil } }
+        XCTAssertEqual(said("claude"), RemoteUsage(agent: "claude", plan: "Claude Max", limits: [.init(id: "plan", name: "Plan usage", meters: [.init(id: "week", name: "Weekly limit", used: 0.31)])]))
+        XCTAssertEqual(said("codex"), RemoteUsage(agent: "codex", needsSignIn: true))
+        XCTAssertEqual(said("opencode"), RemoteUsage(agent: "opencode"))
+        XCTAssertEqual(rig.launcher.clients.dropFirst(before).map(\.kind.rawValue).sorted(), ["claude", "codex"], "OpenCode has none to say, and its key would ask for Touch ID here")
+        XCTAssertTrue(rig.launcher.clients.dropFirst(before).allSatisfy { $0.closed && $0.prompts.isEmpty })
+        XCTAssertEqual(panes.chats.count, chats)
+        XCTAssertEqual(AgentPaneLastAgent.load(), .codex, "nobody used Claude Code")
+        XCTAssertEqual(rig.launcher.folders.suffix(2).map { $0?.path }, [AgentChatFolders.unseen.path, AgentChatFolders.unseen.path])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: AgentChatFolders.unseen.path), "both have closed, and it stays")
+        // Looked at again at once: what is known is enough.
+        phone.ask(.usage)
+        phone.ask(.folders(id: "after", path: nil))
+        _ = await waitUntil(timeout: 5) { phone.events.contains { if case .folders("after", _) = $0 { true } else { false } } }
+        XCTAssertEqual(rig.launcher.clients.count, before + 2)
+
+        // A chat goes on: how full it is, and the plan, by themselves. An address isn't a plan's name.
+        let key = UUID()
+        phone.ask(.newChat(id: "n1", chat: key, folder: nil, agent: "claude", text: "Water the ferns"))
+        phone.ask(.watch(chat: key, have: nil, most: 40))
+        _ = await waitUntil(timeout: 8) { panes.chats.first { $0.projectKey == key }?.phase == .ready }
+        let client = try XCTUnwrap(rig.launcher.clients.last)
+        XCTAssertEqual(rig.launcher.folders.last??.path.hasPrefix(AgentChatFolders.root.path), true)
+        XCTAssertNotEqual(rig.launcher.folders.last??.path, AgentChatFolders.unseen.path, "a chat somebody talks in has a folder of its own")
+        var now = usage(82, account: "sam@example.com")
+        (now.contextUsed, now.contextSize) = (84_200, 200_000)
+        client.emitForTests(.usage(now))
+        _ = await waitUntil(timeout: 5) { said("claude", in: key)?.full != nil && said("claude")?.limits.first?.meters.first?.used == 0.82 }
+        XCTAssertEqual(said("claude", in: key)?.full, 0.42)
+        XCTAssertEqual(said("claude")?.limits.first?.meters.first?.used, 0.82)
+        XCTAssertNil(said("claude")?.plan)
+        // The same limits again with a fuller chat: what another chat heard meanwhile isn't undone.
+        RemoteHostUsage.heard(usage(90), before: AgentChatUsage(), from: .claude)
+        now.contextUsed = 100_000
+        client.emitForTests(.usage(now))
+        _ = await waitUntil(timeout: 5) { said("claude", in: key)?.full == 0.5 }
+        XCTAssertEqual(said("claude", in: key)?.full, 0.5)
+        XCTAssertEqual(said("claude")?.limits.first?.meters.first?.used, 0.9)
+        // An agent may list the chats it was only asked in: nobody can go on in one, for they share a folder.
+        client.history = [.init(id: "asked", title: "", cwd: AgentChatFolders.unseen.path, updatedAt: nil), .init(id: "ferns", title: "Ferns", cwd: "/tmp", updatedAt: nil)]
+        let listed = try await panes.chats.first { $0.projectKey == key }?.listSessions(cursor: nil).sessions.map(\.id)
+        XCTAssertEqual(listed, ["ferns"])
+        // Signed out during the chat: the phone's numbers go too, though it isn't one of the ready agents now.
+        AgentPaneSignInMemory.messageNeedsSignIn(.claude)
+        addTeardownBlock { @MainActor in AgentPaneSignInMemory.set(.claude, needsSignIn: false) }
+        _ = await waitUntil(timeout: 5) { said("claude")?.needsSignIn == true }
+        XCTAssertEqual(said("claude"), RemoteUsage(agent: "claude", needsSignIn: true))
+    }
+
     /// (iPhone, 2026-12-25) Its agent failed before the first message went: the chat was gone for the phone, with that message, and the next one
     /// got "gone". Now it is listed with why, and both go, in the mode and on the model picked for it.
     func testWhatThePhonePickedOutlivesAnAgentThatFailsAtOnce() async throws {

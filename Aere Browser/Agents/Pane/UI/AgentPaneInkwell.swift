@@ -122,17 +122,14 @@ enum AgentInkwell {
 
     /// Ink up to 80 %, orange from 80 %, red from 95 % (or a limit reached).
     static func tone(_ fraction: Double, exceeded: Bool = false) -> AereTheme.Swatch {
-        if exceeded || fraction >= 0.95 { return .accent }
-        return fraction >= 0.8 ? .warningText : .ink
+        switch RemoteUsageText.tone(fraction, isReached: exceeded) {
+        case .out: .accent
+        case .low: .warningText
+        case .calm: .ink
+        }
     }
 
-    static func percent(_ fraction: Double) -> String {
-        let value = fraction * 100
-        if value > 0 && value < 1 { return "<1%" }
-        // Never "100%" before it is.
-        if value < 100 && value >= 99 { return "99%" }
-        return "\(Int(value.rounded()))%"
-    }
+    static func percent(_ fraction: Double) -> String { RemoteUsageText.percent(fraction) }
 
     /// 950 · 84k · 1.2M (tokens).
     static func count(_ n: Int) -> String {
@@ -168,32 +165,24 @@ enum AgentInkwell {
         return "\(trimmed(amount, digits: 2)) \(currency)"
     }
 
-    /// "resets 4:10 PM" today or tomorrow before this hour, else "resets Mon 9 AM"; nil when past or unknown.
-    static func resets(_ date: Date?, now: Date = Date(), calendar: Calendar = .current) -> String? {
-        // To the minute: agents send a window's end a second or so either side of it.
-        guard let date = date.map({ Date(timeIntervalSince1970: ($0.timeIntervalSince1970 / 60).rounded() * 60) }), date > now else { return nil }
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US")
-        formatter.timeZone = calendar.timeZone
-        let minutes = calendar.component(.minute, from: date)
-        if date.timeIntervalSince(now) < 20 * 3600 {
-            formatter.dateFormat = minutes == 0 ? "h a" : "h:mm a"
-        } else {
-            formatter.dateFormat = minutes == 0 ? "EEE h a" : "EEE h:mm a"
-        }
-        return "resets " + formatter.string(from: date)
+    static func resets(_ date: Date?, now: Date = Date(), calendar: Calendar = .current) -> String? { RemoteUsageText.resets(date, now: now, calendar: calendar) }
+
+    /// What a meter says besides its share: its text, "$12.40 of $50.00", "$37.60 left". Nil: nothing.
+    static func amounts(_ meter: AgentChatUsage.Meter) -> String? {
+        let parts = [meter.text, sums(meter)].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " \u{B7} ")
+    }
+
+    private static func sums(_ meter: AgentChatUsage.Meter) -> String? {
+        let unit = meter.unit
+        let parts = [meter.used.map { used in meter.limit.map { "\(money(used, currency: unit)) of \(money($0, currency: unit))" } ?? money(used, currency: unit) },
+                     meter.remaining.map { "\(money($0, currency: unit)) left" }].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " \u{B7} ")
     }
 
     /// One plan meter's row: "31% used · resets 4:10 PM", "$12.40 of $50.00", "$37.60 left", or its text.
     static func meterItem(_ meter: AgentChatUsage.Meter, poolID: String, now: Date) -> AgentPaneMenuItem {
-        var parts: [String] = []
-        if let text = meter.text { parts.append(text) }
-        if let percent = meter.usedPercent { parts.append("\(AgentInkwell.percent(percent / 100)) used") }
-        if let used = meter.used {
-            let unit = meter.unit
-            parts.append(meter.limit.map { "\(money(used, currency: unit)) of \(money($0, currency: unit))" } ?? money(used, currency: unit))
-        }
-        if let remaining = meter.remaining { parts.append("\(money(remaining, currency: meter.unit)) left") }
+        var parts = [meter.text, meter.usedPercent.map { "\(AgentInkwell.percent($0 / 100)) used" }, sums(meter)].compactMap { $0 }
         if meter.status == "exceeded", meter.usedPercent == nil { parts.append("limit reached") }
         if let resets = resets(meter.resetsAt, now: now) { parts.append(resets) }
         let fraction = meter.usedPercent.map { $0 / 100 }
