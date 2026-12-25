@@ -143,7 +143,9 @@ final class CuePerchView: CueStageView {
             if swaps || isLifted { figure.rise(to: Self.under, feel: nil) }
             // (Whole, he still comes from behind his foot line and sinks behind it.)
             figure.cut(at: new.isWhole ? 16 : 3)
-            figure.stand(at: new.point, scale: new.scale, feel: isLifted ? nil : feel)
+            // (The box came later than he waits for it: he steps onto it.)
+            let steps = old?.isWhole == true && !new.isWhole && !boxCame && !isResized
+            figure.stand(at: new.point, scale: new.scale, feel: isLifted ? nil : feel ?? (steps ? .hop : nil))
         }
         if swaps || waits || boxCame {
             isDucked = waits || boxCame || !isMoved

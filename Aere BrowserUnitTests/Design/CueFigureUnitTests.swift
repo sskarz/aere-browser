@@ -44,9 +44,10 @@ final class CueFigureUnitTests: AereUnitTestCase {
 
     /// (docs/features/m17-performance.md, rule 6) A hidden animation is off, not only hidden: the closed sidebar.
     func testNothingRunsWhereHeIsntSeen() async throws {
-        let old = AereMotion.durationOverride
+        let old = (AereMotion.durationOverride, AereTheme.systemReducesMotion)
         AereMotion.durationOverride = 1
-        defer { AereMotion.durationOverride = old }
+        AereTheme.systemReducesMotion = { false }
+        defer { (AereMotion.durationOverride, AereTheme.systemReducesMotion) = old }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: .borderless, backing: .buffered, defer: true)
         window.isReleasedWhenClosed = false
         let content = try XCTUnwrap(window.contentView), sidebar = NSView(frame: content.bounds), cue = CueButtonView()
