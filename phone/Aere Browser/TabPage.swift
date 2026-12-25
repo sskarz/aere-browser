@@ -52,6 +52,9 @@ final class TabPage: NSObject {
     private(set) var isReading = false
     /// iOS's box for Find in Page is there, also while its keyboard is away.
     private(set) var isFinding = false
+    /// What the person presses on it is hidden (`PageParts.swift`).
+    var isHiding = false
+    var justHidden: [PhonePart] = []
     /// What the page asks with a box of its own.
     private(set) var question: Question?
     /// A video plays in it, or in iOS's small window.
@@ -192,6 +195,7 @@ final class TabPage: NSObject {
         if UserDefaults.standard.string(forKey: "smallvideo") == "made-up" { scripts.addUserScript(WKUserScript(source: Self.madeUpSmallVideo, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .corner)) }
         #endif
         scripts.addUserScript(WKUserScript(source: PhoneVideoScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .corner))
+        scripts.addUserScript(WKUserScript(source: PhoneParts.source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .corner))
         scripts.addUserScript(WKUserScript(source: PageTranslation.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .corner))
         configuration.userContentController = scripts
         web = WKWebView(frame: .zero, configuration: configuration)
@@ -200,8 +204,9 @@ final class TabPage: NSObject {
         scripts.add(IconMessages(page: self), contentWorld: .corner, name: PhoneIcons.name)
         scripts.add(VideoMessages(page: self), contentWorld: .corner, name: PhoneVideoScript.name)
         scripts.add(PageTranslation.Messages(translation), contentWorld: .corner, name: PageTranslation.name)
+        scripts.add(PartMessages(page: self), contentWorld: .corner, name: PhoneParts.messageName)
         translation.page = self
-        blocking = PhonePageBlocking(model.browser.blocking, controller: scripts) { [weak model] in model?.sidebar[id].flatMap { model?.sidebar.profile(of: $0) }?.id }
+        blocking = PhonePageBlocking(model.browser.blocking, controller: scripts, more: { [weak self] url in self.flatMap { $0.partsScript(for: url) } }) { [weak model] in model?.sidebar[id].flatMap { model?.sidebar.profile(of: $0) }?.id }
         web.navigationDelegate = self
         web.uiDelegate = self
         web.allowsBackForwardNavigationGestures = true
@@ -255,7 +260,10 @@ final class TabPage: NSObject {
         // The address of the page that is there, never of one that was only asked for (`web.url` says that one at once): a page could
         // otherwise show itself under an address that never answers.
         guard !isOnItsWay, let item = web.backForwardList.currentItem else { return }
+        let isElsewhere = url != item.url
         url = item.url
+        // (A site can go from page to page without loading one. What is hidden on one of them only is another thing there.)
+        if isElsewhere, !isLoading { writeParts() }
         guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""), let model else { return }
         let title = web.title ?? ""
         model.browser.change { $0.moved(id, to: url, title: title, from: item.initialURL) }
@@ -579,7 +587,7 @@ final class TabPage: NSObject {
 
     // MARK: What is done to a page
 
-    private var isPrivate: Bool { model?.sidebar.isPrivate(website: website) == true }
+    var isPrivate: Bool { model?.sidebar.isPrivate(website: website) == true }
 
     func run(_ script: String, _ arguments: [String: Any] = [:]) async -> Any? { try? await web.callAsyncJavaScript(script, arguments: arguments, in: nil, contentWorld: .corner) }
     func say(_ text: String) { if model?.isInFront(self) == true { model?.say(text) } }
@@ -642,6 +650,7 @@ final class TabPage: NSObject {
             stopReading()
             // (What plays or is written there goes on, unseen: only the keyboard goes.)
             web.endEditing(true)
+            stopHiding()
             reader = content
         }
     }
@@ -995,6 +1004,10 @@ extension TabPage: WKNavigationDelegate {
         (reader, hasArticle) = (nil, false)
         translation.reset()
         findText()
+        // (One that comes back with Back is as it was left, with the glass over it.)
+        (isHiding, justHidden) = (false, [])
+        Task { _ = await run("window.aereParts?.stop()") }
+        writeParts()
         model?.listener.moved(id, to: webView.backForwardList.currentItem?.url)
         // It was for the page before.
         if isFinding { web.findInteraction?.dismissFindNavigator() }

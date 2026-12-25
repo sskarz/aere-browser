@@ -40,6 +40,7 @@ final class BrowserModel {
     var screen: Screen {
         didSet {
             if screen == .page || screen == .tabs { under = screen }
+            if screen != oldValue, !(isWide && screen == .tabs) { page?.stopHiding() }
             // The keyboard goes at once, in one movement: the field is still there while the search fades, and would hold it until then.
             // (Not in `willSet`: SwiftUI draws while the keyboard is let go, and would never hear that this is another screen.)
             if oldValue == .space, screen != .space { keepSpaceName() }
@@ -90,6 +91,7 @@ final class BrowserModel {
     /// Reads a page aloud, whatever tab is on screen.
     let listener = PageListener()
     @ObservationIgnored let textSizes: TextSizes
+    @ObservationIgnored let parts: HiddenParts
     @ObservationIgnored private var showing: Task<Void, Never>?
     /// A page's own box would be seen: it is on screen with nothing before it.
     var canAsk: Bool { !isBusy && !isOnTabs }
@@ -173,6 +175,7 @@ final class BrowserModel {
         browser = PhoneBrowser(folder: folder, phoneName: UIDevice.current.name, machine: machine)
         #endif
         textSizes = TextSizes(isDemo: isDemo)
+        parts = HiddenParts(isDemo: isDemo)
         downloads = PageDownloads(folder: folder.appending(path: "Arrived", directoryHint: .isDirectory))
         showsSidebar = !isDemo && UserDefaults.standard.bool(forKey: Self.sidebarKey)
         knowsPull = !isDemo && UserDefaults.standard.bool(forKey: Self.pullKey)
@@ -820,8 +823,10 @@ final class BrowserModel {
         if !sidebar.hasPrivate, privateData != nil {
             (privateData, privatePlaces) = (nil, [:])
             textSizes.forgetPrivate()
+            parts.forgetPrivate()
             TabPage.forgetPages()
         }
+        for page in pages.values where page.isHiding && page.id != sidebar.space.selected { page.stopHiding() }
         // (What is under or beside it first: the one the person is in was used last.)
         let shown = sidebar.space.selected
         for id in onScreen.filter({ $0 != shown }) + [shown].compactMap(\.self) { if let item = sidebar[id] { ready(item) } }
@@ -1123,6 +1128,7 @@ final class BrowserModel {
         await PhoneSiteData.forget(sites, of: profile.website)
         siteDataChanges += 1
         textSizes.forget(where: { host in sites.contains { PhonePageRules.isHost(host, within: $0) } })
+        parts.forget(where: { host in sites.contains { PhonePageRules.isHost(host, within: $0) } })
         browser.icons.forget(profile: profile.id, sites.compactMap { URL(string: "https://\($0)") }, tabs: tabs(of: profile))
         forgetPlaces(of: profile.website, where: isOne)
         for page in pages.values where page.website == profile.website && isOne(page.url) { page.reloadByItself() }
@@ -1140,7 +1146,10 @@ final class BrowserModel {
         await PhoneSiteData.clear(cookies: cookies, files: files, since: since, of: profile.website)
         siteDataChanges += 1
         if since == nil { browser.icons.forget(profile: profile.id) }
-        if since == nil, cookies { textSizes.forget() }
+        if since == nil, cookies {
+            textSizes.forget()
+            parts.forget()
+        }
         guard cookies else { return }
         // (All of it: then what was typed into a page goes too. A tab of last week isn't part of the last hour.)
         if since == nil { forgetPlaces(of: profile.website) }
@@ -1156,7 +1165,10 @@ final class BrowserModel {
         browser.change { $0.forgetClosed(of: profile.id, urls) }
         browser.icons.forget(profile: profile.id, urls, tabs: tabs(of: profile))
         // (They are named after sites.)
-        if urls == nil { textSizes.forget() }
+        if urls == nil {
+            textSizes.forget()
+            parts.forget()
+        }
         forgetPlaces(of: profile.website)
     }
 

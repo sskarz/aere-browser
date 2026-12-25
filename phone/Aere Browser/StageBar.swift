@@ -26,6 +26,7 @@ struct TheBar: View {
         ZStack(alignment: .bottom) {
             if kind == .address || kind == .name { WithListening(isOn: layout.isListening && kind == .address) { AddressFace(isName: kind == .name).frame(height: kind == .name ? frame.height : StageLayout.bar) }.frame(width: frame.width).modifier(Grounded()).transition(face) }
             if kind == .fold { WithListening(isOn: layout.isListening) { FoldFace().frame(height: StageLayout.bar) }.frame(width: frame.width).modifier(Grounded()).transition(face) }
+            if kind == .hide { HideFace().frame(width: frame.width, height: StageLayout.bar).modifier(Grounded()).transition(face) }
             if kind == .tabs { WithListening(isOn: layout.isListening) { SpacesRow(width: frame.width).frame(height: StageLayout.tabsBar) }.frame(width: frame.width).modifier(Grounded()).transition(face) }
             if kind == .menu { MenuFace(most: layout.mostMenu).frame(width: frame.width).modifier(Grounded()).transition(face) }
             if kind == .space { SpaceFace(most: frame.height).frame(width: frame.width).modifier(Grounded()).transition(face) }
@@ -135,6 +136,21 @@ private struct FoldFace: View {
             Button { model.foldToTab(isCalm: isCalm) } label: { PenMark(.out).frame(width: 52, height: 52) }.buttonStyle(.press).accessibilityLabel("Open as a Tab")
         }
         .overlay(alignment: .bottom) { ComingLine(page: model.page) }
+    }
+}
+
+/// While parts of the page are hidden.
+private struct HideFace: View {
+    @Environment(BrowserModel.self) private var model
+    @ScaledMetric(relativeTo: .callout) private var size = 16.0
+
+    var body: some View {
+        let hasAny = model.page?.justHidden.isEmpty == false
+        HStack(spacing: 0) {
+            Button { model.page?.unhide() } label: { PenMark(.undo).opacity(hasAny ? 1 : 0.3).frame(width: 52, height: 52) }.buttonStyle(.press).disabled(!hasAny).accessibilityLabel("Undo").motion(value: hasAny)
+            Text("Hide a Part").font(.system(size: size, weight: .heavy, design: .rounded)).lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity)
+            Button { model.page?.stopHiding() } label: { PenMark(.check).frame(width: 52, height: 52) }.buttonStyle(.press).accessibilityLabel("Done")
+        }
     }
 }
 
@@ -496,6 +512,8 @@ private struct MenuFace: View {
                     if let item = model.sidebar[page.id] { TabActions(item: item) { model.leaveSearch() } }
                     if PhonePageRules.isSite(page.url) {
                         Section(PhonePageRules.shownHost(page.url)) {
+                            if page.canHideParts { Button("Hide a Part", systemImage: "eraser") { act { page.startHiding() } } }
+                            if page.canHideParts, page.hasHiddenParts { Button("Show Hidden Parts", systemImage: "eye") { act { page.showHiddenParts() } } }
                             if model.browser.blocking.isOn { Toggle("Block Ads Here", isOn: Binding { model.blocksAds(on: page) } set: { blocks in act { model.setBlocksAds(blocks, on: page) } }) }
                             Toggle("Reject Cookie Banners Here", isOn: Binding { model.rejectsBanners(on: page) } set: { rejects in act { model.setRejectsBanners(rejects, on: page) } })
                         }
