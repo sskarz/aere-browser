@@ -127,7 +127,7 @@ enum RemoteHostProjects {
         switch RemoteHostChats.find(key) {
         case nil: break
         // It is there already. The same message was only sent again; another one (changed there after the line dropped) is for that chat.
-        case .live(let chat)?: return isFirst(text, of: chat) && chat.unsentText == nil ? nil : RemoteHostActions.write(text, to: chat)
+        case .live(let chat)?: return isFirst(text, of: chat) && chat.unsentFromAfar.isEmpty ? nil : RemoteHostActions.write(text, to: chat)
         case .asleep(let saved)?: return await wake(saved, for: text)
         case .saved?: return nil
         }
@@ -148,7 +148,7 @@ enum RemoteHostProjects {
         guard let chat = pane.startChat(choice, workplace: place, firstMessage: (text, nil), shows: false) else { return RemoteHostActions.couldNotStart }
         // Nothing went out under its first key yet: it starts with the next turn of the main loop.
         chat.keepGivenKey(key)
-        chat.isFromAfar = true
+        chat.noteFromAfar(text)
         // As picked in the box before the agent said what it has: only what it offered last time.
         RemoteHostOptions.setUp(chat, with: picks, from: offered)
         ProjectSpaces.changed()
@@ -168,7 +168,9 @@ enum RemoteHostProjects {
         if case .live(let chat) = RemoteHostChats.find(saved.wireKey) { return RemoteHostActions.write(text, to: chat) }
         guard !AgentPaneController.all.contains(where: { $0.chatHolding(saved.sessionID) != nil }) else { return "That chat is being opened. Try again in a moment." }
         guard let choice = pane.readyChoices.first(where: { $0.kind == saved.kind }) else { return "\(AereAgent(kind: saved.kind).displayName) isn't set up on that Mac any more." }
-        return pane.startChat(choice, resume: saved.resume, firstMessage: (text, nil), shows: false, profileID: saved.profileID) == nil ? RemoteHostActions.couldNotStart : nil
+        guard let chat = pane.startChat(choice, resume: saved.resume, firstMessage: (text, nil), shows: false, profileID: saved.profileID) else { return RemoteHostActions.couldNotStart }
+        chat.noteFromAfar(text)
+        return nil
     }
 
     // MARK: Opening a chat to read it

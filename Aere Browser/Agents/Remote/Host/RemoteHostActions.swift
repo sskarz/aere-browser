@@ -109,12 +109,16 @@ enum RemoteHostActions {
             // Its agent crashed or never started. From afar this message is the only way to start it again.
             guard let next = ProjectSpaces.controller(of: chat)?.startAgain(forRemote: chat) else { return "This chat stopped: \(why)" }
             // What was written there before and never went goes along.
-            if chat.isFromAfar, let unsent = chat.takeUnsentText() {
-                let all = unsent == text ? text : unsent + "\n\n" + text
+            let unsent = chat.takeUnsentFromAfar()
+            if !unsent.isEmpty {
+                // (The same one again: only once.)
+                let all = (unsent + (unsent.contains(text) ? [] : [text])).joined(separator: "\n\n")
+                next.noteFromAfar(all)
                 return next.deliver(all, from: nil) ? nil : "This chat can't take a message right now."
             }
             chat = next
         }
+        chat.noteFromAfar(text)
         if chat.acceptsQueuedMessage {
             let delivery: AgentPaneQueueDelivery = text.hasPrefix("/") ? .afterTurn : (chat.queueStyle.delivery(for: .returnKey) ?? .afterTurn)
             return chat.queue(text, delivery: delivery, takesFiles: false) ? nil : "Too many messages wait for this agent already."
@@ -137,6 +141,7 @@ enum RemoteHostActions {
         guard pane.canOpen(record.kind) else { return "\(name) isn't set up on that Mac any more." }
         guard let chat = pane.reopenProjectChat(record, shows: false) else { return couldNotStart }
         chat.wokenForMessage = true  // if its agent can't start, it goes back to sleep
+        chat.noteFromAfar(text)
         guard chat.deliver(text, from: nil) else {
             pane.closeChat(chat, ask: false, reselect: false)
             return "This chat can't take a message right now."
@@ -156,7 +161,9 @@ enum RemoteHostActions {
         guard let picked else { return "No agent is ready on that Mac. Set one up there first." }
         guard let place = ProjectCoordinator.workplace(for: project) else { return "This project's folder can't be found on that Mac." }
         let start = AgentProjectStart(spaceID: project.id, isCoordinator: true, firstMessage: (text, nil))
-        return pane.startChat(picked, workplace: place, project: start, shows: false) == nil ? couldNotStart : nil
+        guard let chat = pane.startChat(picked, workplace: place, project: start, shows: false) else { return couldNotStart }
+        chat.noteFromAfar(text)
+        return nil
     }
 
     static let noWindow = "Aere has no window open on that Mac."

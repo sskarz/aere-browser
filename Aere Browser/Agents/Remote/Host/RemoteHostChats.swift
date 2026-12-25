@@ -58,8 +58,7 @@ enum RemoteHostChats {
     }
 
     private static func isShownPlain(_ chat: AgentPaneChat) -> Bool {
-        // One whose agent failed before the first message went has nothing in it, but whoever wrote that has to hear of it.
-        chat.projectSpaceID == nil && (!chat.isNewChat || chat.retryNoticeID != nil) && chat.phase != .closed && ProjectSpaces.controller(of: chat)?.browser?.isIncognito != true
+        chat.projectSpaceID == nil && !chat.isNewChat && chat.phase != .closed && ProjectSpaces.controller(of: chat)?.browser?.isIncognito != true
     }
 
     private static func group(_ kind: AgentPaneChatStatus.Kind) -> String {
@@ -160,9 +159,9 @@ enum RemoteHostChats {
 
     /// "Your message is back in the box below" is about this Mac's box.
     private static func said(_ entry: AgentPaneEntry, in chat: AgentPaneChat) -> AgentPaneEntry {
-        guard case .notice(AgentPaneChat.unsentNotice, let isProblem) = entry.kind else { return entry }
+        guard case .notice(let text, let isProblem) = entry.kind, text == AgentPaneChat.unsentNotice || text == AgentPaneChat.unsentFromAfarNotice else { return entry }
         var entry = entry
-        let isWaiting = chat.isFromAfar && chat.unsentText != nil
+        let isWaiting = text == AgentPaneChat.unsentFromAfarNotice && !chat.unsentFromAfar.isEmpty
         entry.kind = .notice(text: isWaiting ? "Your message wasn't sent yet. It goes with your next one." : "Your message wasn't sent.", isProblem: isProblem)
         return entry
     }
@@ -171,7 +170,7 @@ enum RemoteHostChats {
         let status = ProjectSpaces.status(of: chat)
         let started = chat.turnStartedAt
         let waiting = chat.personQueue.items.map(\.text) + chat.queuedMessages.filter { AgentPaneChat.isThePersons($0.from) }.map(\.text)
-            + (chat.isFromAfar ? [chat.unsentText].compactMap(\.self) : [])
+            + chat.unsentFromAfar
         var closed: String?
         // A message starts it again (`RemoteHostActions.write`), as long as its agent is there.
         if case .failed(let why) = chat.phase, ProjectSpaces.controller(of: chat)?.canOpen(chat.choice.kind) != true { closed = why }

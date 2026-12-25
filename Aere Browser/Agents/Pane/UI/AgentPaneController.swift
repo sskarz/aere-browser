@@ -3005,6 +3005,12 @@ final class AgentPaneController {
         let words = [unsent, typed.isEmpty ? nil : typed].compactMap { $0 }.joined(separator: "\n\n")
         fillBox(nil)  // (2026-12-22) they go with this chat, and are no other's unsent words
         guard let next = startAgain(failed, words: words, shows: true) else { return refreshChips() }
+        // What was written on another device goes first, as a message of its own.
+        let afar = failed.takeUnsentFromAfar().joined(separator: "\n\n")
+        if !afar.isEmpty {
+            next.noteFromAfar(afar)
+            _ = next.deliver(afar, from: nil)
+        }
         if !words.isEmpty || !next.attachments.pending.isEmpty {
             // (Pasted text chips go in as the message's words: not counted as files.)
             let realFiles = next.attachments.pending.filter { !AgentPastedText.goesInline($0) }.count
@@ -3018,20 +3024,14 @@ final class AgentPaneController {
     /// (iPhone, 2026-12-24) A message from another device goes to a chat that failed: it starts again for it. This Mac's screen shows it
     /// where it showed the failed one, and the keyboard stays where it is. Nil: it can't start, and stays as it was.
     func startAgain(forRemote failed: AgentPaneChat) -> AgentPaneChat? {
-        let key = failed.projectKey, wasHere = failed === chat, wasInPanel = !isThreadPane && failed === threadPane?.chat
+        let wasHere = failed === chat, wasInPanel = !isThreadPane && failed === threadPane?.chat
         // What the person wrote here and didn't go: queued, waiting for a start, or only typed (the panel keeps its own by the thread's key).
         let queued = failed.takeDraftToRestore()
         queued.map { failed.putBackIntoBox($0.files) }
-        // (Those from the other device go with its message: `RemoteHostActions.write`.)
-        let words = [failed.isFromAfar ? nil : failed.takeUnsentText(), queued?.text, wasInPanel ? nil : takeDraft(of: failed)].compactMap { $0 }.filter { !$0.isEmpty }
+        let words = [failed.takeUnsentText(), queued?.text, wasInPanel ? nil : takeDraft(of: failed)].compactMap { $0 }.filter { !$0.isEmpty }
         keepsPanel = wasInPanel
         let next = startAgain(failed, words: "", shows: false)
         keepsPanel = false
-        if let next {
-            // The device goes on showing it under the same key.
-            if next.projectSpaceID == nil { next.keepGivenKey(key) }
-            next.isFromAfar = failed.isFromAfar
-        }
         let shown = next ?? failed
         if wasHere { select(shown) } else if wasInPanel, let next {
             setPanelThread(next)
@@ -3076,7 +3076,7 @@ final class AgentPaneController {
         let index = chats.firstIndex { $0 === failed } ?? chats.count
         closeChat(failed, ask: false, reselect: false, setsAside: true)
         var next: AgentPaneChat?
-        isTryingAgain = !words.isEmpty || files != nil
+        isTryingAgain = !words.isEmpty || files != nil || !failed.unsentFromAfar.isEmpty
         if let spaceID {
             if var record = ProjectChatStore.record(key) {
                 // (Review) Always from its record when there is one (no session yet: a fresh one, with the same key,
@@ -3102,6 +3102,8 @@ final class AgentPaneController {
             // after it (a resting chat woken by them drew the replay into their bubble).
             next = startChat(choice, model: failed.model, resume: resume, workplace: resume == nil ? place : nil, shows: shows,
                              profileID: failed.profileID)
+            // Another device goes on showing it under the same key.
+            next?.keepGivenKey(key)
         }
         isTryingAgain = false
         guard let next else {

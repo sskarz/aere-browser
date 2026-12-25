@@ -713,8 +713,39 @@ final class AgentPaneChat {
     /// (Review) What a message with only files says (the person didn't write it: never put back in the box as theirs).
     static func filesOnlyText(_ count: Int) -> String { count == 1 ? "Take a look at this file." : "Take a look at these files." }
 
-    /// Started from another device: words that didn't go wait here for the next message from there, not in this Mac's box.
-    var isFromAfar = false
+    /// (iPhone, 2026-12-25) What was written on another device and didn't go: it waits here for the next message from there, or for Try
+    /// again, and never lands in this Mac's box.
+    private(set) var unsentFromAfar: [String] = []
+    /// The last messages that came from there: a message says nothing of where it was written.
+    private var writtenAfar: [String] = []
+    /// Before `text` is sent or queued.
+    func noteFromAfar(_ text: String) { writtenAfar = writtenAfar.suffix(20) + [text.trimmingCharacters(in: .whitespacesAndNewlines)] }
+    func takeUnsentFromAfar() -> [String] {
+        defer { unsentFromAfar = [] }
+        return unsentFromAfar
+    }
+    static let unsentFromAfarNotice = "Your message from another device wasn't sent."
+
+    /// The chat can't go on: what was written there and waits is kept apart from what goes back into the box here.
+    private func keepUnsentFromAfar() {
+        func isFromAfar(_ text: String) -> Bool { writtenAfar.contains(text.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        var words: [String] = []
+        if let text = textAfterWake, isFromAfar(text) {
+            words.append(text)
+            textAfterWake = nil
+        }
+        func isWanted(_ message: (text: String, from: String?, forward: AgentPaneForward?, raw: String?)) -> Bool {
+            message.from == nil && message.forward == nil && isFromAfar(message.text)
+        }
+        words += queuedMessages.filter { isWanted($0) }.map(\.text)
+        queuedMessages.removeAll { isWanted($0) }
+        words += personQueue.takeAll { isFromAfar($0.text) }.map(\.text)
+        guard !words.isEmpty else { return }
+        unsentFromAfar += words
+        appendEntry(.notice(text: Self.unsentFromAfarNotice, isProblem: true))
+        unsentNoticeID = entries.last?.id
+        onChange?(.queue)
+    }
 
     /// The person's words that weren't sent, once: the pane puts them back in its box.
     func takeUnsentText() -> String? {
@@ -1882,7 +1913,8 @@ final class AgentPaneChat {
     var isNewChat: Bool {
         // (Review) A reopened chat (its replay may still be on its way) is never the new chat box.
         // (2026-12-22, review) Nor is one whose first message waits for the agent to start: leaving it lost that message.
-        resume == nil && !isBusy && queuedMessages.isEmpty && personQueue.isEmpty && !isCoordinator && !startedByCoordinator
+        // (iPhone) Nor one that holds a message from another device.
+        resume == nil && !isBusy && unsentFromAfar.isEmpty && queuedMessages.isEmpty && personQueue.isEmpty && !isCoordinator && !startedByCoordinator
             && !entries.contains { entry in
                 switch entry.kind {
                 case .user, .agent, .activity, .card: true
@@ -4534,6 +4566,7 @@ final class AgentPaneChat {
         turnStartedAt = nil
         if showsSavedEntries { settleRestoredArtifacts() }
         settleArtifactCards()
+        keepUnsentFromAfar()
         if let words = textAfterWake { keepUnsent([words]) }
         // (Review) Their files too: back with the box's files (on disk until the chat closes).
         if !filesAfterWake.isEmpty {
@@ -4557,6 +4590,8 @@ final class AgentPaneChat {
         // (it doesn't hold one of the project's running places with nothing to show for it).
         if wokenForMessage {
             wokenForMessage = false
+            // (iPhone) What was written there would go with it.
+            guard unsentFromAfar.isEmpty else { return }
             Task { @MainActor [weak self] in
                 guard let self, self.phase != .closed else { return }
                 ProjectSpaces.controller(of: self)?.closeChat(self, ask: false, reselect: false)
