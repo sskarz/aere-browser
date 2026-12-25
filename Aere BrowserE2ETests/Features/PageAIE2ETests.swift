@@ -626,7 +626,7 @@ final class PageAIE2ETests: AereE2ETestCase {
             defer { window.close() }
             let picker = try XCTUnwrap(driver.findView(identifier: "aere.settings.ai.askProvider", in: window) as? NSButton)
             XCTAssertEqual(picker.accessibilityValue() as? String, AskProvider.none.title)
-            func note() -> String? { (driver.findView(identifier: "aere.settings.ai.askNote", in: window) as? NSTextField)?.stringValue }
+            @MainActor func note() -> String? { (driver.findView(identifier: "aere.settings.ai.askNote", in: window) as? NSTextField)?.stringValue }
             XCTAssertEqual(note(), "", "Nobody is asked, so there is nothing to say")
             AereSettings.shared.setAskProvider(.perplexity)
             _ = await waitUntil { (picker.accessibilityValue() as? String) == AskProvider.perplexity.title }
