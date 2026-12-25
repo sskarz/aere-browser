@@ -322,7 +322,7 @@ private struct SyncNote: View {
         let sync = model.browser.sync
         if let trouble = sync.trouble, sync.isOn, trouble != .offline {
             line(trouble.words.title, "Sync Settings", .settings).transition(.opacity)
-        } else if !sync.isOn, sync.stopped != nil || !model.hasNoMac && !model.sidebar.isPrivate && model.sidebar.spaces.count { !model.sidebar.isPrivate(space: $0.id) } == 1 {
+        } else if !sync.isOn, sync.stopped != nil || !model.hasNoMac && !model.sidebar.isPrivate && model.sidebar.spaces.count(where: { !model.sidebar.isPrivate(space: $0.id) }) == 1 {
             line(sync.stopped?.words ?? "Your Spaces and pinned tabs from your Mac.", "Bring Over", .join).transition(.opacity)
         }
     }

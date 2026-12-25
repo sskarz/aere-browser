@@ -824,6 +824,7 @@ final class BrowserModel {
             (privateData, privatePlaces) = (nil, [:])
             textSizes.forgetPrivate()
             parts.forgetPrivate()
+            downloads.forgetPrivate()
             TabPage.forgetPages()
         }
         for page in pages.values where page.id != sidebar.space.selected { page.putDown() }
