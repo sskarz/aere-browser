@@ -182,6 +182,13 @@ nonisolated enum PenIcon: String, CaseIterable {
     case house = "M4 11.5L12 4.5 20 11.5M6 10.5V19.5H18V10.5M10 19.5V14H14V19.5"
     case leaf = "M5 19C4 11 9 5 19.5 4.5 20 14 14 19.5 7 17.5M5 20C7 15 10 12 14 10"
     case brief = "M4 8H20V19H4ZM9 8V5H15V8M4 13H20"
+    case lines = "M5 9H19M5 15H14.5"
+    case chats = "M3.5 5H15.5V13H8.5L5 16V13H3.5ZM18.5 9H20.5V17H19V20L15.5 17H10.5V15.5"
+    case stack = "M4 10H20V19.5H4ZM6 7H18M8 4H16"
+    case write = "M11 5H4.5V19.5H19V13M9.5 14.5L10.5 11 18 3.5 20.5 6 13 13.5Z"
+    case threads = "M4 6.5L5.5 8 8 5M4 12.5L5.5 14 8 11M11.5 6.8H20M11.5 12.8H20M11.5 18.5H17M5.5 18.5H6"
+    case twig = "M6 3.5V20.5M6 14C6 10.5 9 11.5 13 10.5 15.5 9.8 16.5 8 16.5 6"
+    case up = "M5 15L12 8 19 15"
 }
 
 struct PenMark: View {

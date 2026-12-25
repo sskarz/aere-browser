@@ -49,7 +49,7 @@ struct MacsScreen: View {
             // (Behind it, so that only the question's button is in ink.)
             .background {
                 Color.clear.alert("Take \(removing?.name ?? "") off this iPhone?", isPresented: Binding { removing != nil } set: { if !$0 { removing = nil } }, presenting: removing) { link in
-                    Button("Remove") { app.path = []; Alerts.shared.forget(link); app.macs.remove(link) }
+                    Button("Remove") { app.goHome(); Alerts.shared.forget(link); app.macs.remove(link) }
                     Button("Cancel", role: .cancel) {}
                 } message: { _ in Text("To shut this iPhone out there too, take it off in Aere: Settings, Your Machines.") }
                     .inkQuestion()

@@ -85,42 +85,42 @@ enum Floating {
     static func belowBar(_ room: CGFloat) -> CGFloat { below(min(room, 34)) }
 }
 
-/// One line for everything there is to press, over a page that has the whole screen.
-struct FloatingBar<Content: View>: View {
-    /// The keyboard is up: right above it.
-    var isWriting = false
+/// The box over a page that has the whole screen. What comes and goes in it moves with it.
+struct InkBar<Content: View>: View {
     @ViewBuilder var content: Content
-    @Environment(\.isInList) private var isInList
-    @Environment(\.homeRoom) private var room
 
     var body: some View {
-        // From where iOS wants it to end: down into the room for the line that leads home.
-        let down = isWriting ? -8 : room - (isInList ? Floating.below(room) : Floating.belowBar(room))
         HStack(alignment: .bottom, spacing: 0) { content }
             .frame(minHeight: Floating.height)
             .clipShape(.rect(cornerRadius: 17, style: .continuous))
             .onInk(corner: 17, shadow: 4)
-            // What comes and goes in it moves with it.
             .geometryGroup()
-            .frame(maxWidth: Floating.widest)
+    }
+}
+
+extension View {
+    /// Where a bar is: near the edge of the screen, or right above the keyboard. What scrolls fades behind it.
+    func standsAtBottom(isWriting: Bool = false) -> some View { modifier(StandsAtBottom(isWriting: isWriting)) }
+}
+
+private struct StandsAtBottom: ViewModifier {
+    let isWriting: Bool
+    @Environment(\.homeRoom) private var room
+    @Environment(\.barLift) private var lift
+    @Environment(\.barWidest) private var widest
+
+    func body(content: Content) -> some View {
+        // From where iOS wants it to end: down into the room for the line that leads home, or up over what stands below it.
+        let down = isWriting ? -8 : room - Floating.belowBar(room) - lift
+        content
+            .frame(maxWidth: widest)
             .padding(.horizontal, 14)
             .padding(.top, 6)
             // A view can't give away more height than it has: the rest of the way it is only drawn lower.
             .padding(.bottom, -min(down, Floating.height))
             .offset(y: max(0, down - Floating.height))
             .frame(maxWidth: .infinity)
-    }
-}
-
-/// A symbol in it.
-struct BarMark: View {
-    let icon: PenIcon
-    var height = Floating.height
-    @Environment(\.isEnabled) private var isEnabled
-    var body: some View {
-        // Not larger than the bar it stands in.
-        PenMark(icon).dynamicTypeSize(...DynamicTypeSize.accessibility2)
-            .foregroundStyle(Color.ink).opacity(isEnabled ? 1 : 0.35).frame(width: 48, height: height).contentShape(.rect)
+            .background { LinearGradient(colors: [.paper.opacity(0), .paper.opacity(0.94)], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.6)).ignoresSafeArea(.container, edges: .bottom).allowsHitTesting(false) }
     }
 }
 
@@ -132,10 +132,9 @@ struct NeedDot: View {
 extension EnvironmentValues {
     /// What iOS keeps free at the bottom of the screen, without the keyboard.
     @Entry var homeRoom: CGFloat = 0
-    /// In the list beside a page: its bar goes into the corner of the screen, where a camera can be.
-    @Entry var isInList = false
-    /// What was picked stands beside its list: there is nowhere to go back to.
-    @Entry var hidesBack = false
+    /// How much stands below a page's bar.
+    @Entry var barLift: CGFloat = 0
+    @Entry var barWidest = Floating.widest
 }
 
 private struct HomeRoom: ViewModifier {
@@ -156,53 +155,6 @@ struct ClockFade: View {
             .background { LinearGradient(colors: [color.opacity(strength), color.opacity(0)], startPoint: .top, endPoint: .bottom).ignoresSafeArea(edges: [.top, .horizontal]) }
             .allowsHitTesting(false)
             .accessibilityHidden(true)
-    }
-}
-
-/// Where the person is, in one line. `mark`: the picture of what it belongs to.
-struct TitleLine<Mark: View, Trailing: View>: View {
-    let title: String
-    @ViewBuilder var mark: Mark
-    @ViewBuilder var trailing: Trailing
-    @Environment(\.topRow) private var row
-    @Environment(\.clockStrip) private var strip
-    private static var height: CGFloat { 52 }
-
-    var body: some View {
-        // Beside the clock, where there is room: as high as that, and the page starts right below it. Beside iOS's strip it is at the top already.
-        let hasStrip = strip != nil, up = hasStrip ? 0 : row.map { ($0.height + Self.height) / 2 } ?? 0
-        HStack(spacing: 11) {
-            mark
-            Text(verbatim: title).font(.headline2).fontDesign(.serif).lineLimit(1).minimumScaleFactor(0.75)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityAddTraits(.isHeader)
-            trailing.buttonStyle(.word).lineLimit(1).fixedSize()
-        }
-        .font(.subheadline)
-        // As iOS's own title bars: it stays one line, and the page below has the room.
-        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-        .padding(.horizontal, 20)
-        .padding(row?.isLeading == true ? .leading : .trailing, max(0, (row?.taken ?? 0) - 12))
-        .frame(minHeight: Self.height)
-        .overlay(alignment: .bottom) { Line().stroke(Color.line, style: .init(lineWidth: 2, lineCap: .round, dash: [0.1, 6])).frame(height: 2) }
-        .background(Color.paper.padding(.bottom, up == 0 ? 0 : -(up - Self.height)).ignoresSafeArea(edges: [.top, .horizontal]))
-        // (A view can't give away more height than it has.)
-        .padding(.top, hasStrip ? 6 : -min(up, Self.height))
-        .offset(y: -max(0, up - Self.height))
-    }
-}
-
-nonisolated private struct Line: Shape {
-    func path(in rect: CGRect) -> Path { Path { $0.move(to: CGPoint(x: rect.minX, y: rect.midY)); $0.addLine(to: CGPoint(x: rect.maxX, y: rect.midY)) } }
-}
-
-/// Back, in the bar at the bottom.
-struct BackMark: View {
-    var height = Floating.height
-    @Environment(\.hidesBack) private var hidesBack
-    @Environment(\.dismiss) private var dismiss
-    var body: some View {
-        if !hidesBack { Button { dismiss() } label: { BarMark(icon: .back, height: height) }.buttonStyle(.plain).accessibilityLabel("Back") }
     }
 }
 

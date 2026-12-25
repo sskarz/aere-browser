@@ -1,0 +1,141 @@
+//
+//  ThreadsScreen.swift
+//  Aere Agents
+//
+//  A project's threads, by how they stand, with their branches and pull requests.
+//
+
+import AereAgentKit
+import AerePhoneKit
+import Foundation
+import SwiftUI
+
+struct ThreadsScreen: View {
+    let link: PhoneLink
+    let project: UUID
+    @State private var words = ""
+    @State private var folded: Set<String> = ["resolved"]
+    @FocusState private var isSearching: Bool
+    @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    private static let groups = [("needsYou", "Needs you"), ("review", "Ready for review"), ("working", "Working"), ("idle", "Idle")]
+
+    var body: some View {
+        if let found = link.project(project) {
+            let wanted = words.trimmingCharacters(in: .whitespaces), threads = found.threads.filter { wanted.isEmpty || $0.title.localizedStandardContains(wanted) || $0.label == wanted.lowercased() || $0.branch?.localizedStandardContains(wanted) == true }
+            ListPage(title: "Threads") {
+                VStack(alignment: .leading, spacing: 0) {
+                    if app.searchesThreads { search.transition(.opacity.combined(with: .offset(y: isCalm ? 0 : -10))) }
+                    if let trouble = link.troubleText { TroubleView(link: link, text: trouble).padding(.bottom, 8) }
+                    ForEach(Self.groups, id: \.0) { key, title in group(title, key, threads.filter { $0.group == key }, isLooking: !wanted.isEmpty) }
+                    group("Resolved", "resolved", threads.filter { thread in !Self.groups.contains { $0.0 == thread.group } }, isLooking: !wanted.isEmpty)
+                    if threads.isEmpty { Text(wanted.isEmpty ? "No threads yet" : "Nothing found").font(.subheadline).soft().padding(.leading, 6) }
+                }
+                .motion(value: threads.map(\.place))
+                .animation(Feel.quiet.moving(isCalm) ?? .fade, value: app.searchesThreads)
+            }
+            .onChange(of: app.searchesThreads) {
+                isSearching = app.searchesThreads
+                if !app.searchesThreads { words = "" }
+            }
+        } else {
+            GoneView(text: "This project isn\u{2019}t on \(link.name) any more.")
+        }
+    }
+
+    private var search: some View {
+        HStack(spacing: 8) {
+            PenMark(.search, side: 18).soft()
+            TextField("Search threads", text: $words, prompt: Text("Search threads").foregroundStyle(Color.inkSoft)).focused($isSearching).submitLabel(.search).autocorrectionDisabled()
+        }
+        .padding(.horizontal, 13)
+        .frame(minHeight: 46)
+        .onInk(corner: 16, shadow: 3)
+        .padding(.bottom, 12)
+        .padding(.trailing, 4)
+        .onAppear { isSearching = true }
+    }
+
+    @ViewBuilder private func group(_ title: String, _ key: String, _ threads: [RemoteThread], isLooking: Bool) -> some View {
+        if !threads.isEmpty {
+            let isOpen = isLooking || !folded.contains(key)
+            FoldHeading(title: "\(title) \u{00B7} \(threads.count)", isOpen: Binding { isOpen } set: { if $0 { folded.remove(key) } else { folded.insert(key) } }).padding(.leading, 6)
+            if isOpen { ForEach(threads, id: \.place) { ThreadRow(link: link, project: project, thread: $0).transition(.opacity) } }
+        }
+    }
+}
+
+private struct ThreadRow: View {
+    let link: PhoneLink
+    let project: UUID
+    let thread: RemoteThread
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        let pulls = (thread.pulls ?? []).compactMap(URL.init(string:)).filter { PhoneText.mayOpen($0) }
+        VStack(alignment: .leading, spacing: 0) {
+            Button { app.openThread(thread.id, of: project, on: link.id) } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 11) {
+                    ThreadMark(group: link.isFresh || thread.group != "working" ? thread.group : "idle").alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(verbatim: thread.title).bold().lineLimit(2)
+                        if !thread.line.isEmpty { Text(verbatim: thread.line).font(.subheadline).soft().lineLimit(2) }
+                    }
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    if thread.isUnseen == true { NeedDot().alignmentGuide(.firstTextBaseline) { $0[.bottom] }.accessibilityHidden(false).accessibilityLabel("New") }
+                    if let since = thread.since { TimelineView(.everyMinute) { _ in Text(PhoneText.ago(since)).font(.caption.weight(.semibold)).soft() } }
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 9)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.pressRow)
+            .accessibilityElement(children: .combine)
+            if !pulls.isEmpty || thread.branch != nil {
+                HStack(spacing: 7) {
+                    Twig().stroke(Color.line, style: .init(lineWidth: 2, lineCap: .round)).frame(width: 15, height: 30).padding(.leading, 14).padding(.top, -16).accessibilityHidden(true)
+                    ForEach(pulls.prefix(3), id: \.self) { url in Link(destination: url) { Chip(text: "#\(url.lastPathComponent)", icon: .twig) }.buttonStyle(.press).accessibilityLabel("Pull request \(url.lastPathComponent)") }
+                    if let branch = thread.branch { Chip(text: branch.split(separator: "/").last.map(String.init) ?? branch, icon: nil).accessibilityLabel("Branch \(branch)") }
+                }
+                .padding(.bottom, 7)
+            }
+        }
+    }
+}
+
+private struct Chip: View {
+    let text: String
+    let icon: PenIcon?
+    var body: some View {
+        HStack(spacing: 5) {
+            if let icon { PenMark(icon, side: 13, weight: 2.6) }
+            Text(verbatim: text).font(.caption.weight(.heavy)).lineLimit(1).truncationMode(.middle)
+        }
+        .soft()
+        .padding(.horizontal, 9)
+        .frame(minHeight: 27)
+        .background(Color.ink.opacity(0.07), in: .rect(cornerRadius: 9, style: .continuous))
+        // More to press than there is to see.
+        .padding(.vertical, 6)
+        .contentShape(.rect)
+    }
+}
+
+/// From a thread's mark to what belongs to it.
+nonisolated private struct Twig: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            path.move(to: CGPoint(x: rect.minX + 1, y: rect.minY))
+            path.addLine(to: CGPoint(x: rect.minX + 1, y: rect.maxY - 9))
+            path.addQuadCurve(to: CGPoint(x: rect.minX + 10, y: rect.maxY), control: CGPoint(x: rect.minX + 1, y: rect.maxY))
+            path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        }
+    }
+}
+
+private extension RemoteThread {
+    /// A row that goes to another group is a new one: the same one moved there with its old words.
+    var place: String { group + id.uuidString }
+}

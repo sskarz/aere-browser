@@ -1,0 +1,156 @@
+//
+//  ChatsHome.swift
+//  Aere Agents
+//
+//  The first page: how things stand, and the box for something new.
+//
+
+import AereAgentKit
+import AerePhoneKit
+import Foundation
+import SwiftUI
+
+struct ChatsHome: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                ForEach(app.shown.links) { MacTrouble(link: $0) }
+                Greeting()
+            }
+            .frame(maxWidth: 520)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .motion(value: app.shown.links.map { $0.trouble == nil })
+        }
+        // In the middle of what the box and the keyboard leave.
+        .defaultScrollAnchor(.center, for: .alignment)
+        .scrollDismissesKeyboard(.interactively)
+        .refreshable { app.shown.wake(); try? await Task.sleep(for: .seconds(1)) }
+        .overlay { ComposerVeil() }
+        .safeAreaInset(edge: .top, spacing: 0) { TopRoom() }
+        .safeAreaInset(edge: .bottom, spacing: 0) { Composer() }
+        .background { PaperDots().ignoresSafeArea() }
+        .onPaper()
+        .navigationTitle("Chats")
+        .toolbar(.hidden, for: .navigationBar)
+    }
+}
+
+/// Where the buttons are that lie over a page without a name.
+private struct TopRoom: View {
+    @Environment(\.rowButtons) private var buttons
+    var body: some View { Color.clear.modifier(AtTop(isOver: buttons.isEmpty)).allowsHitTesting(false).accessibilityHidden(true) }
+}
+
+/// How things stand, as a drawing and in words.
+private struct Greeting: View {
+    @Environment(AppModel.self) private var app
+
+    private static let numbers = ["One thing needs", "Two things need", "Three things need", "Four things need", "Five things need", "Six things need", "Seven things need", "Eight things need", "Nine things need"]
+
+    private var isWorking: Bool { app.shown.links.contains { link in link.isFresh && (link.projects.contains(where: \.isWorking) || link.plainChats?.contains { $0.group == "working" } == true) } }
+    private var isAway: Bool { app.shown.links.allSatisfy { $0.trouble != nil } }
+    private var title: String {
+        let count = app.deck.count, links = app.shown.links
+        if count > 0 { return count <= Self.numbers.count ? "\(Self.numbers[count - 1]) you" : "\(count) things need you" }
+        if isAway { return links.count == 1 ? "\(links[0].name) is away" : "Your Macs are away" }
+        if !links.contains(where: \.isFresh) { return "One moment" }
+        return isWorking ? "Nothing needs you" : "All quiet"
+    }
+
+    var body: some View {
+        let needs = app.deck.count > 0
+        VStack(spacing: 12) {
+            HomeMac(needs: app.deck.count, isWorking: isWorking, isAway: isAway).scaleEffect(1.12).padding(.vertical, 6)
+            Button { app.show(.needs) } label: {
+                Text(title).font(.display).fontDesign(.serif).multilineTextAlignment(.center).contentTransition(.opacity).frame(minHeight: 44).contentShape(.rect)
+            }
+            .buttonStyle(.pressRow)
+            // Only words, unless they lead somewhere.
+            .allowsHitTesting(needs)
+            .accessibilityRemoveTraits(needs ? [] : .isButton)
+            .accessibilityAddTraits(.isHeader)
+            if app.demo != nil { Button("Connect Your Mac") { AgentsFirstRun.shared.connect(app) }.buttonStyle(.inkSmall) }
+        }
+        .animation(.fade, value: title)
+    }
+}
+
+/// The phone, the Mac, and Cue behind it: up while something needs the person, and its eyes are on it. Loops run along the cord only while an agent works.
+struct HomeMac: View {
+    let needs: Int
+    let isWorking: Bool
+    let isAway: Bool
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    private static let size = CGSize(width: 132, height: 118)
+
+    var body: some View {
+        let pen = StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round)
+        ZStack {
+            CueMark(look: needs > 0 ? CGSize(width: -0.7, height: 0.8) : CGSize(width: 0, height: 0.3), isShut: isAway, blinks: true)
+                .scaleEffect(0.058).position(x: 85, y: needs > 0 ? 39 : 57)
+            RoundedRectangle(cornerRadius: 7, style: .continuous).fill(isAway ? Color.line : .pictureBlue).stroke(Color.ink, style: pen).frame(width: 82, height: 54).position(x: 83, y: 69)
+            Path { path in
+                path.addLines([CGPoint(x: 75, y: 96), CGPoint(x: 73, y: 107), CGPoint(x: 93, y: 107), CGPoint(x: 91, y: 96)])
+                path.move(to: CGPoint(x: 65, y: 108))
+                path.addLine(to: CGPoint(x: 101, y: 108))
+            }
+            .fill(Color.card).stroke(Color.ink, style: pen)
+            TimelineView(.animation(minimumInterval: 1 / 30, paused: !isWorking || isCalm)) { time in
+                Cord(curl: isAway ? 0 : isWorking ? 1 : 0.22, run: (time.date.timeIntervalSinceReferenceDate / 1.6).truncatingRemainder(dividingBy: 1))
+                    .stroke(Color.signal.opacity(isAway ? 0.35 : 1), style: .init(lineWidth: 3.2, lineCap: .round))
+            }
+            RoundedRectangle(cornerRadius: 5.5, style: .continuous).fill(Color.pictureCoral).stroke(Color.ink, lineWidth: 3.6).frame(width: 21, height: 37).position(x: 14.5, y: 92.5)
+        }
+        .frame(width: Self.size.width, height: Self.size.height)
+        .animation(isCalm ? .fade : Feel.panel.animation, value: needs > 0)
+        .animation(isCalm ? .fade : Feel.soft.animation, value: isWorking)
+        .animation(.fade, value: isAway)
+        .environment(\.layoutDirection, .leftToRight)
+        .accessibilityHidden(true)
+    }
+}
+
+/// From the phone to the Mac's foot. `run`: how far its loops are along, in loops.
+nonisolated private struct Cord: Shape {
+    var curl: Double
+    let run: Double
+    var animatableData: Double {
+        get { curl }
+        set { curl = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let k = curl * 0.42, start = CGPoint(x: 26, y: 92), end = CGPoint(x: 65, y: 108), middle = CGPoint(x: 45.5 + k * 16, y: 122)
+        return Path { path in
+            for step in 0...90 {
+                let t = Double(step) / 90, u = 1 - t, round = 15 * k * sin(.pi * t), angle = t * 11 * .pi - run * 2 * .pi
+                let x = u * u * start.x + 2 * u * t * middle.x + t * t * end.x + round * sin(angle), y = u * u * start.y + 2 * u * t * middle.y + t * t * end.y - round * (1 - cos(angle)) * 0.9
+                if step == 0 { path.move(to: CGPoint(x: x, y: y)) } else { path.addLine(to: CGPoint(x: x, y: y)) }
+            }
+        }
+    }
+}
+
+/// Only while something is wrong with it.
+struct MacTrouble: View {
+    let link: PhoneLink
+
+    var body: some View {
+        if let trouble = link.troubleText { TroubleView(link: link, text: trouble).padding(.bottom, 17) }
+        // It doesn't know this iPhone any more and asks its person anew.
+        if case .waiting(let code) = link.state {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Press Allow on \(link.name) if it shows this number.").font(.headline)
+                DigitsView(code: code)
+            }
+            .padding(15)
+            .onInk()
+            .padding(.bottom, 17)
+        }
+    }
+}

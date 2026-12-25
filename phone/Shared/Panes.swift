@@ -2,44 +2,13 @@
 //  Panes.swift
 //  Aere Browser and Aere Agents (iPhone)
 //
-//  (iPhone Duo, 2026-12-23) An open iPhone Duo has room for the list and what was picked from it (docs/features/iphone-app.md, "iPhone Duo").
+//  (iPhone Duo, 2026-12-23) What an iPhone Duo has that no other phone has: a bend, a strip with the clock at its side, or a corner with it
+//  (docs/features/iphone-app.md, "iPhone Duo").
 //
 
 import Foundation
 import SwiftUI
 import UIKit
-
-/// The list beside what was picked from it. `main` is the same view with and without the list, so what is written or scrolled there stays
-/// while the phone is opened, closed or folded.
-struct Panes<Side: View, Main: View>: View {
-    let showsSide: Bool
-    /// What stands at the bottom of the screen, as iOS's box for finding in a page does, would cover the end of the list.
-    var sideClearsKeyboard = false
-    @ViewBuilder let side: Side
-    @ViewBuilder let main: Main
-    @Environment(\.dynamicTypeSize) private var textSize
-    @Environment(\.clockCorner) private var corner
-    @Environment(\.clockStrip) private var strip
-
-    var body: some View {
-        GeometryReader { space in
-            // Half open like a book: one on each half, and nothing in the bend.
-            let fold = showsSide ? space.upright : nil
-            HStack(spacing: 0) {
-                if showsSide {
-                    side.frame(width: fold?.minX ?? min(textSize.isAccessibilitySize ? 340 : 272, space.size.width * 0.42))
-                        .padding(.trailing, fold?.width ?? 0)
-                        // What is written is on the other side.
-                        .ignoresSafeArea(sideClearsKeyboard ? [] : .keyboard, edges: .bottom)
-                        .environment(\.topRow, strip != nil ? .free : corner.map { TopRow(corner: $0, isInPane: $0.isLeading) })
-                        .transition(.move(edge: .leading).combined(with: .opacity))
-                }
-                main.frame(maxWidth: .infinity, maxHeight: .infinity).environment(\.bend, showsSide ? nil : space.upright)
-                    .environment(\.topRow, strip != nil ? .free : corner.map { TopRow(corner: $0, isInPane: !showsSide || !$0.isLeading) })
-            }
-        }
-    }
-}
 
 extension GeometryProxy {
     /// The bend of a phone that is half open, where it runs from top to bottom.
@@ -122,8 +91,6 @@ extension EnvironmentValues {
     /// app's screens clear of it, as of any edge, so all there is to do is to paint what is behind it.
     @Entry var clockStrip: HorizontalEdge?
     @Entry var topRow: TopRow?
-    /// The bend, where one page runs across it.
-    @Entry var bend: CGRect?
 }
 
 extension View {
