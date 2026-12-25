@@ -133,5 +133,6 @@ the thing fails, though it shares words with the page (#1635).
 
 - Agents get only part of the text of some pages: YouTube channel names, Amazon prices under sponsored tiles, Reddit titles after its
   script check. That is the driver's reading, not the monitor.
+- Every change of the center refreshes at once: refreshes aren't joined, and a lent web view keeps its full frame rate.
 - Not covered by tests: the panel on a real screen (floating level, all Spaces, fade and fold, dragging, trackpad gestures), Expand
   activating Aere, the real Dock badge and Notification Center.

@@ -333,7 +333,7 @@ handoff call itself (`takeOver` cancels every call in flight on the tab), so the
 
 QA round: the grant card's attention need is cleared in every way the card can end (answer, timeout, take over, Stop, session
 close, tab closed, Agents off); a queued card does not count until it is on screen, and the Dock badge counts sessions, not
-cards. See `docs/features/m18-agent-monitor.md` lessons #1615-#1620.
+cards. See lessons #1615-#1620 in `docs/bugs-and-lessons.md`.
 
 ## Review round (2026-12-11): fields
 

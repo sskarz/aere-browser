@@ -21,9 +21,9 @@ with the ids, setting keys and accessibility values of what it draws. Lessons #1
 
 ## Finding the agents (`AgentDetector`)
 
-- A Finder-launched app has launchd's short PATH, so the login shell is asked for its own (5 s; the last line that isn't empty, so
-  rc-file noise does no harm). When it fails, hangs or is missing, the usual folders are searched instead; Antigravity's
-  own folders always are. Only absolute folders and regular executable files count.
+- A Finder-launched app has launchd's short PATH, so the login shell is asked for its own: interactive first, its environment read after
+  a marker, then once more without (5 s each; the last line that isn't empty, so rc-file noise does no harm). When both fail, the
+  usual folders are searched instead; the agents' and package managers' own (`~/.bun/bin`, `~/.volta/bin` …) always are. Only absolute folders and regular executable files count.
 - `--version` has 3 s per program; one that hangs is found without a version. Children write to a temporary file, not a pipe.
   Colour codes, control and bidi characters are taken out of the answer.
 - Under the test host nothing real runs: without `AgentSettingsHooks.detectorEnvironment` there is no shell and no folder.
@@ -38,7 +38,7 @@ with the ids, setting keys and accessibility values of what it draws. Lessons #1
   `'`); files are 0600. Clear all clears every profile's log.
 - **Running now** lists the open sessions. Two permissions can be given only here, never by a tool call: `run`, through its card, and
   upload folders. Both live in memory and end with the session.
-- **Apps that connect without asking** are the clients answered "Always", known by the key Connect gave them (`agent:<sha256>`), so no
+- **Agents that connect without asking** are the clients answered "Always", known by the key Connect gave them (`agent:<sha256>`), so no
   other program can claim one by its name. Forget makes the next connection ask; an open one goes on.
 - Deleting a profile deletes its accounts and its cached site grants, also while Agents are off.
 
@@ -54,14 +54,16 @@ with the ids, setting keys and accessibility values of what it draws. Lessons #1
   gets an error and the wait goes on. The answer is read to 1 MiB at most and no redirect is followed. Projects' tools sign in with the
   same parts (`ProjectToolOAuth`).
 - **The other sign-ins are the agents' own** (`AgentSignInSheet`; ChatGPT is Codex's, through `CodexAccount`). Aere never holds them.
-- **Starting an agent with a key** (`AgentCredentialLaunch.plan`): the key is in the environment of the direct child only, never in an
-  argument (the plan refuses one) or a file, and the person's other key-like variables are taken out. With the agent's own login
-  nothing is changed.
+- **Starting an agent with a key:** only OpenCode gets saved keys, in its environment (`AgentOpenCodeEnvironment.swift`); the person's own
+  variables win. The other agents use their own login. `AgentCredentialLaunch.plan` could hand a key to one: to the direct child only,
+  never in an argument or a file, with other key-like variables taken out.
 
 ## Known limits
 
-- OpenRouter's docs show the limit ($10) and the end date (30 days) on another call. If its page ignores them, the key has no limit.
-- A program that forks before it hangs at `--version` leaves its child behind.
+- OpenRouter's docs show the limit ($10) and the end date (30 days) on another call. If its page ignores them, the key has no limit, while
+  Aere still says that it has one.
+- A program that forks before it hangs at `--version` leaves its child behind. One that prints without end fills a temporary file until it is
+  stopped (3 s).
 - Tests can't touch the real Keychain, its confirmation, the save panels, real logins or the live services.
 
 ## Tests

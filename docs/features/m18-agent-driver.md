@@ -210,7 +210,7 @@ on detach. All of it is untrusted: kinds from a fixed list, text capped, 300 con
 ## Sleeping tabs
 
 An agent's tabs sleep like any other, except during a call, while the tab is the session's current one, and for 60 s after
-(`AgentSleepRules`, `agentAllowsSleep`): agents open tabs and forget them (#1696). The next call wakes the tab and waits for its load.
+(`AgentSleepRules`, `agentAllowsSleep`), or while it shows in a window. No cap on tabs per session: the budget bounds them. Agents open tabs and forget them (#1696). The next call wakes the tab and waits for its load.
 Refs from before are stale and the error says why.
 
 ## Known gaps
@@ -218,7 +218,9 @@ Refs from before are stale and the error says why.
 - Closed shadow roots aren't read, so a password field in one isn't recognised either. Nor are one-digit code boxes without any label,
   or a password field turned into text before the script ran.
 - `run` under a page's CSP: tested only not to hang; WebKit may refuse the eval.
-- Frame offsets ignore CSS transforms on iframes.
+- Frame offsets ignore CSS transforms on iframes, and nested scrolling frames are only as right as each parent's reported box.
+- Not examined: a child frame that navigates while the engine is put into it. `childSnapshots` checks the frame's origin first; the
+  call then reaches whatever document the frame holds by then.
 - What is under a form that shadows its own members may lose its roles (#1460). Nothing deeper than 1,200 levels is read (#1461).
 - `wait quiet` can answer though the page never went quiet. A value a script sets inside shadow DOM doesn't end the speculative snapshot.
 - Not tested: real keys while the person is working in Aere (the test host is inactive), a script click on a file field without a label.
@@ -226,7 +228,7 @@ Refs from before are stale and the error says why.
 
 ### Deferred
 
-JSON-RPC parsing and the encoding of answers run on the main actor (small apart from screenshots, not measured). Frames are read one
+JSON-RPC parsing runs on the main actor (small, not measured). Frames are read one
 after the other: they mostly share a web process, so reading them at once would gain little.
 
 ## Tests
