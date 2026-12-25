@@ -322,12 +322,24 @@ private struct StageParts: View {
         let shown = isBeside ? 1 : min(1, max(0, lift * 1.6 - 0.2)), behind = room > 0 ? 0 : (1 - lift) * 60
         // Put away, they go a little to the side while the page comes over them.
         let aside = room > 0 && !isBeside && !isCalm ? -room * 0.25 : 0
+        // The search covers the tabs it came from. Between it and the keyboard a slice of them would be left.
+        let cut = kind == .search && room == 0 ? min(list.height, max(0, bar.maxY - 18 - list.minY)) : nil
         ZStack(alignment: .topLeading) {
             SpaceGround()
             // Between the parts of the tabs, and around them.
             Color.clear.contentShape(.rect).frame(width: list.width).offset(x: list.minX).allowsHitTesting(hasTabs).gesture(swipe)
             SpaceLists(width: list.width, clip: list.height)
                 .frame(width: list.width, height: list.height)
+                .mask(alignment: .top) {
+                    // (On a phone on its side it is seen beside the search, and ends softly there.)
+                    VStack(spacing: 0) {
+                        Rectangle()
+                        LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: cut == nil ? 0 : 24)
+                    }
+                    .frame(height: cut ?? list.height)
+                    // (Under the search all the way: a little ahead of its lower edge, also when that goes up only once the keyboard comes.)
+                    .animation(.easeOut(duration: 0.16), value: cut)
+                }
                 .offset(x: list.minX + aside, y: list.minY + behind)
                 .opacity(shown)
                 .allowsHitTesting(shown > 0.5 && !isCovered)
@@ -337,7 +349,7 @@ private struct StageParts: View {
                 Tray(width: tray.width)
                     .frame(width: tray.width, height: StageLayout.tray)
                     .offset(x: tray.minX + aside, y: tray.minY + behind * 1.5)
-                    .opacity(shown)
+                    .opacity(cut == nil ? shown : 0)
                     .allowsHitTesting(shown > 0.5 && !isCovered)
                     .accessibilityHidden(!hasTabs || isCovered)
                     .gesture(swipe)
@@ -358,7 +370,8 @@ private struct StageParts: View {
             PageCard(layout: layout, corner: camera, frame: card, lift: lift, isBeside: isBeside, hasTabsBeside: room > 0, drag: pull, edge: edge)
                 .accessibilityHidden(isCovered)
             Veil(isOn: isCovered) { model.leaveSearch() }
-            Notes(bottom: layout.size.height - bar.minY + 12 + (model.isLifted && side == 0 && layout.hasTray && !layout.isLow ? StageLayout.tray + 14 : 0), bar: bar, size: layout.size)
+            // (Over the tray too, where that is above the bar. A search from the tabs covers it.)
+            Notes(bottom: layout.size.height - bar.minY + 12 + (kind == .tabs && layout.hasTray && !layout.isLow ? StageLayout.tray + 14 : 0), bar: bar, size: layout.size)
             TheBar(layout: layout, kind: kind, frame: bar)
                 .gesture(pull)
             Lesson(layout: layout, bar: bar, card: card)
@@ -513,7 +526,7 @@ private struct Notes: View {
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     var body: some View {
-        let width = max(bar.width, min(size.width - 28, 330)), x = min(max(14, bar.midX - width / 2), size.width - width - 14)
+        let width = max(bar.width, min(size.width - 28, 330)), x = width > bar.width ? min(max(14, bar.midX - width / 2), size.width - width - 14) : bar.minX
         ZStack(alignment: .bottom) {
             if let note = model.note { NoteView(note: note).id(note.id).transition(isCalm ? .opacity : .opacity.combined(with: .offset(y: 26))) }
         }
