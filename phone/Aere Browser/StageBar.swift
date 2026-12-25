@@ -81,6 +81,8 @@ private struct AddressFace: View {
             Button { model.pressMenu() } label: { PenMark(.more, weight: 2.8).frame(width: 52, height: 52) }
                 .buttonStyle(.press).disabled(page == nil).accessibilityLabel("More for this page").modifier(Folded(isFolded: !hasButtons))
         }
+        // Up with it are the tabs. (Beside the page there is nothing to pull.)
+        .overlay(alignment: .top) { if page != nil, !model.isWide { Grip(way: .init(width: 0, height: -1)).padding(.top, 5).opacity(hasButtons ? 1 : 0).allowsHitTesting(false) } }
         .overlay(alignment: .bottom) {
             // The ink runs as far as the page has come.
             GeometryReader { space in

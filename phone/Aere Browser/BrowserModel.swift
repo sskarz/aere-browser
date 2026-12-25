@@ -88,6 +88,13 @@ final class BrowserModel {
     private(set) var showsSidebar: Bool { didSet { if !isDemo { UserDefaults.standard.set(showsSidebar, forKey: Self.sidebarKey) } } }
     /// (`EnvironmentValues.isDuo`)
     var isDuo = false
+    /// The page was pulled away or back once: its grip needn't move by itself any more.
+    private(set) var knowsPull: Bool
+    func didPull() {
+        guard !knowsPull else { return }
+        knowsPull = true
+        if !isDemo { UserDefaults.standard.set(true, forKey: Self.pullKey) }
+    }
     /// Open, an iPhone Duo is wide enough for the pages that computers get. Folded, sites give the phone's again, from the next page on: nothing is
     /// loaded by folding, or what is written on a page would be gone.
     var wantsDesktop: Bool {
@@ -117,7 +124,7 @@ final class BrowserModel {
     @ObservationIgnored private var asking: Task<Void, Never>?
     @ObservationIgnored private var extraTime = UIBackgroundTaskIdentifier.invalid
 
-    private static let askedKey = "browser.lookedForSync", sidebarKey = "browser.showsSidebar", desktopKey = "browser.wantsDesktop", noMacKey = "browser.hasNoMac"
+    private static let askedKey = "browser.lookedForSync", sidebarKey = "browser.showsSidebar", desktopKey = "browser.wantsDesktop", pullKey = "browser.knowsPull", noMacKey = "browser.hasNoMac"
     /// More pages than this at once and iOS starts to end them by itself.
     private static let mostPages = 6
 
@@ -142,6 +149,7 @@ final class BrowserModel {
         #endif
         downloads = PageDownloads(folder: folder.appending(path: "Arrived", directoryHint: .isDirectory))
         showsSidebar = !isDemo && UserDefaults.standard.bool(forKey: Self.sidebarKey)
+        knowsPull = !isDemo && UserDefaults.standard.bool(forKey: Self.pullKey)
         wantsDesktop = !isDemo && UserDefaults.standard.bool(forKey: Self.desktopKey)
         screen = .tabs
         if sidebar.selected != nil { screen = .page }
@@ -282,8 +290,14 @@ final class BrowserModel {
         } else {
             moves.append(sidebar.favorites(of: sidebar.space.profile).isEmpty ? .init(id: "type", words: "Tap + to go somewhere") : .init(id: "open", words: "Tap one of your sites"))
         }
-        if !isWide { moves.append(.init(id: "pull", words: "Pull the bar up for your tabs")) }
-        if moves.first?.id != "type" { moves.append(.init(id: "type", words: isWide ? "Tap the address to search" : "Tap + to go somewhere new")) }
+        if !isWide {
+            moves.append(.init(id: "pull", words: "Pull the bar up for your tabs"))
+            moves.append(.init(id: "drop", words: "Pull the page back down"))
+        } else {
+            moves.append(.init(id: "away", words: "Pull the page over your tabs"))
+            moves.append(.init(id: "beside", words: "Pull it back"))
+        }
+        if moves.first?.id != "type" { moves.append(.init(id: "type", words: "Tap the address to search")) }
         coach.run(moves)
     }
 
@@ -349,6 +363,8 @@ final class BrowserModel {
     func pressMenu() { screen = screen == .menu ? under : .menu }
 
     func go(to space: UUID) {
+        // (They may be there only because no page was. The next Space's page doesn't take them away from under the finger.)
+        if isBesideTabs { showsSidebar = true }
         browser.change { $0.go(to: space) }
         showSelected()
         // Its page is beside the tabs.
