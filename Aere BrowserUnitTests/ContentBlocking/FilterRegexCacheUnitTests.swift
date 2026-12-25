@@ -26,6 +26,14 @@ final class FilterRegexCacheUnitTests: AereUnitTestCase {
         XCTAssertTrue(ScriptletCatalog.pathMatches(pattern, in: try XCTUnwrap(URL(string: "https://x.example/" + text))))
     }
 
+    func testAListFullOfSlowPatternsDoesNotAddUp() throws {
+        let text = String(repeating: "a", count: 40) + "!", start = ContinuousClock.now
+        for number in 0..<200 {
+            XCTAssertNil(FilterRegexCache.matches(try XCTUnwrap(FilterRegexCache.regex("^(a+)+\(number)$")), text))
+        }
+        XCTAssertLessThan(ContinuousClock.now - start, .seconds(3), "it was 20 ms each: 4 s")
+    }
+
     func testAPatternThatIsTooLongIsRefused() {
         XCTAssertNotNil(FilterRegexCache.regex(String(repeating: "a", count: FilterRegexCache.maxPattern)))
         XCTAssertNil(FilterRegexCache.regex(String(repeating: "a", count: FilterRegexCache.maxPattern + 1)))

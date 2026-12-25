@@ -140,7 +140,8 @@ enum AgentChatRemoval {
     /// Ends `chat` (the person closed it): it leaves the sidebar's Chats, and `window` (where the person closed it) can
     /// bring it back with ⇧⌘T.
     static func close(_ chat: AgentPaneChat, in controller: AgentPaneController, from window: BrowserWindowController?) {
-        if let id = chat.agentSessionID {
+        // (One that couldn't be reopened has no session, only the one it was to reopen.)
+        if let id = chat.agentSessionID ?? chat.resume?.id {
             AgentPaneClosedChats.add(id)
             if let saved = AgentPaneRecentChats.load().first(where: { $0.sessionID == id && $0.kind == chat.choice.kind }) {
                 window?.noteClosedAgentChat(saved)

@@ -91,7 +91,7 @@ enum AgentChatNames {
 
 /// One word per chat, the newest `maxKept` chats per agent.
 @MainActor
-private struct AgentChatFacts {
+struct AgentChatFacts {
     let defaultsKey: String
     let maxKept: Int
 
@@ -122,8 +122,9 @@ private struct AgentChatFacts {
 @MainActor
 enum AgentChatModes {
     static let defaultsKey = "aere.agentPane.chatModes"
-    static let maxKept = 300
-    private static let facts = AgentChatFacts(defaultsKey: defaultsKey, maxKept: maxKept)
+    /// More than Chats lists (`AgentPaneRecentChats.maxKept`), as projects' threads are among them: a listed chat without its
+    /// mode would start in the one of Settings, which may ask less.
+    private static let facts = AgentChatFacts(defaultsKey: defaultsKey, maxKept: AgentPaneRecentChats.maxKept * 2)
 
     /// The agent's own value for the mode.
     static func mode(of sessionID: String, kind: AgentPaneAgentKind) -> String? { facts.value(of: sessionID, kind: kind) }
@@ -134,7 +135,7 @@ enum AgentChatModes {
 @MainActor
 enum AgentChatProfiles {
     static let defaultsKey = "aere.agentPane.chatProfiles"
-    private static let facts = AgentChatFacts(defaultsKey: defaultsKey, maxKept: 1_000)
+    private static let facts = AgentChatFacts(defaultsKey: defaultsKey, maxKept: AgentPaneRecentChats.maxKept * 2)
 
     static func profile(of sessionID: String, kind: AgentPaneAgentKind) -> UUID? {
         facts.value(of: sessionID, kind: kind).flatMap(UUID.init(uuidString:))

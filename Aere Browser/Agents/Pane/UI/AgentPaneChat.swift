@@ -495,6 +495,8 @@ final class AgentPaneChat {
     /// A setting change in flight (its menu row shows it; a second change waits for the answer).
     private(set) var changingOption: String?
     private var appliedRememberedOptions = false
+    /// The same for the permission mode, which can come in a later list than the others.
+    private var appliedMode = false
     /// The chat it was to reopen is gone and this is a new one.
     private var reopenFailed = false
     /// The mode this chat was in and the agent hasn't gone back to yet. No message goes in another one (`goBackToMode`), and
@@ -3382,24 +3384,37 @@ final class AgentPaneChat {
     /// The first time the agent lists its settings, the person's earlier picks for this agent are applied (when the
     /// agent still offers them).
     private func applyRememberedOptions() {
-        guard !appliedRememberedOptions, let client else { return }
+        let modeOption = AgentPanePermissionDefault.option(in: configOptions), isFirst = !appliedRememberedOptions
+        guard isFirst || (!appliedMode && modeOption != nil), let client else { return }
         appliedRememberedOptions = true
+        appliedMode = modeOption != nil
+        // (A later list that is the first with modes: only the mode is new.)
+        let options = isFirst ? configOptions : [modeOption].compactMap { $0 }
         // Remembered model/thinking picks and Settings' permission mode (`AgentPaneOptionsMemory.startingPicks`), then
         // (Instant agent switch) whatever was picked in the box before the agent answered.
-        var picks = AgentPaneOptionsMemory.startingPicks(for: choice.kind, in: configOptions)
-        if let ours = projectModel(in: configOptions) { picks[ours.id] = ours.value }
-        if let mode = reopenedMode(in: configOptions) { picks[mode.id] = mode.value }
-        for (id, value) in pendingPicks where configOptions.first(where: { $0.id == id }).map({ AgentPaneOptionsMemory.isValid(value, for: $0) }) ?? false {
+        var picks = AgentPaneOptionsMemory.startingPicks(for: choice.kind, in: options)
+        if let ours = projectModel(in: options) { picks[ours.id] = ours.value }
+        // The agent went back to a mode that never asks, and nothing here says another one: as a new chat of its.
+        let neverAsks = modeOption.map { resume != nil && !reopenFailed && AgentPanePermissionDefault.reopened($0.currentValue, in: $0) == nil } ?? false
+        if neverAsks, let modeOption, picks[modeOption.id] == nil {
+            picks[modeOption.id] = AgentPanePermissionDefault.option(in: AgentPaneOptionsMemory.last(for: choice.kind))?.currentValue
+        }
+        if let mode = reopenedMode(in: options) { picks[mode.id] = mode.value }
+        for (id, value) in pendingPicks where options.first(where: { $0.id == id }).map({ AgentPaneOptionsMemory.isValid(value, for: $0) }) ?? false {
             picks[id] = value
         }
-        let wanted = configOptions.compactMap { option -> (String, String)? in
+        let wanted = options.compactMap { option -> (String, String)? in
             guard let value = picks[option.id], value != option.currentValue, AgentPaneOptionsMemory.isValid(value, for: option)
             else { return nil }
             return (option.id, value)
         }
         // The chips show the picks while they go (no flip to the agent's defaults and back).
-        pendingPicks = Dictionary(wanted, uniquingKeysWith: { _, last in last })
-        if let mode = reopenedMode(in: configOptions), pendingPicks[mode.id] == mode.value { owedMode = mode.value }
+        // One for a mode that isn't listed yet waits for it.
+        let known = Set(options.map(\.id))
+        pendingPicks = pendingPicks.filter { !isFirst && !known.contains($0.key) }.merging(wanted) { _, new in new }
+        if let mode = reopenedMode(in: options), pendingPicks[mode.id] == mode.value { owedMode = mode.value }
+        // (In a mode that never asks no message goes before the other one is there.)
+        if neverAsks, let modeOption, let value = pendingPicks[modeOption.id] { owedMode = value }
         guard !wanted.isEmpty else { return }
         let kind = choice.kind
         let modeID = AgentPanePermissionDefault.option(in: configOptions)?.id
@@ -3435,7 +3450,7 @@ final class AgentPaneChat {
     /// Remembers the mode the chat is in, whoever changed it (an approved plan does), for when it is opened again. Not while
     /// it starts: the agent's list then has its own default.
     private func keepMode() {
-        guard let session = writtenSessionID, phase == .ready || phase == .running, appliedRememberedOptions, owedMode == nil,
+        guard let session = writtenSessionID, phase == .ready || phase == .running, appliedMode, owedMode == nil,
               let option = AgentPanePermissionDefault.option(in: configOptions), pendingPicks[option.id] == nil else { return }
         AgentChatModes.set(option.currentValue, of: session, kind: choice.kind)
     }

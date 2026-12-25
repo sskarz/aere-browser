@@ -48,10 +48,11 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(AgentPanePermissionDefault.reopened("config", in: option(["config", "read-only", "auto"], now: "config")), "config", "the agent's own")
 
         AgentChatModes.clear()
-        AgentChatModes.set("plan", of: "s1", kind: .claude)
-        for number in 0..<AgentChatModes.maxKept {
-            AgentChatModes.set("auto", of: "other\(number)", kind: .claude)
-            AgentChatModes.set("plan", of: "s1", kind: .claude)
+        let few = AgentChatFacts(defaultsKey: AgentChatModes.defaultsKey, maxKept: 20)
+        few.set("plan", of: "s1", kind: .claude)
+        for number in 0..<20 {
+            few.set("auto", of: "other\(number)", kind: .claude)
+            few.set("plan", of: "s1", kind: .claude)
         }
         XCTAssertNil(AgentChatModes.mode(of: "other0", kind: .claude))
         AgentChatModes.set("read-only", of: "s1", kind: .codex)

@@ -149,13 +149,14 @@ final class InstallGreeter {
             return
         }
         let destination = InstallMover.destination(for: app)
-        let inUse = InstallMover.isRunning(at: destination)
         // (Review 2026-12-16) A newer Aere already in Applications stays: this older copy only hands over to it.
         let keepsInstalled = InstallMover.installedIsNewer(at: destination, than: app)
         Task.detached(priority: .userInitiated) {
             let result: InstallMover.Failure?
             do throws(InstallMover.Failure) {
-                if !keepsInstalled { try InstallMover.copy(app, to: destination, isRunning: { _ in inUse }) }
+                if !keepsInstalled { try InstallMover.copy(app, to: destination, isRunning: { url in
+                    DispatchQueue.main.sync { MainActor.assumeIsolated { InstallMover.isRunning(at: url) } }
+                }) }
                 result = nil
             } catch {
                 result = error

@@ -223,9 +223,40 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(went, "\(historyRows(stuck))")
     }
 
+    /// The agent lists its modes a moment after its other settings: the chat's own is still taken.
+    func testAReopenedChatIsInItsModeWhenTheModesComeLater() async throws {
+        AgentPanePermissionDefault.current = .auto
+        let scratch = try makeScratch()
+        let store = try writeHistory([], scratch: scratch)
+        try await historySetup(codex: false, ["--sessions", store, "--config", "--modes-late", "--restores-bypass"], scratch: scratch)
+        let first = try await startHistoryChat(codex: false)
+        await historySend(first, "stream", expect: "Hello, world")
+        let id = try XCTUnwrap(first.agentSessionID)
+        first.setOption(try XCTUnwrap(first.permissionOption).id, value: "default")
+        let kept = await waitUntil { AgentChatModes.mode(of: id, kind: .claude) == "default" }
+        XCTAssertTrue(kept)
+        first.close()
+
+        let again = try await startHistoryChat(codex: false, resume: AgentPaneResume(id: id, cwd: scratch.folder.path, title: nil))
+        let back = await waitUntil { AgentPanePermissionDefault.option(in: again.configOptions)?.currentValue == "default" }
+        XCTAssertTrue(back, "\(String(describing: again.permissionOption?.currentValue))")
+        XCTAssertEqual(AgentChatModes.mode(of: id, kind: .claude), "default")
+        again.close()
+    }
+
     /// The agent goes back to a mode that never asks by itself: the chat still starts as Settings says.
     func testAReopenedChatNeverComesBackInBypass() async throws {
-        AgentPanePermissionDefault.current = .auto
+        try await reopensOutOfBypass(settings: .auto, mode: "acceptEdits")
+    }
+
+    /// Settings leaves the mode to the agent: then the one its new chats start in.
+    func testAReopenedChatNeverComesBackInBypassWithTheAgentsOwnDefault() async throws {
+        try await reopensOutOfBypass(settings: .agentDefault, mode: "default")
+    }
+
+    private func reopensOutOfBypass(settings: AgentPanePermissionDefault, mode: String) async throws {
+        AgentPanePermissionDefault.current = settings
+        AgentPaneOptionsMemory.clear()
         let scratch = try makeScratch()
         let store = try writeHistory([], scratch: scratch)
         try await historySetup(codex: false, ["--sessions", store, "--config", "--restores-bypass"], scratch: scratch)
@@ -238,9 +269,9 @@ extension AgentPaneE2ETests {
         first.close()
 
         let again = try await startHistoryChat(codex: false, resume: AgentPaneResume(id: id, cwd: scratch.folder.path, title: nil))
-        let asks = await waitUntil { AgentPanePermissionDefault.option(in: again.configOptions)?.currentValue == "acceptEdits" }
+        let asks = await waitUntil { AgentPanePermissionDefault.option(in: again.configOptions)?.currentValue == mode }
         XCTAssertTrue(asks, "\(String(describing: again.permissionOption?.currentValue))")
-        XCTAssertEqual(again.permissionOption?.currentValue, "acceptEdits")
+        XCTAssertEqual(again.permissionOption?.currentValue, mode)
         again.close()
     }
 
