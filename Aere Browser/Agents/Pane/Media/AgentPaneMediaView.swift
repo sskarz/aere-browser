@@ -166,6 +166,8 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
     /// It is looked for again: a line until it is found.
     private var wasLine = false
     private var loading: Task<Void, Never>?
+    /// Asked to look again while it was looking.
+    private var looksAgain = false
     private let face = AgentPanePictureFace(frame: .zero)
     private let name: String
 
@@ -215,6 +217,12 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
             if case .file(let file, let type) = found, type.kind != .audio { picture = await desk.picture(of: item, in: file, type) }
             guard let self else { return }
             self.loading = nil
+            defer {
+                if self.looksAgain {
+                    self.looksAgain = false
+                    self.lookAgain()
+                }
+            }
             // (A file with a picture's name that is none.)
             if case .file(_, let type) = found, type.kind == .picture, picture == nil { return self.take(.missing, nil) }
             self.take(found, picture)
@@ -240,7 +248,9 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
     }
 
     /// The person pressed another picture of the chat, or a step ended. (It stays as it is until there is something new.)
-    func lookAgain() { if found == .asks || found == .missing && webAddress == nil { load(again: true) } }
+    func lookAgain() {
+        if loading != nil { looksAgain = true } else if found == .asks || found == .missing && webAddress == nil { load(again: true) }
+    }
 
     private func tryAgain() {
         guard loading == nil else { return }

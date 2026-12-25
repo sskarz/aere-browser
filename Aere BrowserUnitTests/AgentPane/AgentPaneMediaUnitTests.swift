@@ -154,7 +154,7 @@ final class AgentPaneMediaUnitTests: AereUnitTestCase {
     /// A step of the agent's own web tool, as the agent sends it.
     private func fetch(_ address: String, _ output: String, kind: String = "fetch", question: String = "") -> AgentChatToolCall {
         var call = AgentChatToolCall(id: UUID().uuidString, title: "Fetch " + address, kind: kind, status: .completed)
-        call.detail = String(data: try! JSONSerialization.data(withJSONObject: ["url": address, "prompt": question]), encoding: .utf8)
+        call.detail = String(data: try! JSONSerialization.data(withJSONObject: question.isEmpty ? ["url": address] : ["url": address, "prompt": question]), encoding: .utf8)
         call.output = output
         return call
     }
@@ -175,6 +175,8 @@ final class AgentPaneMediaUnitTests: AereUnitTestCase {
         XCTAssertFalse(wasRead(fetch(page, picture.absoluteString + "&chat=secret")), "another address that begins the same")
         XCTAssertFalse(wasRead(fetch("https://forum-aere-test.com/", picture.absoluteString)), "a page of another site can offer a thousand to choose from")
         XCTAssertFalse(wasRead(fetch("https://forum-aere-test.com/", picture.absoluteString, question: "Is it like \(page)?")), "a site in the question wasn't asked")
+        XCTAssertFalse(wasRead(fetch(page, picture.absoluteString, question: "Which picture?")), "an answer to the agent's question: only the very host it asked")
+        XCTAssertTrue(wasRead(fetch("https://img.shop-aere-test.com/", picture.absoluteString, question: "Which picture?")))
         var running = fetch(page, picture.absoluteString)
         running.status = .inProgress
         XCTAssertFalse(wasRead(running))
@@ -189,7 +191,7 @@ final class AgentPaneMediaUnitTests: AereUnitTestCase {
         LinkSafety.setResolverForTests { _ in nil }
         defer { LinkSafety.setResolverForTests(nil) }
         let chat = makeChat()
-        let all = (0..<10).map { "https://img.shop-aere-test.com/\($0).png" }
+        let all = (0..<10).map { "https://img\($0).shop-aere-test.com/\($0).png" }
         chat.handle(.toolCallUpdate(fetch("https://shop-aere-test.com/", all.joined(separator: "\n"))))
         var asked: [AgentPaneMediaFound] = []
         for address in all { asked.append(await chat.media.find(item(address))) }
@@ -197,8 +199,22 @@ final class AgentPaneMediaUnitTests: AereUnitTestCase {
         let again = await chat.media.find(item(all[0]))
         XCTAssertEqual(again, .offline, "one that was asked for may be asked for again")
         chat.media.allow(item(all[9]))
-        let pressed = await chat.media.find(item(all[8]))
-        XCTAssertEqual(pressed, .offline, "the person pressed one of them")
+        let pressed = await chat.media.find(item(all[9]))
+        XCTAssertEqual(pressed, .offline, "the person pressed it")
+    }
+
+    func testWhatThePersonWroteCountsButNotAnAgentsReplayOrPastedText() {
+        let address = URL(string: "https://photos-aere-test.com/me.png")!
+        func wrote(_ change: (inout AgentPaneEntry) -> Void = { _ in }) -> Bool {
+            var entry = AgentPaneEntry(id: 0, kind: .user(text: "Look at \(address), please", context: nil))
+            change(&entry)
+            return AgentPaneMediaDesk.personWrote(address, in: [entry])
+        }
+        XCTAssertTrue(wrote())
+        XCTAssertFalse(wrote { $0.isReplayed = true }, "the page that went with it may stand there too")
+        XCTAssertFalse(wrote { $0.typed = "Look at this" })
+        XCTAssertFalse(wrote { $0.from = "Coordinator" })
+        XCTAssertFalse(wrote { $0.kind = .agent(text: "\(address)") })
     }
 
     func testOpenHostsNeitherFetchForOthersNorCount() {
@@ -336,6 +352,19 @@ final class AgentPaneMediaUnitTests: AereUnitTestCase {
                        "<style>@import 'https://a.example/x.css';</style>", "<style>.a{fill:url('https://a.example/x')}</style>"] {
             XCTAssertFalse(isFine(asking), asking)
         }
+        for asking in ["<path fill=\"URL(https://a.example/x)\"/>", "<style>@\\69mport 'https://a.example/x.css';</style>", "<style>.a{fill:u\\72l(https://a.example/x)}</style>"] {
+            XCTAssertFalse(isFine(asking), asking)
+        }
+        XCTAssertFalse(AgentPaneVectorCheck.isFine(Data("<?xml-stylesheet href=\"https://a.example/x.css\"?><svg xmlns=\"http://www.w3.org/2000/svg\"/>".utf8)))
+        // The same through a style sheet.
+        let styles = (1...9).map { ".c\($0){fill:url(#p\($0 - 1))}" }.joined()
+        let patterns = (1...9).map { level in "<pattern id=\"p\(level)\">" + String(repeating: "<path class=\"c\(level)\"/>", count: 10) + "</pattern>" }.joined()
+        XCTAssertFalse(isFine("<style>\(styles)</style><pattern id=\"p0\"><path/></pattern>\(patterns)<path class=\"c9\"/>"))
+        XCTAssertTrue(isFine("<style>/* { */ .cls-1{fill:none} .cls-2{clip-path:url(#clip)} rect.x, g > circle{fill:url(#g)}</style><clipPath id=\"clip\"><rect class=\"cls-1\"/></clipPath>" +
+                             "<linearGradient id=\"g\"><stop/></linearGradient><g class=\"cls-2\"><circle/></g>"))
+        let start = Date()
+        _ = isFine((0..<250).map { "<g id=\"n\($0)\">" }.joined() + String(repeating: "<use href=\"#x\"/>", count: 100_000) + String(repeating: "</g>", count: 250))
+        XCTAssertLessThan(Date().timeIntervalSince(start), 5)
         XCTAssertFalse(isFine(String(repeating: "<g>", count: 400) + String(repeating: "</g>", count: 400)))
     }
 

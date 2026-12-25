@@ -51,8 +51,8 @@ final class AgentPaneMediaDesk {
     /// Pictures already drawn: a row made again shows them at once.
     private let pictures = NSCache<NSString, AgentPanePicture>()
     private var sizes: [String: NSSize] = [:]
-    /// Bytes on their way into the chat's folder, off the main thread and in order.
-    private var writing: Task<Void, Never>?
+    /// Bytes on their way into the chats' folders, off the main thread and in order (`forget` waits its turn too).
+    private static var writing: Task<Void, Never>?
     /// A file an answer names wasn't there, or no step had worked with it.
     private var waitsForFiles = false
 
@@ -94,8 +94,8 @@ final class AgentPaneMediaDesk {
     private func keepSoon(_ data: Data, _ type: AgentMediaType) -> String {
         let folder = folder, name = Self.hash(data) + "." + type.fileExtension
         if type.kind == .picture, type != .svg { sizes[Self.scheme + name] = AgentPanePicture.size(of: data) }
-        let before = writing
-        writing = Task.detached(priority: .userInitiated) {
+        let before = Self.writing
+        Self.writing = Task.detached(priority: .userInitiated) {
             await before?.value
             _ = Self.keep(data, type, in: folder)
         }
@@ -103,7 +103,7 @@ final class AgentPaneMediaDesk {
     }
 
     /// Everything handed over so far is in the folder.
-    func writeAll() async { await writing?.value }
+    func writeAll() async { await Self.writing?.value }
 
     /// What an agent put into its answer, as Markdown.
     func markdown(for media: AgentChatMedia) -> String {
@@ -162,7 +162,12 @@ final class AgentPaneMediaDesk {
             key = "\(file.path)|\((about?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)|\(about?[.size] ?? 0)"
         }
         if let picture = pictures.object(forKey: key as NSString) { return picture }
-        guard let picture = await AgentPaneMediaGate.drawing.run({ await AgentPanePicture.read(file, type) }) else { return nil }
+        guard let picture = await AgentPaneMediaGate.drawing.run({ await AgentPanePicture.read(file, type) }) else {
+            // (Maybe it is still being written.)
+            finding[item.target] = nil
+            waitsForFiles = true
+            return nil
+        }
         pictures.setObject(picture, forKey: key as NSString, cost: picture.cost)
         sizes[item.target] = picture.size
         return picture
@@ -204,8 +209,12 @@ final class AgentPaneMediaDesk {
 
     /// The chats were deleted for good.
     static func forget(_ keys: [UUID]) {
-        let folders = keys.map(folder(of:))
-        Task.detached(priority: .utility) { for folder in folders { try? FileManager.default.removeItem(at: folder) } }
+        guard !keys.isEmpty else { return }
+        let folders = keys.map { folder(of: $0) }, before = writing
+        writing = Task.detached(priority: .utility) {
+            await before?.value
+            for folder in folders { try? FileManager.default.removeItem(at: folder) }
+        }
     }
 
     nonisolated static let maxKeptBytes = 1024 * 1024 * 1024
@@ -356,15 +365,22 @@ final class AgentPaneMediaDesk {
         return !host.hasSuffix(".gstatic.com") || url.path == "/images"
     }
 
-    /// How many of a host's pictures a chat asks for by itself. A page can offer thousands and have the agent choose, and the
-    /// choice says something too. (Wikimedia publishes a count for each picture and day.)
-    nonisolated static func most(ofHost host: String) -> Int { host == "upload.wikimedia.org" ? 4 : 8 }
+    /// How many pictures a chat asks for by itself, of one site (or one open host) and of all sites it read. A page can offer
+    /// thousands and have the agent choose, and the choice says something too. (Wikimedia publishes a count for each picture
+    /// and day.)
+    nonisolated static func most(of place: String) -> Int { place == "upload.wikimedia.org" ? 4 : 8 }
+    nonisolated static let mostOfAllSites = 32
     private var askedByItself: [String: Set<String>] = [:]
+    private var askedOfSites = 0
 
-    private func hasRoom(for url: URL, of host: String) -> Bool {
-        if askedByItself[host]?.contains(url.absoluteString) == true { return true }
-        guard askedByItself[host, default: []].count < Self.most(ofHost: host) else { return false }
-        askedByItself[host, default: []].insert(url.absoluteString)
+    private func hasRoom(for url: URL) -> Bool {
+        // (A site has as many hosts as it likes.)
+        let isOpen = Self.isOpen(url), address = url.absoluteString
+        guard let place = isOpen ? url.host()?.lowercased() : Self.site(url) else { return false }
+        if askedByItself[place]?.contains(address) == true { return true }
+        guard askedByItself[place, default: []].count < Self.most(of: place), isOpen || askedOfSites < Self.mostOfAllSites else { return false }
+        askedByItself[place, default: []].insert(address)
+        if !isOpen { askedOfSites += 1 }
         return true
     }
 
@@ -377,20 +393,35 @@ final class AgentPaneMediaDesk {
     /// listed or a file holds can come from anywhere.
     private func noteRead(_ call: AgentChatToolCall) {
         guard call.kind == "fetch", let output = call.output, readAddresses.count < 5000 else { return }
-        let sites = Self.fetched(by: call).compactMap { Self.site($0) }
-        guard !sites.isEmpty else { return }
-        fetchedSites.formUnion(sites)
-        readAddresses.formUnion(Self.addresses(in: output))
+        let pages = Self.fetched(by: call)
+        guard !pages.isEmpty else { return }
+        var found = Self.addresses(in: output)
+        if Self.hasQuestion(call) {
+            // (Claude Code's answers a question about the page, so the agent has a say in what stands there: then only the very
+            // hosts it asked.)
+            let hosts = Set(pages.compactMap { $0.host()?.lowercased() })
+            found = found.filter { URL(string: $0)?.host().map { hosts.contains($0.lowercased()) } ?? false }
+        }
+        fetchedSites.formUnion(pages.compactMap { Self.site($0) })
+        readAddresses.formUnion(found)
+    }
+
+    private static func fields(of call: AgentChatToolCall) -> [String: Any] {
+        guard let input = call.input ?? call.detail else { return [:] }
+        return (try? JSONSerialization.jsonObject(with: Data(input.utf8))) as? [String: Any] ?? [:]
     }
 
     /// The addresses in the input's own fields for them, not those in a question that goes with them.
     static func fetched(by call: AgentChatToolCall) -> [URL] {
-        guard let input = call.input ?? call.detail, let fields = try? JSONSerialization.jsonObject(with: Data(input.utf8)) as? [String: Any] else { return [] }
-        return fields.filter { ["url", "urls", "uri"].contains($0.key.lowercased()) }.values
+        fields(of: call).filter { ["url", "urls", "uri"].contains($0.key.lowercased()) }.values
             .flatMap { ($0 as? String).map { [$0] } ?? $0 as? [String] ?? [] }.compactMap(webAddress)
     }
 
-    private static func site(_ url: URL) -> String? { url.host().map { SiteIdentity.site(ofHost: $0) } }
+    private static func hasQuestion(_ call: AgentChatToolCall) -> Bool {
+        fields(of: call).contains { ["prompt", "question", "query", "instructions"].contains($0.key.lowercased()) && ($0.value as? String)?.isEmpty == false }
+    }
+
+    private nonisolated static func site(_ url: URL) -> String? { url.host().map { SiteIdentity.site(ofHost: $0) } }
 
     /// Every whole web address in `text`, as `webAddress` spells it. (In HTML and JSON too.)
     static func addresses(in text: String) -> [String] {
@@ -402,7 +433,8 @@ final class AgentPaneMediaDesk {
         }
     }
 
-    private enum Leave { case asks, openHostsOnly, anywhere }
+    /// Whether a picture is asked for, and where it may be sent on to.
+    private nonisolated enum Leave { case asks, openHosts, itsSite, anywhere }
 
     private func leave(for url: URL) -> Leave {
         guard let host = url.host()?.lowercased() else { return .asks }
@@ -411,10 +443,10 @@ final class AgentPaneMediaDesk {
         if let session = chat.session, let context = AgentSessionDirectory.session(session.id), let origin = AgentOrigin.string(of: url),
            AgentSafety.shared?.grants.coverage(origin: origin, needed: .read, session: context) != nil { return .anywhere }
         guard !AereSettings.shared.agentsStrict else { return .asks }
-        if Self.isOpen(url) { return hasRoom(for: url, of: host) ? .openHostsOnly : .asks }
+        if Self.isOpen(url) { return hasRoom(for: url) ? .openHosts : .asks }
         // (In a project other agents write to a chat too, so what stands in a message there isn't always the person's.)
-        let isKnown = wasRead(url) || (chat.projectSpaceID == nil && Self.personWrote(url, in: chat.entries))
-        return isKnown && hasRoom(for: url, of: host) ? .anywhere : .asks
+        if chat.projectSpaceID == nil, Self.personWrote(url, in: chat.entries), hasRoom(for: url) { return .anywhere }
+        return wasRead(url) && hasRoom(for: url) ? .itsSite : .asks
     }
 
     /// Whether this very address stood in a page the agent got, and the agent got a page of the address's own site.
@@ -423,9 +455,10 @@ final class AgentPaneMediaDesk {
         return fetchedSites.contains(site)
     }
 
-    private static func personWrote(_ url: URL, in entries: [AgentPaneEntry]) -> Bool {
+    static func personWrote(_ url: URL, in entries: [AgentPaneEntry]) -> Bool {
         entries.contains { entry in
-            guard case .user(let words, _) = entry.kind, entry.from == nil else { return false }
+            // (An agent's replay has the pages and files that went with a message in it too.)
+            guard case .user(let words, _) = entry.kind, entry.from == nil, !entry.isReplayed else { return false }
             return addresses(in: entry.typed ?? words).contains(url.absoluteString)
         }
     }
@@ -442,11 +475,18 @@ final class AgentPaneMediaDesk {
         // (An address with a key or a "delete" in it isn't asked for unless the person said so.)
         guard leave != .asks, isAskedFor || !LinkSafety.looksLikeAction(url) else { return .asks }
         let agent = LinkPreviewService.userAgent
-        let onlyOpen = leave == .openHostsOnly
+        let site = Self.site(url)
         return await AgentPaneMediaGate.loading.run {
             let want = LinkFetcher.Want(accept: "image/avif,image/webp,image/png,image/svg+xml,image/*;q=0.9,video/*;q=0.5,audio/*;q=0.5",
                                         takes: { !$0.hasPrefix("text/html") && !$0.hasPrefix("application/xhtml") },
-                                        follows: { next in next.scheme == "https" && (!onlyOpen || Self.isOpen(next)) },
+                                        follows: { next in
+                                            guard next.scheme?.lowercased() == "https" else { return false }
+                                            return switch leave {
+                                            case .anywhere: true
+                                            case .itsSite: Self.isOpen(next) || Self.site(next) == site
+                                            case .openHosts, .asks: Self.isOpen(next)
+                                            }
+                                        },
                                         isAskedFor: isAskedFor)
             switch await LinkFetcher.fetch(url, userAgent: agent, timeout: 25, maxBytes: Self.maxPictureBytes, want: want) {
             case .page(let data, let mime, _, let truncated):
@@ -456,7 +496,7 @@ final class AgentPaneMediaDesk {
                 guard !truncated, let file = Self.keep(data, type, in: folder, as: name) else { return .missing }
                 return .file(folder.appendingPathComponent(file), type)
             case .failed(let why): return ["offline", "timedOut", "unreachable", "network"].contains(why) ? .offline : .missing
-            case .refused(.notWeb) where onlyOpen: return .asks  // (sent on to another host)
+            case .refused(.notWeb) where leave != .anywhere: return .asks  // (sent on to another host)
             case .refused(.unresolvable), .refused(.privateAddress): return .offline
             case .refused, .unsupported: return .missing
             }

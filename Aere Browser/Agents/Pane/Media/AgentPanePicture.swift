@@ -81,9 +81,10 @@ nonisolated final class AgentPanePicture: @unchecked Sendable {
 /// A drawing is a program for its reader: one that unfolds without end, or asks for something else, isn't opened.
 nonisolated final class AgentPaneVectorCheck: NSObject, XMLParserDelegate {
     private static let maxParts = 100_000
-    /// The parts of each named element (the whole drawing is ""), and the named ones it draws again.
+    /// The parts of each piece, and the pieces drawn in it, with how often: "" is the whole drawing, "#name" an element with
+    /// a name, ".class" and "<element" what the style gives to those.
     private var parts: [String: Int] = [:]
-    private var uses: [String: [String]] = [:]
+    private var uses: [String: [String: Int]] = [:]
     private var open: [(element: String, name: String?)] = []
     private var names: [String] = [""]
     private var isInStyle = false
@@ -96,15 +97,18 @@ nonisolated final class AgentPaneVectorCheck: NSObject, XMLParserDelegate {
         let check = AgentPaneVectorCheck()
         let parser = XMLParser(data: data)
         parser.delegate = check
-        guard parser.parse(), !check.isBad, isOwn(style: check.style) else { return false }
+        guard parser.parse(), !check.isBad, check.takeStyle() else { return false }
         var sums: [String: Int] = [:]
         var path: Set<String> = []
         func sum(_ name: String) -> Int {
             if let sum = sums[name] { return sum }
-            guard path.insert(name).inserted, path.count < 200 else { return maxParts + 1 }
+            guard path.insert(name).inserted, path.count < 600 else { return maxParts + 1 }
             defer { path.remove(name) }
             var total = check.parts[name] ?? 0
-            for used in check.uses[name] ?? [] where total <= maxParts { total += sum(used) }
+            for (used, times) in check.uses[name] ?? [:] where total <= maxParts {
+                let (more, isTooMany) = sum(used).multipliedReportingOverflow(by: times)
+                total = isTooMany ? maxParts + 1 : min(maxParts + 1, total + min(more, maxParts + 1))
+            }
             sums[name] = total
             return total
         }
@@ -117,35 +121,73 @@ nonisolated final class AgentPaneVectorCheck: NSObject, XMLParserDelegate {
     }
 
     private static func isOwn(style: String) -> Bool {
-        guard !style.localizedCaseInsensitiveContains("@import") else { return false }
-        return style.matches(of: #/url\(\s*["']?([^"')]*)/#.ignoresCase()).allSatisfy { isOwn(String($0.output.1)) || $0.output.1.lowercased().hasPrefix("data:") }
+        // (A backslash can spell any of it another way.)
+        guard !style.contains("\\"), !style.localizedCaseInsensitiveContains("@import") else { return false }
+        return addresses(in: style).allSatisfy { isOwn($0) || $0.lowercased().hasPrefix("data:") }
+    }
+
+    private static func addresses(in style: String) -> [String] {
+        style.matches(of: #/url\(\s*["']?([^"')]*)/#.ignoresCase()).map { String($0.output.1).trimmingCharacters(in: .whitespacesAndNewlines) }
+    }
+
+    /// The style sheet's own uses, by the element or class they are for.
+    private func takeStyle() -> Bool {
+        let style = style.replacing(#/(?s:/\*.*?\*/)/#, with: " ")
+        guard Self.isOwn(style: style) else { return false }
+        for rule in style.matches(of: #/([^{}]*)\{([^{}]*)\}/#) {
+            let used = Self.addresses(in: String(rule.output.2)).filter { $0.hasPrefix("#") }
+            guard !used.isEmpty else { continue }
+            for selector in rule.output.1.split(separator: ",") {
+                // (The last part says which element it is.)
+                guard let last = selector.split(whereSeparator: { $0.isWhitespace || ">+~".contains($0) }).last,
+                      let own = last.firstMatch(of: #/^([A-Za-z][\w\-]*)?(?:([.\#])([\w\-]+))?/#) else { return false }
+                let piece: String
+                if let mark = own.output.2, let name = own.output.3 { piece = mark + String(name) }
+                else if let element = own.output.1 { piece = "<" + element.lowercased() }
+                else { return false }
+                for address in used { uses[piece, default: [:]][address, default: 0] += 1 }
+            }
+        }
+        return true
     }
 
     func parser(_ parser: XMLParser, didStartElement element: String, namespaceURI: String?, qualifiedName: String?, attributes: [String: String] = [:]) {
         let element = element.lowercased().split(separator: ":").last.map(String.init) ?? ""
-        let name = attributes["id"].flatMap { $0.isEmpty ? nil : $0 }
+        let name = attributes["id"].flatMap { $0.isEmpty ? nil : "#" + $0 }
+        if let name {
+            // (A piece is part of the one it stands in.)
+            use(name)
+            names.append(name)
+        }
         open.append((element, name))
-        if let name { names.append(name) }
-        for name in names { parts[name, default: 0] += 1 }
+        parts[names[names.count - 1], default: 0] += 1
+        use("<" + element)
         if element == "style" { isInStyle = true }
         for (key, value) in attributes {
             let key = key.lowercased()
-            if key == "href" || key.hasSuffix(":href") {
+            if key == "class" {
+                for name in value.split(whereSeparator: \.isWhitespace).prefix(20) { use("." + name) }
+            } else if key == "href" || key.hasSuffix(":href") {
                 // (Where a link in it leads to isn't drawn.)
                 guard element != "a" else { continue }
-                if Self.isOwn(value) { use(value) } else { isBad = true }
-            } else if value.contains("url(") {
+                if Self.isOwn(value) { useAddress(value) } else { isBad = true }
+            } else if !key.contains(":"), key == "style" || value.localizedCaseInsensitiveContains("url") || value.contains("\\") {
                 if !Self.isOwn(style: value) { isBad = true }
-                for match in value.matches(of: #/url\(\s*["']?(\#[^"')]*)/#) { use(String(match.output.1)) }
+                Self.addresses(in: value).forEach(useAddress)
             }
         }
         if isBad || open.count > 256 { isBad = true; parser.abortParsing() }
     }
 
-    private func use(_ address: String) {
+    private func use(_ piece: String) { uses[names[names.count - 1], default: [:]][piece, default: 0] += 1 }
+
+    private func useAddress(_ address: String) {
         let address = address.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard address.hasPrefix("#"), address.count > 1 else { return }
-        for name in names { uses[name, default: []].append(String(address.dropFirst())) }
+        if address.hasPrefix("#"), address.count > 1 { use(address) }
+    }
+
+    func parser(_ parser: XMLParser, foundProcessingInstructionWithTarget target: String, data: String?) {
+        if target.lowercased() == "xml-stylesheet" { isBad = true; parser.abortParsing() }
     }
 
     func parser(_ parser: XMLParser, didEndElement element: String, namespaceURI: String?, qualifiedName: String?) {
