@@ -29,6 +29,18 @@ extension ContentBlockingE2ETests {
         }
         func middle(of view: NSView) -> NSPoint { view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil) }
 
+        // Every menu closes by itself: a filter list's row has its own (Use This List), and an open menu waits for a person.
+        final class Menus { var titles: [[String]] = [] }
+        let rowMenus = Menus()
+        let tracking = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
+            guard let menu = note.object as? NSMenu else { return }
+            MainActor.assumeIsolated {
+                rowMenus.titles.append(menu.items.map(\.title))
+                RunLoop.main.perform(inModes: [.eventTracking, .modalPanel, .default]) { menu.cancelTracking() }
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(tracking) }
+
         browser.showContentBlocking()
         window.contentView?.layoutSubtreeIfNeeded()
         let overlay = try XCTUnwrap(browser.rootView.overlay)
@@ -47,15 +59,7 @@ extension ContentBlockingE2ETests {
         XCTAssertTrue(browser.rootView.overlay === overlay, "the card stays")
 
         // A row with a menu of its own keeps it: a profile's Rename… / Delete….
-        final class Menus { var titles: [[String]] = [] }
-        let rowMenus = Menus()
-        let tracking = NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
-            guard let menu = note.object as? NSMenu else { return }
-            MainActor.assumeIsolated {
-                rowMenus.titles.append(menu.items.map(\.title))
-                RunLoop.main.perform(inModes: [.eventTracking, .modalPanel, .default]) { menu.cancelTracking() }
-            }
-        }
+        rowMenus.titles = []
         browser.showProfilesManager()
         window.contentView?.layoutSubtreeIfNeeded()
         let profileRow = try XCTUnwrap(driver.findView(identifier: "aere.profileRow.Personal", in: window))
