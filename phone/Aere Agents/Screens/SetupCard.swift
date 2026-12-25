@@ -218,6 +218,8 @@ struct SetupCard: View {
         }
         .clipShape(.rect(cornerRadius: 19, style: .continuous))
         .onInk(corner: 19, shadow: 5)
+        // It stands on the box in here: placed from outside, its top jumped while its bottom still moved.
+        .frame(height: room, alignment: .bottom)
         .animation(Feel.quiet.moving(isCalm) ?? .fade, value: deep)
         .animation(Feel.quiet.moving(isCalm), value: tall)
         .animation(Feel.quiet.moving(isCalm), value: room)
@@ -336,14 +338,17 @@ struct SetupCard: View {
         }
         if looks, options.isEmpty { LoopMark(side: 24).frame(maxWidth: .infinity, minHeight: 92).accessibilityLabel("Loading").transition(.inTurn) }
         ForEach(options.sorted { Self.place(of: $0) < Self.place(of: $1) }) { option in
-            if option.kind == "thought_level", option.offered.count > 1 { ThinkLine(option: option) { pick($0, for: option) } }
-            else if option.kind == "model", option.offered.count <= 5 { choices(of: option) }
-            else if option.kind == "mode" {
-                ViewThatFits(in: .horizontal) {
-                    ModeLine(option: option) { pick($0, for: option) }
-                    further(option)
-                }
-            } else { further(option) }
+            Group {
+                if option.kind == "thought_level", option.offered.count > 1 { ThinkLine(option: option) { pick($0, for: option) } }
+                else if option.kind == "model", option.offered.count <= 5 { choices(of: option) }
+                else if option.kind == "mode" {
+                    ViewThatFits(in: .horizontal) {
+                        ModeLine(option: option) { pick($0, for: option) }
+                        further(option)
+                    }
+                } else { further(option) }
+            }
+            .transition(.inTurn)
         }
         if let chat, let problem = link?.pickProblem(in: chat) { Text(verbatim: problem).font(.footnote).foregroundStyle(Color.signal).padding(9).transition(.opacity) }
     }
