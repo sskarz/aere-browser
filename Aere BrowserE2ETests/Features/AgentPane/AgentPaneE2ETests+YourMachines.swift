@@ -1698,7 +1698,7 @@ extension AgentPaneE2ETests {
         let opened = try XCTUnwrap(panes.chatHolding("old-long")), sent = phone.events.count
         panes.closeChat(opened, ask: false, reselect: false)
         _ = await waitUntil(timeout: 3) { phone.events.count > sent && RemoteHostChats.isAsleep(long) }
-        _ = await waitUntil(timeout: 5) { phone.events.dropFirst(sent).contains { if case .changed(let change) = $0 { change.chat == long && change.state?.line?.hasPrefix("Asleep") == true } else { false } } }
+        _ = await waitUntil(timeout: 5) { phone.events.dropFirst(sent).contains { if case .changed(let change) = $0 { change.chat == long && change.state?.line.hasPrefix("Asleep") == true } else { false } } }
         XCTAssertFalse(phone.events.dropFirst(sent).contains { if case .changed(let change) = $0 { change.chat == long && change.dropped != nil } else { false } })
 
         // One that can't be opened says why, and leaves no chat here, however often it is looked at.
