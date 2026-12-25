@@ -61,5 +61,8 @@ private final class ClockAnswer: UIViewController {
     override var preferredStatusBarStyle: UIStatusBarStyle { style }
     override var prefersStatusBarHidden: Bool { isAway || super.prefersStatusBarHidden }
     override var preferredStatusBarUpdateAnimation: UIStatusBarAnimation { .fade }
+    /// As the app's own screens have it (`withoutStrip`). Without it a Duo sets the clock as beside a strip of buttons: over the battery, on the page.
+    @available(iOS 27.1, *)
+    override var preferredVerticalBarBehavior: UIVerticalBarBehavior { .disabled }
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .allButUpsideDown }
 }

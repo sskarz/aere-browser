@@ -168,8 +168,6 @@ struct BrowserStageView: View {
     @Environment(BrowserModel.self) private var model
     @Environment(\.duoCamera) private var camera
     @Environment(\.verticalSizeClass) private var height
-    /// Once one of its corners was seen. (With the clock hidden an open one has none.)
-    @State private var isDuo = false
     @State private var hidesClock = false
     @Environment(\.clockCorner) private var corner
     @Environment(\.homeRoom) private var homeRoom
@@ -192,9 +190,9 @@ struct BrowserStageView: View {
         .environment(\.phoneScheme, scheme)
         // (On its side an iPhone has none.)
         .statusBarHidden(hidesClock || height == .compact)
-        .onChange(of: corner != nil || camera != nil, initial: true) { _, isSeen in if isSeen { isDuo = true } }
-        .task(id: isDuo && !wantsClock) {
-            let hides = isDuo && !wantsClock
+        .onChange(of: corner != nil || camera != nil, initial: true) { _, isSeen in if isSeen { model.isDuo = true } }
+        .task(id: model.isDuo && !wantsClock) {
+            let hides = model.isDuo && !wantsClock
             // It comes when the page is out of its way, and goes before the page is there.
             if !hides, hidesClock { try? await Task.sleep(for: .milliseconds(isCalm ? 0 : 220)) }
             if !Task.isCancelled { withAnimation(.easeInOut(duration: 0.2)) { hidesClock = hides } }
@@ -510,7 +508,7 @@ private struct PageCard: View {
         let shape = UnevenRoundedRectangle(topLeadingRadius: left, bottomLeadingRadius: left, bottomTrailingRadius: round, topTrailingRadius: round, style: .continuous)
         // On its side the card is higher than the page would be in it: then it shows less of its width. With no page there is nothing to keep as it is.
         let isEmpty = model.page == nil, scale = isEmpty ? 1 : max(frame.width / max(1, whole.width), frame.height / max(1, whole.height))
-        let away = CGSize(width: layout.safe.leading * (isBeside || isEmpty ? 0 : 1), height: corner != nil && model.page?.isCornerFree == true ? 0 : layout.safe.top * 0.75)
+        let away = CGSize(width: layout.safe.leading * (isBeside || isEmpty ? 0 : 1), height: model.page?.isCornerFree == true && corner != nil ? 0 : (corner?.size.height ?? layout.safe.top) * 0.75)
         ZStack(alignment: .topLeading) {
             CheckerPaper().clipShape(shape).offset(x: 5, y: 5).opacity(min(1, max(0, lift * 2 - 0.6)))
             PageScreen(layout: layout, corner: isBeside && corner?.isLeading == true ? nil : corner)
