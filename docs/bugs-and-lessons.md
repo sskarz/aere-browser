@@ -6713,3 +6713,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** When a back or forward page commits in a tab whose switch has changed since it had a page, the switch goes to and fro once more. Other tabs are left alone, so they can't flash.
 - **Verification:** `testBackForwardAndHibernationRestoreTheLookOfEachSite`; both directions by hand in a virtual Mac.
 - **Lesson:** A setting of the web view changed during a navigation reaches the page that leaves, not the one that comes back from the cache. Apply it again once that page is there (see also 1190).
+
+### 2432. A video closed in full screen lay over every site afterwards (2026-12-24)
+- **Area:** Page card, a video's own full screen
+- **Symptom:** Full-screen video, ⌘W: the tab was gone, but a still picture of its page lay over every site in that window and took every click. ⌘Q and opening Aere again didn't help.
+- **Root Cause:** While a page is in full screen WebKit keeps a picture of it in the card (`WebCoreFullScreenPlaceholderView`) and takes it away when the page comes back. Since the first fix (2026-12-14) the closed page leaves full screen first, but nothing made sure the picture went too, and the card puts every new page under what is already there. ⌘Q with "Stay reachable" on only puts the windows away (`KeepWorking`), so the same card came back. The first fix's test had the picture standing in the card at its end and never looked.
+- **Files / Symbols:** `TabPaneView.removeStandIns`, `TabPaneView.syncContent`, `WebKitTab.startObserving`, `AereAppController.pageMayBeFree`.
+- **Fix / Mitigation:** When a pane shows something else, any view in it that isn't Aere's own goes. Choosing the tab of a page still in full screen no longer pulls the page out of WebKit's window; the card takes it when full screen ends.
+- **Verification:** `MediaE2ETests.testClosingATabInVideoFullscreenLetsItLeaveFullscreenFirst`, `testSwitchingTabsDuringVideoFullscreenLeavesNothingOverThePage`.
+- **Lesson:** Where another framework puts its own views into ours, clean up after it; don't count on its way back. And "quit and open again" isn't a fresh start while Aere stays for its agents.

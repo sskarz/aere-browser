@@ -1079,6 +1079,7 @@ final class TabPaneView: FlippedView {
         wakeCover?.leavePane()
         if let hostedContent, hostedContent.superview === self { hostedContent.removeFromSuperview() }
         placeholder?.removeFromSuperview()
+        removeStandIns()
         hostedContent = nil
         hostedTab = nil
     }
@@ -1094,11 +1095,28 @@ final class TabPaneView: FlippedView {
         }
         let content = hostedTab.map { $0.contentView } ?? placeholder
         guard content !== hostedContent || content?.superview !== self else { return }
+        // (#2432) A page in full screen is in WebKit's own window: taking it out breaks the way back. It comes when full
+        // screen is over (`AereAppController.pageMayBeFree`).
+        let isElsewhere = content?.superview != nil && content?.superview !== self
+            && (hostedTab as? WebKitTab)?.isInElementFullscreen == true
+        if isElsewhere, content === hostedContent { return }
         wakeCover?.leavePane()
         if let hostedContent, hostedContent.superview === self { hostedContent.removeFromSuperview() }
         if hostedTab != nil { placeholder?.removeFromSuperview() }
         hostedContent = content
-        if let content { attach(content) }
+        removeStandIns()
+        if let content, !isElsewhere { attach(content) }
+    }
+
+    /// (#2432) While a page is in full screen WebKit leaves a picture of it here, above everything, and takes it away on the
+    /// way back. A page that closed meanwhile may never come back, so the picture goes as soon as the pane shows something
+    /// else: over the next page it hid the site and took every click. Told apart by whose it is: every other view here is
+    /// Aere's own.
+    private func removeStandIns() {
+        let aere = Bundle(for: TabPaneView.self)
+        for view in subviews where view !== hostedContent && view !== placeholder && Bundle(for: type(of: view)) != aere {
+            view.removeFromSuperview()
+        }
     }
 
     /// (Ink Nudge) A subview is about to leave the pane (the back / forward swipe ends at once when its page goes).

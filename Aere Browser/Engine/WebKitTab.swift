@@ -1416,6 +1416,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     NotificationCenter.default.post(name: Self.elementFullscreenDidChange, object: self)
+                    // (#2432) The card may have shown another tab meanwhile, so WebKit had no place to put the page back.
+                    AereAppController.shared.pageMayBeFree(self)
                 }
             },
         ]
