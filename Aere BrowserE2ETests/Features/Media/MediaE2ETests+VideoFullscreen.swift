@@ -164,7 +164,7 @@ extension MediaE2ETests {
     }
 
     /// (#2432) Another tab chosen while a video is in full screen: WebKit's picture of its page doesn't stay over that tab,
-    /// and choosing the video's tab again leaves the page in full screen until that ends.
+    /// and choosing the video's tab again ends full screen as Esc does, and shows the page when that is over.
     func testSwitchingTabsDuringVideoFullscreenLeavesNothingOverThePage() async throws {
         try await scenario("Tabs switched while a video is in fullscreen: nothing covers the other tab, the page comes back") {
             let env = try await self.firstContactStart()
@@ -194,6 +194,9 @@ extension MediaE2ETests {
             XCTAssertTrue(placeholder.superview === pane, "While its tab is shown the picture stays: WebKit needs its place")
             XCTAssertTrue(webView.superview === standIn.contentView, "…and the page stays in fullscreen")
 
+            // Counts what asks WebKit to leave fullscreen (Aere's own script world).
+            videoTab.callInAereWorld("Document.prototype.webkitExitFullscreen = () => { window.__left = (window.__left || 0) + 1; };")
+
             browser.jumpToTab(id: env.page.id)
             let other = await self.waitUntil(timeout: 4) { env.pageWV.superview === pane }
             XCTAssertTrue(other, "The other tab is in the card")
@@ -201,6 +204,8 @@ extension MediaE2ETests {
 
             browser.jumpToTab(id: env.video.id)
             XCTAssertTrue(webView.superview === standIn.contentView, "The page isn't pulled out of fullscreen")
+            let asked = await videoTab.evaluateInAereWorld("return window.__left || 0;") as? Int
+            XCTAssertEqual(asked, 1, "…it is asked to leave, once: the card would stay empty")
 
             // Fullscreen over: WebKit has no place to put the page back.
             WebKitTab.elementFullscreenOverride[env.video.id] = false

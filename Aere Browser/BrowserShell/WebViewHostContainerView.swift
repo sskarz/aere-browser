@@ -1100,8 +1100,8 @@ final class TabPaneView: FlippedView {
         }
         let content = hostedTab.map { $0.contentView } ?? placeholder
         guard content !== hostedContent || content?.superview !== self else { return }
-        // (#2432) A page in full screen is in WebKit's own window: taking it out breaks the way back. It comes when full
-        // screen is over (`AereAppController.pageMayBeFree`).
+        // (#2432) A page in full screen is in WebKit's own window: taking it out breaks the way back. Chosen here, it leaves
+        // full screen first and comes when that is over (`AereAppController.pageMayBeFree`).
         let isElsewhere = content?.superview != nil && content?.superview !== self
             && (hostedTab as? WebKitTab)?.isInElementFullscreen == true
         if isElsewhere, content === hostedContent { return }
@@ -1111,7 +1111,11 @@ final class TabPaneView: FlippedView {
         hostedContent = content
         removeStandIns()
         waitsOutFullscreen = isElsewhere
-        if let content, !isElsewhere { attach(content) }
+        if isElsewhere {
+            (hostedTab as? WebKitTab)?.leaveElementFullscreen()
+        } else if let content {
+            attach(content)
+        }
     }
 
     /// (#2432) While a page is in full screen WebKit leaves a picture of it here, above everything, and takes it away on the

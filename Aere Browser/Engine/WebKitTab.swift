@@ -1130,6 +1130,11 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         webView?.closeAllMediaPresentations { }
     }
 
+    /// (#2432) Ends the page's full screen as Esc does: WebKit then gives the page back in its own time.
+    func leaveElementFullscreen() {
+        callInAereWorld("document.webkitExitFullscreen();")
+    }
+
     /// (2026-12-09) The shell's own page items (Add Page to Easel, Boost This Site…), set by `AereAppController` so the
     /// engine knows no window type.
     static var pageMenuDecorator: ((WebKitTab, NSMenu) -> Void)?
