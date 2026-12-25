@@ -106,6 +106,8 @@ final class AgentPaneMediaPlayer: NSView, WKNavigationDelegate {
         page.frame = bounds
     }
 
+    nonisolated static let folderPrefix = "aere-player-"
+
     private nonisolated enum Ready: Sendable {
         case page(URL)
         case text(String)
@@ -122,7 +124,7 @@ final class AgentPaneMediaPlayer: NSView, WKNavigationDelegate {
     /// A folder with the player's page and the file beside it: all that WebKit may read. The page's address.
     private nonisolated static func stage(_ source: URL, type: AgentMediaType, dark: Bool) -> URL? {
         let files = FileManager.default
-        let folder = files.temporaryDirectory.appendingPathComponent("aere-player-\(UUID().uuidString)", isDirectory: true)
+        let folder = files.temporaryDirectory.appendingPathComponent(folderPrefix + UUID().uuidString, isDirectory: true)
         let name = "media." + type.fileExtension
         let copy = folder.appendingPathComponent(name), page = folder.appendingPathComponent("player.html")
         do {

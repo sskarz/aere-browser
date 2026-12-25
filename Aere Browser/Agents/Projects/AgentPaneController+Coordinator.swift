@@ -60,6 +60,7 @@ extension AgentPaneController {
                     showSaved(record.entries, in: next)
                     next.earlierSessions = record.allSessions
                     ProjectChatStore.remove(record.key)
+                    AgentPaneMediaDesk.move(from: record.key, to: next.projectKey)
                 } else {
                     select(nil)  // (2026-12-16) never over another chat
                 }

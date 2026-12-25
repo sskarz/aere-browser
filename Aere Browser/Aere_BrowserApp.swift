@@ -665,6 +665,7 @@ final class AereAppController {
         ProjectDeletion.finishAll()
         ProjectChatStore.flushNow()
         ProjectInbox.flushNow()
+        AgentPaneMediaDesk.removeDeletedAtQuit()
         engine.downloads.prepareForTermination()
         // (M14) Notes typed in the last half second are saved before the store closes.
         for controller in browserControllers { controller.flushNoteEdits() }

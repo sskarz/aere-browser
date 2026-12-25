@@ -8,6 +8,9 @@
 //  docs/features/chat-media.md
 //
 
+#if canImport(CryptoKit)
+import CryptoKit
+#endif
 import Foundation
 
 nonisolated public struct AgentChatMedia: Sendable, Equatable {
@@ -23,6 +26,10 @@ nonisolated public struct AgentChatMedia: Sendable, Equatable {
     public var type: AgentMediaType
     /// What it is, in the agent's words or the file's name (one line).
     public var name: String?
+    /// The bytes' hash, made where they were decoded (that is off the main thread).
+    public private(set) var digest: String?
+
+    public static func == (a: AgentChatMedia, b: AgentChatMedia) -> Bool { a.source == b.source && a.type == b.type && a.name == b.name }
 
     public init(source: Source, type: AgentMediaType, name: String? = nil) {
         self.source = source
@@ -79,11 +86,22 @@ nonisolated public struct AgentChatMedia: Sendable, Equatable {
         return data(String(url[url.index(after: comma)...]), mime: String(mime), name: nil)
     }
 
+    /// Nil where nobody keeps the bytes (the Linux host).
+    public static func digest(of data: Data) -> String? {
+        #if canImport(CryptoKit)
+        return SHA256.hash(data: data).prefix(16).map { String(format: "%02x", $0) }.joined()
+        #else
+        return nil
+        #endif
+    }
+
     private static func data(_ encoded: String, mime: String?, name: String?) -> AgentChatMedia? {
         guard encoded.utf8.count <= maxBytes / 3 * 4 + 4, let data = Data(base64Encoded: encoded, options: .ignoreUnknownCharacters), !data.isEmpty,
               // (What the bytes are counts more than what they are said to be.)
               let type = AgentMediaType.sniffed(data) ?? AgentMediaType(mime: mime ?? "") else { return nil }
-        return AgentChatMedia(source: .data(data), type: type, name: name)
+        var media = AgentChatMedia(source: .data(data), type: type, name: name)
+        media.digest = digest(of: data)
+        return media
     }
 
     /// A file's path or `file:` address, or an https one, of something that is media by its type or its name.

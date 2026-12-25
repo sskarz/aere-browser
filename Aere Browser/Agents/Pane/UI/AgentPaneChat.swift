@@ -66,6 +66,9 @@ struct AgentPaneEntry: Equatable {
     /// "Pasted text" chips join the message's text): only these count as their own words for a memory rule. nil: nothing
     /// was pasted (the whole text is theirs).
     var typed: String? = nil
+    /// (Media in chats) A `.user` message as the agent told it when the chat was opened again: pages and files that went with it
+    /// may stand in its text.
+    var isReplayed = false
     /// (Codex's questions) An `.agent` message whose questions are on a card, or were answered on one: the transcript leaves
     /// it out (the card, then "You answered", says it). Only while Aere runs.
     var isOnCard = false
@@ -3903,10 +3906,12 @@ final class AgentPaneChat {
             let room = Self.maxReplyCharacters - earlier.utf16.count
             guard room > 0 else { return }
             entries[last].kind = .user(text: earlier + (text.utf16.count <= room ? text : String(text.prefix(room))), context: context)
+            entries[last].isReplayed = true
             markDirty(last)
         } else {
             appendEntry(.user(text: text.utf16.count <= Self.maxReplyCharacters ? text : String(text.prefix(Self.maxReplyCharacters)),
                               context: nil))
+            entries[entries.count - 1].isReplayed = true
         }
     }
 

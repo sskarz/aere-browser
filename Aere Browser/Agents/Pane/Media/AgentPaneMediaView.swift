@@ -166,6 +166,8 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
     /// It is looked for again: a line until it is found.
     private var wasLine = false
     private var loading: Task<Void, Never>?
+    /// Asked to look again while it was looking.
+    private var looksAgain = false
     private let face = AgentPanePictureFace(frame: .zero)
     private let name: String
 
@@ -196,7 +198,7 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
         case .web, .file: cantPlay || kind == .audio
         case nil: kind == .audio || wasLine
         }
-        return isLine ? .line(min(360, ceil(title.size().width) + 58)) : .picture(kind == .video ? NSSize(width: 480, height: 270) : NSSize(width: 240, height: 180))
+        return isLine ? .line(lineWidth) : .picture(kind == .video ? NSSize(width: 480, height: 270) : NSSize(width: 240, height: 180))
     }
 
     // MARK: Loading
@@ -215,6 +217,12 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
             if case .file(let file, let type) = found, type.kind != .audio { picture = await desk.picture(of: item, in: file, type) }
             guard let self else { return }
             self.loading = nil
+            defer {
+                if self.looksAgain {
+                    self.looksAgain = false
+                    self.lookAgain()
+                }
+            }
             // (A file with a picture's name that is none.)
             if case .file(_, let type) = found, type.kind == .picture, picture == nil { return self.take(.missing, nil) }
             self.take(found, picture)
@@ -240,7 +248,9 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
     }
 
     /// The person pressed another picture of the chat, or a step ended. (It stays as it is until there is something new.)
-    func lookAgain() { if found == .asks || found == .missing && webAddress == nil { load(again: true) } }
+    func lookAgain() {
+        if loading != nil { looksAgain = true } else if found == .asks || found == .missing && webAddress == nil { load(again: true) }
+    }
 
     private func tryAgain() {
         guard loading == nil else { return }
@@ -403,16 +413,29 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
         player?.frame = bounds
     }
 
-    /// The line's words: its name, and where from when it waits for the person's yes.
-    private var title: NSAttributedString {
+    private static func text(_ words: String, _ swatch: AereTheme.Swatch, _ size: CGFloat, cut: NSLineBreakMode) -> NSAttributedString {
         let style = NSMutableParagraphStyle()
-        style.lineBreakMode = .byTruncatingTail
-        func text(_ words: String, _ swatch: AereTheme.Swatch, _ size: CGFloat) -> NSAttributedString {
-            NSAttributedString(string: words, attributes: [.font: AereTheme.nsBodyFont(size: size), .foregroundColor: swatch.nsColor, .paragraphStyle: style])
-        }
-        let out = NSMutableAttributedString(attributedString: text(name.isEmpty ? kindName : AgentAttentionCaption.singleLine(name, limit: 120), .inkSecondary, 13))
-        if found == .asks, let host = webAddress?.host() { out.append(text("   " + host, .inkFaint, 12)) }
-        return out
+        style.lineBreakMode = cut
+        return NSAttributedString(string: words, attributes: [.font: AereTheme.nsBodyFont(size: size), .foregroundColor: swatch.nsColor, .paragraphStyle: style])
+    }
+
+    /// The line's words: the agent's name for it.
+    private var title: NSAttributedString {
+        Self.text(name.isEmpty ? kindName : AgentAttentionCaption.singleLine(name, limit: 120), .inkSecondary, 13, cut: .byTruncatingTail)
+    }
+
+    /// Where it comes from, while nothing of it is here: a press asks there. Its own words in a place of their own, because the
+    /// agent's could say any site. (Its end counts most.)
+    private var hostName: String? { picture == nil && found != nil ? webAddress?.host() : nil }
+    private var host: NSAttributedString? { hostName.map { Self.text($0, .inkFaint, 12, cut: .byTruncatingHead) } }
+
+    private static let hostGap: CGFloat = 14
+
+    private var lineWidth: CGFloat {
+        let words = ceil(title.size().width) + 58
+        guard let host else { return min(360, words) }
+        let own = ceil(host.size().width) + Self.hostGap
+        return max(min(360, words + own), own + 58 + 60)
     }
 
     private var kindName: String {
@@ -439,8 +462,11 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
         case .offline: "Try again"
         default: nil
         }
-        toolTip = name.isEmpty ? nil : name
-        setAccessibilityLabel(what)
+        // (Where a press leads: the host it asks, or the page the picture is a link to.)
+        let place = item.link.flatMap(AgentPaneMediaDesk.webAddress)?.host() ?? hostName
+        let tip = [name.isEmpty ? nil : name, place].compactMap { $0 }.joined(separator: "\n")
+        toolTip = tip.isEmpty ? nil : tip
+        setAccessibilityLabel([what, place].compactMap { $0 }.joined(separator: ", "))
         setAccessibilityHelp(help)
         setAccessibilityRole(kind == .picture && picture != nil ? .image : .button)
         setAccessibilityValue(found == nil ? "loading" : found == .missing ? "not found" : "")
@@ -468,6 +494,10 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
         let ink = (isPress && isHovering ? AereTheme.Swatch.ink : .inkSecondary).cgColor(dark: dark)
         guard case .line = shape else {
             if kind == .video { Self.drawPlay(ctx, in: bounds, ink: ink, ground: nil) }
+            if let host {
+                let size = host.size()
+                host.draw(with: NSRect(x: 14, y: bounds.maxY - 12 - size.height, width: max(0, bounds.width - 28), height: size.height), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+            }
             return
         }
         ctx.addPath(glyph.path(in: NSRect(x: 14, y: bounds.midY - 9, width: 18, height: 18), seed: 7))
@@ -477,7 +507,13 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
         ctx.setLineJoin(.round)
         ctx.strokePath()
         let words = title, size = words.size()
-        words.draw(with: NSRect(x: 42, y: bounds.midY - size.height / 2, width: max(0, bounds.width - 54), height: size.height), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+        var room = max(0, bounds.width - 54)
+        if let host {
+            let size = host.size(), width = min(room, ceil(size.width))
+            host.draw(with: NSRect(x: bounds.width - 12 - width, y: bounds.midY - size.height / 2, width: width, height: size.height), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+            room = max(0, room - width - Self.hostGap)
+        }
+        words.draw(with: NSRect(x: 42, y: bounds.midY - size.height / 2, width: room, height: size.height), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
     }
 
     static func drawPlay(_ ctx: CGContext, in rect: NSRect, ink: CGColor, ground: CGColor?) {

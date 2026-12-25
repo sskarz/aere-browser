@@ -1386,7 +1386,8 @@ final class AgentPaneController {
         let saved = project == nil ? resume.flatMap { resume in
             AgentPaneRecentChats.load().first { $0.sessionID == resume.id && $0.kind == kind }
         } : nil
-        if let saved { chat.savedKey = saved.wireKey }
+        // (Known before the agent replays the chat: its pictures are looked for under it.)
+        if project == nil, let resume { chat.savedKey = saved?.wireKey ?? ArtifactCards.chatKey(kind, sessionID: resume.id) }
         chat.usedBefore = saved?.savedAt
         // (#2415) A project's chat has its project's profile, one opened again its own, and one that goes on from another (`profileID`)
         // that one's, whatever Space the window shows by now: its agent would get the logins of the wrong profile.
@@ -3159,6 +3160,7 @@ final class AgentPaneController {
                     next.restoredEntries = ProjectChatStore.kinds(earlier)
                     next.earlierSessions = sessions
                     ProjectChatStore.remove(oldKey)
+                    AgentPaneMediaDesk.move(from: oldKey, to: next.projectKey)
                 }
                 return
             }
@@ -4293,7 +4295,10 @@ enum AgentPaneFeature {
         if !(AereLaunchOptions.current.isXCTestHost || AereLaunchOptions.current.isUITesting) {
             AgentPaneAttachmentStore.removeLeftovers()
             let media = AgentPaneMediaDesk.rootFolder
-            Task.detached(priority: .background) { AgentPaneMediaDesk.tidy(media) }
+            Task.detached(priority: .background) {
+                AgentPaneMediaDesk.tidy(media)
+                AgentPaneMediaDesk.sweepPlayers()
+            }
         }
         // (Project Spaces, step 1 follow-up) Copies a quit or crashed run left behind, once launch has settled. Not under
         // tests (they sweep their own copies folder on purpose).
