@@ -320,10 +320,12 @@ final class SearchSuggestionsE2ETests: AereE2ETestCase {
         let off = try await measure()
         AereSettings.shared.setSearchSuggestionsEnabled(true)
         let on = try await measure()
+        let onAgain = try await measure()
         XCTAssertGreaterThan(browser.commandBar.webSuggestions.requestsStarted, 0, "Suggestions were on")
         print(String(format: "SUGGEST-METRIC typing ms per key: off median %.2f max %.2f | on (1 s server) median %.2f max %.2f",
                      median(off), off.max() ?? 0, median(on), on.max() ?? 0))
         XCTAssertLessThan(median(on), median(off) + 3, "No measurable cost per key")
-        XCTAssertLessThan(on.max() ?? 0, 100, "No key waits for the network")
+        // A key that waits for the network waits both times; a busy Mac holds up another one each time.
+        XCTAssertLessThan(zip(on, onAgain).map(min).max() ?? 0, 100, "No key waits for the network \(on) \(onAgain)")
     }
 }

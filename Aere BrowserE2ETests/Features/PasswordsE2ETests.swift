@@ -1426,6 +1426,8 @@ final class PasswordsE2ETests: AereE2ETestCase {
             _ = await waitForLoad(of: tab, title: "Welcome")
             let banner = try XCTUnwrap(promptBanner(in: window))
             XCTAssertEqual(AereTheme.Swatch.isDark(banner.effectiveAppearance), dark)
+            window.layoutIfNeeded()
+            banner.layoutSubtreeIfNeeded()
             let card = banner.cardFrame
             for id in ["aere.passwordSaveButton", "aere.passwordNeverButton", "aere.passwordNotNowButton"] {
                 let control = try button(id, in: window)
