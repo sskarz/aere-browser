@@ -6794,3 +6794,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** `select` asks too, in the policy and right before it writes. Without a list the step is refused. A date with a day in it that only says "expires" (a passport) isn't a card field any more.
 - **Verification:** `testSelectNeverSetsACardsEndDate`, `testStrictModeBlocksThirdPartyRequestsExceptGrantedOrigins`.
 - **Lesson:** A rule about what may be written belongs to every tool that writes. A protection that can't start must stop the work, not the protection.
+
+### 2445. An agent said it can't show a photo in the chat, and it was right (2026-12-25)
+- **Area:** Agent chats
+- **Symptom:** Asked for a product's picture, Antigravity answered "I can't display product photos directly in this chat".
+- **Root Cause:** Answers were drawn as text only, on purpose (a web picture's address can carry the chat to its owner), and both chat clients read only the text of what agents hand over: pictures and sounds in answers, in tools' results and Codex's own pictures were dropped without a word.
+- **Files / Symbols:** `AgentChatMedia`, `AgentPaneMediaDesk`, `AgentPaneMediaText`, `AgentPaneMediaView`.
+- **Fix / Mitigation:** Chats show pictures, videos and sounds. What loads by itself is decided by who could learn something from it, the rest waits for a press (`docs/features/chat-media.md`).
+- **Verification:** `AgentPaneMediaUnitTests`, `testPaneShowsThePicturesAndSoundsOfAnAnswer`.
+- **Lesson:** Content a client can't show must be seen in a log or a test. Dropped silently, it looks like the agent's limit.
