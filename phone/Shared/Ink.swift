@@ -142,7 +142,13 @@ struct PaperDots: View {
 /// A word with the red pen under it.
 struct PenHeading: View {
     let text: String
-    @ScaledMetric(relativeTo: .headline) private var size = 19.0
+    @ScaledMetric private var size: CGFloat
+
+    init(text: String, size: CGFloat = 19) {
+        self.text = text
+        _size = ScaledMetric(wrappedValue: size, relativeTo: .headline)
+    }
+
     var body: some View {
         Text(text).font(.system(size: size, weight: .bold, design: .serif).italic()).fontDesign(.serif).lineLimit(1)
             .overlay(alignment: .bottom) {
@@ -193,6 +199,12 @@ nonisolated enum PenIcon: String, CaseIterable {
     case copy = "M8.5 8V4.5H19.5V15.5H16M4.5 8.5H15.5V19.5H4.5Z"
     case here = "M3.5 18.5V6.5C3.5 5.4 4.2 5 5 5H9.3L11.5 7.5H19C20 7.5 20.5 8 20.5 9V18C20.5 19 20 19.5 19 19.5H4.6C3.9 19.5 3.5 19.1 3.5 18.5ZM9 13.5L11 15.5 15 11.5"
     case meter = "M12 4.2A7.8 7.8 0 1 0 12.1 4.2M12 4.2V12L17 15.5"
+    case shield = "M12 3L19.5 5.8C19.7 12.5 17.5 18 12 21 6.5 18 4.3 12.5 4.5 5.8ZM8.8 12L11.2 14.5 15.5 9.3"
+    case cookie = "M12 2.5C6.5 2.5 2.5 6.8 2.5 12 2.5 17.2 6.8 21.5 12 21.5 17.2 21.5 21.5 17.2 21.5 12.6 19.6 13.3 18 12.4 17.7 10.7 15.6 11.2 13.9 9.6 14.2 7.6 12.4 7 11.6 4.8 12 2.5ZM8 9.5V9.6M8.5 15.5V15.6M14 15.5V15.6M12 12V12.1"
+    case drawer = "M4 13V19.5H20V13L17 5H7ZM4 13H9C9.5 16 14.5 16 15 13H20"
+    case tabs = "M7 7H20.5V19.5H7ZM3.5 15.5V4H16"
+    case power = "M12 3.5V11.5M7.5 6.5A7.5 7.5 0 1 0 16.5 6.5"
+    case letters = "M4 8V5H20V8M12 5V19M9 19H15"
     case none = "M12 4A8 8 0 1 0 12.1 4M6.5 17.5L17.5 6.5"
 }
 
