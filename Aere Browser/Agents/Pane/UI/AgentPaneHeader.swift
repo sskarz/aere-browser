@@ -54,7 +54,7 @@ final class AgentNamingPen: FlippedView {
 
 extension NSView {
     /// The view's words appear from left to right, as if written (`run`: the change is on screen; Reduce Motion: they fade in).
-    func writeIn(with run: InkSettle) {
+    func writeIn(with run: InkSettle, after delay: TimeInterval = 0) {
         guard !run.reduced, bounds.width > 0 else { return run.fadeIn(self) }
         wantsLayer = true
         guard let layer else { return }
@@ -65,9 +65,9 @@ extension NSView {
         sheet.bounds = CGRect(origin: .zero, size: reach.size)
         sheet.position = CGPoint(x: reach.minX, y: reach.midY)
         layer.mask = sheet
-        sheet.add(ToastMotion.basic("bounds.size.width", from: 0, to: reach.width, duration: AgentPaneNameView.writing, timing: ToastMotion.easeOut),
-                  forKey: "aere.name.write")
-        DispatchQueue.main.asyncAfter(deadline: .now() + AgentPaneNameView.writing) { [weak layer] in
+        ToastMotion.add(ToastMotion.basic("bounds.size.width", from: 0, to: reach.width, duration: AgentPaneNameView.writing, timing: ToastMotion.easeOut),
+                        to: sheet, key: "aere.name.write", delay: delay)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay + AgentPaneNameView.writing) { [weak layer] in
             MainActor.assumeIsolated { if layer?.mask === sheet { layer?.mask = nil } }
         }
     }
@@ -120,8 +120,10 @@ final class AgentPaneNameView: FlippedDrawnView {
             superview.addSubview(before, positioned: .below, relativeTo: self)
             run.leave(before)
         }
-        label.writeIn(with: run)
-        if run.reduced { run.fadeIn(self) } else { writeUnderline() }
+        // (Hand check: written at once, the new words stood over the old ones for a moment.)
+        let delay = before == nil ? 0 : InkSettle.T.fadeOut
+        label.writeIn(with: run, after: delay)
+        if run.reduced { run.fadeIn(self) } else { writeUnderline(after: delay) }
         run.start()
     }
 
@@ -146,14 +148,14 @@ final class AgentPaneNameView: FlippedDrawnView {
     }
 
     /// The red line follows the words.
-    private func writeUnderline() {
+    private func writeUnderline(after wait: TimeInterval) {
         wantsLayer = true
         let ink = ScribbleCardPainter.underlineLayer(under: label.frame, textWidth: wordsWidth, seed: Self.seed,
                                                      dark: AereTheme.Swatch.isDark(effectiveAppearance))
         layer?.addSublayer(ink)
         underline = ink
         needsDisplay = true
-        let delay = Self.writing * 0.6
+        let delay = wait + Self.writing * 0.6
         ToastMotion.add(ToastMotion.basic("strokeEnd", from: 0, to: 1, duration: InkSettle.T.underline, timing: ToastMotion.easeOut),
                         to: ink, key: "aere.settle.ink", delay: delay)
         DispatchQueue.main.asyncAfter(deadline: .now() + delay + InkSettle.T.underline) { [weak self] in
