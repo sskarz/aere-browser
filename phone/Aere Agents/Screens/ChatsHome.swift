@@ -16,20 +16,20 @@ struct ChatsHome: View {
     nonisolated private static let rooms: [CGFloat] = [190, 330, 400]
     /// How many of them the page is under.
     @State private var tightness = 0
-    private var isLow: Bool { tightness > (textSize.isAccessibilitySize ? 0 : app.shown.links.contains { $0.trouble != nil } ? 1 : 2) }
+    private var isLow: Bool { tightness > (textSize.isAccessibilitySize ? 0 : app.addressedMac?.trouble != nil ? 1 : 2) }
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
-                ForEach(app.shown.links) { MacTrouble(link: $0) }
+                ForEach(app.shown.links) { MacTrouble(link: $0, isInUse: $0.id == app.addressedMac?.id) }
                 Greeting(isLow: isLow)
             }
             .frame(maxWidth: 520)
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
-            .motion(value: app.shown.links.map { $0.trouble == nil })
+            .motion(value: app.shown.links.map { $0.trouble == nil || $0.id != app.addressedMac?.id })
         }
         .onGeometryChange(for: Int.self) { room in Self.rooms.count { room.size.height < $0 } } action: { tightness = $0 }
         // In the middle of what the box and the keyboard leave.
@@ -146,21 +146,27 @@ nonisolated private struct Cord: Shape {
     }
 }
 
-/// Only while something is wrong with it.
+/// Only while something is wrong with it. Of a Mac that isn't in use here Your Macs says that.
 struct MacTrouble: View {
     let link: PhoneLink
+    var isInUse = true
 
     var body: some View {
-        if let trouble = link.troubleText { TroubleView(link: link, text: trouble).padding(.bottom, 17) }
+        if isInUse, let trouble = link.troubleText { TroubleView(link: link, text: trouble).padding(.bottom, 17) }
         // It doesn't know this iPhone any more and asks its person anew.
         if case .waiting(let code) = link.state {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Press Allow on \(link.name) if it shows this number.").font(.headline)
-                DigitsView(code: code)
-            }
-            .padding(15)
-            .onInk()
-            .padding(.bottom, 17)
+            AskedAnew(link: link, code: code).padding(15).onInk().padding(.bottom, 17)
+        }
+    }
+}
+
+struct AskedAnew: View {
+    let link: PhoneLink
+    let code: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Press Allow on \(link.name) if it shows this number.").font(.headline)
+            DigitsView(code: code)
         }
     }
 }

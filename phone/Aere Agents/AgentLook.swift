@@ -163,6 +163,22 @@ struct GoneView: View {
 struct TroubleView: View {
     let link: PhoneLink
     let text: PhoneTroubleText
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(text.title).font(.headline)
+            TroubleHelp(link: link, text: text)
+        }
+        .padding(15)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onInk()
+    }
+}
+
+/// Why, and the way out.
+struct TroubleHelp: View {
+    let link: PhoneLink
+    let text: PhoneTroubleText
     @Environment(AppModel.self) private var app
     @Environment(\.openURL) private var openURL
 
@@ -170,19 +186,25 @@ struct TroubleView: View {
         // It also tries by itself: then there is nothing to press.
         let isTrying = link.state == .connecting
         VStack(alignment: .leading, spacing: 8) {
-            Text(text.title).font(.headline)
             Text(text.detail).font(.subheadline).soft()
             switch text.help {
-            case .tryAgain: if isTrying { WorkingLine(text: "Trying again").font(.subheadline.bold()).frame(minHeight: 44) } else { Button("Try Again") { link.wake() }.buttonStyle(.inkSmall) }
+            case .tryAgain:
+                // In one place: the one goes, then the other comes.
+                ZStack(alignment: .leading) {
+                    if isTrying { WorkingLine(text: "Trying again").font(.subheadline.bold()).transition(.inTurn) } else { Button("Try Again") { link.wake() }.buttonStyle(.inkSmall).transition(.inTurn) }
+                }
+                .frame(minHeight: 44)
             case .setUp: Button("Connect Again") { app.sheet = .setUp }.buttonStyle(.inkSmall)
             case .settings: Button("Open Settings") { if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) } }.buttonStyle(.inkSmall)
             }
         }
-        .padding(15)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .onInk()
         .animation(.fade, value: isTrying)
     }
+}
+
+extension AnyTransition {
+    /// For what takes the place of something else: the words of both would lie on each other.
+    static var inTurn: AnyTransition { .asymmetric(insertion: .opacity.animation(.fade.delay(0.13)), removal: .opacity.animation(.easeOut(duration: 0.12))) }
 }
 
 // MARK: - Where things are

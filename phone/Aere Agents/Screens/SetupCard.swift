@@ -215,7 +215,6 @@ struct SetupCard: View {
             }
             .frame(height: min(tall, max(80, room - headTall)))
         }
-        .frame(maxWidth: 410)
         .clipShape(.rect(cornerRadius: 19, style: .continuous))
         .onInk(corner: 19, shadow: 5)
         .animation(Feel.quiet.moving(isCalm) ?? .fade, value: deep)
