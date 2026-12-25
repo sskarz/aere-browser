@@ -2,7 +2,7 @@
 //  MacsScreen.swift
 //  Aere Agents
 //
-//  The Macs this iPhone was let in by: add one, take one off.
+//  The Macs this iPhone was let in by: add one, take one off, and the notes of each (`NotesScreen`).
 //
 
 import AerePhoneKit
@@ -13,12 +13,19 @@ struct MacsScreen: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var removing: PhoneLink?
+    @State private var pages = Self.first
+    @State private var deleted = DeletedNote()
+    /// Where it starts, for pictures (`AppModel.show`).
+    static var first: [NotesPage] = []
+
+    /// (The pretend one only for pictures: there this page isn't offered.)
+    private var links: [PhoneLink] { app.shown.links }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $pages) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    ForEach(app.macs.links) { link in
+                    ForEach(links) { link in
                         VStack(alignment: .leading, spacing: 12) {
                             HStack(spacing: 12) {
                                 VStack(alignment: .leading, spacing: 2) {
@@ -33,6 +40,7 @@ struct MacsScreen: View {
                             }
                             if let trouble = link.troubleText { TroubleHelp(link: link, text: trouble) }
                             if case .waiting(let code) = link.state { AskedAnew(link: link, code: code) }
+                            NotesRow(link: link)
                             AlertSwitch(link: link)
                         }
                         .padding(14)
@@ -56,6 +64,12 @@ struct MacsScreen: View {
                     Button("Cancel", role: .cancel) {}
                 } message: { _ in Text("To shut this iPhone out there too, take it off in Aere: Settings, Your Machines.") }
                     .inkQuestion()
+            }
+            .navigationDestination(for: NotesPage.self) { page in
+                switch page {
+                case .notes(let mac): if let link = links.first(where: { $0.id == mac }) { NotesScreen(link: link, deleted: deleted, pages: $pages) }
+                case .note(let mac, let draft, let by): if let link = links.first(where: { $0.id == mac }) { NoteScreen(link: link, deleted: deleted, draft: draft, by: by) }
+                }
             }
         }
     }

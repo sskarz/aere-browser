@@ -135,6 +135,10 @@ struct ArtifactMaker: Sendable {
     /// "coordinator", "t3" or "chat".
     var label: String
     var agent: String
+    /// The chats outside projects that this one carries on from (`EarlierChats`): what they made is its own too.
+    var earlierChats: Set<UUID> = []
+
+    func owns(_ artifact: AereArtifact) -> Bool { artifact.chatKey == chatKey || earlierChats.contains(artifact.chatKey) }
 }
 
 @MainActor

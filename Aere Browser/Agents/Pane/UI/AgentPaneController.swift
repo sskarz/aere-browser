@@ -3137,6 +3137,8 @@ final class AgentPaneController {
     /// An agent was picked in the agent menu: before the first message the new chat starts again with it; after, the
     /// chat continues in a new chat with it.
     func agentPicked(_ kind: AgentPaneAgentKind) {
+        // Its own agent again: a switch that waits doesn't go on.
+        if kind == chat?.choice.kind { switchWait?.cancel() }
         guard let chat, kind != chat.choice.kind,
               let choice = readyChoices.first(where: { $0.kind == kind })
                 ?? (host?.knownChoices ?? knownChoices).first(where: { $0.kind == kind && $0.isAvailable })
@@ -3213,59 +3215,92 @@ final class AgentPaneController {
 
     /// Chats continued with another agent (tests).
     private(set) var agentSwitches = 0
+    /// An agent was picked while the chat was still being opened: the switch goes on once it is. The latest pick counts.
+    private(set) var switchWait: Task<Void, Never>?
+
+    /// Where a chat works that goes on from `chat` with another agent. `chat` rests when the two share a copy.
+    static func placeToGoOn(from chat: AgentPaneChat) async -> AgentChatWorkplace {
+        let source = chat.workplace
+        var place: AgentChatWorkplace = .none
+        if let folder = source.workingFolder, AgentWorkplaceMemory.isFolder(folder.path),
+           !AgentChatResumeFolder.isAereChatFolder(folder.standardizedFileURL) {
+            place = .sameFolder(folder)
+        }
+        // (PR 2 review) From an own copy: a copy of its own, started from the earlier chat's branch, so the two
+        // never edit the same files. Changes not committed yet can't be carried over: then the two share the copy
+        // and the earlier chat rests (the last of them to end cleans the copy up).
+        // (Nightly review B6) A workbench is shared as it is, so the earlier chat rests (as with a shared copy).
+        if source.mode == .workbench, source.workbench != nil {
+            place = source
+            chat.rest()
+        }
+        if source.mode == .ownCopy, let project = source.folder, let branch = source.branch, source.copy != nil {
+            let state = await AgentWorktrees.state(of: source)
+            if state.exists, !state.hasUncommittedChanges {
+                place = .ownCopy(of: project)
+                place.copyStartPoint = branch
+            } else {
+                place = source
+                chat.rest()
+            }
+        }
+        return place
+    }
 
     /// (Agents redesign PR 2) "Switch agent": a new chat with `choice`, in the same folder, whose first message is a
     /// short summary of `chat` (Hand to's note: what it was asked, where it works, where it got to), shown in the
     /// transcript as Aere's message. Nothing is added to how the agent runs. The old chat stays in the strip.
     func switchAgent(of chat: AgentPaneChat, to choice: AgentPaneAgentChoice) {
+        switchWait?.cancel()
+        switchWait = nil
+        guard chat.isBeingReopened else { return goOn(from: chat, with: choice) }
+        // (Mini, 2026-12-25) Its agent still brings back what was said: without it there is nothing to pass on.
+        switchWait = Task { [weak self, weak chat] in
+            let end = Date().addingTimeInterval(30)
+            while let chat, chat.isBeingReopened, Date() < end {
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+            }
+            // The person went elsewhere meanwhile: no sheet over what they do now.
+            guard let self, let chat, !Task.isCancelled, chat.phase != .closed, self.chat === chat else { return }
+            self.switchWait = nil
+            guard !chat.isBeingReopened else {
+                self.browser?.rootView.pageNotice.show("That chat is still being opened. Try again in a moment.", kind: .problem)
+                return
+            }
+            self.goOn(from: chat, with: choice)
+        }
+    }
+
+    private func goOn(from chat: AgentPaneChat, with choice: AgentPaneAgentChoice) {
         guard let browser else { return }
         // The transcript puts "From " in front of `from` itself (it read "From From your chat with …").
-        let from = "your chat with \(chat.choice.displayName)"
+        let from = EarlierChats.switchSource + chat.choice.displayName
         // (PR 2 review) As Hand to: the note can be edited first, and the first time it says where the note goes.
         let told = chat.projectSpaceID.map { ProjectSpaces.hasToldAboutHandOff($0) }
             ?? AereSettings.shared.defaults.bool(forKey: Self.toldAboutSwitchKey)
-        let privacy = told ? nil : "The note goes to \(choice.displayName), and so to its provider, like anything you send it."
+        // Nothing of the chat goes along then, so nothing is told yet.
+        let isEmpty = chat.isUnread && !EarlierChats.hasWords(chat.projectKey), unreadBy = chat.isUnread ? chat.choice.displayName : nil
+        let privacy = told || isEmpty ? nil : BrowserWindowController.handOffPrivacyLine(choice)
         Self.lastSwitchPrivacyLine = privacy
         Task { [weak self] in
             guard let note = await browser.askForHandOffNote(BrowserWindowController.handOffNote(for: chat), to: choice,
-                                                             privacy: privacy, switching: true),
+                                                             privacy: privacy, switching: true, unreadBy: unreadBy),
                   let self, !browser.isClosingWindow else { return }
             if let spaceID = chat.projectSpaceID {
                 ProjectSpaces.noteToldAboutHandOff(spaceID)
-            } else {
+            } else if !isEmpty {
                 AereSettings.shared.defaults.set(true, forKey: Self.toldAboutSwitchKey)
             }
-            let source = chat.workplace
-            var place: AgentChatWorkplace = .none
-            if let folder = source.workingFolder, AgentWorkplaceMemory.isFolder(folder.path),
-               !AgentChatResumeFolder.isAereChatFolder(folder.standardizedFileURL) {
-                place = .sameFolder(folder)
-            }
-            // (PR 2 review) From an own copy: a copy of its own, started from the earlier chat's branch, so the two
-            // never edit the same files. Changes not committed yet can't be carried over: then the two share the copy
-            // and the earlier chat rests (the last of them to end cleans the copy up).
-            // (Nightly review B6) A workbench is shared as it is, so the earlier chat rests (as with a shared copy).
-            if source.mode == .workbench, source.workbench != nil {
-                place = source
-                chat.rest()
-            }
-            if source.mode == .ownCopy, let project = source.folder, let branch = source.branch, source.copy != nil {
-                let state = await AgentWorktrees.state(of: source)
-                if state.exists, !state.hasUncommittedChanges {
-                    place = .ownCopy(of: project)
-                    place.copyStartPoint = branch
-                } else {
-                    place = source
-                    chat.rest()
-                }
-            }
+            let place = await Self.placeToGoOn(from: chat)
             self.agentSwitches += 1
             if chat.isCoordinator, let spaceID = chat.projectSpaceID {
                 // (PR 4) One coordinator per project: the new agent carries on with the chat so far shown and the note
                 // as its first message; the earlier coordinator ends.
                 let earlier = ProjectChatStore.stored(chat.entries)
+                let said = ProjectChatStore.stored(chat.entriesToSave, limit: AgentPaneChat.maxEntries), title = ProjectSpaces.title(of: chat)
                 let oldKey = chat.projectKey
                 let afar = chat.takeWaitingFromAfar()
+                let files = chat.attachments.handOverPending()  // (closing removes its folder)
                 self.closeChat(chat, ask: false, reselect: false)  // (its record is saved with its session)
                 let sessions = ProjectChatStore.record(oldKey)?.allSessions ?? []
                 AereProjects.edit(spaceID) { $0.coordinator = choice.kind }
@@ -3274,16 +3309,20 @@ final class AgentPaneController {
                 // (Review) The earlier chat's record goes only once the new one is there (else the project page
                 // carries it on from a summary next time).
                 if let next {
+                    EarlierChats.carry(said, key: oldKey, kind: chat.choice.kind, title: title, isInProject: true, to: next.projectKey)
+                    EarlierChats.drop(oldKey)
                     next.restoredEntries = ProjectChatStore.kinds(earlier)
                     next.earlierSessions = sessions
                     _ = next.takeFromAfar(afar, afterNote: true)
                     ProjectChatStore.remove(oldKey)
                     AgentPaneMediaDesk.move(from: oldKey, to: next.projectKey)
-                }
+                    if let files { next.attachments.adopt(files) }
+                    self.refreshChips()
+                } else { files?.discard() }
                 return
             }
-            // (2026-12-22) The conversation goes on in the new chat, and so does what was typed for it.
-            let typed = self.takeDraft(of: chat)
+            // (2026-12-22) The conversation goes on in the new chat, and so does what was typed for it, with its files.
+            let typed = self.takeDraft(of: chat), files = chat.attachments.handOverPending()
             let next: AgentPaneChat?
             if let spaceID = chat.projectSpaceID {
                 // (Review) The thread is still the one its starter made: who started it carries over.
@@ -3293,7 +3332,12 @@ final class AgentPaneController {
             } else {
                 next = self.startChat(choice, workplace: place, firstMessage: (note, from), profileID: chat.profileID)
             }
+            if let next { EarlierChats.carry(from: chat, to: next) }
             if let typed { self.giveDraft(typed, to: next ?? chat) }
+            if let files {
+                (next ?? chat).attachments.adopt(files)
+                self.refreshChips()
+            }
         }
     }
 
@@ -3383,6 +3427,8 @@ final class AgentPaneController {
            !AgentChatResumeFolder.isAereChatFolder(folder.standardizedFileURL) {
             place = failed.workplace.mode == .ownCopy ? failed.workplace.folder.map { .ownCopy(of: $0) } ?? .sameFolder(folder)
                 : .sameFolder(folder)
+            // (iPhone) A new copy begins where that one did.
+            if place.mode == .ownCopy { place.copyStartPoint = failed.workplace.copyStartPoint }
         }
         retries += 1
         // The files move out before the chat closes (closing removes its folder).
@@ -3431,7 +3477,10 @@ final class AgentPaneController {
             next = startChat(choice, model: failed.model, resume: resume, workplace: resume == nil ? place : nil, shows: shows,
                              profileID: failed.profileID)
             // Another device goes on showing it under the same key. If its session can't be loaded, that may stay the key of the earlier one.
-            if resume == nil { next?.keepGivenKey(key) } else {
+            if resume == nil {
+                next?.keepGivenKey(key)
+                next?.keepName(of: failed)
+            } else {
                 next?.savedKey = key
                 next?.keepsSavedKey = true
             }
@@ -3451,13 +3500,14 @@ final class AgentPaneController {
         if failed.projectSpaceID != nil { next.setPickedModel(failed.pickedModel) }
         next.carryPicks(picks)
         if let mode { next.mustStart(in: mode) }
+        next.openingNote = failed.openingNote
         if let files { next.attachments.adopt(files) }
         return next
     }
     /// Try again presses (tests).
     private(set) var retries = 0
 
-    static let toldAboutSwitchKey = "aere.agentPane.toldAboutSwitch"
+    static let toldAboutSwitchKey = "aere.agentPane.toldAboutSwitch.wholeChat"
     /// The provider line the last switch sheet showed (tests).
     private(set) static var lastSwitchPrivacyLine: String?
 
@@ -4449,6 +4499,9 @@ enum AgentPaneFeature {
                 await ProjectKit.finishForgetting()
                 await ProjectSkills.tidyCopies()
                 ProjectPlugins.tidy()
+                await ProjectChatStore.waitUntilLoaded()
+                EarlierChats.tidy(listed: ProjectChatStore.keys.union(AgentPaneRecentChats.load().map(\.wireKey))
+                    .union(ProjectSpaces.allChats.map(\.projectKey)))
             }
         }
         ProjectSpaces.install()

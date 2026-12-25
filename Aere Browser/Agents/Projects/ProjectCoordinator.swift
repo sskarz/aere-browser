@@ -244,6 +244,8 @@ enum ProjectChatStore {
 
     static func record(_ key: UUID) -> ProjectChatRecord? { records[key] }
 
+    static var keys: Set<UUID> { Set(records.keys) }
+
     static func records(in projectID: UUID) -> [ProjectChatRecord] {
         records.values.filter { $0.projectID == projectID }.sorted { ($0.number ?? 0, $0.updatedAt) < ($1.number ?? 0, $1.updatedAt) }
     }
@@ -288,6 +290,7 @@ enum ProjectChatStore {
         removedThreads.insert(key)
         remove(key)
         AgentPaneMediaDesk.forget([key])
+        EarlierChats.forget([key])
     }
 
     /// Threads deleted while Aere runs.
@@ -297,14 +300,18 @@ enum ProjectChatStore {
     /// (PR 97 review) Also the files not read yet (a delete during the launch read), and nothing of it is saved again.
     static func removeAll(in projectID: UUID) {
         removedProjects.insert(projectID)
-        AgentPaneMediaDesk.forget(records.values.filter { $0.projectID == projectID }.map(\.key))
+        let keys = records.values.filter { $0.projectID == projectID }.map(\.key)
+        AgentPaneMediaDesk.forget(keys)
+        EarlierChats.forget(keys)
         for record in records.values where record.projectID == projectID { remove(record.key) }
-        let folder = folder, media = AgentPaneMediaDesk.rootFolder
+        let folder = folder, media = AgentPaneMediaDesk.rootFolder, earlier = EarlierChats.folder
         queue.async {
-            for record in readAll(in: folder) where record.projectID == projectID {
-                try? FileManager.default.removeItem(at: media.appendingPathComponent(record.key.uuidString))
-                try? FileManager.default.removeItem(at: folder.appendingPathComponent("\(record.key.uuidString).json"))
+            let unread = readAll(in: folder).filter { $0.projectID == projectID }.map(\.key)
+            for key in unread {
+                try? FileManager.default.removeItem(at: media.appendingPathComponent(key.uuidString))
+                try? FileManager.default.removeItem(at: folder.appendingPathComponent("\(key.uuidString).json"))
             }
+            if !unread.isEmpty { EarlierChats.erase(Set(unread), in: earlier) }
         }
     }
 
@@ -330,11 +337,11 @@ enum ProjectChatStore {
 
     static let trimmedNotice = "Earlier messages aren't kept: Aere keeps the last \(ProjectChatRecord.maxEntries) of a project chat."
 
-    static func stored(_ entries: [AgentPaneEntry]) -> [ProjectChatRecord.Entry] {
+    static func stored(_ entries: [AgentPaneEntry], limit: Int = ProjectChatRecord.maxEntries) -> [ProjectChatRecord.Entry] {
         // (PR 97 review) Past the cap, the oldest go, and the chat says so where they were.
-        let isTrimmed = entries.count > ProjectChatRecord.maxEntries
+        let isTrimmed = entries.count > limit
         let head: [ProjectChatRecord.Entry] = isTrimmed ? [.init(type: "notice", text: trimmedNotice, problem: false)] : []
-        let kept = entries.suffix(ProjectChatRecord.maxEntries - head.count).filter { entry in
+        let kept = entries.suffix(limit - head.count).filter { entry in
             if case .notice(let text, _) = entry.kind { text != trimmedNotice } else { true }
         }
         return head + kept.map { entry in
@@ -782,7 +789,7 @@ enum ProjectCoordinator {
         // Its title comes after its first turn: until then, its first message names it.
         let firstMessage = thread.entries.lazy.compactMap { if case .user(let text, _) = $0.kind { text } else { nil } }.first
         let first = firstMessage ?? thread.queuedMessages.first?.text
-        let title = thread.title ?? first.map { String(AgentAttentionCaption.singleLine($0, limit: 80)) } ?? ProjectSpaces.title(of: thread)
+        let title = thread.title ?? first.map { AgentAttentionCaption.singleLine(EarlierChats.title(in: $0) ?? $0, limit: 80) } ?? ProjectSpaces.title(of: thread)
         // (Coordinator inbox) Never dropped: kept until the coordinator chat is there.
         ProjectInbox.post(AgentPaneCard(kind: .threadStarted(thread: thread.projectKey, label: ProjectSpaces.threadID(of: thread) ?? "",
                                                              agent: thread.choice.kind, title: title)), in: project)
@@ -949,7 +956,7 @@ enum ProjectCoordinator {
         let who = role == .coordinator ? "the coordinator of the Aere project \"\(project)\"" : "a thread of the Aere project \"\(project)\""
         return "This continues an earlier chat (you are \(who)) that couldn't be reopened after Aere restarted. "
             + "What was said so far, shortened, oldest first:\n\n" + lines.joined(separator: "\n")
-            + "\n\nCarry on from there; ask the person if anything is unclear."
+            + "\n\nCarry on from there, and don't do again what is done. \(EarlierChatTool.pointer) Ask the person if anything is unclear."
     }
 
     // MARK: Where the coordinator works
