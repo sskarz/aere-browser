@@ -523,9 +523,9 @@ final class AgentPaneController {
             return true
         }
         // (2026-12-22) Beside a page the pane is the person's own chats: a project's chat left in it by the Agents side gives
-        // way to their newest plain chat, or a new one (`show` still brings a particular chat up).
+        // way to the plain chat they used last, or a new one (`show` still brings a particular chat up).
         if !asDesk, chat?.projectSpaceID != nil, currentProjectSpaceID == nil {
-            chat = newChatBoxHasDraft ? nil : chats.last { $0.projectSpaceID == nil }
+            chat = newChatBoxHasDraft ? nil : lastUsedChat { $0.projectSpaceID == nil }
         }
         let pane = view ?? makeView()
         view = pane
@@ -716,8 +716,15 @@ final class AgentPaneController {
         let boxComesBack = isPlainBox && newChatBoxHasDraft
         for chat in chats where chat.isDisposableWhenEmpty || chat.isNewChat { closeChat(chat, ask: false, reselect: false) }
         guard !chats.isEmpty else { return close(animated: animated) }
-        if !boxComesBack, chat == nil || !chats.contains(where: { $0 === chat }) { chat = chats.last }
+        if !boxComesBack, chat == nil || !chats.contains(where: { $0 === chat }) { chat = lastUsedChat() }
         dismissView(animated: animated)
+    }
+
+    /// The chat used last, not the one added last: the phone can have opened another one since. One that was only read
+    /// comes after those.
+    private func lastUsedChat(where fits: (AgentPaneChat) -> Bool = { _ in true }) -> AgentPaneChat? {
+        let fitting = chats.filter(fits)
+        return fitting.filter { !$0.isOnlyRead }.max { $0.lastUsedAt < $1.lastUsedAt } ?? fitting.last
     }
 
     /// Opens the pane on the agent picker for a new chat (a project's +): the saved last chat isn't reopened by itself,
@@ -4098,13 +4105,18 @@ final class AgentPaneController {
         let sessions = page.sessions.filter { session in kind.map { !ProjectDeletion.isHidden(session: session.id, kind: $0) } ?? true }
         if sessions.isEmpty, page.nextCursor == nil { items.append(.note("No earlier chats yet.")) }
         let current = chat?.agentSessionID
+        // (Looked up once: the list can be long, and the menu is made again with every change.)
+        let saved = kind.map { Dictionary(AgentPaneChat.savedRecords(of: $0).map { ($0.sessionID, $0) }, uniquingKeysWith: { first, _ in first }) }
+        let ofProjects = Dictionary(ProjectChatStore.records.values.compactMap { record -> (String, String)? in
+            guard record.kind == kind, let id = record.sessionID, let title = record.title else { return nil }
+            return (id, title)
+        }, uniquingKeysWith: { first, _ in first })
         for (index, session) in sessions.enumerated() {
             let id = "aere.agentPane.history.\(index)"
             historyRows[id] = session
             // (Play-test) As in the sidebar, or on its project's page: an agent that names no chats lists the whole first message.
             let name = kind.flatMap { kind in
-                ProjectChatStore.records.values.first { $0.sessionID == session.id && $0.kind == kind }?.title
-                    ?? AgentPaneChat.reopenedTitle(AgentPaneResume(session), kind: kind, agentName: agent)
+                ofProjects[session.id] ?? AgentPaneChat.reopenedTitle(AgentPaneResume(session), kind: kind, agentName: agent, saved: saved)
             }
             let title = name.map { AgentAttentionCaption.singleLine($0, limit: 60) } ?? "Untitled chat"
             items.append(AgentPaneMenuItem(kind: .choice, id: id, title: title, detail: Self.historyDetail(session),

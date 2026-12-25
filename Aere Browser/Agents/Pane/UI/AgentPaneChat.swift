@@ -1341,7 +1341,7 @@ final class AgentPaneChat {
     /// under. A project's chats come with their own saved name (`ProjectChatRecord`) and use only that. Either way an
     /// own copy's name ("claude-code-7763", the title Claude Code lists a session that ran in one under) is no name.
     static func reopenedTitle(_ resume: AgentPaneResume?, kind: AgentPaneAgentKind, agentName: String,
-                              isProjectChat: Bool = false) -> String? {
+                              isProjectChat: Bool = false, saved: [String: AgentPaneLastChat]? = nil) -> String? {
         guard let resume else { return nil }
         func usable(_ raw: String?) -> String? {
             guard let raw else { return nil }
@@ -1357,11 +1357,15 @@ final class AgentPaneChat {
         // in `AgentChatNames`.
         if let named = AgentChatNames.name(of: resume.id, kind: kind).map({ AgentAttentionCaption.singleLine($0, limit: 80) }),
            !named.isEmpty { return named }
-        let saved = ([AgentPaneLastChat.load()].compactMap { $0 } + AgentPaneRecentChats.load())
-            .first { $0.sessionID == resume.id && $0.kind == kind && $0.spaceID == nil }
-        if let name = usable(saved?.title) { return name }
+        let record = saved.map { $0[resume.id] } ?? savedRecords(of: kind).first { $0.sessionID == resume.id }
+        if let name = usable(record?.title) { return name }
         guard let listed = usable(resume.title), !AgentChatTitle.isPlaceholder(listed) else { return nil }
         return resume.titleIsMessage ? AgentChatTitle.words(of: listed) : listed
+    }
+
+    /// Aere's own records of an agent's plain chats, the last chat first.
+    static func savedRecords(of kind: AgentPaneAgentKind) -> [AgentPaneLastChat] {
+        ([AgentPaneLastChat.load()].compactMap { $0 } + AgentPaneRecentChats.load()).filter { $0.kind == kind && $0.spaceID == nil }
     }
 
     /// `title` is the name Aere gives an agent's own copy of a folder (`AgentWorktrees.makeCopy`: "claude-code-7763"),
