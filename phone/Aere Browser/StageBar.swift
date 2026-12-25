@@ -523,7 +523,7 @@ private struct MenuFace: View {
     private func line(_ name: String, _ icon: PenIcon) -> some View {
         HStack(spacing: 13) {
             PenMark(icon)
-            Text(name).fontWeight(.bold).lineLimit(2)
+            Text(name).fontWeight(.bold).lineLimit(letters.isAccessibilitySize ? 3 : 2).minimumScaleFactor(0.8)
         }
         .padding(.horizontal, 12)
         .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
