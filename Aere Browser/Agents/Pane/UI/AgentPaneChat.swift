@@ -805,6 +805,7 @@ final class AgentPaneChat {
     static func isThePersons(_ from: String?) -> Bool { from == nil || from?.hasPrefix("your chat with ") == true }
 
     /// (PR agent commands) The line under a start that failed with the person's message: the pane shows Try again by it.
+    nonisolated static let stoppedBeforeItStarted = "Stopped before it started."
     static let unsentNotice = "Your message wasn't sent. It's back in the box below."
 
     /// Keeps the person's words that didn't go (`unsentText`) and says so once.
@@ -1523,11 +1524,17 @@ final class AgentPaneChat {
         // (More than a chat shows: there is nothing to fill in.)
         guard !isWhole || droppedEntries == 0 else { return }
         let told = droppedEntries == 0 ? Array(entries.dropFirst(replayStart ?? 0)) : []
-        if let (rows, from) = copy.join(told, isWhole: isWhole) {
+        let wentOn = !sessionsBefore.isEmpty
+        if let (rows, from) = copy.join(told, isWhole: isWhole, wentOn: wentOn) {
             show(Array(copy.entries.prefix(rows)), then: Array(told.dropFirst(from)))
-        } else if sessionsBefore.isEmpty {
+        }
+        let source = EarlierChats.switchSource + choice.displayName
+        if !wentOn {
             // It couldn't be opened the last time, and nothing was written in the new session.
             await EarlierChats.dropOwnPart(of: projectKey)
+        } else if isWhole, openingNote == nil, !entries.contains(where: { $0.from == source }) {
+            // Only a command was sent since: its agent still doesn't know.
+            openingNote = (BrowserWindowController.handOffNote(for: self, messageFollows: true), source)
         }
     }
 
@@ -1537,6 +1544,8 @@ final class AgentPaneChat {
         dropReplayedEntries()
         restoredEntries = ProjectChatStore.kinds(copy)
         installRestoredEntries()
+        // What the person typed and what they pasted isn't told apart any more.
+        for index in entries.indices { if case .user = entries[index].kind { entries[index].isReplayed = true } }
         for row in later + own {
             appendEntry(row.kind)
             entries[entries.count - 1].from = row.from
@@ -2843,6 +2852,7 @@ final class AgentPaneChat {
         // of chunks were still buffered, so the turn ended mid-answer and the rest landed after "ready".)
         if client.sendsTurnEnded { clientSendsTurnEnded = true }
         Task { [weak self] in
+            var note: (text: String, from: String)?
             do {
                 // (Instant agent switch) The chips may show picks the agent hasn't taken yet (the permission mode, a
                 // model picked while it started): the message waits for them, so it never runs on the agent's defaults.
@@ -2863,6 +2873,7 @@ final class AgentPaneChat {
                     throw AgentChatError.notReady("\(chat.choice.displayName) didn't switch to this chat's mode, so your message wasn't sent. Send it again, or pick a mode first.")
                 }
                 chat.sessionOnDisk = true
+                note = chat.noteOnItsWay
                 chat.noteOnItsWay = nil
                 if chat.standsInFor != nil, let last = chat.unsavedLastChat {
                     chat.unsavedLastChat = nil
@@ -2877,6 +2888,8 @@ final class AgentPaneChat {
                 if reason != .cancelled { await self?.waitForReveal() }
                 self?.turnEnded(reason)
             } catch {
+                // (Some agents say only now that nobody is signed in: they didn't take it.)
+                if let note, case .notSignedIn? = error as? AgentChatError { self?.openingNote = note }
                 await self?.drainEvents(expectTurnEnd: false, turnEndsBefore: turnEndsBefore)
                 self?.turnFailed(error)
             }
@@ -3013,7 +3026,7 @@ final class AgentPaneChat {
             // Not started yet: it leaves the line.
             cancelCount += 1
             releaseSlot()
-            appendEntry(.notice(text: "Stopped before it started.", isProblem: false))
+            appendEntry(.notice(text: Self.stoppedBeforeItStarted, isProblem: false))
             settleQueueAfterTurn(.stopped)
             setPhase(.ready)
             // The thread still waits for what it left in the background.

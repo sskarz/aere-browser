@@ -31,42 +31,81 @@ nonisolated struct ChatCopy: Codable, Equatable, Sendable {
     }
 
     /// How the copy and what the agent told of the chat (`told`) fit together: the copy's first `rows`, then what was told from
-    /// `from` on. Nil: the agent told all of it. It has only the end of a chat that went on in a new session or that it summed
-    /// up, and only the beginning when it didn't get to the end (`isWhole` false).
-    func join(_ told: [AgentPaneEntry], isWhole: Bool) -> (rows: Int, from: Int)? {
-        let asked = entries.indices.compactMap { index in
-            let entry = entries[index]
-            return entry.type == "user" && entry.from == nil ? Self.start(of: entry.text).map { (index: index, words: $0) } : nil
-        }
-        let answered = told.indices.compactMap { index -> (index: Int, words: String)? in
+    /// `from` on. Nil: the agent told all of it.
+    /// `isWhole`: it got to the end. `wentOn`: the chat went on in a new session, so its agent has only what came after that.
+    func join(_ told: [AgentPaneEntry], isWhole: Bool, wentOn: Bool) -> (rows: Int, from: Int)? {
+        let copyOnly = (rows: entries.count, from: told.count)
+        guard isWhole else { return copyOnly }
+        let said = told.indices.compactMap { index -> Message? in
             guard case .user(let text, _) = told[index].kind else { return nil }
-            return Self.start(of: text, limit: 2 * Self.compared).map { (index, $0) }
+            return Message(index, text)
         }
-        func place(of words: String) -> Int? {
-            // (Pages and files that went with a message may stand after it.)
-            answered.last { $0.words == words || $0.words.hasPrefix(words + " ") || words.count >= Self.compared && $0.words.hasPrefix(words) }?.index
+        let mine = entries.indices.compactMap { index -> Message? in
+            guard entries[index].type == "user", entries[index].from == nil else { return nil }
+            // One that was stopped while it waited never got to the agent.
+            if index + 1 < entries.count, entries[index + 1].text == AgentPaneChat.stoppedBeforeItStarted { return nil }
+            return Message(index, entries[index].text)
         }
-        guard isWhole else { return (entries.count, told.count) }
-        guard let first = asked.first else { return told.isEmpty ? (entries.count, 0) : nil }
-        if place(of: first.words) != nil { return nil }
-        for (index, words) in asked.reversed() {
-            guard let same = place(of: words) else { continue }
-            // The last message both have. What was said to it is in the copy, unless Aere ended before it came.
-            if entries[index...].contains(where: { $0.type == "agent" }) || same + 1 >= told.count {
-                return (entries.count, answered.first { $0.index > same }?.index ?? told.count)
-            }
-            return (index + 1, same + 1)
+        if wentOn {
+            // The new session begins with Aere's note.
+            if let note = told.firstIndex(where: { if case .user(let text, _) = $0.kind { EarlierChats.isWholeOpeningNote(text) } else { false } }),
+               case .user(let text, _) = told[note].kind,
+               let begins = entries.lastIndex(where: { $0.type == "user" && Self.plain($0.text) == Self.plain(text) }) { return (begins, note) }
+            return joinAtLastCommon(mine, said, told) ?? (entries.count, 0)
         }
-        return (entries.count, 0)
+        // (Commands: agents tell them in their own ways, or not at all.)
+        let asked = mine.filter { !$0.isCommand }, answered = said.filter { !$0.isCommand }
+        guard let first = asked.first else { return told.isEmpty ? copyOnly : nil }
+        guard let start = answered.first else { return copyOnly }
+        // An agent that summed the chat up has only the end of it.
+        let beginsAt = Self.message(told: start.words, among: asked), isShorter = answered.count < asked.count
+        if beginsAt?.index == first.index { return nil }
+        // (It may tell older ones, which the copy doesn't have any more.)
+        if answered.contains(where: { Self.message(told: $0.words, among: asked)?.index == first.index }) ? !isShorter : beginsAt == nil && !isShorter { return nil }
+        return joinAtLastCommon(asked, answered, told) ?? copyOnly
     }
 
-    private static let compared = 200
+    /// At the last message that both have: what was said to it is told in the agent's own words, if it has them.
+    private func joinAtLastCommon(_ mine: [Message], _ said: [Message], _ told: [AgentPaneEntry]) -> (rows: Int, from: Int)? {
+        for message in mine.reversed() {
+            guard let same = said.last(where: { $0.words == message.words }) ?? said.last(where: { $0.isSame(as: message) }) else { continue }
+            let next = said.first { $0.index > same.index }?.index ?? told.count
+            let isAnswered = told[same.index..<next].contains { if case .agent = $0.kind { true } else { false } }
+            return isAnswered && message.index == mine.last?.index ? (message.index + 1, same.index + 1) : (entries.count, next)
+        }
+        return nil
+    }
 
-    /// How a message of the person's begins, to know it again. Nil: a command, which agents tell in their own ways or not at all.
-    private static func start(of text: String, limit: Int = compared) -> String? {
-        let own = EarlierChats.endOfOpeningNote(in: text).map { text[$0...] } ?? text[...]
-        let words = own.prefix(4 * limit).split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(limit)
-        return words.isEmpty || words.hasPrefix("/") ? nil : String(words)
+    /// How a message of the person's begins, to know it again.
+    private struct Message {
+        var index: Int
+        var words: String
+        var isCommand: Bool { words.hasPrefix("/") }
+
+        init?(_ index: Int, _ text: String) {
+            words = ChatCopy.plain(EarlierChats.endOfOpeningNote(in: text).map { text[$0...] } ?? text[...], limit: 400)
+            guard !words.isEmpty else { return nil }
+            self.index = index
+        }
+
+        /// It is `message` as the agent tells it: the files and pages that went with it may stand right after it.
+        func isSame(as message: Message) -> Bool {
+            guard words != message.words else { return true }
+            guard words.hasPrefix(message.words), let after = words.dropFirst(message.words.count).first else { return false }
+            return !after.isLetter && !after.isNumber
+        }
+    }
+
+    private static func message(told words: String, among all: [Message]) -> Message? {
+        guard let told = Message(0, words) else { return nil }
+        return all.first { $0.words == words } ?? all.filter { told.isSame(as: $0) }.max { $0.words.count < $1.words.count }
+    }
+
+    /// Without what a transcript leaves out or changes: marks that don't show, and how it is spaced.
+    private static func plain(_ text: some StringProtocol, limit: Int = .max) -> String {
+        var shown = String.UnicodeScalarView()
+        shown.append(contentsOf: text.unicodeScalars.lazy.filter { $0.properties.isWhitespace || ![.format, .control].contains($0.properties.generalCategory) })
+        return String(String(shown).split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(limit))
     }
 }
 

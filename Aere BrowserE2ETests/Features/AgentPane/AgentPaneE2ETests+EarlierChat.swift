@@ -306,14 +306,15 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(list.first?.sessionID, chat.agentSessionID)
         XCTAssertEqual(list.first?.earlierSessions, ["cleaned-up"], "deleted with it, if the agent has it after all")
 
-        // Opened again: the agent has only the end of it, Aere all of it.
-        let all = said(chat)
+        // Opened again: the agent has only the end of it, Aere the rest.
+        let note = try XCTUnwrap(chat.entries.compactMap { if case .user(let text, _) = $0.kind, EarlierChats.isNote(text: text) { text } else { nil } }.first)
         panes.closeChat(chat, ask: false)
         ChatCopies.flushNow()
-        rig.launcher.replay[try XCTUnwrap(list.first?.sessionID)] = [("and make it blue", "Blue.")]
+        rig.launcher.replay[try XCTUnwrap(list.first?.sessionID)] = [(note + "\n\nand make it blue", "Blue.")]
         let again = try await open(try XCTUnwrap(list.first), in: panes)
         XCTAssertEqual(again.agentSessionID, list.first?.sessionID)
-        XCTAssertEqual(said(again), all)
+        XCTAssertEqual(said(again), Array(said(chat).prefix(rows.count + 2)) + ["agent: Blue."])
+        XCTAssertNil(again.openingNote, "its agent has it")
 
         // Deleted for good: nothing of it stays.
         AgentChatRemoval.forget([.init(kind: .claude, id: try XCTUnwrap(list.first?.sessionID))], profileID: saved.profileID, askAgents: false, told: [],
@@ -345,14 +346,14 @@ extension AgentPaneE2ETests {
         XCTAssertNil(silent.openingNote, "its agent has the session")
         try await paneSend("and make it blue", controller: controller, window: window)
         _ = await paneWaitTurn(controller)
-        let all = said(silent)
+        XCTAssertEqual(Array(said(silent).prefix(rows.count + 1)), rows + ["person: and make it blue"])
         panes.closeChat(silent, ask: false)
 
         // With one more, written where the agent has its own window.
         rig.launcher.replay[saved.sessionID] = [("and make it blue", "Blue."), ("and round", "Round.")]
         for _ in 0..<2 {
             let ending = try await open(saved, in: panes)
-            XCTAssertEqual(said(ending), all + ["person: and round", "agent: Round."])
+            XCTAssertEqual(said(ending), rows + ["person: and make it blue", "agent: Blue.", "person: and round", "agent: Round."])
             panes.closeChat(ending, ask: false)
         }
     }

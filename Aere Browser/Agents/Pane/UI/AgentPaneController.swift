@@ -3375,6 +3375,7 @@ final class AgentPaneController {
         let typed = pane.composer.string.trimmingCharacters(in: .whitespacesAndNewlines)
         let unsent = failed.takeUnsentText()
         let words = [unsent, typed.isEmpty ? nil : typed].compactMap { $0 }.joined(separator: "\n\n")
+        let picked = chipsOn.contains(.selection) ? pickedSelection : nil
         fillBox(nil)  // (2026-12-22) they go with this chat, and are no other's unsent words
         guard let next = startAgain(failed, words: words, shows: true) else { return refreshChips() }
         // What was written on another device goes first, as a message of its own.
@@ -3383,8 +3384,13 @@ final class AgentPaneController {
             // (Pasted text chips go in as the message's words: not counted as files.)
             let realFiles = next.attachments.pending.filter { !AgentPastedText.goesInline($0) }.count
             let text = words.isEmpty ? (realFiles == 0 ? "" : AgentPaneChat.filesOnlyText(realFiles)) : words
-            // Sent once it is ready (as the person's own message, with the files in its box).
-            _ = next.deliver(text, from: nil)
+            // Sent once it is ready (as the person's own message, with the files in its box, and what they picked on a page).
+            let gathered = browser.map { AgentPaneContext.gather(selection: picked, from: $0, embedded: false) }
+            if let gathered, picked != nil, next.queue(text, context: gathered.blocks, contextNames: gathered.names, delivery: .afterTurn) {
+                (chipsOn, pickedSelection) = ([], nil)
+            } else {
+                _ = next.deliver(text, from: nil)
+            }
         }
         refreshChips()
     }

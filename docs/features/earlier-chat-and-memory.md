@@ -57,8 +57,9 @@ their agent, and went with it: signed out, taken off this Mac, or its session cl
   is deleted with the chat (`AgentPaneLastChat.earlierSessions`), unless it was opened from the agent's History since: there it is a chat of its own
   (`AgentPaneRecentChats.freeKey`).
 - **The agent opens it, but tells only a part** (nothing at all, only what came after a new session or its own summing up, or it stopped half way).
-  `ChatCopy.join` puts the copy and what was told together by the person's messages, so the copy never gets shorter. The first message
-  of the copy among those told means that the agent told everything.
+  `ChatCopy.join` puts the copy and what was told together, so the copy never gets shorter: at the note a new session begins with, or at the last
+  message of the person's that both have. An agent that tells the first message told everything (files, spacing and marks that don't show aside).
+  What the copy shows counts as told again: pasted words aren't the person's own for a memory rule.
 - **A chat that failed, with what was said in it on screen,** takes the next message: it is opened again for it (`takesMessageAgain`).
 - **It goes with its chat** (once Undo is over) **and with its profile,** as does what those chats kept of earlier ones. A profile reads only its
   own folder. Private windows have no agents.

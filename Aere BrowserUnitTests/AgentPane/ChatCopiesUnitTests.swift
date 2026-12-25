@@ -101,8 +101,8 @@ final class ChatCopiesUnitTests: AereUnitTestCase {
     }
 
     /// The copy and what was told, joined; nil: what was told is all of it.
-    private func joined(_ copy: ChatCopy, _ told: [AgentPaneEntry], isWhole: Bool = true) -> [String]? {
-        guard let (rows, from) = copy.join(told, isWhole: isWhole) else { return nil }
+    private func joined(_ copy: ChatCopy, _ told: [AgentPaneEntry], isWhole: Bool = true, wentOn: Bool = false) -> [String]? {
+        guard let (rows, from) = copy.join(told, isWhole: isWhole, wentOn: wentOn) else { return nil }
         return copy.entries.prefix(rows).map(\.text) + told.dropFirst(from).map { entry in
             switch entry.kind {
             case .user(let text, _), .agent(let text): text
@@ -124,18 +124,52 @@ final class ChatCopiesUnitTests: AereUnitTestCase {
         // Only the end: as it is here, and with more.
         XCTAssertEqual(joined(copy, told("> With rain?", "Museums.")), all)
         XCTAssertEqual(joined(copy, told("> With rain?", "Museums.", "> Which?", "Serralves.")), all + ["Which?", "Serralves."])
-        // A new session Aere has nothing of yet.
-        XCTAssertEqual(joined(copy, told("> Which?", "Serralves.")), all + ["Which?", "Serralves."])
-        // Aere ended before the last answer came.
-        let unanswered = ChatCopy(entries: Array(copy.entries.dropLast()))
-        XCTAssertEqual(joined(unanswered, told("> With rain?", "Museums.")), all)
-        XCTAssertEqual(joined(unanswered, told("> With rain?")), Array(all.dropLast()))
-        // A message that only begins alike is another one, and a note that quotes one isn't it.
-        XCTAssertNotNil(joined(copy, told("> Porto?!", "Yes.")))
-        XCTAssertNotNil(joined(copy, told("> \(EarlierChats.noteStart)Trip\" (Codex). Porto? \(EarlierChats.messageFollows)", "> With rain?", "Museums.")))
+        // Aere ended before the last answer came, or while it came.
+        for last in [[], [Entry(type: "agent", text: "Mus")]] {
+            let cut = ChatCopy(entries: copy.entries.dropLast() + last)
+            XCTAssertEqual(joined(cut, told("> With rain?", "Museums.")), all)
+            XCTAssertEqual(joined(cut, told("> With rain?")), cut.entries.map(\.text))
+        }
         // One that begins with a command is known by the first real message.
         let commanded = ChatCopy(entries: [Entry(type: "user", text: "/model")] + copy.entries)
         XCTAssertNil(joined(commanded, told("> Porto?", "Two days.", "> With rain?", "Museums.")))
+    }
+
+    /// (Review) A chat that the agent told in full stays the agent's, however it writes the messages down.
+    func testAWholeChatIsKnownThoughItIsToldInOtherWays() {
+        func chat(_ first: String, _ rest: Entry...) -> ChatCopy {
+            ChatCopy(entries: [Entry(type: "user", text: first), Entry(type: "agent", text: "Yes.")] + rest)
+        }
+        XCTAssertNil(joined(chat("Look at this"), told("> Look at this[@a.txt](file:///a.txt)", "Yes.")))
+        XCTAssertNil(joined(chat("Look\u{200B} at\u{2028}th\u{AD}is"), told("> Look at\nthis", "Yes.")))
+        XCTAssertNil(joined(chat("Look at this"), told("> <page>Porto</page> Look at this", "Yes.")), "not known at all, but there are as many")
+        // The first was stopped while it waited.
+        let stopped = ChatCopy(entries: [Entry(type: "user", text: "Never mind"), Entry(type: "notice", text: AgentPaneChat.stoppedBeforeItStarted)]
+            + chat("Look at this").entries)
+        XCTAssertNil(joined(stopped, told("> Look at this", "Yes.")))
+        // The agent tells more than the copy still has.
+        XCTAssertNil(joined(chat("With rain?"), told("> Porto?", "Two days.", "> With rain?", "Yes.")))
+        // One that sums chats up: the next message only begins as the first one did.
+        let greeting = chat("Hi", Entry(type: "user", text: "Hi again"), Entry(type: "agent", text: "Hello again."))
+        XCTAssertEqual(joined(greeting, told("> Hi again", "Hello again.")), greeting.entries.map(\.text))
+        XCTAssertEqual(joined(greeting, told("> Hi again", "Hello again.", "> More", "More.")), greeting.entries.map(\.text) + ["More", "More."])
+    }
+
+    /// A chat that went on in a new session: its agent never has the beginning, whatever the messages say.
+    func testAChatThatWentOnKeepsItsBeginning() {
+        let note = "\(EarlierChats.noteStart)Hi\" (Claude Code). \(EarlierChats.messageFollows)"
+        let before = [Entry(type: "user", text: "Hi"), Entry(type: "agent", text: "Hello.")]
+        let copy = ChatCopy(entries: before + [Entry(type: "user", text: note, from: "your chat with Claude Code"), Entry(type: "user", text: "Hi"),
+                                               Entry(type: "agent", text: "Hel")])
+        XCTAssertEqual(joined(copy, told("> " + note, "> Hi", "Hello again."), wentOn: true), ["Hi", "Hello.", note, "Hi", "Hello again."])
+        // An agent that doesn't tell the note.
+        XCTAssertEqual(joined(copy, told("> Hi", "Hello again."), wentOn: true), ["Hi", "Hello.", note, "Hi", "Hello again."])
+        // Aere has nothing of the new session yet.
+        XCTAssertEqual(joined(ChatCopy(entries: before), told("> " + note, "> And rain?", "Museums."), wentOn: true), ["Hi", "Hello.", note, "And rain?", "Museums."])
+        // Only a command in it.
+        XCTAssertEqual(joined(ChatCopy(entries: before + [Entry(type: "user", text: "/compact")]), told("> /compact", "Done."), wentOn: true),
+                       ["Hi", "Hello.", "/compact", "Done."])
+        XCTAssertEqual(joined(copy, [], wentOn: true), copy.entries.map(\.text))
     }
 
     /// What a deleted profile's chats kept of earlier ones isn't in its folder, and goes too.
