@@ -5,8 +5,8 @@
 //  What the players of the open pages are doing, for the nightly's playback test (tools/bench/everyday.py): codec, picture size,
 //  dropped frames. A page's own script could tell the test the same, but the test runs on real sites, which it can't change.
 //  Only in Dev builds, and there only in the benchmark's copy (bundle id ending in ".bench") started with
-//  `--bench-video-stats=<file>`; otherwise nothing runs. It reads and never changes a page. It writes no address beyond the host,
-//  and no title.
+//  `--bench-video-stats=<file>`; otherwise nothing runs. It writes no address beyond the host, and no title. The one thing it changes
+//  in a page: with `--bench-video-best`, YouTube's player is asked for its highest quality, as a person picks it in the player's menu.
 //
 
 #if AERE_DEV
@@ -18,6 +18,7 @@ enum VideoStatsLog {
     static let argument = "--bench-video-stats="
     private static var timer: Timer?
     private static var log: FileHandle?
+    private static var best = false
 
     /// Where to write, or nil: not asked for, or not the benchmark's copy.
     static func file(arguments: [String], bundleIdentifier: String) -> URL? {
@@ -33,6 +34,7 @@ enum VideoStatsLog {
                                              attributes: [.posixPermissions: 0o600]),
               let handle = try? FileHandle(forWritingTo: file), (try? handle.seekToEnd()) != nil else { return }
         log = handle
+        best = arguments.contains("--bench-video-best")
         timer = .scheduledTimer(withTimeInterval: 5, repeats: true) { _ in
             MainActor.assumeIsolated { tabs().forEach(read) }
         }
@@ -42,7 +44,7 @@ enum VideoStatsLog {
         guard let page = tab.webView, let host = page.url?.host() else { return }
         guard host == "youtube.com" || host.hasSuffix(".youtube.com") else { return read(tab, page, host, codecs: "") }
         // YouTube's player object exists only in the page's own world: this one value is read there, everything else isn't.
-        page.evaluateJavaScript("String(document.querySelector('#movie_player')?.getStatsForNerds?.()?.codecs ?? '')", in: nil, in: .page) { result in
+        page.evaluateJavaScript(best ? pickBest + codecs : codecs, in: nil, in: .page) { result in
             MainActor.assumeIsolated { read(tab, page, host, codecs: (try? result.get()) as? String ?? "") }
         }
     }
@@ -65,6 +67,15 @@ enum VideoStatsLog {
             }
         }
     }
+
+    private static let codecs = "String(document.querySelector('#movie_player')?.getStatsForNerds?.()?.codecs ?? '')"
+    /// The levels come best first. Asked again whenever the player has gone back to another one, as after an ad.
+    private static let pickBest = """
+        (() => {
+          const player = document.querySelector('#movie_player'), top = player?.getAvailableQualityLevels?.()[0];
+          if (top && top !== 'auto' && player.getPlaybackQuality?.() !== top) player.setPlaybackQualityRange?.(top, top);
+        })();
+        """
 
     /// Every video that has a picture. `hardware` is what macOS says about this codec and size, not a look at the decoder in use.
     /// `pageHz`: how often the page may draw, counted once for a second, the first time a video is seen (it costs some power).

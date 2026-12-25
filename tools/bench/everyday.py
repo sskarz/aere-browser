@@ -112,8 +112,9 @@ def playback_numbers(phases):
                 out[f"{name}: {measure}"] = round(v, 3)
         video = d.get("video")
         if video:
-            out[f"{name}: video"] = video["served"]
-            out[f"{name}: shown"] = ", ".join([video["shown"], *[w for w in ("muted", "miniplayer") if video[w]],
+            # sound and the miniplayer cost power too
+            out[f"{name}: video"] = ", ".join([video["served"], *[w for w in ("muted", "miniplayer") if video[w]]])
+            out[f"{name}: shown"] = ", ".join([video["shown"],
                                                *([f"{video['screenHz']} Hz screen, page drawn {video['pageHz']} times a second"]
                                                  if video.get("screenHz") and video.get("pageHz") else []),
                                                {True: "macOS decodes it in hardware", False: "macOS decodes it in software"}.get(
@@ -160,7 +161,7 @@ def not_comparable(name, new, before):
     if said:
         return ", ".join(said)
     a, b = (side.get(f"{name}: video") for side in (new, before))
-    return f"{a} tonight, {b} before" if a and b and (a != b or "→" in a) else None
+    return f"{a} tonight, {b} before" if (a and b and a != b) or "→" in f"{a}{b}" else None
 
 
 def comparable(key, new, before):
@@ -343,10 +344,12 @@ def playback_notes(new, before, parts):
     return lines + (["Compared without knowing codec and size in both builds (one can't tell): " + "; ".join(blind) + "."] if blind else [])
 
 
-def report(rounds, history, parts=PARTS):
+def report(rounds, history, parts=PARTS, options={}):
     agreed, unsure = compare(rounds, history)
     new, before = rounds[0]
     lines = [f"# Everyday workflows, {time.strftime('%Y-%m-%d')}", ""]
+    if any(options.values()):
+        lines += ["Measured with " + "; ".join(k if v is True else f"{k}: {' '.join(v)}" for k, v in options.items() if v) + ".", ""]
     if any(comparable(k, new, before) for k in new):
         for word, sign in (("Worse", 1), ("Better", -1)):
             hits = [f"{k} {percent(c[0])} and {percent(c[1])}" for k, c in sorted(agreed.items()) if c[0] * sign > 0]
@@ -411,12 +414,18 @@ def self_test_playback():
     assert "## Videos" in text and "news" not in text and "| youtube window: video | vp09 1920x1080 | vp09 1920x1080 |  |  |" in text, text
     assert "Not comparable: youtube full screen (tonight's build: not measured, the earlier build: not measured); youtube other tab" in text, text
 
+    assert "Measured with light mode; launch arguments of the first build: -a b." in report(
+        [(more, fine)], [], ["youtube"], {"light mode": True, "x": False, "launch arguments of the first build": ["-a", "b"]})
+    quiet = dict(fine, **{f"{name}: video": "vp09 1920x1080, muted", f"{name}: chip power": 0.2})
+    assert compare([(quiet, fine)] * 2, []) == ({}, {}), "without sound it is another measurement"
+
     paused, other, changing = run(0.2, fault="it was paused"), run(0.3, "av01 3840x2160"), run(0.6, "vp09 1280x720 → vp09 1920x1080")
     assert paused == {f"{name}: fault": "it was paused"}
     for side, said in ((paused, "tonight's build: it was paused"), (other, "av01 3840x2160 tonight, vp09 1920x1080 before")):
         assert compare([(side, fine)], []) == ({}, {}) and said in report([(side, fine)], [], ["youtube"]), said
         assert "Nothing was compared: no video played alike" in report([(side, fine)], [], ["youtube"])
     assert compare([(changing, dict(changing, **{f"{name}: chip power": 9.0}))], []) == ({}, {}), "nor a size that changed on the way"
+    assert compare([(changing, run(0.9, None))], []) == ({}, {}), "also beside a build that can't say what it played"
     assert compare([(more, fine), (other, fine)], [])[0] == {}, "the second round played something else"
     blind = run(0.6, None)
     assert f"{name}: video" not in blind and f"{name}: dropped frames" not in blind
@@ -504,6 +513,7 @@ def main():
     ap.add_argument("--history", default=os.path.expanduser("~/aere-bench-stash/everyday/history.jsonl"))
     ap.add_argument("--budget-min", type=float, default=65)
     ap.add_argument("--only", choices=["playback"], help="just the videos, for trying a change: read against the history, not added to it")
+    ap.add_argument("--auto-quality", action="store_true", help="with --only: YouTube chooses the quality, as an older build needs it")
     ap.add_argument("--light", action="store_true", help="with --only: the videos in light mode instead of dark")
     ap.add_argument("--new-arg", action="append", default=[], help="with --only: a launch argument for --new alone (repeatable, with =); "
                     "the same app as --before then shows what one setting costs")
@@ -517,15 +527,17 @@ def main():
         with open(os.path.join(a.report, "night.json")) as f:
             night = json.load(f)
         earlier = [n for n in history if n["at"] < night["at"]]
-        print(report([tuple(r) for r in night["rounds"]], same_steps(earlier, night.get("steps", {})), night.get("parts", PARTS)))
+        print(report([tuple(r) for r in night["rounds"]], [] if any(night.get("options", {}).values()) else same_steps(earlier, night.get("steps", {})), night.get("parts", [p for p in PARTS if p not in rw.PLAYBACK]),
+                     night.get("options", {})))
         return 0
     if not a.new or not a.out:
         ap.error("--new and --out are needed")
     for app in filter(None, (a.new, a.before)):
         if not is_bench_app(app):
             ap.error(f"{app}: not a copy from build-bench-app.sh (bundle id {BENCH_ID})")
-    if (a.light or a.new_arg) and not a.only:
-        ap.error("--light and --new-arg need --only playback")
+    options = {"light mode": a.light, "YouTube's own quality": a.auto_quality, "launch arguments of the first build": a.new_arg}
+    if any(options.values()) and not a.only:
+        ap.error("--light, --auto-quality and --new-arg need --only playback")
     if rw.low_power_mode():
         ap.error("Low Power Mode is on: WebKit draws half as often in it")
     for s in STOP:
@@ -535,7 +547,7 @@ def main():
     os.makedirs(out)
     began, builds, steps = time.time(), {"new": a.new, "before": a.before}, steps_now()
     order = [b for b in (("new", "before") if len(history) % 2 else ("before", "new")) if builds[b]]
-    history = [] if a.light or a.new_arg else same_steps(history, steps)
+    history = [] if any(options.values()) else same_steps(history, steps)
     parts = list(rw.PLAYBACK if a.only else PARTS)
 
     def left():
@@ -544,9 +556,10 @@ def main():
     def one_round(n, parts, order):
         got = {"new": {}, "before": {}}
         for i, name in enumerate(order):
-            if left() > (longest(parts) if a.only else PART_MIN):
-                got[name] = measure(builds[name], os.path.join(out, f"round{n}-{name}"), parts, left() / (len(order) - i),
-                                    ["--playback-light"] * a.light + [f"--aere-arg={arg}" for arg in a.new_arg if name == "new"])
+            share = left() / (len(order) - i)
+            if share > (longest(parts) if a.only else PART_MIN):
+                got[name] = measure(builds[name], os.path.join(out, f"round{n}-{name}"), parts, share,
+                                    ["--playback-light"] * a.light + ["--playback-auto-quality"] * a.auto_quality + [f"--aere-arg={arg}" for arg in a.new_arg if name == "new"])
         return got["new"], got["before"]
 
     rounds = [one_round(1, parts, order)]
@@ -557,10 +570,11 @@ def main():
     if again:
         rounds.append(one_round(2, list(dict.fromkeys(map(part, again))), order[::-1]))
     night = {"at": time.strftime("%Y-%m-%dT%H:%M:%S"), "minutes": round((time.time() - began) / 60), "builds": builds, "steps": steps, "parts": parts,
+             "options": options,
              "new": rounds[0][0], "before": rounds[0][1] or None, "rounds": rounds}
     with open(os.path.join(out, "night.json"), "w") as f:
         json.dump(night, f, indent=1)
-    text = report(rounds, history, parts)
+    text = report(rounds, history, parts, options)
     with open(os.path.join(out, "report.md"), "w") as f:
         f.write(text)
     if night["new"] and not a.only:

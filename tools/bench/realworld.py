@@ -2306,7 +2306,8 @@ class RealWorld(bb.Session):
         os.makedirs(os.path.dirname(stats), exist_ok=True)
         given = self.args.aere_arg
         # YouTube follows it, and in the dark it lights the page around the video (ambient mode), which has to be drawn too
-        self.args.aere_arg = ["-AppleInterfaceStyle", "Light" if self.args.playback_light else "Dark", *given, f"--bench-video-stats={stats}"]
+        self.args.aere_arg = ["-AppleInterfaceStyle", "Light" if self.args.playback_light else "Dark", *given, f"--bench-video-stats={stats}",
+                              *["--bench-video-best"] * (not self.args.playback_auto_quality)]
         try:
             root, wid, gid = self.start(name, rec, our_windows)
         finally:
@@ -2325,8 +2326,10 @@ class RealWorld(bb.Session):
                     if step[0] == "measure":
                         self.measure_playback(root, wid, rec, site, step[1], stats)
                     elif step[0] == "start":
-                        if self.picture_moves(rect) is False:
+                        now = latest_video(read_stats(stats), video_host(site), time.time())
+                        if now["paused"] if now else not self.picture_moves(rect):
                             self.run_steps(root, wid, [step[1]], rect, rec)
+                        self.wait_for_ad(stats, video_host(site))
                     else:
                         self.run_steps(root, wid, [step], rect, rec)
             except Exception as e:      # noqa: BLE001 — the other site can still be measured
@@ -2334,6 +2337,12 @@ class RealWorld(bb.Session):
                 for _, state in (s for s in PLAYBACK[site] if s[0] == "measure"):
                     phases.setdefault(f"{site} {state}", {"error": repr(e)[:200]})
         return root
+
+    def wait_for_ad(self, stats, host):
+        for _ in range(12):
+            time.sleep(5)       # the next line is written within that
+            if not (latest_video(read_stats(stats), host, time.time()) or {}).get("ad"):
+                return
 
     def measure_playback(self, root, wid, rec, site, state, stats):
         key, full, span = f"{site} {state}", state == "full screen", []
@@ -2351,11 +2360,12 @@ class RealWorld(bb.Session):
             self.final_frame(wid, rec, f"r{rec['round']}-{key.replace(' ', '-')}")
         if rec["phases"][key].get("error"):
             return
-        host = urllib.parse.urlparse(PLAYBACK[site][0][1]).hostname.removeprefix("www.")
         lines = read_stats(stats)
-        video = rec["phases"][key]["video"] = what_played(lines, host, state, *span)
+        video = rec["phases"][key]["video"] = what_played(lines, video_host(site), state, *span)
         if self.full_screen(root) != full:
             video.setdefault("fault", "not in full screen" if full else "still in full screen")
+        elif lines is None and site == "youtube" and not self.args.playback_auto_quality:
+            video["fault"] = "this build can't choose YouTube's highest quality (compare it with --auto-quality)"
         elif lines is None:     # behind another tab there is no picture to look at: what the video did before that counts
             before = [d.get("video", {}).get("fault") for k, d in rec["phases"].items() if k.startswith(site)]
             if "the picture stood still" in before if state == "other tab" else self.picture_moves() is False:
@@ -2731,6 +2741,16 @@ def read_stats(path):
     return [d for d in lines if isinstance(d, dict)]
 
 
+def video_host(site):
+    return urllib.parse.urlparse(PLAYBACK[site][0][1]).hostname.removeprefix("www.")
+
+
+def latest_video(lines, host, now):
+    """The biggest video of `host` in the newest lines, or None: no build that says it, or nothing within the last two reads."""
+    fresh = [d for d in lines or [] if now - 11 <= d.get("time", 0) and ("." + d["host"]).endswith("." + host)]
+    return max(fresh, key=lambda d: (d["time"], d["shownWidth"] * d["shownHeight"]), default=None)
+
+
 def what_played(lines, host, state, begin, end):
     """What the biggest video of `host` did from begin to end, with a `fault` when that wasn't playing in `state`. {}: unknown."""
     if lines is None:
@@ -2818,7 +2838,7 @@ def ardia_values(runs):
         if r.get("suite") == "video" and not r.get("error"):
             spans["video"] = r
         for ph, d in spans.items():
-            if d.get("error") or not d.get("powerSamples") or d.get("front") is False or d.get("stillHidden") is False:
+            if phase_fault(d):
                 continue
             if d.get("powerAboveIdleW") is not None:
                 add(f"power-{ph}", b, round(d["powerAboveIdleW"] * 1000))
@@ -3123,6 +3143,8 @@ def self_test_playback(expect):
     expect("the biggest video counts", what_played(lines() + preview, "youtube.com", "window", 100, 145), good)
     expect("the end of the span counts, not later", what_played(lines() + lines(paused=True)[-1:], "youtube.com", "window", 100, 139), good
            | {"frames": 2100, "dropped": 7})
+    expect("now", [latest_video(got, "youtube.com", now) for got, now in (
+        (lines() + preview, 141), (lines(), 152), (None, 141), ([{"started": True}], 141), (lines(host="other.org"), 141))], [lines()[-1]] + [None] * 4)
     expect("not playing", [fault(lines(paused=True)), fault(lines(ad=True)), fault([dict(d, at=7) for d in lines()]), fault([]),
                            fault([{"started": True}]), fault(lines(host="notyoutube.com"))],
            ["it was paused", "an ad played", "it played 0 of 40 s"] + ["no video in the page"] * 3)
@@ -3323,6 +3345,7 @@ if __name__ == "__main__":
     ap.add_argument("--workflows", default="",
                     help="everyday: the nightly's set; or names (comma-separated) of either set")
     ap.add_argument("--playback", default=",".join(PLAYBACK), help="playback: only these sites")
+    ap.add_argument("--playback-auto-quality", action="store_true", help="playback: leave YouTube's quality to YouTube, not at its highest")
     ap.add_argument("--playback-light", action="store_true", help="playback: in light mode (YouTube has no glow around the video there)")
     ap.add_argument("--video-seconds", type=int, default=360)
     ap.add_argument("--tabs-idle", type=int, default=300)

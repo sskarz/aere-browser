@@ -23,7 +23,7 @@ One launch, first left idle for 30 s, then each video for 45 s in each state, af
 | Video | States | Why this one |
 |---|---|---|
 | Internet Archive, Big Buck Bunny (the site's own player page) | window, full screen | one fixed H.264 file for everyone, no sign-in, no ads |
-| YouTube watch page, a 4K nature video | window, full screen, another tab in front | what people watch; mostly VP9 or AV1 |
+| YouTube watch page, a 4K nature video | window, full screen, another tab in front | what people watch, at the highest quality it offers; mostly VP9 or AV1 |
 
 The page is in dark mode, where YouTube lights the page around the video (its ambient mode) and that has to be drawn too. With another tab in front Aere floats a video that has sound in its miniplayer, as it does for a person.
 
@@ -35,13 +35,15 @@ The page is in dark mode, where YouTube lights the page around the video (its am
   screen's refresh rate and how often the page may draw (counted once, before measuring). "In hardware" is what macOS says about that codec and
   size, not a look at the decoder; a lot of `CPU, sound and decoder` says otherwise.
 - **Invalid:** paused, an ad, no video (consent page, error), less than 80 % played, not in the state it should be in.
-- **Not comparable:** codec or served size differ between the builds, or changed while measuring. A build older than the switch can't
+- **Not comparable:** codec, served size, sound or the miniplayer differ between the builds, or changed while measuring. A build older than the switch can't
   say what it played: the report names it, compares its power anyway, and only checks that the picture moved (not in another tab).
-- **Not pinned:** YouTube's codec and quality. It picks them by the player's size, which is the same for both builds, and the network. Also
-  not pinned: ads, whether YouTube starts muted, and the display's resolution and refresh rate: a 120 Hz screen costs more than a 60 Hz one.
+- **Pinned:** the bench copy asks YouTube's player for its highest quality (`--bench-video-best`). An older build can't, so its YouTube
+  part counts only with `--auto-quality`, where YouTube picks by the player's size and the network for both.
+- **Not pinned:** YouTube's codec, ads (it waits up to a minute for one to end), whether YouTube starts muted, and the display's resolution and refresh rate: a 120 Hz screen costs more than a 60 Hz one.
 
 Only the videos, about 14 minutes for two builds and up to 15 more to measure differences again: add `--only playback` to the command below.
-Such a run is read against the history but not added to it, so trying out changes doesn't blur what is usual. `--light` runs it in light mode.
+Such a run is read against the history but not added to it, so trying out changes doesn't blur what is usual. `--light` runs it in light mode,
+`--auto-quality` with the quality YouTube picks: beside a normal run it shows what the quality itself costs.
 What one setting costs: give the same copy as `--new` and `--before`, and the setting to the first, for example
 `--new-arg=-aere.rendering.matchDisplayRefreshRate --new-arg="<false/>"` (a value from the command line has to be a property list, lesson 270).
 
