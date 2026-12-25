@@ -190,8 +190,8 @@ final class RemoteJoinGuide: NSObject, NSTextFieldDelegate {
         let isUpdate = RemoteMachines.shared.list.contains { $0.isLinux == true && $0.address == linux.address }
         var parts: [any SettingsMeasured] = [RemoteGuideText(isUpdate ? "Put the newest Aere on \(linux.name)?" : "Put Aere on \(linux.name)?", .title)]
         parts += isUpdate ? [RemoteGuideText("Your projects and chats there stay. Agents that work now finish first.")] : [
-            RemoteGuideText("It runs Linux. Aere can put a small program into your own folder there. Your agents then work on it, also while this Mac is asleep."),
-            RemoteGuideText("It needs no administrator. Only devices you allow can use it, over your own SSH."),
+            RemoteGuideText("A small program goes into your own folder there."),
+            RemoteGuideText("Only devices you allow can use it, over your own SSH."),
         ]
         if let problem { parts.append(RemoteGuideText(problem, .problem, identifier: "aere.guide.join.problem")) }
         view.show(parts, buttons: [button("Start Over", "other", #selector(startOverPressed), primary: false),
@@ -404,10 +404,8 @@ final class RemoteJoinGuide: NSObject, NSTextFieldDelegate {
         let name = link?.name ?? ""
         if link?.machine.isLinux == true || linux != nil { return showDoneOnLinux(name) }
         let count = link?.projects?.count ?? 0
-        let projects = link?.projects != nil && count == 0 ? "It has no projects yet. Make one there and it shows up in your sidebar here."
-            : "Its projects are in your sidebar now, on the Agents side."
-        view.show([RemoteGuideText("\(name) is ready", .title, identifier: "aere.guide.join.done"), RemoteGuideText(projects),
-                   RemoteGuideText("Close this laptop whenever you like. \(name) keeps working.")], close: "Done")
+        let projects = link?.projects != nil && count == 0 ? "It has no projects yet." : "Its projects are in your sidebar, on the Agents side."
+        view.show([RemoteGuideText("\(name) is ready", .title, identifier: "aere.guide.join.done"), RemoteGuideText(projects)], close: "Done")
     }
 
     private func showDoneOnLinux(_ name: String) {
@@ -416,9 +414,8 @@ final class RemoteJoinGuide: NSObject, NSTextFieldDelegate {
         let hasAgent = link?.looksForAgents == true || link?.agents.map { !$0.isEmpty } ?? true
         let isWaiting = hasInstalled && RemoteLinuxInstaller.isOld(link?.linuxProgram)
         view.show([RemoteGuideText("\(name) is ready", .title, identifier: "aere.guide.join.done")] + (isWaiting ? [RemoteGuideText(Self.takesOver)] : []) + [
-            hasAgent ? RemoteGuideText("Make a project of a folder there. It shows in your sidebar, on the Agents side.")
+            hasAgent ? RemoteGuideText("Close this laptop whenever you like. \(name) keeps working.")
                 : RemoteGuideText("Aere sees no agent there yet. Install Claude Code, Codex or another one on \(name) and sign in to it there.", .problem, identifier: "aere.guide.join.noAgent"),
-            RemoteGuideText("Close this laptop whenever you like. \(name) keeps working."),
         ], buttons: [hasAgent ? button("New Project\u{2026}", "newProject", #selector(newProjectPressed)) : button("Look Again", "lookAgain", #selector(lookAgainPressed))], close: "Done")
     }
 

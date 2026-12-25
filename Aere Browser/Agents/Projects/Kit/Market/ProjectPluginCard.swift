@@ -37,7 +37,7 @@ final class ProjectPluginCard: OverlayCardView {
     private let document = FlippedView()
     private var lines: [(heading: NSTextField?, text: NSTextField)] = []
     private(set) var keyBoxes: [(name: String, label: NSTextField, box: ScribbleFieldBox, use: NSTextField)] = []
-    private let keyHint = ScribbleLabels.body("Kept in your Keychain, for this project only. It stays out of your chats and the project’s folder.", size: 11.5)
+    private let keyHint = ScribbleLabels.body("Kept in your Keychain, for this project only.", size: 11.5)
     let statusLabel = ScribbleLabels.body("", size: 12.5)
     let pageButton: ProjectTextLinkButton
     let scriptsButton = ProjectTextLinkButton(title: "See what it runs", identifier: "aere.pluginCard.scripts", size: 11.5)

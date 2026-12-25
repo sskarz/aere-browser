@@ -24,9 +24,9 @@ messaging, certificate handling, private-window storage and the Sparkle wiring h
 | AG-2 | Medium | A trailing-dot host (`checkout.stripe.com.`) slipped past agent hard blocks | Patched, test added |
 | SC-1 | Medium | `update-appcast.sh` could run a planted `sign_update` from shared `/tmp` and hand it the Sparkle key | Patched (owner / mode / symlink checks) |
 | SC-2 | Medium | Release and Dev builds reused fixed `/tmp` build folders another account could pre-seed | Patched (dmg, install-dev, e2e and bench scripts) |
-| SC-3 | Medium | The Sparkle private key sits as a plain file in the home folder | Partly patched (script refuses loose permissions); **owner action: keep it in the Keychain and delete the file** |
-| AG-6 | Medium | Agent adapters' npm dependencies aren't lock-pinned; Aere's `node_modules/.bin` is first on the agent's PATH | Flagged (needs per-agent lockfiles and a product call on PATH order) |
-| DA-1 | Medium | Backups (7 daily, 4 weekly, `Replaced-*`) keep history and notes after Clear History / profile deletion | Partly patched: `Replaced-*` folders go after 30 days; scrubbing or deleting backups on Clear History needs a product decision |
+| SC-3 | Medium | The Sparkle private key sits as a plain file in the home folder | Patched 2026-12-24: releases sign from the Mini's Keychain, the file is deleted |
+| AG-6 | Medium | Agent adapters' npm dependencies aren't lock-pinned; Aere's `node_modules/.bin` is first on the agent's PATH | Versions patched 2026-12-24: `npm install --before` the review day (`AgentAdapterInstaller.packagesReviewed`); PATH order stays |
+| DA-1 | Medium | Backups (7 daily, 4 weekly, `Replaced-*`) keep history and notes after Clear History / profile deletion | Patched 2026-12-24 for history: Clear History and Forget This Site reach the backups and `Replaced-*` (`BackupHistory.swift`), which go after 30 days. A deleted profile and deleted notes stay in the backups until they are rotated out |
 | SC-4 | Low | Sparkle's `SUVerifyUpdateBeforeExtraction` was off | Patched (`Info.plist`); signed feed left for later |
 | BR-2 | Low | The `aere` helper sent its key to whatever listened at the socket path | Patched (`getpeereid` owner check) |
 | EX-6 | Low | Extension-triggered permission cards could be answered by an instant Return | Patched (press guard; the install card unchanged) |
@@ -41,7 +41,7 @@ messaging, certificate handling, private-window storage and the Sparkle wiring h
 | BR-3 | Low | Unverified or denied MCP clients can hold all 16 bridge slots | Flagged |
 | EX-4 | Low | Optional-only shimmed APIs usable without a grant | Flagged |
 | EX-5 | Low | Filter-list regexes run on the main thread (UI freeze with a hostile list) | Patched 2026-12-24 (20 ms a match, then the pattern is dropped; lesson 2414) |
-| EN-5 | Low | Downloads start without a gesture, including from iframes | Flagged (policy / UX call; EN-4 removes most risk) |
+| EN-5 | Low | Downloads start without a gesture, including from iframes | Patched 2026-12-24: one a page starts by itself asks first (`PageDownloadStarts`) |
 | AG-7 | Low–Medium (unconfirmed) | Page could move an iframe under the pointer between hit-test and click | Flagged (needs a run on a Mac) |
 | Info | Info | BR-4/5/6, AG-8/9/10, EN-7/8/9, EX-7, JS-2/3/4, SC-7/8 | See the per-area notes below |
 

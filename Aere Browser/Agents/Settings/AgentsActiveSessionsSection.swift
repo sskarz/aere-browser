@@ -45,11 +45,7 @@ final class AgentsActiveSessionsSection: AgentsSectionView {
 
     private var rows: [Row] = []
     private let keyed = KeyedItemList(markIdentifier: "aere.settings.agents.sessionFocusMark")
-    let emptyLabel = ScribbleLabels.body("No agent is connected right now.", size: 12, swatch: .settingsInkSecondary)
-    let noteLabel = ScribbleLabels.body("Run lets an agent execute its own JavaScript in its tabs (it can then press or fill "
-                                        + "anything on a site it may act on). It can attach files from its upload "
-                                        + "folders without asking; for any other file you are asked. Both end with the session.",
-                                        size: 12, swatch: .settingsInkSecondary)
+    let emptyLabel = ScribbleLabels.body("No agent is connected.", size: 12, swatch: .settingsInkSecondary)
     let problem = ScribbleBanner(identifier: "aere.settings.agents.sessionProblem")
     let runCard: AgentsInlineCardView
     /// The session the open run card asks about.
@@ -63,12 +59,10 @@ final class AgentsActiveSessionsSection: AgentsSectionView {
                                        secondaryTitle: "Cancel")
         super.init(title: "Running now", identifier: "aere.settings.agents.activeSessions")
         ScribbleLabels.identify(emptyLabel, "aere.settings.agents.activeSessionsEmpty")
-        ScribbleLabels.identify(noteLabel, "aere.settings.agents.activeSessionsNote")
         AgentsLayout.wrap(emptyLabel)
-        AgentsLayout.wrap(noteLabel)
         runCard.onPrimary = { [weak self] in self?.allowRun() }
         runCard.onSecondary = { [weak self] in self?.cancelRun() }
-        [noteLabel, emptyLabel, problem, runCard].forEach(addSubview)
+        [emptyLabel, problem, runCard].forEach(addSubview)
         observer = NotificationCenter.default.addObserver(forName: AgentSessionDirectory.didChangeNotification, object: nil,
                                                           queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.render() }
@@ -276,9 +270,6 @@ final class AgentsActiveSessionsSection: AgentsSectionView {
     private func plan(width: CGFloat, apply: Bool) -> CGFloat {
         var y: CGFloat = 0
         y += headerBlock(width: width, apply: apply)
-        let noteHeight = AgentsLayout.height(of: noteLabel, width: width)
-        if apply { noteLabel.frame = NSRect(x: 0, y: y, width: width, height: noteHeight) }
-        y += noteHeight + 8
         if !emptyLabel.isHidden {
             let height = AgentsLayout.height(of: emptyLabel, width: width)
             if apply { emptyLabel.frame = NSRect(x: 0, y: y, width: width, height: height) }

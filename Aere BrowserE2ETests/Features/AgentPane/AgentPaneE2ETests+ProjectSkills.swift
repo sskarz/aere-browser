@@ -110,7 +110,7 @@ extension AgentPaneE2ETests {
         controller.refreshProjectDesk()
         window.layoutIfNeeded()
         let context = controller.projectDesk.threadsPanel.context
-        XCTAssertEqual(context.noSkillsLine?.hasPrefix("Nothing yet. A skill is a folder"), true)
+        XCTAssertEqual(context.noSkillsLine, "No skills yet.")
 
         // + Add: a folder that isn't a skill says so; one that is gets a row.
         let bare = try makeSkill("bare", in: base, description: nil), good = try makeSkill("release-post", in: base)

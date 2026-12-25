@@ -107,14 +107,14 @@ final class BugReportCard: OverlayCardView {
 
     static func intro(for kind: BugReport.Kind, canSend: Bool) -> String {
         let what = switch kind {
-        case .crash: "Aere closed by itself last time. A report helps get it fixed."
-        case .problem: "Aere kept running, but part of it failed. A report helps get it fixed."
-        case .manual: "Tell the Aere team what went wrong."
+        case .crash: "Aere closed by itself last time."
+        case .problem: "Part of Aere stopped working."
+        case .manual: ""
         }
         let how = canSend
-            ? "It becomes a public issue on Aere's GitHub page. You don't need an account. Nothing personal is sent: no sites, tabs, files or chats."
-            : "It opens as a new issue on Aere's GitHub page, ready to post. Nothing personal is in it: no sites, tabs, files or chats."
-        return "\(what) \(how)"
+            ? "It becomes a public issue on GitHub, without your sites, tabs, files or chats."
+            : "It opens as a public issue on GitHub, without your sites, tabs, files or chats."
+        return what.isEmpty ? how : "\(what) \(how)"
     }
 
     /// What the person typed.

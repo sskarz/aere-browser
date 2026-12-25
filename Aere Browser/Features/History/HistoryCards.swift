@@ -231,7 +231,7 @@ final class HistoryCard: OverlayCardView {
         }))
         if entries.isEmpty, let loadedQuery {
             emptyLabel.stringValue = loadedQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? "No history yet. Pages you visit show up here."
+                ? "No history yet."
                 : "Nothing in your history matches “\(loadedQuery)”."
             emptyLabel.setAccessibilityValue(emptyLabel.stringValue)
         }
@@ -428,10 +428,10 @@ final class ClearBrowsingDataCard: OverlayCardView {
         self.showsAgentActivity = showsAgentActivity ?? AgentDataHooks.showsOption
         super.init(identifier: "aere.clearDataCard", title: "Clear Browsing Data")
         rangePicker.menuProvider = { [weak self] in self?.rangeMenu() ?? NSMenu() }
-        let texts = [("Browsing history", "Pages in History and the Command Bar, closed tabs"),
+        let texts = [("Browsing history", "Closed tabs too"),
                      ("Cookies and site data", "Signs you out of most sites"),
-                     ("Cached files", "Pages may load more slowly next time"),
-                     ("Agent activity log", "What agents did in Aere (Settings ▸ Agents)")]
+                     ("Cached files", ""),
+                     ("Agent activity log", "")]
         for (toggle, text) in zip(toggles, texts) {
             toggle.target = self
             toggle.action = #selector(toggled)
@@ -490,10 +490,11 @@ final class ClearBrowsingDataCard: OverlayCardView {
     }
 
     private let width: CGFloat = 360
-    private let toggleRowHeight: CGFloat = 42
+    /// A row with nothing under its name is a line shorter.
+    private func rowHeight(_ detail: NSTextField) -> CGFloat { detail.stringValue.isEmpty ? 30 : 42 }
 
     override func preferredSize(maxWidth: CGFloat) -> NSSize {
-        let h = 16 + titleLabel.fittingSize.height + 14 + 34 + 12 + CGFloat(toggles.count) * toggleRowHeight + 14 + 36 + Self.padding
+        let h = 16 + titleLabel.fittingSize.height + 14 + 34 + 12 + toggleLabels.reduce(0) { $0 + rowHeight($1.detail) } + 14 + 36 + Self.padding
             + AereTheme.shadowOffset + 2
         return NSSize(width: min(width, maxWidth), height: h)
     }
@@ -511,8 +512,9 @@ final class ClearBrowsingDataCard: OverlayCardView {
         for (toggle, labels) in zip(toggles, toggleLabels) {
             toggle.frame = NSRect(x: r.minX - 3, y: y + 2, width: 24, height: 24)
             labels.title.frame = NSRect(x: r.minX + 28, y: y + 3, width: r.width - 28, height: 18)
+            labels.detail.isHidden = labels.detail.stringValue.isEmpty
             labels.detail.frame = NSRect(x: r.minX + 28, y: y + 21, width: r.width - 28, height: 16)
-            y += toggleRowHeight
+            y += rowHeight(labels.detail)
         }
         y += 14
         let clear = clearButton.intrinsicContentSize, cancel = cancelButton.intrinsicContentSize

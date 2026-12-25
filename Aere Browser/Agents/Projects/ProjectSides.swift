@@ -322,7 +322,6 @@ final class ProjectDeskView: FlippedDrawnView {
     var columnOwner: String? {
         didSet { if columnOwner != oldValue { heading.stringValue = "PAGES \(columnOwner?.uppercased() ?? "IT") OPENED" } }
     }
-    private let note = ScribbleLabels.body("Click one to see it. They also sit in Agent tabs on the Tabs side.", size: 11)
     private(set) var tabRows: [ProjectTabRowView] = []
     /// (Agent experience PR A) A project's page: the 56 pt header across the chat, and the right panel (Threads,
     /// Context) whose tab row shares the header's band (design.md "The project page").
@@ -397,11 +396,8 @@ final class ProjectDeskView: FlippedDrawnView {
         super.init(frame: frameRect)
         ScribbleLabels.identify(self, "aere.project.desk", label: "Thread")
         autoresizingMask = [.width, .height]
-        note.lineBreakMode = .byWordWrapping
-        note.maximumNumberOfLines = 3
-        note.cell?.wraps = true
         ScribbleLabels.identify(column, "aere.project.deskTabs", label: "Pages it opened")
-        [heading, note].forEach(column.addSubview)
+        column.addSubview(heading)
         addSubview(column)
         [header, archivedStrip, threadsPanel].forEach(addSubview)
         refreshVisibility()
@@ -554,7 +550,6 @@ final class ProjectDeskView: FlippedDrawnView {
             row.frame = NSRect(x: 6, y: y, width: columnWidth - 14, height: ProjectSectionView.tabHeight + 4)
             y += ProjectSectionView.tabHeight + 6
         }
-        note.frame = NSRect(x: 12, y: y + 6, width: columnWidth - 24, height: 44)
     }
 
     override func draw(_ dirtyRect: NSRect) {

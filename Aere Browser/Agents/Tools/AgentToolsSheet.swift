@@ -218,7 +218,7 @@ final class AgentToolsSheetController: NSObject {
         open.canChooseFiles = false
         open.allowsMultipleSelection = false
         open.prompt = "Show This Project"
-        open.message = "Pick a project folder to see its own servers and skills too."
+        open.message = "Pick a project folder."
         open.beginSheetModal(for: window) { [weak self] response in
             guard response == .OK, let url = open.url else { return }
             self?.project = url
@@ -580,10 +580,10 @@ final class AgentToolsSheetView: FlippedDrawnView, NSTextFieldDelegate {
         guard let controller else { return }
         let name = controller.agentName
         if let project = controller.project {
-            projectLabel.stringValue = "Project: \(project.lastPathComponent) · what \(name) uses there and everywhere."
+            projectLabel.stringValue = "Project: \(project.lastPathComponent)"
             projectButton.title = "Another project…"
         } else {
-            projectLabel.stringValue = "What \(name) uses everywhere. Pick a project to see its own servers and skills too."
+            projectLabel.stringValue = "Every project"
             projectButton.title = "Choose a project…"
         }
         projectButton.invalidateIntrinsicContentSize()
@@ -659,7 +659,7 @@ final class AgentToolsSheetView: FlippedDrawnView, NSTextFieldDelegate {
     private func renderSkillRows(_ controller: AgentToolsSheetController) {
         skillRows.forEach { $0.removeFromSuperview() }
         let name = controller.agentName
-        skillsNote.stringValue = controller.skills.isEmpty ? "\(name) has no skills yet. A skill is a folder with a SKILL.md that teaches the agent a task." : ""
+        skillsNote.stringValue = controller.skills.isEmpty ? "No skills yet." : ""
         skillRows = controller.skills.map { skill in
             let folderName = skill.folder.lastPathComponent
             let row = KeyedItemView(itemID: skill.id, kind: "skill")
@@ -735,7 +735,7 @@ final class AgentToolsSheetView: FlippedDrawnView, NSTextFieldDelegate {
             previewLabel.stringValue = preview.runs + "\n" + preview.command
             previewLabel.expose(value: preview.command)
         } else {
-            previewLabel.stringValue = "Type a name and the command it runs (or its address) to see exactly what \(controller.agentName) will run."
+            previewLabel.stringValue = ""
             previewLabel.expose(value: "")
         }
         confirmAddButton.isEnabled = !controller.busy

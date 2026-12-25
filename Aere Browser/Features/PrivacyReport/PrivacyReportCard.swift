@@ -57,8 +57,7 @@ final class PrivacyReportCard: OverlayCardView {
         totalLabel.stringValue = "No report in private windows"
         totalLabel.reportValue = "0"
         summaryLabel.stringValue = ""
-        emptyLabel.stringValue = "Private windows keep no Privacy Report. Trackers are still blocked here; nothing about "
-            + "the sites you visit is written down."
+        emptyLabel.stringValue = "Trackers are still blocked here."
         emptyLabel.isHidden = false
         bars.isHidden = true
         relayout()
@@ -73,11 +72,10 @@ final class PrivacyReportCard: OverlayCardView {
         let trackers = summary.trackers.count
         let sites = summary.sites.count
         summaryLabel.stringValue = total == 0 ? ""
-            : "\(trackers) \(trackers == 1 ? "tracker was" : "different trackers were") kept from following you across "
-                + "\(sites) \(sites == 1 ? "site" : "sites")."
+            : "\(trackers) \(trackers == 1 ? "tracker" : "trackers") on \(sites) \(sites == 1 ? "site" : "sites")"
         summaryLabel.reportValue = String(trackers)
-        emptyLabel.stringValue = "Trackers the content blocker stops on the sites you visit show up here for 30 days."
-        emptyLabel.isHidden = total != 0
+        emptyLabel.stringValue = ""
+        emptyLabel.isHidden = true
         bars.isHidden = false
         bars.days = summary.days.map(\.count)
         bars.setAccessibilityValue(summary.days.map { String($0.count) }.joined(separator: ","))

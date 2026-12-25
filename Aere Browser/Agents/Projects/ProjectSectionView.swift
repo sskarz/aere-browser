@@ -63,13 +63,18 @@ final class ProjectSectionView: FlippedView {
     private(set) var thisMacHeading: MachineHeadingView?
     private let chatsLabel = ProjectSectionView.smallCaps("CHATS")
     private let chatsEmpty = ScribbleLabels.body("Chats outside projects show up here.", size: 11.5)
-    private let projectsEmpty = ScribbleLabels.body("Group work by project: a name and its folders.", size: 11.5)
+    private let projectsEmpty = ScribbleLabels.body("No projects yet.", size: 11.5)
     /// (Beta 34 fix) No key beside it: it showed ⌘N, which opens a new window (ManagedItems gap "New chat ⌘N" label).
     let newChatRow = AgentsSideRowView(leading: .plus, title: "New chat", identifier: "aere.agents.newChat")
     let newProjectButton = ScribbleIconButton(glyph: .plus, identifier: "aere.agents.newProject", label: "New Project")
     let answerCard = ProjectAnswerCard()
     private(set) var projectRows: [AgentsSideRowView] = []
-    private(set) var chatRows: [AgentsSideRowView] = []
+    /// The Chats rows there are, by their place in the model: only those in view and a few around them, since every chat is listed
+    /// however old (`fillChats`).
+    private var chatViews: [Int: AgentsSideRowView] = [:]
+    var chatRows: [AgentsSideRowView] { chatViews.sorted { $0.key < $1.key }.map(\.value) }
+    /// Where the first Chats row stands (nil: not laid out since the rows were made anew).
+    private var chatsTop: CGFloat?
     private(set) var archivedRow: AgentsSideRowView?
     /// (Your Machines) For each other Mac: its heading, then the rows of its projects and its chats.
     private(set) var machineViews: [(heading: MachineHeadingView, rows: [AgentsSideRowView])] = []
@@ -130,7 +135,7 @@ final class ProjectSectionView: FlippedView {
         let moves = settles && model?.side == self.model?.side
         waiting = nil
         guard model != self.model else { return }
-        if let model, model.side == self.model?.side, chatRows.contains(where: \.isRenaming) {
+        if let model, model.side == self.model?.side, chatViews.values.contains(where: \.isRenaming) {
             waiting = model
             return
         }
@@ -140,6 +145,7 @@ final class ProjectSectionView: FlippedView {
             || model?.machines != self.model?.machines
         // The rows on screen are still the old model's: known by what they stood for in it.
         let before = moves && rebuildsRows ? places : []
+        let earlier = before.isEmpty ? [] : self.model.map { Self.placeIDs($0) } ?? []
         self.model = model
         isHidden = model == nil
         guard let model else {
@@ -149,7 +155,9 @@ final class ProjectSectionView: FlippedView {
         sideSwitch.apply(side: model.side, attention: model.waitingCount)
         answerCard.apply(model.side == .tabs ? model.attention : nil)
         let answers = !answerCard.isHidden
-        let moving = moves && rebuildsRows ? InkPlaces(before, in: self, next: Self.placeIDs(model), earlier: motion) : nil
+        // Chats out of view have no row: the same list as before is no change of places.
+        let next = moves && rebuildsRows ? Self.placeIDs(model) : []
+        let moving = moves && rebuildsRows ? InkPlaces(before, in: self, next: next == earlier ? before.map(\.id) : next, earlier: motion) : nil
         if rebuildsRows { rebuild() }
         needsLayout = true
         guard moves, moving != nil || (model.side == .tabs && !answers && model.attention != nil) else { return }
@@ -176,7 +184,7 @@ final class ProjectSectionView: FlippedView {
             for (chat, row) in zip(machine.chats, views.rows.dropFirst(machine.projects.count)) { places.append(("machine \(machine.id) chat \(chat.id)", row)) }
         }
         places.append(("chats", chatsLabel))
-        for (chat, row) in zip(model.chats, chatRows) { places.append(("chat \(chat.key)", row)) }
+        for (index, row) in chatViews.sorted(by: { $0.key < $1.key }) { places.append(("chat \(model.chats[index].key)", row)) }
         return places
     }
 
@@ -215,7 +223,7 @@ final class ProjectSectionView: FlippedView {
         let row: AgentsSideRowView?
         switch target {
         case .project(let id): row = model?.projects.firstIndex { $0.id == id }.flatMap { projectRows.indices.contains($0) ? projectRows[$0] : nil }
-        case .chat(let key): row = model?.chats.firstIndex { $0.key == key }.flatMap { chatRows.indices.contains($0) ? chatRows[$0] : nil }
+        case .chat(let key): row = model?.chats.firstIndex { $0.key == key }.map(chatRow(at:))
         case .item, .space, .extensionAction: row = nil
         }
         return row
@@ -269,11 +277,12 @@ final class ProjectSectionView: FlippedView {
         machineViews = []
         thisMacHeading?.removeFromSuperview()
         thisMacHeading = nil
-        (projectRows as [NSView] + chatRows).forEach { $0.removeFromSuperview() }
+        (projectRows + chatViews.values).forEach { $0.removeFromSuperview() }
         archivedRow?.removeFromSuperview()
         archivedRow = nil
         projectRows = []
-        chatRows = []
+        chatViews = [:]
+        chatsTop = nil
         // (Flip side) The Tabs side lists no threads: they live on the Agents side.
         guard let model, model.side == .agents else {
             needsLayout = true
@@ -302,25 +311,70 @@ final class ProjectSectionView: FlippedView {
             archivedRow = row
         }
         rebuildMachines(model.machines)
-        for (index, chat) in model.chats.enumerated() {
-            let row = AgentsSideRowView(leading: .agent(chat.kind), title: chat.title, detail: AgentsSideRowView.ago(chat.at),
-                                        badge: chat.needsYou ? 1 : 0, isSelected: chat.isSelected,
-                                        identifier: "aere.agents.chat.\(index)")
-            row.onSelect = { [weak self] in self?.onOpenChat?(chat) }
-            row.menuProvider = { [weak self, weak row] in
-                guard let row else { return nil }
-                return self?.chatMenu?(chat, row)
-            }
-            let key = chat.key
-            row.keysProvider = { [weak self] in self?.keys?(.chat(key)) ?? ItemRowKeys() }
-            row.onRenameEnd = { [weak self] in
-                guard let self, let waiting = self.waiting else { return }
-                self.apply(waiting)
-            }
-            addSubview(row)
-            chatRows.append(row)
-        }
         needsLayout = true
+    }
+
+    // MARK: Chats rows, made as they come into view
+
+    private static let chatStep = AgentsSideRowView.height + 2
+
+    private func chatFrame(_ index: Int, top: CGFloat, width: CGFloat) -> NSRect {
+        NSRect(x: 0, y: top + CGFloat(index) * Self.chatStep, width: width, height: AgentsSideRowView.height)
+    }
+
+    /// Makes the rows in view and those up to `margin` above and below. Rows once made stay until the list changes.
+    private func fillChats(around margin: CGFloat, width: CGFloat) {
+        guard let top = chatsTop, let count = model?.chats.count, count > 0 else { return }
+        var wanted = 0..<count
+        if let clip = enclosingScrollView?.contentView {
+            let seen = convert(clip.bounds, from: clip)
+            let first = Int(max(0, seen.minY - margin - top) / Self.chatStep), last = Int(max(0, seen.maxY + margin - top) / Self.chatStep)
+            wanted = min(first, count)..<min(last + 1, count)
+        }
+        for index in wanted where chatViews[index] == nil { makeChatRow(index).frame = chatFrame(index, top: top, width: width) }
+    }
+
+    /// The row of a chat, made now when it isn't in view (the keyboard and menus go to any of them).
+    private func chatRow(at index: Int) -> AgentsSideRowView {
+        if let row = chatViews[index] { return row }
+        if chatsTop == nil { layout(width: bounds.width) }
+        if let row = chatViews[index] { return row }
+        let row = makeChatRow(index)
+        row.frame = chatFrame(index, top: chatsTop ?? 0, width: bounds.width)
+        return row
+    }
+
+    private func makeChatRow(_ index: Int) -> AgentsSideRowView {
+        let chat = model!.chats[index], key = chat.key
+        let row = AgentsSideRowView(leading: .agent(chat.kind), title: chat.title, detail: AgentsSideRowView.ago(chat.at),
+                                    badge: chat.needsYou ? 1 : 0, isSelected: chat.isSelected,
+                                    identifier: "aere.agents.chat.\(index)")
+        row.onSelect = { [weak self] in self?.onOpenChat?(chat) }
+        row.menuProvider = { [weak self, weak row] in
+            guard let row else { return nil }
+            return self?.chatMenu?(chat, row)
+        }
+        row.keysProvider = { [weak self] in self?.keys?(.chat(key)) ?? ItemRowKeys() }
+        row.onRenameEnd = { [weak self] in
+            guard let self, let waiting = self.waiting else { return }
+            self.apply(waiting)
+        }
+        addSubview(row)
+        chatViews[index] = row
+        return row
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        NotificationCenter.default.removeObserver(self, name: NSView.boundsDidChangeNotification, object: nil)
+        guard window != nil, let clip = enclosingScrollView?.contentView else { return }
+        clip.postsBoundsChangedNotifications = true
+        NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: clip)
+    }
+
+    @objc private func scrolled(_ note: Notification) {
+        guard model?.side == .agents, let clip = note.object as? NSView else { return }
+        fillChats(around: clip.bounds.height, width: bounds.width)
     }
 
     @discardableResult
@@ -386,11 +440,11 @@ final class ProjectSectionView: FlippedView {
             chatsEmpty.frame = NSRect(x: 4, y: y, width: width - 8, height: 16)
             y += 22
         }
-        for row in chatRows {
-            row.frame = NSRect(x: 0, y: y, width: width, height: AgentsSideRowView.height)
-            y += AgentsSideRowView.height + 2
-        }
+        chatsTop = y
+        for (index, row) in chatViews { row.frame = chatFrame(index, top: y, width: width) }
+        y += CGFloat(model.chats.count) * Self.chatStep
         preferredHeight = y
+        fillChats(around: 8 * Self.chatStep, width: width)
         return y
     }
 

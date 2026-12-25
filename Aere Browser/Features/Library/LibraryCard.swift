@@ -11,12 +11,11 @@
 //    Artifacts), each a 22 pt Scribble glyph
 //    over a small label; a red hand-drawn loop round the chosen one; the back arrow at the bottom closes
 //    (`aere.library.close`).
-//  - RIGHT the pane: a big title (21 pt heavy) with a short red ink wave under it, a one-line subtitle, History's filter
+//  - RIGHT the pane: a big title (21 pt heavy) with a short red ink wave under it, History's filter
 //    (Everything / Tabs put away / Pages visited, `aere.library.historyFilter.<raw>`), a search field
 //    ("Search <Section>…", `aere.librarySearchField`, filters the section), the list (`aere.libraryList`: rows
 //    `aere.libraryRow.<section>.<id>`, headings `aere.library.header.<slug>`), the Captures detail pane
-//    (`aere.libraryCaptureDetail`) and a footer line (`aere.libraryNotice`; Downloads: "Click to open · drag a file
-//    anywhere", Open folder `aere.library.openDownloadsFolder`, Clear `aere.library.clearDownloads`).
+//    (`aere.libraryCaptureDetail`) and a footer line (`aere.libraryNotice`; Downloads: Open folder `aere.library.openDownloadsFolder`, Clear `aere.library.clearDownloads`).
 //
 //  Sections:
 //  - Downloads: a file-type tag, the name, "size · Done · time", grouped Today / Earlier. A click on a finished row opens
@@ -175,7 +174,6 @@ final class LibraryCard: OverlayCardView {
     let rail = LibraryRailView()
     private(set) var tabs: [LibrarySection: LibraryTabButton] = [:]
     let list = LibraryListView(identifier: "aere.libraryList")
-    private let subtitleLabel = ScribbleLabels.body("", size: 12, swatch: .inkSecondary, weight: .medium)
     let wave = InkLayerView()
     private(set) var waveShape: CAShapeLayer!
     let historyFilter = LibraryFilterControl()
@@ -262,7 +260,6 @@ final class LibraryCard: OverlayCardView {
         titleLabel.font = AereTheme.nsBodyFont(size: 21, weight: .heavy)
         titleLabel.textColor = AereTheme.Swatch.ink.nsColor
         ScribbleLabels.identify(titleLabel, "aere.library.title")
-        ScribbleLabels.identify(subtitleLabel, "aere.library.subtitle")
         searchBox.field.delegate = self
         var railTabs: [LibraryTabButton] = []
         for section in sections {
@@ -310,7 +307,7 @@ final class LibraryCard: OverlayCardView {
         createButton = .make("", identifier: "aere.library.new", target: self, action: #selector(createPressed))
         createButton.titleSize = 11.5
         [detailPicture, detailTitle, detailInfo, copyButton, easelButton, revealButton, pageButton, deleteButton].forEach(detailBox.addSubview)
-        [rail, wave, subtitleLabel, historyFilter, searchBox, list, emptyLabel, detailBox, noticeLabel, openFolderLink,
+        [rail, wave, historyFilter, searchBox, list, emptyLabel, detailBox, noticeLabel, openFolderLink,
          clearDownloadsLink, clearArchiveLink, createButton].forEach(addSubview)
         tabs[self.section]?.isChosen = true
         applySectionChrome()
@@ -520,27 +517,14 @@ final class LibraryCard: OverlayCardView {
 
     func setNotice(_ text: String) {
         noticeText = text
-        noticeLabel.stringValue = text.isEmpty ? footerHint : text
+        noticeLabel.stringValue = text
         noticeLabel.setAccessibilityValue(text)
         noticeLabel.toolTip = noticeLabel.stringValue
     }
 
-    /// The footer's quiet line when there is no notice.
-    private var footerHint: String {
-        switch section {
-        case .downloads: "Click to open · drag a file anywhere"
-        case .history: "Click a page to open it in a new tab"
-        case .readingList: "Click a page to read it"
-        case .highlights: "Click a highlight to see it on its page"
-        case .notes, .easels, .artifacts: "Click to open"
-        case .captures: "Click a capture to see it larger"
-        }
-    }
-
-    /// Title, subtitle, search placeholder, filter and footer for the chosen section.
+    /// Title, search placeholder, filter and footer for the chosen section.
     private func applySectionChrome() {
         titleLabel.stringValue = section.title
-        subtitleLabel.stringValue = isPrivate && section == .downloads ? "Files saved from this private window" : section.subtitle
         let placeholder = "Search \(section.title)…"
         searchBox.field.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [
             .font: AereTheme.nsBodyFont(size: 14), .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor,
@@ -584,7 +568,7 @@ final class LibraryCard: OverlayCardView {
             if !searchWords.isEmpty, content.total(section) > 0 {
                 emptyLabel.stringValue = "Nothing in \(section.title) matches “\(typed)”."
             } else if section == .history, filter == .away {
-                emptyLabel.stringValue = "No tabs put away. Today tabs you leave alone, and closed Sketchbooks and Notes, move here."
+                emptyLabel.stringValue = "No tabs put away."
             } else {
                 emptyLabel.stringValue = section.emptyMessage
                 // (Review) Not known to be empty before the stored lists are in: no "No … yet" that a capture then replaces,
@@ -1166,8 +1150,7 @@ final class LibraryCard: OverlayCardView {
         CATransaction.setDisableActions(true)
         waveShape.path = Self.wavePath(in: wave.bounds, seed: AereTheme.seed(for: "aere.library.wave.\(section.rawValue)"))
         CATransaction.commit()
-        subtitleLabel.frame = NSRect(x: pane.minX, y: waveRect.maxY + 4, width: pane.width, height: 17)
-        var y = subtitleLabel.frame.maxY + 12
+        var y = waveRect.maxY + 14
         if !historyFilter.isHidden {
             historyFilter.frame = NSRect(x: pane.minX, y: y, width: pane.width, height: 30)
             y += 30 + 10

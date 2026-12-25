@@ -127,7 +127,7 @@ enum RemoteHostActions {
         if case .live(let chat) = RemoteHostChats.find(record.key) { return write(text, to: chat) }
         let name = AereAgent(kind: record.kind).displayName
         guard pane.canOpen(record.kind) else { return "\(name) isn't set up on that Mac any more." }
-        guard let chat = pane.reopenProjectChat(record, shows: false) else { return full }
+        guard let chat = pane.reopenProjectChat(record, shows: false) else { return couldNotStart }
         chat.wokenForMessage = true  // if its agent can't start, it goes back to sleep
         guard chat.deliver(text, from: nil) else {
             pane.closeChat(chat, ask: false, reselect: false)
@@ -148,11 +148,11 @@ enum RemoteHostActions {
         guard let picked else { return "No agent is ready on that Mac. Set one up there first." }
         guard let place = ProjectCoordinator.workplace(for: project) else { return "This project's folder can't be found on that Mac." }
         let start = AgentProjectStart(spaceID: project.id, isCoordinator: true, firstMessage: (text, nil))
-        return pane.startChat(picked, workplace: place, project: start, shows: false) == nil ? full : nil
+        return pane.startChat(picked, workplace: place, project: start, shows: false) == nil ? couldNotStart : nil
     }
 
     static let noWindow = "Aere has no window open on that Mac."
-    static let full = "The window there has all the chats it can hold. Close one on that Mac."
+    static let couldNotStart = "The chat couldn't be started on that Mac."
 
     /// The window a chat of `project` starts in: where the project's other chats are, else one of its profile, else any.
     /// With no window open one is opened (the person asked for this from afar).
@@ -161,12 +161,8 @@ enum RemoteHostActions {
         let app = AereAppController.shared
         let panes = app.browserControllers.filter { !$0.isIncognito && $0.window != nil }.map(\.agentPaneController)
         let profile = project.flatMap(AereProjects.project)?.profileID ?? app.currentBrowser?.currentSpace.profileID
-        let hasRoom = panes.filter { $0.chats.count < AgentPaneController.maxChats }
-        for list in [hasRoom, panes] {
-            if let found = list.first(where: { project != nil && $0.chats.contains { $0.projectSpaceID == project } })
-                ?? list.first(where: { $0.browser?.currentSpace.profileID == profile }) ?? list.first { return found }
-        }
-        return app.openBrowserWindow()?.agentPaneController
+        return panes.first(where: { project != nil && $0.chats.contains { $0.projectSpaceID == project } })
+            ?? panes.first(where: { $0.browser?.currentSpace.profileID == profile }) ?? panes.first ?? app.openBrowserWindow()?.agentPaneController
     }
 
     // MARK: Aere's cards

@@ -76,7 +76,7 @@ final class AirTrafficCard: OverlayCardView {
     private(set) var addButton: ScribbleNSButton!
     let errorBanner = ScribbleBanner(identifier: "aere.atcErrorBanner")
     private let rulesCaption = ScribbleLabels.body("Rules — the first match wins", size: 11, weight: .semibold)
-    private let emptyLabel = ScribbleLabels.body("No rules yet: every link opens in the fallback.", size: 12)
+    private let emptyLabel = ScribbleLabels.body("No rules yet.", size: 12)
     private let list = FlippedView()
     /// (M7) The rule list scrolls inside the card (it used to grow the card past the window, cutting off the
     /// fallback picker), and at most `maxVisibleRows` rows are built, so 10 000 rules open instantly.
@@ -90,7 +90,7 @@ final class AirTrafficCard: OverlayCardView {
     let fallbackPicker = ScribbleMenuButton(identifier: "aere.atcFallbackPicker", title: "Paper Plane ▾")
     /// (M15b) "Also route links clicked inside Aere".
     let inAppLinksToggle: ScribbleToggle
-    private let inAppLinksLabel = ScribbleLabels.body("Also route links clicked inside Aere (new-tab links to another site)",
+    private let inAppLinksLabel = ScribbleLabels.body("Also for links clicked inside Aere",
                                                       size: 12, swatch: .ink, weight: .medium)
 
     private(set) var kind: ATCMatchKind = .host

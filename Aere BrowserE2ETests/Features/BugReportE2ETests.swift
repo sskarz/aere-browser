@@ -68,7 +68,7 @@ final class BugReportE2ETests: AereE2ETestCase {
         XCTAssertTrue(offered)
         let card = try XCTUnwrap(card(in: window))
         XCTAssertEqual(card.titleLabel.stringValue, "Aere quit unexpectedly")
-        XCTAssertTrue(card.introLabel.stringValue.contains("You don't need an account"))
+        XCTAssertTrue(card.introLabel.stringValue.contains("public issue on GitHub"))
         XCTAssertTrue(card.detailsScroll.isHidden, "What's sent starts folded")
         XCTAssertTrue(driver.pressElement(identifier: "aere.bugReport.details", in: window))
         XCTAssertFalse(card.detailsScroll.isHidden)

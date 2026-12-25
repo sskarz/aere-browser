@@ -19,7 +19,7 @@
 //    - Folders (`aere.context.folders`): "Folders" with "+ Add" at the right; a row per folder (`ProjectFolderRowView`:
 //      folder glyph, name, parent path, "Own copy per thread" or "Threads share this folder" (2026-12-18), `···` with Show in
 //      Finder, the own-copy choice and Remove from Project; a missing folder says "Can't find this folder" and offers
-//      Locate…). No folders: "No folders. Threads work in a scratch folder of their own." and "+ Add a folder". A folder
+//      Locate…). No folders: "No folders yet." and "+ Add a folder". A folder
 //      dropped anywhere on the tab is added.
 //    - Models (`aere.context.models`, 2026-12-22): the coordinator's model and the threads' (`ProjectModelsView`).
 //    - Allowed without asking (`aere.context.allowed`): the rules made with "Always allow in this project", each with ×
@@ -153,8 +153,7 @@ final class ProjectContextView: FlippedDrawnView {
     private let instructionsHeading = ProjectContextView.heading("Instructions")
     let editInstructionsButton = ProjectTextLinkButton(title: "Edit", identifier: "aere.context.instructions.edit", size: 14, isQuiet: true)
     let instructionsRow = ProjectInstructionsRowView()
-    private let noInstructions = ScribbleLabels.body("Nothing yet. Write what every chat in this project should know, and each "
-                                                     + "agent gets it word for word.", size: 14)
+    private let noInstructions = ScribbleLabels.body("What every chat here should know.", size: 14)
     let writeInstructionsButton = ProjectTextLinkButton(title: "Write instructions", identifier: "aere.context.instructions.write", size: 14, isQuiet: true)
     private let pluginsSection = FlippedView()
     private let pluginsHeading = ProjectContextView.heading("From the marketplace")
@@ -166,32 +165,29 @@ final class ProjectContextView: FlippedDrawnView {
     let addToolButton = ProjectTextLinkButton(title: "+ Add", identifier: "aere.context.tools.add", size: 14, isQuiet: true)
     private(set) var toolRows: [ProjectToolRowView] = []
     private let noTools = ScribbleLabels.body(ProjectContextView.noToolsWords, size: 14)
-    private static let noToolsWords = "Nothing yet. Add a tool, like Discord or a calendar, from your agents’ marketplaces or your own. "
-        + "Only this project’s chats use it."
+    private static let noToolsWords = "No tools yet."
     let sharedTools = ProjectSharedToolsBox()
     private let skillsSection = FlippedView()
     private let skillsHeading = ProjectContextView.heading("Skills")
     let addSkillButton = ProjectTextLinkButton(title: "+ Add", identifier: "aere.context.skills.add", size: 14, isQuiet: true)
     private(set) var skillRows: [ProjectSkillRowView] = []
-    private let noSkills = ScribbleLabels.body("Nothing yet. A skill is a folder with a SKILL.md that teaches agents a task. "
-                                               + "Only this project’s chats use the ones here.", size: 14)
+    private let noSkills = ScribbleLabels.body("No skills yet.", size: 14)
     private let foldersSection = FlippedView()
     private let foldersHeading = ProjectContextView.heading("Folders")
     let addFolderButton = ProjectTextLinkButton(title: "+ Add", identifier: "aere.context.addFolder", size: 14, isQuiet: true)
     private(set) var folderRows: [ProjectFolderRowView] = []
-    private let noFolders = ScribbleLabels.body("No folders. Threads work in a scratch folder of their own.", size: 14)
+    private let noFolders = ScribbleLabels.body("No folders yet.", size: 14)
     let addFirstFolderButton = ProjectTextLinkButton(title: "+ Add a folder", identifier: "aere.context.addFirstFolder", size: 14, isQuiet: true)
     let modelsSection = ProjectModelsView(frame: .zero)
     private let allowedSection = FlippedView()
     private let allowedHeading = ProjectContextView.heading("Allowed without asking")
     private(set) var allowedRows: [ProjectAllowedRowView] = []
-    private let noAllowed = ScribbleLabels.body("Nothing yet. Threads ask before they act.", size: 14)
+    private let noAllowed = ScribbleLabels.body("Threads ask before they act.", size: 14)
     private let memorySection = FlippedView()
     private let memoryHeading = ProjectContextView.heading("Memory")
     let newNoteButton = ProjectTextLinkButton(title: "+ New note", identifier: "aere.context.memory.new", size: 14, isQuiet: true)
     private(set) var memoryRows: [ProjectMemoryRowView] = []
-    private let noMemory = ScribbleLabels.body("Nothing yet. Agents save what later chats need here: your decisions, "
-                                               + "preferences and facts about the project.", size: 14)
+    private let noMemory = ScribbleLabels.body("No notes yet.", size: 14)
     let forgetMemoryButton = ProjectTextLinkButton(title: "Forget this project's memory…", identifier: "aere.context.memory.forget", size: 13)
     private let tidyLabel = ScribbleLabels.body("", size: 13)
     let tidyNowButton = ProjectTextLinkButton(title: "Tidy now", identifier: "aere.context.memory.tidyNow", size: 13)
@@ -587,8 +583,8 @@ final class ProjectContextView: FlippedDrawnView {
         addFolderButton.frame = NSRect(x: inner - addWidth, y: sy, width: addWidth, height: 22)
         sy += Self.headingHeight
         if model.folders.isEmpty {
-            noFolders.frame = NSRect(x: 0, y: sy, width: inner, height: 38)
-            sy += 40
+            noFolders.frame = NSRect(x: 0, y: sy, width: inner, height: 20)
+            sy += 24
             addFirstFolderButton.frame = NSRect(x: 0, y: sy, width: addFirstFolderButton.preferredWidth, height: 22)
             sy += 26
         }
@@ -611,8 +607,8 @@ final class ProjectContextView: FlippedDrawnView {
         allowedHeading.frame = NSRect(x: 0, y: sy, width: inner, height: 22)
         sy += Self.headingHeight
         if model.allowed.isEmpty {
-            noAllowed.frame = NSRect(x: 0, y: sy, width: inner, height: 34)
-            sy += 34
+            noAllowed.frame = NSRect(x: 0, y: sy, width: inner, height: 20)
+            sy += 20
         }
         for row in allowedRows {
             row.frame = NSRect(x: -6, y: sy, width: inner + 12, height: 34)

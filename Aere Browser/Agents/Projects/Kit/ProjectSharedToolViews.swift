@@ -150,7 +150,7 @@ final class ProjectSharedToolsBox: FlippedDrawnView {
         case .closed: ""
         case .loading: "Looking at what your agents have…"
         case .open(let found):
-            [found.tools.isEmpty ? "None of your agents has a tool of its own." : "These are in every chat, unless you turn one off here.",
+            [found.tools.isEmpty ? "None." : "",
              found.unread.isEmpty ? "" : "Aere couldn’t read \(ProjectSharedTools.names(found.unread))’s settings."].filter { !$0.isEmpty }.joined(separator: " ")
         }
         needsLayout = true
@@ -257,7 +257,6 @@ final class ProjectAddToolCard: OverlayCardView {
     private(set) var rows: [ProjectMovableToolRowView] = []
     private let newHeading = ProjectContextView.heading("Something new")
     private(set) var newButton: ScribbleNSButton!
-    private let newHint = ScribbleLabels.body("A command that runs on this Mac, or a web address.", size: 11.5)
     private(set) var cancelButton: ScribbleNSButton!
     private(set) var isMoving = false
 
@@ -281,7 +280,7 @@ final class ProjectAddToolCard: OverlayCardView {
         scroll.autohidesScrollers = true
         scroll.scrollerStyle = .overlay
         scroll.documentView = list
-        [subtitle, newHeading, newButton, newHint, haveHeading, note, scroll, cancelButton].forEach(addSubview)
+        [subtitle, newHeading, newButton, haveHeading, note, scroll, cancelButton].forEach(addSubview)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -294,8 +293,7 @@ final class ProjectAddToolCard: OverlayCardView {
             return row
         }
         let unread = found.unread.isEmpty ? "" : " Aere couldn’t read \(ProjectSharedTools.names(found.unread))’s settings."
-        note.stringValue = (found.tools.isEmpty ? "None of your agents has a tool of its own."
-            : "Moving one takes it out of the agents’ own settings, so your other chats stop loading it. You can move it back.") + unread
+        note.stringValue = (found.tools.isEmpty ? "None." : "Your other chats stop having what you move.") + unread
         resized()
     }
 
@@ -342,7 +340,7 @@ final class ProjectAddToolCard: OverlayCardView {
     override func preferredSize(maxWidth: CGFloat) -> NSSize {
         let width = min(480, maxWidth), inner = width - AereTheme.shadowOffset - 2 - 2 * Self.padding
         let h = 16 + titleLabel.fittingSize.height + 14 + 24 + 26 + min(Self.mostListHeight, rowsHeight(inner)) + noteHeight(inner) + 18
-            + 26 + 40 + 24 + 40 + Self.padding + AereTheme.shadowOffset + 2
+            + 26 + 40 + 8 + 40 + Self.padding + AereTheme.shadowOffset + 2
         return NSSize(width: width, height: h)
     }
 
@@ -371,8 +369,7 @@ final class ProjectAddToolCard: OverlayCardView {
         y += 26
         let new = newButton.intrinsicContentSize, cancel = cancelButton.intrinsicContentSize
         newButton.frame = NSRect(x: r.minX, y: y, width: new.width, height: new.height)
-        newHint.frame = NSRect(x: r.minX, y: y + 40, width: r.width, height: 16)
-        y += 64
+        y += 48
         cancelButton.frame = NSRect(x: r.maxX - cancel.width, y: y, width: cancel.width, height: cancel.height)
     }
 }
