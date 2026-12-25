@@ -44,6 +44,8 @@ final class CuePerchView: CueStageView {
     static let happyLength: TimeInterval = 2.4
     static let sleepsAfter: TimeInterval = 8
     private static let duckLength: TimeInterval = 0.15
+    /// How long he waits for a new chat's box: longer than it takes in the first pane after a launch.
+    private static let boxWait: TimeInterval = 1.5
     private static let blinkEvery: TimeInterval = 4.2
     /// Behind the edge, out of sight.
     private static let under: CGFloat = -28
@@ -54,6 +56,7 @@ final class CuePerchView: CueStageView {
     private var agentMood = Mood.rest
     private var isHappy = false
     private var isDucked = false
+    private var waitsForBox = false
     private var chat: AnyHashable?
     private var stoodFor: AnyHashable?
     private var lastFinish: Date?
@@ -130,18 +133,21 @@ final class CuePerchView: CueStageView {
         // A new chat is without its box for a moment, until its agent is there: he waits for it. (Also in a pane that is only
         // about to slide in, and where he fades instead of moving.)
         let waits = isLifted && new.isWhole && isOnStage
+        let boxCame = waitsForBox && !new.isWhole
         if isMoved || old?.isWhole != new.isWhole {
             if swaps || isLifted { figure.rise(to: Self.under, feel: nil) }
             // (Whole, he still comes from behind his foot line and sinks behind it.)
             figure.cut(at: new.isWhole ? 16 : 3)
             figure.stand(at: new.point, scale: new.scale, feel: isLifted ? nil : feel)
         }
-        if swaps || waits {
-            isDucked = waits || !isMoved
+        if swaps || waits || boxCame {
+            isDucked = waits || boxCame || !isMoved
+            waitsForBox = waits
             cancel(.comeUp)
             if isDucked {
-                plan(.comeUp, in: Self.duckLength) { cue in
+                plan(.comeUp, in: waits ? Self.boxWait : Self.duckLength) { cue in
                     cue.isDucked = false
+                    cue.waitsForBox = false
                     cue.pose()
                     cue.figure.blink()
                 }
@@ -157,6 +163,7 @@ final class CuePerchView: CueStageView {
         if isDucked {
             cancel(.comeUp)
             isDucked = false
+            waitsForBox = false
             pose()
         }
         figure.arrive()
