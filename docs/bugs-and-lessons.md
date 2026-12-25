@@ -4182,7 +4182,7 @@ Three areas (shell, privacy, system) plus the Lead's shared-file work. Details: 
 - #1185 Generated passwords only fit a field if the page's own regular expression says so; the native side cannot evaluate `pattern`, so the script receives several candidates and picks the first all fields accept.
 - #1186 A bare media document is exempt from the autoplay policy in WebKit (real-site run); test autoplay with elements in pages.
 - #1187 The suggestions card's `SavedLogin` row model is reused for the strong-password row through a marker user name that never reaches the store; every consumer (`PasswordSuggestionKind.row`, `choosePasswordSuggestion`) checks `isStrongPasswordRow`.
-- #1188 A decision-time side effect (`ForceDark.prepare` sets appearance and bake) needs an undo on every path that does NOT commit: cancel, download, failure. Guard with a generation so a late failure of an old load never undoes a newer decision's look.
+- #1188 A decision-time side effect (`PageLook.prepare` sets appearance and bake) needs an undo on every path that does NOT commit: cancel, download, failure. Guard with a generation so a late failure of an old load never undoes a newer decision's look.
 - #1189 `<meta name="color-scheme">` is not visible in the computed `color-scheme` of WebKit; read the tag, and only call the canvas dark when `prefers-color-scheme: dark` matches in the page.
 - #1190 A page restored from the history cache keeps its script state; per-site state changed meanwhile must be re-sent at `didCommit` of a back / forward navigation.
 - #1191 `XCTUnwrap` records its failure even inside `try?`: never wrap a helper that unwraps in `try?` to "maybe click"; capture the point first.
@@ -6704,6 +6704,15 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** Each side's place is kept while the Space stays the same, and only the Tabs side scrolls to the selected tab. Another Space's chats start at the top.
 - **Verification:** `testTheChatListKeepsItsPlaceWhileTabsAreInFront`.
 - **Lesson:** Two lists in one scroll view need a place each.
+
+### 2428. Back to a dark site showed it white (2026-12-24)
+- **Area:** Light and dark pages, back and forward
+- **Symptom:** With Aere in Light, one site was set to dark. After a visit to another site, Back showed it white. The other way round, a page left dark could come back dark in Light.
+- **Root Cause:** WebKit keeps a page in its history cache as it was last drawn. Adaptive Dark Mode is a switch of the web view: turned off for the next site and on again for the way back, it changes while the page isn't there, and the page isn't drawn again for it.
+- **Files / Symbols:** `PageLook.didCommit`, `PageLook.State.switchedAdaptive`.
+- **Fix / Mitigation:** When a back or forward page commits in a tab whose switch has changed since it had a page, the switch goes to and fro once more. Other tabs are left alone, so they can't flash.
+- **Verification:** `testBackForwardAndHibernationRestoreTheLookOfEachSite`; both directions by hand in a virtual Mac.
+- **Lesson:** A setting of the web view changed during a navigation reaches the page that leaves, not the one that comes back from the cache. Apply it again once that page is there (see also 1190).
 
 ### 2430. A Mac in the list that couldn't be pressed (2026-12-24)
 - **Area:** Settings ▸ Your Machines

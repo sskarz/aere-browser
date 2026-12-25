@@ -60,8 +60,11 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
 
     private func luminance(_ c: (r: Double, g: Double, b: Double)) -> Double { 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b }
 
-    private func mode(of tab: BrowserTabHandle) async throws -> String? {
-        await (tab as? WebKitTab)?.evaluateInAereWorld("return window.__aereDark ? window.__aereDark.mode : 'none'") as? String
+    /// Whether the page is drawn dark: its ground at the bottom right, where the pages here have nothing.
+    private func isDark(_ tab: BrowserTabHandle) async -> Bool {
+        guard let bitmap = try? await bitmap(of: tab),
+              let color = driver.srgbColor(in: bitmap, x: bitmap.pixelsWide - 12, y: bitmap.pixelsHigh - 12) else { return false }
+        return luminance((Double(color.redComponent), Double(color.greenComponent), Double(color.blueComponent))) < 0.3
     }
 
     /// The id the Site Settings card gives the dark switch (the column's raw value now, camelCase once the https stream's fix lands).
@@ -93,8 +96,8 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         // The switch in Site Settings darkens the open page at once (no reload) and keeps the photo red.
         let token = try await loadToken(of: tab)
         try await clickDarkToggle(in: try browser)
-        let darkened = await waitUntilAsync(timeout: 5) { (try? await self.mode(of: tab)) == "filter" }
-        XCTAssertTrue(darkened, "No page dark scheme: the filter look")
+        let darkened = await waitUntilAsync(timeout: 5) { await self.isDark(tab) }
+        XCTAssertTrue(darkened, "A page without a dark look turns")
         var tokenAfter = try await loadToken(of: tab)
         XCTAssertEqual(tokenAfter, token, "Switching it on doesn't reload the page")
         try await Task.sleep(for: .milliseconds(300))
@@ -109,8 +112,8 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         // Only this site: the same page on another origin stays light.
         try browser.selectTab(id: other.id)
         _ = await waitUntil { (try? self.webView(of: other).window) != nil }
-        let otherMode = try await mode(of: other)
-        XCTAssertEqual(otherMode, "none")
+        let otherMode = await isDark(other)
+        XCTAssertFalse(otherMode)
         let otherWhite = luminance(try await pixel(of: "#h", in: other))
         XCTAssertGreaterThan(otherWhite, 0.8, "Another site is untouched")
         try browser.selectTab(id: tab.id)
@@ -121,7 +124,7 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         registerPages()
         tab = try await openTabAndWait(url)
         _ = await waitUntil { (try? self.webView(of: tab).window) != nil }
-        let reopened = await waitUntilAsync(timeout: 5) { (try? await self.mode(of: tab)) == "filter" }
+        let reopened = await waitUntilAsync(timeout: 5) { await self.isDark(tab) }
         XCTAssertTrue(reopened, "Dark appearance survives a relaunch")
         try await Task.sleep(for: .milliseconds(300))
         let reopenedLum = luminance(try await pixel(of: "#h", in: tab))
@@ -131,8 +134,7 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         let before = try await loadToken(of: tab)
         try await clickDarkToggle(in: try browser)
         let off = await waitUntilAsync(timeout: 5) {
-            let current = try? await self.mode(of: tab)
-            return current == "none" || current == "off"
+            await !self.isDark(tab)
         }
         XCTAssertTrue(off)
         try await Task.sleep(for: .milliseconds(300))
@@ -141,13 +143,13 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         tokenAfter = try await loadToken(of: tab)
         XCTAssertEqual(tokenAfter, before)
         let restored = try webView(of: tab).appearance
-        XCTAssertNil(restored, "The web view's own appearance is given back")
+        XCTAssertEqual(restored?.bestMatch(from: [.aqua, .darkAqua]), .aqua, "In a dark Aere, off is an answer of its own: light")
 
         // The View menu / Command Bar entry point flips the same answer.
-        XCTAssertEqual(ForceDark.isOn(in: try browser), false)
-        XCTAssertTrue(ForceDark.toggle(in: try browser))
-        XCTAssertEqual(ForceDark.isOn(in: try browser), true)
-        XCTAssertTrue(ForceDark.toggle(in: try browser))
+        XCTAssertEqual(PageLook.isDark(in: try browser), false)
+        XCTAssertTrue(PageLook.toggle(in: try browser))
+        XCTAssertEqual(PageLook.isDark(in: try browser), true)
+        XCTAssertTrue(PageLook.toggle(in: try browser))
         relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
     }
 
@@ -163,12 +165,12 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         // Own dark scheme: native appearance, no filter.
         let own = try await openTabAndWait(fixtureURL("/sm/own-dark"))
         _ = await waitUntil { (try? self.webView(of: own).window) != nil }
-        let ownMode = await waitUntilAsync(timeout: 5) { (try? await self.mode(of: own)) == "native" }
+        let ownMode = await waitUntilAsync(timeout: 5) { await self.isDark(own) }
         XCTAssertTrue(ownMode, "The page's own dark look is used")
         let matches = try await js("matchMedia('(prefers-color-scheme: dark)').matches", in: own) as? Bool
         XCTAssertEqual(matches, true)
-        let filter = try await js("getComputedStyle(document.documentElement).filter", in: own) as? String
-        XCTAssertEqual(filter, "none", "No filter on top of a page that is dark itself")
+        let ownGround = try await pixel(of: "body", in: own)
+        XCTAssertLessThan(ownGround.r, ownGround.b, "In its own blue-black, not a turned one (\(ownGround))")
         let ownLum = luminance(try await pixel(of: "h1", in: own))
         XCTAssertLessThan(ownLum, 0.3)
 
@@ -199,8 +201,8 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         XCTAssertLessThan(brightestUnderPage, 0.2, "Before the first paint the view's own colour is dark")
         XCTAssertGreaterThan(samples, 8, "Frames were sampled during the load")
         XCTAssertLessThan(brightest, 0.3, "No frame of a forced page is bright (\(samples) frames)")
-        let slowMode = try await mode(of: slowTab)
-        XCTAssertEqual(slowMode, "filter")
+        let slowMode = await isDark(slowTab)
+        XCTAssertTrue(slowMode)
     }
 
     /// A private window's answer isn't stored; navigating from a dark site to a normal one restores the light page.
@@ -214,7 +216,7 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         _ = await waitForLoad(of: privateTab, title: "Light")
         _ = await waitUntil { (try? self.webView(of: privateTab).window) != nil }
         try await clickDarkToggle(in: incognito)
-        let darkened = await waitUntilAsync(timeout: 5) { (try? await self.mode(of: privateTab)) == "filter" }
+        let darkened = await waitUntilAsync(timeout: 5) { await self.isDark(privateTab) }
         XCTAssertTrue(darkened)
         let store = try XCTUnwrap(try workspace.store)
         store.flush()
@@ -224,13 +226,13 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
 
         // Same site, normal profile: light.
         let normal = try await openTabAndWait(url)
-        let normalMode = try await mode(of: normal)
-        XCTAssertEqual(normalMode, "none")
+        let normalMode = await isDark(normal)
+        XCTAssertFalse(normalMode)
 
         // Dark site → another site in the same tab: the tab's appearance is given back.
         let browser = try self.browser
         settings.setFlag(true, .forceDark, profile: normal.profile, url: url)
-        let live = await waitUntilAsync(timeout: 5) { (try? await self.mode(of: normal)) == "filter" }
+        let live = await waitUntilAsync(timeout: 5) { await self.isDark(normal) }
         XCTAssertTrue(live, "Setting the answer darkens the open tab")
         let web = try webView(of: normal)
         XCTAssertNotNil(web.appearance)
@@ -293,14 +295,14 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         let a = try await openTabAndWait(fixtureURL("/sm/light"))
         let b = try await openTabAndWait(fixtureURL("/sm/light", secondary: true))
         try forceDark(for: fixtureURL("/sm/light"), profile: a.profile)
-        let aDark = await waitUntilAsync(timeout: 5) { (try? await self.mode(of: a)) == "filter" }
+        let aDark = await waitUntilAsync(timeout: 5) { await self.isDark(a) }
         XCTAssertTrue(aDark)
         try chooseMenuItem("aere.menu.addToSplit", for: .item(a.id), in: browser)
         XCTAssertNotNil(driver.findView(identifier: "aere.splitContainer", in: window), "Split View with the two sites")
-        let mode1 = try await mode(of: a)
-        XCTAssertEqual(mode1, "filter")
-        let mode2 = try await mode(of: b)
-        XCTAssertEqual(mode2, "none", "The other pane's site is not forced")
+        let mode1 = await isDark(a)
+        XCTAssertTrue(mode1)
+        let mode2 = await isDark(b)
+        XCTAssertFalse(mode2, "The other pane's site is not forced")
         XCTAssertNotNil(try webView(of: a).appearance)
         XCTAssertNil(try webView(of: b).appearance, "Only the forced pane gets the dark appearance")
 
@@ -308,7 +310,7 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         browser.showPeek(fixtureURL("/sm/light"))
         let peek = try XCTUnwrap(browser.peek)
         _ = await waitForLoad(of: peek.tab, title: "Light")
-        let peekDark = await waitUntilAsync(timeout: 5) { (try? await self.mode(of: peek.tab)) == "filter" }
+        let peekDark = await waitUntilAsync(timeout: 5) { await self.isDark(peek.tab) }
         XCTAssertTrue(peekDark, "A Fold of a forced site is dark")
         XCTAssertNotNil(try webView(of: peek.tab).appearance)
         driver.sendKeyEquivalent(characters: "\u{1b}", modifierFlags: [], keyCode: 53, in: window)
@@ -321,13 +323,13 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         _ = try await js("location.href = '\(fixtureURL("/sm/attachment").absoluteString)'; 0", in: c)
         try await Task.sleep(for: .seconds(1.5))
         XCTAssertNil(cWeb.appearance, "A download from a forced site doesn't darken the page that stayed")
-        let mode3 = try await mode(of: c)
-        XCTAssertEqual(mode3, "none")
+        let mode3 = await isDark(c)
+        XCTAssertFalse(mode3)
         // The next script rebuild (a reload) must not carry the forced site's bake either.
         c.reload()
         _ = await waitForLoad(of: c, title: "Light")
-        let mode4 = try await mode(of: c)
-        XCTAssertEqual(mode4, "none", "A reload after the download is still the normal page")
+        let mode4 = await isDark(c)
+        XCTAssertFalse(mode4, "A reload after the download is still the normal page")
     }
 
     /// Forced site → normal site → back: the look is restored each way, also when the answer changed meanwhile.
@@ -337,24 +339,24 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         let urlA = fixtureURL("/sm/light"), urlB = fixtureURL("/sm/light", secondary: true)
         let tab = try await openTabAndWait(urlA)
         try forceDark(for: urlA, profile: tab.profile)
-        let live = await waitUntilAsync(timeout: 5) { (try? await self.mode(of: tab)) == "filter" }
+        let live = await waitUntilAsync(timeout: 5) { await self.isDark(tab) }
         XCTAssertTrue(live)
         let web = try webView(of: tab)
         _ = try await js("location.href = '\(urlB.absoluteString)'; 0", in: tab)
         _ = await waitUntilAsync(timeout: 10) { tab.state.url?.host == urlB.host && !tab.state.isLoading }
         XCTAssertNil(web.appearance)
-        let mode5 = try await mode(of: tab)
-        XCTAssertEqual(mode5, "none")
+        let mode5 = await isDark(tab)
+        XCTAssertFalse(mode5)
         tab.goBack()
         _ = await waitUntilAsync(timeout: 10) { tab.state.url?.host == urlA.host && !tab.state.isLoading }
-        let back = await waitUntilAsync(timeout: 5) { (try? await self.mode(of: tab)) == "filter" }
+        let back = await waitUntilAsync(timeout: 5) { await self.isDark(tab) }
         XCTAssertTrue(back, "Back to the forced site: dark again")
         XCTAssertNotNil(web.appearance)
         tab.goForward()
         _ = await waitUntilAsync(timeout: 10) { tab.state.url?.host == urlB.host && !tab.state.isLoading }
         XCTAssertNil(web.appearance, "Forward to the normal site: the dark appearance is given back")
-        let mode6 = try await mode(of: tab)
-        XCTAssertEqual(mode6, "none")
+        let mode6 = await isDark(tab)
+        XCTAssertFalse(mode6)
 
         // The answer is switched off while the forced page waits in the history: coming back shows the light page.
         tab.goBack()
@@ -365,8 +367,8 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         tab.goBack()
         _ = await waitUntilAsync(timeout: 10) { tab.state.url?.host == urlA.host && !tab.state.isLoading }
         try await Task.sleep(for: .milliseconds(500))
-        let current = try await mode(of: tab)
-        XCTAssertTrue(current == "none" || current == "off", "A page restored from the history follows the current answer (mode \(current ?? "nil"))")
+        let stillDark = await isDark(tab)
+        XCTAssertFalse(stillDark, "A page restored from the history follows the current answer")
         XCTAssertNil(web.appearance)
         // …and the other way: switched on while it waits.
         tab.goForward()
@@ -374,7 +376,7 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         try forceDark(true, for: urlA, profile: tab.profile)
         tab.goBack()
         _ = await waitUntilAsync(timeout: 10) { tab.state.url?.host == urlA.host && !tab.state.isLoading }
-        let on = await waitUntilAsync(timeout: 5) { (try? await self.mode(of: tab)) == "filter" }
+        let on = await waitUntilAsync(timeout: 5) { await self.isDark(tab) }
         XCTAssertTrue(on, "Switched on while the page waited in the history: dark on return")
 
         // A hibernated forced tab wakes dark from its first moment.
@@ -385,7 +387,7 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         XCTAssertNotNil(woken.appearance, "The new web view is dark before the page loads")
         XCTAssertLessThan(Double(woken.privateBackground?.usingColorSpace(.sRGB)?.brightnessComponent ?? 1), 0.2)
         _ = await waitForLoad(of: tab)
-        let wokeDark = await waitUntilAsync(timeout: 5) { (try? await self.mode(of: tab)) == "filter" }
+        let wokeDark = await waitUntilAsync(timeout: 5) { await self.isDark(tab) }
         XCTAssertTrue(wokeDark)
     }
 
@@ -400,7 +402,7 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         for (path, title) in [("/sm/meta-dark", "MetaDark"), ("/sm/root-dark", "RootDark")] {
             let tab = try await openTabAndWait(fixtureURL(path))
             _ = await waitUntil { (try? self.webView(of: tab).window) != nil }
-            let native = await waitUntilAsync(timeout: 5) { (try? await self.mode(of: tab)) == "native" }
+            let native = await waitUntilAsync(timeout: 5) { await self.isDark(tab) }
             XCTAssertTrue(native, "\(title): the declared dark scheme is used")
             let lum = luminance(try await pixel(of: "h1", in: tab))
             XCTAssertLessThan(lum, 0.3, "\(title) is dark")
@@ -410,24 +412,20 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         // event decides again; the page must end dark (not inverted back to light).
         let late = try await openTabAndWait(fixtureURL("/sm/late-css"), timeout: 15)
         _ = await waitUntil { (try? self.webView(of: late).window) != nil }
-        let decided = await waitUntilAsync(timeout: 8) { (try? await self.mode(of: late)) == "native" }
-        let lateMode = try await mode(of: late)
-        XCTAssertTrue(decided, "The late stylesheet's own dark scheme wins over the filter (mode \(lateMode ?? "nil"))")
+        let decided = await waitUntilAsync(timeout: 8) { await self.isDark(late) }
+        XCTAssertTrue(decided, "The late stylesheet's own dark scheme is used")
         try await Task.sleep(for: .milliseconds(300))
         let lum_late = luminance(try await pixel(of: "#h", in: late))
         XCTAssertLessThan(lum_late, 0.3, "Dark, not a double inversion")
 
-        // DOMContentLoaded 3 s late: the hidden-body paint is lifted after 1.2 s at the latest.
+        // DOMContentLoaded 3 s late: dark while it waits.
         let hung = fixtureURL("/sm/hung")
         let tab = browserOpen(hung)
         _ = await waitUntil { (try? self.webView(of: tab).window) != nil }
         try await Task.sleep(for: .seconds(2))
-        let pendingCSS = await (tab as? WebKitTab)?.evaluateInAereWorld("const s = document.getElementById('aere-force-dark'); return s ? s.textContent : 'none'") as? String
-        let hungMode = try await mode(of: tab)
-        XCTAssertFalse((pendingCSS ?? "").contains("visibility"), "The pending paint is gone after 1.2 s (mode \(hungMode ?? "nil"))")
-        XCTAssertNotEqual(hungMode, "pending")
+        XCTAssertEqual(PageLook.waitsDark(try XCTUnwrap(tab as? WebKitTab)), true)
         _ = await waitForLoad(of: tab, title: "Hung", timeout: 10)
-        let final = await waitUntilAsync(timeout: 5) { (try? await self.mode(of: tab)) == "filter" }
+        let final = await waitUntilAsync(timeout: 5) { await self.isDark(tab) }
         XCTAssertTrue(final)
         let lum_tab = luminance(try await pixel(of: "h1", in: tab))
         XCTAssertLessThan(lum_tab, 0.3)
@@ -435,7 +433,7 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         // A poster, a CSS background picture on body and an inline SVG keep their colours.
         let media = try await openTabAndWait(fixtureURL("/sm/media"))
         _ = await waitUntil { (try? self.webView(of: media).window) != nil }
-        _ = await waitUntilAsync(timeout: 5) { (try? await self.mode(of: media)) == "filter" }
+        _ = await waitUntilAsync(timeout: 5) { await self.isDark(media) }
         try await Task.sleep(for: .milliseconds(500))
         let poster = try await pixel(of: "#poster", in: media)
         XCTAssertGreaterThan(poster.r - max(poster.g, poster.b), 0.4, "A video poster keeps its colour (\(poster))")
@@ -452,7 +450,7 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         let url = fixtureURL("/sm/article")
         let tab = try await openTabAndWait(url)
         try forceDark(for: url, profile: tab.profile)
-        _ = await waitUntilAsync(timeout: 5) { (try? await self.mode(of: tab)) == "filter" }
+        _ = await waitUntilAsync(timeout: 5) { await self.isDark(tab) }
         let available = await waitUntil { tab.state.isReaderAvailable }
         XCTAssertTrue(available)
         let controller = try browser
@@ -463,5 +461,183 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         XCTAssertTrue(card.textView.string.contains("Reader text marker 3"))
         XCTAssertEqual(card.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]), .aqua, "The Reader card is not darkened by the page's answer")
         controller.dismissOverlay()
+    }
+}
+
+/// The same stories the way an older macOS gets them: without WebKit's Adaptive Dark Mode, by Aere's own script.
+@MainActor
+final class SiteForceDarkByScriptE2ETests: AereE2ETestCase {
+    private var had = true
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        (had, PageLook.hasAdaptiveDarkMode) = (PageLook.hasAdaptiveDarkMode, false)
+        PageLook.includesLocalSites = true
+    }
+
+    override func tearDownWithError() throws {
+        PageLook.hasAdaptiveDarkMode = had
+        PageLook.includesLocalSites = false
+        try super.tearDownWithError()
+    }
+
+    /// Asked again while a test waits, so it doesn't record a failure of its own (#1191).
+    private struct NoPicture: Error {}
+
+    /// The colour in the middle of an element, as drawn.
+    private func color(of selector: String, in tab: BrowserTabHandle) async throws -> (r: Double, g: Double, b: Double) {
+        guard let raw = try? await js("(() => { const r = document.querySelector('\(selector)').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2, innerWidth, innerHeight]; })()", in: tab),
+              let rect = raw as? [Double], let web = try? webView(of: tab),
+              let data = await snapshotImage(of: web, timeout: 3)?.tiffRepresentation, let bitmap = NSBitmapImageRep(data: data),
+              let color = driver.srgbColor(in: bitmap, x: Int(rect[0] / rect[2] * Double(bitmap.pixelsWide)),
+                                           y: Int(rect[1] / rect[3] * Double(bitmap.pixelsHigh))) else { throw NoPicture() }
+        return (Double(color.redComponent), Double(color.greenComponent), Double(color.blueComponent))
+    }
+
+    private func light(_ c: (r: Double, g: Double, b: Double)) -> Double { 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b }
+
+    private func mode(of tab: BrowserTabHandle) async -> String? {
+        await (tab as? WebKitTab)?.evaluateInAereWorld("return window.__aereLook ? window.__aereLook.mode : 'none'") as? String
+    }
+
+    private func registerPages() {
+        let parts = """
+        <div id="other">.</div><button id="brand">.</button><img id="photo" width="80" height="80" src="/look/red.svg">
+        <div id="host"></div><iframe id="frame" width="200" height="60" src="/look/frame"></iframe>
+        <script>document.getElementById('host').attachShadow({mode: 'open'}).innerHTML = '<p>shadow</p>'</script>
+        """
+        func page(_ title: String, ground: String, ink: String, other: String, otherInk: String) -> String {
+            """
+            <!doctype html><html><head><meta charset="utf-8"><title>\(title)</title><style>body{margin:0;background:\(ground);color:\(ink)}
+            #ground,#other{height:60px}#other{background:\(other);color:\(otherInk)}button{display:block;width:120px;height:40px;border:0;background:#1877f2;color:#fff}
+            img,iframe{display:block;border:0}</style></head><body><div id="ground"></div>\(parts)</body></html>
+            """
+        }
+        let lightPage = page("Light Page", ground: "#fff", ink: "#222", other: "#1b2a4a", otherInk: "#fff")
+        let darkPage = page("Dark Page", ground: "oklch(0.18 0.01 260)", ink: "#eee", other: "#f4f4f4", otherInk: "#222")
+        fixtureServer.registerRoute("/look/red.svg") { _ in
+            LocalHTTPFixtureServer.HTTPResponse(contentType: "image/svg+xml", body: Data("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"80\" height=\"80\"><rect width=\"80\" height=\"80\" fill=\"#ff0000\"/></svg>".utf8))
+        }
+        fixtureServer.registerRoute("/look/frame") { _ in .html("<!doctype html><body style='background:#111;color:#fff'>frame") }
+        fixtureServer.registerRoute("/look/light") { _ in .html(lightPage) }
+        fixtureServer.registerRoute("/look/dark") { _ in .html(darkPage) }
+        // A page that allows no styles but its own.
+        fixtureServer.registerRoute("/look/strict") { _ in
+            LocalHTTPFixtureServer.HTTPResponse(headers: ["Content-Security-Policy": "style-src 'self'; script-src 'self'"],
+                                                body: Data("<!doctype html><title>Strict</title><h1 id='ground'>Strict</h1>".utf8))
+        }
+    }
+
+    /// User story: Aere is set to Dark, then to Light. A light-only page and a dark-only page both follow, live; what
+    /// already fits (a dark header, a brand's button, a photo) stays, and no page is loaded again.
+    func testPagesFollowAeresLookBothWaysWithoutAReload() async throws {
+        relaunchSession(storageID: nil, arguments: [])
+        registerPages()
+        AereSettings.shared.look = .dark
+        defer { AereSettings.shared.look = .system }
+        XCTAssertEqual(PageLook.appLook, .dark)
+        let tab = try await openTabAndWait(fixtureURL("/look/light"))
+        _ = await waitUntil { (try? self.webView(of: tab).window) != nil }
+        XCTAssertNil(try webView(of: tab).appearance, "The page has Aere's appearance, not one of its own")
+        let turned = await waitUntilAsync(timeout: 5) { (try? await self.color(of: "#ground", in: tab)).map { self.light($0) < 0.25 } ?? false }
+        XCTAssertTrue(turned, "A light page is dark")
+        let header = try await color(of: "#other", in: tab), brand = try await color(of: "#brand", in: tab), photo = try await color(of: "#photo", in: tab)
+        XCTAssertLessThan(light(header), 0.3, "Its dark header stays dark (\(header))")
+        XCTAssertGreaterThan(brand.b - brand.r, 0.4, "The blue button stays blue (\(brand))")
+        XCTAssertGreaterThan(photo.r - max(photo.g, photo.b), 0.6, "The photo isn't touched (\(photo))")
+
+        _ = try await js("window.stays = 1; 0", in: tab)
+        AereSettings.shared.look = .light
+        let back = await waitUntilAsync(timeout: 5) { (try? await self.color(of: "#ground", in: tab)).map { self.light($0) > 0.9 } ?? false }
+        XCTAssertTrue(back, "Aere turned light: the page is as its makers drew it")
+        let stays = try await js("window.stays", in: tab) as? Int
+        XCTAssertEqual(stays, 1, "Not loaded again")
+        let marks = try await js("document.querySelectorAll('[data-aere-look]').length", in: tab) as? Int
+        XCTAssertEqual(marks, 0, "Nothing is left on the page")
+
+        let dark = try await openTabAndWait(fixtureURL("/look/dark"))
+        _ = await waitUntil { (try? self.webView(of: dark).window) != nil }
+        let lightened = await waitUntilAsync(timeout: 5) { (try? await self.color(of: "#ground", in: dark)).map { self.light($0) > 0.85 } ?? false }
+        XCTAssertTrue(lightened, "A dark-only page is light")
+        let card = try await color(of: "#other", in: dark), frame = try await color(of: "#frame", in: dark)
+        XCTAssertGreaterThan(light(card), 0.85, "Its light card stays light (\(card))")
+        XCTAssertGreaterThan(light(frame), 0.85, "The page in its frame turns too (\(frame))")
+
+        // Off: every page as it was made; the site's own answer still counts.
+        AereSettings.shared.websitesMatchLook = false
+        let off = await waitUntilAsync(timeout: 5) { (try? await self.color(of: "#ground", in: dark)).map { self.light($0) < 0.2 } ?? false }
+        XCTAssertTrue(off, "Websites don't match any more")
+        let frameOff = await waitUntilAsync(timeout: 5) { (try? await self.color(of: "#frame", in: dark)).map { self.light($0) < 0.2 } ?? false }
+        XCTAssertTrue(frameOff, "Nor do the pages in their frames")
+        AereSettings.shared.websitesMatchLook = true
+        let on = await waitUntilAsync(timeout: 5) { (try? await self.color(of: "#ground", in: dark)).map { self.light($0) > 0.85 } ?? false }
+        XCTAssertTrue(on)
+        try browser.selectTab(id: dark.id)
+        XCTAssertTrue(PageLook.toggle(in: try browser), "This site stays dark")
+        let own = await waitUntilAsync(timeout: 5) { (try? await self.color(of: "#ground", in: dark)).map { self.light($0) < 0.2 } ?? false }
+        XCTAssertTrue(own)
+        XCTAssertTrue(PageLook.toggle(in: try browser))
+        XCTAssertNil(PageLook.answer(try XCTUnwrap(dark as? WebKitTab), url: dark.state.url), "The same as Aere's look again: no answer is kept")
+    }
+
+    /// A page whose security policy allows no added styles turns too.
+    func testAStrictPageTurnsToo() async throws {
+        relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Dark"])
+        registerPages()
+        let tab = try await openTabAndWait(fixtureURL("/look/strict"))
+        _ = await waitUntil { (try? self.webView(of: tab).window) != nil }
+        let turned = await waitUntilAsync(timeout: 5) { await self.mode(of: tab) == "turned" }
+        XCTAssertTrue(turned)
+        let ground = try await color(of: "#ground", in: tab)
+        XCTAssertLessThan(light(ground), 0.25, "\(ground)")
+    }
+
+    /// A dialog's dark cover, or a dark first screen, doesn't make a light page a dark one.
+    func testALightPageStaysLightUnderADialog() async throws {
+        relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        fixtureServer.registerRoute("/look/hero") { _ in
+            .html("<!doctype html><title>Hero</title><body style='margin:0;background:#fff'><div style='height:1500px;background:#111;color:#fff'>Hero</div><div style='height:900px'>")
+        }
+        let tab = try await openTabAndWait(fixtureURL("/look/hero"))
+        _ = await waitUntil { (try? self.webView(of: tab).window) != nil }
+        let settled = await waitUntilAsync(timeout: 5) { await self.mode(of: tab) == "native" }
+        XCTAssertTrue(settled)
+        _ = try await js("(() => { const d = document.createElement('div'); d.style = 'position:fixed;inset:0;background:#000d'; document.body.append(d); document.body.style.overflow = 'hidden'; })()", in: tab)
+        _ = await (tab as? WebKitTab)?.evaluateInAereWorld("await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));")
+        let mode = await mode(of: tab)
+        XCTAssertEqual(mode, "native")
+    }
+
+    /// A tab that a page opens has switches of its own: its look doesn't change its opener's.
+    func testATabOpenedByAPageHasSwitchesOfItsOwn() async throws {
+        relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Dark"])
+        registerPages()
+        let openerTab = try await openTabAndWait(fixtureURL("/look/light"))
+        let opener = try XCTUnwrap(openerTab as? WebKitTab)
+        _ = await waitUntil { (try? self.webView(of: opener).window) != nil }
+        _ = try await js("window.open('/look/light', '_blank'); 0", in: opener)
+        let engine = try XCTUnwrap(try browser.engine as? WebKitTabEngine)
+        let opened = await waitUntil(timeout: 5) { engine.openTabs.contains { $0.openerID == opener.id && $0.webView != nil } }
+        XCTAssertTrue(opened)
+        let child = try XCTUnwrap(engine.openTabs.first { $0.openerID == opener.id })
+        let own = try XCTUnwrap(child.webPreferences), openers = try XCTUnwrap(opener.webPreferences)
+        XCTAssertFalse(own === openers)
+        XCTAssertEqual(WebKitTabEngine.prefersNear60FPS(own), WebKitTabEngine.prefersNear60FPS(openers), "What was set stays set")
+        let filter = try XCTUnwrap(WebKitTabEngine.webKitFeature("ColorFilterEnabled"))
+        WebKitTabEngine.setFeature(filter, false, in: own)
+        XCTAssertEqual(WebKitTabEngine.isFeatureOn(filter, in: openers), true)
+    }
+
+    /// A site on this Mac is left as its makers drew it.
+    func testSitesOnThisMacAreLeftAlone() async throws {
+        PageLook.includesLocalSites = false
+        relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Dark"])
+        registerPages()
+        let tab = try await openTabAndWait(fixtureURL("/look/light"))
+        _ = await waitUntil { (try? self.webView(of: tab).window) != nil }
+        let mode = await mode(of: tab)
+        XCTAssertEqual(mode, "none", "No script at all")
+        let ground = try await color(of: "#ground", in: tab)
+        XCTAssertGreaterThan(light(ground), 0.9)
     }
 }
