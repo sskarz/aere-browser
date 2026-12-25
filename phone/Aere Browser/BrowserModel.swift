@@ -10,6 +10,7 @@ import AereBrowserKit
 import Foundation
 import Network
 import Observation
+import SwiftUI
 import UIKit
 import WebKit
 
@@ -122,6 +123,7 @@ final class BrowserModel {
     @ObservationIgnored private let network = NWPathMonitor()
     @ObservationIgnored private var noteTimer: Task<Void, Never>?
     @ObservationIgnored private var privateData: WKWebsiteDataStore?
+    @ObservationIgnored private var cover: UIWindow?
     /// How private tabs were left whose pages aren't ready.
     @ObservationIgnored private var privatePlaces: [UUID: Data] = [:]
     /// For `turnVideos`.
@@ -169,6 +171,13 @@ final class BrowserModel {
         }
         NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.rest(but: 1) }
+        }
+        // (Not with SwiftUI's own word for it, which may come after iOS took its picture for the app switcher.)
+        NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.coverPrivate() }
+        }
+        NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.uncoverPrivate() }
         }
         showSelected()
         // (Started by iOS before the phone was unlocked, it can't tell what is there.)
@@ -370,6 +379,23 @@ final class BrowserModel {
         newTab()
     }
 
+    /// Over private tabs while the app is away, and over whatever is in front of them.
+    private func coverPrivate() {
+        guard cover == nil, sidebar.isPrivate, let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = .alert + 1
+        window.rootViewController = UIHostingController(rootView: PrivateCover(look: sidebar.space.look))
+        window.isHidden = false
+        window.layoutIfNeeded()
+        cover = window
+    }
+
+    private func uncoverPrivate() {
+        guard let window = cover else { return }
+        cover = nil
+        UIView.animate(withDuration: 0.2) { window.alpha = 0 } completion: { _ in window.isHidden = true }
+    }
+
     func closePrivateTabs() {
         browser.change { $0.closePrivate() }
         tidyPages()
@@ -456,7 +482,8 @@ final class BrowserModel {
 
     /// Undo brings all of it back, and what was being read onto the screen again, where it was.
     private func closed(_ words: String? = nil, _ work: (inout PhoneSidebar) -> [PhoneItem]) {
-        let read = sidebar.space.selected, opener = read.flatMap { openers[$0] }, was = sidebar.items, isPrivate = sidebar.isPrivate
+        let read = sidebar.space.selected, opener = read.flatMap { openers[$0] }, was = sidebar.items
+        let hidden = Set(was.filter { sidebar.isPrivate($0) }.map(\.id))
         let gone = browser.change(work)
         // How far each was scrolled and what is behind Back: gone with the tab, unless it comes back.
         let places = gone.compactMap { item -> (id: UUID, state: Data, address: URL?, website: UUID)? in
@@ -465,12 +492,12 @@ final class BrowserModel {
             return state.map { (item.id, $0, item.address, website) }
         }
         gone.forEach { forget($0.id) }
-        if sidebar.space.selected != read || isPrivate { showSelected() }
+        if sidebar.space.selected != read || !hidden.isEmpty { showSelected() }
         if sidebar.selected == nil, screen == .page || screen == .menu { screen = .tabs }
         let count = gone.count { $0.kind == .tab }
         guard count > 0 else { return }
         // (A private tab is gone for good.)
-        guard !isPrivate else { return dismissNote() }
+        guard !gone.contains(where: { hidden.contains($0.id) }) else { return dismissNote() }
         say(words ?? (count == 1 ? "Closed 1 tab" : "Closed \(count) tabs"), button: "Undo") { [weak self] in
             guard let self else { return }
             browser.change { $0.putBack(gone, was: was) }
@@ -656,7 +683,10 @@ final class BrowserModel {
     /// The page of what is selected, made when it isn't there.
     func showSelected() {
         turnVideos()
-        if !sidebar.hasPrivate { (privateData, privatePlaces) = (nil, [:]) }
+        if !sidebar.hasPrivate, privateData != nil {
+            (privateData, privatePlaces) = (nil, [:])
+            TabPage.forgetPages()
+        }
         guard let item = sidebar.selected, let website = sidebar.profile(of: item)?.website else { return }
         if let page = pages[item.id], page.website == website {
             page.used = Date()

@@ -221,7 +221,7 @@ private struct SyncNote: View {
         let sync = model.browser.sync
         if let trouble = sync.trouble, sync.isOn, trouble != .offline {
             line(trouble.words.title, "Sync Settings", .settings).transition(.opacity)
-        } else if !sync.isOn, sync.stopped != nil || model.sidebar.spaces.count == 1 && !model.hasNoMac && !model.sidebar.isPrivate {
+        } else if !sync.isOn, sync.stopped != nil || !model.hasNoMac && !model.sidebar.isPrivate && model.sidebar.spaces.count { !model.sidebar.isPrivate(space: $0.id) } == 1 {
             line(sync.stopped?.words ?? "Your Spaces and pinned tabs from your Mac.", "Bring Over", .join).transition(.opacity)
         }
     }
@@ -346,7 +346,7 @@ private struct TabRow: View {
         HStack(spacing: 0) {
             Button { if !stage.isHeld { model.show(item.id) } } label: {
                 HStack(spacing: 11) {
-                    SiteMark(url: model.address(of: item), title: name, paper: isShown ? .line : .card, isTab: true)
+                    SiteMark(url: model.address(of: item), title: name, paper: isShown ? .line : .card, isTab: !model.sidebar.isPrivate(item))
                     Text(name).fontWeight(.semibold).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                     if item.entry?.isNew == true { Circle().fill(Color.signal).frame(width: 7, height: 7).padding(3).background(Color.card, in: .circle).padding(.trailing, 11).transition(.scale.combined(with: .opacity)) }
                 }

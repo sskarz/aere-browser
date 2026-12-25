@@ -296,6 +296,8 @@ final class TabPage: NSObject {
     private static var crowded: [String: Ground?] = [:]
     /// PDFs and pictures: no header, and no script to ask.
     private static var files: Set<String> = []
+    /// Private pages were among them. (Of the others it is found out again.)
+    static func forgetPages() { (crowded, files) = ([:], []) }
 
     private func pageName(of url: URL?) -> String { "\(url?.host() ?? "")\(url?.path() ?? "")" }
     private func crowdedName(of url: URL?) -> String { "\(Int(corner?.page ?? 0)) \(pageName(of: url))" }
