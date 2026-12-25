@@ -16,7 +16,7 @@ Real iCloud, a real iPhone and a real iPhone Duo are untried.
 | New feed folder (`FeedScreen`) | The address of a feed or of a GitHub repository. The page that is open offers its own |
 | Search (`SearchFace`) | The bar grows: the rows of the Mac's Command Bar, the best one right above the field and the keyboard |
 | The first run (`BrowserFirstRunView`), and later `JoinScreen` | The Spaces in the person's iCloud, before anything changes, or a color and some sites for who has none ([more](iphone-first-run.md)). `JoinScreen` comes by itself once, when a Mac puts some there later |
-| Settings (`BrowserSettings`) | Sync, search engine, suggestions, when old tabs are put away, History, website data. A picture on top acts out what was touched last ([more](iphone-look.md#settings)) |
+| Settings (`BrowserSettings`) | Sync, search engine, suggestions, when old tabs are put away, the small video window, History, website data. A picture on top acts out what was touched last ([more](iphone-look.md#settings)) |
 
 On an open iPhone Duo, and on a large iPhone on its side, the tabs stand beside the page ([the rules](iphone-app.md#iphone-duo)). How it looks and moves: [iphone-look.md](iphone-look.md).
 
@@ -41,6 +41,9 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
 - **Old tabs put themselves away** (`PhoneClosed`), by the Mac's rule and with its choices (`TodayArchiveAfter`; 12 hours, or what Settings ▸ Tabs says): tabs in Today
   that weren't used for so long, never the one on screen, one that plays, or one that has the camera or the microphone. A shorter time counts from when it was chosen. They and the ones the person closed
   can be had back for 30 days, by holding +. The list is a part of the sidebar's value, so a tab is always in one of the two; it isn't synced, and goes with History.
+- **A video goes on in iOS's small window** (`PhoneVideoScript`, in every frame) when the person goes to another tab, if it can be heard, and comes back into its page with the tab. Settings ▸ Tabs
+  turns that off; "…" ▸ Small Video Window does it by hand. When the person leaves the *app*, iOS does it by itself only for a video that fills the screen or is in the small window already: for one inside a page
+  Apple has no API ([its answer](https://developer.apple.com/forums/thread/849984)), and a request made while the app goes away is refused. That needs the background mode `audio`, which also lets a page's music go on.
 - **What is open on the Macs is a list under Today** (`PhoneOpenTabs`, `DeviceLists`), and what is open here is one there. A press opens the page here; no list
   opens or closes a tab anywhere. Search offers up to two of them. Settings ▸ Sync ▸ Open Tabs turns it off for this phone. The rules are [sync's](sync-design.md#open-tabs-2026-12-25).
 - **The same rules as the Mac, not similar ones.** What counts as an address, which row is first, what may go to a search engine, how two

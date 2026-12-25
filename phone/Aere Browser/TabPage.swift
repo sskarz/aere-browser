@@ -46,11 +46,16 @@ final class TabPage: NSObject {
     private(set) var isFinding = false
     /// What the page asks with a box of its own.
     private(set) var question: Question?
+    /// A video plays in it, or in iOS's small window.
+    private(set) var video: PhoneVideoScript.State?
+    /// What each of its frames said, by the name the script there gave itself.
+    @ObservationIgnored private var videos: [String: FrameVideo] = [:]
+    @ObservationIgnored private var isOver = false
 
-    /// It plays, or has the camera or the microphone.
+    /// It plays, also in the small window, or has the camera or the microphone.
     var isBusy: Bool {
         get async {
-            if web.cameraCaptureState != .none || web.microphoneCaptureState != .none { return true }
+            if video == .small || web.cameraCaptureState != .none || web.microphoneCaptureState != .none { return true }
             return await web.requestMediaPlaybackState() == .playing
         }
     }
@@ -68,6 +73,11 @@ final class TabPage: NSObject {
             color = Color(.sRGB, red: red, green: green, blue: blue)
             isDark = PhonePageRules.isDark(red: red, green: green, blue: blue)
         }
+    }
+
+    private struct FrameVideo {
+        let state: PhoneVideoScript.State
+        let frame: WKFrameInfo
     }
 
     struct Question: Identifiable {
@@ -151,11 +161,13 @@ final class TabPage: NSObject {
         scripts.addUserScript(WKUserScript(source: PhoneCornerScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .corner))
         scripts.addUserScript(WKUserScript(source: PhonePlaceScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .corner))
         scripts.addUserScript(WKUserScript(source: PhoneIcons.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .corner))
+        scripts.addUserScript(WKUserScript(source: PhoneVideoScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .corner))
         configuration.userContentController = scripts
         web = WKWebView(frame: .zero, configuration: configuration)
         super.init()
         scripts.addScriptMessageHandler(CornerMessages(page: self), contentWorld: .corner, name: PhoneCornerScript.name)
         scripts.add(IconMessages(page: self), contentWorld: .corner, name: PhoneIcons.name)
+        scripts.add(VideoMessages(page: self), contentWorld: .corner, name: PhoneVideoScript.name)
         web.navigationDelegate = self
         web.uiDelegate = self
         web.allowsBackForwardNavigationGestures = true
@@ -441,12 +453,60 @@ final class TabPage: NSObject {
     /// The tab is closed or its page isn't kept.
     func end() {
         answer(nil)
+        isOver = true
+        if video == .small { web.closeAllMediaPresentations {} }
         watching = []
         web.stopLoading()
         web.navigationDelegate = nil
         web.uiDelegate = nil
         web.removeFromSuperview()
     }
+
+    // MARK: The small video window
+
+    fileprivate func heardVideo(_ news: [String: Any], in frame: WKFrameInfo) {
+        guard !isOver, let id = news["id"] as? String else { return }
+        // (A page can't reach this script's world, but one with a thousand frames has a thousand of them.)
+        guard videos[id] != nil || videos.count < 50 else { return }
+        videos[id] = (news["state"] as? String).flatMap(PhoneVideoScript.State.init(rawValue:)).map { FrameVideo(state: $0, frame: frame) }
+        video = .most(videos.values.lazy.map { $0.state })
+        // iOS's button in the small window: back to where it plays.
+        if news["isBack"] as? Bool == true, let model, model.page !== self, model.sidebar[self.id] != nil {
+            model.show(self.id)
+            model.screen = .page
+        }
+    }
+
+    private func tellVideo(_ word: String, in state: PhoneVideoScript.State) {
+        guard let frame = videos.values.first(where: { $0.state == state })?.frame else { return }
+        // (WebKit takes what an app runs in a page as the person's own press, which this is.)
+        web.callAsyncJavaScript("window.aereVideo?.\(word)()", in: frame, in: .corner)
+    }
+
+    /// `isLeaving`: another tab comes on screen. iOS only takes a video out of a page that is in a window, so this one goes behind everything for a moment.
+    func shrinkVideo(isLeaving: Bool = false) {
+        guard let state = video, state != .small, !isLeaving || state == .heard else { return }
+        if isLeaving, let window = web.window {
+            Task { [weak self] in
+                // (Until then the other page fades in over it, `PageScreen`.)
+                try? await Task.sleep(for: .milliseconds(120))
+                guard let self, !isOver, model?.page !== self else { return }
+                window.insertSubview(web, at: 0)
+                for _ in 0..<20 where video != .small { try? await Task.sleep(for: .milliseconds(100)) }
+                // (iOS's own movement into the corner.)
+                try? await Task.sleep(for: .milliseconds(600))
+                if web.superview === window { web.removeFromSuperview() }
+            }
+        }
+        tellVideo("shrink", in: state)
+    }
+
+    fileprivate func forgetVideos() {
+        videos = [:]
+        video = nil
+    }
+
+    func growVideo() { tellVideo("grow", in: .small) }
 
     // MARK: Finding
 
@@ -593,6 +653,16 @@ private final class IconMessages: NSObject, WKScriptMessageHandler {
         guard message.frameInfo.isMainFrame else { return }
         let origin = message.frameInfo.securityOrigin
         page?.heardIcons(message.body, of: PhoneIcons.page(scheme: origin.protocol, host: origin.host, port: origin.port))
+    }
+}
+
+private final class VideoMessages: NSObject, WKScriptMessageHandler {
+    private weak var page: TabPage?
+    init(page: TabPage) { self.page = page }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let news = message.body as? [String: Any] else { return }
+        page?.heardVideo(news, in: message.frameInfo)
     }
 }
 
@@ -774,6 +844,7 @@ extension TabPage: WKNavigationDelegate {
             }
             lastCrash = Date()
         } else { hasCrashed = true }
+        forgetVideos()
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { becameFile(download) }

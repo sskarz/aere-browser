@@ -121,10 +121,12 @@ final class BrowserModel {
     @ObservationIgnored private var openers: [UUID: UUID] = [:]
     @ObservationIgnored private let network = NWPathMonitor()
     @ObservationIgnored private var noteTimer: Task<Void, Never>?
+    /// For `turnVideos`.
+    @ObservationIgnored private var lastShown: UUID?
     @ObservationIgnored private var asking: Task<Void, Never>?
     @ObservationIgnored private var extraTime = UIBackgroundTaskIdentifier.invalid
 
-    private static let askedKey = "browser.lookedForSync", sidebarKey = "browser.showsSidebar", desktopKey = "browser.wantsDesktop", pullKey = "browser.knowsPull", noMacKey = "browser.hasNoMac", putAwayKey = "browser.saidPutAway"
+    private static let askedKey = "browser.lookedForSync", sidebarKey = "browser.showsSidebar", desktopKey = "browser.wantsDesktop", pullKey = "browser.knowsPull", noMacKey = "browser.hasNoMac", putAwayKey = "browser.saidPutAway", smallVideoKey = "browser.smallVideo"
     /// More pages than this at once and iOS starts to end them by itself.
     private static let mostPages = 6
 
@@ -226,6 +228,9 @@ final class BrowserModel {
 
     /// They were on the first run's page, and the person went on without them. Settings still has them.
     func declineSpaces() { UserDefaults.standard.set(true, forKey: Self.askedKey) }
+
+    /// A video goes on in iOS's small window when the person goes to another tab, as on the Mac.
+    var hasSmallVideo = UserDefaults.standard.object(forKey: BrowserModel.smallVideoKey) as? Bool ?? true { didSet { UserDefaults.standard.set(hasSmallVideo, forKey: Self.smallVideoKey) } }
 
     /// "I Don't Use a Mac": then nothing on screen speaks of one. Settings does, and Spaces that turn up are still offered once.
     var hasNoMac = UserDefaults.standard.bool(forKey: BrowserModel.noMacKey) { didSet { UserDefaults.standard.set(hasNoMac, forKey: Self.noMacKey) } }
@@ -624,6 +629,7 @@ final class BrowserModel {
 
     /// The page of what is selected, made when it isn't there.
     func showSelected() {
+        turnVideos()
         guard let item = sidebar.selected, let website = sidebar.profile(of: item)?.website else { return }
         if let page = pages[item.id], page.website == website {
             page.used = Date()
@@ -648,9 +654,20 @@ final class BrowserModel {
         page.opener = opener.id
         openers[id] = opener.id
         pages[id] = page
+        turnVideos()
         screen = .page
         rest(but: Self.mostPages)
         return page
+    }
+
+    /// Another tab is on screen: the video of the one before goes on in iOS's small window, and one that is there comes back into its page.
+    private func turnVideos() {
+        let shown = sidebar.space.selected
+        guard shown != lastShown else { return }
+        // (Closed: then its video ends with it.)
+        if hasSmallVideo, let lastShown, sidebar[lastShown] != nil { pages[lastShown]?.shrinkVideo(isLeaving: true) }
+        lastShown = shown
+        if let shown { pages[shown]?.growVideo() }
     }
 
     private func forget(_ id: UUID) {
@@ -672,7 +689,7 @@ final class BrowserModel {
             var next = openers[id]
             while let opener = next, pages[opener] != nil, kept.insert(opener).inserted { next = openers[opener] }
         }
-        for page in old where !kept.contains(page.id) {
+        for page in old where !kept.contains(page.id) && page.video != .small {
             keepPlace(page)
             pages.removeValue(forKey: page.id)?.end()
         }

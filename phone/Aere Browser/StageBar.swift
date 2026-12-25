@@ -341,6 +341,7 @@ private struct MenuFace: View {
                 }
                 row("Reload", .reload) { page.reload() }
                 if page.url != nil, page.problem == nil { row("Find in Page", .find) { model.screen = .page; page.find() } }
+                if page.video == .heard || page.video == .silent { row("Small Video Window", .small) { page.shrinkVideo() } }
                 if let item = model.sidebar[page.id], item.section == .today, item.url != nil { row("Pin", .pin) { model.browser.change { $0.pin(item.id) } } }
                 if let url = page.url { row("Share", .share) { model.share(url) } }
                 if model.canBeDesktop {

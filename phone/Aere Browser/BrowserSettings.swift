@@ -61,9 +61,11 @@ private struct TabsCard: View {
     @Environment(BrowserModel.self) private var model
 
     var body: some View {
+        @Bindable var model = model
         @Bindable var browser = model.browser
         SettingsCard("Tabs") {
             SettingsMenu(.drawer, "Put Old Tabs Away", choices: PhoneBrowser.archiveChoices.map { .init(id: $0.id, name: $0.name) }, chosen: $browser.archiveID) { .putAway(isOff: $0 == PhoneBrowser.neverArchive) }
+            SettingsSwitch(.small, "Small Video Window", isOn: $model.hasSmallVideo) { .smallVideo(isOn: $0) }
         }
     }
 }

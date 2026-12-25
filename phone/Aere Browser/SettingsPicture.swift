@@ -17,6 +17,8 @@ enum SettingsScene: Hashable {
     case history
     /// Tabs nobody uses go into the drawer, or stay.
     case putAway(isOff: Bool)
+    /// Another page comes, and the video goes on in a corner, or goes with its own.
+    case smallVideo(isOn: Bool)
     case ads(isBlocking: Bool)
     case cookies(isRejecting: Bool)
     /// The first few sites that keep something here.
@@ -26,7 +28,7 @@ enum SettingsScene: Hashable {
 
     fileprivate var length: Double {
         switch self {
-        case .sync, .history, .putAway: 3.6
+        case .sync, .history, .putAway, .smallVideo: 3.6
         case .search: 3.2
         case .ads: 3.8
         case .cookies: 4
@@ -192,6 +194,7 @@ private struct Moment: View {
         case let .search(engine, suggests): pen.search(t, engine: engine, suggests: suggests)
         case .history: pen.history(t, sites: sites.count)
         case let .putAway(isOff): pen.putAway(t, isOff: isOff)
+        case let .smallVideo(isOn): pen.smallVideo(t, isOn: isOn)
         case let .ads(isBlocking): pen.ads(t, isBlocking: isBlocking)
         case let .cookies(isRejecting): pen.cookies(t, isRejecting: isRejecting)
         case let .sites(urls): pen.sites(t, count: min(5, urls.count))
@@ -392,6 +395,27 @@ private extension SettingsPen {
         }
         box(212, 100, 112, 34, .coral, corner: 8, line: 2.6)
         box(256, 113, 24, 7, .sheet, corner: 4)
+    }
+
+    func smallVideo(_ t: Double, isOn: Bool) {
+        box(99, 14, 150, 116, .shade, corner: 12, line: 0)
+        box(95, 10, 150, 116, .sheet, corner: 12, line: 2.6)
+        let turn = eased(span(t, 0.36, 0.52)), fly = isOn ? turn : 0
+        at(0, 0, opacity: 1 - turn) { pen in
+            for (index, width) in [96.0, 122, 70].enumerated() { pen.rule(105, 90 + Double(index) * 11, width) }
+        }
+        at(mix(14, 0, turn), 0, opacity: turn) { pen in
+            pen.rule(105, 22, 76, high: 8)
+            for (index, width) in [126.0, 118, 130, 104, 122, 88].enumerated() { pen.rule(105, 42 + Double(index) * 13, width) }
+        }
+        // A sun that goes up and down behind a hill: it plays all the while.
+        at(mix(105, 186, fly), mix(20, 86, fly) - sin(.pi * fly) * 10, scale: mix(1, 0.72, fly), opacity: isOn ? 1 : 1 - turn) { pen in
+            let way = span(t, 0.04, 0.96)
+            pen.box(0, 0, 130, 60, .sky, corner: 8, line: 2.6)
+            pen.dot(18 + way * 94, 40 - sin(.pi * way) * 24, 8, .sun)
+            pen.box(3, 44, 124, 13, .coral, corner: 5, line: 0)
+            pen.line("M3 44H127", .inkLine, 2.2)
+        }
     }
 
     /// Crossed out by the red pen, and the page closes up. Without it they stay and wave.
