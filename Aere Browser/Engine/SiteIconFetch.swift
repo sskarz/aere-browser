@@ -141,7 +141,7 @@ nonisolated enum SiteIconFetch {
     }
 
     /// Decodes an icon (largest frame of an allowed type, at most `maxSourcePixels` a side) into square 32 and
-    /// 64 px PNGs, aspect-fit on a transparent canvas. Nil for anything else.
+    /// 64 px PNGs, aspect-fit on a transparent canvas. Nil for anything else, and for one with nothing to see in it.
     static func decode(_ data: Data) -> (Data, Data)? {
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
         guard let source = CGImageSourceCreateWithData(data as CFData, options),
@@ -179,6 +179,10 @@ nonisolated enum SiteIconFetch {
         let size = CGSize(width: CGFloat(image.width) * scale, height: CGFloat(image.height) * scale)
         context.draw(image, in: CGRect(x: (CGFloat(pixels) - size.width) / 2, y: (CGFloat(pixels) - size.height) / 2,
                                        width: size.width, height: size.height))
+        // Some sites have an empty picture, so that nobody asks again: the letter is better than nothing at all.
+        guard let drawn = context.data else { return nil }
+        let bytes = UnsafeRawBufferPointer(start: drawn, count: context.bytesPerRow * pixels)
+        guard stride(from: 3, to: bytes.count, by: 4).contains(where: { bytes[$0] > 12 }) else { return nil }
         return context.makeImage().flatMap(png)
     }
 

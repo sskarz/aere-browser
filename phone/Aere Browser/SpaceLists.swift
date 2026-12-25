@@ -57,12 +57,10 @@ private struct SpaceList: View {
                         ListHeading(text: "Pinned") { EmptyView() }.rises(0)
                         PinnedList(items: pinned, space: space.id, start: 1)
                     }
-                    if !today.isEmpty {
-                        TodayHeading(space: space.id).rises(pinned.count + 1)
-                        TodayList(items: today, space: space.id, start: pinned.count + 2)
-                    }
+                    if !today.isEmpty || !devices.isEmpty { TodayHeading(space: space.id, hasTabs: !today.isEmpty).rises(pinned.count + 1).transition(.opacity) }
+                    if !today.isEmpty { TodayList(items: today, space: space.id, start: pinned.count + 2) }
                     if !devices.isEmpty {
-                        VStack(alignment: .leading, spacing: 0) { DeviceLists(devices: devices, space: space.id, start: pinned.count + today.count + 2) }.padding(.top, 10).transition(.opacity)
+                        VStack(alignment: .leading, spacing: 0) { DeviceLists(devices: devices, space: space.id, start: pinned.count + today.count + 2) }.padding(.top, today.isEmpty ? 0 : 10).transition(.opacity)
                     }
                 }
                 .padding(.horizontal, 14)
@@ -180,6 +178,8 @@ private struct ListHeading<Trailing: View>: View {
 /// While the tabs are sorted it says so, in the same place.
 private struct TodayHeading: View {
     let space: UUID
+    /// None of this phone, when only another device has something open.
+    let hasTabs: Bool
     @Environment(BrowserModel.self) private var model
     var body: some View {
         let isSorting = model.sorting == space
@@ -187,11 +187,12 @@ private struct TodayHeading: View {
             if isSorting {
                 InkLine().frame(width: 46, height: 14).transition(.opacity)
                 Button("Stop") { model.stopSorting() }.buttonStyle(.word).font(.footnote).accessibilityLabel("Stop Sorting")
-            } else {
+            } else if hasTabs {
                 Button { model.clearToday() } label: { PenMark(.broom, side: 19).opacity(0.75).frame(width: 42, height: 42) }.buttonStyle(.press).accessibilityLabel("Clear Today")
             }
         }
         .animation(.fade, value: isSorting)
+        .animation(.fade, value: hasTabs)
     }
 }
 
