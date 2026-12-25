@@ -10,6 +10,7 @@ import AereBrowserKit
 import Foundation
 import SwiftUI
 import UIKit
+import WebKit
 
 struct TheBar: View {
     let layout: StageLayout
