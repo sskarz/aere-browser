@@ -3183,6 +3183,7 @@ final class AgentPaneController {
                 // as its first message; the earlier coordinator ends.
                 let earlier = ProjectChatStore.stored(chat.entries)
                 let oldKey = chat.projectKey
+                let afar = chat.takeWaitingFromAfar()
                 self.closeChat(chat, ask: false, reselect: false)  // (its record is saved with its session)
                 let sessions = ProjectChatStore.record(oldKey)?.allSessions ?? []
                 AereProjects.edit(spaceID) { $0.coordinator = choice.kind }
@@ -3193,6 +3194,7 @@ final class AgentPaneController {
                 if let next {
                     next.restoredEntries = ProjectChatStore.kinds(earlier)
                     next.earlierSessions = sessions
+                    _ = next.takeFromAfar(afar, afterNote: true)
                     ProjectChatStore.remove(oldKey)
                     AgentPaneMediaDesk.move(from: oldKey, to: next.projectKey)
                 }

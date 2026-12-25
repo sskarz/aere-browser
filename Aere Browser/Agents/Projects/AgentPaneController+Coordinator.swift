@@ -136,7 +136,8 @@ extension AgentPaneController {
         chat.pickedModel = record.pickedModel
         if record.isUnseen == true { chat.stillUnseen() }
         showSaved(record.entries, in: chat)
-        if !record.entries.isEmpty {
+        // (One whose agent never started has only Aere's own lines.)
+        if record.entries.contains(where: { $0.type != "notice" }) {
             chat.summaryIfFresh = ProjectCoordinator.summary(of: record.entries, project: project.name, role: record.role)
         }
         // (Review) A coordinator opened to read is the project's coordinator all the same: cards kept for it and the
