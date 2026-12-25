@@ -615,7 +615,7 @@ final class SiteForceDarkByScriptE2ETests: AereE2ETestCase {
         let opener = try XCTUnwrap(try await openTabAndWait(fixtureURL("/look/light")) as? WebKitTab)
         _ = await waitUntil { (try? self.webView(of: opener).window) != nil }
         _ = try await js("window.open('/look/light', '_blank'); 0", in: opener)
-        let engine = try XCTUnwrap(opener.engine)
+        let engine = try XCTUnwrap(try browser.engine as? WebKitTabEngine)
         let opened = await waitUntil(timeout: 5) { engine.openTabs.contains { $0.openerID == opener.id && $0.webView != nil } }
         XCTAssertTrue(opened)
         let child = try XCTUnwrap(engine.openTabs.first { $0.openerID == opener.id })
