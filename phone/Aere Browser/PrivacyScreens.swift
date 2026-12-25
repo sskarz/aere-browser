@@ -49,7 +49,7 @@ struct SiteDataList: View {
             ForEach(shown, id: \.self) { site in
                 HStack(spacing: 11) {
                     SiteMark(url: Self.url(of: site))
-                    Text(site).bold().lineLimit(1)
+                    Text(site).bold().lineLimit(3)
                 }
                 .foregroundStyle(Color.ink)
             }

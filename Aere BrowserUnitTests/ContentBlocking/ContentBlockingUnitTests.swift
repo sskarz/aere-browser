@@ -46,6 +46,15 @@ final class ContentBlockingUnitTests: AereUnitTestCase {
         XCTAssertEqual(FilterListConverter.convert(sites + "##+js(rmnt, script, wall)").scriptlets.first?.permittedDomains.count, 900, "a long line")
     }
 
+    /// Without the hiding rules for every site, those of a site in all countries stay: Google's ads are hidden by them.
+    func testRulesOfASiteInAllCountriesAreNotGeneric() {
+        let output = FilterListConverter.convert("www.google.*##.ad-of-google\n##.ad-anywhere\na.example##.ad-of-a")
+        let kept = FilterListConverter.plan(output, genericHiding: false).shards.joined().joined()
+        XCTAssertTrue(kept.contains("ad-of-google"), "\(output.cosmetic)")
+        XCTAssertTrue(kept.contains("ad-of-a\""))
+        XCTAssertFalse(kept.contains("ad-anywhere"))
+    }
+
     func testSiteHidingRulesGetTheirOwnShardsAndStayOffOtherSites() {
         let list = """
         [Adblock Plus 2.0]

@@ -144,10 +144,11 @@ nonisolated enum FilterListConverter {
         var ruleCount: Int { shards.reduce(0) { $0 + $1.count } }
     }
 
-    /// A `css-display-none` rule that applies on every site: no `if-domain` / `if-top-url` condition (an
-    /// `unless-domain` list still leaves it generic).
+    /// A `css-display-none` rule that applies on every site: no `if-domain` / `if-top-url` / `if-frame-url`
+    /// condition (an `unless-domain` list still leaves it generic). The last one is how a site in all countries
+    /// (`www.google.*`) is written.
     static func isGenericHiding(_ entry: String) -> Bool {
-        !entry.contains("\"if-domain\"") && !entry.contains("\"if-top-url\"")
+        !["\"if-domain\"", "\"if-top-url\"", "\"if-frame-url\""].contains { entry.contains($0) }
     }
 
     /// (Page speed) The domains of a hiding rule that applies only on the pages of some sites, exactly as SafariConverterLib

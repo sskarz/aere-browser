@@ -16,7 +16,8 @@ public enum PhoneSiteData {
         private let range: BrowsingDataRange
         fileprivate init(_ range: BrowsingDataRange) { self.range = range }
         public var id: String { range.rawValue }
-        public var name: String { range.title }
+        /// (It takes more than History along, so not "All History".)
+        public var name: String { range == .all ? word : range.title }
         /// Where four of them stand side by side.
         public var word: String {
             switch range {

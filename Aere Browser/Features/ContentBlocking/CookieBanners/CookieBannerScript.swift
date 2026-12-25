@@ -208,10 +208,11 @@ nonisolated enum CookieBannerScript {
           open: ['button.sp_choice_type_12', 'button[title*="options" i]', 'button[title*="settings" i]', 'button[title*="manage" i]'],
           save: ['button.sp_choice_type_SAVE_AND_EXIT', '.sp_choice_type_SAVE_AND_EXIT'],
           hide: ['[id^="sp_message_container"]'] },
-        { id: 'Usercentrics', scope: () => { const h = document.querySelector('#usercentrics-root'); return h && h.shadowRoot; },
-          box: ['[data-testid="uc-deny-all-button"]', '[data-testid="uc-accept-all-button"]', '[data-testid="uc-banner-content"]', '#uc-center-container'],
-          reject: ['[data-testid="uc-deny-all-button"]'], open: ['[data-testid="uc-more-button"]'],
-          save: ['[data-testid="uc-save-button"]'], hide: ['#usercentrics-root'] },
+        // (`usercentrics-cmp-ui`: its third version.)
+        { id: 'Usercentrics', scope: () => { const h = document.querySelector('#usercentrics-root,#usercentrics-cmp-ui'); return h && h.shadowRoot; },
+          box: ['[data-testid="uc-deny-all-button"]', '[data-testid="uc-accept-all-button"]', '[data-testid="uc-banner-content"]', '#uc-center-container', 'button[data-action-type="accept"]', 'button[data-action-type="deny"]'],
+          reject: ['[data-testid="uc-deny-all-button"]', 'button[data-action-type="deny"]'], open: ['[data-testid="uc-more-button"]', 'button[data-action-type="more"]'],
+          save: ['[data-testid="uc-save-button"]', 'button[data-action-type="save"]'], hide: ['#usercentrics-root', '#usercentrics-cmp-ui'] },
         { id: 'Funding Choices', box: ['.fc-consent-root'], area: ['.fc-consent-root'],
           reject: ['.fc-cta-do-not-consent'], open: ['.fc-cta-manage-options'], save: ['.fc-confirm-choices'],
           hide: ['.fc-consent-root'] },
@@ -227,7 +228,7 @@ nonisolated enum CookieBannerScript {
         { id: 'Iubenda', box: ['#iubenda-cs-banner'], area: ['#iubenda-cs-banner'],
           reject: ['.iubenda-cs-reject-btn'], open: ['.iubenda-cs-customize-btn'], save: [], hide: ['#iubenda-cs-banner'] },
       ];
-      const QUICK = CMPS.filter((c) => !c.scope).flatMap((c) => c.box.concat(c.frameBox || [])).join(',') + ',#usercentrics-root';
+      const QUICK = CMPS.filter((c) => !c.scope).flatMap((c) => c.box.concat(c.frameBox || [])).join(',') + ',#usercentrics-root,#usercentrics-cmp-ui';
 
       const areasOf = (c, scope) => {
         const found = (c.area || []).flatMap((sel) => all(scope, sel));
@@ -266,6 +267,10 @@ nonisolated enum CookieBannerScript {
           if (/hidden|clip/.test(inline)) { el.style.removeProperty('overflow'); el.style.removeProperty('overflow-y'); }
           if (OVERFLOW_CLASS.test(String(el.className)) && /hidden|clip/.test(getComputedStyle(el).overflow)) {
             el.style.setProperty('overflow', 'visible', 'important');
+          }
+          // On an iPhone some hold the page with this instead (Didomi's `didomi-popup-open-ios`).
+          if (OVERFLOW_CLASS.test(String(el.className)) && getComputedStyle(el).position === 'fixed') {
+            el.style.setProperty('position', 'static', 'important');
           }
         }
       };
