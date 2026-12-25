@@ -389,8 +389,10 @@ extension AgentPaneE2ETests {
     func testOpeningThePaneWithAStaleLastChatQuietlyStartsANewOne() async throws {
         let rig = paneRig()
         rig.launcher.historyByKind[.claude] = sampleHistory()
-        AgentPaneLastChat.save(AgentPaneLastChat(kind: .claude, sessionID: "gone-1", cwd: "/tmp", title: "Old"))
         let (controller, window) = try paneWindow()
+        var old = AgentPaneLastChat(kind: .claude, sessionID: "gone-1", cwd: "/tmp", title: "Old")
+        old.profileID = controller.currentSpace.profileID
+        AgentPaneLastChat.save(old)
         XCTAssertTrue(panePressShortcut(in: window))
         let ready = await waitUntil(timeout: 5) { controller.agentPaneController.chat?.phase == .ready }
         XCTAssertTrue(ready, "a new chat")

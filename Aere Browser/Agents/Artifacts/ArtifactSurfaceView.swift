@@ -102,7 +102,7 @@ final class ArtifactSurfaceView: NSView, WKNavigationDelegate, WKUIDelegate {
         addSubview(view, positioned: .below, relativeTo: old)
         needsLayout = true
         onWebView?(view)
-        view.load(URLRequest(url: handler.viewURL))
+        ArtifactWebView.load(handler.viewURL, in: view)
         if old != nil {
             // A page that never finishes loading still replaces the old version.
             let round = loading
