@@ -47,7 +47,7 @@ final class CueStillsUnitTests: AereUnitTestCase {
                     paper.cacheDisplay(in: paper.bounds, to: rep)
                 } else {
                     let ctx = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: rep)).cgContext
-                    if paper.layer?.contentsAreFlipped() != true { ctx.translateBy(x: 0, y: size.height); ctx.scaleBy(x: 1, y: -1) }
+                    if paper.layer?.contentsAreFlipped() == true { ctx.translateBy(x: 0, y: size.height); ctx.scaleBy(x: 1, y: -1) }
                     paper.displayIfNeeded()
                     paper.layer?.render(in: ctx)
                 }
