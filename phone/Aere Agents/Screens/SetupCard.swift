@@ -139,9 +139,10 @@ struct WhereLine: View {
                 if folder != nil, let isOwnCopy {
                     part(isNew ? .own : .again, hint: isNew ? "Picks whose files it changes" : "Offers a new chat here") {
                         PenMark(isOwnCopy ? .copy : .here, side: 16, weight: 2.4)
-                        Text(isOwnCopy ? "Own copy" : "Your files").contentTransition(.opacity)
+                        if !isTight { Text(isOwnCopy ? "Own copy" : "Your files").contentTransition(.opacity) }
                     }
                     .foregroundStyle(Color.ink)
+                    .accessibilityLabel(isOwnCopy ? "Own copy" : "Your files")
                     .layoutPriority(1)
                     .transition(.opacity)
                 }
@@ -161,6 +162,9 @@ struct WhereLine: View {
             .animation(.fade, value: showsUsage)
         }
     }
+
+    /// Large letters on a narrow phone: the names of the Mac and the folder need the room, and the symbol says whose files.
+    private var isTight: Bool { textSize > .xLarge && width < 480 }
 
     /// Something is known of it.
     private var showsUsage: Bool {
