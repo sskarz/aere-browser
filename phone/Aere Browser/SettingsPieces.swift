@@ -108,7 +108,7 @@ struct SettingsSheet<Beside: View, Root: View>: View {
 
     /// Without room for it the page comes up over it while it fades. It is still there then: what is taken away as the keyboard comes is gone at once.
     private func picture(high: CGFloat, hasRoom: Bool) -> some View {
-        SettingsPicture().frame(height: high).padding(.horizontal, 18)
+        SettingsPicture(isSeen: hasRoom).frame(height: high).padding(.horizontal, 18)
             .scaleEffect(hasRoom || isCalm ? 1 : 0.9, anchor: .top)
             .opacity(hasRoom ? 1 : 0)
             .allowsHitTesting(hasRoom)
