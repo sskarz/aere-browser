@@ -104,6 +104,7 @@ enum RemoteHostOptions {
         chat.homeWindow = RemoteHostActions.pane(for: nil, opensWindow: false)?.browser
         chat.profileID = profile
         chat.isOnlyRead = true
+        chat.isUnseen = true
         Task { await chat.start() }
         let end = Date().addingTimeInterval(60)
         while [.idle, .starting].contains(chat.phase), Date() < end { try? await Task.sleep(for: .milliseconds(50)) }

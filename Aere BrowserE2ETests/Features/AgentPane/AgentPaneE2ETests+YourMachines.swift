@@ -1875,6 +1875,8 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(rig.launcher.clients.dropFirst(before).allSatisfy { $0.closed && $0.prompts.isEmpty })
         XCTAssertEqual(panes.chats.count, chats)
         XCTAssertEqual(AgentPaneLastAgent.load(), .codex, "nobody used Claude Code")
+        XCTAssertEqual(rig.launcher.folders.suffix(2).map { $0?.path }, [AgentChatFolders.unseen.path, AgentChatFolders.unseen.path])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: AgentChatFolders.unseen.path), "both have closed, and it stays")
         // Looked at again at once: what is known is enough.
         phone.ask(.usage)
         phone.ask(.folders(id: "after", path: nil))
@@ -1887,6 +1889,8 @@ extension AgentPaneE2ETests {
         phone.ask(.watch(chat: key, have: nil, most: 40))
         _ = await waitUntil(timeout: 8) { panes.chats.first { $0.projectKey == key }?.phase == .ready }
         let client = try XCTUnwrap(rig.launcher.clients.last)
+        XCTAssertEqual(rig.launcher.folders.last??.path.hasPrefix(AgentChatFolders.root.path), true)
+        XCTAssertNotEqual(rig.launcher.folders.last??.path, AgentChatFolders.unseen.path, "a chat somebody talks in has a folder of its own")
         var now = usage(82, account: "sam@example.com")
         (now.contextUsed, now.contextSize) = (84_200, 200_000)
         client.emitForTests(.usage(now))
@@ -1901,6 +1905,10 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { said("claude", in: key)?.full == 0.5 }
         XCTAssertEqual(said("claude", in: key)?.full, 0.5)
         XCTAssertEqual(said("claude")?.limits.first?.meters.first?.used, 0.9)
+        // An agent may list the chats it was only asked in: nobody can go on in one, for they share a folder.
+        client.history = [.init(id: "asked", title: "", cwd: AgentChatFolders.unseen.path, updatedAt: nil), .init(id: "ferns", title: "Ferns", cwd: "/tmp", updatedAt: nil)]
+        let listed = try await panes.chats.first { $0.projectKey == key }?.listSessions(cursor: nil).sessions.map(\.id)
+        XCTAssertEqual(listed, ["ferns"])
         // Signed out during the chat: the phone's numbers go too, though it isn't one of the ready agents now.
         AgentPaneSignInMemory.messageNeedsSignIn(.claude)
         addTeardownBlock { @MainActor in AgentPaneSignInMemory.set(.claude, needsSignIn: false) }

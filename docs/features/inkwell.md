@@ -68,6 +68,7 @@ How it gets there:
 - `RemoteHostUsage` keeps what any chat on this Mac heard last, by agent. A chat that only repeats its older numbers changes nothing.
 - While the page or the card is open the phone asks (`RemoteRequest.usage`, again every five minutes). An agent nobody heard from for five minutes
   (Antigravity 15, since it keeps a file of every session) is started once out of sight, says its limits, and is closed. No message goes to a model.
+  They all start in one shared folder (`AgentChatFolders.unseen`), since Claude Code keeps a folder for every folder it was started in.
   One that is signed out isn't started (the phone says to sign in on the Mac, and its old numbers go), nor is OpenCode: it has no limits to say, and reading its saved key asks for Touch ID on the Mac.
 
 ## In a narrow header

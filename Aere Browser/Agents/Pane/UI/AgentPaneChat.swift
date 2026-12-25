@@ -1503,6 +1503,8 @@ final class AgentPaneChat {
     /// that chat or none, never a new one in its place, and its agent isn't the one the person used last. Also one that is only started for
     /// what its agent offers (`RemoteHostOptions.askAgents`).
     var isOnlyRead = false
+    /// Started out of sight for what its agent says (`RemoteHostOptions.startUnseen`), and closed again: it is in no list, and shares its folder.
+    var isUnseen = false
     /// (Review) Which message that was (an Inkwell `/context` Aere sends for them comes after it and isn't it).
     private(set) var personWroteEntry: Int?
 
@@ -1999,7 +2001,10 @@ final class AgentPaneChat {
             throw AgentChatError.notReady("The chat isn't ready yet.")
         }
         guard canListSessions else { throw AgentChatError.notReady("\(choice.displayName) can't list its chats.") }
-        return try await client.listSessions(cursor: cursor)
+        var page = try await client.listSessions(cursor: cursor)
+        // Nobody talked in those, and a chat that went on in their folder would share it.
+        page.sessions.removeAll { AgentChatFolders.isUnseen($0.cwd) }
+        return page
     }
 
     var isRunning: Bool { phase == .running }
@@ -2084,7 +2089,7 @@ final class AgentPaneChat {
             }
             let kit = await projectKit()
             guard phase == .starting else { return }
-            if workplace.mode == .none, projectSpaceID == nil { ownFolder = ownFolder ?? AgentChatFolders.folder(for: resume?.cwd) }
+            if workplace.mode == .none, projectSpaceID == nil { ownFolder = ownFolder ?? AgentChatFolders.folder(for: resume?.cwd, isUnseen: isUnseen && resume == nil) }
             let client = try launcher.makeClient(for: choice.kind, model: model, projectFolder: workplace.workingFolder ?? ownFolder,
                                                  profileID: profileID, kit: kit)
             // A fresh start: nothing from an earlier agent stands for this one.

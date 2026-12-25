@@ -199,6 +199,11 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(pools[0].meters.map(\.label), ["5-hour limit", "Weekly limit", "Credits"])
         XCTAssertEqual(pools[0].meters[0].resetsAt, Date(timeIntervalSince1970: 2_000_000_000))
         XCTAssertEqual(pools[0].meters[2].text, "120")
+        // As it comes from a real one: with ten decimals.
+        func credits(_ balance: String) -> String? {
+            AgentChatUsageParsing.codexRateLimits(["rateLimits": ["limitId": "codex", "credits": ["hasCredits": true, "balance": balance]]]).first?.meters.first?.text
+        }
+        XCTAssertEqual(["1204.5793705000", "12.5000000000", "120.0000000000", "a few"].map(credits), ["1204.58", "12.5", "120", "a few"])
         // An API key's empty answer: no pools.
         XCTAssertTrue(AgentChatUsageParsing.codexRateLimits(["rateLimits": ["limitId": "codex"]]).isEmpty)
         // Several buckets: the main one first.
