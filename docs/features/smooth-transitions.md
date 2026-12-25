@@ -43,6 +43,8 @@ Reduce Motion: things fade (at most 0.1 s), nothing moves.
 
 A new thing that opens, closes or switches uses `InkSettle` too, with the feel of its size.
 
+**Cue** ([cue-mascot.md](cue-mascot.md)) has springs of his own for his poses, and takes the message box's when it carries him.
+
 ## While something is on its way (2026-12-24)
 
 - **A sleeping tab wakes** (`BrowserShell/WakingPage.swift`). When an unused tab goes to sleep Aere keeps a picture of its page:

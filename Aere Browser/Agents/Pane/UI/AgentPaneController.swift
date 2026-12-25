@@ -1007,6 +1007,8 @@ final class AgentPaneController {
             return
         }
         pane.offersTurnOn = false
+        // (Before a card of this chat is laid out: Cue goes to its edge as to another chat's.)
+        refreshCue()
         if let chat {
             pane.mode = .chat
             openingRecord = nil
@@ -2255,9 +2257,16 @@ final class AgentPaneController {
         }
     }
 
+    /// What Cue shows (docs/features/cue-mascot.md).
+    private func refreshCue() {
+        view?.cue.show(chat.map { status(of: $0).kind }, finish: chat.flatMap { $0.lastTurnWentWell ? $0.lastTurnEndedAt : nil },
+                       chat: chat.map { AnyHashable(ObjectIdentifier($0)) })
+    }
+
     /// The working mark under the last row: what the agent does now and the seconds so far.
     private func refreshWorking() {
         guard let pane = view else { return }
+        defer { refreshCue() }
         if let chat, chat.phase == .waiting {
             // (Project Spaces, step 1) The message waits for a slot.
             pane.transcript.setWorking(phrase: AgentRunSlots.shared.isHeldByMemory ? "waiting for memory to free up"

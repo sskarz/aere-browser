@@ -567,6 +567,8 @@ final class SidebarView: FlippedDrawnView {
         let before = rowPositions()
         let staplesBefore = stapleSnapshots()
         let sameSpace = !before.isEmpty && self.content.currentSpaceID == content.currentSpaceID
+        // (A Space without tabs has no rows, and may have projects and chats.)
+        let keepsChats = sameSpace || (self.content.project?.side == .agents && self.content.currentSpaceID == content.currentSpaceID)
         // (#1023) A Space switch keeps the rows it takes away (see `parkedRows`); any other change drops them.
         // Not when the Space left is gone (deleted with its tabs).
         let leavesSpace = self.content.currentSpaceID.map { old in
@@ -576,7 +578,8 @@ final class SidebarView: FlippedDrawnView {
         let place = listPlace(for: content), scrolled = scrollView.contentView.bounds.minY
         self.content = content
         favoritesGrid.setTiles(content.favorites, selectedID: content.selectedID, settles: sameSpace && settlesChanges)
-        projectSection.apply(content.project, settles: sameSpace && settlesChanges)
+        projectSection.apply(content.project, settles: keepsChats && settlesChanges)
+        agentButton.show(content.project?.agents ?? .init())
 
         // Rows are reused by tab identity, so their ObservationLoops survive unrelated changes.
         var existingTabs: [ObjectIdentifier: TabRowView] = [:]
@@ -701,7 +704,7 @@ final class SidebarView: FlippedDrawnView {
         needsLayout = true
         layoutSubtreeIfNeeded()
         let cut = projectSection.takeCutAbove()
-        if let place { scrollList(to: place) } else if sameSpace, side == nil {
+        if let place { scrollList(to: place) } else if keepsChats, side == nil {
             if cut > 0 { scrollList(to: scrolled - cut) }
             settleList(from: scrolled - cut)
         }

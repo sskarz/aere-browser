@@ -167,6 +167,7 @@ final class ProjectSectionView: FlippedView {
         // The rows on screen are still the old model's: known by what they stood for in it.
         var before = moves && rebuildsRows ? places : []
         let earlier = before.isEmpty ? [] : self.model.map { Self.placeIDs($0) } ?? []
+        if !moves { motion?.finish() }
         let headings = headings, chevrons = chevrons.mapValues(\.angle), earlierModel = self.model
         self.model = model
         isHidden = model == nil
@@ -210,6 +211,8 @@ final class ProjectSectionView: FlippedView {
                     standChat(index, makeChatRow(index, on: machine), on: machine, top: top, width: bounds.width)
                 }
             }
+            // (The new ones lay out what is in them before they are pictured.)
+            layoutSubtreeIfNeeded()
             // (The list may still be on its way after the change before this one.)
             let away = enclosingScrollView?.documentView.map { InkSettle.place(of: $0).shift.dy } ?? 0
             curtain.settle(in: self, now: parts, seen: seen.offsetBy(dx: 0, dy: -away)) { [weak self] in self?.views(of: $0) ?? [] }
@@ -269,11 +272,13 @@ final class ProjectSectionView: FlippedView {
     private func chatFrames(_ model: ProjectSectionModel) -> [AnyHashable: NSRect] {
         var frames: [AnyHashable: NSRect] = [:]
         for (machine, top) in chatsTops {
-            let count = machine == MachineFolds.thisMac ? model.shownChatCount : model.machines.first { $0.id == machine }?.shownChats.count ?? 0
+            let group = model.machines.first { $0.id == machine }, count = group?.shownChats.count ?? model.shownChatCount
+            let hasRowsAbove = group.map { !$0.shownProjects.isEmpty } ?? (!model.shownProjects.isEmpty || model.showsArchived)
             for index in 0..<count {
                 let id = chatID(index, on: machine, in: model), y = top + CGFloat(index) * Self.rowStep
                 frames[id] = NSRect(x: MachineLineView.indent, y: y, width: bounds.width - MachineLineView.indent, height: AgentsSideRowView.height)
-                frames[["line", id] as [AnyHashable]] = NSRect(x: 0, y: y, width: MachineLineView.indent, height: Self.rowStep)
+                let gap = index == 0 && hasRowsAbove ? Self.partGap : 0
+                frames[["line", id] as [AnyHashable]] = NSRect(x: 0, y: y - gap, width: MachineLineView.indent, height: Self.rowStep + gap)
             }
         }
         return frames
@@ -959,7 +964,7 @@ final class ProjectTabRowView: FlippedDrawnView {
                 ctx.strokePath()
             }
         }
-        // The agent's nib: this tab is one the thread's agent opened.
+        // Cue: this tab is one the thread's agent opened.
         let glyphRect = CGRect(x: 4, y: (bounds.height - 16) / 2, width: 16, height: 16)
         ctx.addPath(ScribbleGlyph.agent.path(in: glyphRect, seed: seed))
         ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))

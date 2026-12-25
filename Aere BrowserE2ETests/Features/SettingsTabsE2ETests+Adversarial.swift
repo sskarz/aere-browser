@@ -211,6 +211,7 @@ extension SettingsTabsE2ETests {
 
     /// A toggle on a settings page and the defaults key(s) it writes.
     private var toggles: [(tab: String, id: String, key: String)] { [
+        ("appearance", "aere.settings.websitesMatchLookToggle", "aere.look.websitesMatch"),
         ("appearance", "aere.settings.sidebarOnRightToggle", "aere.layout.sidebarOnRight"),
         ("appearance", "aere.settings.showEaselButtonToggle", "aere.sidebar.showEaselButton"),
         ("appearance", "aere.settings.reduceMotionToggle", "aere.reduceMotion.always"),

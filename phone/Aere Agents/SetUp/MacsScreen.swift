@@ -25,7 +25,7 @@ struct MacsScreen: View {
                                     Text(link.name).bold()
                                     HStack(spacing: 6) {
                                         Text(link.isOn ? "Connected" : link.troubleText?.title ?? "Connecting").font(.subheadline).soft()
-                                        if !link.isOn, link.trouble == nil { ProgressView().controlSize(.mini).frame(height: 0).accessibilityHidden(true) }
+                                        if !link.isOn, link.trouble == nil { LoopMark(side: 13).frame(height: 0).accessibilityHidden(true) }
                                     }
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -34,9 +34,9 @@ struct MacsScreen: View {
                             AlertSwitch(link: link)
                         }
                         .padding(14)
-                        .paperCard()
+                        .onInk()
                     }
-                    Text("If you lose this iPhone, take it off the list on each Mac: Aere, Settings, Your Machines. It is shut out at once.").font(.subheadline).soft().padding(.top, 6)
+                    Text("Lost this iPhone? Take it off in Aere on each Mac: Settings, Your Machines.").font(.subheadline).soft().padding(.top, 6)
                     Text("Aere Agents \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""))").font(.caption).soft()
                 }
                 .padding(18)
@@ -51,7 +51,7 @@ struct MacsScreen: View {
                 Color.clear.alert("Take \(removing?.name ?? "") off this iPhone?", isPresented: Binding { removing != nil } set: { if !$0 { removing = nil } }, presenting: removing) { link in
                     Button("Remove") { app.path = []; Alerts.shared.forget(link); app.macs.remove(link) }
                     Button("Cancel", role: .cancel) {}
-                } message: { _ in Text("Nothing on the Mac is deleted. It still lists this iPhone under Your Machines until you take it off there. To use it from here again, connect it again.") }
+                } message: { _ in Text("To shut this iPhone out there too, take it off in Aere: Settings, Your Machines.") }
                     .inkQuestion()
             }
         }

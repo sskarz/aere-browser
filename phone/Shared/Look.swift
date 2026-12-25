@@ -29,9 +29,6 @@ extension View {
         background(Color.card, in: .drawn(corner)).overlay { if let line { UnevenRoundedRectangle.drawn(corner).strokeBorder(line, lineWidth: 2) } }
     }
 
-    /// Over the page: glass, with enough paper in it that words can be read on anything behind it.
-    func floating() -> some View { glassEffect(.regular.tint(Color.card.opacity(0.72)), in: .rect(cornerRadius: Floating.height / 2, style: .continuous)) }
-
     func findsHomeRoom() -> some View { modifier(HomeRoom()) }
 
     /// A page's paper, also behind a bar above it.
@@ -80,7 +77,7 @@ extension ButtonStyle where Self == WordButton { static var word: WordButton { W
 // MARK: - The bar over a page
 
 enum Floating {
-    static let height: CGFloat = 46
+    static let height: CGFloat = 52
     static let widest: CGFloat = 440
     /// From the screen's edge. `room`: what iOS keeps for the line that leads home, which needs less.
     static func below(_ room: CGFloat) -> CGFloat { max(10, room - 14) }
@@ -101,7 +98,10 @@ struct FloatingBar<Content: View>: View {
         let down = isWriting ? -8 : room - (isInList ? Floating.below(room) : Floating.belowBar(room))
         HStack(alignment: .bottom, spacing: 0) { content }
             .frame(minHeight: Floating.height)
-            .floating()
+            .clipShape(.rect(cornerRadius: 17, style: .continuous))
+            .onInk(corner: 17, shadow: 4)
+            // What comes and goes in it moves with it.
+            .geometryGroup()
             .frame(maxWidth: Floating.widest)
             .padding(.horizontal, 14)
             .padding(.top, 6)
@@ -114,12 +114,12 @@ struct FloatingBar<Content: View>: View {
 
 /// A symbol in it.
 struct BarMark: View {
-    let symbol: String
+    let icon: PenIcon
     var height = Floating.height
     @Environment(\.isEnabled) private var isEnabled
     var body: some View {
         // Not larger than the bar it stands in.
-        Image(systemName: symbol).font(.body.weight(.bold)).dynamicTypeSize(...DynamicTypeSize.accessibility2)
+        PenMark(icon).dynamicTypeSize(...DynamicTypeSize.accessibility2)
             .foregroundStyle(Color.ink).opacity(isEnabled ? 1 : 0.35).frame(width: 48, height: height).contentShape(.rect)
     }
 }
@@ -142,7 +142,8 @@ private struct HomeRoom: ViewModifier {
     @State private var room: CGFloat = 0
     func body(content: Content) -> some View {
         content.environment(\.homeRoom, room)
-            .background { Color.clear.ignoresSafeArea(.keyboard).onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { room = $0 }.accessibilityHidden(true) }
+            // (Measured inside: outside of `ignoresSafeArea` the keyboard counts too.)
+            .background { Color.clear.onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { room = $0 }.ignoresSafeArea(.keyboard).accessibilityHidden(true) }
     }
 }
 
@@ -158,48 +159,23 @@ struct ClockFade: View {
     }
 }
 
-/// The same where the clock has only a corner of the page.
-struct CornerFade: View {
-    let row: TopRow
-    /// How much of its height, from the top. (It is soft at its end, so it ends a little before.)
-    var depth = 1.0
-    let color: Color
-    var strength = 0.85
-    var body: some View {
-        RoundedRectangle(cornerRadius: 24).fill(color.opacity(strength)).frame(width: row.taken, height: max(0, depth < 1 ? row.height * depth - 8 : row.height)).blur(radius: 10)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: row.isLeading ? .topLeading : .topTrailing)
-            .ignoresSafeArea()
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-    }
-}
-
-/// Where the person is, in one small line. `place`: what it is part of.
-struct TitleLine<Trailing: View>: View {
+/// Where the person is, in one line. `mark`: the picture of what it belongs to.
+struct TitleLine<Mark: View, Trailing: View>: View {
     let title: String
-    var place = ""
-    /// Only where no bar at the bottom has it.
-    var hasBack = false
+    @ViewBuilder var mark: Mark
     @ViewBuilder var trailing: Trailing
-    @Environment(\.hidesBack) private var hidesBack
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.topRow) private var row
     @Environment(\.clockStrip) private var strip
-    private static var height: CGFloat { 44 }
+    private static var height: CGFloat { 52 }
 
     var body: some View {
         // Beside the clock, where there is room: as high as that, and the page starts right below it. Beside iOS's strip it is at the top already.
         let hasStrip = strip != nil, up = hasStrip ? 0 : row.map { ($0.height + Self.height) / 2 } ?? 0
-        HStack(spacing: 10) {
-            if hasBack, !hidesBack { Button { dismiss() } label: { BarMark(symbol: "chevron.left").frame(width: 30) }.buttonStyle(.plain).accessibilityLabel("Back") }
-            HStack(spacing: 0) {
-                Text(verbatim: title).bold().layoutPriority(1)
-                if !place.isEmpty { Text(verbatim: ", \(place)").soft() }
-            }
-            .lineLimit(1)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
+        HStack(spacing: 11) {
+            mark
+            Text(verbatim: title).font(.headline2).fontDesign(.serif).lineLimit(1).minimumScaleFactor(0.75)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityAddTraits(.isHeader)
             trailing.buttonStyle(.word).lineLimit(1).fixedSize()
         }
         .font(.subheadline)
@@ -208,11 +184,16 @@ struct TitleLine<Trailing: View>: View {
         .padding(.horizontal, 20)
         .padding(row?.isLeading == true ? .leading : .trailing, max(0, (row?.taken ?? 0) - 12))
         .frame(minHeight: Self.height)
+        .overlay(alignment: .bottom) { Line().stroke(Color.line, style: .init(lineWidth: 2, lineCap: .round, dash: [0.1, 6])).frame(height: 2) }
         .background(Color.paper.padding(.bottom, up == 0 ? 0 : -(up - Self.height)).ignoresSafeArea(edges: [.top, .horizontal]))
         // (A view can't give away more height than it has.)
         .padding(.top, hasStrip ? 6 : -min(up, Self.height))
         .offset(y: -max(0, up - Self.height))
     }
+}
+
+nonisolated private struct Line: Shape {
+    func path(in rect: CGRect) -> Path { Path { $0.move(to: CGPoint(x: rect.minX, y: rect.midY)); $0.addLine(to: CGPoint(x: rect.maxX, y: rect.midY)) } }
 }
 
 /// Back, in the bar at the bottom.
@@ -221,7 +202,7 @@ struct BackMark: View {
     @Environment(\.hidesBack) private var hidesBack
     @Environment(\.dismiss) private var dismiss
     var body: some View {
-        if !hidesBack { Button { dismiss() } label: { BarMark(symbol: "chevron.left", height: height) }.buttonStyle(.plain).accessibilityLabel("Back") }
+        if !hidesBack { Button { dismiss() } label: { BarMark(icon: .back, height: height) }.buttonStyle(.plain).accessibilityLabel("Back") }
     }
 }
 

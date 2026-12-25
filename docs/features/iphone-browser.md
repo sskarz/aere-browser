@@ -11,14 +11,14 @@ Real iCloud, a real iPhone and a real iPhone Duo are untried.
 
 | Screen | What |
 |---|---|
-| A page (`PageScreen`) | The page on the whole screen, behind the clock and behind one floating bar: the tabs (the site's icon on its Space's color), the address, and "…" with Back, Forward, Reload, Share, Copy Address, Find in Page (iOS's own box, in the bar's place), Pin. Reading down leaves only the site's name, turning around brings the bar back |
-| Spaces and tabs (`TabsPanel`, `TabsScreen`) | Comes up over the page, only as high as it needs: Favorites as marks, pinned tabs with their folders, a line, Today. Today can have folders. Last row: the Space (a press has all Spaces, Sort Tabs, New Feed Folder, History and Settings), the other Spaces, New Tab |
+| A page (`PageScreen`) | The page on the whole screen, behind the clock and behind one bar: the tabs (the site's icon), the address, and "…" with Back, Forward, Reload, Find in Page (iOS's own box, in the bar's place), Pin, Share. Reading down leaves only the site's name, turning around brings the bar back. Pulling the bar up lifts the page off its Space |
+| Spaces and tabs (`BrowserStage`, `SpaceLists`) | The Space's color fills the screen, with the page as a card at the top and below it pinned tabs with their folders and Today, which can have folders too. Above the thumb a tray of Favorites, then the bar: the Spaces as tiles in their colors, the gear, New Tab. A swipe goes to the next Space |
 | New feed folder (`FeedScreen`) | The address of a feed or of a GitHub repository. The page that is open offers its own |
-| Search (`SearchScreen`) | Over the page: the rows of the Mac's Command Bar, the best one right above the field and the keyboard |
-| The first run (`BrowserFirstRunView`), and later `JoinScreen` | The Spaces in the person's iCloud, before anything changes ([more](iphone-first-run.md)). `JoinScreen` comes by itself once, when a Mac puts some there later |
+| Search (`SearchFace`) | The bar grows: the rows of the Mac's Command Bar, the best one right above the field and the keyboard |
+| The first run (`BrowserFirstRunView`), and later `JoinScreen` | The Spaces in the person's iCloud, before anything changes, or a color and some sites for who has none ([more](iphone-first-run.md)). `JoinScreen` comes by itself once, when a Mac puts some there later |
 | Settings (`BrowserSettings`) | Sync, search engine, suggestions, History, website data |
 
-On an open iPhone Duo, and on a large iPhone on its side, the page has the whole screen too, and the tabs' button puts them beside it ([the rules](iphone-app.md#iphone-duo)).
+On an open iPhone Duo, and on a large iPhone on its side, the tabs stand beside the page ([the rules](iphone-app.md#iphone-duo)). How it looks and moves: [iphone-look.md](iphone-look.md).
 
 **As little around the page as possible** (asked for on 2026-12-23): no frame, no margin, no word that says what is plain to see, nothing that stands there for what is needed once
 a day. What is new goes into "…" or the Space's menu first, not into the bar.
@@ -53,20 +53,20 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
 - **The address in the bar is the page's that is there**, never one that was only asked for (`TabPage.refresh`), and it never goes away: while the person
   reads, the bar shrinks to it, and another page brings the whole bar back. The page can draw behind it but not over it.
 - **What a page pins to its edges stays clear of the clock and the bar** (`TabPage.keepClear`: WebKit's `obscuredContentInsets` and the scroll view's own inset, always both).
-- **The strip.** Closed, and open on its side, an iPhone Duo has the clock, Wi-Fi and battery in a strip beside the page (docs/features/iphone-app.md, "iPhone Duo"), as in Safari. The page ends there and its ground, not its header's color, goes on
-  behind them (`StripPaper`). The tabs and the search rise beside the strip, not under it.
-- **The corner.** Open and upright, an iPhone Duo has its clock and battery in one corner, so a page starts at the very top of the screen, and what its header has in that corner
+- **The whole screen on an iPhone Duo.** iOS would keep a strip beside the page for the clock, Wi-Fi and battery. Sanskar wants that width for the page (2026-12-24), so the app turns the strip off (`withoutStrip`) and hides the
+  clock while a page is there (`BrowserStageView.wantsClock`). Both are needed: without the clock only, the strip stays and is empty, without the strip only, the clock has a row of 82 points above the page. Closed, the clock comes back with the tabs. Pulling down from the top opens iOS's own things as ever.
+- **Open, the tabs stand beside the page or go away** with the bar's first button, and the page has the whole width (`showsSidebar`). "Desktop Websites" in "…" asks sites for what a computer gets (`wantsDesktop`). It counts for every site, only on an iPhone Duo and only while it is open. Folding loads nothing: what is written on a page would be gone.
+- **The corner.** A closed iPhone Duo has its camera in one corner (`duoCamera`; an open one names none). A page starts at the very top of the screen, and what its header has in that corner
   moves beside it (`PhoneCornerScript`: the header gets a padding on that side, so its color goes on to the edge; what is placed by its distance to the edge is
-  shifted, and what stands beside it goes just as far). Only the rows beside the clock make room, and only things to read or press move, not pictures. Pages it
+  shifted, and what stands beside it goes just as far). Only the rows beside the camera make room, and only things to read or press move, not pictures. Pages it
   can't do that for (text from edge to edge, a grid of buttons, a header that would get too tight on the closed Duo) start below the corner, as
   `TabPage.isCornerFree` says, and the color they start with goes on up to the edge (`topGround`). A second row that is too full starts below the corner by
-  itself, and the one above it stays beside the clock. Rows are tried first, then single buttons, and at the end the header must have no more things on top of
+  itself, and the one above it stays beside the camera. Rows are tried first, then single buttons, and at the end the header must have no more things on top of
   each other than before. A new page keeps the old one's place and colors until its script has said something, because the old one is still to be seen then. WebKit has no word for such a corner (checked 2026-12-23), so this is a script, in a world of its own that the page can't reach.
-  The app's own lists and titles use the row beside the clock too (`TopRow` in `phone/Shared/Panes.swift`).
 - **The line that is read stays where it is** when an iPhone Duo is folded or unfolded, an iPhone turned, or the tabs come beside the page (`PhonePlaceScript`). WebKit keeps the distance from the top, which is another part
   of a text that has fewer lines now. Until the person goes on, the script keeps the line it had first, so folding back finds the exact place.
 - **A site's icon** (`PhoneIcons`) is what the open page declares, or what its start page does when nobody has opened it here yet (asked over https, without cookies, only for tabs the person has). The Mac's own code picks,
-  fetches and decodes it (`SiteIconCandidates`, `SiteIconFetch`). "www." and "m." are the same site, and one that names no large icon is asked for its `apple-touch-icon.png`. Icons are kept for each profile and go when its website data or History is cleared; until one is there, and where a site has none, its letter stands there. A page can't send the app into the person's own network.
+  fetches and decodes it (`SiteIconCandidates`, `SiteIconFetch`). "www." and "m." are the same site, and one that names no large icon is asked for its `apple-touch-icon.png`. A site that only leads to a sign-in gets the icon of its family (its sign-in page under the same domain, or the domain itself; never one where strangers have their sites, such as github.io), and Google's apps get theirs from gstatic.com. Icons are kept for each profile and go when its website data or History is cleared; until one is there, and where a site has none, its letter stands there. A page can't send the app into the person's own network.
 - **On its side an iPhone keeps both ends free, the page only the one with the camera** (`WebRoom.withoutFreeEnd`).
 - **The clock follows the page.** iOS draws it for a light or dark phone. When the page is the other way round, an empty window over the app asks for the other
   one (`ClockWindow.swift`), because SwiftUI has no say in it.

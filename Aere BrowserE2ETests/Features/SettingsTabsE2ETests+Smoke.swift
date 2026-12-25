@@ -22,7 +22,7 @@ extension SettingsTabsE2ETests {
             "general": "defaultBrowserButton defaultBrowserNote importButton profilesButton replayOnboardingButton autoBackupToggle "
                 + "backupStatusLabel backupNowButton restoreBackupButton handoffToggle spotlightToggle spotlightOpenTabsToggle "
                 + "tipsMode showTipsAgainButton learnAereButton",
-            "appearance": "sidebarOnRightToggle resetSidebarWidthButton showEaselButtonToggle reduceMotionToggle refreshRateToggle",
+            "appearance": "look websitesMatchLookToggle sidebarOnRightToggle resetSidebarWidthButton showEaselButtonToggle reduceMotionToggle refreshRateToggle",
             "tabs": "archiveTodayAfter tabSleep flightPathsButton readingListRemoveAfterReadingToggle",
             "search": "searchEngine searchSuggestionsToggle searchSuggestionsNote ai.askProvider ai.askNote ai.askCustomTemplate ai.askProblem",
             "privacy": "contentBlockingToggle filterListsToggle cookieBannersToggle linkCleaningToggle filterListsButton "

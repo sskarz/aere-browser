@@ -19,6 +19,7 @@ struct BrowserRoot: View {
             .accessibilityHidden(isFirstRun)
             .overlay { if let firstRun = model.firstRun { BrowserFirstRunView(firstRun: firstRun) } }
             .environment(model)
+            .withoutStrip()
             .findsHomeRoom()
             .findsClockCorner()
             // A Mac changed something, or the person did.
@@ -49,9 +50,7 @@ private struct BrowserView: View {
 
     var body: some View {
         @Bindable var model = model
-        BrowserPanes()
-        // Seen where no page is open, and in the bend of a half open phone.
-        .background { SpacePaper(look: model.sidebar.space.look).ignoresSafeArea() }
+        BrowserStageView()
         .onChange(of: width, initial: true) { model.resize(isWide: width == .regular) }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { _ in model.turned() }
         .background {
@@ -103,26 +102,6 @@ private struct Renaming: ViewModifier {
     }
 }
 
-/// The page, with the tabs and the search coming up over it. Where there is room, the tabs stand beside it.
-private struct BrowserPanes: View {
-    @Environment(BrowserModel.self) private var model
-
-    var body: some View {
-        let isCovered = model.screen == .search || model.isOnTabs
-        Panes(showsSide: model.isBesideTabs, sideClearsKeyboard: model.isFinding) { TabsScreen() } main: {
-            ZStack {
-                PageScreen().accessibilityHidden(isCovered)
-                if model.screen == .search || (isCovered && model.page != nil) { PageShade { model.leaveSearch() }.transition(.opacity) }
-                if model.isOnTabs { TabsPanel().transition(.move(edge: .bottom)) }
-                if model.screen == .search { SearchScreen().transition(.move(edge: .bottom)) }
-            }
-            .motion(value: model.screen)
-            .accessibilityAction(.escape) { if isCovered { model.leaveSearch() } }
-        }
-        .motion(value: model.isBesideTabs)
-    }
-}
-
 // MARK: - A Space's color
 
 extension PhoneLook.Tone {
@@ -150,13 +129,4 @@ struct SpaceInk: ViewModifier {
 extension View {
     /// Said less loudly, on a Space's color. (`soft` is for paper.)
     func softOnSpace() -> some View { foregroundStyle(Color.ink.opacity(0.8)) }
-}
-
-struct SpaceDot: View {
-    let look: PhoneLook
-    var side: CGFloat = 22
-    @Environment(\.colorScheme) private var scheme
-    var body: some View {
-        Circle().fill(look.dot(dark: scheme == .dark).color).strokeBorder(Color.ink, lineWidth: 1.7).frame(width: side, height: side).accessibilityHidden(true)
-    }
 }
