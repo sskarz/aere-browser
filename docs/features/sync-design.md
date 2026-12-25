@@ -37,6 +37,7 @@ Under Today of each Space stands a line for every other Mac and iPhone that has 
 - **What is on it:** Today's tabs with a web address, the one used last first, 200 at most. Not private windows, agents' tabs, tabs with website data of their own, pinned tabs (they sync anyway), notes and chats. A name and password inside an address are taken out. A tab an agent left behind in Today when its chat ended is the person's from then on.
 - **When it is sent:** ten seconds after something was opened or closed, then every two minutes at most, every hour while Aere is behind other apps. When the person goes to another app what is left goes at once, every 30 seconds at most; when an iPhone's app is put away or a Mac falls asleep, right then, if the system still lets it. What was opened in the last moments before quitting goes out with the next launch. A new title or order alone is no reason to send.
 - **How old:** a list that is two hours old or more says so ("yesterday"). After 30 days without its device it goes, from iCloud too, and is back when the device is. (A list that is back at once is one from a device with a wrong clock: it isn't shown, and isn't cleared twice, or the two would go on forever.) A device that is removed or turns sync off takes its list along.
+- **In no backup:** the records of the devices are left out of backups, so Clear History and Forget This Site have nothing to look for there.
 - **A Space this device doesn't have:** its tabs stand in the first one.
 - **An older Aere** keeps the fields as they are and shows nothing.
 

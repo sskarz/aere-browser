@@ -179,6 +179,38 @@ final class BackupHistoryUnitTests: AereUnitTestCase {
         XCTAssertEqual(date.timeIntervalSince(day(-2)), 0, accuracy: 1)
     }
 
+    /// (Sync) What is open on the person's other devices is in no backup, and goes from what a restore set aside.
+    func testWhatIsOpenOnOtherDevicesIsNotKept() async throws {
+        _ = try await makeBackup(at: day(-1))
+        let store = try XCTUnwrap(store)
+        func record(_ name: String, _ field: String, _ value: String) -> SyncRecord {
+            var payload = SyncPayload()
+            payload.set(field, value, SyncStamp(ms: 1, mac: "A"))
+            return SyncRecord(name: name, localID: "A", payload: payload)
+        }
+        store.saveSync([record(SyncKind.mac.recordName("A"), SyncTabFields.tabs[0], "https://wombat.test/"), record(SyncKind.space.recordName("B"), "name", "Garden")])
+        func holds(_ word: String, _ folder: URL) throws -> Bool {
+            try Data(contentsOf: folder.appendingPathComponent(BackupFiles.databaseName)).range(of: Data(word.utf8)) != nil
+        }
+        let backup = try await makeBackup(at: now)
+        XCTAssertFalse(try holds("wombat", backup.url))
+        XCTAssertTrue(try holds("Garden", backup.url))
+        XCTAssertNoThrow(try BackupFiles.verify(backup.url))
+        let kept = await store.syncRecords()
+        XCTAssertEqual(kept.count, 2, "only the copy forgets them")
+
+        // As a restore sets it aside: the file Aere worked with.
+        let replaced = root.appendingPathComponent(BackupFiles.replacedPrefix + BackupFiles.timestampName(day(-2)), isDirectory: true)
+        try FileManager.default.createDirectory(at: replaced, withIntermediateDirectories: true)
+        let live = try SQLiteConnection(url: storage.appendingPathComponent("live.sqlite"))
+        try live.execute("VACUUM INTO '\(replaced.appendingPathComponent(BackupFiles.databaseName).path)'")
+        live.close()
+        XCTAssertTrue(try holds("wombat", replaced))
+        XCTAssertTrue(clear(.site("nowhere.test")))
+        XCTAssertFalse(try holds("wombat", replaced))
+        XCTAssertTrue(try holds("Garden", replaced))
+    }
+
     /// A new checksum must not make a damaged backup look sound.
     func testADamagedBackupStaysAsItIs() async throws {
         let backup = try await makeBackup(at: now), database = backup.url.appendingPathComponent(BackupFiles.databaseName)
