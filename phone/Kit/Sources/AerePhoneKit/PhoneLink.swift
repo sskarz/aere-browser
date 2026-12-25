@@ -291,6 +291,12 @@ public final class PhoneLink: Identifiable {
     /// What is kept of it with the app closed.
     var kept: PhoneMac {
         var kept = mac
+        // It is written often, and some agents list hundreds of models: of a long list only what it is on, until that Mac says it again.
+        kept.options = mac.options?.mapValues { $0.map { option in
+            var option = option
+            if option.choices.count > 40 { option.choices = option.choices.filter { $0.value == option.value } }
+            return option
+        } }
         kept.drafts = drafts.isEmpty ? nil : drafts
         let unsent = outgoing.filter { !$0.isThere }
         kept.unsent = unsent.isEmpty ? nil : unsent

@@ -65,7 +65,7 @@ What is new in iOS 27.1 is behind `#available`, and needs Xcode 27.1 to build. A
 The Mac holds it to this, whatever the app shows (`RemotePhoneLimits`, `RemoteHostActions`):
 
 - It reads and writes in every chat, also outside projects, starts new ones there in any folder or none, picks their model, thinking and mode, stops a turn, answers questions, starts what a plan proposes, and allows something **once**.
-- "Always allow", a rule for a whole project, tools an agent didn't have, a mode in which the agent never asks (`RemoteOption.Choice.onlyThere`), making projects or folders, sign-ins and letting devices in: only at the Mac.
+- "Always allow", a rule for a whole project, tools an agent didn't have, a mode that isn't known to ask (`RemoteOption.Choice.onlyThere`), any other option of an agent's, making projects or folders, sign-ins and letting devices in: only at the Mac.
 - A device says in the handshake what it is (`RemoteDeviceKind`), under its signature. Once let in as a phone it stays one.
 - It gets no sites of the Mac (`RemoteProjects.opensPorts` is nil for it).
 - It is no browser for the Mac's agents (`RemoteHostBrowsers.macs`), also when it offers one.
@@ -111,8 +111,13 @@ And in the app:
 - **What can be picked** is each agent's own list, never one of Aere's (`RemoteHostOptions`): for a new chat the one the agent sent last, with the
   person's defaults applied (`AgentPaneOptionsMemory.predicted`), for a chat that is there what its chips show on the Mac. It travels apart from the
   chat (`RemoteEvent.options`) and only when it changed, since some agents list hundreds of models. A pick shows at once and goes back if the Mac
-  refuses (`PhoneLink.pick`). The Mac answers when the agent has taken it, so a message sent right after goes with it. As on the Mac, model and
-  thinking become the agent's next default, and the mode is each chat's own. Agent, Mac and folder stay once a chat has started.
+  refuses (`PhoneLink.pick`). The Mac answers when the agent has taken it, and a message to that chat waits for it (`RemoteHost.picks`). As on the
+  Mac, model and thinking become the agent's next default, a coordinator's model becomes its project's, and the mode is each chat's own. Agent,
+  Mac and folder stay once a chat has started.
+- **Only what Aere understands can be picked from a phone**: model, thinking and mode. Another option of an agent's may be a permission too
+  (Copilot has one that allows everything), so the Mac doesn't send those. Of the modes, those whose name says that they ask, and the one new
+  chats start in anyway (`mayBePickedFromAfar`); one Aere doesn't know stays at the Mac, and so does "Your Codex config", which may say never.
+  The first message goes in the mode picked for it or not at all: also when the agent has dropped that mode since (`problem`, `mustStart`).
 - **What the person wrote isn't lost.** Half-written messages (`drafts`) and messages that didn't arrive (`undelivered`) are kept with the Mac in
   the app's own file, also when that Mac is set up again. (Two Aeres of one account on one Mac, a released and a Dev one, count as the same: the
   newer setup takes the other's place.) Half-given answers are

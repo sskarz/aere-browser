@@ -158,25 +158,36 @@ final class RemoteHostConnection {
                 host.presses[device, default: RemotePresses()].note(id, problem: problem)
                 self?.send(.done(id: id, problem: problem))
             }
-        case .send, .answer, .card, .move, .register, .project, .newChat, .option, .alerts, .tryAlert:
-            guard let id = request.pressID, id.count <= 100, let device, let host else { return }
-            // Outer nil: not done yet.
-            if let done = host.presses[device]?.answer(to: id) { return send(.done(id: id, problem: done)) }
-            let earlier = host.work[device], isPhone = isPhone
-            host.work[device] = Task { @MainActor [weak self] in
-                await earlier?.value
-                guard host.isStillAllowed(device) else {
-                    self?.send(.done(id: id, problem: "That Mac doesn\u{2019}t let this one in any more."))
-                    return
-                }
-                // Sent twice while the first was still on its way.
-                if let done = host.presses[device]?.answer(to: id) { self?.send(.done(id: id, problem: done)); return }
-                let problem = await RemoteHostActions.perform(request, device: device, isPhone: isPhone)
-                host.presses[device, default: RemotePresses()].note(id, problem: problem)
-                // The connection may have been made again meanwhile.
-                for connection in host.connections where connection.device == device { connection.send(.done(id: id, problem: problem)) }
-            }
+        case .option(let id, let key, _, _):
+            guard let device, let host else { return }
+            // After what came before it: the chat may only be about to start.
+            carryOut(request, id, after: [host.work[device], host.picks[key]]) { host.picks[key] = $0 }
+        case .send, .answer, .card, .move, .register, .project, .newChat, .alerts, .tryAlert:
+            guard let id = request.pressID, let device, let host else { return }
+            let pick: Task<Void, Never>? = if case .send(_, _, let chat?, _) = request { host.picks[chat] } else { nil }
+            carryOut(request, id, after: [host.work[device], pick]) { host.work[device] = $0 }
         }
+    }
+
+    /// Does it once all of `earlier` is done, and once however often it is sent. `keep`: those that come later wait for it there.
+    private func carryOut(_ request: RemoteRequest, _ id: String, after earlier: [Task<Void, Never>?], keep: (Task<Void, Never>) -> Void) {
+        guard id.count <= 100, let device, let host else { return }
+        // Outer nil: not done yet.
+        if let done = host.presses[device]?.answer(to: id) { return send(.done(id: id, problem: done)) }
+        let isPhone = isPhone
+        keep(Task { @MainActor [weak self] in
+            for one in earlier { await one?.value }
+            guard host.isStillAllowed(device) else {
+                self?.send(.done(id: id, problem: "That Mac doesn\u{2019}t let this one in any more."))
+                return
+            }
+            // Sent twice while the first was still on its way.
+            if let done = host.presses[device]?.answer(to: id) { self?.send(.done(id: id, problem: done)); return }
+            let problem = await RemoteHostActions.perform(request, device: device, isPhone: isPhone)
+            host.presses[device, default: RemotePresses()].note(id, problem: problem)
+            // The connection may have been made again meanwhile.
+            for connection in host.connections where connection.device == device { connection.send(.done(id: id, problem: problem)) }
+        })
     }
 
     // MARK: Out
@@ -277,10 +288,10 @@ final class RemoteHostConnection {
 
     private func say(_ options: [AgentChatConfigOption], of agent: String, in chat: UUID?) {
         let key = chat?.uuidString ?? agent
-        // Nothing yet is no news: the list comes when the agent has said it.
-        guard options != saidOptions[key] ?? [] else { return }
+        // The first time also that there is none: the phone may have a list from before.
+        guard options != saidOptions[key] else { return }
         saidOptions[key] = options
-        send(.options(RemoteOptions(agent: agent, chat: chat, options: RemoteHostOptions.wire(options))))
+        send(.options(RemoteOptions(agent: agent, chat: chat, options: AgentPaneAgentKind(rawValue: agent).map { RemoteHostOptions.wire(options, of: $0) } ?? [])))
     }
 
     func show(_ projects: RemoteProjects) {

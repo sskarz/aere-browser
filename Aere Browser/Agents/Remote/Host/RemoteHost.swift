@@ -96,6 +96,8 @@ final class RemoteHost {
     /// One request at a time for each device, in the order they came, also when it connects again meanwhile: a press sent
     /// again waits for the first to be done.
     var work: [String: Task<Void, Never>] = [:]
+    /// The same for each chat's model, mode and thinking. An agent may take its time with these: only a message to that chat waits for it.
+    var picks: [UUID: Task<Void, Never>] = [:]
     /// Devices that came in with a setup link: each may still say its lasting key after the link ran out.
     var mayRegister: Set<String> = []
     private var observers: [NSObjectProtocol] = []
@@ -603,6 +605,7 @@ final class RemoteHost {
         followPullStates()
         presses = [:]
         work = [:]
+        picks = [:]
         mayRegister = []
         RemoteHostProjects.resetForTests()
         refusals = 0

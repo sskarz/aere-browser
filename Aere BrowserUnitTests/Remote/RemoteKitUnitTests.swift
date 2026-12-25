@@ -487,8 +487,8 @@ final class RemoteHandshakeUnitTests: XCTestCase {
         let mode = RemoteOption(id: "mode", name: "Mode", kind: "mode", value: "auto", choices: [.init(value: "auto", name: "Auto"), .init(value: "never", name: "Never asks", onlyThere: true)])
         XCTAssertTrue(RemotePhoneLimits.mayPick("auto", for: mode))
         XCTAssertFalse(RemotePhoneLimits.mayPick("never", for: mode))
+        XCTAssertFalse(RemotePhoneLimits.mayPick("gone", for: mode))
         XCTAssertTrue(mode.takes("never") && !mode.takes("ask"))
-        XCTAssertTrue(RemoteOption(id: "fast", name: "Fast", value: "false", isSwitch: true).takes("true"))
     }
 
     /// Betas that know one side of this only.

@@ -102,7 +102,7 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     /// A chat of its own there, outside projects. `chat`: its key, made here, so that it is made once and can be opened at once.
     /// Only where `RemoteProjects.chats` is said. `setup`: only where `RemoteProjects.takesPicks` is.
     case newChat(id: String, chat: UUID, folder: String?, agent: String?, text: String, setup: RemoteChatSetup? = nil)
-    /// Another model, mode or amount of thinking for a chat: one of the choices `RemoteEvent.options` said it has.
+    /// Another model, mode or amount of thinking for a chat: one of the choices `RemoteEvent.options` said it has, and not `onlyThere`.
     case option(id: String, chat: UUID, option: String, value: String)
     /// (A phone) Tell it, or not any more, when an agent needs the person while the app is closed. `account`: whose iCloud the phone
     /// uses (`RemoteAlertAccount`), since an alert only gets to the same person's. Only after `RemoteEvent.alerts` said it is possible.
@@ -177,7 +177,8 @@ nonisolated public struct RemoteChatSetup: Codable, Equatable, Sendable {
     }
 }
 
-/// What an agent lets the person set for a chat, as the agent itself says it: Aere has no list of models or modes.
+/// What an agent lets the person set for a chat from afar (its model, thinking and mode), as the agent itself says it: Aere has no list
+/// of models or modes. What else an agent has to set stays at the Mac: Aere can't tell what it allows.
 nonisolated public struct RemoteOption: Codable, Equatable, Sendable, Identifiable {
     public struct Choice: Codable, Equatable, Sendable, Identifiable {
         public var value: String
@@ -186,7 +187,7 @@ nonisolated public struct RemoteOption: Codable, Equatable, Sendable, Identifiab
         public var line: String?
         /// The heading it stands under.
         public var group: String?
-        /// Picked only at that Mac: a mode in which the agent never asks.
+        /// Picked only at that Mac: a mode in which the agent never asks, or may not.
         public var onlyThere: Bool?
         public var id: String { value }
         public init(value: String, name: String, line: String? = nil, group: String? = nil, onlyThere: Bool? = nil) {
@@ -199,27 +200,25 @@ nonisolated public struct RemoteOption: Codable, Equatable, Sendable, Identifiab
     }
     public var id: String
     public var name: String
-    /// "model", "mode", "thought_level", or another word of the agent's.
-    public var kind: String?
-    /// The choice it is on. A switch: "true" or "false".
+    /// "model", "mode" or "thought_level".
+    public var kind: String
+    /// The choice it is on.
     public var value: String
     public var choices: [Choice]
-    public var isSwitch: Bool?
 
     /// Some agents list hundreds of models.
     public static let maxChoices = 300
 
-    public init(id: String, name: String, kind: String? = nil, value: String, choices: [Choice] = [], isSwitch: Bool? = nil) {
+    public init(id: String, name: String, kind: String, value: String, choices: [Choice]) {
         self.id = id
         self.name = name
         self.kind = kind
         self.value = value
         self.choices = choices
-        self.isSwitch = isSwitch
     }
 
     public var choice: Choice? { choices.first { $0.value == value } }
-    public func takes(_ value: String) -> Bool { isSwitch == true ? ["true", "false"].contains(value) : choices.contains { $0.value == value } }
+    public func takes(_ value: String) -> Bool { choices.contains { $0.value == value } }
 }
 
 nonisolated public struct RemoteOptions: Codable, Equatable, Sendable {
