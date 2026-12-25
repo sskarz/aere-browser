@@ -87,6 +87,8 @@ struct Shell: View {
                         .zIndex(3)
                 }
             }
+            // All of it: beside each other none of them is as wide, and the buttons would be measured from the page's edge.
+            .frame(width: space.size.width, height: space.size.height, alignment: .topLeading)
             .overlay { ShellMarks(plan: plan, out: out, hasTabs: hasTabs).zIndex(4) }
             // (More than the line that leads home takes: `homeRoom` is only known after the first moment.)
             .environment(\.topRow, strip != nil ? .free : corner.map { TopRow(corner: $0, isInPane: true) })
