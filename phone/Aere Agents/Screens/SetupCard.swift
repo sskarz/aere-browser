@@ -70,7 +70,7 @@ struct SetupChips<Mark: View>: View {
     @ViewBuilder private func chips(_ model: RemoteOption.Choice?, _ think: RemoteOption?, _ mode: RemoteOption.Choice?, room: Int) -> some View {
         chip("Picks who does it", isWhole: room == 2) {
             mark
-            Text(verbatim: model.map { RemoteOption.short($0.name) } ?? name).lineLimit(1).contentTransition(.opacity)
+            Text(verbatim: model.map { RemoteOption.short($0.name) } ?? name).lineLimit(1).minimumScaleFactor(room == 0 ? 0.85 : 1).contentTransition(.opacity)
             if room > 0, let level = think?.level { Text(verbatim: level).soft().lineLimit(1).contentTransition(.opacity).accessibilityHidden(true) }
         }
         .accessibilityValue(think.map { "Thinking: \($0.choice?.name ?? $0.value)" } ?? "")

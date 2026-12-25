@@ -286,8 +286,8 @@ private struct WriteBox: View {
                     }
                     if hasChips {
                         SetupChips(name: app.isSignedOut(next) ? "Sign in to \(name)" : name, options: options, setup: asks) { if let agent { AgentMark(kind: agent, side: 19) } }
-                            // (Send comes beside Stop with the first letter: the chips have left it its place, so that they keep what they say.)
-                            .disabled(!link.isOn).padding(.leading, 7).padding(.trailing, canStop ? 96 : ends)
+                            // Room for Stop and Send from the start: they come and go, and the chips keep their place and what they say.
+                            .disabled(!link.isOn).padding(.leading, 7).padding(.trailing, chat == nil ? 52 : 96)
                             .modifier(ComesLate(waits: isMine || setup == .who)).transition(.leavesAtOnce)
                     }
                 }
