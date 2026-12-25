@@ -75,6 +75,8 @@ struct SettingsSheet<Beside: View, Root: View>: View {
                 .environment(\.headingEdge, isWide ? 0 : screen.safeAreaInsets.leading)
                 .fadesAtTop()
             }
+            // (Around both: on the picture alone, the page below it was in its new place at once as the keyboard went.)
+            .animation(isCalm ? .fade : Feel.page.animation, value: hasRoom)
         }
         .background(Color.paper.ignoresSafeArea())
         .background { SheetWidth().accessibilityHidden(true) }
