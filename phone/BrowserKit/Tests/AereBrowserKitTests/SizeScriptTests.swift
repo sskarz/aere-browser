@@ -49,11 +49,17 @@ import Testing
     }
 
     @Test("A part that got a wrong width while the page came is measured again") func mends() throws {
-        #expect(try heard("size(647, 980, .66); aereSize.watch(); size(951, 1440, .66); load(); wait(2000); heard") == [980])
+        #expect(try heard("size(647, 1440, .45); aereSize.watch(); size(951, 1440, .66); load(); wait(2000); heard") == [980])
+    }
+
+    @Test("What was cut off for that is as before, unless the page changed it") func puts() throws {
+        #expect(try heard("cut['overflow-y'] = ['auto', '']; size(647, 1440, .45); aereSize.watch(); size(951, 1440, .66); load(); wait(2000); [Object.keys(cut).length, cut['overflow-y'][0] === 'auto' ? 1 : 0]") == [1, 1])
+        #expect(try heard("addEventListener('resize', () => { cut['overflow-x'] = ['hidden', '']; }); size(647, 1440, .45); aereSize.watch(); size(951, 1440, .66); load(); wait(2000); [Object.keys(cut).length, cut['overflow-x'][0] === 'hidden' ? 1 : 0]") == [1, 1])
     }
 
     @Test("A page that is as wide by itself stays as it is") func staysWide() throws {
-        #expect(try heard("load(); size(951, 1440, .66); aereSize.watch(); wait(3000); [heard.length, Object.keys(cut).length]") == [0, 0])
+        #expect(try heard("size(951, 1440, .66); aereSize.watch(); resize(); heard.length = 0; load(); wait(3000); [heard.length, Object.keys(cut).length]") == [0, 0])
+        #expect(try heard("load(); size(647, 1440, .45); aereSize.watch(); wait(3000); [heard.length, Object.keys(cut).length]") == [0, 0])
     }
 
     @Test("Numbers that never fit come in the end") func neverRight() throws {
@@ -78,8 +84,11 @@ import Testing
       for (const { each } of [...all.filter(one => one.isFirst), ...all.filter(one => !one.isFirst)]) { if (isStopped) break; each(event); }
     };
     /** What is cut off, and that makes the page as wide as its view. */
-    const cut = {}, style = { getPropertyValue: () => "", getPropertyPriority: () => "", setProperty(name, value) { cut[name] = value; size(951, 980, 951 / 980); }, removeProperty(name) { delete cut[name]; } };
-    var window = globalThis, document = { documentElement: { clientWidth: 980, clientHeight: 886, style }, compatMode: "CSS1Compat", readyState: "loading", hidden: false, addEventListener: on("document") };
+    const cut = {}, style = {
+      getPropertyValue: name => cut[name]?.[0] ?? "", getPropertyPriority: name => cut[name]?.[1] ?? "", removeProperty(name) { delete cut[name]; },
+      setProperty(name, value, priority) { cut[name] = [value, priority]; if (value === "clip") size(951, 980, 951 / 980); },
+    };
+    var window = globalThis, document = { documentElement: { clientWidth: 980, clientHeight: 886, style }, body: { style }, compatMode: "CSS1Compat", readyState: "loading", hidden: false, addEventListener: on("document") };
     var innerWidth = 980, innerHeight = 603, outerWidth = 951, visualViewport = { width: 980, scale: 951 / 980, addEventListener: on("view") };
     var performance = { now: () => clock }, addEventListener = on("window"), Event = function (type) { this.type = type; }, dispatchEvent = event => fire("window", event.type, { isTrusted: false });
     var requestAnimationFrame = job => frames.push(job), setTimeout = (job, wait) => jobs.push({ job, at: clock + wait }), clearTimeout = id => { if (jobs[id - 1]) jobs[id - 1].job = null; };
