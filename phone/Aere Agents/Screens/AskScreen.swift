@@ -60,7 +60,7 @@ struct AskScreen: View {
     private var head: some View {
         let project = link.project(project), isLead = project?.coordinator?.id == chat
         return HStack(spacing: 9) {
-            ProjectMark(stored: project?.icon, side: 28)
+            if let project { ProjectMark(stored: project.icon, side: 28) } else { AgentMark(kind: link.thread(chat)?.agent ?? "", side: 22).frame(minWidth: 28) }
             Text(verbatim: (isLead ? project?.name : link.thread(chat)?.title) ?? link.name).font(.subheadline.weight(.heavy)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
             Button(action: close) { PenMark(.close, side: 19).frame(width: 44, height: 44) }.buttonStyle(.press).foregroundStyle(Color.ink).accessibilityLabel("Close")
         }
