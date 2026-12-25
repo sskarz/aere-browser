@@ -41,7 +41,7 @@ extension SettingsTabsE2ETests {
                     XCTAssertEqual(view.picture.tutorial, tutorial)
                     XCTAssertEqual(view.picture.frame.height, SettingsPicturePanel.height)
                     XCTAssertEqual(view.scrollerFrame, area, "\(tutorial): the rows don't move")
-                    XCTAssertLessThanOrEqual(view.picture.textBottom, SettingsPicturePanel.height - 6, "\(tutorial): its words fit")
+                    XCTAssertLessThanOrEqual(view.picture.titleLabel.frame.maxY, SettingsPicturePanel.height - 6, "\(tutorial): its name fits")
                     XCTAssertEqual(layoutProblems(in: view.picture), [], "\(tutorial)")
                     XCTAssertTrue(view.picture.stage.isPlaying, "\(tutorial) moves")
                     XCTAssertEqual(rows.filter { $0.playButton?.isShowing == true }.count, 1, "One play mark is filled")
@@ -162,7 +162,7 @@ extension SettingsTabsE2ETests {
         XCTAssertEqual(view.picture.tutorial, .cookieBanners)
 
         // By what a picture says, a keyword, a shortcut, an agent setting; on a page with several, the row scrolls into sight.
-        for (query, page) in [("sleep", "tabs"), ("Close Tab", "shortcuts"), ("clearly marked", "agents"), ("Extensions", "websites")] {
+        for (query, page) in [("sleep", "tabs"), ("Close Tab", "shortcuts"), ("marked tabs", "agents"), ("Extensions", "websites")] {
             search(query)
             XCTAssertTrue(view.searchHits.contains { $0.pageID == page }, "\(query): \(view.searchHits.map(\.rowID))")
         }

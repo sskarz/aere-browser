@@ -37,10 +37,10 @@ extension AereSettings {
     /// The one line under the Settings switch: what is sent, and to whom.
     var searchSuggestionsExplanation: String {
         guard searchEngine.suggestionTemplate != nil else {
-            return "\(searchEngine.displayName) offers no suggestions; nothing is sent."
+            return "\(searchEngine.displayName) offers no suggestions."
         }
         // One Settings line (#1405): longer text was cut off in the Privacy tab.
-        return "Sent to \(searchEngine.displayName) as you type; never addresses or numbers."
+        return "Sent to \(searchEngine.displayName) as you type."
     }
 }
 

@@ -107,7 +107,7 @@ final class OnboardingE2ETests: AereE2ETestCase {
         try scenario("Onboarding.searchSuggestionsSwitchAndPrivacyNotes (#1410)") {
             try self.resetScenarioState()
             defer { try? self.removeFakeBrowserHomes() }
-            try self.ob_SearchSuggestionsSwitchAndPrivacyNotes()
+            try self.ob_SearchSuggestionsSwitchAndNote()
         }
         try await scenario("OnboardingSmokeE2ETests.testLaunchURLOpensAfterFinishing") {
             try self.resetScenarioState()
@@ -407,7 +407,6 @@ final class OnboardingE2ETests: AereE2ETestCase {
         XCTAssertNotNil(driver.findView(identifier: "aere.onboarding.privacyNote", in: window))
         let note = (driver.findView(identifier: "aere.onboarding.privacyNote", in: window) as? NSTextField)?.stringValue ?? ""
         XCTAssertTrue(note.contains("Passwords, cookies and credit cards are never imported"))
-        XCTAssertTrue(note.contains("CSV"), "Says passwords can come later from a CSV file (#1410)")
         saveSnapshot(window: window, "m8-import-detected")
 
         // Nothing found: an empty state pointing at the file import.
@@ -690,16 +689,13 @@ final class OnboardingE2ETests: AereE2ETestCase {
     }
 
     /// (#1410) Customize offers "Show search suggestions as you type" (on by default since 2026-12-12; its note names the engine and follows
-    /// it), says what is always on, and no longer has "Always reduce motion" (Settings ▸ Appearance keeps it).
-    private func ob_SearchSuggestionsSwitchAndPrivacyNotes() throws {
+    /// it), and no longer has "Always reduce motion" (Settings ▸ Appearance keeps it).
+    private func ob_SearchSuggestionsSwitchAndNote() throws {
         let storage = UUID()
         let controller = try launchOnboarding(storageID: storage, scene: "customize")
         let window = try onboardingWindow(controller)
         settle(controller)
         XCTAssertNil(driver.findView(identifier: "aere.onboarding.reduceMotionToggle", in: window), "Reduce motion left onboarding")
-        let privacy = try XCTUnwrap(driver.findView(identifier: "aere.onboarding.privacyDefaultsNote", in: window) as? NSTextField)
-        XCTAssertTrue(privacy.stringValue.contains("cookie banners"))
-        XCTAssertFalse(privacy.isHidden)
         let toggle = try XCTUnwrap(driver.findView(identifier: "aere.onboarding.searchSuggestionsToggle", in: window) as? ScribbleToggle)
         XCTAssertTrue(toggle.isOn, "Suggestions are on unless turned off")
         XCTAssertTrue(AereSettings.shared.searchSuggestionsEnabled)
@@ -716,7 +712,7 @@ final class OnboardingE2ETests: AereE2ETestCase {
         let panel = try XCTUnwrap(driver.findView(identifier: "aere.onboarding.customizePanel", in: window))
         let rows = panel.subviews.filter { !$0.isHidden && $0.frame.minX < panel.bounds.width * 0.6 && $0.frame.height > 0 }
         for view in rows { XCTAssertTrue(panel.bounds.contains(view.frame), "\(view.accessibilityIdentifier()) \(view.frame) inside the panel \(panel.bounds)") }
-        for (a, b) in [(privacy, toggle), (toggle, note)] { XCTAssertLessThanOrEqual(a.frame.maxY, b.frame.minY + 1) }
+        for (a, b) in [(toggle, note)] { XCTAssertLessThanOrEqual(a.frame.maxY, b.frame.minY + 1) }
         saveSnapshot(window: window, "onboarding-customize-1410")
 
         relaunchSession(storageID: storage, arguments: ["--skip-onboarding"])

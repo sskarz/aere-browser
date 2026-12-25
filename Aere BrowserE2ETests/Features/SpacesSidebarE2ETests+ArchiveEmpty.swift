@@ -23,7 +23,7 @@ extension SpacesSidebarE2ETests {
         let shown = await waitUntil { self.driver.findView(identifier: "aere.libraryEmptyLabel", in: window).map { !$0.isHidden } ?? false }
         XCTAssertTrue(shown, "The empty drawer says so")
         let label = try XCTUnwrap(driver.findView(identifier: "aere.libraryEmptyLabel", in: window) as? NSTextField)
-        XCTAssertTrue(label.stringValue.hasSuffix("move here."), label.stringValue)
+        XCTAssertEqual(label.stringValue, "No tabs put away.")
 
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
             window.appearance = NSAppearance(named: appearance)
@@ -32,13 +32,11 @@ extension SpacesSidebarE2ETests {
             saveSnapshot(of: card, "polish-archive-empty-\(name)")
         }
 
-        // Any width: a drawer narrower than a real window allows takes more lines and is still whole.
+        // Any width: in a drawer narrower than a real window allows it is still whole.
         let wide = card.frame
-        let before = label.frame.height
         card.frame = NSRect(origin: wide.origin, size: NSSize(width: 300, height: wide.height))
         card.layoutSubtreeIfNeeded()
         assertWholeSentence(label, in: card, "narrow dark")
-        XCTAssertGreaterThan(label.frame.height, before, "Narrower drawer, more lines")
         saveSnapshot(of: card, "polish-archive-empty-narrow-dark")
         card.frame = wide
         window.appearance = nil
@@ -55,8 +53,6 @@ extension SpacesSidebarE2ETests {
         let needed = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: label.frame.width, height: .greatestFiniteMagnitude))
         XCTAssertLessThanOrEqual(ceil(needed.height), ceil(label.frame.height) + 0.5,
                                  "\(name): the wrapped sentence fits its frame (\(needed) in \(label.frame))")
-        let lineHeight = NSLayoutManager().defaultLineHeight(for: label.font ?? .systemFont(ofSize: 12))
-        XCTAssertGreaterThanOrEqual(label.frame.height, 2 * lineHeight - 1, "\(name): it wraps (line \(lineHeight))")
         let inCard = card.convert(label.bounds, from: label)
         XCTAssertTrue(card.bounds.contains(inCard), "\(name): the sentence is inside the drawer (\(inCard) in \(card.bounds))")
     }

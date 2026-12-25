@@ -83,10 +83,6 @@ extension AereSettings {
         defaults.set(choice.rawValue, forKey: Self.tabSleepPaceKey)
         NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
     }
-
-    /// The two lines under the menu, in plain words (each fits the Settings page on one line).
-    static let tabSleepNote = "A sleeping tab frees memory and battery, then opens right where you left off."
-    static let tabSleepKeptNote = "Tabs playing sound, in a call, or from sites that send you notifications stay awake."
 }
 
 extension AereLaunchOptions {

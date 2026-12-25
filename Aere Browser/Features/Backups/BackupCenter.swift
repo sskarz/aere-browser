@@ -421,7 +421,7 @@ final class BackupCenter {
             AereSettings.shared.defaults.set(true, forKey: SyncCenter.restoredKey)
             let when = outcome.manifest.created.formatted(date: .abbreviated, time: .shortened)
             center.queue(Notice(title: "Backup restored",
-                                message: "Aere is showing your data from \(when). What you had before is kept in “\(outcome.replacedFolder.lastPathComponent)” next to your backups."))
+                                message: "Your data from \(when) is back. What you had before is in “\(outcome.replacedFolder.lastPathComponent)”, next to your backups."))
         } catch {
             AereSettings.shared.defaults.removeObject(forKey: SyncCenter.restoredKey)
             let why = (error as? BackupError)?.errorDescription ?? error.localizedDescription
@@ -501,7 +501,7 @@ final class BackupCenter {
                     guard let controller else { return }
                     controller.dismissOverlay()
                     self.showNotice(Notice(title: "Restore scheduled",
-                                           message: "Aere checked this backup. It is swapped in the next time Aere starts, so quit and reopen when you are ready. Your current data is moved aside, not deleted."),
+                                           message: "Quit and reopen Aere to finish. Your current data is moved aside, not deleted."),
                                     in: controller)
                 case .failure(let error):
                     card.setBusy(false)
