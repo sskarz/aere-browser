@@ -466,7 +466,8 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(EarlierChats.has(key))
         new.close()
 
-        try await historySetup(codex: false, ["--sessions", store], scratch: scratch)
+        // (Not `historySetup` again: with agents on already, no second socket comes.)
+        AgentPaneServices.testLaunchOverride = { [weak self] _ in try? self?.fakeLaunch(codex: false, ["--sessions", store], scratch: scratch) }
         let again = await opened()
         XCTAssertEqual(again.projectKey, key)
         XCTAssertEqual(historyRows(again).first, "user: " + note)

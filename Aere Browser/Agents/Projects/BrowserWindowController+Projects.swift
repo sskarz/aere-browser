@@ -399,7 +399,8 @@ extension BrowserWindowController {
     /// The note a hand-off starts with: what the thread was asked, where it works and where it got to.
     /// `messageFollows`: the person wrote what comes next already.
     static func handOffNote(for chat: AgentPaneChat, messageFollows: Bool = false) -> String {
-        var parts = [EarlierChats.noteStart + "\(ProjectSpaces.title(of: chat))\" (\(chat.choice.displayName))."]
+        let title = ProjectSpaces.title(of: chat)
+        var parts = [EarlierChats.noteStart + "\(EarlierChats.title(in: title) ?? title)\" (\(chat.choice.displayName))."]
         if let folder = chat.workplace.workingFolder {
             parts.append("Work in \(folder.path)" + (chat.workplace.branch.map { " (branch \($0))" } ?? "") + ".")
         }

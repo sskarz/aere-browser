@@ -2548,10 +2548,10 @@ final class AgentPaneChat {
         let isWork = setsTitle && !housekeeping
         let namesChat = isWork && from != Self.codexAnswerSource
         // (2026-12-25) Until there is a better name. What the person typed names it, not what they pasted.
-        let named = typedWords.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 } ?? text
+        let named = openingNote?.text ?? typedWords.flatMap { $0.allSatisfy(\.isWhitespace) ? nil : $0 } ?? text
         let firstWords = projectSpaceID == nil ? AgentChatTitle.words(of: named)
             // Code marks (`cart.py`) read as noise in a title: agents, the coordinator above all, write them a lot.
-            : AgentAttentionCaption.singleLine(text.replacingOccurrences(of: "`", with: ""), limit: 80)
+            : AgentAttentionCaption.singleLine((EarlierChats.title(in: named) ?? text).replacingOccurrences(of: "`", with: ""), limit: 80)
         if var last = unsavedLastChat {
             // The agent writes the session with this first prompt: from now on it can be reopened.
             unsavedLastChat = nil
@@ -2781,7 +2781,7 @@ final class AgentPaneChat {
     /// little time; without its title (and at once for other agents) the Mac's own model is asked. A short message is a good name.
     private func findName(for message: String) {
         namingMessage = message
-        guard message.split(whereSeparator: \.isWhitespace).count > AgentChatTitle.shortWords else { return }
+        guard message.split(whereSeparator: \.isWhitespace).count > AgentChatTitle.shortWords, EarlierChats.title(in: message) == nil else { return }
         let agentNames = AgentChatTitles.namesChats(choice.kind)
         guard agentNames || AgentChatTitles.canAsk else { return }
         isNaming = true

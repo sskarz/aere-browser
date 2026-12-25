@@ -12,6 +12,8 @@ history and its own memories in a folder of its own, where no other harness look
 | Files in the folder, `AGENTS.md`, `CLAUDE.md` | the folder | whoever works there |
 | A harness's own memory, plans and settings | the harness | only that harness; Aere never reads or changes them |
 
+A chat that goes on from another keeps its name (`EarlierChats.title(in:)` reads it from the note), so names don't nest at every switch.
+
 ## The earlier chat
 
 A chat that goes on with another agent (Switch agent, Hand to, a coordinator's new agent), or in a new session because its own

@@ -134,7 +134,19 @@ enum EarlierChats {
 
     /// The same by its words, for a chat whose agent told it again (it doesn't know who wrote what).
     static func isNote(text: String) -> Bool { text.hasPrefix(noteStart) || text.contains(EarlierChatTool.pointer) }
-    static let noteStart = "Picking up from \""
+    nonisolated static let noteStart = "Picking up from \""
+
+    /// The name of the chat that `note` is about: the chat that goes on from it keeps it. Nil for anything else, and for a chat that had no name.
+    nonisolated static func title(in note: String) -> String? {
+        var line = note.prefix { !$0.isNewline }
+        guard line.hasPrefix(noteStart) else { return nil }
+        // (Mini, 2026-12-25) Every switch put the last note's own first line in the name.
+        while line.hasPrefix(noteStart) { line = line.dropFirst(noteStart.count) }
+        let end = line.range(of: "\" (")
+        let title = line[..<(end?.lowerBound ?? line.endIndex)].trimmingCharacters(in: .whitespaces)
+        if let end, line[end.upperBound...].hasPrefix(title + ")") { return nil }
+        return title.isEmpty ? nil : title
+    }
 
     /// How a note ends that the person's message follows in the same turn (`AgentPaneChat.openingNote`).
     static let messageFollows = "What the person writes next comes right after this note."
