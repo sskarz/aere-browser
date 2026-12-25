@@ -78,6 +78,8 @@ final class RemoteSettingsView: SettingsFormView {
 
     isolated deinit {
         (observers + windowObservers).forEach(NotificationCenter.default.removeObserver)
+        // Counted off already when it left the screen: twice, and the search for other machines never stopped again.
+        guard isLooking else { return }
         isLooking = false
         lookingChanged()
     }

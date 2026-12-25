@@ -733,9 +733,12 @@ extension AgentPaneE2ETests {
 
     /// Without the page open nobody is asked, and a stranger learns nothing.
     func testNobodyIsAskedWhileThePageIsClosed() async throws {
+        autoreleasepool { _ = RemoteSettingsView(frame: .zero) }  // one that never came on screen counts for nothing
         let (_, window, page, other) = try await connectRig()
+        XCTAssertTrue(RemoteNearbyFinder.shared.isOn)
         window.contentView = nil
         XCTAssertFalse(page.isLooking)
+        XCTAssertFalse(RemoteNearbyFinder.shared.isOn, "nor does this Mac go on looking")
         XCTAssertFalse(RemoteDirectCenter.shared.isLooking)
         await other.come()
         _ = await waitUntil(timeout: 5) { other.refusal != nil }
