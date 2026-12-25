@@ -142,7 +142,7 @@ final class AgentPaneMediaPlayer: NSView, WKNavigationDelegate {
     nonisolated static func html(_ address: String, type: AgentMediaType, dark: Bool) -> String {
         let safe = address.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "\"", with: "&quot;").replacingOccurrences(of: "<", with: "&lt;")
         let tag = type.kind == .audio ? "audio" : "video"
-        let ground = type.kind == .video ? "#000" : "Canvas"
+        let ground = type.kind == .video ? "#000" : String(format: "#%06X", AereTheme.Swatch.field.hex(dark: dark))
         return """
         <!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; media-src file: https:\(LinkSafety.loopbackAllowedForTests ? " http:" : ""); style-src 'unsafe-inline'">

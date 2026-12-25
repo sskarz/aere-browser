@@ -198,7 +198,7 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
         case .web, .file: cantPlay || kind == .audio
         case nil: kind == .audio || wasLine
         }
-        return isLine ? .line(lineWidth) : .picture(kind == .video ? NSSize(width: 480, height: 270) : NSSize(width: 240, height: 180))
+        return isLine ? .line(playsSound ? max(lineWidth, soundNameEnd + 8 + 300) : lineWidth) : .picture(kind == .video ? NSSize(width: 480, height: 270) : NSSize(width: 240, height: 180))
     }
 
     // MARK: Loading
@@ -300,6 +300,7 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
             self.player = nil
             self.setAccessibilityElement(true)
             self.needsDisplay = true
+            if self.kind == .audio { self.onShapeChange?() }
         }
         player.onFailure = { [weak self] in
             guard let self else { return }
@@ -313,6 +314,8 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
         setAccessibilityElement(false)
         addSubview(player)
         needsLayout = true
+        needsDisplay = true
+        if kind == .audio { onShapeChange?() }
     }
 
     // MARK: Quick Look
@@ -411,7 +414,19 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
     override func layout() {
         super.layout()
         face.frame = bounds
-        player?.frame = bounds
+        player?.frame = playerFrame
+    }
+
+    private var playsSound: Bool { player != nil && kind == .audio }
+
+    /// Where a sound's name ends while it plays; the player stands after it.
+    private var soundNameEnd: CGFloat { 42 + min(160, ceil(title.size().width)) }
+
+    /// A sound's player stands beside its name where both have room. (Narrower, WebKit's has only its button.)
+    private var playerFrame: NSRect {
+        let start = soundNameEnd + 8
+        guard kind == .audio, bounds.width - start >= 200 else { return bounds }
+        return NSRect(x: start, y: 0, width: bounds.width - start, height: bounds.height)
     }
 
     private static func text(_ words: String, _ swatch: AereTheme.Swatch, _ size: CGFloat, cut: NSLineBreakMode) -> NSAttributedString {
@@ -452,7 +467,7 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
         case .offline: .reload
         case .link: .expand
         case .missing: webAddress == nil ? .photo : .expand
-        default: cantPlay ? .expand : kind == .picture ? .photo : .play
+        default: cantPlay ? .expand : kind == .picture ? .photo : playsSound ? .speaker : .play
         }
     }
 
@@ -474,7 +489,7 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext, player == nil else { return }
+        guard let ctx = NSGraphicsContext.current?.cgContext, player == nil || playsSound else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         let isPress = switch found {
         case .asks, .offline, .link: true
@@ -509,7 +524,9 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
         ctx.strokePath()
         let words = title, size = words.size()
         var room = max(0, bounds.width - 54)
-        if let host {
+        if playsSound {
+            room = min(room, soundNameEnd - 42)
+        } else if let host {
             let size = host.size(), width = min(room, ceil(size.width))
             host.draw(with: NSRect(x: bounds.width - 12 - width, y: bounds.midY - size.height / 2, width: width, height: size.height), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
             room = max(0, room - width - Self.hostGap)
