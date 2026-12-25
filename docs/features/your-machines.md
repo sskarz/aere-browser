@@ -38,7 +38,8 @@ Then each opens the other's projects. Nobody chooses a role, a network or an add
    closed", and on a Mac without a battery it keeps the Mac awake too. It is the only switch.
 
 If the other Mac doesn't show up, **It Doesn't Show Up…** says what to check (Aere open there on this page, the same network, Tailscale from afar or on a Wi-Fi that keeps devices apart) and
-has the ways for all else: **Use an Address…** for SSH, and **Connect an iPhone…**, a code for a phone that can't see this Mac (`RemotePhoneGuide`).
+has the ways for all else: **Use an Address…** for SSH, and **Connect an iPhone…**, a code for a phone that can't see this Mac (`RemotePhoneGuide`). The second one is hidden until Aere Agents is out
+(`RemoteShareGuide.offersPhone`); on a Mac that should show it: `defaults write com.sanskarthapa.Aere-Browser aere.machines.offersPhone -bool YES`, then open Aere again.
 
 Both press Connect at once: the request of the Mac with the lower key goes on. Removing a Mac disconnects both, and the other one is told; if it
 can't be reached, the question says that it has to be removed there too.

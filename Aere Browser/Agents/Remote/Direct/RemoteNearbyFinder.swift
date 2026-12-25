@@ -42,7 +42,7 @@ final class RemoteNearbyFinder {
     private var tailscale: [Found] = []
     private var ownSign: String?
     private var asking: Task<Void, Never>?
-    private var isOn = false
+    private(set) var isOn = false
 
     private init() {}
 
