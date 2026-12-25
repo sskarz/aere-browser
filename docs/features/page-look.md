@@ -22,13 +22,14 @@ Changes are live, without a reload. That includes macOS changing its look while 
 
 **Adaptive Dark Mode** is the engine behind [Safari 27.3's setting](https://webkit.org/blog/18541/introducing-adaptive-dark-mode/) of that name. Aere switches it on per web view through `_features`, key `AXCustomColorModeEnabled`. It only darkens. It also darkens in a light window, so Aere switches it off whenever dark isn't wanted.
 
-It makes words bright enough only on a ground painted by a block inside `body`. Measured: a `#22e` link right on the page's own ground comes out as `#525df6` on `#292929`, 2.9 to 1; inside a block with a ground, `#8a8ff8`, 5.1 to 1. Only strong blues are affected. So the script gives such links the page's own ground (`help` and `lift`; mode "lifted"), which nobody sees. A nearly clear ground doesn't work: WebKit counts it from 20 percent on. Left out: pages with a background picture, links in positioned blocks, editors.
+It makes words bright enough only on a ground painted by a block inside `body`. Measured on macOS 27.3: a `#22e` link right on the page's own ground comes out as `#4040f3` on `#1f1f1f`, 2.5 to 1; in a block with a ground, 4.5 to 1. Only strong blues are that dark. A darker blue is turned into a lighter one (`#00a`: 4.7 to 1), so the script writes such links in `#00a` (`help` and `lift`, mode "lifted"), and looks again when a class or a style sheet changes. What didn't work: a nearly clear ground (WebKit counts it from 20 percent on), `background-clip: text`, `-apple-color-filter`. A full ground on the link works too, but covers what is behind it (the line above, a tab's moving pill).
 
 **Aere's script** uses WebKit's own colour filter (`-apple-color-filter: apple-invert-lightness()`, from Mail's dark mode; `_features` key `ColorFilterEnabled`). It is inherited and applied to each colour as WebKit draws it: lightness turns over, hues stay, pictures aren't touched, and the page can't see it in its styles.
 
 - One rule on the root turns the page. What must not turn is marked `data-aere-look`: a ground that already fits, a brand's button, words on a photo. Logos in ink that would vanish are turned or outlined.
-- Pictures behind the words: one on `html` or `body` with a dark ground under it gets a veil in that ground's colour (`veil`), an empty wide block with a picture that ends before the page does is made faint (`isBackdrop`). Steam's store has both. A page with a picture and no colour under it stays as it is.
+- Pictures behind the words: one on `html` or `body` with a dark ground under it gets a veil in that ground's colour (`veil`), an empty wide block with a picture that ends before the page does, or a fixed one behind it, is made faint (`isBackdrop`). Steam's store has both. A page with a picture and no colour under it stays as it is.
 - A clear header lies on something that isn't its parent: the script looks what is under its middle (`standsOnKept`), and again after scrolling when it is fixed or sticky. Discord's menu icon.
+- Small icons drawn as a CSS background can't be read, so they get an outline (`isIcon`).
 - It decides before the first frame by the colour the page is painted on (the root's, body's, or that of a block that holds the whole page), and again when the page has loaded or uses its own theme switch. Dialogs and a dark first screen don't count.
 - Constructed style sheets, because a page's Content-Security-Policy can block a `<style>`.
 - `@media screen` only, so printing stays as the site made it.
@@ -53,6 +54,8 @@ It makes words bright enough only on a ground painted by a block inside `body`. 
 
 - A page that says `color-scheme: light only` comes out mixed under Adaptive Dark Mode: its ground stays white, controls and frames turn.
 - Aere's script leaves some things alone on purpose: pages whose background is only a picture, players in a frame, and what is inside a text editor (its marks would be saved with the text), so a dark code block there turns light.
+- A block that holds a whole page and has a picture of its own (Discord's home page) stays as made, with everything in it.
+- Violet links right on the page's ground stay a bit dark under Adaptive Dark Mode: only blues are helped.
 - Pages drawn on a canvas (documents, maps) keep their colours. A wide canvas that takes no clicks is decoration (YouTube's ambient light) and is turned with the page.
 - A clear header has one look at a time: half over a dark picture and half over the page, it takes the look of what is under its middle.
 - Export as PDF shows what is on screen.

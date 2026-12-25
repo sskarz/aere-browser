@@ -251,8 +251,8 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         fixtureServer.registerRoute("/sm/links") { _ in
             .html("""
             <!doctype html><html><head><meta charset="utf-8"><title>Links</title><style>body{margin:0;background:#fff;color:#222}
-            p{margin:20px;font:60px/80px Menlo}a{color:#22e;text-decoration:none}</style></head>
-            <body><p><a id="link" href="/x">███</a></p><p id="next">&nbsp;</p><div style="position:relative"><a id="over" href="/x" style="position:absolute;inset:0">.</a>Card</div></body></html>
+            p{margin:20px;font:60px/80px Menlo}a{color:#22e;text-decoration:none}.active{background:#1a56db;color:#fff}</style></head>
+            <body><p><a id="link" href="/x">███</a></p><p><a id="tab" href="/y">███</a></p><p><a id="red" href="/z" style="color:#c00">███</a></p></body></html>
             """)
         }
         let url = fixtureURL("/sm/links"), tab = try await openTabAndWait(url)
@@ -260,11 +260,15 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         try forceDark(for: url, profile: tab.profile)
         let readable = await waitUntilAsync(timeout: 5) {
             guard await self.isDark(tab), let link = try? await self.pixel(of: "#link", in: tab) else { return false }
-            return self.luminance(link) > 0.5 && link.b > link.r
+            return self.luminance(link) > 0.42 && link.b > link.r + 0.2
         }
         XCTAssertTrue(readable, "The blue is light enough on the dark ground")
-        let marks = try await js("[...document.querySelectorAll('[data-aere-look]')].map((e) => e.id).join()", in: tab) as? String
-        XCTAssertEqual(marks, "link", "Not a link laid over a card: its ground would hide the card")
+        let ids = "[...document.querySelectorAll('[data-aere-look]')].map((e) => e.id).join()"
+        let marks = try await js(ids, in: tab) as? String
+        XCTAssertEqual(marks, "link,tab", "Only the blue ones")
+        _ = try await js("document.getElementById('tab').className = 'active'; 0", in: tab)
+        let left = await waitUntilAsync(timeout: 5) { (try? await self.js(ids, in: tab) as? String) == "link" }
+        XCTAssertTrue(left, "A tab that is selected keeps the page's own white on blue")
         try forceDark(false, for: url, profile: tab.profile)
         let clean = await waitUntilAsync(timeout: 5) { (try? await self.js("document.querySelectorAll('[data-aere-look]').length", in: tab) as? Int) == 0 }
         XCTAssertTrue(clean)
@@ -643,12 +647,16 @@ final class SiteForceDarkByScriptE2ETests: AereE2ETestCase {
         fixtureServer.registerRoute("/look/dark.svg") { _ in
             LocalHTTPFixtureServer.HTTPResponse(contentType: "image/svg+xml", body: Data("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"80\" height=\"80\"><rect width=\"80\" height=\"80\" fill=\"#101a80\"/></svg>".utf8))
         }
+        fixtureServer.registerRoute("/look/white.svg") { _ in
+            LocalHTTPFixtureServer.HTTPResponse(contentType: "image/svg+xml", body: Data("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"36\"><path d=\"M20 2L4 18L20 34\" stroke=\"white\" stroke-width=\"4\" fill=\"none\"/></svg>".utf8))
+        }
         fixtureServer.registerRoute("/look/shop") { _ in
             .html("""
             <!doctype html><title>Shop</title><style>body{margin:0;color:#ccd;background:url(/look/dark.svg) repeat,#1b2838}
+            #arrow{position:absolute;top:400px;left:10px;width:24px;height:36px;background:url(/look/white.svg)}
             #back{position:absolute;inset:0;max-height:500px;background:url(/look/dark.svg) center/cover}#words{position:relative;height:3000px}</style>
             <body><div id="ground" style="height:60px"></div><div style="position:relative"><div id="back"></div>
-            <div id="words"><svg id="ink" width="80" height="80" style="position:absolute;top:100px;color:#fff"><rect width="80" height="80" fill="currentColor"/></svg><i id="over" style="position:absolute;top:300px;width:80px;height:80px"></i></div></div>
+            <div id="words"><svg id="ink" width="80" height="80" style="position:absolute;top:100px;color:#fff"><rect width="80" height="80" fill="currentColor"/></svg><i id="arrow"></i><i id="over" style="position:absolute;top:300px;width:80px;height:80px"></i></div></div>
             """)
         }
         fixtureServer.registerRoute("/look/header") { _ in
@@ -666,6 +674,12 @@ final class SiteForceDarkByScriptE2ETests: AereE2ETestCase {
         let over = try await color(of: "#over", in: shop), ink = try await color(of: "#ink", in: shop)
         XCTAssertGreaterThan(light(over), 0.6, "The picture behind the words is faint (\(over))")
         XCTAssertLessThan(light(ink), 0.2, "The white words are dark (\(ink))")
+        let arrow = try await js("document.getElementById('arrow').getAttribute('data-aere-look')", in: shop) as? String
+        XCTAssertEqual(arrow, "halo", "A white icon drawn as a background gets an outline")
+        // Another picture under the page, chosen while it is open: faint as well.
+        _ = try await js("document.body.style.backgroundImage = 'url(/look/red.svg)'; 0", in: shop)
+        let changed = await waitUntilAsync(timeout: 5) { (try? await self.color(of: "#ground", in: shop)).map { self.light($0) > 0.6 && $0.r > $0.g + 0.03 } ?? false }
+        XCTAssertTrue(changed)
 
         let page = try await openTabAndWait(fixtureURL("/look/header"))
         _ = await waitUntil { (try? self.webView(of: page).window) != nil }

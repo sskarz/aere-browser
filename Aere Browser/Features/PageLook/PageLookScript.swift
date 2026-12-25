@@ -48,9 +48,9 @@ nonisolated enum PageLookScript {
       const TURN = { dark: 'apple-invert-lightness() contrast(1.25)', light: 'apple-invert-lightness() contrast(1.1)' };
       const HALO = { dark: 'drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff)', light: 'drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000)' };
       const SLICE = 6;
-      let target = 'off', mode = 'off', sheet = null, markSheet = null, watcher = null, watched = '', frame = 0, rescan = false;
+      let target = 'off', mode = 'off', sheet = null, markSheet = null, veiled = null, watcher = null, watched = '', frame = 0, rescan = false;
       let shadows = new Set(), roomFor = 200;
-      const logos = new Map(), grounds = new Map(), inks = new Map(), others = new Map();
+      const logos = new Map(), solids = new Map(), grounds = new Map(), inks = new Map(), others = new Map();
       let pen = null;
       let stack = [], switches = 0, settled = false;
       const queue = new Set(), restyled = new Set();
@@ -162,7 +162,7 @@ nonisolated enum PageLookScript {
         '[' + MARK + '=turn]{-apple-color-filter:' + TURN[target] + '!important}' +
         '[' + MARK + '=keep]{-apple-color-filter:none!important}' +
         ':where([' + MARK + '=link]){color:#1a0dab}' +
-        '[' + MARK + '=faint]{opacity:.1!important}' +
+        '[' + MARK + '=faint]{filter:opacity(.1)!important}' +
         '[' + MARK + '=halo]{filter:' + HALO[target] + '!important}' +
         '[' + MARK + '=invert]{filter:invert(1) hue-rotate(180deg)!important}';
       /// Constructed sheets: a page's Content-Security-Policy blocks a <style> element, not these.
@@ -224,9 +224,9 @@ nonisolated enum PageLookScript {
             if (el.tagName !== 'PICTURE') { continue; }
           }
           const style = getComputedStyle(el), color = style.color;
-          if (!kept && isBackdrop(el, style)) { mark(el, 'faint'); continue; }
-          const keep = keeps(el, style, color, kept, ink);
-          mark(el, keep !== kept ? (keep ? 'keep' : 'turn') : !keep && isPlainLink(el, color) ? 'link' : null);
+          const value = judge(el, style, color, kept, ink), keep = value === 'keep' || (kept && value !== 'turn');
+          mark(el, value || (!keep && isPlainLink(el, color) ? 'link' : null));
+          if (value === 'faint') { continue; }
           // What a person writes: marks in it would be saved or sent with it.
           if (edits(style)) { continue; }
           const root = el.shadowRoot;
@@ -236,14 +236,23 @@ nonisolated enum PageLookScript {
           for (let child = el.lastElementChild; child; child = child.previousElementSibling) { stack.push([child, keep, color]); }
         }
       };
+      const judge = (el, style, color, kept, ink) => {
+        if (!kept && style.backgroundImage.includes('url(') && el.childElementCount === 0 && !el.textContent.trim()) {
+          if (isBackdrop(el, style)) { return 'faint'; }
+          if (isIcon(el, style)) { return 'halo'; }
+        }
+        const keep = keeps(el, style, color, kept, ink);
+        return keep === kept ? null : keep ? 'keep' : 'turn';
+      };
       /// Whether `el` stays as its makers coloured it: by its own ground, else as what it stands on (`kept`).
       const keeps = (el, style, color, kept, ink) => {
         // Body's ground is the page's, unless the root has one of its own.
-        if (el === document.body && !ground(getComputedStyle(document.documentElement))) { return kept; }
+        if (el === document.body && (veiled || !ground(getComputedStyle(document.documentElement)))) { return kept; }
         // What stands on a picture of its own stays as it was made, whatever colour is under the picture.
         if (isCovered(style)) { return true; }
         const fits = groundState(style.backgroundColor);
-        if (fits !== null) { return fits; }
+        // A see-through box on a picture (a field on Netflix's first screen) is part of how that was made.
+        if (fits !== null) { return fits || (kept && parse(style.backgroundColor).a < 0.95); }
         // Light words on a ground that turns dark stand on something we can't see: a picture behind them. (Not a button's
         // black that nobody chose: on a dark page there is only an icon in it.)
         const odd = color !== ink && inkState(color) && !(target === 'light' && el.localName === 'button');
@@ -275,7 +284,8 @@ nonisolated enum PageLookScript {
         }
         return false;
       };
-      /// See-through blocks that stay on screen while the page moves under them: looked at again when it did.
+      /// What has to be looked at again when the page has moved, grown or got a picture: clear blocks that stay on screen
+      /// or weren't on it yet, and pictures without words.
       const floating = new Set();
       let scrolling = 0;
       const scrolled = () => {
@@ -289,14 +299,17 @@ nonisolated enum PageLookScript {
       /// What a see-through block lies on when that isn't its parent: a page's header over its first picture.
       const standsOnKept = (el, style) => {
         if ((style.position === 'static' && style.zIndex === 'auto') || el.childElementCount === 0) { return false; }
-        if (/fixed|sticky/.test(style.position)) { floating.add(el); }
         const box = el.getBoundingClientRect(), x = box.x + box.width / 2, y = box.y + box.height / 2;
-        if (box.width < 40 || box.height < 16 || x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) { return false; }
-        const below = el.getRootNode().elementsFromPoint(x, y);
-        for (const other of below.slice(below.findLastIndex((e) => e === el || el.contains(e)) + 1)) {
+        if (box.width < 40 || box.height < 16) { return false; }
+        const seen = x >= 0 && y >= 0 && x < innerWidth && y < innerHeight;
+        if (/fixed|sticky/.test(style.position) || (!seen && floating.size < 200)) { floating.add(el); } else { floating.delete(el); }
+        if (!seen) { return markOf(el) === 'keep'; }
+        const below = el.getRootNode().elementsFromPoint(x, y), at = below.findLastIndex((e) => e === el || el.contains(e));
+        // (A block that lets clicks through isn't in the list.)
+        for (const other of at < 0 ? [] : below.slice(at + 1)) {
           // Its own parents: they have said already what it stands on.
           if (other.contains(el)) { return false; }
-          if (/^(IMG|VIDEO|CANVAS)$/.test(other.tagName)) { return !(other.tagName === 'CANVAS' && isGlow(other)); }
+          if (/^(IMG|VIDEO|CANVAS)$/.test(other.tagName)) { if (isSolid(other)) { return true; } continue; }
           const css = getComputedStyle(other);
           if (isBackdrop(other, css)) { continue; }
           if (isCovered(css)) { return true; }
@@ -305,15 +318,45 @@ nonisolated enum PageLookScript {
         }
         return false;
       };
-      /// An empty block with a picture that lies under the page's content and ends before it does: decoration, not a
-      /// ground for the words on it. It stays as a faint pattern (as `veil` does with the page's own picture).
+      /// Whether a picture hides what is under it: one with clear parts (a glow, a pattern) leaves the page's ground.
+      const isSolid = (picture) => {
+        if (picture.tagName === 'VIDEO') { return true; }
+        const src = picture.currentSrc || '', known = solids.get(src);
+        if (picture.tagName === 'IMG' && known !== undefined) { return known; }
+        if (picture.tagName === 'IMG' && !picture.complete) { return true; }
+        let solid = !/\.(png|svg|gif)([?#]|$)/i.test(src);
+        try {
+          const canvas = new OffscreenCanvas(12, 12), ctx = canvas.getContext('2d', { willReadFrequently: true });
+          ctx.drawImage(picture, 0, 0, 12, 12);
+          const data = ctx.getImageData(0, 0, 12, 12).data;
+          let clear = 0;
+          for (let i = 3; i < data.length; i += 4) { if (data[i] < 200) { clear += 1; } }
+          solid = clear < 30;
+        } catch (e) {}
+        if (src) { if (solids.size > 500) { solids.clear(); } solids.set(src, solid); }
+        return solid;
+      };
+      /// A picture without words that lies under the page's content and ends before it does, or fills the window behind
+      /// it: decoration, not a ground for the words on it. It stays as a faint pattern (as `veil` does with the page's own).
       const isBackdrop = (el, style) => {
-        if (el.childElementCount || !/absolute|fixed/.test(style.position) || !style.backgroundImage.includes('url(') || el.textContent.trim()) { return false; }
+        if (!/absolute|fixed/.test(style.position) || el.childElementCount || !style.backgroundImage.includes('url(')) { return false; }
         const box = el.getBoundingClientRect();
-        return box.width >= innerWidth * 0.9 && !!el.offsetParent && el.offsetParent.scrollHeight > Math.max(box.height * 1.5, innerHeight);
+        if (box.width < innerWidth * 0.9) { return false; }
+        floating.add(el);
+        // One of several is a slide or a tile.
+        const alike = [...(el.parentElement || el).children].slice(0, 20).filter((x) => x.localName === el.localName && !x.childElementCount && x.offsetWidth >= innerWidth * 0.9 &&
+          getComputedStyle(x).backgroundImage.includes('url('));
+        if (alike.length > 1) { return false; }
+        if (style.position === 'fixed') { return box.height >= innerHeight * 0.9 || document.documentElement.scrollHeight > box.height * 1.5; }
+        return !!el.offsetParent && el.offsetParent.scrollHeight > Math.max(box.height * 1.5, innerHeight);
+      };
+      /// An icon drawn as a background: its pixels can't be read, so it gets an outline.
+      const isIcon = (el, style) => {
+        const w = el.offsetWidth, h = el.offsetHeight;
+        return w >= 8 && h >= 8 && w <= 64 && h <= 64 && groundState(style.backgroundColor) === null;
       };
       /// A picture that fills its block.
-      const isCovered = (style) => style.backgroundImage.includes('url(') && /cover|100%/.test(style.backgroundSize);
+      const isCovered = (style) => style.backgroundImage.includes('url(') && /cover|^100% 100%/.test(style.backgroundSize);
       const hasPhoto = (style) => {
         const image = style.backgroundImage;
         return image !== 'none' && image.includes('url(') && (style.backgroundRepeat !== 'no-repeat' || style.backgroundSize === 'cover');
@@ -330,7 +373,7 @@ nonisolated enum PageLookScript {
       /// A style="" that changed (often every frame, by an animation): what is inside is looked at only when this flips.
       const recheck = (el) => {
         const [, kept, ink] = entry(el), style = getComputedStyle(el);
-        const value = !kept && isBackdrop(el, style) ? 'faint' : keeps(el, style, style.color, kept, ink) === kept ? null : kept ? 'turn' : 'keep';
+        const value = judge(el, style, style.color, kept, ink);
         const now = markOf(el);
         if ((now === 'link' ? null : now) !== value) { queue.add(el); }
       };
@@ -366,6 +409,7 @@ nonisolated enum PageLookScript {
         if (mode !== 'turned') { return; }
         // A page that sets its own list of sheets drops ours.
         wear(document, sheet);
+        if (veiled) { wear(document, veiled); }
         const until = performance.now() + SLICE;
         for (const el of restyled) {
           if (performance.now() > until) { break; }
@@ -385,9 +429,13 @@ nonisolated enum PageLookScript {
         if (r.type === 'childList') {
           if (r.addedNodes.length) { pictures = new WeakMap(); }
           for (const n of r.addedNodes) { if (isElement(n)) { queue.add(n); } }
+          if (r.addedNodes.length && isElement(r.target) && /faint|halo/.test(markOf(r.target))) { queue.add(r.target); }
+          if ([...r.addedNodes, ...r.removedNodes].some((n) => /^(STYLE|LINK)$/.test(n.nodeName))) { rescan = true; }
+          // No frame is drawn in a hidden tab: what waits must not grow without end.
+          if (queue.size > 2000 && document.body) { queue.clear(); queue.add(document.body); }
         } else if (r.target === document.documentElement || r.target === document.body) {
           // A theme switch of the page's own.
-          if (r.oldValue !== r.target.getAttribute(r.attributeName)) { rescan = true; }
+          if (r.attributeName !== MARK && r.oldValue !== r.target.getAttribute(r.attributeName)) { rescan = true; }
         } else if (r.attributeName === 'style' && !PICTURE.test(r.target.tagName)) { restyled.add(r.target); }
         else { queue.add(r.target); }
       };
@@ -398,7 +446,10 @@ nonisolated enum PageLookScript {
         if (!MAKES.includes(target)) { help(); return; }
         if (mode === 'turned') {
           // Its makers' switch was used: start over. (A page that goes back and forth on its own is left alone in the end.)
-          if (pageFits()) { switches += 1; settled = switches > 6; clear(); mode = 'native'; again(); }
+          if (pageFits()) { switches += 1; settled = switches > 6; clear(); mode = 'native'; again(); return; }
+          // (A page can restyle its body in every frame.)
+          if (performance.now() - veiledAt > 250) { wearVeil(); } else if (!veilWait) { veilWait = setTimeout(() => { veilWait = 0; again(); }, 300); }
+          for (const el of floating) { restyled.add(el); }
           return;
         }
         if (mode !== 'scheme') {
@@ -409,7 +460,8 @@ nonisolated enum PageLookScript {
         if (pageFits()) { mode = 'scheme'; return; }
         if (!CSS.supports('-apple-color-filter', 'apple-invert-lightness()')) { clear(); mode = 'native'; return; }
         mode = 'turned';
-        sheet.replaceSync(css() + veil());
+        sheet.replaceSync(css());
+        wearVeil();
         markSheet = make('@media screen{' + marks() + '}');
         // A root that shows around body and has the look already.
         const root = ground(getComputedStyle(document.documentElement));
@@ -418,66 +470,61 @@ nonisolated enum PageLookScript {
         plan();
       };
       // ---- WebKit's Adaptive Dark Mode
-      /// It makes words bright enough only for a ground painted inside body. A blue link right on the page's own ground
-      /// stays hard to read (#22e: 2.9 to 1 instead of 5.1), so such a link gets that same ground itself.
+      /// It makes words bright enough only on a ground painted inside body. A strong blue link right on the page's own
+      /// ground stays hard to read (#22e: 2.5 to 1), while a darker blue is turned into a lighter one (#00a: 4.7 to 1). So
+      /// such a link is written in that. "check" lets its own colour be read, without a fade.
+      const LIFT = '@media screen{a[' + MARK + '=ink]:not(:hover){color:#00a!important}a[' + MARK + '=check]{transition:none!important}}';
       const help = () => {
-        const text = declares() || pageFits() ? '' : liftCSS();
-        if (text && text === lifted) { return; }
-        clear();
-        lifted = text;
-        mode = text ? 'lifted' : 'native';
-        if (!text) { return; }
-        sheet = make(text);
-        wear(document, sheet);
+        if (declares() || pageFits()) { clear(); mode = 'native'; return; }
+        if (mode !== 'lifted') { mode = 'lifted'; sheet = make(LIFT); }
         queue.add(document.body);
         plan();
       };
-      /// Nothing for a page on a picture, or on a colour that isn't its own (a clear frame).
-      const liftCSS = () => {
-        const styles = [document.body, document.documentElement].map((el) => getComputedStyle(el));
-        if (styles.some((style) => style.backgroundImage !== 'none')) { return ''; }
-        const own = styles.map((style) => style.backgroundColor).find((value) => { const c = parse(value); return !c || c.a > 0; });
-        const c = own ? parse(own) : null;
-        if (own ? !c || c.a < 1 : window !== top) { return ''; }
-        return '@media screen{[' + MARK + '=ground]{background-color:' + (own || '#fff') + '}}';
-      };
-      let links = [], lifted = '';
+      let links = [];
       const lift = (until) => {
         wear(document, sheet);
         for (const el of queue) {
           if (!el.isConnected) { continue; }
           if (el.matches('a[href]')) { links.push(el); }
-          links.push(...el.querySelectorAll('a[href]'));
+          for (const link of el.querySelectorAll('a[href]')) { links.push(link); }
         }
         queue.clear();
         const known = new Map();
-        for (let n = 0; links.length && ((n & 15) !== 0 || performance.now() < until); n += 1) {
-          const el = links.shift();
-          if (el.isConnected && !el.hasAttribute(MARK) && isWeakLink(el) && isOnPage(el.parentElement, known)) { mark(el, 'ground'); }
-        }
-        writeMarks();
+        do {
+          const some = links.splice(0, 200).filter((el) => el.isConnected);
+          for (const el of some) { if (el.getAttribute(MARK) === 'ink') { el.setAttribute(MARK, 'check'); } }
+          for (const el of some) { mark(el, isWeakLink(el) && isOnPage(el.parentElement, known) ? 'ink' : null); }
+          writeMarks();
+        } while (links.length && performance.now() < until);
         if (links.length) { plan(); }
       };
-      /// Blue words in the text. (A clear link laid over a whole card would hide it.)
       const isWeakLink = (el) => {
         const style = getComputedStyle(el), c = parse(style.color);
-        return !!c && c.b > 0.7 && c.b - c.g > 0.25 && c.b - c.r > 0.25 && style.backgroundImage === 'none' && groundState(style.backgroundColor) === null &&
-          /static|relative/.test(style.position) && style.zIndex === 'auto' && !!el.textContent.trim() && !el.isContentEditable;
+        return !!c && c.b > 0.7 && c.b - c.g > 0.5 && c.r < 0.36 && isClear(style) && !el.isContentEditable && !!el.textContent.trim();
       };
-      /// Whether there is nothing painted between an element and the page's own ground. `known`: answers of this round.
+      const isClear = (style) => { const c = parse(style.backgroundColor); return !!c && c.a === 0 && style.backgroundImage === 'none'; };
+      /// Whether nothing is painted between an element and the page's own ground. `known`: the answers of this round.
       const isOnPage = (el, known) => {
-        if (el === document.body) { return true; }
-        if (!el) { return false; }
+        if (!el || el === document.body) { return !!el; }
         let answer = known.get(el);
         if (answer === undefined) {
-          const style = getComputedStyle(el), c = parse(style.backgroundColor);
-          answer = !!c && c.a === 0 && style.backgroundImage === 'none' && /static|relative/.test(style.position) && isOnPage(el.parentElement, known);
+          answer = isClear(getComputedStyle(el)) && isOnPage(el.parentElement, known);
           known.set(el, answer);
         }
         return answer;
       };
       /// The picture under the whole page would stay as it is behind turned words. A veil in the page's own ground colour,
       /// which turns with it, leaves it as a faint pattern.
+      let veiledAt = 0, veilWait = 0;
+      const wearVeil = () => {
+        veiledAt = performance.now();
+        // The page's own picture is read without the veil: it may have changed.
+        if (veiled) { shed(document, veiled); }
+        const text = veil(), was = veiled;
+        veiled = text ? (was && was.text === text ? was : Object.assign(make(text), { text })) : null;
+        if (veiled) { wear(document, veiled); }
+        if (!veiled !== !was) { queue.add(document.body); }
+      };
       const veil = () => {
         let text = '';
         for (const [name, el] of [['html', document.documentElement], ['body', document.body]]) {
@@ -498,14 +545,15 @@ nonisolated enum PageLookScript {
         marked.clear();
         stack = [];
         links = [];
-        lifted = '';
+        floating.clear();
         if (!sheet) { return; }
         shed(document, sheet);
         for (const root of [document, ...shadows]) {
           if (root !== document && markSheet) { shed(root, markSheet); }
           for (const el of root.querySelectorAll('[' + MARK + ']')) { el.removeAttribute(MARK); }
         }
-        sheet = markSheet = null;
+        if (veiled) { shed(document, veiled); }
+        sheet = markSheet = veiled = null;
         shadows = new Set();
       };
       /// Whether a style sheet is still on its way (nothing is drawn meanwhile): a page judged without it is judged wrong.
@@ -516,22 +564,26 @@ nonisolated enum PageLookScript {
         else if (mode === 'turned' && event.target.tagName === 'IMG') {
           const img = event.target, holder = (img.offsetParent || img).parentElement;
           queue.add(img);
+          scrolled();
           // Words beside it may lie on it now.
           if (img.clientWidth > 300 && img.clientHeight > 150 && holder && !holder.contains(document.body)) { queue.add(holder); }
           plan();
         }
       };
       const again = () => { if (target !== 'off') { rescan = true; plan(); } };
-      /// A page that needs nothing is only watched for its makers' own switch (a class or style on html or body).
+      /// The page's own ground has faded into another.
+      const faded = (event) => { if (event.target === document.documentElement || event.target === document.body) { again(); } };
+      /// A page that needs nothing is only watched for its makers' own switch (an attribute of html or body, a style sheet).
       const watch = () => {
-        const wants = mode === 'turned' ? 'all' : mode === 'lifted' ? 'added' : 'roots';
+        const wants = mode === 'turned' ? 'all' : mode === 'lifted' ? 'links' : 'roots';
         if (wants === watched) { return; }
         watched = wants;
         watcher.disconnect();
-        if (wants === 'all') { watcher.observe(document, { ...WATCH, attributeOldValue: true }); return; }
-        if (wants === 'added') { watcher.observe(document, { childList: true, subtree: true }); }
+        if (wants === 'all') { watcher.observe(document, { ...WATCH, attributeOldValue: true }); }
+        if (wants === 'links') { watcher.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] }); }
+        if (wants === 'roots' && document.head) { watcher.observe(document.head, { childList: true }); }
         for (const el of [document.documentElement, document.body]) {
-          if (el) { watcher.observe(el, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'], attributeOldValue: true }); }
+          if (el) { watcher.observe(el, { attributes: true, attributeOldValue: true }); }
         }
       };
       const start = () => {
@@ -543,6 +595,7 @@ nonisolated enum PageLookScript {
         });
         document.addEventListener('load', loaded, true);
         document.addEventListener('scroll', scrolled, { capture: true, passive: true });
+        document.addEventListener('transitionend', faded, true);
         if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', again, { once: true }); }
         if (document.readyState !== 'complete') { addEventListener('load', () => { again(); for (const wait of [800, 3000]) { setTimeout(again, wait); } }, { once: true }); }
         // Before the first frame is drawn (style sheets in the head hold it back until they are here).
@@ -553,12 +606,12 @@ nonisolated enum PageLookScript {
         if (watcher) { watcher.disconnect(); watcher = null; }
         document.removeEventListener('load', loaded, true);
         document.removeEventListener('scroll', scrolled, { capture: true });
+        document.removeEventListener('transitionend', faded, true);
         clearTimeout(scrolling);
         scrolling = 0;
-        floating.clear();
         if (frame) { cancelAnimationFrame(frame); frame = 0; }
         clear();
-        for (const map of [logos, grounds, inks, others]) { map.clear(); }
+        for (const map of [logos, solids, grounds, inks, others]) { map.clear(); }
         switches = 0;
         settled = false;
       };
