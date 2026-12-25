@@ -258,11 +258,7 @@ final class RemoteHostConnection {
         guard projects != lastProjects || addresses != nil else { return }
         let hadChats = lastProjects?.chats, had = lastProjects?.projects.reduce(into: [UUID: String?]()) { $0[$1.id] = $1.icon } ?? [:]
         lastProjects = projects
-        guard isPhone else {
-            var some = projects
-            some.chats = projects.chats.map { Array($0.prefix(RemoteHostChats.maxChatsForMacs)) }
-            return send(.projects(some))
-        }
+        guard isPhone else { return send(.projects(projects)) }
         // The list goes out with every change of a thread: a phone on the road gets each picture once.
         var light = projects
         light.opensPorts = nil

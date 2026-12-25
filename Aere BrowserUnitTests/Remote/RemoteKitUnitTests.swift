@@ -484,6 +484,29 @@ final class RemoteHandshakeUnitTests: XCTestCase {
         for kind in ["allow_always", "allow_session", ""] { XCTAssertFalse(RemotePhoneLimits.mayAnswer(kind: kind)) }
         for action in [nil, "allowOnce", "deny", "start.0", "startAll", "choice.1"] { XCTAssertTrue(RemotePhoneLimits.mayPress(card: action)) }
         for action in ["allowAlways", "use"] { XCTAssertFalse(RemotePhoneLimits.mayPress(card: action)) }
+        for folder in [nil, ""] { XCTAssertTrue(RemotePhoneLimits.mayStartChat(folder: folder)) }
+        for folder in ["~", "/", " "] { XCTAssertFalse(RemotePhoneLimits.mayStartChat(folder: folder)) }
+    }
+
+    /// A phone on the road hears of the chats that changed, not of all of them again.
+    func testAPhoneHearsOnlyWhatChangedInTheChats() {
+        func chat(_ title: String, _ line: String = "", id: UUID = UUID()) -> RemoteThread { RemoteThread(id: id, title: title, agent: "claude", agentName: "Claude Code", line: line) }
+        let one = chat("One"), two = chat("Two"), working = chat("Two", "Read 3 files", id: two.id)
+        func said(_ now: [RemoteThread]?, to known: [RemoteThread]?) -> RemoteProjects {
+            var list = RemoteProjects([], chats: now)
+            list.leaveOutChats(known: known)
+            return list
+        }
+        XCTAssertEqual(said([one, two], to: nil).chats, [one, two], "the first time")
+        let change = said([one, working], to: [one, two])
+        XCTAssertNil(change.chats)
+        XCTAssertEqual(change.changedChats, [working])
+        XCTAssertEqual(change.chats(after: [one, two]), [one, working])
+        XCTAssertNil(said([one, two], to: [one, two]).changedChats)
+        XCTAssertEqual(said([one, two], to: [one, two]).chats(after: [one, two]), [one, two])
+        XCTAssertEqual(said([working, one], to: [one, two]).chats, [working, one], "one moved to the top")
+        XCTAssertEqual(said([], to: [one]).chats(after: [one]), [], "the last one went")
+        XCTAssertNil(said(nil, to: nil).chats(after: nil), "a Linux machine or an older Aere says none")
     }
 
     func testAnotherMacUnderTheSameNameIsNoticedBeforeAnythingIsProved() {

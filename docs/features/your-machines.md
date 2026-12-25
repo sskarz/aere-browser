@@ -62,12 +62,13 @@ doesn't answer. Then Tailscale on both is the only way, and needs nothing else d
 **New Project** shows a tile per machine. For another Mac, `RemoteFolderChoice` offers the folders used there lately, **Other Folder…** goes through all
 its folders one level at a time (`RemoteFolderSheet`, New Folder too), and the project is made there (`RemoteRequest.project`, `RemoteHostProjects`).
 Its agents are the ones signed in there. **New Chat** on a machine starts a chat outside projects in a folder there. Such chats
-are listed under the machine, the latest first.
+are listed under the machine, the one used last first. One that isn't open there is opened when somebody looks at it from here, so that its messages
+come back (`RemoteHostProjects.open`).
 
 - Only names of folders travel, never of files, and only while a sheet asks (`RemoteFolderLook`). Hidden folders and what is inside a package are left out.
 - macOS may ask on the other Mac whether Aere may look into Documents, Desktop or Downloads. After six seconds the sheet says that this is what it waits for.
 - What was asked for while the line was down is sent when it is back, and done once.
-- A phone and a Mac with beta 47 don't get these parts.
+- A Mac with beta 47 doesn't get these parts. A phone gets the chats and New Chat without a folder, no projects to make and no folders to look through.
 
 ## Working with Aere closed
 

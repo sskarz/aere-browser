@@ -1588,6 +1588,80 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(panes.view?.composer.string, "For the plain one")
     }
 
+    /// (iPhone, 2026-12-25) The phone had no chats but those of projects. An old one's messages are with its agent: a look at it brings them back.
+    func testThePhoneHasTheChatsOutsideProjectsAndStartsNewOnes() async throws {
+        let (rig, controller, window, _, _, _) = try await machinesRig()
+        rig.launcher.historyByKind[.claude] = ["old-trip", "old-taxes"].map { AgentChatSessionSummary(id: $0, title: "", cwd: nil, updatedAt: nil) }
+        rig.launcher.replay["old-trip"] = [("Two days in Porto", "Start in Ribeira.")]
+        let panes = controller.agentPaneController
+        func old(_ session: String, _ title: String, days: Double = 3, kind: AgentPaneAgentKind = .claude) -> AgentPaneLastChat {
+            var chat = AgentPaneLastChat(kind: kind, sessionID: session, cwd: nil, title: title)
+            chat.profileID = controller.currentSpace.profileID
+            chat.savedAt = Date(timeIntervalSinceNow: -days * 86_400)
+            AgentPaneRecentChats.record(chat)
+            return chat
+        }
+        let trip = old("old-trip", "A weekend in Porto", days: 2), taxes = old("old-taxes", "Sort the receipts", days: 1)
+        let phone = try await allowedPhone()
+        /// As the phone puts it together.
+        func rows() -> [RemoteThread] { phone.projects.reduce(nil) { $1.chats(after: $0) } ?? [] }
+        func now(_ id: UUID) -> RemoteChat? {
+            phone.events.reduce(nil) { chat, event in
+                if case .chat(let new) = event, new.id == id { return new }
+                guard case .changed(let change) = event, change.chat == id, var next = chat else { return chat }
+                next.apply(change)
+                return next
+            }
+        }
+        func hears(_ text: String, in id: UUID) -> Bool { now(id)?.entries.contains { $0.text.contains(text) } == true }
+        _ = await waitUntil(timeout: 5) { rows().count == 2 && phone.projects.last?.agents?.isEmpty == false }
+        XCTAssertEqual(rows().map(\.title), ["Sort the receipts", "A weekend in Porto"], "the one used last first")
+        XCTAssertTrue(phone.projects.last?.agents?.contains { $0.kind == "claude" } == true)
+
+        // Looked at, without a word written.
+        let before = panes.chats.count, shown = panes.chat, first = window.firstResponder
+        phone.ask(.watch(chat: trip.wireKey, have: nil, most: 40))
+        phone.ask(.watch(chat: trip.wireKey, have: nil, most: 40))
+        _ = await waitUntil(timeout: 5) { now(trip.wireKey) != nil }
+        XCTAssertEqual(now(trip.wireKey)?.project, RemoteWire.noProject)
+        _ = await waitUntil(timeout: 8) { panes.chatHolding("old-trip")?.phase == .ready }
+        let opened = try XCTUnwrap(panes.chatHolding("old-trip"))
+        XCTAssertEqual(opened.projectKey, trip.wireKey, "under the id the phone has")
+        XCTAssertEqual(panes.chats.count, before + 1, "opened once")
+        XCTAssertTrue(panes.chat === shown && window.firstResponder === first, "nothing comes forward here")
+        _ = await waitUntil(timeout: 5) { hears("Start in Ribeira.", in: trip.wireKey) }
+        XCTAssertTrue(hears("Two days in Porto", in: trip.wireKey) && hears("Start in Ribeira.", in: trip.wireKey))
+        XCTAssertEqual(rows().map(\.id), [taxes.wireKey, trip.wireKey], "reading one doesn't move it")
+
+        // A message while the other one is still being opened goes to the same chat.
+        phone.ask(.watch(chat: taxes.wireKey, have: nil, most: 40))
+        phone.ask(.send(id: "s1", project: RemoteWire.noProject, chat: taxes.wireKey, text: "And the ones from May?"))
+        _ = await waitUntil(timeout: 8) { phone.answer(to: "s1") != nil && hears("You said: And the ones from May?", in: taxes.wireKey) }
+        XCTAssertEqual(phone.answer(to: "s1"), .some(nil))
+        XCTAssertEqual(ProjectSpaces.allChats.filter { $0.projectKey == taxes.wireKey }.count, 1)
+        XCTAssertTrue(hears("You said: And the ones from May?", in: taxes.wireKey))
+
+        // A new one, looked at before it is there. A folder is picked at the Mac.
+        let new = UUID()
+        phone.ask(.watch(chat: new, have: nil, most: 40))
+        phone.ask(.newChat(id: "n1", chat: new, folder: nil, agent: "claude", text: "Water the ferns"))
+        phone.ask(.newChat(id: "n2", chat: UUID(), folder: "~", agent: "claude", text: "Look around"))
+        _ = await waitUntil(timeout: 8) { phone.answer(to: "n2") != nil && hears("You said: Water the ferns", in: new) }
+        XCTAssertEqual(phone.answer(to: "n1"), .some(nil))
+        XCTAssertEqual(phone.answer(to: "n2"), .some(RemotePhoneLimits.onlyOnTheMac))
+        XCTAssertTrue(hears("You said: Water the ferns", in: new))
+        _ = await waitUntil(timeout: 5) { rows().first?.id == new }
+        XCTAssertEqual(rows().first?.id, new, "the newest first")
+        XCTAssertEqual(rows().count, 3)
+
+        // One whose agent isn't set up here says so.
+        let missing = try XCTUnwrap(AgentPaneAgentKind.allCases.first { kind in !panes.readyChoices.contains { $0.kind == kind } })
+        let gone = old("old-gone", "From another agent", kind: missing)
+        phone.ask(.watch(chat: gone.wireKey, have: nil, most: 40))
+        _ = await waitUntil(timeout: 5) { hears("set up on that Mac any more", in: gone.wireKey) }
+        XCTAssertTrue(hears("set up on that Mac any more", in: gone.wireKey))
+    }
+
     /// (iPhone, 2026-12-24) A turn that went wrong left its project "idle" on the phone, as if the work were done.
     func testATurnThatWentWrongWaitsForThePersonOnThePhone() async throws {
         let (_, controller, _, space, coordinator, _) = try await machinesRig()

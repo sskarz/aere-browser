@@ -6722,3 +6722,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** Every Mac in the list has Connect. Where Aere doesn't answer, one line says to open it there, and Connect goes on by itself. An Aere that is open answers the person's own machines on Tailscale without the page, and the question comes up in its window. The picture follows the name until the Mac says what it is.
 - **Verification:** `testConnectWaitsForAereToBeOpenedThere`, `testAnOwnMacOnTailscaleIsAskedAboutWithoutThePage`, `testAnOwnMacCantAskOverAndOverWithoutThePage`, `testOnlyAnOwnMacHearsTheNameWithoutThePage`, `testWhichMachinesOnTailscaleAreThePersonsOwn`, `testWhatAMachineLooksLikeByItsName`.
 - **Lesson:** What is listed can be pressed. If it isn't ready, the press says what is missing and waits for it.
+
+### 2431. Chats were missing in Aere Agents on the iPhone (2026-12-25)
+- **Area:** Aere Agents for iPhone, Your Machines
+- **Symptom:** Connected to a Mac, the app listed projects only. The chats outside projects, for many people all they have, weren't there, and nothing said so.
+- **Root Cause:** Never built: the Mac left them out of what it sends a phone, and the app ignored them. The docs said so, the app didn't. A chat not open on the Mac also came as a title without its messages, on another Mac too.
+- **Files / Symbols:** `RemoteHostConnection.show`, `RemoteProjects.leaveOutChats`, `RemoteHostChats.plain`, `RemoteHostProjects.open`, `PhoneLink.plainChats`, `PhoneLink.startChat`.
+- **Fix / Mitigation:** The Mac sends them, afterwards only what changed. A look at a sleeping chat opens it there. The phone can start one. The app knows a Mac that is too old to say (nil) from one without chats (empty).
+- **Verification:** `testThePhoneHasTheChatsOutsideProjectsAndStartsNewOnes`, `testChatsOutsideProjects`, `testAnOlderMacSaysNoChats`, `testANewChatIsThereAtOnce`, `testANewChatThatDidntStart`, `testAPhoneHearsOnlyWhatChangedInTheChats`.
+- **Lesson:** A part that is left out on purpose has to be said where the person looks for it, not in the docs.

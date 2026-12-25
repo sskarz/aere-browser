@@ -4,7 +4,7 @@ The person reads, writes to and answers the agents that work in Aere on their Ma
 line as another Mac does ([Your Machines](your-machines.md)), with Tailscale's own app for use away from home
 and on a Wi-Fi that keeps devices apart.
 
-**State:** on TestFlight for Sanskar only. Alerts are written, but have never reached a real phone. Not there yet: photos and files, chats outside projects, an iPad layout.
+**State:** on TestFlight for Sanskar only. Alerts are written, but have never reached a real phone. Not there yet: photos and files, alerts from chats outside projects, an iPad layout.
 
 ## Two apps
 
@@ -62,7 +62,7 @@ What is new in iOS 27.1 is behind `#available`, and needs Xcode 27.1 to build. A
 
 The Mac holds it to this, whatever the app shows (`RemotePhoneLimits`, `RemoteHostActions`):
 
-- It reads and writes in project chats, stops a turn, answers questions, starts what a plan proposes, and allows something **once**.
+- It reads and writes in every chat, also outside projects, starts new ones there (without a folder: which folder an agent works in is picked at the Mac), stops a turn, answers questions, starts what a plan proposes, and allows something **once**.
 - "Always allow", a rule for a whole project, tools an agent didn't have, sign-ins and letting devices in: only at the Mac.
 - A device says in the handshake what it is (`RemoteDeviceKind`), under its signature. Once let in as a phone it stays one.
 - It gets no sites of the Mac (`RemoteProjects.opensPorts` is nil for it).
@@ -98,6 +98,10 @@ And in the app:
   open it and it connects and asks for what it missed; leave it and presses under way get up to 20 seconds.
 - **Only the end of a chat travels** (`RemoteRequest.watch(most:)`, `RemoteTranscript.ending`), "Show earlier" asks for more. A project's
   picture travels once per connection.
+- **Chats outside projects** come with the project list, the one used last first, 200 at most (`RemoteProjects.chats`). After the first time only what
+  changed travels (`changedChats`). `PhoneLink.plainChats` is nil for a Mac whose Aere says none to a phone (beta 50 and before). A chat that isn't
+  open on the Mac has its messages with its agent: looking at it opens it there, as a press on its row would, with nothing coming forward
+  (`RemoteHostProjects.open`). A new chat gets its id from the phone and is in the list at once (`startChat`).
 - **What the person wrote isn't lost.** Half-written messages (`drafts`) and messages that didn't arrive (`undelivered`) are kept with the Mac in
   the app's own file, also when that Mac is set up again. (Two Aeres of one account on one Mac, a released and a Dev one, count as the same: the
   newer setup takes the other's place.) Half-given answers are

@@ -35,25 +35,25 @@ enum RemoteHostChats {
            about: RemoteDirectCenter.shared.about, chats: plain())
     }
 
-    /// The chats outside projects that travel: to a phone, which has no other list of them, and to a Mac (`RemoteHostConnection.show`).
-    static let maxChats = 200, maxChatsForMacs = 20
+    /// To a Mac about 40 KB with every change; a phone gets only what changed (`RemoteProjects.leaveOutChats`).
+    static let maxChats = 200
 
-    /// The chats outside projects: those that are open here, then those that were lately.
+    /// The chats outside projects, open here or not, the one used last first (as in the sidebar: reading one doesn't move it).
     private static func plain() -> [RemoteThread] {
-        let open = ProjectSpaces.allChats.filter(isShownPlain).map { chat in
+        let open = ProjectSpaces.allChats.filter(isShownPlain).map { chat -> (row: RemoteThread, used: Date) in
             let status = ProjectSpaces.status(of: chat)
             var row = RemoteThread(id: chat.projectKey, title: ProjectSpaces.title(of: chat), agent: chat.choice.kind.rawValue, agentName: chat.choice.displayName,
-                                   group: group(status.kind), line: status.line, since: chat.turnStartedAt ?? chat.lastTurnEndedAt,
+                                   group: group(status.kind), line: status.line, since: chat.turnStartedAt ?? chat.lastUsedAt,
                                    question: chat.pendingPermission.map { "\(chat.projectKey.uuidString)|\($0.id)" })
             if chat.hasUnseenFinish { row.isUnseen = true }
             sayProblem(of: chat, in: &row)
-            return row
+            return (row, chat.lastUsedAt)
         }
-        let rest = ProjectSpaces.savedChats().prefix(maxChats).map { saved in
+        let rest = ProjectSpaces.savedChats().prefix(maxChats).map { saved -> (row: RemoteThread, used: Date) in
             let name = AereAgent(kind: saved.kind).displayName
-            return RemoteThread(id: saved.wireKey, title: ProjectSpaces.recentTitle(saved), agent: saved.kind.rawValue, agentName: name, since: saved.savedAt)
+            return (RemoteThread(id: saved.wireKey, title: ProjectSpaces.recentTitle(saved), agent: saved.kind.rawValue, agentName: name, since: saved.savedAt), saved.savedAt ?? .distantPast)
         }
-        return Array((open.sorted { ($0.since ?? .distantPast) > ($1.since ?? .distantPast) } + rest).prefix(maxChats))
+        return (open + rest).sorted { $0.used > $1.used }.prefix(maxChats).map(\.row)
     }
 
     private static func isShownPlain(_ chat: AgentPaneChat) -> Bool {
