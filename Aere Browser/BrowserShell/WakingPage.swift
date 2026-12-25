@@ -175,8 +175,8 @@ final class WakeCover {
             hasPicture = true
         } else {
             view = InkGhostView(opening: pane.bounds)
-            // (Force Dark gave the view a colour of its own.)
-            let forced = web.appearance != nil && web.supportsPrivateBackground ? web.privateBackground : nil
+            // (A page that turns dark: PageLook gave the view a colour of its own.)
+            let forced = PageLook.waitsDark(tab) ? PageLook.underPageColor : nil
             view.layer?.backgroundColor = (forced ?? AereTheme.Swatch.card.resolved(dark: dark)).cgColor
             hasPicture = false
         }
