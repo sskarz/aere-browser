@@ -65,6 +65,7 @@ struct ChatView: View {
                         } else if outgoing.isEmpty {
                             Text("What should it do?").font(.headline2).fontDesign(.serif).soft().frame(maxWidth: .infinity).padding(.top, 70)
                         }
+                        if let chat, entries.isEmpty, let earlier = link.earlier(of: chat) { FromEarlier(agent: earlier.agentName, text: "", link: link, chat: chat) }
                         ForEach(outgoing) { OutgoingView(link: link, message: $0) }
                         // At the end: a chat opens at its newest line, and what is above that isn't on screen.
                         if let trouble = link.troubleText { TroubleView(link: link, text: trouble) }
@@ -119,6 +120,9 @@ struct ChatView: View {
             // without them first, and stayed at its top.)
             .id(entries.isEmpty)
         }
+        .modifier(ComesLate(waits: chat.map { link.earlier(of: $0) != nil } == true))
+        .opacity(app.leaving != nil && app.leaving?.chat == chat ? 0 : 1)
+        .animation(.fade, value: app.leaving?.chat)
         .scrollDismissesKeyboard(.interactively)
         .overlay { SetupVeil(isDark: setup != nil, isOn: setup != nil) { Keyboard.putAway(); setup = nil } }
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -219,13 +223,13 @@ private struct WriteBox: View {
     private var isEmpty: Bool { draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
-        let state = chat.flatMap { link.chats[$0]?.state }, next = app.nextAgent(of: chat), agent = nextKind(next) ?? state?.agent ?? chat.flatMap { link.thread($0)?.agent }
+        let state = chat.flatMap { link.chats[$0]?.state }, next = app.nextAgent(of: chat), after = app.leaving.flatMap { $0.chat == chat ? link.start(of: $0.next) : nil }, agent = nextKind(next) ?? after?.agent ?? state?.agent ?? chat.flatMap { link.thread($0)?.agent }
         // Of a new chat its Mac hasn't got yet: what was picked for it here.
         let start = state != nil ? nil : chat.flatMap { link.start(of: $0) }, isOwnCopy = state?.isOwnCopy ?? start?.setup?.ownCopy
         let options = next == nil ? chat.flatMap { link.options(in: $0) } ?? [] : app.options(of: next), folder = (state?.folder ?? start?.folder).map { RemoteFolders.Folder(path: $0, name: ($0 as NSString).lastPathComponent) }
         let canStop = chat != nil && state.map { PhoneText.canStop($0) } == true, ends: CGFloat = canStop && !isEmpty ? 96 : 52
         // How it works, once there is something to send, or it was asked for. An agent that was picked for the next message stays in sight.
-        let hasKeyboard = isOverKeyboard && isMine, hasChips = next != nil || !options.isEmpty && ((isMine && keyboard > 0) || !isEmpty || setup == .who)
+        let hasKeyboard = isOverKeyboard && isMine, hasChips = next != nil || after == nil && !options.isEmpty && ((isMine && keyboard > 0) || !isEmpty || setup == .who)
         // Another agent can take over, or was picked to.
         let mayGoOn = chat.map { link.mayGoOn(from: $0) } == true, name = next == nil ? state?.agentName ?? "" : app.name(of: next)
         // The card has the room of the keyboard.

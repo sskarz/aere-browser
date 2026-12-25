@@ -19,7 +19,7 @@ struct EntryView: View {
     var body: some View {
         switch entry.kind {
         case "user":
-            if let agent = PhoneText.agentBefore(entry) { FromEarlier(agent: agent, entry: entry, link: link, chat: chat) } else if let from = entry.from {
+            if let agent = PhoneText.agentBefore(entry) { FromEarlier(agent: agent, text: entry.text, link: link, chat: chat) } else if let from = entry.from {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("From \(from)").font(.small).soft()
                     BlocksView(text: entry.text)
@@ -38,16 +38,16 @@ struct EntryView: View {
 }
 
 /// The chat went on from one with another agent: the way there. Where that one is gone, what the agent was told about it.
-private struct FromEarlier: View {
+struct FromEarlier: View {
     let agent: String
-    let entry: RemoteEntry
+    let text: String
     let link: PhoneLink
     let chat: UUID
     @State private var isOpen = false
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        let earlier = link.chats[chat]?.state.earlier
+        let earlier = link.chats[chat]?.state.earlier ?? link.earlier(of: chat)?.chat
         VStack(alignment: .leading, spacing: 8) {
             Button {
                 if let earlier { app.path.append(.chat(mac: link.id, project: RemoteWire.noProject, earlier)) } else { withAnimation(.snappy) { isOpen.toggle() } }
@@ -63,7 +63,7 @@ private struct FromEarlier: View {
             .buttonStyle(.press)
             .accessibilityHint(earlier != nil ? "Opens it" : isOpen ? "Hides what the agent was told" : "Shows what the agent was told")
             .frame(maxWidth: .infinity)
-            if isOpen, earlier == nil { BlocksView(text: entry.text) }
+            if isOpen, earlier == nil { BlocksView(text: text) }
         }
         .font(.subheadline)
         .soft()

@@ -298,7 +298,9 @@ public final class PhoneLink: Identifiable {
         guard let there = mac.chats else { return nil }
         func row(_ id: UUID, _ text: String, _ start: Start?, isOnItsWay: Bool) -> RemoteThread {
             let agent = start?.agent
-            return RemoteThread(id: id, title: RemoteNames.oneLine(text, limit: 80), agent: agent ?? "", agentName: agents?.first { $0.kind == agent }?.name ?? "",
+            // (One that goes on from another keeps its name.)
+            let earlier = start?.setup?.goesOnFrom.flatMap { before in there.first { $0.id == before }?.title ?? chats[before]?.state.title }
+            return RemoteThread(id: id, title: earlier ?? RemoteNames.oneLine(text, limit: 80), agent: agent ?? "", agentName: agents?.first { $0.kind == agent }?.name ?? "",
                          group: isOnItsWay ? "working" : "idle", line: isOnItsWay ? "Starting" : "Not sent")
         }
         let started = outgoing.reversed().compactMap { message in message.startsChat == true ? message.chat.map { row($0, message.text, message.start, isOnItsWay: message.problem == nil) } : nil }
@@ -952,6 +954,12 @@ public final class PhoneLink: Identifiable {
     /// How a chat that isn't on its Mac yet is to start: its first message is on its way, or back in the box. Nil: it is there, or isn't one.
     public func start(of chat: UUID) -> Start? {
         unstarted[chat.uuidString] ?? outgoing.first { $0.startsChat == true && $0.chat == chat }?.start
+    }
+
+    /// Which chat one goes on from with another agent, and that one's agent. Known here before its Mac says so.
+    public func earlier(of chat: UUID) -> (chat: UUID, agentName: String)? {
+        guard let before = start(of: chat)?.setup?.goesOnFrom, let name = thread(before)?.agentName ?? chats[before]?.state.agentName, !name.isEmpty else { return nil }
+        return (before, name)
     }
 
     /// Starts a chat outside projects with its first message, which mustn't be empty. Returns the id it has from now on, here and there, so

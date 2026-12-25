@@ -335,12 +335,21 @@ final class AppModel {
 
     func hand(_ chat: UUID, to next: Addressee?) { nextAgents[chat] = next }
 
+    /// The chat whose page is about to be the one of the chat that goes on from it.
+    private(set) var leaving: (chat: UUID, next: UUID)?
+
     /// The message goes to the agent that was picked, in a new chat that takes this one's place. That one stays as it is.
     func goOn(from chat: UUID, with text: String) {
         guard let next = nextAgents[chat], case .agent(let mac, let kind) = next, let link = shown[mac] else { return }
         let old = Page.chat(mac: mac, project: RemoteWire.noProject, chat), new = link.startChat(agent: kind, text: text, picks: picked(of: next), goesOnFrom: chat)
         nextAgents[chat] = nil
-        path = path.map { $0 == old ? Page.chat(mac: mac, project: RemoteWire.noProject, new) : $0 }
+        leaving = (chat, new)
+        Task {
+            // The box goes down with the keyboard first: the next page has no room for one, and what was said fades out meanwhile.
+            try? await Task.sleep(for: .milliseconds(300))
+            path = path.map { $0 == old ? Page.chat(mac: mac, project: RemoteWire.noProject, new) : $0 }
+            if leaving?.next == new { leaving = nil }
+        }
     }
 
     func write() {

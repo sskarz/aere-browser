@@ -981,6 +981,8 @@ final class PhoneLinkTests: XCTestCase {
 
         mac[\.refusal] = "Not now."
         let new = link.startChat(agent: "codex", text: "Go on", picks: ["model": "small"], goesOnFrom: old.id)
+        XCTAssertEqual(link.thread(new)?.title, "Trip", "it keeps the name from the start")
+        XCTAssertEqual(link.earlier(of: new)?.agentName, old.agentName)
         func starts() -> Int { mac.requests.filter { if case .newChat(_, new, nil, "codex", "Go on", RemoteChatSetup(picks: ["model": "small"], goesOnFrom: old.id)) = $0 { true } else { false } }.count }
         await wait("refused") { link.undelivered.count == 1 }
         link.sendAgain(link.undelivered[0].id)
