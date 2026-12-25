@@ -57,6 +57,8 @@ extension BrowserWindowController {
         if let project = openProject { pane.showCoordinator(of: project) } else { pane.openForNewChat(animated: false) }
         pane.focusComposer()
         reloadSidebar()
+        // (Opened from the Tabs side, the list can still be far down the chats.)
+        if let id, let row = rootView.sidebar.projectSection.row(for: .project(id)) { row.scrollToVisible(row.bounds) }
         refreshSelection()
     }
 

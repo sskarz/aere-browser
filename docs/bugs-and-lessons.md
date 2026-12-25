@@ -6696,6 +6696,15 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `testAChatRowKeepsItsHoverAreaWhileTheListScrolls`, `testAChatOverAYearOldShowsItsYear`, and a real scroll through 60 chats.
 - **Lesson:** Hover in a list is only tested once the list scrolls under a still pointer.
 
+### 2426. The chat list went back to its top after Tabs and back (2026-12-24)
+- **Area:** Agents side of the sidebar, Chats
+- **Symptom:** Scrolled far down the chats, ⌘J to Tabs and ⌘J back showed the list's top.
+- **Root Cause:** Both sides share one scroll view. The shorter Tabs list pulled it up, and nothing remembered where the chats were. `SidebarView.apply` also scrolled to the selected tab's row while that row was hidden on the Agents side.
+- **Files / Symbols:** `SidebarView.apply`, `listPlace(for:)`, `scrollList(to:)`.
+- **Fix / Mitigation:** Each side's place is kept while the Space stays the same, and only the Tabs side scrolls to the selected tab. Another Space's chats start at the top.
+- **Verification:** `testTheChatListKeepsItsPlaceWhileTabsAreInFront`.
+- **Lesson:** Two lists in one scroll view need a place each.
+
 ### 2428. Back to a dark site showed it white (2026-12-24)
 - **Area:** Light and dark pages, back and forward
 - **Symptom:** With Aere in Light, one site was set to dark. After a visit to another site, Back showed it white. The other way round, a page left dark could come back dark in Light.

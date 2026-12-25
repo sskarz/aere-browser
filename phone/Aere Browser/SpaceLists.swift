@@ -1,0 +1,379 @@
+//
+//  SpaceLists.swift
+//  Aere Browser (iPhone)
+//
+//  The Mac's sidebar, below the page or beside it on an open iPhone Duo: what is pinned and Today, one list for each Space. The essential
+//  tabs are in the tray (`Tray`), the Spaces in the bar (`SpacesRow`).
+//
+
+import AereBrowserKit
+import Foundation
+import SwiftUI
+
+/// The Spaces lie side by side: a finger pulls the next one in (`BrowserStage.across`).
+struct SpaceLists: View {
+    let width: CGFloat
+    let clip: CGFloat
+    @Environment(BrowserModel.self) private var model
+    @Environment(BrowserStage.self) private var stage
+    @Environment(\.phoneScheme) private var phone
+
+    var body: some View {
+        let current = model.sidebar.current
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(model.sidebar.spaces.enumerated()), id: \.element.id) { index, space in
+                if stage.drawn.contains(index) {
+                    SpaceList(space: space)
+                        .frame(width: width, height: clip, alignment: .top)
+                        .modifier(SpaceInk(look: space.look))
+                        // (As the phone is, not as the Space beside it.)
+                        .environment(\.colorScheme, phone)
+                        .offset(x: (Double(index) - stage.across) * width)
+                        .accessibilityHidden(space.id != current)
+                        .transition(.identity)
+                }
+            }
+        }
+        .frame(width: width, height: clip, alignment: .topLeading)
+        .clipped()
+    }
+}
+
+/// One Space: what stays, then Today. What is on screen lies on a card that glides from row to row.
+private struct SpaceList: View {
+    let space: PhoneSpace
+    @Environment(BrowserModel.self) private var model
+    @Environment(BrowserStage.self) private var stage
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    var body: some View {
+        let sidebar = model.sidebar, pinned = sidebar.pinned(in: space.id), today = sidebar.today(in: space.id, folder: nil)
+        ScrollViewReader { reader in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    SyncNote()
+                    if !pinned.isEmpty {
+                        ListHeading(text: "Pinned") { EmptyView() }.rises(0)
+                        PinnedList(items: pinned, space: space.id, start: 1)
+                    }
+                    if !today.isEmpty {
+                        TodayHeading(space: space.id).rises(pinned.count + 1)
+                        TodayList(items: today, space: space.id, start: pinned.count + 2)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.bottom, 14)
+                .backgroundPreferenceValue(ShownRow.self) { Slab(row: $0) }
+                .environment(\.rowShown, space.selected)
+                .animation(Feel.panel.moving(isCalm), value: Rows(items: sidebar.items.filter { $0.space == space.id }))
+                .animation(Feel.panel.moving(isCalm), value: space.selected)
+                .animation(Feel.panel.moving(isCalm), value: notes)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stage.measured($0, of: space.id) }
+            }
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize)
+            // Where the person is, in a long list.
+            .onAppear { reveal(in: reader) }
+            .onChange(of: stage.rises) { reveal(in: reader) }
+            .onChange(of: model.isBesideTabs) { reveal(in: reader) }
+        }
+    }
+
+    /// What brings the note at the top, or takes it away.
+    private var notes: String {
+        let sync = model.browser.sync
+        return "\(sync.isOn)\(sync.trouble?.words.title ?? "")\(sync.stopped?.words ?? "")\(model.hasNoMac)\(model.sidebar.spaces.count)"
+    }
+
+    private func reveal(in reader: ScrollViewProxy) { if let shown = space.selected { reader.scrollTo(shown, anchor: .center) } }
+
+    /// What moves a row when it changes.
+    private struct Rows: Equatable {
+        let ids: [UUID], open: [Bool]
+        init(items: [PhoneItem]) { (ids, open) = (items.map(\.id), items.map(\.isExpanded)) }
+    }
+}
+
+// MARK: - The card under what is on screen
+
+private struct ShownRow: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) { value = value ?? nextValue() }
+}
+
+/// Always the same one, so that it glides.
+private struct Slab: View {
+    let row: Anchor<CGRect>?
+    @State private var last = CGRect.zero
+
+    var body: some View {
+        GeometryReader { space in
+            let place = row.map { space[$0] }, shown = place ?? last
+            InkSurface(corner: 13, shadow: 3.5)
+                .frame(width: shown.width, height: shown.height)
+                .offset(x: shown.minX, y: shown.minY)
+                .opacity(place == nil ? 0 : 1)
+                .onChange(of: place, initial: true) { if let place { last = place } }
+        }
+    }
+}
+
+private extension EnvironmentValues {
+    /// The tab on screen in the Space the row is in.
+    @Entry var rowShown: UUID?
+}
+
+extension View {
+    /// Up from below, one after the other, when the tabs come.
+    func rises(_ index: Int) -> some View { modifier(Rises(index: index)) }
+}
+
+private struct Rises: ViewModifier {
+    let index: Int
+    @Environment(BrowserStage.self) private var stage
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    private struct Place { var y: CGFloat = 0, opacity = 1.0 }
+
+    func body(content: Content) -> some View {
+        // (Further down nobody sees which one came first.)
+        let index = min(index, 12), wait = 0.016 * Double(index), far: CGFloat = isCalm ? 0 : 34 + CGFloat(index) * 9
+        content.keyframeAnimator(initialValue: Place(), trigger: stage.rises) { row, place in
+            row.offset(y: place.y).opacity(place.opacity)
+        } keyframes: { _ in
+            KeyframeTrack(\.y) {
+                MoveKeyframe(far)
+                LinearKeyframe(far, duration: max(0.001, wait))
+                SpringKeyframe(0, duration: 0.55, spring: Feel.panel.spring)
+            }
+            KeyframeTrack(\.opacity) {
+                MoveKeyframe(0)
+                LinearKeyframe(0, duration: max(0.001, wait))
+                LinearKeyframe(1, duration: 0.2)
+            }
+        }
+    }
+}
+
+// MARK: - What is in it
+
+private struct ListHeading<Trailing: View>: View {
+    let text: String
+    @ViewBuilder var trailing: Trailing
+    var body: some View {
+        HStack(spacing: 0) {
+            PenHeading(text: text)
+            Spacer(minLength: 8)
+            trailing
+        }
+        .padding(.leading, 8)
+        .frame(minHeight: 42)
+    }
+}
+
+/// While the tabs are sorted it says so, in the same place.
+private struct TodayHeading: View {
+    let space: UUID
+    @Environment(BrowserModel.self) private var model
+    var body: some View {
+        let isSorting = model.sorting == space
+        ListHeading(text: isSorting ? "Sorting" : "Today") {
+            if isSorting {
+                InkLine().frame(width: 46, height: 14).transition(.opacity)
+                Button("Stop") { model.stopSorting() }.buttonStyle(.word).font(.footnote).accessibilityLabel("Stop Sorting")
+            } else {
+                Button { model.clearToday() } label: { PenMark(.broom, side: 19).opacity(0.75).frame(width: 42, height: 42) }.buttonStyle(.press).accessibilityLabel("Clear Today")
+            }
+        }
+        .animation(.fade, value: isSorting)
+    }
+}
+
+/// Only when there is something to do about it.
+private struct SyncNote: View {
+    @Environment(BrowserModel.self) private var model
+
+    var body: some View {
+        let sync = model.browser.sync
+        if let trouble = sync.trouble, sync.isOn, trouble != .offline {
+            line(trouble.words.title, "Sync Settings", .settings).transition(.opacity)
+        } else if !sync.isOn, sync.stopped != nil || model.sidebar.spaces.count == 1 && !model.hasNoMac {
+            line(sync.stopped?.words ?? "Your Spaces and pinned tabs from your Mac.", "Bring Over", .join).transition(.opacity)
+        }
+    }
+
+    private func line(_ text: String, _ button: String, _ sheet: BrowserModel.Sheet) -> some View {
+        HStack(spacing: 12) {
+            Text(text).font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
+            Button(button) { model.sheet = sheet }.buttonStyle(.inkSmall)
+        }
+        .padding(.horizontal, 10)
+        .padding(.bottom, 6)
+    }
+}
+
+private struct PinnedList: View {
+    let items: [PhoneItem]
+    let space: UUID
+    let start: Int
+    var depth = 0
+    @Environment(BrowserModel.self) private var model
+
+    var body: some View {
+        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+            if item.kind == .folder {
+                FolderRow(item: item).padding(.leading, inset).rises(start + index).transition(Settling())
+                // (Type-erased, since a folder holds folders.)
+                if item.isExpanded { AnyView(PinnedList(items: model.sidebar.pinned(in: space, folder: item.id), space: space, start: start + index, depth: depth + 1)) }
+            } else {
+                TabRow(item: item).padding(.leading, inset).rises(start + index).transition(Settling())
+            }
+        }
+    }
+
+    private var inset: CGFloat { CGFloat(min(depth, 4)) * 20 }
+}
+
+private struct TodayList: View {
+    let items: [PhoneItem]
+    let space: UUID
+    let start: Int
+    @Environment(BrowserModel.self) private var model
+
+    var body: some View {
+        ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+            if item.kind == .folder {
+                FolderRow(item: item).rises(start + index).transition(Settling())
+                if item.isExpanded { ForEach(model.sidebar.today(in: space, folder: item.id)) { TabRow(item: $0).padding(.leading, 20).rises(start + index).transition(Settling()) } }
+            } else {
+                TabRow(item: item).rises(start + index).transition(Settling())
+            }
+        }
+    }
+}
+
+private struct FolderRow: View {
+    let item: PhoneItem
+    /// As wide as a tab's mark, at every text size.
+    @ScaledMetric private var side = 28.0
+    @Environment(BrowserModel.self) private var model
+    @Environment(BrowserStage.self) private var stage
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    var body: some View {
+        let count = count
+        Button { if !stage.isHeld { model.browser.change { $0.expand(item.id, !item.isExpanded) } } } label: {
+            HStack(spacing: 11) {
+                Group { if item.feed != nil { Image(systemName: "dot.radiowaves.up.forward").font(.body.weight(.bold)) } else { PenMark(.folder, side: 23) } }.frame(width: side)
+                Text(item.shownTitle).fontWeight(.semibold).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                if model.browser.feeds.reading.contains(item.id) { LoopMark(side: 18).transition(.opacity) } else if item.feed?.trouble != nil {
+                    Image(systemName: "exclamationmark").font(.footnote.bold()).foregroundStyle(Color.signal).frame(minWidth: 22, minHeight: 22).background(Color.card, in: .capsule).transition(.opacity)
+                } else if count > 0 { Text("\(count)").font(.footnote.bold()).monospacedDigit().contentTransition(.numericText()).modifier(Count(isNew: item.feed != nil)).transition(.opacity) }
+                PenMark(.next, side: 15).rotationEffect(.degrees(item.isExpanded ? 90 : 0)).softOnSpace().animation(Feel.panel.moving(isCalm), value: item.isExpanded)
+            }
+            .motion(value: "\(model.browser.feeds.reading.contains(item.id))\(item.feed?.trouble ?? "")\(count)")
+            .padding(.leading, 10)
+            .padding(.trailing, 12)
+            .frame(minHeight: 46)
+        }
+        .buttonStyle(.pressRow)
+        .accessibilityLabel(item.shownTitle)
+        .accessibilityValue([item.isExpanded ? "Open" : "Closed", count == 0 ? nil : item.feed == nil ? "\(count) tabs" : "\(count) new", item.feed?.trouble].compactMap { $0 }.joined(separator: ", "))
+        .contextMenu {
+            if let feed = item.feed {
+                Section(feed.trouble ?? feed.readAt.map { "Read \($0.formatted(.relative(presentation: .named)))" } ?? "Not read yet") {
+                    Button("Read Again", systemImage: "arrow.clockwise") { Task { await model.browser.feeds.read(item.id) } }
+                    Button("Mark All as Read", systemImage: "checkmark") { model.browser.feeds.markAllRead(item.id) }.disabled(model.sidebar.newCount(in: item.id) == 0)
+                }
+            }
+            Button("Rename", systemImage: "pencil") { model.rename(item) }
+            if item.section == .today {
+                Button("Ungroup", systemImage: "folder.badge.minus") { model.browser.change { $0.delete(item.id) } }
+                Button("Close Folder and Tabs", systemImage: "xmark") { model.closeFolder(item.id) }
+            } else {
+                Button("Delete Folder", systemImage: "trash", role: .destructive) { model.deleting = item }
+            }
+        }
+    }
+
+    /// Of a feed: what is new. Of a closed folder in Today: what is in it, since those tabs are open.
+    private var count: Int {
+        if item.feed != nil { return model.sidebar.newCount(in: item.id) }
+        return item.section == .today && !item.isExpanded ? item.space.map { model.sidebar.today(in: $0, folder: item.id).count } ?? 0 : 0
+    }
+}
+
+/// What is new is red, and red needs paper behind it: a Space can have any color.
+private struct Count: ViewModifier {
+    let isNew: Bool
+    func body(content: Content) -> some View {
+        if isNew { content.foregroundStyle(Color.signal).padding(.horizontal, 7).frame(minWidth: 22, minHeight: 22).background(Color.card, in: .capsule) } else { content.softOnSpace() }
+    }
+}
+
+private struct TabRow: View {
+    let item: PhoneItem
+    @Environment(BrowserModel.self) private var model
+    @Environment(BrowserStage.self) private var stage
+    @Environment(\.rowShown) private var shown
+
+    var body: some View {
+        let isShown = shown == item.id, name = model.name(of: item)
+        HStack(spacing: 0) {
+            Button { if !stage.isHeld { model.show(item.id) } } label: {
+                HStack(spacing: 11) {
+                    SiteMark(url: model.address(of: item), title: name, paper: isShown ? .line : .card, isTab: true)
+                    Text(name).fontWeight(.semibold).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                    if item.entry?.isNew == true { Circle().fill(Color.signal).frame(width: 7, height: 7).padding(3).background(Color.card, in: .circle).padding(.trailing, 11).transition(.scale.combined(with: .opacity)) }
+                }
+                .padding(.leading, 10)
+                .frame(minHeight: 46)
+            }
+            .buttonStyle(.pressRow)
+            .accessibilityAddTraits(isShown ? .isSelected : [])
+            .accessibilityValue(item.entry?.isNew == true ? "New" : "")
+            if item.isAway { small(.reload, "Back to its pinned page") { model.goHome(item.id) } }
+            // A pinned tab has one only while its page is open: closing it puts it back to its own address.
+            if item.section == .today || model.pages[item.id] != nil {
+                small(.close, "Close \(name)") { model.close(item.id) }
+            }
+        }
+        .motion(value: [item.entry?.isNew == true, item.isAway, model.pages[item.id] != nil])
+        .anchorPreference(key: ShownRow.self, value: .bounds) { isShown ? $0 : nil }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { stage.noteRow(item.id, $0) }
+        .contextMenu { TabActions(item: item) }
+    }
+
+    private func small(_ icon: PenIcon, _ name: String, _ action: @escaping () -> Void) -> some View {
+        Button { if !stage.isHeld { action() } } label: { PenMark(icon, side: 16).opacity(0.65).frame(width: 42, height: 46) }.buttonStyle(.press).accessibilityLabel(name).transition(.scale(scale: 0.4).combined(with: .opacity))
+    }
+}
+
+/// What can be done with a tab, wherever it is pressed.
+struct TabActions: View {
+    let item: PhoneItem
+    /// It was pressed in something that goes with it.
+    var done: () -> Void = {}
+    @Environment(BrowserModel.self) private var model
+
+    var body: some View {
+        if item.isAway { Button("Back to Its Pinned Page", systemImage: "arrow.uturn.backward") { done(); model.goHome(item.id) } }
+        if item.section != .pinned { Button("Pin", systemImage: "pin") { done(); model.browser.change { $0.pin(item.id) } }.disabled(item.url == nil) }
+        if item.section != .favorite { Button("Add to Favorites", systemImage: "star") { done(); model.browser.change { $0.favorite(item.id) } }.disabled(item.url == nil) }
+        if item.section != .today { Button(item.section == .pinned ? "Unpin" : "Remove from Favorites", systemImage: "pin.slash") { done(); model.unpin(item.id) } }
+        if item.section != .favorite {
+            Menu("Move to Folder", systemImage: "folder") {
+                if item.parent != nil { Button("No Folder") { done(); model.browser.change { $0.move(item.id, to: nil) } } }
+                ForEach(model.sidebar.folders(for: item)) { folder in Button(folder.shownTitle) { done(); model.browser.change { $0.move(item.id, to: folder.id) } } }
+                Button("New Folder", systemImage: "folder.badge.plus") { done(); model.moveToNewFolder(item.id) }
+            }
+        }
+        Button("Rename", systemImage: "pencil") { done(); model.rename(item) }
+        if item.section == .today { Button("Close Tab", systemImage: "xmark") { done(); model.close(item.id) } } else if item.entry != nil {
+            // Only on this phone, and still on the site.
+            Button("Take Out of the Folder", systemImage: "minus.circle") { done(); model.delete(item.id) }
+        } else {
+            Button("Delete", systemImage: "trash", role: .destructive) { done(); model.deleting = item }
+        }
+    }
+}
