@@ -1584,6 +1584,12 @@ extension WKWebView {
     /// True while a page colour is set for a move or a restore is still pending (tests).
     var hasBackdrop: Bool { backdrop != nil }
 
+    /// The colour behind the page when nothing moves: while the page's own is painted for a move, the one that comes back.
+    var restingBackground: NSColor? {
+        get { backdrop?.original ?? privateBackground }
+        set { if let backdrop { backdrop.original = newValue } else { setPrivateBackground(newValue) } }
+    }
+
     /// Paints the page's own colour behind the view. The colour that was there before is kept once: overlapping
     /// begin / end pairs (a second collapse before the first restore ran) never take the page colour for it.
     func beginBackdrop(fallback: NSColor? = nil) {

@@ -66,7 +66,7 @@ enum PageLook {
     static let underPageColor = NSColor(srgbRed: 0.07, green: 0.07, blue: 0.07, alpha: 1)
 
     final class State {
-        /// Whether the next document gets the script (set at each main-frame navigation decision).
+        /// Whether the next document is matched (set at each main-frame navigation decision).
         var bake = false
         /// Counts navigation decisions (a cancelled one only restores the look if no newer decision came).
         var generation = 0
@@ -75,10 +75,8 @@ enum PageLook {
         var reconcileOnCommit = false
         var originalBackground: NSColor?
         weak var coveredWeb: WKWebView?
-        /// What the web view's WebKit switches were last set to (its preferences start with both off).
-        var filters = false
-        var adapts = false
-        weak var switchedWeb: WKWebView?
+        /// The page's own frames, which said hello (a script can't reach a frame of another site by itself).
+        var frames: [WKFrameInfo] = []
     }
 
     private static var stateKey = 0
@@ -120,14 +118,19 @@ enum PageLook {
     // MARK: Navigation
 
     /// Main-frame navigation decision: bakes the destination's answer for the script rebuild that follows and gives the
-    /// web view its look before the new page starts to load.
+    /// web view its look before the new page starts to load. An address that isn't a website's (a file, an extension's
+    /// page) switches everything off.
     static func prepare(_ tab: WebKitTab, destination url: URL?, isHistoryNavigation: Bool = false) {
         let state = state(of: tab)
         state.generation &+= 1
         state.reconcileOnCommit = isHistoryNavigation
         apply(to: tab, url: url)
-        if wanted(tab, url: url) == .dark { cover(tab) } else { uncover(tab) }
+        guard wanted(tab, url: url) == .dark else { return uncover(tab) }
+        // A jump within the page loads nothing, so nothing would lift the cover.
+        if url?.fragment() == nil || withoutFragment(url) != withoutFragment(tab.webView?.url) { cover(tab) }
     }
+
+    private static func withoutFragment(_ url: URL?) -> Substring? { url?.absoluteString.prefix { $0 != "#" } }
 
     /// (QA) A decision that never commits (a download, a cancelled or failed load) leaves the page on screen: its own
     /// answer is applied again, so the web view's look and the next script rebuild's bake are not the destination's.
@@ -150,9 +153,27 @@ enum PageLook {
     /// A back / forward page committed: it may be the cached page with the script state it was left in.
     static func didCommit(_ tab: WebKitTab) {
         let state = state(of: tab)
+        state.frames = []
         guard state.reconcileOnCommit else { return }
         state.reconcileOnCommit = false
         tab.callInAereWorld(PageLookScript.source(on: state.bake, makesDark: !hasAdaptiveDarkMode))
+    }
+
+    /// A frame has loaded (or came back with its page from the history); `on`: whether its script is.
+    static func frameSaidHello(_ tab: WebKitTab, frame: WKFrameInfo, on: Bool) {
+        let state = state(of: tab)
+        // A page can make frames without end; those past the limit keep the look they loaded with.
+        if state.frames.count < 300 { state.frames.append(frame) }
+        if on != state.bake { run(in: frame, of: tab, on: state.bake) }
+    }
+
+    private static func run(in frame: WKFrameInfo, of tab: WebKitTab, on: Bool) {
+        tab.webView?.callAsyncJavaScript(PageLookScript.source(on: on, makesDark: !hasAdaptiveDarkMode), in: frame,
+                                         in: AerePageScript.world) { [weak tab] result in
+            // The frame is gone.
+            guard case .failure = result else { return }
+            MainActor.assumeIsolated { if let tab { state(of: tab).frames.removeAll { $0 === frame } } }
+        }
     }
 
     /// The page is there: what it doesn't paint shows WebKit's own ground again.
@@ -165,14 +186,17 @@ enum PageLook {
         apply(to: tab, url: web.url ?? tab.state.url)
         let on = state(of: tab).bake
         // A page that was never matched has nothing to switch off.
-        if on || before { tab.callInAereWorld(PageLookScript.source(on: on, makesDark: !hasAdaptiveDarkMode)) }
+        if on || before {
+            tab.callInAereWorld(PageLookScript.source(on: on, makesDark: !hasAdaptiveDarkMode))
+            for frame in state(of: tab).frames { run(in: frame, of: tab, on: on) }
+        }
         if before != on { tab.rebuildPageFeatureScripts() }
     }
 
     /// Adds the document-start script (`url`: the first page of a new web view, else what the last decision baked).
     static func addScript(in controller: WKUserContentController, for tab: WebKitTab, url: URL? = nil) {
-        guard url.map({ wanted(tab, url: $0) != nil }) ?? state(of: tab).bake else { return }
-        controller.addUserScript(WKUserScript(source: PageLookScript.source(on: true, makesDark: !hasAdaptiveDarkMode),
+        let on = url.map { wanted(tab, url: $0) != nil } ?? state(of: tab).bake
+        controller.addUserScript(WKUserScript(source: PageLookScript.source(on: on, makesDark: !hasAdaptiveDarkMode),
                                               injectionTime: .atDocumentStart, forMainFrameOnly: false, in: AerePageScript.world))
     }
 
@@ -184,26 +208,29 @@ enum PageLook {
         guard let web = tab.webView else { return }
         // Only an answer needs an appearance of its own: the others have Aere's already, and follow it.
         web.appearance = answer(tab, url: url)?.appearance
-        if state.switchedWeb !== web { (state.switchedWeb, state.filters, state.adapts) = (web, false, false) }
-        let preferences = web.configuration.preferences
-        if state.filters != (look != nil) {
-            state.filters = look != nil
-            WebKitTabEngine.setFeature(colorFilter, state.filters, in: preferences)
-        }
-        if state.adapts != (look == .dark && hasAdaptiveDarkMode) {
-            state.adapts.toggle()
-            WebKitTabEngine.setFeature(adaptiveDarkMode, state.adapts, in: preferences)
-        }
+        set(colorFilter, look != nil, in: web.configuration.preferences)
+        set(adaptiveDarkMode, look == .dark && hasAdaptiveDarkMode, in: web.configuration.preferences)
+    }
+
+    private static func set(_ feature: NSObject?, _ on: Bool, in preferences: WKPreferences) {
+        if WebKitTabEngine.isFeatureOn(feature, in: preferences) != on { WebKitTabEngine.setFeature(feature, on, in: preferences) }
+    }
+
+    /// A page's own window or tab gets its opener's configuration, and with it the very same preferences: switches of its
+    /// own, or one page would change the look of the other.
+    static func separatePreferences(of configuration: WKWebViewConfiguration) {
+        guard let preferences = (configuration.preferences as AnyObject as? NSCopying)?.copy(with: nil) as? WKPreferences else { return }
+        configuration.preferences = preferences
     }
 
     private static func cover(_ tab: WebKitTab) {
         guard let web = tab.webView else { return }
         let state = state(of: tab)
         if state.coveredWeb !== web {
-            state.originalBackground = web.privateBackground
+            state.originalBackground = web.restingBackground
             state.coveredWeb = web
         }
-        web.setPrivateBackground(underPageColor)
+        web.restingBackground = underPageColor
     }
 
     /// Its page turns dark and isn't there yet.
@@ -212,7 +239,7 @@ enum PageLook {
     private static func uncover(_ tab: WebKitTab) {
         let state = state(of: tab)
         guard let web = tab.webView, state.coveredWeb === web else { return }
-        web.setPrivateBackground(state.originalBackground)
+        web.restingBackground = state.originalBackground
         state.coveredWeb = nil
     }
 

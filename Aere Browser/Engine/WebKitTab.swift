@@ -248,7 +248,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         self.profile = profile
         self.spaceID = spaceID
         super.init()
-        installWebView(configuration: relatedConfiguration)
+        PageLook.separatePreferences(of: relatedConfiguration)
+        installWebView(configuration: relatedConfiguration, url: nil)
     }
 
     var contentView: NSView? { webView }
@@ -271,7 +272,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         engine?.contentConfigurator?.rebuildUserScripts(of: self)
     }
 
-    private func installWebView(configuration: WKWebViewConfiguration) {
+    /// `url`: the page it is made for.
+    private func installWebView(configuration: WKWebViewConfiguration, url: URL?) {
         let webView = AereWebView(frame: NSRect(x: 0, y: 0, width: 800, height: 600), configuration: configuration)
         webView.tab = self
         webView.navigationDelegate = self
@@ -285,7 +287,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         webView.pageZoom = pageZoom
         if AereLaunchOptions.current.isNonIntrusiveTesting { Self.ignoreWindowOcclusion(webView) }
         self.webView = webView
-        PageLook.prepare(self, destination: state.url)
+        PageLook.prepare(self, destination: url)
         if state.isHibernated { state.isHibernated = false }
         startObserving()
         // (M13a) Sound: WebKit's "playing audio" flag, and the tab's mute carried over to a new web view.
@@ -333,7 +335,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     func wake() {
         guard webView == nil, !isClosed, let engine else { return }
         if savedInteractionState != nil || state.url != nil { state.wokeFromSleep = true }
-        installWebView(configuration: engine.makeConfiguration(for: self))
+        installWebView(configuration: engine.makeConfiguration(for: self), url: state.url)
         // (Learn Aere) A practice page is written by the app; WebKit would ask the network for its saved one.
         if let url = state.url, PracticePage.isPractice(url, profileID: profile.id) {
             savedInteractionState = nil
@@ -708,7 +710,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         pendingScrollRestore = nil
         SleepPictures.shared.drop(id)
         boundExtensionOrigin = Self.extensionOrigin(of: url)
-        installWebView(configuration: engine.makeConfiguration(for: self, initialURL: url))
+        installWebView(configuration: engine.makeConfiguration(for: self, initialURL: url), url: url)
         if let saved = savedInteractionState, boundExtensionOrigin == nil {
             savedInteractionState = nil
             webView?.interactionState = saved
@@ -733,7 +735,7 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         let frame = webView?.frame ?? NSRect(x: 0, y: 0, width: 800, height: 600)
         tearDownWebView()
         boundExtensionOrigin = needed
-        installWebView(configuration: engine.makeConfiguration(for: self, initialURL: url))
+        installWebView(configuration: engine.makeConfiguration(for: self, initialURL: url), url: url)
         if let newView = webView, let superview {
             newView.frame = frame
             newView.autoresizingMask = [.width, .height]

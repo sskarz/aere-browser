@@ -16,9 +16,31 @@ final class PageLookUnitTests: AereUnitTestCase {
     }
 
     func testTheScriptIsFilledIn() {
-        let both = PageLookScript.source(on: true, makesDark: true), light = PageLookScript.source(on: false, makesDark: false)
+        let both = PageLookScript.source(on: true, makesDark: true), light = PageLookScript.source(on: true, makesDark: false)
+        let off = PageLookScript.source(on: false, makesDark: true)
         XCTAssertTrue(both.contains("const ON = true;") && both.contains("'dark light'"))
-        XCTAssertTrue(light.contains("const ON = false;") && light.contains("'light'.split"))
-        XCTAssertFalse((both + light).contains("__ON__") || (both + light).contains("__MAKES__"))
+        XCTAssertTrue(light.contains("'light'.split"))
+        XCTAssertTrue(off.contains("const ON = false;") && off.count < 1_000, "\(off.count)")
+        for source in [both, light, off] {
+            XCTAssertFalse(source.contains("__ON__") || source.contains("__MAKES__"))
+            XCTAssertTrue(source.hasSuffix("})();"))
+        }
+    }
+
+    /// The old "off" answers meant "not forced"; now they would mean "light".
+    func testOldOffAnswersAreForgotten() throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: "aere-look-\(UUID().uuidString).sqlite")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let db = try SQLiteConnection(url: file)
+        try db.execute("""
+        CREATE TABLE site_settings (profile_id TEXT, origin TEXT, zoom REAL, force_dark INTEGER);
+        INSERT INTO site_settings VALUES ('p', 'off', NULL, 0), ('p', 'off and zoomed', 1.5, 0), ('p', 'on', NULL, 1);
+        """)
+        try AereStore.forgetOldLightAnswers(db)
+        var rows: [String] = []
+        try db.query("SELECT origin, IFNULL(force_dark, 'none') FROM site_settings ORDER BY origin") { row in
+            rows.append("\(row.string(0) ?? ""): \(row.string(1) ?? "")")
+        }
+        XCTAssertEqual(rows, ["off and zoomed: none", "on: 1"])
     }
 }

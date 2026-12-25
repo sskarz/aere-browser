@@ -399,9 +399,12 @@ final class WebKitTabEngine: TabEngine {
     }
 
     /// Whether `preferences` render near 60 fps (WebKit's default) — nil if this WebKit can't say. Tests read it.
-    static func prefersNear60FPS(_ preferences: WKPreferences) -> Bool? {
+    static func prefersNear60FPS(_ preferences: WKPreferences) -> Bool? { isFeatureOn(near60FPSFeature, in: preferences) }
+
+    /// Whether a feature of `webKitFeature(_:)` is on; nil if this WebKit can't say.
+    static func isFeatureOn(_ feature: NSObject?, in preferences: WKPreferences) -> Bool? {
         let selector = NSSelectorFromString("_isEnabledForFeature:")
-        guard let feature = near60FPSFeature, preferences.responds(to: selector) else { return nil }
+        guard let feature, preferences.responds(to: selector) else { return nil }
         typealias Getter = @convention(c) (AnyObject, Selector, AnyObject) -> Bool
         let getter = unsafeBitCast(preferences.method(for: selector), to: Getter.self)
         return getter(preferences, selector, feature)

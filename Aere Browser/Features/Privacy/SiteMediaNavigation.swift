@@ -28,10 +28,14 @@ extension WebKitTab {
             if isMainFrame, isWeb {
                 SiteMediaCoordinator.shared.register(self)
                 AutoplayApplier.applyForNavigation(of: self, to: url, preferences: preferences)
+            }
+            // Also a local file or a page's own data: they are shown as they are, in a tab that showed a website too.
+            let isPage = isWeb || ["file", "data", "blob", "about"].contains(url?.scheme?.lowercased() ?? "")
+            if isMainFrame, isPage {
                 PageLook.prepare(self, destination: url, isHistoryNavigation: navigationAction.navigationType == .backForward)
             }
             let generation = PageLook.state(of: self).generation
-            let lookNeedsRestore = isMainFrame && isWeb
+            let lookNeedsRestore = isMainFrame && isPage
             self.webView(webView, decidePolicyFor: navigationAction) { [weak self] policy in
                 decisionHandler(policy, preferences)
                 // A cancelled or download decision leaves the old page on screen with its own look.

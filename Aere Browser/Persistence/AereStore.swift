@@ -821,6 +821,9 @@ nonisolated final class AereStore: @unchecked Sendable {
             );
             """)
         },
+        // v34 (light and dark pages): `force_dark` 0 means "light" from here on. Until now it meant "not forced", what a
+        // site gets without an answer.
+        { db in try AereStore.forgetOldLightAnswers(db) },
     ]
 
     private static func migrate(_ db: SQLiteConnection) throws {

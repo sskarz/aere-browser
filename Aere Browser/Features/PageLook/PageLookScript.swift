@@ -3,8 +3,8 @@
 //  Aere Browser
 //
 //  The page script of PageLook: turns a page that was made in one look into the other, with WebKit's own colour filter.
-//  In the isolated "aere" world, in every frame, from document start. `window.__aereLook.set(true|false)` starts / stops
-//  it, `.mode` is "off" | "pending" | "native" (the page has the look by itself) | "scheme" (its colours follow
+//  In the isolated "aere" world, in every frame, from document start; a frame reports itself, so that `PageLook` can reach
+//  it later. `window.__aereLook.set(true|false)` starts / stops it, `.mode` is "off" | "pending" | "native" (the page has the look by itself) | "scheme" (its colours follow
 //  `color-scheme`) | "turned".
 //
 //  `-apple-color-filter: apple-invert-lightness()` is inherited and changes each colour as WebKit draws it: dark and light
@@ -17,17 +17,27 @@
 import Foundation
 
 nonisolated enum PageLookScript {
-    /// `makesDark`: this WebKit has no Adaptive Dark Mode, so the script makes the dark look too.
+    /// `makesDark`: this WebKit has no Adaptive Dark Mode, so the script makes the dark look too. Off is only the few lines
+    /// that stop it, and that let a frame report itself.
     static func source(on: Bool, makesDark: Bool) -> String {
-        template.replacingOccurrences(of: "__ON__", with: on ? "true" : "false")
+        guard on else { return parts[0].replacingOccurrences(of: "__ON__", with: "false") + "})();" }
+        return parts.joined().replacingOccurrences(of: "__ON__", with: "true")
             .replacingOccurrences(of: "__MAKES__", with: makesDark ? "dark light" : "light")
     }
+
+    private static let parts = AerePageScript.compact(template).components(separatedBy: "/* on */\n")
 
     private static let template = #"""
     (() => {
       const ON = __ON__;
+      if (window !== top && !window.__aereLookFrame) {
+        window.__aereLookFrame = true;
+        const tell = (on) => { try { window.webkit.messageHandlers.aere.postMessage({ kind: 'look', on }); } catch (e) {} };
+        tell(ON);
+        addEventListener('pageshow', (event) => { if (event.persisted) { tell(!!(window.__aereLook && window.__aereLook.on)); } });
+      }
       if (window.__aereLook) { window.__aereLook.set(ON); return; }
-      if (!ON) { return; }
+      /* on */
       const type = document.contentType;
       if (type && type !== 'text/html' && type !== 'application/xhtml+xml') { return; }
       /// The looks this script makes (WebKit makes the others): "dark", "light".
@@ -38,9 +48,9 @@ nonisolated enum PageLookScript {
       const HALO = { dark: 'drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fffa)', light: 'drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000a)' };
       const SLICE = 6;
       let target = 'off', mode = 'off', sheet = null, markSheet = null, watcher = null, watched = '', frame = 0, rescan = false;
-      let shadows = new Set();
+      let shadows = new Set(), roomFor = 200;
       const logos = new Map(), grounds = new Map(), inks = new Map();
-      let stack = [], switches = 0;
+      let stack = [], switches = 0, settled = false;
       const queue = new Set(), restyled = new Set();
       const isElement = (node) => node && node.nodeType === 1;
       // ---- Colours
@@ -84,38 +94,57 @@ nonisolated enum PageLookScript {
         const words = own && own !== 'normal' ? own : (meta && meta.content) || '';
         return new RegExp('\\b(only|' + target + ')\\b', 'i').test(words);
       };
-      /// Whether the page as its makers drew it already is in `target`.
-      const pageFits = () => {
-        const root = document.documentElement, body = document.body;
-        let fits = 0, not = 0;
-        const vote = (c) => { if (c && (chroma(c) < 0.35 || !groundFits(c))) { groundFits(c) ? fits += 1 : not += 1; } };
-        const w = innerWidth, h = innerHeight;
-        if (body && w && h) {
-          for (const x of [0.08, 0.5, 0.92]) {
-            for (const y of [0.15, 0.5, 0.85]) {
-              let el = document.elementFromPoint(w * x, h * y);
-              while (el) {
-                const c = ground(getComputedStyle(el));
-                if (c) { vote(c); break; }
-                el = el.parentElement;
-              }
-            }
+      const covers = (box) => box.width >= innerWidth * 0.9 && box.height >= Math.max(innerHeight, document.documentElement.scrollHeight) * 0.9;
+      /// The colour the page is painted on: the root's or body's, else that of a block that holds the whole page. What
+      /// lies over the page (a dialog, a menu) or fills only its first screen says nothing about the page.
+      const pageGround = () => {
+        const root = document.documentElement;
+        let el = document.body, c = ground(getComputedStyle(root)) || ground(getComputedStyle(el));
+        for (let depth = 0; !c && el && depth < 8; depth += 1) {
+          let next = null;
+          for (const child of [...el.children].slice(0, 30)) {
+            if (SKIP.test(child.tagName) || !covers(child.getBoundingClientRect())) { continue; }
+            const style = getComputedStyle(child);
+            if (style.position === 'fixed' || style.position === 'absolute') { continue; }
+            next = child;
+            c = ground(style);
+            break;
           }
+          el = next;
         }
-        if (fits + not) { return fits > not; }
-        const own = ground(getComputedStyle(root)) || (body && ground(getComputedStyle(body)));
-        if (own) { return groundFits(own); }
-        // Nothing painted: the ink tells (light words: a frame made for a dark page).
-        const ink = body && parse(getComputedStyle(body).color);
+        return c;
+      };
+      /// A page in a frame that is a player or a picture: its black isn't a look.
+      const isStage = (c) => {
+        if (window === top) { return false; }
+        if (document.querySelector('video') || (c && c.r + c.g + c.b < 0.03)) { return true; }
+        return [...document.querySelectorAll('canvas,img')].slice(0, 20).some((el) => {
+          const box = el.getBoundingClientRect();
+          return box.width * box.height > innerWidth * innerHeight * 0.5;
+        });
+      };
+      /// Whether the page as its makers drew it already is in `target` (or has to stay as it is). null: it paints no
+      /// ground, and its words don't say it either.
+      const pageFits = () => {
+        const c = pageGround();
+        if (isStage(c)) { return true; }
+        // Words on a picture that fills the page: turning only the words would lose them.
+        if ([document.documentElement, document.body].some((el) => hasPhoto(getComputedStyle(el)))) { return true; }
+        if (c) { return groundFits(c); }
+        // The canvas is light; light words are for a frame on a dark page. With a sheet of ours on, they may be ours.
+        if (sheet) { return null; }
+        const ink = parse(getComputedStyle(document.body).color);
         return (ink && lightness(ink) > 0.65 ? 'dark' : 'light') === target;
       };
       // ---- The sheet
+      /// Links without a colour of their own get WebKit's blue for the look they are turned from, so it turns readable.
       const css = () => '@media screen{' +
         ':root{color-scheme:' + target + '!important;-apple-color-filter:' + TURN[target] + '!important}' +
-        ':where(:any-link){color:' + (target === 'dark' ? '#1a0dab' : '#a8b8ff') + '}' + marks() + '}';
+        ':where(:any-link){color-scheme:' + (target === 'dark' ? 'light' : 'dark') + '}' + marks() + '}';
       const marks = () =>
         '[' + MARK + '=turn]{-apple-color-filter:' + TURN[target] + '!important}' +
         '[' + MARK + '=keep]{-apple-color-filter:none!important}' +
+        ':where([' + MARK + '=link]){color:#1a0dab}' +
         '[' + MARK + '=halo]{filter:' + HALO[target] + '!important}' +
         '[' + MARK + '=invert]{filter:invert(1) hue-rotate(180deg)!important}';
       /// Constructed sheets: a page's Content-Security-Policy blocks a <style> element, not these.
@@ -175,7 +204,9 @@ nonisolated enum PageLookScript {
           }
           const style = getComputedStyle(el), color = style.color;
           const keep = keeps(el, style, color, kept, ink);
-          mark(el, keep === kept ? null : keep ? 'keep' : 'turn');
+          mark(el, keep !== kept ? (keep ? 'keep' : 'turn') : !keep && isPlainLink(el, color) ? 'link' : null);
+          // What a person writes: marks in it would be saved or sent with it.
+          if (edits(style)) { continue; }
           const root = el.shadowRoot;
           if (root) { adopt(root); for (const child of root.children) { stack.push([child, keep, color]); } }
           // An svg is one drawing: it takes the state of what it stands on.
@@ -205,6 +236,11 @@ nonisolated enum PageLookScript {
         const image = style.backgroundImage;
         return image !== 'none' && image.includes('url(') && (style.backgroundRepeat !== 'no-repeat' || style.backgroundSize === 'cover');
       };
+      /// WebKit's own link blue turns into one that is hard to read on a dark ground. (`color` is ours once it is marked.)
+      const isPlainLink = (el, color) => target === 'dark' && el.localName === 'a' &&
+        (color === 'rgb(0, 0, 238)' || (color === 'rgb(26, 13, 171)' && markOf(el) === 'link'));
+      const edits = (style) => /write/.test(style.webkitUserModify);
+      const inEditor = (el) => { const up = el.parentElement; return !!up && edits(getComputedStyle(up)); };
       const entry = (el) => {
         const up = el.parentElement || (el.parentNode instanceof ShadowRoot ? el.parentNode.host : null);
         return [el, up ? closestMark(up) === 'keep' : false, up ? getComputedStyle(up).color : ''];
@@ -213,7 +249,8 @@ nonisolated enum PageLookScript {
       const recheck = (el) => {
         const [, kept, ink] = entry(el), style = getComputedStyle(el);
         const value = keeps(el, style, style.color, kept, ink) === kept ? null : kept ? 'turn' : 'keep';
-        if (markOf(el) !== value) { queue.add(el); }
+        const now = markOf(el);
+        if ((now === 'link' ? null : now) !== value) { queue.add(el); }
       };
       const closestMark = (el) => {
         while (el) {
@@ -224,7 +261,14 @@ nonisolated enum PageLookScript {
         return null;
       };
       const adopt = (root) => {
-        if (!shadows.has(root)) { shadows.add(root); watcher.observe(root, WATCH); }
+        if (!shadows.has(root)) {
+          if (shadows.size >= roomFor) {
+            for (const old of shadows) { if (!old.host.isConnected) { shed(old, markSheet); shadows.delete(old); } }
+            roomFor = Math.max(200, shadows.size * 2);
+          }
+          shadows.add(root);
+          watcher.observe(root, WATCH);
+        }
         wear(root, markSheet);
       };
       // ---- Work, once per frame, before it is drawn
@@ -237,17 +281,19 @@ nonisolated enum PageLookScript {
         if (mode === 'pending') { plan(); return; }
         watch();
         if (mode !== 'turned') { return; }
+        // A page that sets its own list of sheets drops ours.
+        wear(document, sheet);
         const until = performance.now() + SLICE;
         for (const el of restyled) {
           if (performance.now() > until) { break; }
           restyled.delete(el);
-          if (el.isConnected && !queue.has(el)) { recheck(el); }
+          if (el.isConnected && !queue.has(el) && !inEditor(el)) { recheck(el); }
         }
         walk(until);
         while (!stack.length && queue.size && performance.now() < until) {
           const el = queue.values().next().value;
           queue.delete(el);
-          if (el.isConnected) { stack.push(entry(el)); walk(until); }
+          if (el.isConnected && !inEditor(el)) { stack.push(entry(el)); walk(until); }
         }
         writeMarks();
         if (stack.length || queue.size || restyled.size) { plan(); }
@@ -264,11 +310,10 @@ nonisolated enum PageLookScript {
       /// Three steps, each only when the one before isn't enough: the page as it is; its own other version, when its colours
       /// follow `color-scheme` (light-dark()); its colours turned.
       const decide = () => {
-        if (!document.body || (mode === 'pending' && styling())) { return; }
+        if (!document.body || settled || (mode === 'pending' && styling())) { return; }
         if (mode === 'turned') {
-          // Its makers' switch was used: start over. (Not for ever: a page may go back and forth on its own.)
-          if (switches < 6 && pageFits()) { switches += 1; clear(); mode = 'native'; again(); }
-          else { wear(document, sheet); }
+          // Its makers' switch was used: start over. (A page that goes back and forth on its own is left alone in the end.)
+          if (pageFits()) { switches += 1; settled = switches > 6; clear(); mode = 'native'; again(); }
           return;
         }
         if (mode !== 'scheme') {
@@ -276,7 +321,7 @@ nonisolated enum PageLookScript {
           sheet = make('@media screen{:root{color-scheme:' + target + '!important}}');
           wear(document, sheet);
         }
-        if (paints() && pageFits()) { mode = 'scheme'; return; }
+        if (pageFits()) { mode = 'scheme'; return; }
         mode = 'turned';
         sheet.replaceSync(css());
         markSheet = make('@media screen{' + marks() + '}');
@@ -300,9 +345,6 @@ nonisolated enum PageLookScript {
       /// Whether a style sheet is still on its way (nothing is drawn meanwhile): a page judged without it is judged wrong.
       const styling = () => document.readyState === 'loading' && performance.now() < 3000 &&
         [...document.querySelectorAll('link[rel~="stylesheet" i]')].some((l) => !l.sheet && !l.disabled && matchMedia(l.media || 'all').matches);
-      /// Whether the page paints a ground of its own (without one, `color-scheme` alone gives it the right canvas, but its
-      /// own inks may not go with it).
-      const paints = () => [document.documentElement, document.body].some((el) => ground(getComputedStyle(el)));
       const loaded = (event) => {
         if (event.target.tagName === 'LINK') { again(); }
         else if (mode === 'turned' && event.target.tagName === 'IMG') { queue.add(event.target); plan(); }
@@ -328,7 +370,7 @@ nonisolated enum PageLookScript {
         });
         document.addEventListener('load', loaded, true);
         if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', again, { once: true }); }
-        if (document.readyState !== 'complete') { addEventListener('load', () => { again(); setTimeout(again, 800); }, { once: true }); }
+        if (document.readyState !== 'complete') { addEventListener('load', () => { again(); for (const wait of [800, 3000]) { setTimeout(again, wait); } }, { once: true }); }
         // Before the first frame is drawn (style sheets in the head hold it back until they are here).
         plan();
       };
@@ -340,6 +382,7 @@ nonisolated enum PageLookScript {
         clear();
         for (const map of [logos, grounds, inks]) { map.clear(); }
         switches = 0;
+        settled = false;
       };
       let on = false;
       /// The web view's appearance is the look the page should have, so `prefers-color-scheme` tells it, in every frame.
@@ -354,6 +397,7 @@ nonisolated enum PageLookScript {
       prefersDark.addEventListener('change', follow);
       window.__aereLook = {
         set(value) { on = value; follow(); },
+        get on() { return on; },
         get mode() { return mode; },
         get target() { return target; },
       };

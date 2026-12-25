@@ -100,6 +100,15 @@ extension AereStore {
         return names
     }
 
+    /// (v34) Clears `force_dark` 0, and the rows that held nothing else.
+    nonisolated static func forgetOldLightAnswers(_ db: SQLiteConnection) throws {
+        let columns = try siteSettingsColumns(db)
+        guard columns.contains("force_dark") else { return }
+        let others = columns.subtracting(["profile_id", "origin", "force_dark"]).sorted().map { "\($0) IS NULL" }
+        try db.run("DELETE FROM site_settings WHERE \((["force_dark = 0"] + others).joined(separator: " AND "))", [])
+        try db.run("UPDATE site_settings SET force_dark = NULL WHERE force_dark = 0", [])
+    }
+
     /// Deletes a `site_settings` row whose columns are all NULL (the Workspace's, the privacy and the pop-up ones).
     nonisolated static func deleteSiteRowIfEmpty(_ db: SQLiteConnection, profileID: UUID, origin: String) throws {
         let valueColumns = try siteSettingsColumns(db).subtracting(["profile_id", "origin"]).sorted()

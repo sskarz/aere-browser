@@ -197,8 +197,10 @@ final class PrivacySiteSettings {
     /// Sets a flag; an answer equal to the global default is stored as "no answer" (follows the switch later).
     func setFlag(_ on: Bool, _ column: PrivacySiteColumn, profile: TabProfile, url: URL?) {
         guard let site = Self.siteKey(for: url) else { return }
-        set(on == standardFlag(column, url: url) ? nil : .flag(on), column, profileID: profile.id, site: site,
-            isIncognito: profile.isIncognito)
+        var isStandard = on == standardFlag(column, url: url)
+        // Without a standard the page may be dark by itself, because Aere is: "off" has to say so.
+        if column == .forceDark, !on, PageLook.standard(for: url) == nil { isStandard = PageLook.appLook == .light }
+        set(isStandard ? nil : .flag(on), column, profileID: profile.id, site: site, isIncognito: profile.isIncognito)
     }
 
     func setAutoplay(_ policy: AutoplayPolicy?, profile: TabProfile, url: URL?) {
