@@ -106,6 +106,8 @@ enum SettingsScene: Hashable {
 
 /// On paper of the Space's color.
 struct SettingsPicture: View {
+    /// False while there is no room for it: its time goes on, but nothing is drawn.
+    var isSeen = true
     @Environment(BrowserModel.self) private var model
     @Environment(SettingsShow.self) private var show
     @Environment(\.accessibilityReduceMotion) private var isCalm
@@ -117,7 +119,7 @@ struct SettingsPicture: View {
         ZStack {
             // Drawn at one size and scaled: as the keyboard comes the picture gets lower, and a canvas would have its new size at once, before the paper around it.
             GeometryReader { space in
-                Moment(scene: show.scene, last: show.last, began: show.began, changed: show.changed, isStill: show.isResting || isCalm, sites: sites)
+                Moment(scene: show.scene, last: show.last, began: show.began, changed: show.changed, isStill: show.isResting || isCalm, isSeen: isSeen, sites: sites)
                     .frame(width: SettingsPen.canvas.width, height: SettingsPen.canvas.height)
                     .scaleEffect(min(space.size.width / 340, space.size.height / 140) / SettingsPen.sharp)
                     .position(x: space.size.width / 2, y: space.size.height / 2)
@@ -162,11 +164,12 @@ private struct Moment: View {
     let began: Date
     let changed: Date
     let isStill: Bool
+    let isSeen: Bool
     let sites: [URL]
     @Environment(BrowserModel.self) private var model
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1 / 60, paused: isStill)) { time in
+        TimelineView(.animation(minimumInterval: 1 / 60, paused: isStill || !isSeen)) { time in
             Canvas { canvas, size in
                 canvas.scaleBy(x: SettingsPen.sharp, y: SettingsPen.sharp)
                 canvas.translateBy(x: (size.width / SettingsPen.sharp - 340) / 2, y: (size.height / SettingsPen.sharp - 140) / 2)
