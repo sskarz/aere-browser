@@ -55,7 +55,7 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
 - **A PDF of a page** (`savePDF`) arrives like a download.
 - **Private tabs are a Space that is never written down** (`PhonePrivate`): dark, with cookies that are only in memory, and gone with its last tab or with the app. The screens see it in the
   sidebar; the disk, sync and the list of open tabs only get `PhoneSidebar.kept`, which doesn't have it. No History, no icons fetched, no switches for a site written down, no suggestions from the search engine, no Undo, and nothing there can be pinned.
-  In the app switcher a cover is over them. A file the person loads there is theirs, and treated like any other.
+  In the app switcher a cover is over them. A file from there is shown once and then gone; the person keeps it with Share.
 - **Spaces are made, changed and deleted here too** (`PhoneSpaces`), and the Macs follow. A new one has the sign-ins of the Space the person is in and stands before the private tabs. The last one stays.
   What is open in a deleted one goes on in another. A color or icon from a Mac that isn't among the phone's stays until another one is chosen.
 - **Dragging** (`PhoneSidebar.drop`, `dropPlace`): a tab goes between two others, into a folder, or over Today's heading, which pins or unpins it (with the same Undo as Unpin). Nothing moves before the finger lets go: a line, or an
@@ -125,7 +125,10 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
 - `PhoneSidebar` is a value: each change makes a new one, which is saved a second later and compared with sync's records two seconds later.
 - Six pages are kept ready, and with them the ones that opened them: a window to sign in with has to find its opener. Every other one keeps its place, how far
   it was scrolled and what is behind Back (`interactionState`), in files of their own (`Places`, in no backup: what was typed into forms is in there too), so also when iOS ends the app. Deleting History deletes these too. What a form led to is loaded again, never sent again.
-- A file that arrived stays in `Arrived` in the app's own folder until its sheet was closed. Files show one after the other, when nothing else is in front.
+- **Files** (`PhoneFiles`, `PageDownloads`, `DownloadsScreen`; "Downloads" in the gear menu) stay in `Arrived` in the app's own folder, in no backup, until the person deletes them. One that arrives opens by itself in iOS's viewer, once nothing else is in front; several at once only say so.
+  - **Pausing and going on** works as on the Mac (docs/features/download-pause-retry-2026-12-13.md): Aere asks for the rest itself (`Range`, `If-Range`), and what isn't all there is never under the file's name. What a form gave, or a page made itself, can't be asked for again.
+  - iOS stops them about half a minute after the app is left, and an offline phone stops them too: they go on by themselves, up to three times without getting further, also after the app was ended.
+  - **A private tab's file** is in no list and in the folder that iOS empties: shown once, and gone when it is put away.
 - Sync asks when the app comes to the front and every five minutes; a push only makes it sooner.
 
 ## Code

@@ -58,6 +58,33 @@ import Testing
         #expect(try Data(contentsOf: here) == data("0123456789") && files[id]?.size == 10)
     }
 
+    @Test func pressedQuickly() async throws {
+        let files = files()
+        let (id, url) = try #require(files.begin("big.zip", .init(length: 10, version: "\"a\""), from: ask, website: home, isPrivate: false))
+        try data("01234").write(to: url)
+        files.stopped(id, .byPerson)
+        _ = await files.goOn(id)
+        guard case .write(let rest) = files.answered(id, .init(status: 206, range: "bytes 5-9/10")) else { return #expect(Bool(false)) }
+        try data("567").write(to: rest)
+        files.stopped(id, .byPerson)
+        async let first = files.goOn(id)
+        await Task.yield()
+        files.stopped(id, .byPerson)
+        async let second = files.goOn(id), third = files.goOn(id)
+        let all = await [first, second, third].compactMap(\.self)
+        #expect(all.map { $0.value(forHTTPHeaderField: "Range") } == ["bytes=8-"], "only one goes on")
+        #expect(try Data(contentsOf: url) == data("01234567") && files[id]?.state == .coming)
+    }
+
+    @Test func itsProfileIsGone() async throws {
+        let files = files()
+        let (id, url) = try #require(files.begin("a.zip", .init(), from: ask, website: home, isPrivate: false))
+        try data("x").write(to: url)
+        files.stopped(id, .cut)
+        files.leaveBehind(id)
+        #expect(await files.goOn(id) == nil && files.cut.isEmpty && files[id]?.state == .failed)
+    }
+
     @Test func aSiteThatGivesAllOfItAgain() async throws {
         let files = files()
         let (id, url) = try #require(files.begin("big.zip", .init(length: 4, version: "\"a\""), from: ask, website: home, isPrivate: false))
@@ -132,10 +159,12 @@ import Testing
         let (id, url) = try #require(files.begin("secret.pdf", .init(version: "\"a\""), from: ask, website: home, isPrivate: true))
         try data("x").write(to: url)
         let here = try #require(await files.finished(id))
-        #expect(files.files.isEmpty && files.unseen.isEmpty && files.url(of: id) == here)
+        #expect(files.files.isEmpty && files.unseen.map(\.id) == [id] && files.url(of: id) == here)
         let list = root.appending(path: "Arrived/files.json")
         #expect((try? String(contentsOf: list, encoding: .utf8))?.contains("secret") != true)
         files.seen(id)
+        #expect(files.unseen.isEmpty && FileManager.default.fileExists(atPath: here.path))
+        files.closed(id)
         #expect(!FileManager.default.fileExists(atPath: here.path) && files[id] == nil)
         // The app ended before it was seen.
         let (_, other) = try #require(files.begin("other.pdf", .init(), from: ask, website: home, isPrivate: true))

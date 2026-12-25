@@ -170,6 +170,7 @@ struct SpacesRow: View {
             Menu {
                 Button("Settings", systemImage: "gearshape") { model.sheet = .settings }
                 Button("History", systemImage: "clock") { model.sheet = .history }
+                Button("Downloads", systemImage: "arrow.down.circle") { model.sheet = .downloads }
                 Button("New Space", systemImage: "plus.square.on.square") { model.newSpace() }
                 if !model.sidebar.isPrivate { Button("New Feed Folder", systemImage: "dot.radiowaves.up.forward") { model.sheet = .feed } }
                 if model.canSort { Button("Sort Tabs", systemImage: "wand.and.stars") { model.sortTabs() } }

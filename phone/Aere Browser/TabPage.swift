@@ -155,6 +155,7 @@ final class TabPage: NSObject {
     /// Plain http was tried for what was typed.
     @ObservationIgnored private var didTryPlain = false
 
+    static let agentName = "Version/\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion).0 Mobile/15E148 Safari/604.1"
     /// What sites get for a computer: Safari's on a Mac. (WebKit would add this app's own words to its desktop one, "Mobile" among them.)
     private static let desktopAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion).0 Safari/605.1.15"
 
@@ -166,7 +167,7 @@ final class TabPage: NSObject {
         if given == nil {
             configuration.websiteDataStore = model.websiteData(for: website)
             // Sites that look for Safari's name give others an old page. It is WebKit, as Safari is.
-            configuration.applicationNameForUserAgent = "Version/\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion).0 Mobile/15E148 Safari/604.1"
+            configuration.applicationNameForUserAgent = Self.agentName
             configuration.allowsInlineMediaPlayback = true
             configuration.defaultWebpagePreferences.preferredHTTPSNavigationPolicy = .automaticFallbackToHTTP
         }
@@ -597,7 +598,7 @@ final class TabPage: NSObject {
 
     /// False: there is no room for it.
     func keepFile(_ data: Data, named name: String) -> Bool {
-        guard let model, let file = model.downloads.add(data, named: name, kind: "pdf") else { return false }
+        guard let model, let id = model.downloads.files.add(data, named: "\(name).pdf", website: website, isPrivate: isPrivate), let file = model.downloads.files[id] else { return false }
         model.arrived(file)
         return true
     }
@@ -1019,7 +1020,8 @@ extension TabPage {
     private func becameFile(_ download: WKDownload) {
         isOnItsWay = false
         settle()
-        model?.downloads.take(download)
+        // (The Space may be gone already.)
+        model?.downloads.take(download, website: website, isPrivate: !web.configuration.websiteDataStore.isPersistent)
         refresh()
         guard web.backForwardList.currentItem == nil else { return }
         // A window or tab that was opened only for the file has nothing to show, and would get the file again at the next start.

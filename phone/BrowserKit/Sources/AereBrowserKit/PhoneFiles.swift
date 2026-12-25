@@ -78,6 +78,10 @@ public final class PhoneFiles {
     @ObservationIgnored private let coming: URL
     /// The list is there and can't be read: the phone hasn't been unlocked since it started. Nothing may be written over it.
     @ObservationIgnored private var isUnread = false
+    /// Pressed quickly, a file may be asked to go on while the last time isn't over yet: only the newest turn counts.
+    @ObservationIgnored private var turns: [UUID: Int] = [:]
+    /// Two at once would write into each other.
+    @ObservationIgnored private var joins: [UUID: Task<Bool, Never>] = [:]
 
     public init(folder: URL, coming: URL) {
         self.folder = folder
@@ -91,7 +95,7 @@ public final class PhoneFiles {
     public func isPrivate(_ id: UUID) -> Bool { hidden.contains { $0.id == id } }
 
     /// Not shown yet, the oldest first.
-    public var unseen: [PhoneFile] { files.filter { $0.isNew && $0.state == .here }.reversed() }
+    public var unseen: [PhoneFile] { (hidden + files).filter { $0.isNew && $0.state == .here }.sorted { $0.date < $1.date } }
     /// Those that go on as soon as they can.
     public var cut: [PhoneFile] { files.filter { $0.wasCut && $0.state == .paused && $0.canGoOn } }
 
@@ -127,11 +131,10 @@ public final class PhoneFiles {
     /// All of it is here. Where it is now, or nil: it can't be put together.
     public func finished(_ id: UUID, now: Date = .now) async -> URL? {
         guard let file = self[id], file.state == .coming else { return nil }
-        let part = place(of: file, Self.part), rest = place(of: file, Self.rest), before = file.before
-        let isWhole = !FileManager.default.fileExists(atPath: rest.path) ? true : await Self.join(rest, to: part, at: before)
-        // (Deleted meanwhile.)
+        let isWhole = await joined(file)
+        // (Deleted meanwhile, or paused in the last moment: then it is all here once it goes on.)
         guard let file = self[id], file.state == .coming else { return nil }
-        let here = place(of: file, file.name)
+        let part = place(of: file, Self.part), here = place(of: file, file.name)
         guard isWhole, (try? FileManager.default.moveItem(at: part, to: here)) != nil else {
             stopped(id, .failed)
             return nil
@@ -162,13 +165,16 @@ public final class PhoneFiles {
     /// What to ask the site for: the rest, or all of it again. Nil: it isn't waiting for that.
     public func goOn(_ id: UUID) async -> URLRequest? {
         guard let file = self[id], file.state == .paused || file.state == .failed, let address = file.address else { return nil }
+        let turn = turn(of: id) + 1
+        turns[id] = turn
         change(id) { ($0.state, $0.wasCut) = (.coming, false) }
         // (WebKit may still be writing for a moment after it was told to stop.)
         let part = place(of: file, Self.part), rest = place(of: file, Self.rest)
         await Self.settled([part, rest])
-        guard self[id]?.state == .coming else { return nil }
-        if FileManager.default.fileExists(atPath: rest.path), !(await Self.join(rest, to: part, at: file.before)) { empty(file) }
-        guard self[id]?.state == .coming, makeFolder(for: file) else {
+        guard isOn(id, turn) else { return nil }
+        if !(await joined(file)), isOn(id, turn) { empty(file) }
+        guard isOn(id, turn) else { return nil }
+        guard makeFolder(for: file) else {
             stopped(id, .failed)
             return nil
         }
@@ -184,6 +190,21 @@ public final class PhoneFiles {
         change(id) { ($0.before, $0.got) = (here, here) }
         save()
         return request
+    }
+
+    /// Which time it goes on. What was asked for in an earlier one is of no use any more.
+    public func turn(of id: UUID) -> Int { turns[id] ?? 0 }
+    public func isOn(_ id: UUID, _ turn: Int) -> Bool { self[id]?.state == .coming && self.turn(of: id) == turn }
+
+    /// Everything that is here of it is in one piece. False: that isn't possible.
+    private func joined(_ file: PhoneFile) async -> Bool {
+        if let last = joins[file.id] { return await last.value }
+        let part = place(of: file, Self.part), rest = place(of: file, Self.rest)
+        guard FileManager.default.fileExists(atPath: rest.path) else { return true }
+        let join = Task { await Self.join(rest, to: part, at: file.before) }
+        joins[file.id] = join
+        defer { joins[file.id] = nil }
+        return await join.value
     }
 
     public enum Going: Equatable, Sendable {
@@ -237,11 +258,29 @@ public final class PhoneFiles {
         return id
     }
 
-    /// The person has seen it. One of a private tab is gone then.
+    /// It comes up on screen, or stands in the list before the person's eyes.
     public func seen(_ id: UUID) {
-        if isPrivate(id) { return remove([id]) }
         guard self[id]?.isNew == true else { return }
         change(id) { $0.isNew = false }
+        save()
+    }
+
+    /// The person has put it away. Of a private tab's nothing is left then.
+    public func closed(_ id: UUID) { if isPrivate(id) { remove([id]) } }
+
+    /// It stopped by itself once too often. The person can still ask for it.
+    public func giveUp(_ id: UUID) {
+        guard self[id]?.state == .paused else { return }
+        change(id) { ($0.state, $0.wasCut) = (.failed, false) }
+        save()
+    }
+
+    /// The sign-ins it was loaded with are gone: it can't be asked for again.
+    public func leaveBehind(_ id: UUID) {
+        change(id) {
+            $0.address = nil
+            if $0.state != .here { ($0.state, $0.wasCut) = (.failed, false) }
+        }
         save()
     }
 

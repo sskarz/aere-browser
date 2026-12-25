@@ -21,7 +21,7 @@ final class BrowserModel {
     /// The search, the menu and what a Space looks like (`editing`) come up over one of the other two (`isLifted`).
     enum Screen: Equatable { case page, tabs, search, menu, space }
     enum Sheet: String, Identifiable {
-        case settings, history, join, feed
+        case settings, history, downloads, join, feed
         var id: Self { self }
     }
 
@@ -50,8 +50,8 @@ final class BrowserModel {
     private var under = Screen.page
     /// During a search only the list beside it opens Settings: the search is over then.
     var sheet: Sheet? { didSet { if sheet == .settings, screen == .search || screen == .space { leaveSearch() } } }
-    /// A file that arrived, to be kept or sent on.
-    var file: DownloadedFile?
+    /// A file that arrived and is on screen.
+    private(set) var file: UUID?
     /// A pinned tab, Favorite or folder, while the person is asked whether it may go from the Macs too.
     var deleting: PhoneItem?
     /// The same with a Space.
@@ -85,8 +85,6 @@ final class BrowserModel {
     /// Reads a page aloud, whatever tab is on screen.
     let listener = PageListener()
     @ObservationIgnored let textSizes: TextSizes
-    /// Files that arrived while something else was in front.
-    @ObservationIgnored private var waiting: [DownloadedFile] = []
     @ObservationIgnored private var showing: Task<Void, Never>?
     /// A page's own box would be seen: it is on screen with nothing before it.
     var canAsk: Bool { !isBusy && !isOnTabs }
@@ -176,7 +174,6 @@ final class BrowserModel {
         under = screen
         downloads.model = self
         listener.isEmpty = { [weak self] in self?.say("There is no text to read here") }
-        waiting = downloads.arrived()
         network.pathUpdateHandler = { [weak self] _ in MainActor.assumeIsolated { self?.networkChanged() } }
         network.start(queue: .main)
         // (Find in Page can also begin with the words the person selected.)
@@ -208,6 +205,7 @@ final class BrowserModel {
     func wake() {
         endExtraTime()
         browser.wake()
+        downloads.files.readAgain()
         putAwayOldTabs()
         // iOS may have ended the page while the app was away.
         page?.showAgain()
@@ -243,6 +241,8 @@ final class BrowserModel {
                 pages.values.forEach(keepPlace)
                 browser.store.finish()
             }
+            // As long as iOS lets them, files go on.
+            while let self, extraTime == time, downloads.isRunning { try? await Task.sleep(for: .seconds(1)) }
             if self?.extraTime == time { self?.endExtraTime() }
         }
     }
@@ -680,28 +680,58 @@ final class BrowserModel {
         }
     }
 
-    func arrived(_ file: DownloadedFile) {
-        waiting.append(file)
+    func arrived(_ file: PhoneFile) {
+        // (The list that is open shows it.)
+        if sheet == .downloads, !downloads.files.isPrivate(file.id) { return }
         showWaitingFile()
         // It comes up by itself, as soon as nothing is in front.
         if isFree { dismissNote() } else {
-            say("\(PhonePageRules.title(file.url.lastPathComponent)) is here", button: "Show") { [weak self] in
+            say("\(PhonePageRules.title(file.name)) is here", button: "Show") { [weak self] in
                 if self?.screen == .search || self?.screen == .menu || self?.screen == .space { self?.leaveSearch() }
             }
         }
     }
 
-    /// One after the other. What has just gone gets the time to leave, and what a page or iOS has open (a site's file picker, Share) isn't in `isFree`.
+    /// What has just gone gets the time to leave, and what a page or iOS has open (a site's file picker, Share) isn't in `isFree`.
     func showWaitingFile() {
-        guard showing == nil, !waiting.isEmpty else { return }
+        guard showing == nil, !downloads.files.unseen.isEmpty else { return }
         showing = Task { [weak self] in
-            while let self, isFree, !waiting.isEmpty {
+            while let self, isFree, !downloads.files.unseen.isEmpty {
                 try? await Task.sleep(for: .milliseconds(700))
-                if isFree, !Self.isPresenting, !waiting.isEmpty { file = waiting.removeFirst() }
+                let new = downloads.files.unseen
+                guard isFree, !Self.isPresenting, let first = new.first else { continue }
+                // One after the other would be a lot to put away. (Private ones are in no list.)
+                let listed = new.filter { !self.downloads.files.isPrivate($0.id) }
+                if listed.count > 1 {
+                    listed.forEach { self.downloads.files.seen($0.id) }
+                    say("\(listed.count) files are here", button: "Show") { [weak self] in self?.showDownloads() }
+                } else {
+                    downloads.files.seen(first.id)
+                    file = first.id
+                }
             }
             self?.showing = nil
         }
     }
+
+    /// It was put away.
+    func closeFile() {
+        guard let old = file else { return }
+        file = nil
+        // (It is still on screen while it goes.)
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            self?.downloads.files.closed(old)
+        }
+    }
+
+    func showDownloads() {
+        if screen == .search || screen == .menu || screen == .space { leaveSearch() }
+        sheet = .downloads
+    }
+
+    /// Those that stopped by themselves.
+    func goOnWithFiles() { if network.currentPath.status == .satisfied, UIApplication.shared.applicationState == .active { downloads.goOnByItself() } }
 
     /// iOS's own sheet, over the page. (A `ShareLink` would go with the menu it is in.)
     func share(_ url: URL) {
@@ -719,6 +749,7 @@ final class BrowserModel {
     /// "Aere loads this page when you're back online."
     private func loadWaitingPages() {
         guard network.currentPath.status == .satisfied else { return }
+        downloads.goOnByItself()
         browser.icons.askAgain()
         browser.blocking.askAgain()
         for page in pages.values where page.problem?.waitsForInternet == true { page.reload() }
@@ -971,6 +1002,7 @@ final class BrowserModel {
         case "search": screen = .search
         case "settings": screen = .tabs; sheet = .settings
         case "history": screen = .tabs; sheet = .history
+        case "downloads": screen = .tabs; downloads.showDemo(); sheet = .downloads
         default: screen = .page
         }
     }

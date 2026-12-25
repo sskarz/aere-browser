@@ -320,25 +320,6 @@ extension View {
     func inkButtons() -> some View { tint(.ink) }
 }
 
-struct FileSheet: View {
-    let file: URL
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(PhonePageRules.title(file.lastPathComponent)).font(.headline2).fontDesign(.serif)
-            Text("Keep it in Files, or send it on. Aere doesn\u{2019}t keep it.").soft()
-            ShareLink(item: file) { Text("Save or Share") }.buttonStyle(.inkPrimary)
-            Button("Done") { dismiss() }.buttonStyle(.ink)
-        }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .presentationDetents([.medium])
-        .onPaper()
-        .onDisappear { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
-    }
-}
-
 struct NoteView: View {
     let note: BrowserModel.Note
     @Environment(BrowserModel.self) private var model
