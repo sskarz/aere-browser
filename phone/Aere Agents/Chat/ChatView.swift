@@ -210,6 +210,7 @@ private struct WriteBox: View {
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.isOverKeyboard) private var isOverKeyboard
     @Environment(\.keyboardHeight) private var keyboard
+    @Environment(\.accessibilityReduceMotion) private var isCalm
     /// One line of writing: what is beside it is as high, so that it stands in its middle at any size of letters.
     @ScaledMetric(relativeTo: .body) private var line = 22.0
     private var tall: CGFloat { max(Floating.height, line + 28) }
@@ -251,7 +252,7 @@ private struct WriteBox: View {
                     if hasChips {
                         SetupChips(name: state?.agentName ?? "", options: options, setup: asks) { if let agent { AgentMark(kind: agent, side: 19) } }
                             .disabled(!link.isOn).padding(.leading, 7).padding(.trailing, ends)
-                            .modifier(ComesLate(waits: isMine || setup == .who)).transition(.opacity)
+                            .modifier(ComesLate(waits: isMine || setup == .who)).transition(.leavesAtOnce)
                     }
                 }
                 .overlay(alignment: .bottomTrailing) {
@@ -271,17 +272,26 @@ private struct WriteBox: View {
                 }
             }
             .setupCard(asks, link: link, chat: chat)
-            if !hasKeyboard { WhereLine(link: link, folder: folder, isOwnCopy: isOwnCopy == true ? true : nil, setup: asks).transition(.opacity) }
+            if !hasKeyboard { WhereLine(link: link, folder: folder, isOwnCopy: isOwnCopy == true ? true : nil, setup: asks).transition(.leavesAtOnce) }
         }
         // (What comes and goes with the keyboard has no motion of its own: it takes the keyboard's.)
         .standsAtBottom()
-        .onChange(of: isWriting) { if isWriting { (app.writer, setup) = (box, nil) } }
+        .onChange(of: isWriting) {
+            guard isWriting else { return }
+            // From the box beside it: the keyboard stays, and they have a motion of their own.
+            if app.writer != nil, !isMine { withAnimation(Feel.quiet.moving(isCalm)) { (app.writer, setup) = (box, nil) } } else { (app.writer, setup) = (box, nil) }
+        }
         .onChange(of: keyboard > 0) { if keyboard == 0, isMine { app.writer = nil } }
         // Left in the field, iOS brings the keyboard back with this page, but over the bar: nothing makes room for it then.
         .onChange(of: app.path) { (isWriting, setup) = (false, nil) }
         // A question opened over this page.
         .onChange(of: app.asking) { if app.asking != nil { (isWriting, setup) = (false, nil) } }
     }
+}
+
+private extension AnyTransition {
+    /// The box grows or shrinks over it.
+    static var leavesAtOnce: AnyTransition { .asymmetric(insertion: .opacity, removal: .opacity.animation(.easeOut(duration: 0.06))) }
 }
 
 /// The chips are at once where they will be, which is below the box until it has grown, and the agent's mark where the words still are: they
