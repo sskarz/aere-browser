@@ -204,9 +204,13 @@ extension DesignSystemE2ETests {
         let tab = browser.openTab(url: fixtureURL("/page-a"))
         let away = await waitUntil { mark.window == nil }
         XCTAssertTrue(away)
+        // Left halfway through a round, faded out by now: it still comes back on the finished drawing, with both rounds to go.
+        mark.startTime = CACurrentMediaTime() - 10
+        try await Task.sleep(for: .milliseconds(400))
         browser.closeTab(id: tab.id)
-        let again = await waitUntil { mark.window != nil && !mark.isResting && mark.hasDisplayLink }
+        let again = await waitUntil { mark.window != nil && mark.hasDisplayLink }
         XCTAssertTrue(again, "It draws again")
+        XCTAssertLessThan(CACurrentMediaTime() - mark.startTime, 6)
     }
 
     func markGeometryKeepsBrandRules() {

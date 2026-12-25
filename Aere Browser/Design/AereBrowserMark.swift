@@ -58,6 +58,8 @@ final class AereBrowserMarkView: ScribbleDrawnView {
     private var observers: [NSObjectProtocol] = []
     /// The hero's moment to stop, in seconds since `startTime`: after its rounds, or sooner behind another app.
     private var restTime: Double?
+    /// When the mark was hidden or taken out of its window.
+    private var awaySince: Double?
 
     /// Whether Aere is the app in front. Tests replace it; their host is always behind the person's apps.
     static var isAppActive: () -> Bool = AereLaunchOptions.current.isXCTestHost ? { true } : { NSApp.isActive }
@@ -116,7 +118,9 @@ final class AereBrowserMarkView: ScribbleDrawnView {
                     MainActor.assumeIsolated { self?.updateAnimationState() }
                 }
             }
-            drawAgainIfResting()
+            cameBack()
+        } else {
+            wentAway()
         }
         updateAnimationState()
     }
@@ -126,18 +130,26 @@ final class AereBrowserMarkView: ScribbleDrawnView {
     // ancestor's change too.
     override func viewDidHide() {
         super.viewDidHide()
+        wentAway()
         updateAnimationState()
     }
 
     override func viewDidUnhide() {
         super.viewDidUnhide()
-        drawAgainIfResting()
+        cameBack()
         updateAnimationState()
     }
 
+    private func wentAway() {
+        if awaySince == nil { awaySince = CACurrentMediaTime() }
+    }
+
     /// The start page is one view per window, taken out or hidden while a tab shows: each time it comes back, it draws again.
-    private func drawAgainIfResting() {
-        guard isResting else { return }
+    /// A Space slide that lands only moves it to another place, within a moment: that goes on.
+    private func cameBack() {
+        let away = awaySince.map { CACurrentMediaTime() - $0 } ?? 0
+        awaySince = nil
+        guard isResting || away > 0.25 else { return }
         startTime = CACurrentMediaTime()
         restTime = nil
     }
