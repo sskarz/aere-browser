@@ -216,8 +216,9 @@ private struct PermissionView: View {
 
     var body: some View {
         // The buttons stand below the page, not over it: what they cover would count as seen.
-        VStack(spacing: 0) {
-            ScrollViewReader { page in
+        // (The reader lays what is in it on top of each other.)
+        ScrollViewReader { page in
+            VStack(spacing: 0) {
                 scroll
                     // Once the mark is where it goes.
                     .onChange(of: next) { go(on: page) }

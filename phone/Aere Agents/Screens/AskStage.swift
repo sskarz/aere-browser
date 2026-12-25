@@ -37,7 +37,8 @@ struct AskStage: View {
                 .frame(width: max(1, now.width), height: max(1, now.height), alignment: .top)
                 .clipShape(.rect(cornerRadius: isOpen ? 24 : 18, style: .continuous))
                 .background { InkSurface(corner: isOpen ? 24 : 18, shadow: 5) }
-                .overlay(alignment: .top) { Color.clear.frame(height: 40).padding(.trailing, 60).contentShape(.rect).gesture(pull).accessibilityHidden(true) }
+                // Not over the button that closes it.
+                .overlay(alignment: .top) { Color.clear.frame(height: 40).contentShape(.rect).padding(.trailing, 60).gesture(pull).accessibilityHidden(true) }
                 .opacity(isCalm && !isOpen ? 0 : 1)
                 .position(x: now.midX, y: now.midY)
             }
