@@ -65,7 +65,15 @@ extension PhoneBrowser {
         ]
         var ledger = SyncLedger(mac: "demo-mac")
         _ = ledger.observe(entities, parts: [.sidebar], now: Date())
-        ledger.write(SyncKind.mac.recordName("demo-mac"), ["name": "Mac mini", "seen": String(Int64(Date().timeIntervalSince1970 * 1000))], now: Date())
+        func note(_ id: String, _ name: String, _ kind: SyncDeviceKind, _ hours: Double, _ tabs: [(String, String, String)]) {
+            let record = SyncKind.mac.recordName(id), seen = Date(timeIntervalSinceNow: -3600 * hours)
+            var sender = SyncTabSender()
+            ledger.write(record, ["name": name], now: seen)
+            _ = sender.note(tabs.compactMap { SyncTab(address: "https://en.wikipedia.org/wiki/\($0.1)", title: $0.0, space: $0.2) }, as: record, kind: kind, in: &ledger, .leaving, now: seen)
+        }
+        note("demo-laptop", "MacBook Pro", .laptop, 0, [("Bookbinding", "Bookbinding", home), ("Fountain pen", "Fountain_pen", home), ("Harbor", "Harbor", home), ("Lamp", "Lamp", home),
+                                                       ("Night train", "Night_train", home), ("Chess", "Chess", home), ("Seed bank", "Seed_bank", home), ("Typography", "Typography", work), ("Tide pool", "Tide_pool", weekend)])
+        note("demo-mac", "Mac mini", .desktop, 73, [("Kettle", "Kettle", home), ("Lighthouse", "Lighthouse", home), ("Rail transport", "Rail_transport", work)])
         let cloud = PracticeCloud()
         for name in ledger.waiting { if let record = ledger.records[name] { _ = cloud.save(SyncCloudRecord(name: name, payload: record.payload)) } }
         return cloud

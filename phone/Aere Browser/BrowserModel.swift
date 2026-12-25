@@ -325,6 +325,13 @@ final class BrowserModel {
         screen = .page
     }
 
+    /// A page another device has open. There it stays as it is.
+    func openElsewhere(_ tab: PhoneDevice.Tab, in space: UUID) {
+        browser.change { $0.openElsewhere(tab.url, title: tab.title, in: space) }
+        showSelected()
+        screen = .page
+    }
+
     func newTab() {
         searchesIn = nil
         screen = .search

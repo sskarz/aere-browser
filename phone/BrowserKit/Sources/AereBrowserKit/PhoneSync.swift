@@ -93,6 +93,10 @@ public final class PhoneSync {
     public var needsNewerAere: Bool { ledger.records.values.contains { $0.payload.needsNewerAere } }
     /// Pinned here and not in iCloud, as `look` found it: it would go to every Mac.
     public private(set) var own = Own()
+    /// What is open on the person's other devices.
+    private(set) var others: [SyncTabDevice] = []
+    /// Whether what is open here is shown on the others, and theirs here.
+    public private(set) var sharesTabs = true
     /// What still has to go out.
     public var waiting: Int { ledger.records.values.count { $0.needsUpload && $0.kind != .mac } }
 
@@ -115,6 +119,9 @@ public final class PhoneSync {
     @ObservationIgnored private var retry: Task<Void, Never>?
     @ObservationIgnored private var pending: Task<Void, Never>?
     @ObservationIgnored private var found: (account: String, records: [SyncCloudRecord])?
+    @ObservationIgnored private var tabSender = SyncTabSender()
+    @ObservationIgnored private var tabReader = SyncTabReader()
+    @ObservationIgnored private var tabsLater: Task<Void, Never>?
 
     /// The browser's sidebar, and a way to change it.
     @ObservationIgnored var sidebar: () -> PhoneSidebar = { PhoneSidebar() }
@@ -122,7 +129,7 @@ public final class PhoneSync {
     @ObservationIgnored var changeDelay: Duration = .seconds(2)
 
     private static let parts: Set<SyncPart> = [.sidebar]
-    private enum Key { static let isOn = "on", id = "id", account = "account", engine = "engine", machine = "machine", stopped = "stopped", names = "names" }
+    private enum Key { static let isOn = "on", id = "id", account = "account", engine = "engine", machine = "machine", stopped = "stopped", names = "names", noTabs = "noTabs" }
 
     init(transport: any SyncTransport, store: PhoneStore, phoneName: String, machine: @escaping () -> String, now: @escaping () -> Date = Date.init) {
         self.transport = transport
@@ -141,6 +148,7 @@ public final class PhoneSync {
         func text(_ key: String) -> String? { state[key].map { String(decoding: $0, as: UTF8.self) } }
         stopped = text(Key.stopped).flatMap(Stopped.init(rawValue:))
         names = state[Key.names].flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
+        sharesTabs = state[Key.noTabs] == nil
         guard text(Key.isOn) == "1", let id = text(Key.id), !id.isEmpty else { return }
         joinedOn = text(Key.machine) ?? ""
         ledger = SyncLedger(mac: id, records: kept?.records ?? [])
@@ -173,8 +181,8 @@ public final class PhoneSync {
         guard isOn else { return }
         pending?.cancel()
         pending = nil
-        noteChanges()
-        if isConnected, waiting > 0 { await transport.syncNow() }
+        noteChanges(.leaving)
+        if isConnected, waiting > 0 || ledger.records[macRecord]?.needsUpload == true { await transport.syncNow() }
     }
 
     // MARK: Turning it on and off
@@ -287,6 +295,7 @@ public final class PhoneSync {
     public func turnOff() async {
         guard isOn else { return }
         noteChanges()
+        ledger.clearTabs(of: macRecord, now: now())
         ledger.delete(macRecord, now: now())
         isLeaving = true
         // The person doesn't wait for a bad connection.
@@ -309,6 +318,7 @@ public final class PhoneSync {
         pending?.cancel()
         pending = nil
         retry?.cancel()
+        tabsLater?.cancel()
         for record in ledger.records.values where record.isHere && record.localID != record.syncID { names[record.localID] = record.name }
         isOn = false
         isUpToDate = false
@@ -318,7 +328,9 @@ public final class PhoneSync {
         account = nil
         engine = nil
         ledger = SyncLedger(mac: "")
+        others = []
         var state: [String: Data?] = [:]
+        if !sharesTabs { state[Key.noTabs] = Data("1".utf8) }
         if let why { state[Key.stopped] = Data(why.rawValue.utf8) }
         if !names.isEmpty, let data = try? JSONEncoder().encode(names) { state[Key.names] = data }
         store.keep(nil, state: state, startsOver: true)
@@ -384,11 +396,12 @@ public final class PhoneSync {
         }
     }
 
-    private func noteChanges() {
+    private func noteChanges(_ moment: SyncTabSender.Moment = .inFront) {
         guard isOn else { return }
         let sidebar = sidebar()
         ledger.observe(sidebar.syncEntities(), parts: Self.parts, now: now())
         noteThisPhone()
+        noteTabs(sidebar, moment)
         save(sidebar)
     }
 
@@ -408,6 +421,31 @@ public final class PhoneSync {
         let seen = mine?.payload["seen"].flatMap(Double.init) ?? 0
         guard ms - seen > 1_800_000 || mine?.payload["name"] != phoneName || mine?.payload.isDeleted == true else { return }
         ledger.write(macRecord, ["name": phoneName, "seen": String(Int64(ms))], now: now())
+    }
+
+    /// What is open here for the others, and what is open there.
+    private func noteTabs(_ sidebar: PhoneSidebar, _ moment: SyncTabSender.Moment) {
+        guard !isLeaving else { return }
+        tabsLater?.cancel()
+        let due = tabSender.note(sharesTabs ? sidebar.openTabs : nil, as: macRecord, kind: .phone, in: &ledger, moment, now: now())
+        tabsLater = due.map { due in
+            Task { [weak self, wait = due.timeIntervalSince(now())] in
+                try? await Task.sleep(for: .seconds(max(wait, 0)))
+                guard !Task.isCancelled, let self, self.isAwake else { return }
+                self.noteChanges()
+                if self.isConnected { self.transport.changesAreWaiting() }
+            }
+        }
+        let new = tabReader.devices(in: &ledger, besides: macRecord, now: now())
+        if others != (sharesTabs ? new : []) { others = sharesTabs ? new : [] }
+    }
+
+    public func setSharesTabs(_ on: Bool) {
+        guard sharesTabs != on else { return }
+        sharesTabs = on
+        store.keep(nil, state: [Key.noTabs: on ? nil : Data("1".utf8)])
+        noteChanges()
+        if isConnected { transport.changesAreWaiting() }
     }
 
     /// Makes this phone how both sides agreed.

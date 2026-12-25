@@ -9,7 +9,7 @@
 import Foundation
 
 public nonisolated struct PhoneSearchRow: Equatable, Identifiable, Sendable {
-    public nonisolated enum Kind: Sendable { case address, site, search, suggestion, tab, history }
+    public nonisolated enum Kind: Sendable { case address, site, search, suggestion, tab, elsewhere, history }
     public nonisolated enum Action: Equatable, Sendable { case show(UUID), open(URL) }
 
     public let kind: Kind
@@ -29,8 +29,8 @@ public nonisolated struct PhoneSearchRow: Equatable, Identifiable, Sendable {
 public nonisolated enum PhoneSearch {
     static let maxRows = 8
 
-    /// `hits`: from History, best first. `suggestions`: the search engine's.
-    static func rows(for text: String, in sidebar: PhoneSidebar, hits: [HistoryHit], suggestions: [String] = [], engine: SearchEngine) -> [PhoneSearchRow] {
+    /// `hits`: from History, best first. `suggestions`: the search engine's. `others`: the person's other devices.
+    static func rows(for text: String, in sidebar: PhoneSidebar, hits: [HistoryHit], suggestions: [String] = [], others: [SyncTabDevice] = [], engine: SearchEngine) -> [PhoneSearchRow] {
         let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return start(sidebar) }
         var rows: [PhoneSearchRow] = []
@@ -76,14 +76,23 @@ public nonisolated enum PhoneSearch {
         }
 
         let words = query.lowercased().split(whereSeparator: \.isWhitespace)
-        let matching = tabs.filter { item in
-            let text = (item.shownTitle + " " + (item.address?.absoluteString ?? "")).lowercased()
+        func isMeant(_ title: String, _ url: URL?) -> Bool {
+            let text = (title + " " + (url?.absoluteString ?? "")).lowercased()
             return words.allSatisfy { text.contains($0) }
         }
+        let matching = tabs.filter { isMeant($0.shownTitle, $0.address) }
         for item in (matching.filter { $0.section == .today } + matching.filter { $0.section != .today }).prefix(3) {
             guard !rows.contains(where: { $0.action == .show(item.id) }) else { continue }
             if let url = item.address { _ = note(url) }
             rows.append(row(item))
+        }
+
+        // On another device, in a Space of this profile: its page would open with these sign-ins there, too.
+        let spaces = sidebar.spaces.map(\.id.uuidString), own = sidebar.spaces.filter { $0.profile == profile }.map(\.id.uuidString)
+        let far = own.flatMap { space in others.open(in: space, of: spaces).flatMap { device in device.tabs.map { (device.name, $0) } } }
+        let shown = sidebar.selected?.address.map(HistorySuggestions.pageKey)
+        for (device, tab) in far.filter({ isMeant($0.1.title, $0.1.url) && HistorySuggestions.pageKey($0.1.url) != shown && note($0.1.url) }).prefix(2) {
+            rows.append(PhoneSearchRow(kind: .elsewhere, title: tab.shownTitle, detail: "On \(device)", action: .open(tab.url), page: tab.url))
         }
 
         let pages = HistorySuggestions.clean(hits).filter { note($0.url) }.map {

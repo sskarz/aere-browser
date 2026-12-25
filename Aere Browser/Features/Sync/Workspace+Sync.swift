@@ -3,7 +3,8 @@
 //  Aere Browser
 //
 //  (Sync) The sidebar as sync sees it, and a plan for the sidebar carried out. Only what is the person's own and the same on
-//  every Mac: profiles, Spaces, pinned tabs, folders and Favorites. Never the Agent profile, an agent's tabs, Today, notes,
+//  every Mac: profiles, Spaces, pinned tabs, folders and Favorites. Never the Agent profile, an agent's tabs, Today (the other
+//  devices only get a list of it, `syncOpenTabs`), notes,
 //  Sketchbooks or Live Folders with their rows, and never which website data a profile uses.
 //
 
@@ -74,6 +75,18 @@ extension Workspace {
             for item in children(profile.id, nil) where item.kind == .tab && item.section == .favorite { _ = add(item, list: "favorite|\(profile.id)") }
         }
         return result
+    }
+
+    /// What the person has open in Today, the one used last first, for their other devices (`SyncOpenTabs`). `agentTabs`: not theirs.
+    func syncOpenTabs(besides agentTabs: Set<UUID>) -> [SyncTab] {
+        let spaces = Set(visibleSpaces.map(\.id)), titles = TabTitleCenter.center(for: self)
+        let open = items.values.filter { item in
+            item.section == .today && item.kind == .tab && item.dataProfileID == nil && item.spaceID.map(spaces.contains) == true && !agentTabs.contains(item.id)
+        }
+        return open.sorted { ($0.lastActiveAt, $0.id.uuidString) > ($1.lastActiveAt, $1.id.uuidString) }.compactMap { item in
+            guard let url = item.url, let space = item.spaceID else { return nil }
+            return SyncTab(address: url.absoluteString, title: titles.name(of: item.id) ?? item.title, space: space.uuidString)
+        }
     }
 
     /// What a Space has that no other Mac knows of: it doesn't sync, so whoever deletes the Space elsewhere doesn't see it.
