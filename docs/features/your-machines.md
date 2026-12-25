@@ -28,7 +28,7 @@ Then each opens the other's projects. Nobody chooses a role, a network or an add
 
 1. While the page is on screen, a Mac looks for others and can be found (`RemoteNearbyFinder`): over Bonjour in the network, and by asking the
    person's own machines on Tailscale. Neither happens while the page is closed or agents are off, so macOS' question about the local
-   network comes when it makes sense.
+   network comes when it makes sense. The ring beside "Looking for your other machines…" turns meanwhile; with Reduce Motion it fades in place.
 2. **Connect** (`RemotePairing`). Both show the same six digits (`RemotePairingView`). A Mac that is allowed here already needs no digits.
 3. **Allow on both.** One Allow would not be enough: a machine in between could pose as the other Mac to the one that isn't asked. Each Allow
    opens only the Mac it was pressed on, so that one's project list may be there before the other person's yes. Nothing is kept or switched

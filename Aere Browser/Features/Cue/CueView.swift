@@ -354,7 +354,6 @@ final class CueMascotView: NSView {
             sway.duration = 1.9
             sway.autoreverses = true
             sway.repeatCount = .infinity
-            sway.isRemovedOnCompletion = false
             sway.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             card.add(sway, forKey: "sway")
         case .listening:
@@ -363,7 +362,6 @@ final class CueMascotView: NSView {
             write.toValue = 1
             write.duration = 1.4
             write.repeatCount = .infinity
-            write.isRemovedOnCompletion = false
             write.timingFunction = CAMediaTimingFunction(name: .easeOut)
             scribble.add(write, forKey: "write")
         case .thinking:
@@ -372,7 +370,6 @@ final class CueMascotView: NSView {
             flip.keyTimes = [0, 0.25, 0.5, 1]
             flip.duration = 1.1
             flip.repeatCount = .infinity
-            flip.isRemovedOnCompletion = false
             flip.timingFunctions = Array(repeating: CAMediaTimingFunction(name: .easeInEaseOut), count: 3)
             card.add(flip, forKey: "flip")
         case .happy:

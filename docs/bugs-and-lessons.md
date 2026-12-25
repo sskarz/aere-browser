@@ -6614,3 +6614,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** While the switch is on, a Codex coordinator's role note says in one sentence that Aere writes that line and what it allows. The note allows nothing alone, so switching off counts from the next message.
 - **Verification:** Real Codex in Auto: 6 of 8 answered by itself with the switch on, 0 of 3 with it off; it still asked before a delete and a password. `testThePersonLetsProjectsAnswerWithoutAskingFirst`, `testOnlyThePersonsSwitchAllowsAnswers`.
 - **Lesson:** When an agent asks, read what it says it is following before rewording. A permission counts only from a place the agent can tell from other agents' text. Check a permission's off as carefully as its on: messages still waiting had kept the old line.
+
+### 2420. A ring that says "looking" stood still (2026-12-24)
+- **Area:** Loading marks (Settings, agent pane), both iPhone apps
+- **Symptom:** "Looking for your other machines…" on the Mac, and the iPhone's waiting pages, looked frozen.
+- **Root Cause:** Mac: `AgentPaneSpinnerView` asked for Reduce Motion once, when it came into its window, and then drew a still ring. It stayed still after the setting was off again, also when Settings was closed and reopened, because the window keeps its page. iPhone: the waiting pages were drawn without any motion, and the "Sending" ring stopped under Reduce Motion.
+- **Files / Symbols:** `AgentPaneSpinnerView.updateMotion`, `FirstRunScene.isWaiting`, `FirstRunDrawing`, `UntangledLine`, `SlipView`, `SentView`.
+- **Fix / Mitigation:** With less motion the ring fades slowly in place; it follows both settings (macOS' and Aere's) while it is on screen. On the iPhone the drawing's line runs and the title's cursor blinks while the app waits; under Reduce Motion only the cursor does.
+- **Verification:** `AgentPaneSpinnerUnitTests`.
+- **Lesson:** Reduce Motion means less motion, not none: whatever says "working" must still change. A view that reads a setting must also listen to it. Measure before fixing: the first guess (Core Animation dropping the animation of a closed window) was wrong in all nine tries.

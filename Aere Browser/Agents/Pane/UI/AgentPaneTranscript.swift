@@ -615,8 +615,8 @@ final class AgentPaneNoticeRow: AgentPaneRowView {
 /// A spinning red arc (Core Animation: no timer on the main thread). Under Reduce Motion it stays where it is and fades a
 /// little, on and on: a ring that does nothing at all looks stuck.
 ///
-/// Core Animation takes a layer's animations away when the layer leaves the screen for good, which a closed Settings window
-/// does without telling its views. So the arc keeps its animation, and is looked at again whenever it can be seen again.
+/// Which of the two it is follows the setting while it is on screen. It once asked only when it came into its window, so a ring
+/// made under Reduce Motion stood still for as long as its page lived, also after Settings was closed and opened again.
 final class AgentPaneSpinnerView: NSView {
     /// How it shows that work goes on.
     enum Motion: String { case spin, fade }
@@ -656,6 +656,7 @@ final class AgentPaneSpinnerView: NSView {
         super.viewDidMoveToWindow()
         stopListening()
         if let window {
+            // Also when the window can be seen again: whatever took its animation away, it doesn't stay still.
             windowObserver = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.updateMotion() }
             }
@@ -700,7 +701,6 @@ final class AgentPaneSpinnerView: NSView {
             run.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
         }
         run.repeatCount = .infinity
-        run.isRemovedOnCompletion = false
         arc.add(run, forKey: wanted.rawValue)
     }
 
