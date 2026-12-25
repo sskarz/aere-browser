@@ -1736,13 +1736,17 @@ final class AgentPaneTranscriptView: NSScrollView {
         return row
     }
 
-    /// (Media in chats) A row got another height while nobody touched it: the end stays in view, or else what the person reads.
-    func remeasure(_ index: Int) {
-        let follow = isAtBottom, reading = follow ? nil : readingPlace()
+    /// (Media in chats) A row got another height while nobody touched it, at `y` in the document: the end stays in view, or else
+    /// what the person reads.
+    func remeasure(_ index: Int, from y: CGFloat) {
+        let follow = isAtBottom, top = contentView.bounds.minY, before = heights[index]
         heights[index] = rows[index].height(forWidth: rowWidth)
         rows[index].needsLayout = true
         place()
-        if follow { scrollToBottom() } else if let reading { scroll(to: reading) }
+        if follow { return scrollToBottom() }
+        guard y < top else { return }
+        contentView.scroll(to: NSPoint(x: 0, y: min(max(0, top + heights[index] - before), max(0, document.frame.height - contentSize.height))))
+        reflectScrolledClipView(contentView)
     }
 
     private var rowX: CGFloat { column.map { max(0, $0.x) } ?? Self.inset }

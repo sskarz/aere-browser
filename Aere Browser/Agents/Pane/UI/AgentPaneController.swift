@@ -1090,6 +1090,7 @@ final class AgentPaneController {
         pane.opening = openingPage
         if pane.opening == .chat {
             openingRecord = nil
+            pane.transcript.mediaDesk = nil
             pane.transcript.hidesRelays = true
             return pane.transcript.reload([])
         }
@@ -1100,6 +1101,7 @@ final class AgentPaneController {
             AgentPaneEntry(id: index, kind: AgentPaneChat.settled(item.kind), from: item.from, note: item.note)
         }
         if let why { rows.append(AgentPaneEntry(id: rows.count, kind: .notice(text: why, isProblem: true))) }
+        pane.transcript.mediaDesk = record.map { AgentPaneMediaDesk(savedChat: $0.key) }
         pane.transcript.hidesRelays = record?.role != .coordinator
         pane.transcript.reload(rows)
     }

@@ -38,7 +38,7 @@ nonisolated enum ArtifactSkill {
 
     - Aere's chat shows them where you write ![name](address): an https address of the file itself, or an absolute path on this Mac. No artifact needed.
     - png, jpeg, gif, webp, svg, heic, avif, tiff, bmp; mp4, mov, webm; mp3, m4a, wav, aiff, flac, ogg. Several in a row stand side by side.
-    - An address you read on the page or got from a search shows by itself; one you put together waits for the person to press it.
+    - A picture from a site whose page you opened shows by itself. From other sites it often waits for the person to press it, so a file on this Mac or a picture from the page you read is the surer way.
 
     ## The tools
 

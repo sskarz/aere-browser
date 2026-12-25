@@ -287,6 +287,7 @@ enum ProjectChatStore {
     static func removeThread(_ key: UUID) {
         removedThreads.insert(key)
         remove(key)
+        AgentPaneMediaDesk.forget([key])
     }
 
     /// Threads deleted while Aere runs.
@@ -296,10 +297,12 @@ enum ProjectChatStore {
     /// (PR 97 review) Also the files not read yet (a delete during the launch read), and nothing of it is saved again.
     static func removeAll(in projectID: UUID) {
         removedProjects.insert(projectID)
+        AgentPaneMediaDesk.forget(records.values.filter { $0.projectID == projectID }.map(\.key))
         for record in records.values where record.projectID == projectID { remove(record.key) }
-        let folder = folder
+        let folder = folder, media = AgentPaneMediaDesk.rootFolder
         queue.async {
             for record in readAll(in: folder) where record.projectID == projectID {
+                try? FileManager.default.removeItem(at: media.appendingPathComponent(record.key.uuidString))
                 try? FileManager.default.removeItem(at: folder.appendingPathComponent("\(record.key.uuidString).json"))
             }
         }

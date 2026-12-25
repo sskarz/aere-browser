@@ -3630,7 +3630,7 @@ final class AgentPaneChat {
             // (Thread safety PR 2) Which files a project thread changed (only watched, nothing is stopped).
             if projectSpaceID != nil, !isCoordinator, !isReplayingHistory { ProjectThreadEdits.note(call, of: self) }
             if cardedCalls.contains(call.id) { return }
-            defer { claimAwaitingCards(); queueSawStep(call); showWhatItMade(call) }
+            defer { claimAwaitingCards(); queueSawStep(call); showWhatItMade(call); media.stepEnded(raw) }
             // (2026-12-14) The same step sent again after the agent wrote more: updated where it is, not copied.
             if updateEarlierTool(call) { return }
             updateActivity { activity in
@@ -3646,7 +3646,7 @@ final class AgentPaneChat {
             // (Thread safety PR 2) Which files a project thread changed (only watched, nothing is stopped).
             if projectSpaceID != nil, !isCoordinator, !isReplayingHistory { ProjectThreadEdits.note(call, of: self) }
             if cardedCalls.contains(call.id) { return }
-            defer { claimAwaitingCards(); queueSawStep(call); showWhatItMade(call) }
+            defer { claimAwaitingCards(); queueSawStep(call); showWhatItMade(call); media.stepEnded(raw) }
             // (2026-12-14) A step that finishes after the agent already wrote more (Antigravity does) is updated where it
             // is, in its own row: it used to start a new row with a copy of the step, and its first copy spun forever.
             if updateEarlierTool(call) { return }
@@ -3792,7 +3792,7 @@ final class AgentPaneChat {
 
     /// (Media in chats) A picture, video or sound in the answer, on a line of its own.
     private func show(_ made: AgentChatMedia) {
-        guard let picture = media.markdown(for: made) else { return }
+        let picture = media.markdown(for: made)
         chunkCount += 1
         queueSawAnswer()
         finishActivity()

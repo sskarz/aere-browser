@@ -108,7 +108,7 @@ final class AgentPaneMediaUnitTests: AereUnitTestCase {
         XCTAssertNil(AgentMediaType.sniffed(Data("<html><svg/></html>".utf8)))
     }
 
-    func testAPictureInTheAnswerIsKeptWithTheChatAndDrawnAtItsPlace() throws {
+    func testAPictureInTheAnswerIsKeptWithTheChatAndDrawnAtItsPlace() async throws {
         let chat = makeChat()
         chat.handle(.messageChunk("Before"))
         chat.handle(.media(AgentChatMedia(source: .data(png), type: .png, name: "A ]dot[")))
@@ -120,13 +120,15 @@ final class AgentPaneMediaUnitTests: AereUnitTestCase {
         XCTAssertEqual(items.first?.words, "A dot")
         XCTAssertTrue(target.hasPrefix(AgentPaneMediaDesk.scheme))
         let kept = AgentPaneMediaDesk.folder(of: chat.projectKey)
+        await chat.media.writeAll()
         XCTAssertEqual(try Data(contentsOf: kept.appendingPathComponent(String(target.dropFirst(AgentPaneMediaDesk.scheme.count)))), png)
         XCTAssertEqual(chat.media.knownSize(of: items[0]), NSSize(width: 2, height: 1), "its row has its height before it is drawn")
         chat.handle(.media(AgentChatMedia(source: .data(png), type: .png)))
+        await chat.media.writeAll()
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: kept.path).count, 1, "the same picture is one file")
     }
 
-    func testAStepsPictureStaysInTheStepUnlessTheStepMadeIt() {
+    func testAStepsPictureStaysInTheStepUnlessTheStepMadeIt() async {
         let chat = makeChat()
         func step(_ id: String, _ title: String) -> AgentChatToolCall {
             var call = AgentChatToolCall(id: id, title: title, kind: "other", status: .completed)
@@ -135,6 +137,7 @@ final class AgentPaneMediaUnitTests: AereUnitTestCase {
         }
         chat.handle(.toolCallUpdate(step("1", "browser_act")))
         guard case .activity(let activity)? = chat.entries.last?.kind, case .file(let path)? = activity.tools.first?.media.first?.source else { return XCTFail("no step") }
+        await chat.media.writeAll()
         XCTAssertTrue(FileManager.default.fileExists(atPath: path), "the bytes went to a file")
         XCTAssertEqual(AgentPaneMediaDesk.items(of: activity.tools[0]), [item(path)])
         XCTAssertEqual(chat.entries.count, 1)
@@ -148,32 +151,64 @@ final class AgentPaneMediaUnitTests: AereUnitTestCase {
 
     // MARK: What may load
 
-    func testAWebAddressLoadsByItselfOnlyWhenTheAgentReadItOrItsHostTellsNobody() async {
-        let chat = makeChat()
-        let address = "https://shop.example.com/k.png?a=1&b=2"
-        func fetch(_ id: String, kind: String, output: String, detail: String? = nil) {
-            var call = AgentChatToolCall(id: id, title: "x", kind: kind, status: .completed)
-            call.output = output
-            call.detail = detail
-            chat.handle(.toolCallUpdate(call))
+    /// A step of the agent's own web tool, as the agent sends it.
+    private func fetch(_ address: String, _ output: String, kind: String = "fetch", question: String = "") -> AgentChatToolCall {
+        var call = AgentChatToolCall(id: UUID().uuidString, title: "Fetch " + address, kind: kind, status: .completed)
+        call.detail = String(data: try! JSONSerialization.data(withJSONObject: ["url": address, "prompt": question]), encoding: .utf8)
+        call.output = output
+        return call
+    }
+
+    func testAWebPictureLoadsByItselfOnlyWhenItsSiteWasReadAndItStoodThere() async {
+        let picture = URL(string: "https://img.shop-aere-test.com/k.png?a=1&b=2")!, page = "https://www.shop-aere-test.com/k"
+        func wasRead(_ calls: AgentChatToolCall...) -> Bool {
+            let chat = makeChat()
+            calls.forEach { chat.handle(.toolCallUpdate($0)) }
+            return chat.media.wasRead(picture)
         }
-        func wasRead() -> Bool { AgentPaneMediaDesk.wasRead(address, in: chat.entries, countsMessages: true) }
-        fetch("1", kind: "execute", output: address)
-        XCTAssertFalse(wasRead(), "a shell can print anything")
-        fetch("2", kind: "read", output: address)
-        XCTAssertFalse(wasRead(), "so can a file")
-        fetch("3", kind: "fetch", output: address + "&secret=1")
-        XCTAssertFalse(wasRead(), "another address that begins the same")
-        fetch("4", kind: "fetch", output: address, detail: address)
-        XCTAssertFalse(wasRead(), "it came from the agent's own question")
-        fetch("5", kind: "fetch", output: "<img src=\"https://shop.example.com/k.png?a=1&amp;b=2\">")
-        XCTAssertTrue(wasRead())
-        // Nobody was asked for anything yet.
-        let other = await makeChat().media.find(item("https://tracker.example.com/p.png?chat=secret"))
-        XCTAssertEqual(other, .link(URL(string: "https://tracker.example.com/p.png?chat=secret")!), ".example names are never asked for")
+        XCTAssertTrue(wasRead(fetch(page, "<img src=\"https://img.shop-aere-test.com/k.png?a=1&amp;b=2\">")))
+        XCTAssertTrue(wasRead(fetch(page, String(repeating: "x ", count: 4000) + "![k](https://img.shop-aere-test.com/k.png?a=1&b=2).")), "past what the chat keeps of a step")
+        XCTAssertTrue(wasRead(fetch(page, "{\"image\":\"https:\\/\\/img.shop-aere-test.com\\/k.png?a=1&b=2\"}")))
+        for kind in ["execute", "read", "search", "other"] {
+            XCTAssertFalse(wasRead(fetch(page, picture.absoluteString, kind: kind)), "\(kind): it can print anything")
+        }
+        XCTAssertFalse(wasRead(fetch(page, picture.absoluteString + "&chat=secret")), "another address that begins the same")
+        XCTAssertFalse(wasRead(fetch("https://forum-aere-test.com/", picture.absoluteString)), "a page of another site can offer a thousand to choose from")
+        XCTAssertFalse(wasRead(fetch("https://forum-aere-test.com/", picture.absoluteString, question: "Is it like \(page)?")), "a site in the question wasn't asked")
+        var running = fetch(page, picture.absoluteString)
+        running.status = .inProgress
+        XCTAssertFalse(wasRead(running))
         let unread = await makeChat().media.find(item("https://tracker.aere-test.com/p.png?chat=secret"))
         XCTAssertEqual(unread, .asks)
-        for host in ["camo.githubusercontent.com", "i0.wp.com", "images.weserv.nl", "wsrv.nl"] { XCTAssertFalse(AgentPaneMediaDesk.openHosts.contains(host), "fetches other addresses") }
+        let example = URL(string: "https://tracker.example/p.png")!
+        let never = await makeChat().media.find(item(example.absoluteString))
+        XCTAssertEqual(never, .link(example), "names that stand for no site are never asked for")
+    }
+
+    func testAHostsPicturesComeByThemselvesOnlyAFewTimes() async {
+        LinkSafety.setResolverForTests { _ in nil }
+        defer { LinkSafety.setResolverForTests(nil) }
+        let chat = makeChat()
+        let all = (0..<10).map { "https://img.shop-aere-test.com/\($0).png" }
+        chat.handle(.toolCallUpdate(fetch("https://shop-aere-test.com/", all.joined(separator: "\n"))))
+        var asked: [AgentPaneMediaFound] = []
+        for address in all { asked.append(await chat.media.find(item(address))) }
+        XCTAssertEqual(asked, Array(repeating: .offline, count: 8) + [.asks, .asks], "(there is no connection here)")
+        let again = await chat.media.find(item(all[0]))
+        XCTAssertEqual(again, .offline, "one that was asked for may be asked for again")
+        chat.media.allow(item(all[9]))
+        let pressed = await chat.media.find(item(all[8]))
+        XCTAssertEqual(pressed, .offline, "the person pressed one of them")
+    }
+
+    func testOpenHostsNeitherFetchForOthersNorCount() {
+        for address in ["https://m.media-amazon.com/images/I/1.jpg", "https://encrypted-tbn0.gstatic.com/images?q=tbn:x"] {
+            XCTAssertTrue(AgentPaneMediaDesk.isOpen(URL(string: address)!), address)
+        }
+        for address in ["https://camo.githubusercontent.com/x", "https://i0.wp.com/a.example/b.png", "https://wsrv.nl/?url=a", "https://images.unsplash.com/a", "https://i.imgur.com/a.png",
+                        "https://encrypted-tbn0.gstatic.com/faviconV2?url=https://a.example", "http://i.ytimg.com/a.jpg", "https://i.ytimg.com:8443/a.jpg", "https://i.ytimg.com.a.example/a.jpg"] {
+            XCTAssertFalse(AgentPaneMediaDesk.isOpen(URL(string: address)!), address)
+        }
     }
 
     func testThisMacsOwnNetworkIsNeverAsked() async {
@@ -208,11 +243,29 @@ final class AgentPaneMediaUnitTests: AereUnitTestCase {
         }
         let gone = await chat.media.find(item("nothing.png"))
         XCTAssertEqual(gone, .missing)
+        try png.write(to: folder.appendingPathComponent("50%25.png"))
+        let odd = await isFile("50%25.png")
+        XCTAssertTrue(odd, "a name with a percent sign in it")
+        // A tool's result can name any file, so that alone doesn't open it; a step that worked with it does.
+        var step = AgentChatToolCall(id: "1", title: "Look", kind: "other", status: .completed)
+        step.media = [AgentChatMedia(source: .file("/Library/Private/shown.png"), type: .png)]
+        chat.handle(.toolCallUpdate(step))
+        let named = await chat.media.find(item("/Library/Private/shown.png"))
+        XCTAssertEqual(named, .asks)
+        for bad in [AgentPaneMediaDesk.folder(of: chat.projectKey).path + "/../../x.png", AgentPaneMediaDesk.scheme + "../x.png", "/bin/ls"] {
+            XCTAssertNil(chat.media.knownSize(of: item(bad)), bad)
+        }
         let climbing = await chat.media.find(item(AgentPaneMediaDesk.scheme + "../x.png"))
         XCTAssertEqual(climbing, .missing)
         chat.media.allow(item("/Library/Private/secret.png"))
         let allowed = await chat.media.find(item("/Library/Private/secret.png"))
         XCTAssertEqual(allowed, .missing, "looked for once the person pressed it")
+    }
+
+    func testTheHomeFolderIsNotAChatsFolder() {
+        let home = URL(fileURLWithPath: "/Users/someone")
+        let all = ["/", "/Users", "/Users/someone", "/Users/someone/Documents", "/Users/someone/Documents/site", "/Volumes/Work"].map { URL(fileURLWithPath: $0) }
+        XCTAssertEqual(AgentPaneMediaPlaces.chatFolders(all, home: home).map(\.path), ["/Users/someone/Documents/site", "/Volumes/Work"])
     }
 
     // MARK: On screen
@@ -268,6 +321,22 @@ final class AgentPaneMediaUnitTests: AereUnitTestCase {
         XCTAssertNil(broken)
         let unfolding = await AgentPanePicture.read(bomb, .svg)
         XCTAssertNil(unfolding)
+    }
+
+    func testADrawingThatUnfoldsWithoutEndOrAsksForSomethingIsNotOpened() {
+        func isFine(_ inside: String) -> Bool {
+            AgentPaneVectorCheck.isFine(Data("<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\">\(inside)</svg>".utf8))
+        }
+        XCTAssertTrue(isFine("<defs><linearGradient id=\"a\"/><g id=\"b\"><path fill=\"url(#a)\"/></g></defs><use href=\"#b\"/><use xlink:href=\"#b\"/><a href=\"https://a.example\"/>"))
+        XCTAssertTrue(isFine("<style>.a{fill:url(#b)}</style><image href=\"data:image/png;base64,AA\"/>"))
+        XCTAssertFalse(isFine("<g id=\"a\"><use href=\"#a\"/></g>"), "it draws itself")
+        let levels = (1...9).map { level in "<g id=\"l\(level)\">" + String(repeating: "<use href=\"#l\(level - 1)\"/>", count: 10) + "</g>" }.joined()
+        XCTAssertFalse(isFine("<g id=\"l0\"><path/></g>" + levels), "a billion parts")
+        for asking in ["<image href=\"https://a.example/x.png\"/>", "<image xlink:href=\"file:///etc/x.png\"/>", "<use href=\"//a.example/x.svg#a\"/>", "<path fill=\"url(https://a.example/x)\"/>",
+                       "<style>@import 'https://a.example/x.css';</style>", "<style>.a{fill:url('https://a.example/x')}</style>"] {
+            XCTAssertFalse(isFine(asking), asking)
+        }
+        XCTAssertFalse(isFine(String(repeating: "<g>", count: 400) + String(repeating: "</g>", count: 400)))
     }
 
     func testThePlayersPageHoldsOnlyThePlayer() {

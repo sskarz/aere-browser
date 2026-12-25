@@ -98,7 +98,7 @@ nonisolated enum AgentPaneMediaText {
                 i = end
                 continue
             }
-            let opens = left > 0 && misses < 50 && (c == "!" || c == "[" && i + 1 < all.count && all[i + 1] == "!")
+            let opens = left > 0 && misses < 8 && (c == "!" || c == "[" && i + 1 < all.count && all[i + 1] == "!")
             if opens, let found = picture(all, at: i) ?? linkedPicture(all, at: i) {
                 items.append(found.item)
                 left -= 1

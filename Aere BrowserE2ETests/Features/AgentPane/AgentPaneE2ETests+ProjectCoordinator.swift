@@ -142,7 +142,7 @@ extension AgentPaneE2ETests {
         let coordinatorInstructions = ((coordinatorHello?["result"] as? [String: Any])?["instructions"] as? String) ?? ""
         // (2026-12-17, role probe) The role comes first: Codex shows only the start of a server's instructions.
         XCTAssertTrue(coordinatorInstructions.hasPrefix(ProjectMCPTools.coordinatorRole), coordinatorInstructions)
-        XCTAssertTrue(coordinatorInstructions.hasSuffix(AgentMCPServer.instructions), "the browser part follows the role")
+        XCTAssertTrue(coordinatorInstructions.hasSuffix(AgentMCPServer.instructions + "\n\n" + AgentMCPServer.chatShows), "the browser part and what a chat shows follow the role")
         XCTAssertTrue(coordinatorInstructions.contains("one per independent part"))
         let names = await projectToolNames(mcp)
         let startTool = await projectRequest(mcp, "tools/list")

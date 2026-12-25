@@ -10,6 +10,7 @@
 
 import AereAgentKit
 import AppKit
+import ImageIO
 import Quartz
 import UniformTypeIdentifiers
 
@@ -115,7 +116,7 @@ final class AgentPaneMediaView: FlippedView {
             watch(NSView.boundsDidChangeNotification, clip) { $0.loadWhatIsNear() }
         }
         watch(NSWindow.didChangeOcclusionStateNotification, window) { $0.loadWhatIsNear() }
-        if let desk { watch(AgentPaneMediaDesk.didAllowNotification, desk) { view in view.tiles.forEach { $0.tryAgain(ifAsking: true) } } }
+        if let desk { watch(AgentPaneMediaDesk.didAllowNotification, desk) { view in view.tiles.forEach { $0.lookAgain() } } }
         tiles.forEach { $0.desk = desk }
         loadWhatIsNear()
     }
@@ -144,7 +145,7 @@ extension AgentPaneTranscriptView {
     /// The row that holds `view` has another height: the end stays in view, or else what the person reads.
     func rowGrew(with view: NSView) {
         guard let index = rows.firstIndex(where: { view.isDescendant(of: $0) }) else { return }
-        remeasure(index)
+        remeasure(index, from: view.convert(view.bounds, to: documentView).minY)
     }
 }
 
@@ -180,7 +181,7 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
         setAccessibilityElement(true)
         if let desk, kind == .picture {
             knownSize = desk.knownSize(of: item)
-            if let ready = desk.pictures.object(forKey: item.target as NSString) { picture = ready; face.show(ready) }
+            if let ready = desk.drawn(item) { picture = ready; face.show(ready) }
         }
         describe()
     }
@@ -200,8 +201,8 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
 
     // MARK: Loading
 
-    func load() {
-        guard found == nil, loading == nil else { return }
+    func load(again: Bool = false) {
+        guard found == nil || again, loading == nil else { return }
         loading = Task { [weak self, item, desk] in
             // (No desk, another Mac's chat: its files aren't here, and nothing is asked of the web for it.)
             guard let desk else {
@@ -211,13 +212,7 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
             }
             let found = await desk.find(item)
             var picture: AgentPanePicture?
-            if case .file(let file, let type) = found, type.kind != .audio {
-                picture = desk.pictures.object(forKey: item.target as NSString)
-                if picture == nil {
-                    picture = await Task.detached(priority: .userInitiated) { await AgentPanePicture.read(file, type) }.value
-                    if let picture { desk.pictures.setObject(picture, forKey: item.target as NSString, cost: picture.cost) }
-                }
-            }
+            if case .file(let file, let type) = found, type.kind != .audio { picture = await desk.picture(of: item, in: file, type) }
             guard let self else { return }
             self.loading = nil
             // (A file with a picture's name that is none.)
@@ -227,6 +222,7 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
     }
 
     private func take(_ found: AgentPaneMediaFound, _ picture: AgentPanePicture?) {
+        if found == self.found, picture == nil { return }
         let before = shape
         let isNew = picture != nil && self.picture == nil
         self.found = found
@@ -243,8 +239,10 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
         moveIfSeen()
     }
 
-    func tryAgain(ifAsking: Bool = false) {
-        if ifAsking, found != .asks { return }
+    /// The person pressed another picture of the chat, or a step ended. (It stays as it is until there is something new.)
+    func lookAgain() { if found == .asks || found == .missing && webAddress == nil { load(again: true) } }
+
+    private func tryAgain() {
         guard loading == nil else { return }
         wasLine = true
         found = nil
@@ -265,10 +263,12 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
     override func activate(byPointer pointer: Bool) {
         if let link = item.link.flatMap(AgentPaneMediaDesk.webAddress), found != .asks { onOpenLink?(link); return }
         switch found {
-        case .asks: desk?.allow(item)
+        case .asks:
+            tryAgain()
+            desk?.allow(item)
         case .offline: tryAgain()
         case .link(let url): onOpenLink?(url)
-        case .missing: if let url = webAddress { onOpenLink?(url) }
+        case .missing: if let url = webAddress { onOpenLink?(url) } else { tryAgain() }
         case .web(let url, let type):
             if cantPlay { onOpenLink?(url) } else { play(url, type) }
         case .file(let file, let type):
@@ -284,14 +284,14 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
     private func play(_ source: URL, _ type: AgentMediaType) {
         guard player == nil else { return }
         let player = AgentPaneMediaPlayer(source, type: type, dark: AereTheme.Swatch.isDark(effectiveAppearance))
-        player.onStop = { [weak self] in
-            self?.player = nil
-            self?.setAccessibilityElement(true)
-            self?.needsDisplay = true
+        player.onStop = { [weak self, weak player] in
+            guard let self, self.player === player else { return }
+            self.player = nil
+            self.setAccessibilityElement(true)
+            self.needsDisplay = true
         }
         player.onFailure = { [weak self] in
             guard let self else { return }
-            self.player = nil
             self.cantPlay = true
             self.onShapeChange?()
             self.describe()
@@ -305,6 +305,14 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
     }
 
     // MARK: Quick Look
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        // (The panel doesn't keep its source: it would ask a tile that is gone.)
+        guard newWindow == nil, QLPreviewPanel.sharedPreviewPanelExists(), let panel = QLPreviewPanel.shared(), panel.dataSource === self else { return }
+        endPreviewPanelControl(panel)
+        panel.orderOut(nil)
+    }
 
     private var file: URL? { if case .file(let url, _) = found { url } else { nil } }
 
