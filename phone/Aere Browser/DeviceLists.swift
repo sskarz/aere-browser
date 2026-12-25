@@ -54,7 +54,8 @@ private struct DeviceList: View {
                         .transition(.asymmetric(insertion: .opacity, removal: .identity))
                     }
                 }
-                .padding(.leading, 20)
+                // Clear of the line, however large the text.
+                .padding(.leading, 6 + side / 2)
                 .background(alignment: .leading) {
                     PenDrawing(data: "M3 0C1 20 5 35 3 52C1 69 2 82 3 100", box: CGSize(width: 6, height: 100), fills: true)
                         .stroke(Color.ink.opacity(0.45), style: .init(lineWidth: 2, lineCap: .round))
