@@ -209,6 +209,10 @@ public final class PhoneLink: Identifiable {
         var isName: Bool { if case .rename = what { true } else { false } }
     }
     @ObservationIgnored private var editCount = 0
+    /// That Mac lets a phone open what its agents made.
+    public private(set) var showsArtifacts = false
+    @ObservationIgnored public private(set) lazy var artifacts = PhoneArtifacts(self)
+    @ObservationIgnored private var artifactAsks: [String: (chat: UUID, answer: CheckedContinuation<RemoteArtifact?, Never>)] = [:]
     var second: Double { world.second }
     /// (PhoneNotes.swift) That Mac's notes can be read and changed from here.
     public private(set) var keepsNotes = false
@@ -538,7 +542,10 @@ public final class PhoneLink: Identifiable {
             if meeting != nil { meet(host) } else if !isAdded { register() }
             // Earlier entries that didn't come are only sent with all of it.
             for key in watching.keys { ask(.watch(chat: key, have: fetching.contains(key) ? nil : chats[key]?.mark, most: most[key])) }
-            for key in watching.keys { media.lookAgain(key) }
+            for key in watching.keys {
+                media.lookAgain(key)
+                artifacts.lookAgain(key)
+            }
             sendWaitingPresses()
             if digits == nil || isAdded { beat() }
         }
@@ -753,6 +760,7 @@ public final class PhoneLink: Identifiable {
             mac.agents = new.agents
             looksForAgents = new.looksForAgents ?? false
             if showsMedia != (new.showsMedia == true) { showsMedia = new.showsMedia == true }
+            if showsArtifacts != (new.showsArtifacts == true) { showsArtifacts = new.showsArtifacts == true }
             mac.options = new.takesPicks == true ? mac.options ?? [:] : nil
             mac.usage = new.saysUsage == true ? mac.usage ?? [:] : nil
             // The page was opened before that Mac said that it can.
@@ -818,6 +826,8 @@ public final class PhoneLink: Identifiable {
         case .media(let id, let one): mediaAsks.removeValue(forKey: id)?.answer.resume(returning: one)
         case .file(let id, let state): fileAsks.removeValue(forKey: id)?.resume(returning: state)
         case .mediaChanged(let chat): media.changed(chat)
+        case .artifact(let id, let one): artifactAsks.removeValue(forKey: id)?.answer.resume(returning: one)
+        case .artifactChanged(let id): artifacts.changed(id)
         // For Macs only.
         case .port, .browse, .stopBrowsing, .browsingDone, .browsingOpen, .pong: break
         case .ended(let why): if meeting?.isLeaving == true { comeBack() } else { stop(.init(why)) }
@@ -851,6 +861,11 @@ public final class PhoneLink: Identifiable {
         media.leaves(chat)
         for (id, one) in mediaAsks where one.chat == chat {
             mediaAsks[id] = nil
+            one.answer.resume(returning: nil)
+        }
+        artifacts.leaves(chat)
+        for (id, one) in artifactAsks where one.chat == chat {
+            artifactAsks[id] = nil
             one.answer.resume(returning: nil)
         }
         ask(.unwatch(chat: chat))
@@ -952,12 +967,27 @@ public final class PhoneLink: Identifiable {
     }
 
     private func endLookings() {
-        let waiting = lookings.values, settings = settingsAsks.values, media = mediaAsks.values, files = fileAsks.values
-        (lookings, settingsAsks, mediaAsks, fileAsks) = ([:], [:], [:], [:])
+        let waiting = lookings.values, settings = settingsAsks.values, media = mediaAsks.values, files = fileAsks.values, made = artifactAsks.values
+        (lookings, settingsAsks, mediaAsks, fileAsks, artifactAsks) = ([:], [:], [:], [:], [:])
         waiting.forEach { $0.resume(returning: nil) }
         settings.forEach { $0.resume(returning: nil) }
         media.forEach { $0.answer.resume(returning: nil) }
         files.forEach { $0.resume(returning: nil) }
+        made.forEach { $0.answer.resume(returning: nil) }
+    }
+
+    /// Nil: no answer, or nobody looks at that chat any more.
+    func artifact(_ one: RemoteArtifactAsk, in chat: UUID) async -> RemoteArtifact? {
+        guard isOn, isWatching(chat) else { return nil }
+        let id = UUID().uuidString, seconds = 120 * world.second
+        return await withCheckedContinuation { continuation in
+            artifactAsks[id] = (chat, continuation)
+            ask(.artifact(id: id, chat: chat, one))
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(seconds))
+                self?.artifactAsks.removeValue(forKey: id)?.answer.resume(returning: nil)
+            }
+        }
     }
 
     /// Nil: no answer. (That Mac may have to ask a slow website first.)
@@ -1013,7 +1043,7 @@ public final class PhoneLink: Identifiable {
     }
 
     /// A thread's work is merged into the branch it was shown with (`RemoteThread.merge`). Nothing is shown before it is done.
-    public func bringIn(_ chat: UUID, into branch: String) async -> String? { await press { .edit(id: $0, chat: chat, .bringIn(into: branch)) } }
+    public func bringIn(_ chat: UUID, _ merge: RemoteMerge) async -> String? { await press { .edit(id: $0, chat: chat, .bringIn(into: merge.into, commit: merge.commit)) } }
 
     /// What to ask a thread for whose work doesn't fit yet goes in front of what is in its box: it is the person who sends it.
     public func suggest(_ words: String, project: UUID, chat: UUID) {

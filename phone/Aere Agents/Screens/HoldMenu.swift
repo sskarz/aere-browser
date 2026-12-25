@@ -368,7 +368,7 @@ extension AppModel {
         }
         let commits = merge.commits == 1 ? "1 commit" : "\(merge.commits) commits"
         return HoldAct(name: "Bring In", icon: .twig, question: "Merge \(commits) into \(merge.into) on \(link.name)?", isMild: true, works: {
-            let problem = await link.bringIn(thread.id, into: merge.into)
+            let problem = await link.bringIn(thread.id, merge)
             if let problem { self.editProblem = problem }
             return problem == nil
         }) {}
@@ -444,10 +444,24 @@ extension AppModel {
     }
 
     /// iOS's own sheet. (A `ShareLink` would go with the card it is in.)
-    private func share(_ text: String) {
+    private func share(_ text: String) { share([text]) }
+
+    /// As a file of that name, which is there until the sheet is gone. False: it can't be written.
+    func share(_ data: Data, named name: String) -> Bool {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("shared-" + UUID().uuidString, isDirectory: true), file = folder.appendingPathComponent(name)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try data.write(to: file)
+        } catch { return false }
+        share([file]) { try? FileManager.default.removeItem(at: folder) }
+        return true
+    }
+
+    private func share(_ items: [Any], done: @escaping () -> Void = {}) {
         let window = UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
-        guard let root = window?.rootViewController else { return }
-        let sheet = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+        guard let root = window?.rootViewController else { return done() }
+        let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        sheet.completionWithItemsHandler = { _, _, _, _ in done() }
         sheet.popoverPresentationController?.sourceView = root.view
         // (VoiceOver has no finger there.)
         let from = held?.finger ?? CGPoint(x: root.view.bounds.midX, y: root.view.bounds.midY)

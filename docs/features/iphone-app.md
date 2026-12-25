@@ -147,7 +147,7 @@ And in the app:
   decides about the folder: one its own list shows a phone (`RemoteFolderLook.isOffered`: in the home folder wherever links lead, nothing hidden, no app's own), or one used there
   already. The phone picks the project's id, so that one asked for twice is made once.
 - **Bringing a thread's work in** (`RemoteThread.merge`, `RemoteChatEdit.bringIn`): once git says that a thread's branch fits, its menu has Bring In, as on the Mac. The phone says how
-  many commits go into which branch, and the Mac merges only while the folder is still on that one (`ProjectThreadMerge`). Where it doesn't fit, Fix Conflicts puts the words
+  many commits go into which branch, and the Mac merges only that: the folder is still on the branch, and the thread did nothing since (`ProjectThreadMerge`). Where it doesn't fit, Fix Conflicts puts the words
   that ask for it into the thread's box; the person sends them.
 - **A project's menu** (press and hold it, or its name over its chat): Rename, Mute, Settings, Archive (`RemoteProjectChange`, `RemoteHostProjectSettings`). Settings has the
   instructions its new chats start with and the models of its coordinator and threads, as in the Context tab. Instructions that were changed on the Mac meanwhile aren't
@@ -175,6 +175,7 @@ And in the app:
   (the Mac refuses at once), another machine at the address, Aere closed.
 - **A long file's change** travels as the lines that change with three around them (`AgentChatDiff.fitting`), so it isn't cut and can be allowed.
 - **Links in a chat** (web and mail, nothing else) open the way iOS opens any. The app takes no links itself, so nothing from outside can put something into it.
+- **What the agents made** opens from its card in the chat, beside a project's chat where there is room (`ArtifactScreen`): [how](artifacts.md#on-the-iphone).
 - **Aere's cards** come as JSON of the Mac app's own type; `RemoteCard` reads the kinds a phone draws, and the words stand in for
   any other.
 

@@ -107,6 +107,9 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     /// One of the pictures, videos and sounds of a chat this device looks at. Answered once with `RemoteEvent.media`, never sent again by
     /// itself. Only where `RemoteProjects.showsMedia` is said.
     case media(id: String, chat: UUID, RemoteMediaAsk)
+    /// (A phone) Something an agent made, that a card in a chat this device looks at names. Answered once with `RemoteEvent.artifact`. Only
+    /// where `RemoteProjects.showsArtifacts` is said.
+    case artifact(id: String, chat: UUID, RemoteArtifactAsk)
     /// (A phone) A part of a file for its next message. Answered with `RemoteEvent.file`. Only where `RemoteProjects.takesFiles` is said.
     case file(id: String, RemoteFilePart)
     /// A chat of its own there, outside projects. `chat`: its key, made here, so that it is made once and can be opened at once.
@@ -159,7 +162,7 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
         case .send(let id, _, _, _, _), .stop(let id, _), .answer(let id, _, _, _, _), .card(let id, _, _, _, _), .move(let id, _, _, _),
              .register(let id, _), .project(let id, _), .newChat(let id, _, _, _, _, _, _, _), .option(let id, _, _, _), .edit(let id, _, _), .queue(let id, _, _, _, _), .alerts(let id, _, _), .tryAlert(let id),
              .changeNote(let id, _): id
-        case .watch, .unwatch, .seen, .folders, .projectSettings, .media, .file, .usage, .notes, .note, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: nil
+        case .watch, .unwatch, .seen, .folders, .projectSettings, .media, .artifact, .file, .usage, .notes, .note, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: nil
         }
     }
 }
@@ -214,8 +217,8 @@ nonisolated public enum RemoteChatEdit: Codable, Equatable, Sendable {
     case close
     /// For good. What nobody committed in its own copy is kept on that Mac, as when it is deleted there.
     case delete
-    /// (A thread with `RemoteThread.merge`) Its branch is merged into `into`, the one its folder is on, as the person was shown.
-    case bringIn(into: String)
+    /// (A thread with `RemoteThread.merge`) Its work up to `commit` is merged into `into`, the branch its folder is on: what the person was shown.
+    case bringIn(into: String, commit: String)
 }
 
 /// What a thread did in its own copy, and whether it fits into the project's folder.
@@ -223,11 +226,14 @@ nonisolated public struct RemoteMerge: Codable, Equatable, Sendable {
     /// The branch the folder is on.
     public var into: String
     public var commits: Int
+    /// The last of them.
+    public var commit: String
     /// It doesn't fit yet: what to ask the thread for. Nil: it does.
     public var asks: String?
-    public init(into: String, commits: Int, asks: String? = nil) {
+    public init(into: String, commits: Int, commit: String, asks: String? = nil) {
         self.into = into
         self.commits = commits
+        self.commit = commit
         self.asks = asks
     }
 }
@@ -386,6 +392,9 @@ nonisolated public enum RemoteEvent: Codable, Equatable, Sendable {
     /// Nil: that project isn't open there any more.
     case projectSettings(id: String, RemoteProjectSettings?)
     case media(id: String, RemoteMedia)
+    case artifact(id: String, RemoteArtifact)
+    /// (To a phone) One it asked about has another version, name or picture now, or is deleted or back.
+    case artifactChanged(UUID)
     case file(id: String, RemoteFileState)
     /// (To a phone) What this chat's pictures wait for may have changed: one was pressed there or on another device, or a step made a file.
     case mediaChanged(chat: UUID)
@@ -513,6 +522,8 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     public var changesProjects: Bool?
     /// A phone gets the pictures, videos and sounds of a chat (`RemoteRequest.media`).
     public var showsMedia: Bool?
+    /// A phone can open what the agents made (`RemoteRequest.artifact`).
+    public var showsArtifacts: Bool?
     /// It says to a phone what its agents say about their usage (`RemoteUsage`).
     public var saysUsage: Bool?
     /// A phone can read and change what its agents remember across chats (`RemoteNotes`).
@@ -521,7 +532,9 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     public var switchesAgents: Bool?
     public init(_ projects: [RemoteProject], opensPorts: Bool? = nil, agents: [RemoteAgent]? = nil, linuxProgram: String? = nil, looksForAgents: Bool? = nil,
                 about: RemoteAbout? = nil, chats: [RemoteThread]? = nil, addresses: [String]? = nil, takesPicks: Bool? = nil, showsMedia: Bool? = nil, saysUsage: Bool? = nil,
-                keepsNotes: Bool? = nil, switchesAgents: Bool? = nil, takesEdits: Bool? = nil, takesFiles: Bool? = nil, startsThreads: Bool? = nil, makesProjects: Bool? = nil, changesProjects: Bool? = nil) {
+                keepsNotes: Bool? = nil, switchesAgents: Bool? = nil, takesEdits: Bool? = nil, takesFiles: Bool? = nil, startsThreads: Bool? = nil, makesProjects: Bool? = nil, changesProjects: Bool? = nil,
+                showsArtifacts: Bool? = nil) {
+        self.showsArtifacts = showsArtifacts
         self.changesProjects = changesProjects
         self.startsThreads = startsThreads
         self.makesProjects = makesProjects

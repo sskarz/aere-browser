@@ -37,6 +37,34 @@ nonisolated public struct RemoteCard: Decodable, Equatable, Sendable, Identifiab
         public var line: String { isSkipped ? "Skipped" : words.isEmpty ? "Answered (not shown)" : words.joined(separator: ", ") }
     }
 
+    /// Something an agent made (`RemoteArtifact`).
+    public struct Artifact: Decodable, Equatable, Sendable {
+        /// "making", "saved", "updated" or "refused".
+        public var state: String
+        /// Nil: it isn't there, or not yet.
+        public var artifact: UUID?
+        /// Then. It may have been renamed since.
+        public var title: String
+        public var kind: String?
+        public var version: Int
+        /// Who made it ("t3").
+        public var by: String
+        /// What changed.
+        public var note: String
+        /// The coordinator's card of something a thread made.
+        public var isFromThread: Bool
+        public init(state: String, artifact: UUID?, title: String, kind: String?, version: Int = 1, by: String = "", note: String = "", isFromThread: Bool = false) {
+            self.state = state
+            self.artifact = artifact
+            self.title = title
+            self.kind = kind
+            self.version = version
+            self.by = by
+            self.note = note
+            self.isFromThread = isFromThread
+        }
+    }
+
     public enum Kind: Equatable, Sendable {
         case started(thread: UUID, label: String, title: String)
         /// A thread's report, or (`how`) its last words when it ended without one.
@@ -46,6 +74,7 @@ nonisolated public struct RemoteCard: Decodable, Equatable, Sendable, Identifiab
         case question(thread: UUID, title: String, question: AgentChatQuestion, answer: String?)
         case plan([Step])
         case answered([Answered])
+        case artifact(Artifact)
         case other
     }
 
@@ -92,6 +121,7 @@ nonisolated public struct RemoteCard: Decodable, Equatable, Sendable, Identifiab
             return .question(thread: try part("thread"), title: try part("threadTitle"), question: try part("question"), answer: try maybe("answer"))
         case "plan": return .plan(try part("items"))
         case "answered": return .answered(try part("answers"))
+        case "artifact": return .artifact(try part("_0"))
         default: return .other
         }
     }

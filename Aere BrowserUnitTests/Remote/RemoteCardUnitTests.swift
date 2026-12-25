@@ -38,6 +38,11 @@ final class RemoteCardUnitTests: XCTestCase {
                        .plan([.init(title: "Photos", task: "Make them small", started: "t3"), .init(title: "Text", task: "Shorter", started: nil)]))
         XCTAssertEqual(try read(.answered(agent: "Claude", answers: [.init(topic: "Size", words: ["Small"], isSkipped: false)])),
                        .answered([.init(topic: "Size", words: ["Small"], isSkipped: false)]))
+        for state in [ArtifactCard.State.making, .saved, .updated, .refused] {
+            let artifact = state == .saved || state == .updated ? thread : nil
+            XCTAssertEqual(try read(.artifact(ArtifactCard(state: state, artifact: artifact, title: "Plan", kind: .page, version: 2, by: "t3", note: "Shorter", isFromThread: true))),
+                           .artifact(.init(state: state.rawValue, artifact: artifact, title: "Plan", kind: "page", version: 2, by: "t3", note: "Shorter", isFromThread: true)))
+        }
     }
 
     /// The entry's words stand in for these.

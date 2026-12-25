@@ -361,7 +361,7 @@ public final class PhoneMedia {
     private weak var link: PhoneLink?
     private var files: [PhoneMediaItem] = []
     /// A few are asked for at once, so that what is said comes through. The one asked last goes first: it is nearest to the reader.
-    private final class Lane {
+    @MainActor final class Lane {
         var places: Int
         var waiting: [CheckedContinuation<Void, Never>] = []
         init(_ places: Int) { self.places = places }

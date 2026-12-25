@@ -164,7 +164,8 @@ public final class PhoneDemo: @unchecked Sendable {
             trip: chat(trip, RemoteWire.noProject, "A weekend in Porto", status: "ready", [
                 entry(1, "user", "Plan two days in Porto, mostly on foot, with one rainy afternoon."),
                 activity(2, "Searched the web", "Read 5 pages"),
-                entry(3, "agent", "**Saturday:** Ribeira in the morning, then over the bridge to Gaia.\n\n![The bridge](\(PhoneDemoPictures.bridge))\n\n**Sunday:** Foz by the sea. If it rains, the Soares dos Reis museum is open until 18:00.\n\n![The museum\u{2019}s garden](\(PhoneDemoPictures.garden))"),
+                PhoneDemoArtifact.card(3),
+                entry(4, "agent", "**Saturday:** Ribeira in the morning, then over the bridge to Gaia.\n\n![The bridge](\(PhoneDemoPictures.bridge))\n\n**Sunday:** Foz by the sea. If it rains, the Soares dos Reis museum is open until 18:00.\n\n![The museum\u{2019}s garden](\(PhoneDemoPictures.garden))"),
             ]),
             taxes: inFolder("~/Documents/Receipts", chat(taxes, RemoteWire.noProject, "Sort the receipts folder", status: "ready", [
                 entry(1, "user", "Name the receipts in Downloads by date and shop."),
@@ -187,7 +188,7 @@ public final class PhoneDemo: @unchecked Sendable {
             var row = RemoteThread(id: id, label: label, title: names[id] ?? title, agent: "claude", agentName: "Claude Code",
                                 group: resolved.contains(id) ? "resolved" : chat.state.ask != nil ? "needsYou" : isWorking ? "working" : rests,
                                 line: line, since: start.addingTimeInterval(-60 * minutes), question: chat.state.ask.map { "\(id.uuidString)|\($0.id)" })
-            if id == Self.t3, !isBroughtIn, !isWorking { row.merge = RemoteMerge(into: "main", commits: 2) }
+            if id == Self.t3, !isBroughtIn, !isWorking { row.merge = RemoteMerge(into: "main", commits: 2, commit: "2f1c") }
             return row
         }
         func project(_ id: UUID, _ name: String, _ icon: String, _ folder: String, _ lead: RemoteThread?, _ threads: [RemoteThread?] = []) -> RemoteProject {
@@ -211,7 +212,7 @@ public final class PhoneDemo: @unchecked Sendable {
             guard let state = streams[one.id]?.chat.state, var row = thread(one.id, state.title, minutes: 0) else { return nil }
             (row.agent, row.agentName, row.since) = (state.agent, state.agentName, one.since)
             return row
-        }, takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true, startsThreads: true, makesProjects: true, changesProjects: true)
+        }, takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true, startsThreads: true, makesProjects: true, changesProjects: true, showsArtifacts: true)
     }
 
     // MARK: Notes
@@ -322,6 +323,7 @@ public final class PhoneDemo: @unchecked Sendable {
             let answer = sent(ask) ?? PhoneDemoPictures.answer(ask, isPressed: pressed.contains(ask.target))
             // As long as a website takes.
             queue.asyncAfter(deadline: .now() + (ask.press == nil ? 0 : 0.8)) { [weak self] in self?.line?.send(.media(id: id, answer)) }
+        case .artifact(let id, _, let ask): line?.send(.artifact(id: id, PhoneDemoArtifact.answer(ask)))
         case .file(let id, let part):
             var one = files[part.file] ?? (part.name, Data())
             if part.from == one.data.count { one.data.append(part.data) }

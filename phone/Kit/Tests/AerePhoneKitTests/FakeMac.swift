@@ -36,6 +36,10 @@ final class FakeMac: @unchecked Sendable {
         var startsThreads: Bool? = nil
         var makesProjects: Bool? = nil
         var changesProjects: Bool? = nil
+        var showsArtifacts: Bool? = nil
+        /// What it says of an artifact, and the files of each version ("3/index.html").
+        var artifacts: [UUID: RemoteArtifact] = [:]
+        var artifactFiles: [String: (type: String, data: Data)] = [:]
         var settings: RemoteProjectSettings? = nil
         /// What came of each file.
         var files: [UUID: Data] = [:]
@@ -124,6 +128,16 @@ final class FakeMac: @unchecked Sendable {
                     one.part = .init(from: part.from, total: all.count, mark: kept.mark + (part.of == .small ? "s" : ""), type: one.mediaType ?? .jpeg, data: Data(all.dropFirst(part.from).prefix(kept.partBytes)))
                 }
                 if !kept.isMute { line.send(.media(id: id, one)) }
+            case .artifact(let id, _, let ask):
+                var one = kept.artifacts[ask.artifact] ?? RemoteArtifact(.missing)
+                if let part = ask.part {
+                    one = RemoteArtifact(.missing)
+                    if let file = kept.artifactFiles["\(part.version)/\(part.file)"] {
+                        one = RemoteArtifact(.here)
+                        one.part = .init(from: part.from, total: file.data.count, type: file.type, data: Data(file.data.dropFirst(part.from).prefix(kept.partBytes)))
+                    }
+                }
+                if !kept.isMute { line.send(.artifact(id: id, one)) }
             case .file(let id, let part):
                 var one = kept.files[part.file] ?? Data()
                 if part.from == one.count { one.append(part.data) }
@@ -200,7 +214,7 @@ final class FakeMac: @unchecked Sendable {
                     device = id
                     say(.line(RemoteWire.line(RemoteGreeting.welcome(app: "1"))))
                     send(.projects(RemoteProjects(mac.kept.projects, agents: mac.kept.agents, chats: mac.kept.plain, takesPicks: mac.kept.options == nil ? nil : true, showsMedia: true, saysUsage: mac.kept.usage == nil ? nil : true,
-                                                   keepsNotes: mac.kept.notes == nil ? nil : true, switchesAgents: mac.kept.switchesAgents, takesEdits: mac.kept.takesEdits, takesFiles: mac.kept.takesFiles, startsThreads: mac.kept.startsThreads, makesProjects: mac.kept.makesProjects, changesProjects: mac.kept.changesProjects)))
+                                                   keepsNotes: mac.kept.notes == nil ? nil : true, switchesAgents: mac.kept.switchesAgents, takesEdits: mac.kept.takesEdits, takesFiles: mac.kept.takesFiles, startsThreads: mac.kept.startsThreads, makesProjects: mac.kept.makesProjects, changesProjects: mac.kept.changesProjects, showsArtifacts: mac.kept.showsArtifacts)))
                     for (agent, options) in mac.kept.options ?? [:] { send(.options(RemoteOptions(agent: agent, options: options))) }
                     mac.kept.offer.map { send(.alerts($0)) }
                 }

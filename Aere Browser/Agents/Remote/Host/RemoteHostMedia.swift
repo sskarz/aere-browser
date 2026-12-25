@@ -87,7 +87,7 @@ final class RemoteHostMedia {
     private func makeRoom(for chat: UUID) { if named.count >= 32, named[chat] == nil { (named, read) = ([:], [:]) } }
 
     /// The chat is being opened, so what it names isn't here yet.
-    private static func isComing(_ chat: UUID) -> Bool {
+    static func isComing(_ chat: UUID) -> Bool {
         switch RemoteHostChats.find(chat) {
         case .asleep: true
         case .live(let chat): chat.phase == .starting

@@ -2318,6 +2318,86 @@ extension AgentPaneE2ETests {
         guard case .file = here else { return XCTFail("a press there counts here: \(here)") }
     }
 
+    /// (iPhone, 2026-12-25) A phone opens what the agents made: each file as the view here gets it, of the artifacts a chat's cards name and no others.
+    func testThePhoneOpensWhatAnAgentMade() async throws {
+        let storage = FileManager.default.temporaryDirectory.appendingPathComponent("aere-artifacts-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true)
+        AereArtifacts.resetForTests()
+        AereArtifacts.storageOverride = storage
+        addTeardownBlock { @MainActor in
+            AereArtifacts.resetForTests()
+            AereArtifacts.storageOverride = nil
+            try? FileManager.default.removeItem(at: storage)
+        }
+        let (_, _, _, _, coordinator, _) = try await machinesRig()
+        let key = coordinator.projectKey, maker = try XCTUnwrap(ArtifactMCPTools.maker(of: coordinator))
+        func make(_ title: String, _ kind: ArtifactKind, _ content: String) async throws -> AereArtifact {
+            try await AereArtifacts.create(title: title, kind: kind, summary: "", payload: ArtifactFiles.payload(content: content, kind: kind), by: maker)
+        }
+        let long = "<!doctype html><h1>Garden</h1>" + String(repeating: "<p>Beds and paths.</p>", count: 20_000)
+        let page = try await make("Garden plan", .page, long), doc = try await make("Seeds", .doc, "# Seeds\n\n<script>x()</script>"), other = try await make("Not in a chat", .page, "<p>x</p>")
+        for one in [page, doc] {
+            ArtifactCardTicket(coordinator, tool: "create_artifact", arguments: ["title": one.title], card: ArtifactCard(state: .making, title: one.title, kind: one.kind)).saved(one, version: 1, isUpdate: false, note: "")
+        }
+
+        let phone = try await allowedPhone()
+        XCTAssertEqual(phone.projects.last?.showsArtifacts, true)
+        func ask(_ artifact: UUID, _ file: String? = nil, version: Int = 1, from: Int = 0) async -> RemoteArtifact? {
+            let id = UUID().uuidString
+            phone.ask(.artifact(id: id, chat: key, RemoteArtifactAsk(artifact, part: file.map { .init(version: version, file: $0, from: from) })))
+            func answer() -> RemoteArtifact? { phone.events.lazy.compactMap { if case .artifact(id, let one) = $0 { one } else { nil } }.first }
+            _ = await waitUntil(timeout: 10, pollIntervalMilliseconds: 20) { answer() != nil }
+            return answer()
+        }
+        let early = await ask(page.id)
+        XCTAssertEqual(early?.state, .later, "only of a chat it looks at")
+        phone.ask(.watch(chat: key, have: nil, most: nil))
+        _ = await waitUntil(timeout: 5) { phone.chat != nil }
+        let cards = try XCTUnwrap(phone.chat).entries.compactMap(RemoteCard.init).compactMap { if case .artifact(let one) = $0.kind { one } else { nil } }
+        XCTAssertEqual(cards.map(\.artifact), [page.id, doc.id])
+
+        let about = await ask(page.id)
+        XCTAssertEqual([about?.title, about?.kind, about?.view, about?.file], ["Garden plan", "page", "index.html", "index.html"])
+        XCTAssertEqual(about?.version, 1)
+        XCTAssertEqual(about?.isAlone, true)
+        var whole = Data()
+        while true {
+            let answer = await ask(page.id, "index.html", from: whole.count), part = try XCTUnwrap(answer?.part)
+            XCTAssertLessThanOrEqual(part.data.count, RemoteWire.maxPartBytes)
+            whole.append(part.data)
+            guard whole.count < part.total, !part.data.isEmpty else { break }
+        }
+        XCTAssertEqual(whole, ArtifactSchemeHandler.withCSPMeta(Data(long.utf8)), "with the rules in it")
+        let shown = await ask(doc.id), name = try XCTUnwrap(shown?.view), view = await ask(doc.id, name), html = String(decoding: view?.part?.data ?? Data(), as: UTF8.self)
+        XCTAssertTrue(html.contains("Content-Security-Policy") && html.contains("&lt;script&gt;") && !html.contains("<script>x()"), html)
+        for file in [ArtifactRules.kitName, ArtifactRender.scriptFile, ArtifactRules.mermaidFile] {
+            let own = await ask(doc.id, file)
+            XCTAssertGreaterThan(own?.part?.total ?? 0, 100, file)
+        }
+
+        // Nothing else, however it is asked for.
+        for (artifact, file, version) in [(other.id, "index.html", 1), (page.id, "../../\(other.id.uuidString.lowercased())/v1/index.html", 1), (page.id, "/etc/hosts", 1), (page.id, "index.html", 2), (UUID(), "index.html", 1)] {
+            let found = await ask(artifact, file, version: version)
+            XCTAssertEqual(found?.state, .missing, file)
+            XCTAssertNil(found?.part)
+        }
+        let unnamed = await ask(other.id)
+        XCTAssertEqual(unnamed?.state, .missing)
+
+        func changes(_ id: UUID) -> Int { phone.events.count { $0 == .artifactChanged(id) } }
+        let before = changes(page.id)
+        _ = try await AereArtifacts.update(page.id, payload: ArtifactFiles.payload(content: "<p>Smaller</p>", kind: .page), note: "Smaller", title: nil, summary: nil, by: maker)
+        _ = await waitUntil(timeout: 5) { changes(page.id) > before }
+        let new = await ask(page.id)
+        XCTAssertEqual(new?.version, 2)
+        XCTAssertEqual(changes(other.id), 0)
+        let deleted = changes(page.id)
+        AereArtifacts.delete(page.id)
+        _ = await waitUntil(timeout: 5) { changes(page.id) > deleted }
+        let gone = await ask(page.id), file = await ask(page.id, "index.html")
+        XCTAssertEqual([gone?.state, file?.state], [.gone, .gone])
+    }
+
     nonisolated private final class MediaAskLog: @unchecked Sendable {
         private let lock = NSLock()
         private var asked: [String] = []

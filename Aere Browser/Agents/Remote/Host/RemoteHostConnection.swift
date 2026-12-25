@@ -47,7 +47,9 @@ final class RemoteHostConnection {
     private var saidOptions: [String: [AgentChatConfigOption]] = [:]
     private var saidComing: Set<String> = []
     private var saidCommands: [String: RemoteHostCommands.Source] = [:]
-    /// Pictures it asked for that are on their way.
+    /// What it asked about, for each chat it looks at.
+    private var artifacts: [UUID: Set<UUID>] = [:]
+    /// Pictures and artifacts it asked for that are on their way.
     private var lookings = 0
     /// A phone asks for up to 14 at once, those pressed aside, and leaves some behind when it goes to another chat.
     static let maxLookings = 32
@@ -152,6 +154,18 @@ final class RemoteHostConnection {
                 self?.lookings -= 1
                 self?.send(.media(id: id, media))
             }
+        case .artifact(let id, let key, let ask):
+            guard isPhone, id.count <= 100 else { return }
+            guard watched.contains(key), lookings < Self.maxLookings else { return send(.artifact(id: id, RemoteArtifact(.later))) }
+            lookings += 1
+            Task { @MainActor [weak self] in
+                let artifact = await RemoteHostArtifacts.answer(ask, in: key)
+                guard let self else { return }
+                lookings -= 1
+                // It hears of changes to those that the chat names.
+                if [.here, .gone].contains(artifact.state), watched.contains(key) { artifacts[key, default: []].insert(ask.artifact) }
+                send(.artifact(id: id, artifact))
+            }
         case .file(let id, let part):
             guard isPhone, id.count <= 100, let device, host?.isStillAllowed(device) == true else { return }
             send(.file(id: id, RemoteHostFiles.shared.take(part, from: device)))
@@ -175,6 +189,7 @@ final class RemoteHostConnection {
             host?.watch(key, from: have, on: self)
         case .unwatch(let key):
             watched.remove(key)
+            artifacts[key] = nil
             ends[key] = nil
             saidOptions[key.uuidString] = nil
             saidCommands[key.uuidString] = nil
@@ -313,6 +328,11 @@ final class RemoteHostConnection {
     }
 
     func watches(_ key: UUID) -> Bool { watched.contains(key) }
+    /// Nil: any of them.
+    func artifactChanged(_ id: UUID?) {
+        for one in Set(artifacts.values.joined()) where id == nil || one == id { send(.artifactChanged(one)) }
+    }
+
     func startWatching(_ key: UUID) {
         watched.insert(key)
         sayOptions(of: key)

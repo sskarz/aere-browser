@@ -248,6 +248,7 @@ private struct PageView: View {
             case .usage(let mac): UsageScreen(mac: mac)
             case .newProject: NewProjectScreen()
             case .projectSettings(_, let project): ProjectSettingsScreen(link: link, project: project)
+            case .artifact(_, let project, let chat, let artifact): ArtifactScreen(link: link, project: project, chat: chat, artifact: artifact)
             }
         } else { GoneView(text: "That Mac isn\u{2019}t on this iPhone any more.") }
     }
@@ -256,7 +257,7 @@ private struct PageView: View {
 // MARK: - The buttons over them
 
 struct ShellAct: Identifiable, Equatable {
-    enum Kind { case side, back, macs, search, new, threads, newThread, newProject, find, pulls }
+    enum Kind { case side, back, macs, search, new, threads, newThread, newProject, find, pulls, share }
     let id: Kind
     let icon: PenIcon
     let name: String
@@ -290,6 +291,7 @@ extension AppModel {
             if threads.isEmpty { return thread(on: mac) }
             return [ShellAct(id: .threads, icon: .threads, name: "Threads", hasDot: threads.contains { $0.group == "needsYou" || $0.isUnseen == true })]
         case .usage, .newThread, .newProject, .projectSettings: return beside
+        case .artifact: return beside + (shares[page]?.isEmpty == false ? [ShellAct(id: .share, icon: .share, name: "Share")] : [])
         case .threads(let mac, _): return beside + [ShellAct(id: .find, icon: .search, name: "Search")] + thread(on: mac)
         case .chat(_, RemoteWire.noProject, _): return [new]
         case .chat(let mac, _, let chat):
@@ -310,6 +312,7 @@ extension AppModel {
         case .newProject: newProject()
         case .find: searchesThreads.toggle()
         case .pulls: break
+        case .share: path.last.flatMap { shares[$0]?.first }?.run()
         }
     }
 
@@ -434,6 +437,8 @@ private struct PillButton: View {
         Group {
             if act.id == .pulls {
                 Menu { ForEach(act.links, id: \.self) { url in Link("#\(url.lastPathComponent)", destination: url) } } label: { mark }
+            } else if act.id == .share, let ways = app.path.last.flatMap({ app.shares[$0] }), ways.count > 1 {
+                Menu { ForEach(ways) { way in Button(way.name) { way.run() } } } label: { mark }
             } else { Button { app.press(act.id) } label: { mark } }
         }
         .buttonStyle(.press)

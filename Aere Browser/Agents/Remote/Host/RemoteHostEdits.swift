@@ -64,7 +64,7 @@ enum RemoteHostEdits {
         case .reopen: ProjectCoordinator.reopenIfResolved(chat)
         case .close: return "A thread is resolved or deleted, not closed."
         case .delete: await deleteThread(chat.projectKey)
-        case .bringIn(let target): return await bringIn(chat.projectKey, ProjectThreadMerge.source(of: chat), into: target, chat: chat)
+        case .bringIn(let target, let commit): return await bringIn(chat.projectKey, ProjectThreadMerge.source(of: chat), shown: (target, commit), chat: chat)
         }
         return nil
     }
@@ -76,9 +76,9 @@ enum RemoteHostEdits {
         case .reopen: ProjectCoordinator.reopen(record: key)
         case .close: return "A thread is resolved or deleted, not closed."
         case .delete: await deleteThread(key)
-        case .bringIn(let target):
+        case .bringIn(let target, let commit):
             let source: ProjectThreadMerge.Source? = if let record = ProjectChatStore.record(key) { await ProjectThreadMerge.source(of: record) } else { nil }
-            return await bringIn(key, source, into: target, chat: nil)
+            return await bringIn(key, source, shown: (target, commit), chat: nil)
         }
         return nil
     }
@@ -110,14 +110,10 @@ enum RemoteHostEdits {
         return nil
     }
 
-    /// As "Bring In…" in the thread's menu here. The phone asked its person, with the branch it names.
-    private static func bringIn(_ key: UUID, _ source: ProjectThreadMerge.Source?, into target: String, chat: AgentPaneChat?) async -> String? {
+    /// As "Bring In…" in the thread's menu here. The phone asked its person, with what it names.
+    private static func bringIn(_ key: UUID, _ source: ProjectThreadMerge.Source?, shown: (target: String, tip: String), chat: AgentPaneChat?) async -> String? {
         guard let source, ProjectThreadMerge.check(of: key) != nil else { return "There\u{2019}s nothing new on that thread\u{2019}s branch to bring in." }
-        guard let now = await AgentWorktrees.branch(of: source.root), now == target else {
-            if let chat { await ProjectThreadMerge.recheck(chat) } else { ProjectThreadMerge.forget(key) }
-            return "\(ProjectSpaces.shortPath(source.root)) isn\u{2019}t on \(target) any more. Nothing was changed."
-        }
-        let result = await ProjectThreadMerge.bringIn(source), said = ProjectThreadMerge.settle(result, source: source, key: key, chat: chat)
+        let result = await ProjectThreadMerge.bringIn(source, shown: shown), said = ProjectThreadMerge.settle(result, source: source, key: key, chat: chat)
         if case .broughtIn = result { return nil }
         return said.words
     }

@@ -1,0 +1,172 @@
+//
+//  PhoneArtifacts.swift
+//  AerePhoneKit
+//
+//  (iPhone, 2026-12-25) What the agents of one Mac made, as far as this phone shows it (docs/features/artifacts.md, "On the iPhone"). A card
+//  asks what it is, and the page that shows it asks for each file its view loads. Nothing is kept once nobody looks at the chat.
+//
+
+import AereAgentKit
+import Foundation
+import Observation
+
+public struct PhoneArtifactFile: Sendable {
+    public let data: Data
+    /// "text/html"
+    public let type: String
+}
+
+@MainActor @Observable
+public final class PhoneArtifact: Identifiable {
+    public nonisolated let id: UUID
+    nonisolated let chat: UUID
+    /// As that Mac last said. Nil: it hasn't yet.
+    public private(set) var about: RemoteArtifact?
+    /// The person deleted it. (`about` is what it was.)
+    public private(set) var isGone = false
+    /// That Mac was asked and said nothing of it.
+    public private(set) var isSilent = false
+
+    @ObservationIgnored private weak var artifacts: PhoneArtifacts?
+    @ObservationIgnored private var looking: Task<Void, Never>?
+    @ObservationIgnored private var looksAgain = false
+
+    init(_ id: UUID, in chat: UUID, of artifacts: PhoneArtifacts) {
+        self.id = id
+        self.chat = chat
+        self.artifacts = artifacts
+    }
+
+    /// Asks what it is by now.
+    public func look() async {
+        if let looking {
+            // (What is on its way may be from before the change.)
+            looksAgain = true
+            return await looking.value
+        }
+        let task = Task {
+            repeat {
+                looksAgain = false
+                await ask()
+            } while looksAgain && !Task.isCancelled
+        }
+        looking = task
+        await task.value
+        looking = nil
+    }
+
+    private func ask() async {
+        isSilent = false
+        let answer = await artifacts?.ask(RemoteArtifactAsk(id), in: chat)
+        switch answer?.state {
+        case .here:
+            if about != answer { about = answer }
+            isGone = false
+        case .gone: isGone = true
+        case .missing, .later, nil: isSilent = true
+        }
+    }
+
+    /// Nil: there is no such file, or the caller was cancelled. While that Mac can't be reached it waits, and goes on where it was.
+    public func file(_ name: String, version: Int) async -> PhoneArtifactFile? {
+        guard let artifacts else { return nil }
+        if let kept = artifacts.kept(name, of: id, version) { return kept }
+        var data = Data()
+        while !Task.isCancelled {
+            guard let answer = await artifacts.ask(RemoteArtifactAsk(id, part: .init(version: version, file: name, from: data.count)), in: chat), answer.state != .later else {
+                try? await Task.sleep(for: .seconds(0.5 * artifacts.second))
+                continue
+            }
+            guard let part = answer.part, part.from == data.count, part.total <= PhoneArtifacts.maxFileBytes, !part.data.isEmpty || part.total == data.count else { return nil }
+            data.append(part.data)
+            guard data.count >= part.total else { continue }
+            let file = PhoneArtifactFile(data: data, type: part.type)
+            artifacts.keep(file, name, of: id, version)
+            return file
+        }
+        return nil
+    }
+}
+
+/// Those of one Mac.
+@MainActor
+public final class PhoneArtifacts {
+    private struct Key: Hashable {
+        /// Nil: Aere's own, the same for all of them.
+        var artifact: UUID?
+        var version: Int
+        var name: String
+        init(_ name: String, of artifact: UUID, _ version: Int) {
+            let isOwn = name == ArtifactRules.mermaidFile
+            (self.artifact, self.version, self.name) = (isOwn ? nil : artifact, isOwn ? 0 : version, name)
+        }
+    }
+
+    private weak var link: PhoneLink?
+    private var items: [UUID: [UUID: PhoneArtifact]] = [:]
+    private var files: [(key: Key, file: PhoneArtifactFile)] = []
+    /// So that what is said comes through.
+    private let lane = PhoneMedia.Lane(4)
+
+    static let maxFileBytes = 30 * 1024 * 1024
+    /// Of the files that are kept, so that one that is opened again is there at once.
+    static let maxBytes = 40 * 1024 * 1024
+
+    init(_ link: PhoneLink) { self.link = link }
+
+    public func item(_ id: UUID, in chat: UUID) -> PhoneArtifact {
+        if let item = items[chat]?[id] { return item }
+        let item = PhoneArtifact(id, in: chat, of: self)
+        items[chat, default: [:]][id] = item
+        return item
+    }
+
+    /// What one that is shared is called.
+    public nonisolated static func fileName(_ title: String, _ ending: String) -> String {
+        let plain = String(title.map { "/:\\\n\r".contains($0) ? " " : $0 }.prefix(80)).trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        return "\(plain.isEmpty ? "Artifact" : plain).\(ending)"
+    }
+
+    // MARK: From the link
+
+    func changed(_ id: UUID) {
+        for item in items.values.compactMap({ $0[id] }) { Task { await item.look() } }
+    }
+
+    /// The line is back.
+    func lookAgain(_ chat: UUID) { for item in (items[chat] ?? [:]).values { Task { await item.look() } } }
+
+    /// Nobody looks at the chat any more.
+    func leaves(_ chat: UUID) {
+        guard let its = items.removeValue(forKey: chat) else { return }
+        files.removeAll { one in one.key.artifact.map { its[$0] != nil } ?? false }
+    }
+
+    var second: Double { link?.second ?? 1 }
+
+    func ask(_ ask: RemoteArtifactAsk, in chat: UUID) async -> RemoteArtifact? { await lane.pass { await link?.artifact(ask, in: chat) } }
+
+    // MARK: What is here
+
+    fileprivate func kept(_ name: String, of artifact: UUID, _ version: Int) -> PhoneArtifactFile? {
+        let key = Key(name, of: artifact, version)
+        return files.first { $0.key == key }?.file
+    }
+
+    fileprivate func keep(_ file: PhoneArtifactFile, _ name: String, of artifact: UUID, _ version: Int) {
+        let key = Key(name, of: artifact, version)
+        files.removeAll { $0.key == key }
+        files.append((key, file))
+        var bytes = files.reduce(0) { $0 + $1.file.data.count }
+        while bytes > Self.maxBytes, files.count > 1 { bytes -= files.removeFirst().file.data.count }
+    }
+}
+
+extension PhoneMedia.Lane {
+    func pass<T>(_ work: () async -> T) async -> T {
+        if places > 0 { places -= 1 } else { await withCheckedContinuation { waiting.append($0) } }
+        let result = await work()
+        if let next = waiting.popLast() { next.resume() } else { places += 1 }
+        return result
+    }
+}

@@ -28,16 +28,18 @@ enum Page: Hashable {
     case newProject(mac: UUID)
     /// What its new chats start with, and the models it uses.
     case projectSettings(mac: UUID, UUID)
+    /// Something an agent made in that chat.
+    case artifact(mac: UUID, project: UUID, chat: UUID, UUID)
 
     var mac: UUID {
         switch self {
-        case .project(let mac, _), .threads(let mac, _), .newThread(let mac, _), .chat(let mac, _, _), .usage(let mac), .newProject(let mac), .projectSettings(let mac, _): mac
+        case .project(let mac, _), .threads(let mac, _), .newThread(let mac, _), .chat(let mac, _, _), .usage(let mac), .newProject(let mac), .projectSettings(let mac, _), .artifact(let mac, _, _, _): mac
         }
     }
 
     var project: UUID {
         switch self {
-        case .project(_, let project), .threads(_, let project), .newThread(_, let project), .chat(_, let project, _), .projectSettings(_, let project): project
+        case .project(_, let project), .threads(_, let project), .newThread(_, let project), .chat(_, let project, _), .projectSettings(_, let project), .artifact(_, let project, _, _): project
         case .usage, .newProject: RemoteWire.noProject
         }
     }
@@ -147,6 +149,8 @@ final class AppModel {
     }
     private var searchesThreadsNow = false
     var sheet: Sheet?
+    /// What an artifact on screen can be shared as.
+    var shares: [Page: [HoldAct]] = [:]
     var asking: Asking? {
         get { askingNow }
         set { if newValue != askingNow { Keyboard.putAway(); held = nil }; askingNow = newValue }
@@ -679,6 +683,14 @@ final class AppModel {
             sheet = .macs
         case "next": if let chat = link.plainChats?.first, let to = addressees(on: link).last { hand(chat.id, to: to); show([.chat(mac: link.id, project: RemoteWire.noProject, chat.id)]) }
         case "newProject": tab = .projects; newProject()
+        case "artifact":
+            for chat in link.plainChats ?? [] {
+                let page = Page.chat(mac: link.id, project: RemoteWire.noProject, chat.id)
+                show([page])
+                try? await Task.sleep(for: .seconds(0.6))
+                let made = link.chats[chat.id]?.entries.lazy.compactMap { if case .artifact(let one)? = RemoteCard($0)?.kind { one.artifact } else { nil } }.first
+                if let made { return path = [page, .artifact(mac: link.id, project: RemoteWire.noProject, chat: chat.id, made)] }
+            }
         case "projectSettings": show([.projectSettings(mac: link.id, project.id)])
         default: break
         }

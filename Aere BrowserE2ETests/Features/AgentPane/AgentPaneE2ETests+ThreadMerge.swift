@@ -158,7 +158,11 @@ extension AgentPaneE2ETests {
         let thread = try XCTUnwrap(ProjectSpaces.thread("t1", in: space.id)), key = thread.projectKey
         _ = await waitUntil(timeout: 20) { thread.workplace.copy != nil && thread.session != nil && thread.phase == .ready }
         func offer() -> RemoteMerge? { RemoteHostChats.projects().projects.first { $0.id == space.id }?.threads.first { $0.id == key }?.merge }
-        func bringIn(_ branch: String = "main") async -> String? { await RemoteHostEdits.make(.bringIn(into: branch), in: key) }
+        /// With what the phone shows, or showed.
+        func bringIn(_ shown: RemoteMerge? = nil) async -> String? {
+            let shown = shown ?? offer()
+            return await RemoteHostEdits.make(.bringIn(into: "main", commit: shown?.commit ?? "HEAD"), in: key)
+        }
         XCTAssertNil(offer())
         let early = await bringIn()
         XCTAssertNotNil(early, "nothing to bring in before it reports")
@@ -167,7 +171,8 @@ extension AgentPaneE2ETests {
         try commit("# Short\n", to: "README.md", in: copy, message: "Shorten")
         _ = await projectCall(try projectMCP(thread), "report", ["text": "Shortened."])
         _ = await waitUntil(timeout: 15) { offer() != nil }
-        XCTAssertEqual(offer(), RemoteMerge(into: "main", commits: 1))
+        let tip = try self.git(["rev-parse", "HEAD"], in: copy).trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertEqual(offer(), RemoteMerge(into: "main", commits: 1, commit: tip))
 
         let before = try String(contentsOf: readme, encoding: .utf8)
         try "Not committed\n".write(to: readme, atomically: true, encoding: .utf8)
@@ -176,11 +181,21 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(try String(contentsOf: readme, encoding: .utf8), "Not committed\n")
         try before.write(to: readme, atomically: true, encoding: .utf8)
 
+        // The thread went on since the phone showed it: only what was shown would do.
+        let shown = offer()
+        try commit("# Shorter\n", to: "README.md", in: copy, message: "Shorter")
+        let more = await bringIn(shown)
+        XCTAssertTrue(more?.contains("went on working") == true, more ?? "done")
+        XCTAssertEqual(try String(contentsOf: readme, encoding: .utf8), before)
+        _ = await waitUntil(timeout: 10) { offer()?.commits == 2 }
+        XCTAssertEqual(offer()?.commits, 2, "looked at again")
+
         // The folder went to another branch since the phone showed "main".
         _ = try self.git(["checkout", "-qb", "other"], in: git)
         let elsewhere = await bringIn()
-        XCTAssertTrue(elsewhere?.contains("isn\u{2019}t on main any more") == true, elsewhere ?? "done")
+        XCTAssertTrue(elsewhere?.contains("isn't on main any more") == true, elsewhere ?? "done")
         XCTAssertEqual(try String(contentsOf: readme, encoding: .utf8), before)
+        _ = await waitUntil(timeout: 10) { offer()?.into == "other" }
         XCTAssertEqual(offer()?.into, "other", "looked at again")
         _ = try self.git(["checkout", "-q", "main"], in: git)
 
@@ -196,11 +211,14 @@ extension AgentPaneE2ETests {
         _ = try self.git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "merge", "-q", "-X", "ours", "-m", "Merge main", "main"], in: copy)
         _ = await projectCall(try projectMCP(thread), "report", ["text": "Fixed."])
         _ = await waitUntil(timeout: 15) { offer() != nil && offer()?.asks == nil }
-        let done = await bringIn()
-        XCTAssertNil(done)
-        XCTAssertEqual(try String(contentsOf: readme, encoding: .utf8), "# Short\n")
+        // Pressed on two phones at once: one merge, and nothing is broken off.
+        let press = RemoteChatEdit.bringIn(into: "main", commit: try XCTUnwrap(offer()).commit)
+        async let first = RemoteHostEdits.make(press, in: key), second = RemoteHostEdits.make(press, in: key)
+        let both = await [first, second]
+        XCTAssertEqual(both.count { $0 == nil }, 1, "\(both)")
+        XCTAssertEqual(try String(contentsOf: readme, encoding: .utf8), "# Shorter\n")
         XCTAssertNil(offer())
-        let coordinators = await RemoteHostEdits.make(.bringIn(into: "main"), in: coordinator.projectKey)
+        let coordinators = await RemoteHostEdits.make(.bringIn(into: "main", commit: tip), in: coordinator.projectKey)
         XCTAssertNotNil(coordinators)
     }
 
