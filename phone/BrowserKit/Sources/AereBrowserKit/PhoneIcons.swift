@@ -170,6 +170,11 @@ public final class PhoneIcons {
 
     @concurrent private nonisolated static func guess(_ origin: String, _ read: Read, _ fetch: Fetch) async -> Answer {
         guard let page = URL(string: origin + "/") else { return .none }
+        // Google's apps all lead to one page with Google's own "G", and docs.google.com itself answers with Drive's icon: theirs are known here.
+        if let app = googleApp(page) {
+            let its = await fetch([app])
+            if case .icon = its { return its }
+        }
         let start = await read(page), isOwn = start.map { isSameSite($0.address, page) } ?? true
         let own = await fetch(icons(isOwn ? start.map { links(in: $0.html, at: $0.address) } ?? [] : [], origin: origin))
         guard own == .none else { return own }
@@ -181,8 +186,7 @@ public final class PhoneIcons {
             if case .icon = answer { return true }
             return false
         }
-        // Behind a sign-in. Google's all lead to one page with Google's own "G", so its apps' icons are known here.
-        if let app = googleApp(page), await found([app]) { return last }
+        // Behind a sign-in.
         // Sent on within the family (app.example.com to login.example.com): its icon is the right one. Any other site's isn't.
         if let start, !isOwn, isSameFamily(start.address, page), let its = Self.origin(start.address), await found(icons(links(in: start.html, at: start.address), origin: its)) { return last }
         // Or that of the site it belongs to.
