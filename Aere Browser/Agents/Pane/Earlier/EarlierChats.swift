@@ -89,6 +89,19 @@ enum EarlierChats {
     /// Whether the chat `key` carries on from an earlier one.
     static func has(_ key: UUID) -> Bool { carryingOn.contains(key) }
 
+    /// Whether there is something to look up: of a chat that couldn't be read only its key is kept, for its artifacts.
+    static func hasWords(_ key: UUID) -> Bool {
+        guard has(key) else { return false }
+        if let known = words[key] { return known }
+        // Asked while an agent connects, so a whole conversation isn't read for it: a record without one is tiny.
+        let file = file(of: key), size = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? Int
+        guard let size else { return true }  // (still being written)
+        let found = size > 4_096 || read(file)?.parts.contains { !$0.rows.isEmpty } ?? false
+        words[key] = found
+        return found
+    }
+    private static var words: [UUID: Bool] = [:]
+
     // MARK: Keeping
 
     /// `next` carries on from `chat` as it is now, and from what that one carried on from. Before `next` starts: its agent
@@ -96,12 +109,13 @@ enum EarlierChats {
     static func carry(from chat: AgentPaneChat, to next: AgentPaneChat) {
         // (Mini, 2026-12-25) Of one that couldn't be opened there is only Aere's line why.
         carry(chat.isUnread ? [] : ProjectChatStore.stored(chat.entriesToSave, limit: AgentPaneChat.maxEntries), key: chat.projectKey, kind: chat.choice.kind,
-              title: ProjectSpaces.title(of: chat), isInProject: chat.projectSpaceID != nil, to: next.projectKey)
+              title: ProjectSpaces.title(of: chat), isInProject: chat.projectSpaceID != nil, isUnread: chat.isUnread, to: next.projectKey)
         next.keepName(of: chat)
     }
 
     /// The same from a saved chat's rows. `key` and `to` are the same for a chat that goes on in a new session.
-    static func carry(_ entries: [ProjectChatRecord.Entry], key: UUID, kind: AgentPaneAgentKind, title: String, isInProject: Bool, to: UUID) {
+    static func carry(_ entries: [ProjectChatRecord.Entry], key: UUID, kind: AgentPaneAgentKind, title: String, isInProject: Bool,
+                      isUnread: Bool = false, to: UUID) {
         var own = entries[...]
         if has(key) {
             // A project's chat shows the rows from before above the note it began with, and they are in its file already. No
@@ -114,7 +128,8 @@ enum EarlierChats {
         }
         let agent = AereAgent(kind: kind).displayName
         let rows = own.compactMap { row(of: $0, agent: agent) }
-        guard has(key) || !rows.isEmpty else { return }
+        guard has(key) || !rows.isEmpty || isUnread else { return }
+        words[to] = !rows.isEmpty || hasWords(key)
         carryingOn.insert(to)
         before[to] = key == to ? before[key] : key
         let part = EarlierChatRecord.Part(key: key, agent: agent, title: title, until: Date(), rows: rows)
@@ -125,7 +140,7 @@ enum EarlierChats {
             var parts = read(old)?.parts ?? []
             // The agent didn't start the last time, and this is the same chat again.
             if let last = parts.last, last.key == key, isAgain(part.rows, last.rows) { parts.removeLast() }
-            if !part.rows.isEmpty { parts.append(part) }
+            if !part.rows.isEmpty || isUnread { parts.append(part) }
             write(EarlierChatRecord(parts: parts.filter { !gone.contains($0.key) }).trimmed(), to: new, in: folder)
         }
     }
@@ -173,6 +188,7 @@ enum EarlierChats {
         carryingOn.remove(old)
         carryingOn.insert(new)
         before[new] = before.removeValue(forKey: old)
+        words[new] = words.removeValue(forKey: old)
         let from = file(of: old), to = file(of: new)
         queue.async {
             try? FileManager.default.removeItem(at: to)
@@ -216,7 +232,10 @@ enum EarlierChats {
                 }
             }
             let ended = without
-            Task { @MainActor in carryingOn.subtract(ended) }
+            Task { @MainActor in
+                carryingOn.subtract(ended)
+                words = [:]
+            }
         }
     }
 
@@ -255,6 +274,7 @@ enum EarlierChats {
         flushNow()
         found = nil
         before = [:]
+        words = [:]
         deleted.withLock { $0 = [] }
     }
 

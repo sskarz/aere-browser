@@ -407,7 +407,7 @@ extension BrowserWindowController {
         // (Mini, 2026-12-25) It promised the whole chat when there was nothing of it.
         if chat.isUnread {
             parts.append("What was said there can't be read: \(chat.choice.displayName) couldn't open it."
-                + (EarlierChats.has(chat.projectKey) ? " " + EarlierChatTool.pointerPastUnread : ""))
+                + (EarlierChats.hasWords(chat.projectKey) ? " " + EarlierChatTool.pointerPastUnread : ""))
             parts.append(messageFollows ? EarlierChats.messageFollows : "Ask what to go on with.")
             return parts.joined(separator: "\n\n")
         }

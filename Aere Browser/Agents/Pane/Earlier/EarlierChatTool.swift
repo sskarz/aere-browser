@@ -23,7 +23,7 @@ enum EarlierChatTool {
 
     /// The chat `id` belongs to, when it carries on from an earlier one.
     private static func chat(_ id: AgentSessionID?) -> AgentPaneChat? {
-        guard let id, let chat = ProjectSpaces.chat(withSession: id), EarlierChats.has(chat.projectKey) else { return nil }
+        guard let id, let chat = ProjectSpaces.chat(withSession: id), EarlierChats.hasWords(chat.projectKey) else { return nil }
         return chat
     }
 

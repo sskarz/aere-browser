@@ -347,7 +347,7 @@ final class AppModel {
         Task {
             // The box goes down with the keyboard first: the next page has no room for one, and what was said fades out meanwhile.
             try? await Task.sleep(for: .milliseconds(300))
-            path = path.map { $0 == old ? Page.chat(mac: mac, project: RemoteWire.noProject, new) : $0 }
+            replace(old, with: .chat(mac: mac, project: RemoteWire.noProject, new))
             if goingOn?.next == new { goingOn = nil }
         }
     }
@@ -360,13 +360,14 @@ final class AppModel {
         }
         // Its chat is nowhere without it: back to the one it went on from, with what is still in the box.
         let page = Page.chat(mac: link.id, project: project, chat), written = link.draft(project: project, chat: chat)
-        if let before = message.start?.setup?.goesOnFrom {
+        if let before = message.start?.setup?.goesOnFrom, link.isThere(before) {
             Keyboard.putAway()
             let words = [edits ? message.text : "", written, link.draft(project: project, chat: before)].filter { !$0.isEmpty }.joined(separator: "\n\n")
             link.discard(message.id)
             link.setDraft("", project: project, chat: chat)
             link.setDraft(words, project: project, chat: before)
-            if let kind = message.start?.agent, !words.isEmpty { nextAgents[before] = .agent(mac: link.id, kind) }
+            // (Not for words that were in the earlier chat's box all along.)
+            if let kind = message.start?.agent, edits || !written.isEmpty { nextAgents[before] = .agent(mac: link.id, kind) }
             replace(page, with: .chat(mac: link.id, project: project, before))
         } else if edits { link.edit(message.id) } else if written.isEmpty {
             link.discard(message.id)

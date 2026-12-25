@@ -1464,9 +1464,10 @@ final class AgentPaneChat {
     var isUnread: Bool {
         guard resume != nil, projectSpaceID == nil, !isBeingReopened else { return false }
         return !entriesToSave.contains { entry in
+            // (Not a card: the one that asks about the project's servers comes before its agent starts.)
             switch entry.kind {
-            case .user, .agent, .activity, .card: true
-            case .notice: false
+            case .user, .agent: true
+            case .activity, .card, .notice: false
             }
         }
     }

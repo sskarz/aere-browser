@@ -975,6 +975,9 @@ public final class PhoneLink: Identifiable {
         return chat
     }
 
+    /// Whether this chat outside projects is still on that Mac.
+    public func isThere(_ chat: UUID) -> Bool { !gone.contains(chat) && thread(chat) != nil }
+
     /// Whether another agent can take over this chat now: it is there, awake, and its agent isn't in the middle of something.
     public func mayGoOn(from chat: UUID) -> Bool {
         guard isOn, switchesAgents, (agents?.count ?? 0) > 1, let there = chats[chat], there.project == RemoteWire.noProject, there.state.closed == nil else { return false }
@@ -1049,7 +1052,12 @@ public final class PhoneLink: Identifiable {
         guard let old = outgoing.first(where: { $0.id == message }), old.problem != nil else { return }
         let written = draft(project: old.project, chat: old.chat)
         setDraft(written.isEmpty ? old.text : old.text + "\n\n" + written, project: old.project, chat: old.chat)
-        if let chat = old.chat, old.startsChat == true { unstarted[chat.uuidString] = old.start ?? Start() }
+        if let chat = old.chat, old.startsChat == true {
+            var start = old.start ?? Start()
+            // That Mac would refuse it for ever: it starts by itself.
+            if let before = start.setup?.goesOnFrom, !isThere(before) { start.setup?.goesOnFrom = nil }
+            unstarted[chat.uuidString] = start
+        }
         outgoing.removeAll { $0.id == message }
     }
 

@@ -987,6 +987,17 @@ final class PhoneLinkTests: XCTestCase {
         await wait("refused") { link.undelivered.count == 1 }
         link.sendAgain(link.undelivered[0].id)
         await wait("the same start") { starts() == 2 && link.undelivered.isEmpty }
+
+        // Refused again, and the earlier chat was deleted there: changed, it starts by itself with the same agent.
+        mac[\.refusal] = "That chat isn't there any more."
+        let alone = link.startChat(agent: "codex", text: "And on", picks: ["model": "small"], goesOnFrom: old.id)
+        await wait("refused once more") { link.undelivered.count == 1 }
+        XCTAssertTrue(link.isThere(old.id))
+        mac.send(.projects(RemoteProjects([], agents: mac[\.agents], chats: [], takesPicks: true, switchesAgents: true)))
+        await wait("deleted") { !link.isThere(old.id) }
+        link.edit(link.undelivered[0].id)
+        XCTAssertEqual(link.draft(project: RemoteWire.noProject, chat: alone), "And on")
+        XCTAssertEqual(link.start(of: alone), PhoneLink.Start(agent: "codex", folder: nil, setup: RemoteChatSetup(picks: ["model": "small"])))
     }
 
     func testTheNoteOfTheAgentBefore() {

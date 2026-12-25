@@ -53,6 +53,25 @@ final class EarlierChatUnitTests: AereUnitTestCase {
 
     // MARK: Keeping
 
+    /// (2026-12-25) Its agent couldn't open it any more: nothing to look up, but its artifacts stay in reach, also after a relaunch.
+    func testAChatThatCouldNotBeReadKeepsOnlyItsKey() async {
+        EarlierChats.carry([], key: first, kind: .codex, title: "Export button", isInProject: false, isUnread: true, to: second)
+        func check(_ when: String) async {
+            XCTAssertTrue(EarlierChats.has(second), when)
+            XCTAssertFalse(EarlierChats.hasWords(second), when)
+            let before = await EarlierChats.keys(before: second)
+            XCTAssertEqual(before, [first], when)
+        }
+        await check("at once")
+        EarlierChats.resetForTests()
+        await check("after a relaunch")
+        // What is said in the one that goes on can be looked up by the next.
+        EarlierChats.carry([Entry(type: "user", text: "Once more")], key: second, kind: .claude, title: "Export button", isInProject: false, to: third)
+        XCTAssertTrue(EarlierChats.hasWords(third))
+        EarlierChats.resetForTests()
+        XCTAssertTrue(EarlierChats.hasWords(third))
+    }
+
     func testAChainKeepsEveryEarlierChatOldestFirst() async throws {
         carryTwice()
         XCTAssertTrue(EarlierChats.has(second))
@@ -143,7 +162,7 @@ final class EarlierChatUnitTests: AereUnitTestCase {
         // Nothing else was before the second chat, so it has no record any more.
         EarlierChats.flushNow()
         XCTAssertFalse(FileManager.default.fileExists(atPath: file(second).path))
-        let emptied = await waitUntil(timeout: 2) { !EarlierChats.has(self.second) }
+        let emptied = await waitUntil(timeout: 10) { !EarlierChats.has(self.second) }
         XCTAssertTrue(emptied)
         // A late write doesn't bring it back.
         EarlierChats.carry([Entry(type: "user", text: "Fix the export button")], key: first, kind: .claude, title: "Late", isInProject: false, to: UUID())

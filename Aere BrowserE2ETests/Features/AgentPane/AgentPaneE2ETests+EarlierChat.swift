@@ -133,7 +133,9 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(note(next).contains("What was said there can't be read: Claude Code couldn't open it."), note(next))
         XCTAssertFalse(note(next).contains(EarlierChatTool.name), note(next))
         XCTAssertNil(AgentPaneController.lastSwitchPrivacyLine, "nothing of it went anywhere")
-        XCTAssertFalse(EarlierChats.has(next.projectKey))
+        XCTAssertFalse(EarlierChats.hasWords(next.projectKey))
+        let reach = await EarlierChats.keys(before: next.projectKey)
+        XCTAssertEqual(reach, [gone.projectKey], "its artifacts stay in reach")
         let names = await projectToolNames(try projectMCP(next))
         XCTAssertFalse(names.contains(EarlierChatTool.name))
 

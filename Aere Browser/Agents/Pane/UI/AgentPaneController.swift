@@ -3137,6 +3137,8 @@ final class AgentPaneController {
     /// An agent was picked in the agent menu: before the first message the new chat starts again with it; after, the
     /// chat continues in a new chat with it.
     func agentPicked(_ kind: AgentPaneAgentKind) {
+        // Its own agent again: a switch that waits doesn't go on.
+        if kind == chat?.choice.kind { switchWait?.cancel() }
         guard let chat, kind != chat.choice.kind,
               let choice = readyChoices.first(where: { $0.kind == kind })
                 ?? (host?.knownChoices ?? knownChoices).first(where: { $0.kind == kind && $0.isAvailable })
@@ -3261,6 +3263,10 @@ final class AgentPaneController {
             // The person went elsewhere meanwhile: no sheet over what they do now.
             guard let self, let chat, !Task.isCancelled, chat.phase != .closed, self.chat === chat else { return }
             self.switchWait = nil
+            guard !chat.isBeingReopened else {
+                self.browser?.rootView.pageNotice.show("That chat is still being opened. Try again in a moment.", kind: .problem)
+                return
+            }
             self.goOn(from: chat, with: choice)
         }
     }
@@ -3273,7 +3279,7 @@ final class AgentPaneController {
         let told = chat.projectSpaceID.map { ProjectSpaces.hasToldAboutHandOff($0) }
             ?? AereSettings.shared.defaults.bool(forKey: Self.toldAboutSwitchKey)
         // Nothing of the chat goes along then, so nothing is told yet.
-        let isEmpty = chat.isUnread && !EarlierChats.has(chat.projectKey), unreadBy = chat.isUnread ? chat.choice.displayName : nil
+        let isEmpty = chat.isUnread && !EarlierChats.hasWords(chat.projectKey), unreadBy = chat.isUnread ? chat.choice.displayName : nil
         let privacy = told || isEmpty ? nil : BrowserWindowController.handOffPrivacyLine(choice)
         Self.lastSwitchPrivacyLine = privacy
         Task { [weak self] in
@@ -3294,6 +3300,7 @@ final class AgentPaneController {
                 let said = ProjectChatStore.stored(chat.entriesToSave, limit: AgentPaneChat.maxEntries), title = ProjectSpaces.title(of: chat)
                 let oldKey = chat.projectKey
                 let afar = chat.takeWaitingFromAfar()
+                let files = chat.attachments.handOverPending()  // (closing removes its folder)
                 self.closeChat(chat, ask: false, reselect: false)  // (its record is saved with its session)
                 let sessions = ProjectChatStore.record(oldKey)?.allSessions ?? []
                 AereProjects.edit(spaceID) { $0.coordinator = choice.kind }
@@ -3309,7 +3316,9 @@ final class AgentPaneController {
                     _ = next.takeFromAfar(afar, afterNote: true)
                     ProjectChatStore.remove(oldKey)
                     AgentPaneMediaDesk.move(from: oldKey, to: next.projectKey)
-                }
+                    if let files { next.attachments.adopt(files) }
+                    self.refreshChips()
+                } else { files?.discard() }
                 return
             }
             // (2026-12-22) The conversation goes on in the new chat, and so does what was typed for it, with its files.
