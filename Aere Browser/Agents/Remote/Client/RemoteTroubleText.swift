@@ -175,7 +175,14 @@ struct RemoteTroubleText: Equatable {
         switch trouble {
         case .unreachable, .unknownName:
             guard !isPairing else {
-                return ("\(name) doesn\u{2019}t answer any more", "Wake it and keep Your Machines open there. A guest Wi-Fi often keeps devices apart.", .tryAgain)
+                let why = "This Wi-Fi may keep devices apart, or \(name) fell asleep. "
+                let (detail, help): (String, Help) = switch RemoteWhere.apart(there: route.addresses, hasTailscale: RemoteMac.isOnTailscale) {
+                case .offOnBoth, .older: (why + "Turn on Tailscale on both, or put both on another network.", .tryAgain)
+                case .offHere: (why + "\(name) has Tailscale on. Turn it on here too, then try again.", .tailscale(isInstalled: true))
+                case .offThere: (why + "This Mac has Tailscale on. Turn it on there too, with the newest Aere, then try again.", .tryAgain)
+                case .onBoth: ("Both have Tailscale on. Wake \(name), and check that both use the same Tailscale account.", .tryAgain)
+                }
+                return ("Can\u{2019}t get through to \(name)", detail, help)
             }
             switch RemoteWhere.why(route, own: RemoteMac.localAddresses(), hasTailscale: RemoteMac.isOnTailscale) {
             case .tailscaleOff: return ("Tailscale is off on this Mac", "From here \(name) can only be reached with it.", .tailscale(isInstalled: true))
@@ -184,7 +191,9 @@ struct RemoteTroubleText: Equatable {
             case .asleep:
                 let seen = machine.lastSeen.map { "Last seen " + (Calendar.current.isDateInToday($0) ? "today at " + $0.formatted(date: .omitted, time: .shortened)
                                                                     : $0.formatted(date: .abbreviated, time: .shortened)) + ". " } ?? ""
-                return ("\(name) is asleep or off", seen + "Wake it, and it connects again by itself.", .tryAgain)
+                let apart = RemoteWhere.apart(there: route.addresses, hasTailscale: RemoteMac.isOnTailscale) == .onBoth ? " If it is awake, look whether Tailscale is on there."
+                    : " If it is awake, this Wi-Fi may keep devices apart: turn on Tailscale on both."
+                return ("\(name) is asleep or off", seen + "Wake it, and it connects again by itself." + apart, .tryAgain)
             }
         case .lost:
             return isPairing ? ("The connection to \(name) dropped", "Nothing was shared. Try again.", .tryAgain)
@@ -197,6 +206,8 @@ struct RemoteTroubleText: Equatable {
                 : ("\(name) doesn\u{2019}t know this Mac any more", "Connect again: open Settings, Your Machines on both.", .connect)
         case .denied: return ("\(name) said no", "Someone pressed Don\u{2019}t Allow there. Nothing was shared.", .askAgain)
         case .unanswered: return ("Nobody pressed Allow in time", "The number was good for 5 minutes. Nothing was shared.", .askAgain)
+        // A first connection isn't tried again by itself.
+        case .offline where isPairing: return ("This Mac is offline", "Connect it to a network, then press Connect again.", nil)
         case .tryLater where isPairing:
             return ("\(name) can\u{2019}t be asked right now", "It is busy with another request, or it was asked too often. Try again in a few minutes.", .tryAgain)
         case .removed where isPairing: return ("\(name) stopped connecting", "Nothing was shared. Try again when you\u{2019}re both ready.", .tryAgain)

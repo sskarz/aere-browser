@@ -524,8 +524,8 @@ final class RemoteMachineLink {
             if let about = new.about {
                 let kind = RemoteMachineKind(said: about.kind).rawValue, route = about.route?.cleaned
                 machine.kind = kind
-                if machine.direct != nil, let route { machine.direct = route }
-                RemoteMachines.shared.update(id) { $0.kind = kind; if $0.direct != nil, let route { $0.direct = route } }
+                if machine.direct != nil, let route { machine.direct = route.keepingTailscale(of: machine.direct) }
+                RemoteMachines.shared.update(id) { $0.kind = kind; if $0.direct != nil, let route { $0.direct = route.keepingTailscale(of: $0.direct) } }
             }
             linuxProgram = new.linuxProgram
             machine.isLinux = new.linuxProgram == nil ? nil : true

@@ -97,7 +97,7 @@ final class RemoteMachines {
     func isMutual(_ host: String, name: String, about: RemoteAbout) {
         let route = about.route?.cleaned, kind = RemoteMachineKind(said: about.kind).rawValue
         if let known = list.first(where: { $0.host == host }), known.direct != nil {
-            update(known.id) { $0.direct = route ?? $0.direct; $0.kind = kind }
+            update(known.id) { $0.direct = route?.keepingTailscale(of: $0.direct) ?? $0.direct; $0.kind = kind }
             return isThere(host)
         }
         // One that was opened over SSH until now goes on this way.

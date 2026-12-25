@@ -611,7 +611,7 @@ extension AgentPaneE2ETests {
     func testEveryTroubleWhileConnectingHasItsOwnWords() async throws {
         let (_, window, page, other) = try await connectRig()
         let dialing: [(RemoteTrouble, String, String?)] = [
-            (.unreachable, "Studio doesn\u{2019}t answer any more", "Try Again"),
+            (.unreachable, "Can\u{2019}t get through to Studio", "Try Again"),
             (.nothingAnswers, "Aere isn\u{2019}t open on Studio", "Try Again"),
             (.hostNeedsUpdate, "Studio needs a newer Aere", "Try Again"),
             (.thisMacNeedsUpdate, "This Mac needs a newer Aere", "Update Aere\u{2026}"),
@@ -658,6 +658,32 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { self.pairingCode != nil }
         XCTAssertNotNil(pairingCode)
         XCTAssertNil(page.problemRow, "the old trouble is gone")
+    }
+
+    /// An iPhone that can't see this Mac scans its code: where this Mac is, and nothing that lets anybody in. The question is on the page.
+    func testTheCodeForAnIPhone() async throws {
+        let (_, window, page, other) = try await connectRig()
+        RemoteDirectCenter.portOverride = 47_371
+        RemoteMac.tailscaleOverride = false
+        try press(driver.findView(identifier: "aere.settings.machines.phone", in: window) as? NSButton, "Connect an iPhone")
+        let guide = try XCTUnwrap(RemotePhoneGuide.shown), sheet = try XCTUnwrap(guide.view.window)
+        _ = await waitUntil(timeout: 5) { guide.invite != nil }
+        XCTAssertNotNil(driver.findView(identifier: "aere.guide.phone.tailscale", in: sheet), "it says that Tailscale is off here")
+        saveSnapshot(window: sheet, "connect-iphone-light")
+        RemoteMac.tailscaleOverride = true
+        _ = await waitUntil(timeout: 6) { guide.invite?.route.addresses.contains("100.64.0.1") == true }
+        XCTAssertNil(driver.findView(identifier: "aere.guide.phone.tailscale", in: sheet))
+        let qr = try XCTUnwrap(driver.findView(identifier: "aere.guide.phone.qr", in: sheet) as? RemoteGuideQR)
+        let invite = try XCTUnwrap(RemoteDirectInvite.read(try XCTUnwrap(qr.link))).get(), identity = await RemoteMac.identity()
+        XCTAssertEqual(invite.sign, identity.map { RemoteDirect.sign(of: $0.id) })
+        XCTAssertEqual(invite.route.port, 47_371)
+        XCTAssertTrue(invite.route.addresses.contains("100.64.0.1"))
+        XCTAssertEqual(RemoteHost.shared.devices, [], "showing it lets nobody in")
+        await other.come()
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil && RemotePhoneGuide.shown == nil }
+        XCTAssertNotNil(RemoteHost.shared.asking)
+        XCTAssertNil(RemotePhoneGuide.shown, "the number is on the page underneath")
+        _ = page
     }
 
     func testDontAllowHereTellsTheOtherMac() async throws {

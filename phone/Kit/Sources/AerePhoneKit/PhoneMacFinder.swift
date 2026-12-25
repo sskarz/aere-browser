@@ -181,11 +181,17 @@ public final class PhoneDialer {
 
     private init() {}
 
+    private struct End {
+        let endpoint: NWEndpoint
+        let isTailscale: Bool
+        init(_ endpoint: NWEndpoint, isTailscale: Bool = false) { (self.endpoint, self.isTailscale) = (endpoint, isTailscale) }
+    }
+
     public static func line(to place: PhoneDirectPlace, seconds: Double = 10) async -> Result<RemoteDirectLine, RemoteTrouble> {
         // Found anew on the network, whatever address it has today, then the addresses it had (with Tailscale also from elsewhere).
-        var ends: [NWEndpoint] = [.service(name: place.sign, type: RemoteDirect.service, domain: "local.", interface: nil)]
-        if let port = NWEndpoint.Port(rawValue: place.route.port) {
-            ends += place.route.addresses.prefix(RemoteDirect.maxAddresses).map { .hostPort(host: .init($0), port: port) }
+        var ends = [End(.service(name: place.sign, type: RemoteDirect.service, domain: "local.", interface: nil))]
+        ends += place.route.places(everyPort: true).compactMap { one in
+            NWEndpoint.Port(rawValue: one.port).map { End(.hostPort(host: .init(one.address), port: $0), isTailscale: one.isTailscale) }
         }
         let dialer = PhoneDialer()
         return await withTaskCancellationHandler {
@@ -197,7 +203,7 @@ public final class PhoneDialer {
         }
     }
 
-    private func start(_ ends: [NWEndpoint], _ place: PhoneDirectPlace, _ seconds: Double, done: @escaping (Result<RemoteDirectLine, RemoteTrouble>) -> Void) {
+    private func start(_ ends: [End], _ place: PhoneDirectPlace, _ seconds: Double, done: @escaping (Result<RemoteDirectLine, RemoteTrouble>) -> Void) {
         self.done = done
         dial(ends, place)
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { [weak self] in
@@ -208,39 +214,41 @@ public final class PhoneDialer {
         }
         // A connection made right after the yes to iOS's question can stay silent for good, and the next one is through at once (seen on macOS 27,
         // lesson of `RemoteTCP`). So a Mac on this network is dialed anew until something answers. One that is known already gets the whole
-        // time: from elsewhere the way to it can take longer than this to open.
+        // time: from elsewhere the way to it can take longer than this to open. So does every address on Tailscale, which iOS doesn't ask about.
         guard place.host == nil else { return }
         for after in stride(from: 2.5, to: seconds - 1, by: 2.5) {
             DispatchQueue.main.asyncAfter(deadline: .now() + after) { [weak self] in
                 MainActor.assumeIsolated {
                     guard let self, self.done != nil, !self.attempts.contains(where: \.isAnswered) else { return }
-                    let silent = self.attempts
-                    self.attempts = []
+                    let silent = self.attempts.filter { !$0.isTailscale }
+                    self.attempts.removeAll { !$0.isTailscale }
                     self.troubles += silent.compactMap(\.soFar)
                     silent.forEach { $0.cancel() }
-                    self.dial(ends, place)
+                    self.dial(ends.filter { !$0.isTailscale }, place)
                 }
             }
         }
     }
 
-    private func dial(_ ends: [NWEndpoint], _ place: PhoneDirectPlace) {
-        for end in ends {
-            let attempt = Attempt(end, place)
-            attempts.append(attempt)
+    private func dial(_ ends: [End], _ place: PhoneDirectPlace) {
+        let new = ends.map { Attempt($0.endpoint, place, isTailscale: $0.isTailscale) }
+        attempts += new
+        for attempt in new {
             attempt.onDone = { [weak self, weak attempt] result in
-                guard let self else { return }
+                guard let self, let attempt else { return }
                 attempts.removeAll { $0 === attempt }
                 switch result {
                 case .success: finish(result)
                 case .failure(let why):
-                    troubles.append(why)
+                    // With Tailscale off here its numbers lead to the phone company, and a "no" from there says nothing about the Mac.
+                    let isNobody = attempt.isTailscale && why == .nothingAnswers && RemoteWhere.ownTailscaleAddresses().isEmpty
+                    troubles.append(isNobody ? .unreachable : why)
                     if attempts.isEmpty { finish(.failure(Self.best(troubles))) }
                 }
             }
         }
         // (One can fail at once and take itself out of the list.)
-        for attempt in attempts { attempt.start() }
+        for attempt in new { attempt.start() }
     }
 
     private func finish(_ result: Result<RemoteDirectLine, RemoteTrouble>) {
@@ -266,11 +274,13 @@ public final class PhoneDialer {
         /// Why it isn't there yet.
         private(set) var soFar: RemoteTrouble?
         var isAnswered: Bool { line != nil }
+        let isTailscale: Bool
         private let connection: NWConnection
         private let place: PhoneDirectPlace
         private var line: RemoteDirectLine?
 
-        init(_ end: NWEndpoint, _ place: PhoneDirectPlace) {
+        init(_ end: NWEndpoint, _ place: PhoneDirectPlace, isTailscale: Bool) {
+            self.isTailscale = isTailscale
             connection = NWConnection(to: end, using: PhoneTCP.parameters)
             self.place = place
         }

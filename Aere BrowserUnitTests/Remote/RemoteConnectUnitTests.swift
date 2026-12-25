@@ -31,6 +31,31 @@ final class RemoteConnectUnitTests: XCTestCase {
         XCTAssertEqual(list.map(\.isReady), [true, true, false])
     }
 
+    /// Its record says where it is on Tailscale, and Tailscale's own list knows its name there too. Aere's port is the one it answered on.
+    @MainActor
+    func testBothWaysToAMacAreKept() {
+        var seen = found("mini", sign: a, ["100.64.0.2"])
+        seen.route.port = 47_370
+        var asked = found("mini", sign: a, ["mini.tail1.ts.net", "100.64.0.2"], tailscale: true)
+        asked.route.port = 47_371
+        let list = RemoteNearbyFinder.merged(nearby: [seen], tailscale: [asked], ownSign: own)
+        XCTAssertEqual(list.map(\.route), [.init(addresses: ["100.64.0.2", "mini.tail1.ts.net"], port: 47_371)])
+        XCTAssertEqual(RemoteNearbyFinder.merged(nearby: [seen], tailscale: [], ownSign: own).map(\.route), [seen.route], "without Tailscale's command")
+    }
+
+    /// While it is being connected: a Wi-Fi that keeps devices apart is the usual reason, and what helps depends on where Tailscale is on.
+    @MainActor
+    func testApartSaysWhereTailscaleIsMissing() {
+        defer { RemoteMac.resetForTests() }
+        for (there, here, word, help) in [([], false, "on both, or", .tryAgain), ([], true, "Turn it on there too", .tryAgain), (["100.64.0.2"], false, "Turn it on here too", .tailscale(isInstalled: true)),
+                                          (["100.64.0.2"], true, "same Tailscale account", .tryAgain)] as [([String], Bool, String, RemoteTroubleText.Help)] {
+            RemoteMac.tailscaleOverride = here
+            let words = RemoteTroubleText(.unreachable, machine: RemoteMachine(name: "mini", direct: .init(addresses: there, port: 47_370)), isPairing: true)
+            XCTAssertTrue(words.detail.contains(word), words.detail)
+            XCTAssertEqual(words.help, help)
+        }
+    }
+
     /// Which Mac answers at an address is proven, for this one line only: its mark can be read off the network by anybody.
     func testOnlyTheMacItselfCanSayItIsThere() {
         let mac = RemoteIdentity(), other = RemoteIdentity(), proof = mac.presence(on: "line")

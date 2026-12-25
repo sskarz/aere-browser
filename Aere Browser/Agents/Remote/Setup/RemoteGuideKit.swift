@@ -405,15 +405,16 @@ final class RemoteGuideLinkBox: FlippedDrawnView, SettingsMeasured {
 
 /// (iPhone) The setup link as a picture for the phone's camera. Black on white in dark mode too: cameras want that.
 final class RemoteGuideQR: FlippedDrawnView, SettingsMeasured {
-    private let note = SettingsText.note("Or scan this with Aere Agents on your iPhone.")
+    private let note: NSTextField
     private var modules: CGImage?
-    private var link: String?
+    private(set) var link: String?
     private static let side: CGFloat = 190
 
-    init() {
+    init(_ words: String = "Or scan this with Aere Agents on your iPhone.", identifier: String = "aere.guide.host.qr") {
+        note = SettingsText.note(words)
         super.init(frame: .zero)
         addSubview(note)
-        ScribbleLabels.identify(self, "aere.guide.host.qr", label: "Setup code for your iPhone")
+        ScribbleLabels.identify(self, identifier, label: "Setup code for your iPhone")
         setAccessibilityElement(true)
         setAccessibilityRole(.image)
     }

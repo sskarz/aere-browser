@@ -29,7 +29,7 @@ private final class Stage {
             if alertsHang { try? await Task.sleep(for: .seconds(1)) }
             return alertProblem
         },
-        waitsForPerson: { [self] in readsAloud }, keep: { [self] in kept.append($0) }, second: 0.02)
+        hasTailscale: { [self] in mac.phoneHasTailscale }, waitsForPerson: { [self] in readsAloud }, keep: { [self] in kept.append($0) }, second: 0.02)
     }
 
     func run(_ part: PhoneFirstRun.Part = .whole, place: String? = nil) -> PhoneFirstRun {
@@ -319,9 +319,10 @@ final class PhoneFirstRunTests: XCTestCase {
         let stage = Stage(), run = stage.run(.mac)
         await digits(stage, run)
         stage.mac.drop()
-        await wait("gone") { run.page == .trouble(.gone) }
+        await wait("dropped") { run.page == .trouble(.dropped) }
         await rest()
-        XCTAssertEqual(run.page, .trouble(.gone), "still in the list of the network: that says nothing")
+        XCTAssertEqual(run.page, .trouble(.dropped), "still in the list of the network: that says nothing")
+        XCTAssertFalse(run.words.detail.contains("Tailscale"), "it was reached a moment ago")
         stage.finder.found = []
         await rest()
         stage.finder.found = [stage.mac.found]
@@ -334,10 +335,185 @@ final class PhoneFirstRunTests: XCTestCase {
         stage.finder.found = [stage.mac.found]
         await wait("there it is") { run.page == .mac }
         run.press()
-        await wait("gone") { run.page == .trouble(.gone) }
+        await wait("why") { run.page == .trouble(.apart(.offOnBoth)) }
+        await rest()
+        XCTAssertEqual(run.page, .trouble(.apart(.offOnBoth)), "it is in the list: nothing says that it is asleep")
         stage.mac.isReachable = true
         run.press()
         await wait("the digits") { run.page == .digits }
+    }
+
+    /// Sanskar's network (2026-12-24): Bonjour gets through, nothing else does, both are on Tailscale.
+    @MainActor func testAWiFiThatKeepsDevicesApartWithTailscaleOnBoth() async {
+        let stage = Stage(), run = stage.run(.mac)
+        (stage.mac.isNear, stage.mac.phoneHasTailscale, stage.mac.numbers) = (false, true, ["100.64.0.2"])
+        await digits(stage, run)
+        XCTAssertEqual(stage.mac.places.map(\.route), [RemoteDirectRoute(addresses: ["100.64.0.2"], port: 47_371)], "at the first try")
+        run.press()
+        stage.mac.answer(true)
+        await wait("ready") { run.page == .ready }
+        // Tailscale goes off there: what it says of itself now has only its own network in it.
+        let link = stage.macs.links[0]
+        stage.mac.route = RemoteDirectRoute(addresses: ["mini.local", "10.0.0.7"], port: 47_372)
+        stage.mac.drop()
+        await wait("told") { link.isOn && link.mac.direct?.port == 47_372 }
+        XCTAssertEqual(link.mac.direct?.addresses, ["mini.local", "10.0.0.7", "100.64.0.2"], "the way back stays")
+    }
+
+    @MainActor func testApartSaysWhereTailscaleIsMissing() async {
+        for (numbers, here, page) in [([], false, PhoneFirstRun.Trouble.apart(.offOnBoth)), ([], true, .apart(.offThere)), (["100.64.0.2"], false, .apart(.offHere)), (nil, true, .apart(.older)),
+                                      (nil, false, .apart(.offOnBoth))] as [([String]?, Bool, PhoneFirstRun.Trouble)] {
+            let stage = Stage(), run = stage.run(.mac)
+            (stage.mac.isNear, stage.mac.phoneHasTailscale, stage.mac.numbers) = (false, here, numbers)
+            stage.finder.found = [stage.mac.found]
+            await wait("there it is") { run.page == .mac }
+            run.press()
+            await wait("\(page)") { run.page == .trouble(page) }
+            run.close()
+        }
+        let stage = Stage(), run = stage.run(.mac)
+        (stage.mac.isReachable, stage.mac.phoneHasTailscale, stage.mac.numbers) = (false, true, ["100.64.0.2"])
+        stage.finder.found = [stage.mac.found]
+        await wait("there it is") { run.page == .mac }
+        run.press()
+        await wait("on on both") { run.page == .trouble(.apart(.onBoth)) }
+    }
+
+    @MainActor func testTailscaleComesOnThere() async {
+        let stage = Stage(), run = stage.run(.mac)
+        (stage.mac.isNear, stage.mac.phoneHasTailscale) = (false, true)
+        stage.finder.found = [stage.mac.found]
+        await wait("there it is") { run.page == .mac }
+        run.press()
+        await wait("off there") { run.page == .trouble(.apart(.offThere)) }
+        stage.mac.numbers = ["100.64.0.2"]
+        stage.finder.found = [stage.mac.found]
+        await wait("it goes on") { run.page == .mac }
+        run.press()
+        await wait("the digits") { run.page == .digits }
+    }
+
+    @MainActor func testTailscaleComesOnHere() async {
+        let stage = Stage(), run = stage.run(.mac)
+        (stage.mac.isNear, stage.mac.numbers) = (false, ["100.64.0.2"])
+        stage.finder.found = [stage.mac.found]
+        await wait("there it is") { run.page == .mac }
+        run.press()
+        await wait("off here") { run.page == .trouble(.apart(.offHere)) }
+        run.inactive()
+        run.active()
+        XCTAssertEqual(run.page, .trouble(.apart(.offHere)), "nothing changed")
+        run.inactive()
+        stage.mac.phoneHasTailscale = true
+        run.active()
+        await wait("back from the Tailscale app") { run.page == .mac }
+        run.press()
+        await wait("the digits") { run.page == .digits }
+    }
+
+    @MainActor func testItLeftTheNetwork() async {
+        let stage = Stage(), run = stage.run(.mac)
+        stage.mac.isReachable = false
+        stage.finder.found = [stage.mac.found]
+        await wait("there it is") { run.page == .mac }
+        run.press()
+        stage.finder.found = []
+        await wait("gone") { run.page == .trouble(.gone) }
+        stage.mac.isReachable = true
+        stage.finder.found = [stage.mac.found]
+        await wait("there again") { run.page == .mac }
+    }
+
+    @MainActor func testThePhoneIsOffline() async {
+        let stage = Stage(), run = stage.run(.mac)
+        stage.mac.isReachable = false
+        stage.finder.found = [stage.mac.found]
+        await wait("there it is") { run.page == .mac }
+        stage.macs.networkChanged(isOffline: true)
+        run.press()
+        await wait("why") { if case .trouble(.other(let text)) = run.page { text.title.contains("offline") && text.detail.contains("try again") } else { false } }
+    }
+
+    // MARK: Its code
+
+    /// On mobile data, or on a network that passes no Bonjour on.
+    @MainActor func testTheCodeOfAMacThatIsntSeen() async {
+        let stage = Stage(), run = stage.run(.mac)
+        (stage.mac.isNear, stage.mac.phoneHasTailscale, stage.mac.numbers) = (false, true, ["100.64.0.2"])
+        run.pressOther()
+        run.press()
+        XCTAssertEqual(run.page, .scan)
+        run.read(stage.mac.invite)
+        await wait("the digits") { run.page == .digits }
+        XCTAssertEqual(run.name, "Mac mini")
+        XCTAssertEqual(run.digits, stage.mac.code, "both people still compare them")
+        await rest(20)
+        run.press()
+        XCTAssertTrue(stage.macs.links.isEmpty)
+        stage.mac.answer(true)
+        await wait("ready") { run.page == .ready }
+    }
+
+    @MainActor func testACodeThatSaysNothingOfTailscaleIsScannedAgain() async {
+        let stage = Stage(), run = stage.run(.mac)
+        (stage.mac.isNear, stage.mac.phoneHasTailscale) = (false, true)
+        run.show(.scan)
+        run.read(stage.mac.invite)
+        await wait("off there") { run.page == .trouble(.apart(.offThere)) }
+        run.press()
+        XCTAssertEqual(run.page, .scan, "the old code can't lead there")
+        stage.mac.numbers = ["100.64.0.2"]
+        run.read(stage.mac.invite)
+        await wait("the digits") { run.page == .digits }
+    }
+
+    /// Its code needs no looking, so it works for somebody who said No to iOS too.
+    @MainActor func testTheCodeWithoutTheLocalNetwork() async {
+        let stage = Stage(), run = stage.run(.mac)
+        (stage.mac.isNear, stage.mac.phoneHasTailscale, stage.mac.numbers) = (false, true, ["100.64.0.2"])
+        stage.finder.isRefused = true
+        await wait("refused") { run.page == .trouble(.refused) }
+        run.pressOther()
+        await rest()
+        XCTAssertEqual(run.page, .help, "they know")
+        run.press()
+        run.read(stage.mac.invite)
+        await wait("the digits") { run.page == .digits }
+        await rest(60)
+        XCTAssertEqual(run.page, .digits, "the number stays")
+        XCTAssertTrue(stage.mac.isAsking)
+        run.pressOther()
+        run.press()
+        await wait("said again") { run.page == .trouble(.refused) }
+    }
+
+    @MainActor func testTheCodeOfAMacWhosePageWasClosed() async {
+        let stage = Stage(), run = stage.run(.mac)
+        stage.mac.isLooking = false
+        run.show(.scan)
+        run.read(stage.mac.invite)
+        await wait("open it") { run.page == .trouble(.notOpen) }
+        stage.mac.isLooking = true
+        run.press()
+        await wait("the digits") { run.page == .digits }
+        run.pressOther()
+    }
+
+    @MainActor func testCancelAfterACodeDoesntSayThatItIsThere() async {
+        let stage = Stage(), run = stage.run(.mac)
+        run.show(.scan)
+        run.read(stage.mac.invite)
+        run.pressOther()
+        XCTAssertEqual(run.page, .mac)
+        XCTAssertFalse(run.words.title.contains("There it is"))
+        XCTAssertEqual(run.words.button, "Connect")
+    }
+
+    @MainActor func testABrokenInvite() async {
+        let stage = Stage(), run = stage.run(.mac)
+        run.show(.scan)
+        run.read(String(stage.mac.invite.dropLast(9)))
+        guard case .trouble(.code) = run.page else { return XCTFail("\(run.page)") }
     }
 
     @MainActor func testItsPageWasClosed() async {
@@ -528,7 +704,7 @@ final class PhoneFirstRunTests: XCTestCase {
 
     @MainActor func testEveryPageSaysSomethingAndCanBeLeft() async {
         let text = PhoneTroubleText(.tryLater, name: "Mac mini")
-        for page in [PhoneFirstRun.Page.hello, .find, .mac, .several, .digits, .wait, .alerts, .help, .scan] + [.refused, .nobody, .differs, .gone, .old, .other(text), .code(text)].map(PhoneFirstRun.Page.trouble) {
+        for page in [PhoneFirstRun.Page.hello, .find, .mac, .several, .digits, .wait, .alerts, .help, .scan] + [.refused, .nobody, .differs, .gone, .dropped, .notOpen, .apart(.offOnBoth), .apart(.offHere), .apart(.offThere), .apart(.onBoth), .apart(.older), .old, .other(text), .code(text)].map(PhoneFirstRun.Page.trouble) {
             let run = Stage().run()
             run.show(page)
             XCTAssertFalse(run.words.title.isEmpty, "\(page)")
