@@ -98,7 +98,10 @@ struct FloatingBar<Content: View>: View {
         let down = isWriting ? -8 : room - (isInList ? Floating.below(room) : Floating.belowBar(room))
         HStack(alignment: .bottom, spacing: 0) { content }
             .frame(minHeight: Floating.height)
+            .clipShape(.rect(cornerRadius: 17, style: .continuous))
             .onInk(corner: 17, shadow: 4)
+            // What comes and goes in it moves with it.
+            .geometryGroup()
             .frame(maxWidth: Floating.widest)
             .padding(.horizontal, 14)
             .padding(.top, 6)

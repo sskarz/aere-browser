@@ -13,6 +13,8 @@ import SwiftUI
 struct AskStage: View {
     let asking: Asking
     @State private var isOpen = false
+    /// In front of the card it grows out of, which is still there: the one goes over into the other.
+    @State private var isSeen = false
     /// Pulled down by its head.
     @State private var pulled: CGFloat = 0
     /// How high all of it would be.
@@ -20,6 +22,7 @@ struct AskStage: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.clockStrip) private var strip
+    @Environment(\.homeRoom) private var homeRoom
 
     var body: some View {
         GeometryReader { space in
@@ -33,18 +36,20 @@ struct AskStage: View {
                 .environment(fits)
                 // Laid out as large as it gets: nothing is counted as read that wasn't on screen.
                 .frame(width: whole.width, height: whole.height, alignment: .top)
-                .opacity(isOpen ? 1 : 0)
                 .frame(width: max(1, now.width), height: max(1, now.height), alignment: .top)
                 .clipShape(.rect(cornerRadius: isOpen ? 24 : 18, style: .continuous))
                 .background { InkSurface(corner: isOpen ? 24 : 18, shadow: 5) }
                 // Not over the button that closes it.
                 .overlay(alignment: .top) { Color.clear.frame(height: 40).contentShape(.rect).padding(.trailing, 60).gesture(pull).accessibilityHidden(true) }
-                .opacity(isCalm && !isOpen ? 0 : 1)
+                .opacity(isSeen ? 1 : 0)
                 .position(x: now.midX, y: now.midY)
             }
             .animation(isCalm ? .fade : Feel.far.animation, value: whole)
         }
-        .onAppear { withAnimation(isCalm ? .fade : Feel.far.animation, completionCriteria: .logicallyComplete) { isOpen = true } completion: { fits.isAtRest = true } }
+        .onAppear {
+            withAnimation(.easeOut(duration: isCalm ? 0.2 : 0.12)) { isSeen = true }
+            withAnimation(isCalm ? .fade : Feel.far.animation, completionCriteria: .logicallyComplete) { isOpen = true } completion: { fits.isAtRest = true }
+        }
         .onDisappear { app.deck.release(asking.chat) }
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
@@ -62,6 +67,7 @@ struct AskStage: View {
 
     private func close() {
         guard isOpen else { return }
+        withAnimation(isCalm ? .fade : .easeIn(duration: 0.16).delay(0.14)) { isSeen = false }
         withAnimation(isCalm ? .fade : Feel.far.animation, completionCriteria: .logicallyComplete) {
             isOpen = false
             pulled = 0
@@ -80,7 +86,9 @@ struct AskStage: View {
         // Half open like a book: on one half, and nothing in the bend.
         let left = space.upright?.maxX ?? 0, top: CGFloat = app.coach.isRunning && app.showsCoach ? 68 : 0, room = CGSize(width: space.size.width - left, height: space.size.height - top)
         let isLow = strip == nil && space.size.width < 500, width = min(room.width - 24, 460), height = min(room.height - 16, max(230, fits.height))
-        return CGRect(x: left + (room.width - width) / 2, y: top + (isLow ? room.height - height - 4 : (room.height - height) / 2), width: width, height: height)
+        // Down to where the bar ends that it covers. Over a keyboard it only stands on that.
+        let down = space.safeAreaInsets.bottom > homeRoom + 1 ? -4 : homeRoom - Floating.belowBar(homeRoom)
+        return CGRect(x: left + (room.width - width) / 2, y: top + (isLow ? room.height - height + down : (room.height - height) / 2), width: width, height: height)
     }
 }
 
