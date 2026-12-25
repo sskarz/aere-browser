@@ -24,7 +24,7 @@ struct TheBar: View {
         // iOS's box for Find in Page stands where the bar is.
         let isAway = model.isFinding && kind != .search
         ZStack(alignment: .bottom) {
-            if kind == .address || kind == .name { AddressFace(isName: kind == .name).frame(width: frame.width, height: frame.height).modifier(Grounded()).transition(face) }
+            if kind == .address || kind == .name { AddressPlace(isName: kind == .name, isListening: layout.isListening, frame: frame).modifier(Grounded()).transition(face) }
             if kind == .tabs { SpacesRow(width: frame.width).frame(width: frame.width, height: frame.height).modifier(Grounded()).transition(face) }
             if kind == .menu { MenuFace(most: layout.mostMenu).frame(width: frame.width).modifier(Grounded()).transition(face) }
             if kind == .space { SpaceFace(most: frame.height).frame(width: frame.width).modifier(Grounded()).transition(face) }
@@ -58,6 +58,20 @@ private struct Grounded: ViewModifier {
 }
 
 // MARK: - The address
+
+/// Above it, what is read aloud. The address stays where it is.
+private struct AddressPlace: View {
+    let isName: Bool
+    let isListening: Bool
+    let frame: CGRect
+    var body: some View {
+        VStack(spacing: 0) {
+            if isListening, !isName { ListenRow().frame(height: StageLayout.listen).transition(.opacity) }
+            AddressFace(isName: isName).frame(height: isName ? frame.height : StageLayout.bar)
+        }
+        .frame(width: frame.width)
+    }
+}
 
 private struct AddressFace: View {
     let isName: Bool
@@ -427,6 +441,12 @@ private struct MenuFace: View {
                 }
                 row("Reload", .reload) { page.reload() }
                 if page.url != nil, page.problem == nil { row("Find in Page", .find) { model.screen = .page; page.find() } }
+                if page.problem == nil, page.hasArticle || page.reader != nil {
+                    Button { act { if page.reader == nil { page.openReader() } else { page.closeReader() } } } label: { line("Reader", .reader).overlay(alignment: .trailing) { if page.reader != nil { PenMark(.check, side: 19).padding(.trailing, 12) } } }
+                        .buttonStyle(.pressRow)
+                        .accessibilityAddTraits(page.reader != nil ? .isSelected : [])
+                }
+                if page.url != nil, page.problem == nil { row(model.listener.tab == page.id ? "Stop Listening" : "Listen to Page", .speaker) { model.listen() } }
                 if page.video == .heard || page.video == .silent { row("Small Video Window", .small) { page.shrinkVideo() } }
                 if let item = model.sidebar[page.id], item.section == .today, item.url != nil, !model.sidebar.isPrivate(item) { row("Pin", .pin) { model.browser.change { $0.pin(item.id) } } }
                 if let url = page.url { row("Share", .share) { model.share(url) } }

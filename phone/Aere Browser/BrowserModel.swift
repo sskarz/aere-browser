@@ -82,6 +82,8 @@ final class BrowserModel {
 
     @ObservationIgnored private(set) var firstRun: BrowserFirstRun?
     @ObservationIgnored let downloads: PageDownloads
+    /// Reads a page aloud, whatever tab is on screen.
+    let listener = PageListener()
     /// Files that arrived while something else was in front.
     @ObservationIgnored private var waiting: [DownloadedFile] = []
     @ObservationIgnored private var showing: Task<Void, Never>?
@@ -171,6 +173,7 @@ final class BrowserModel {
         if sidebar.selected != nil { screen = .page }
         under = screen
         downloads.model = self
+        listener.isEmpty = { [weak self] in self?.say("There is no text to read here") }
         waiting = downloads.arrived()
         network.pathUpdateHandler = { [weak self] _ in MainActor.assumeIsolated { self?.networkChanged() } }
         network.start(queue: .main)
@@ -429,7 +432,16 @@ final class BrowserModel {
     /// Back to what the search, or the menu, was over.
     func leaveSearch() { screen = page == nil ? .tabs : under }
 
-    func pressMenu() { screen = screen == .menu ? under : .menu }
+    /// The same page again: it goes on, or waits.
+    func listen() {
+        guard let page, let item = sidebar[page.id] else { return }
+        if listener.tab == page.id { listener.stop() } else { listener.start(page, title: name(of: item), isPrivate: sidebar.isPrivate(item)) }
+    }
+
+    func pressMenu() {
+        page?.lookForArticle()
+        screen = screen == .menu ? under : .menu
+    }
 
     func go(to space: UUID) {
         // (They may be there only because no page was. The next Space's page doesn't take them away from under the finger.)
@@ -476,13 +488,13 @@ final class BrowserModel {
     /// Back: in the page, then to the page that opened this one.
     func back() {
         guard let page else { return }
-        if page.hasPageBehindProblem { page.leaveProblem() } else if page.canGoBack { page.web.goBack() } else if let opener = page.opener, sidebar[opener] != nil {
+        if page.reader != nil { page.closeReader() } else if page.hasPageBehindProblem { page.leaveProblem() } else if page.canGoBack { page.web.goBack() } else if let opener = page.opener, sidebar[opener] != nil {
             let id = page.id
             show(opener)
             close(id)
         }
     }
-    var canGoBack: Bool { page.map { $0.hasPageBehindProblem || $0.canGoBack || $0.opener.map { sidebar[$0] != nil } == true } ?? false }
+    var canGoBack: Bool { page.map { $0.reader != nil || $0.hasPageBehindProblem || $0.canGoBack || $0.opener.map { sidebar[$0] != nil } == true } ?? false }
 
     func close(_ id: UUID) {
         let item = sidebar[id]
@@ -802,7 +814,7 @@ final class BrowserModel {
             var next = openers[id]
             while let opener = next, pages[opener] != nil, kept.insert(opener).inserted { next = openers[opener] }
         }
-        for page in old where !kept.contains(page.id) && page.video != .small {
+        for page in old where !kept.contains(page.id) && page.video != .small && listener.tab != page.id {
             keepPlace(page)
             pages.removeValue(forKey: page.id)?.end()
         }

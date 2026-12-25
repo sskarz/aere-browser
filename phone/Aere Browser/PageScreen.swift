@@ -25,7 +25,7 @@ struct PageScreen: View {
         let safe = EdgeInsets(top: layout.safe.top, leading: isBeside ? 0 : layout.safe.leading, bottom: 0, trailing: layout.safe.trailing)
         ZStack {
             if let page = model.page {
-                OpenPage(page: page, room: PageRoom(safe: safe, row: corner.map { TopRow(corner: $0, isInPane: true) }, low: layout.low, bar: StageLayout.bar)).id(page.id).transition(.opacity)
+                OpenPage(page: page, room: PageRoom(safe: safe, row: corner.map { TopRow(corner: $0, isInPane: true) }, low: layout.low, bar: layout.address)).id(page.id).transition(.opacity)
             } else { StartPage(top: safe.top).transition(.opacity) }
         }
         // Another tab fades over the one before.
@@ -91,7 +91,13 @@ private struct OpenPage: View {
                   corner: corner(isMirrored: isMirrored))
             .background(page.ground.color)
             .opacity(page.problem == nil ? 1 : 0)
-            .accessibilityHidden(page.problem != nil)
+            .accessibilityHidden(page.problem != nil || page.reader != nil)
+            .overlay {
+                if page.problem == nil, let reader = page.reader {
+                    ReaderScreen(page: page, content: reader, top: max(room.safe.top, room.row?.height ?? 0), bottom: room.low + room.bar).transition(.opacity)
+                }
+            }
+            .animation(.easeInOut(duration: 0.24), value: page.reader == nil)
             .overlay { if let problem = page.problem { ProblemView(problem: problem, top: room.safe.top, again: { page.reload() }, back: model.canGoBack ? { model.back() } : nil).transition(.opacity) } }
             .animation(.fade, value: page.problem == nil)
             .overlay(alignment: .top) {

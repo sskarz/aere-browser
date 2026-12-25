@@ -54,10 +54,15 @@ final class TabPage: NSObject {
     /// The small window showed this tab, and since then the person didn't.
     @ObservationIgnored private var cameBack = false
 
+    /// Its article, while the person reads that instead of the page.
+    private(set) var reader: ReaderContent?
+    /// There is one. (Asked when the page is there, and again with each menu.)
+    private(set) var hasArticle = false
+
     /// It plays, also in the small window, or has the camera or the microphone.
     var isBusy: Bool {
         get async {
-            if video == .small || web.cameraCaptureState != .none || web.microphoneCaptureState != .none { return true }
+            if video == .small || model?.listener.tab == id || web.cameraCaptureState != .none || web.microphoneCaptureState != .none { return true }
             return await web.requestMediaPlaybackState() == .playing
         }
     }
@@ -275,7 +280,7 @@ final class TabPage: NSObject {
     }
 
     /// What is behind the clock where that lies on the page.
-    func clockGround(inCorner: Bool) -> Ground { (inCorner && isCornerFree ? cornerGround : isAtTop ? topGround : nil) ?? ground }
+    func clockGround(inCorner: Bool) -> Ground { reader != nil ? Ground(color: .paper, isDark: web.traitCollection.userInterfaceStyle == .dark) : (inCorner && isCornerFree ? cornerGround : isAtTop ? topGround : nil) ?? ground }
 
     func stopReading() {
         reading.show()
@@ -459,6 +464,7 @@ final class TabPage: NSObject {
     func end() {
         answer(nil)
         isOver = true
+        if model?.listener.tab == id { model?.listener.stop() }
         if video == .small { web.closeAllMediaPresentations {} }
         watching = []
         web.stopLoading()
@@ -515,10 +521,44 @@ final class TabPage: NSObject {
         for video in videos.values { web.callAsyncJavaScript("window.aereVideo?.grow()", in: video.frame, in: .corner) }
     }
 
+    // MARK: Reader
+
+    func lookForArticle() {
+        let commit = commits
+        Task { [weak self] in
+            guard let self, problem == nil else { return }
+            let has = await PageListener.ask(web, ReaderExtraction.availabilityScript) as? Bool == true
+            if commit == commits, has != hasArticle { hasArticle = has }
+        }
+    }
+
+    func article() async -> ReaderContent? {
+        guard let found = await PageListener.ask(web, ReaderExtraction.extractionScript) as? [String: Any], let content = ReaderContent(json: found), !content.blocks.isEmpty else { return nil }
+        return content
+    }
+
+    func openReader() {
+        let commit = commits
+        Task { [weak self] in
+            guard let self else { return }
+            let content = await article()
+            guard commit == commits, problem == nil else { return }
+            guard let content else { return model?.say("Reader found no article here") ?? () }
+            stopReading()
+            // (What plays or is written there goes on, unseen: only the keyboard goes.)
+            web.endEditing(true)
+            reader = content
+        }
+    }
+
+    func closeReader() { reader = nil }
+
     // MARK: Finding
 
     /// iOS's own box for it, above the keyboard.
     func find() {
+        // It looks in the page.
+        closeReader()
         Task { [weak self] in
             // The menu it was asked for in goes first.
             try? await Task.sleep(for: .milliseconds(350))
@@ -809,6 +849,8 @@ extension TabPage: WKNavigationDelegate {
         nudgedUntil = startsAtTop ? Date(timeIntervalSinceNow: 10) : .distantPast
         isDrawn = true
         commits += 1
+        (reader, hasArticle) = (nil, false)
+        model?.listener.moved(id, to: webView.backForwardList.currentItem?.url)
         // It was for the page before.
         if isFinding { web.findInteraction?.dismissFindNavigator() }
         failed = nil
@@ -833,6 +875,7 @@ extension TabPage: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         arriveSoon()
         refresh()
+        lookForArticle()
     }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
         arriveSoon()

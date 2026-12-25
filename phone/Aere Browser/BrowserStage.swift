@@ -107,8 +107,11 @@ struct StageLayout: Equatable {
     var camera: CGFloat = 0
     /// A word stands over the bar: a search leaves room for it.
     var hasNote = false
+    /// A page is read aloud: the address has the row for it above it.
+    var isListening = false
 
-    static let bar: CGFloat = 52, tabsBar: CGFloat = 56, tray: CGFloat = 58, gap: CGFloat = 14
+    static let bar: CGFloat = 52, tabsBar: CGFloat = 56, tray: CGFloat = 58, gap: CGFloat = 14, listen: CGFloat = 46
+    var address: CGFloat { Self.bar + (isListening ? Self.listen : 0) }
 
     /// Too low for the page above its tabs: they stand side by side.
     var isLow: Bool { size.height < 500 }
@@ -177,7 +180,7 @@ struct StageLayout: Equatable {
             return CGRect(x: pane.x + (pane.width - width) / 2, y: size.height - bottom - height, width: width, height: height)
         }
         switch kind {
-        case .address: return middle(min(pane.width - 28, 460), Self.bar, low)
+        case .address: return middle(min(pane.width - 28, 460), address, low)
         case .name: return middle(min(max(name + 32, 96), pane.width - 60), 34, max(8, low - 6))
         case .tabs:
             let x = tabs.x + Self.gap, width = tabs.width - 2 * Self.gap
@@ -298,6 +301,7 @@ struct BrowserStageView: View {
                                  hasTray: !model.sidebar.favorites(of: model.sidebar.space.profile).isEmpty)
         // An open iPhone Duo that stands upright has its clock in a corner: at the page's side the list starts at the top.
         layout.hasNote = model.note != nil
+        layout.isListening = model.listener.tab != nil
         layout.camera = camera?.isLeading == true ? camera?.size.width ?? 0 : 0
         layout.sideClock = corner.map { $0.isLeading ? $0.size.height : 12 } ?? all.top
         return layout
@@ -394,6 +398,7 @@ private struct StageParts: View {
         .animation(Feel.far.moving(isCalm), value: kind)
         .animation(Feel.quiet.moving(isCalm), value: stage.heights)
         .animation(Feel.quiet.moving(isCalm), value: layout.hasTray)
+        .animation(Feel.quiet.moving(isCalm), value: layout.isListening)
         .animation(Feel.quiet.moving(isCalm), value: stage.searchHeight)
         .background { ClockInk(style: clock, isHidden: hidesClock).accessibilityHidden(true) }
     }
@@ -435,7 +440,7 @@ private struct StageParts: View {
     private var clock: UIStatusBarStyle? {
         guard model.sheet == nil, model.firstRun?.run == nil else { return nil }
         let space = model.sidebar.space.look.isDark(phone == .dark)
-        let isEmpty = model.page == nil || model.page?.problem != nil, isOnSpace = (side > 0 ? corner?.isLeading == true : stage.lift > 0.5)
+        let isEmpty = model.page == nil || model.page?.problem != nil || model.page?.reader != nil, isOnSpace = (side > 0 ? corner?.isLeading == true : stage.lift > 0.5)
         // What stands there instead of a page is on the phone's own paper.
         if isEmpty, !isOnSpace { return nil }
         let isDark = isOnSpace ? space : model.page?.clockGround(inCorner: corner != nil).isDark ?? space

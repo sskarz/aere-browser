@@ -11,7 +11,7 @@ Real iCloud, a real iPhone and a real iPhone Duo are untried.
 
 | Screen | What |
 |---|---|
-| A page (`PageScreen`) | The page on the whole screen, behind the clock and behind one bar: the tabs (the site's icon), the address, and "…" with Back, Forward, Reload, Find in Page (iOS's own box, in the bar's place), Pin, Share. Reading down leaves only the site's name, turning around brings the bar back. Pulling the bar up lifts the page off its Space |
+| A page (`PageScreen`) | The page on the whole screen, behind the clock and behind one bar: the tabs (the site's icon), the address, and "…" with Back, Forward, Reload, Find in Page (iOS's own box, in the bar's place), Reader, Listen to Page, Pin, Share. Reading down leaves only the site's name, turning around brings the bar back. Pulling the bar up lifts the page off its Space |
 | Spaces and tabs (`BrowserStage`, `SpaceLists`) | The Space's color fills the screen, with the page as a card at the top and below it pinned tabs with their folders and Today, which can have folders too. Above the thumb a tray of Favorites, then the bar: the Spaces as tiles in their colors, the gear, New Tab (held: private tabs, and those that were closed). A swipe goes to the next Space. A row that is held and moved goes to another place |
 | A Space (`SpaceFace`) | The bar grows: its name, eight colors, eight icons, and the whole phone shows at once what is chosen. New Space is in the gear's menu, Edit and Delete in the menu of its tile |
 | New feed folder (`FeedScreen`) | The address of a feed or of a GitHub repository. The page that is open offers its own |
@@ -45,6 +45,9 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
 - **A video goes on in iOS's small window** (`PhoneVideoScript`, in every frame) when the person goes to another tab, if it can be heard, and comes back into its page with the tab. Settings ▸ Tabs
   turns that off; "…" ▸ Small Video Window does it by hand. When the person leaves the *app*, iOS does it by itself only for a video that fills the screen or is in the small window already: for one inside a page
   Apple has no API ([its answer](https://developer.apple.com/forums/thread/849984)), and a request made while the app goes away is refused. That needs the background mode `audio`, which also lets a page's `<audio>` go on. A player inside a shadow root isn't found.
+- **Reader and Listen to Page are the Mac's** ([how](reading-2026-12-10.md)): the script that finds the article (`ReaderPage`), the plan and the voices (`ListenPlan`, `ListenSpeech`), by link in `phone/Aere Browser/Mac/`.
+  Reader (`ReaderScreen`) lies over the page and is offered only where there is an article; Back closes it first. What is read aloud (`PageListener`) goes on in another tab and with the phone locked, with
+  iOS's own controls there; its row stands over the address meanwhile. It ends with its tab or when that goes to another page. A call pauses it, and so do headphones that are taken out. A private tab's title isn't on the locked screen.
 - **Private tabs are a Space that is never written down** (`PhonePrivate`): dark, with cookies that are only in memory, and gone with its last tab or with the app. The screens see it in the
   sidebar; the disk, sync and the list of open tabs only get `PhoneSidebar.kept`, which doesn't have it. No History, no icons fetched, no suggestions from the search engine, no Undo, and nothing there can be pinned.
   In the app switcher a cover is over them. A file the person loads there is theirs, and treated like any other.
