@@ -1261,7 +1261,12 @@ final class BrowserModel {
             }
         case "pair":
             screen = .page
-            if let other = sidebar.today(in: sidebar.current).first(where: { $0.id != sidebar.space.selected && $0.url != nil }) { showBeside(other.id, onLeft: false) }
+            // (How wide the phone is, it only knows once it is on screen.)
+            Task { [weak self] in
+                for _ in 0..<30 where self?.canPair == false { try? await Task.sleep(for: .milliseconds(100)) }
+                guard let self, let other = sidebar.today(in: sidebar.current).first(where: { $0.id != self.sidebar.space.selected && $0.url != nil }) else { return }
+                showBeside(other.id, onLeft: false)
+            }
         case "fold":
             screen = .page
             if let page { browser.change { $0.pin(page.id) } }
