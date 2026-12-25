@@ -29,8 +29,10 @@ final class PageDownloads: NSObject, WKDownloadDelegate {
     }
     private var runs: [ObjectIdentifier: Run] = [:]
     private var watching: Task<Void, Never>?
-    /// How often each went on by itself without getting further, and how far it was.
-    private var tries: [UUID: (count: Int, got: Int64)] = [:]
+    /// How often each stopped by itself without getting further, how far it was, and when it may go on.
+    private var stops: [UUID: (count: Int, got: Int64, next: Date)] = [:]
+    /// A network takes a moment after it says that it is there. After the last one the person has to ask, or to come back.
+    private static let waits = [3.0, 10, 30]
 
     var isRunning: Bool { !runs.isEmpty }
 
@@ -52,6 +54,10 @@ final class PageDownloads: NSObject, WKDownloadDelegate {
             case .isWhole:
                 runs[ObjectIdentifier(download)] = nil
                 Task { await arrive(id) }
+            case .again:
+                runs[ObjectIdentifier(download)] = nil
+                files.stopped(id, .byPerson)
+                goOn(id)
             case .stop:
                 runs[ObjectIdentifier(download)] = nil
                 fail(id, "The site didn\u{2019}t send it.")
@@ -89,9 +95,21 @@ final class PageDownloads: NSObject, WKDownloadDelegate {
             return fail(id, error.domain == NSURLErrorDomain && Self.full.contains(error.code) || error.domain == NSPOSIXErrorDomain && error.code == Int(ENOSPC) ? "There may be no room for it." : nil)
         }
         files.stopped(id, .cut)
-        // On a line that comes and goes. (Without one the network says when it is back, and iOS stops everything when the app is left.)
+        wait(id)
+    }
+
+    /// It goes on by itself in a while. (Without a network that is when it is back, and iOS stops everything when the app is left.)
+    private func wait(_ id: UUID) {
+        guard let file = files[id] else { return }
+        let last = stops[id], count = last.map { file.got > $0.got ? 0 : $0.count + 1 } ?? 0
+        guard Self.waits.indices.contains(count) else {
+            stops[id] = (count, file.got, .distantFuture)
+            tell("\(PhonePageRules.title(file.name)) has stopped", nil, "Go On") { [weak self] in self?.goOn(id) }
+            return
+        }
+        stops[id] = (count, file.got, .now + Self.waits[count])
         Task { [weak self] in
-            try? await Task.sleep(for: .seconds(3))
+            try? await Task.sleep(for: .seconds(Self.waits[count] + 0.1))
             self?.model?.goOnWithFiles()
         }
     }
@@ -106,9 +124,14 @@ final class PageDownloads: NSObject, WKDownloadDelegate {
         let isHere = await files.finished(id) != nil
         guard let file = files[id] else { return }
         if isHere {
-            tries[id] = nil
+            stops[id] = nil
             model?.arrived(file)
-        } else if file.state == .failed { failed(file, "There may be no room for it.") }
+        } else if file.state == .failed { failed(file, "There may be no room for it.") } else if file.wasCut {
+            // (Only a piece of the rest came.)
+            guard file.got > stops[id]?.got ?? -1 else { return wait(id) }
+            stops[id] = (0, file.got, .now)
+            goOn(id)
+        }
     }
 
     private func fail(_ id: UUID, _ why: String? = nil) {
@@ -117,13 +140,16 @@ final class PageDownloads: NSObject, WKDownloadDelegate {
     }
 
     private func failed(_ file: PhoneFile, _ why: String?) {
-        tries[file.id] = nil
+        stops[file.id] = nil
         let text = "\(PhonePageRules.title(file.name)) didn\u{2019}t arrive"
         // Nothing in a private tab says later that it was there.
         if files.isPrivate(file.id) { files.remove([file.id]) }
-        // (In the list its row says so.)
-        guard model?.sheet != .downloads else { return }
-        if file.canGoOn { model?.say(text, detail: why, button: "Try Again") { [weak self] in self?.goOn(file.id) } } else { model?.say(text, detail: why ?? "Try again from the page.") }
+        if file.canGoOn { tell(text, why, "Try Again") { [weak self] in self?.goOn(file.id) } } else { tell(text, why ?? "Try again from the page.") }
+    }
+
+    /// In the list its row says so already.
+    private func tell(_ text: String, _ detail: String?, _ button: String? = nil, _ action: @escaping () -> Void = {}) {
+        if model?.sheet == .downloads { model?.announce(text) } else { model?.say(text, detail: detail, button: button, action: action) }
     }
 
     // MARK: How far it is
@@ -161,7 +187,11 @@ final class PageDownloads: NSObject, WKDownloadDelegate {
             return
         }
         Task { [weak self] in
-            guard let self, let request = await files.goOn(id) else { return }
+            guard let self else { return }
+            guard let request = await files.goOn(id) else {
+                if let file = files[id], file.state == .failed { failed(file, "There may be no room for it.") }
+                return
+            }
             let turn = files.turn(of: id), configuration = WKWebViewConfiguration()
             configuration.websiteDataStore = model.websiteData(for: file.website)
             configuration.applicationNameForUserAgent = TabPage.agentName
@@ -175,23 +205,27 @@ final class PageDownloads: NSObject, WKDownloadDelegate {
         }
     }
 
-    /// What stopped by itself, a few times.
+    /// The person has come back to the app: all of it is tried again.
+    func wake() { stops = [:] }
+
+    /// What stopped by itself.
     func goOnByItself() {
-        for file in files.cut {
-            let last = tries[file.id], count = last.map { file.got > $0.got ? 1 : $0.count + 1 } ?? 1
-            guard count <= 3 else {
-                files.giveUp(file.id)
-                if let file = files[file.id] { failed(file, nil) }
-                continue
-            }
-            tries[file.id] = (count, file.got)
-            goOn(file.id)
+        for file in files.cut where stops[file.id].map({ $0.next <= .now }) ?? true { goOn(file.id) }
+    }
+
+    /// Private tabs were closed, and what came from them is not to turn up later.
+    func forgetPrivate() {
+        let ids = files.hiddenIDs
+        for (key, run) in runs where run.isPrivate {
+            runs[key] = nil
+            run.download.cancel { _ in }
         }
+        files.remove(ids)
     }
 
     func remove(_ ids: Set<UUID>) {
         ids.forEach(stop)
-        for id in ids { tries[id] = nil }
+        for id in ids { stops[id] = nil }
         files.remove(ids)
     }
 

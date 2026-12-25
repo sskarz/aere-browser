@@ -206,6 +206,8 @@ final class BrowserModel {
         endExtraTime()
         browser.wake()
         downloads.files.readAgain()
+        downloads.wake()
+        showWaitingFile()
         putAwayOldTabs()
         // iOS may have ended the page while the app was away.
         page?.showAgain()
@@ -396,7 +398,7 @@ final class BrowserModel {
 
     /// Over private tabs while the app is away, and over whatever is in front of them.
     private func coverPrivate() {
-        guard cover == nil, sidebar.isPrivate, let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+        guard cover == nil, sidebar.isPrivate || file.map(downloads.files.isPrivate) == true, let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
         let window = UIWindow(windowScene: scene)
         window.windowLevel = .alert + 1
         window.rootViewController = UIHostingController(rootView: PrivateCover(look: sidebar.space.look))
@@ -412,6 +414,7 @@ final class BrowserModel {
     }
 
     func closePrivateTabs() {
+        downloads.forgetPrivate()
         browser.change { $0.closePrivate() }
         tidyPages()
     }
@@ -682,7 +685,7 @@ final class BrowserModel {
 
     func arrived(_ file: PhoneFile) {
         // (The list that is open shows it.)
-        if sheet == .downloads, !downloads.files.isPrivate(file.id) { return }
+        if sheet == .downloads, !downloads.files.isPrivate(file.id) { return announce("\(PhonePageRules.title(file.name)) is here") }
         showWaitingFile()
         // It comes up by itself, as soon as nothing is in front.
         if isFree { dismissNote() } else {
@@ -963,8 +966,11 @@ final class BrowserModel {
             try? await Task.sleep(for: .seconds(8))
             if !Task.isCancelled { self?.note = nil }
         }
-        UIAccessibility.post(notification: .announcement, argument: [text, detail].compactMap { $0 }.joined(separator: ". "))
+        announce([text, detail].compactMap { $0 }.joined(separator: ". "))
     }
+
+    /// For VoiceOver alone.
+    func announce(_ text: String) { UIAccessibility.post(notification: .announcement, argument: text) }
 
     func dismissNote() { note = nil }
 

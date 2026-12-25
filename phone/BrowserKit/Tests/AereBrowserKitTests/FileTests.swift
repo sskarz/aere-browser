@@ -58,6 +58,51 @@ import Testing
         #expect(try Data(contentsOf: here) == data("0123456789") && files[id]?.size == 10)
     }
 
+    /// A file with "01234" of ten here, that goes on.
+    private func half(_ files: PhoneFiles, kind: String? = nil) async throws -> (id: UUID, url: URL) {
+        let (id, url) = try #require(files.begin("big.zip", .init(length: 10, version: "\"a\"", kind: kind), from: ask, website: home, isPrivate: false))
+        try data("01234").write(to: url)
+        files.stopped(id, .cut)
+        _ = await files.goOn(id)
+        return (id, url)
+    }
+
+    @Test func anotherVersionIsntGluedOn() async throws {
+        let files = files()
+        let (id, _) = try await half(files)
+        #expect(files.answered(id, .init(status: 206, range: "bytes 5-11/12", version: "\"b\"")) == .again)
+        files.stopped(id, .byPerson)
+        #expect(await files.goOn(id)?.value(forHTTPHeaderField: "Range") == nil)
+        let other = try await half(files).id
+        #expect(files.answered(other, .init(status: 206, range: "bytes 5-11/12")) == .again, "or one of another length")
+    }
+
+    @Test func aSiteThatGivesPieces() async throws {
+        let files = files()
+        let (id, _) = try await half(files)
+        guard case .write(let rest) = files.answered(id, .init(status: 206, range: "bytes 5-7/10")) else { return #expect(Bool(false)) }
+        try data("567").write(to: rest)
+        #expect(await files.finished(id) == nil && files.cut.map(\.id) == [id] && files[id]?.size == 10)
+        #expect(await files.goOn(id)?.value(forHTTPHeaderField: "Range") == "bytes=8-")
+    }
+
+    @Test func aSignInPageIsntTheFile() async throws {
+        let files = files()
+        let (id, url) = try await half(files, kind: "application/zip")
+        #expect(files.answered(id, .init(status: 200, kind: "text/html")) == .stop)
+        #expect(try Data(contentsOf: url) == data("01234"))
+        let page = try await half(files, kind: "text/html").id
+        #expect(files.answered(page, .init(status: 200, kind: "text/html")) != .stop)
+    }
+
+    @Test func whatIsHereSaysNotWhereItIsFrom() async throws {
+        let files = files()
+        let (id, url) = try #require(files.begin("a.zip", .init(), from: ask, website: home, isPrivate: false))
+        try data("x").write(to: url)
+        _ = await files.finished(id)
+        #expect(try !String(contentsOf: root.appending(path: "Arrived/files.json"), encoding: .utf8).contains("site.example"))
+    }
+
     @Test func pressedQuickly() async throws {
         let files = files()
         let (id, url) = try #require(files.begin("big.zip", .init(length: 10, version: "\"a\""), from: ask, website: home, isPrivate: false))
@@ -143,7 +188,7 @@ import Testing
         let (id, url) = try #require(files.begin("big.zip", .init(length: 10, version: "\"a\""), from: ask, website: home, isPrivate: false))
         try data("01234").write(to: url)
         files = self.files()
-        #expect(files.cut.map(\.id) == [id])
+        #expect(files.cut.map(\.id) == [id] && files[id]?.share == 0.5)
         _ = await files.goOn(id)
         guard case .write(let rest) = files.answered(id, .init(status: 206, range: "bytes 5-9/10")) else { return #expect(Bool(false)) }
         try data("567").write(to: rest)

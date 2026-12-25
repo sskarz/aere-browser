@@ -127,7 +127,7 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
   it was scrolled and what is behind Back (`interactionState`), in files of their own (`Places`, in no backup: what was typed into forms is in there too), so also when iOS ends the app. Deleting History deletes these too. What a form led to is loaded again, never sent again.
 - **Files** (`PhoneFiles`, `PageDownloads`, `DownloadsScreen`; "Downloads" in the gear menu) stay in `Arrived` in the app's own folder, in no backup, until the person deletes them. One that arrives opens by itself in iOS's viewer, once nothing else is in front; several at once only say so.
   - **Pausing and going on** works as on the Mac (docs/features/download-pause-retry-2026-12-13.md): Aere asks for the rest itself (`Range`, `If-Range`), and what isn't all there is never under the file's name. What a form gave, or a page made itself, can't be asked for again.
-  - iOS stops them about half a minute after the app is left, and an offline phone stops them too: they go on by themselves, up to three times without getting further, also after the app was ended.
+  - iOS stops them about half a minute after the app is left, and an offline phone stops them too: they go on by themselves, and stop trying after a few times without getting further until the person comes back to the app.
   - **A private tab's file** is in no list and in the folder that iOS empties: shown once, and gone when it is put away.
 - Sync asks when the app comes to the front and every five minutes; a push only makes it sooner.
 

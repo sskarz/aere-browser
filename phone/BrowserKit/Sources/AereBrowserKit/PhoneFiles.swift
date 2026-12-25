@@ -31,6 +31,10 @@ public nonisolated struct PhoneFile: Codable, Equatable, Identifiable, Sendable 
     public internal(set) var size: Int64?
     /// The site's word for this very version of the file. Without one it can only start over.
     var version: String?
+    /// "application/zip", as the site first called it.
+    var kind: String?
+    /// All there is, where the site said so while it gave a part.
+    var whole: Int64?
     /// The rest is written beside what was there: `got` counts from here.
     var before: Int64 = 0
     /// It stopped by itself, and goes on by itself.
@@ -49,11 +53,15 @@ public nonisolated struct PhoneFileAnswer: Equatable, Sendable {
     /// "bytes 100-199/200"
     public var range: String?
     public var version: String?
+    public var kind: String?
 
-    public init(status: Int = 200, length: Int64? = nil, range: String? = nil, version: String? = nil) { (self.status, self.length, self.range, self.version) = (status, length, range, version) }
+    public init(status: Int = 200, length: Int64? = nil, range: String? = nil, version: String? = nil, kind: String? = nil) {
+        (self.status, self.length, self.range, self.version, self.kind) = (status, length, range, version, kind)
+    }
 
     public init(_ response: URLResponse) {
         length = response.expectedContentLength > 0 ? response.expectedContentLength : nil
+        kind = response.mimeType?.lowercased()
         guard let web = response as? HTTPURLResponse else { return }
         status = web.statusCode
         range = web.value(forHTTPHeaderField: "Content-Range")
@@ -81,7 +89,7 @@ public final class PhoneFiles {
     /// Pressed quickly, a file may be asked to go on while the last time isn't over yet: only the newest turn counts.
     @ObservationIgnored private var turns: [UUID: Int] = [:]
     /// Two at once would write into each other.
-    @ObservationIgnored private var joins: [UUID: Task<Bool, Never>] = [:]
+    @ObservationIgnored private var joins: [UUID: Task<Join, Never>] = [:]
 
     public init(folder: URL, coming: URL) {
         self.folder = folder
@@ -93,6 +101,7 @@ public final class PhoneFiles {
 
     public subscript(id: UUID) -> PhoneFile? { files.first { $0.id == id } ?? hidden.first { $0.id == id } }
     public func isPrivate(_ id: UUID) -> Bool { hidden.contains { $0.id == id } }
+    public var hiddenIDs: Set<UUID> { Set(hidden.map(\.id)) }
 
     /// Not shown yet, the oldest first.
     public var unseen: [PhoneFile] { (hidden + files).filter { $0.isNew && $0.state == .here }.sorted { $0.date < $1.date } }
@@ -110,6 +119,7 @@ public final class PhoneFiles {
         file.referrer = request?.value(forHTTPHeaderField: "Referer")
         file.size = answer.length
         file.version = answer.version
+        file.kind = answer.kind
         file.isNew = true
         if isPrivate { hidden.insert(file, at: 0) } else { files.insert(file, at: 0) }
         guard makeFolder(for: file) else {
@@ -129,18 +139,25 @@ public final class PhoneFiles {
     }
 
     /// All of it is here. Where it is now, or nil: it can't be put together.
-    public func finished(_ id: UUID, now: Date = .now) async -> URL? {
+    /// (Some sites give only a piece of the rest: then it has stopped, and goes on.)
+    public func finished(_ id: UUID) async -> URL? {
         guard let file = self[id], file.state == .coming else { return nil }
-        let isWhole = await joined(file)
+        let join = await joined(file)
         // (Deleted meanwhile, or paused in the last moment: then it is all here once it goes on.)
         guard let file = self[id], file.state == .coming else { return nil }
         let part = place(of: file, Self.part), here = place(of: file, file.name)
-        guard isWhole, (try? FileManager.default.moveItem(at: part, to: here)) != nil else {
+        if join == .done, let whole = file.whole, let size = Self.size(part), size < whole {
+            stopped(id, .cut)
+            return nil
+        }
+        guard join == .done, (try? FileManager.default.moveItem(at: part, to: here)) != nil else {
             stopped(id, .failed)
             return nil
         }
         change(id) {
-            ($0.state, $0.date, $0.before, $0.wasCut) = (.here, now, 0, false)
+            ($0.state, $0.before, $0.wasCut) = (.here, 0, false)
+            // Of no use any more, and it would say where the person was.
+            ($0.address, $0.referrer) = (nil, nil)
             $0.got = Self.size(here) ?? $0.got
             $0.size = $0.got
         }
@@ -162,7 +179,7 @@ public final class PhoneFiles {
 
     // MARK: Going on
 
-    /// What to ask the site for: the rest, or all of it again. Nil: it isn't waiting for that.
+    /// What to ask the site for: the rest, or all of it again. Nil: it isn't waiting for that, or there is no room (then it has failed).
     public func goOn(_ id: UUID) async -> URLRequest? {
         guard let file = self[id], file.state == .paused || file.state == .failed, let address = file.address else { return nil }
         let turn = turn(of: id) + 1
@@ -172,9 +189,10 @@ public final class PhoneFiles {
         let part = place(of: file, Self.part), rest = place(of: file, Self.rest)
         await Self.settled([part, rest])
         guard isOn(id, turn) else { return nil }
-        if !(await joined(file)), isOn(id, turn) { empty(file) }
+        let join = await joined(file)
         guard isOn(id, turn) else { return nil }
-        guard makeFolder(for: file) else {
+        if join == .torn { empty(file) }
+        guard join != .full, makeFolder(for: file) else {
             stopped(id, .failed)
             return nil
         }
@@ -196,11 +214,13 @@ public final class PhoneFiles {
     public func turn(of id: UUID) -> Int { turns[id] ?? 0 }
     public func isOn(_ id: UUID, _ turn: Int) -> Bool { self[id]?.state == .coming && self.turn(of: id) == turn }
 
-    /// Everything that is here of it is in one piece. False: that isn't possible.
-    private func joined(_ file: PhoneFile) async -> Bool {
+    /// `torn`: the first part isn't all there. `full`: there is no room to put them together; both stay.
+    private enum Join: Sendable { case done, torn, full }
+
+    private func joined(_ file: PhoneFile) async -> Join {
         if let last = joins[file.id] { return await last.value }
         let part = place(of: file, Self.part), rest = place(of: file, Self.rest)
-        guard FileManager.default.fileExists(atPath: rest.path) else { return true }
+        guard FileManager.default.fileExists(atPath: rest.path) else { return .done }
         let join = Task { await Self.join(rest, to: part, at: file.before) }
         joins[file.id] = join
         defer { joins[file.id] = nil }
@@ -212,6 +232,8 @@ public final class PhoneFiles {
         case write(URL)
         /// All of it was here already.
         case isWhole
+        /// It is another version now, and the site gives the end of that one: ask for all of it.
+        case again
         /// It isn't the file: an expired link's page, say.
         case stop
     }
@@ -220,9 +242,17 @@ public final class PhoneFiles {
     public func answered(_ id: UUID, _ answer: PhoneFileAnswer) -> Going {
         guard let file = self[id], file.state == .coming else { return .stop }
         let part = place(of: file, Self.part), rest = place(of: file, Self.rest)
+        // (A sign-in that has ended leads to a page that says so.)
+        if answer.status < 300, answer.kind == "text/html", file.kind != "text/html" { return .stop }
         if file.before > 0, answer.goesOn(from: file.before) {
+            func isOther<Value: Equatable>(_ new: Value?, _ old: Value?) -> Bool { new != nil && old != nil && new != old }
+            // (`If-Range` should have seen to that. Not every site knows it.)
+            if isOther(answer.version, file.version) || isOther(answer.total, file.whole ?? file.size) {
+                empty(file)
+                return .again
+            }
             try? FileManager.default.removeItem(at: rest)
-            change(id) { $0.size = answer.total ?? $0.size }
+            change(id) { ($0.size, $0.whole) = (answer.total ?? $0.size, answer.total) }
             save()
             return .write(rest)
         }
@@ -267,13 +297,6 @@ public final class PhoneFiles {
 
     /// The person has put it away. Of a private tab's nothing is left then.
     public func closed(_ id: UUID) { if isPrivate(id) { remove([id]) } }
-
-    /// It stopped by itself once too often. The person can still ask for it.
-    public func giveUp(_ id: UUID) {
-        guard self[id]?.state == .paused else { return }
-        change(id) { ($0.state, $0.wasCut) = (.failed, false) }
-        save()
-    }
 
     /// The sign-ins it was loaded with are gone: it can't be asked for again.
     public func leaveBehind(_ id: UUID) {
@@ -325,7 +348,7 @@ public final class PhoneFiles {
 
     private func empty(_ file: PhoneFile) {
         for name in [Self.part, Self.rest] { try? FileManager.default.removeItem(at: place(of: file, name)) }
-        change(file.id) { ($0.before, $0.got) = (0, 0) }
+        change(file.id) { ($0.before, $0.got, $0.whole) = (0, 0, nil) }
     }
 
     private func change(_ id: UUID, _ how: (inout PhoneFile) -> Void) {
@@ -398,25 +421,28 @@ public final class PhoneFiles {
             return nil
         }
         if file.state == .coming { (file.state, file.wasCut) = file.canGoOn ? (.paused, true) : (.failed, false) }
+        // (How far it came isn't written down while it comes.)
+        file.got = Self.size(place(of: file, Self.rest)).map { file.before + $0 } ?? Self.size(place(of: file, Self.part)) ?? 0
         return file
     }
 
     private nonisolated static func size(_ url: URL) -> Int64? { ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.int64Value }
 
     /// `rest` goes behind the first `place` bytes of `part`, however far that got the last time.
-    @concurrent private nonisolated static func join(_ rest: URL, to part: URL, at place: Int64) async -> Bool {
+    @concurrent private nonisolated static func join(_ rest: URL, to part: URL, at place: Int64) async -> Join {
         do {
             let from = try FileHandle(forReadingFrom: rest), to = try FileHandle(forWritingTo: part)
             defer {
                 try? from.close()
                 try? to.close()
             }
-            guard try to.seekToEnd() >= UInt64(place) else { return false }
+            guard try to.seekToEnd() >= UInt64(place) else { return .torn }
             try to.truncate(atOffset: UInt64(place))
             while let more = try from.read(upToCount: 1 << 20), !more.isEmpty { try to.write(contentsOf: more) }
             try to.synchronize()
-        } catch { return false }
-        return (try? FileManager.default.removeItem(at: rest)) != nil
+        } catch { return FileManager.default.fileExists(atPath: part.path) ? .full : .torn }
+        try? FileManager.default.removeItem(at: rest)
+        return .done
     }
 
     @concurrent private nonisolated static func settled(_ urls: [URL]) async {
