@@ -224,7 +224,8 @@ nonisolated enum BackupFiles {
         defer { try? FileManager.default.removeItem(at: packed) }
         let ditto = Process()
         ditto.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-        ditto.arguments = ["--hfsCompression", url.path, packed.path]
+        // (Without --noclone ditto clones the file, as it is.)
+        ditto.arguments = ["--noclone", "--hfsCompression", url.path, packed.path]
         ditto.standardOutput = FileHandle.nullDevice
         ditto.standardError = FileHandle.nullDevice
         guard (try? ditto.run()) != nil else { return }
