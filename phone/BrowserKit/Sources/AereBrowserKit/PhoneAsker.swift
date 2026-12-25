@@ -68,7 +68,7 @@ public enum PhoneAsker {
             let service = try service(for: page)
             let room = room(for: .pageSummary, in: service)
             let task = #"Summarise the page in exactly 3 lines, the most important first. Each line starts with "- " and is one short sentence. Plain text only, no links."#
-            func read(_ task: String, _ label: String, _ text: String, _ show: @escaping @MainActor ([String]) -> Void) async throws -> [String] {
+            @MainActor func read(_ task: String, _ label: String, _ text: String, _ show: @escaping @MainActor ([String]) -> Void) async throws -> [String] {
                 let request = AIRequest(feature: .summarise, task: .pageSummary, prompt: AIPrompt(task, untrusted: [.init(label: label, text: text)]), language: page.language)
                 var last = ""
                 for try await words in service.stream(request) {
