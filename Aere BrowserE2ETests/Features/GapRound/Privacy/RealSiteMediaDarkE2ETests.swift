@@ -4,7 +4,7 @@ import Foundation
 import WebKit
 import XCTest
 
-/// Opt-in real-site checks for per-site auto-play and forced dark (`tools/e2e.sh --real-sites`). Read-only: public
+/// Opt-in real-site checks for per-site auto-play and page looks (`tools/e2e.sh --real-sites`). Read-only: public
 /// pages, one load per case, no sign-ins, no consent banners touched. Results are printed as `PRIVACY-REAL` lines
 /// for the doc's table; an unreachable site or a bot wall skips.
 @MainActor
@@ -56,30 +56,27 @@ final class RealSiteMediaDarkE2ETests: AereE2ETestCase {
         }
     }
 
-    private func darkMode(of tab: BrowserTabHandle) async -> String {
-        ((await (tab as? WebKitTab)?.evaluateInAereWorld("return window.__aereDark ? window.__aereDark.mode : 'none'")) as? String) ?? "?"
-    }
-
-    /// A plain documentation page without a dark scheme, and Wikipedia (which has one only for signed-in skins).
-    func testForcedDarkOnRealPages() async throws {
-        relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
-        for address in ["https://www.rfc-editor.org/rfc/rfc9110.html", "https://en.wikipedia.org/wiki/WebKit"] {
-            let tab = try await load(address)
-            let before = try await averageLuminance(of: tab)
-            XCTAssertTrue(ForceDark.toggle(in: try browser))
-            let settled = await waitUntilAsync(timeout: 8) { let m = await self.darkMode(of: tab); return m != "pending" && m != "off" }
-            XCTAssertTrue(settled, "\(address) switched to a dark mode")
-            try await Task.sleep(for: .seconds(1))
-            let mode = await darkMode(of: tab)
-            let after = try await averageLuminance(of: tab)
-            XCTAssertLessThan(after, 0.45, "\(address): the page is dark (\(before) → \(after))")
-            // Pictures are not inverted: in filter mode every image carries the undo filter.
-            let imgFilter = try await js("(() => { const i = document.querySelector('img'); return i ? getComputedStyle(i).filter : 'no-img'; })()", in: tab) as? String
-            if mode == "filter", let imgFilter, imgFilter != "no-img" {
-                XCTAssertTrue(imgFilter.contains("invert"), "\(address): images keep their colours (\(imgFilter))")
+    /// Pages made in one look, turned to the other and back: by WebKit's engine, and by Aere's script (light, older macOS).
+    func testRealPagesTurnToTheOtherLook() async throws {
+        let adaptive = PageLook.hasAdaptiveDarkMode
+        defer { PageLook.hasAdaptiveDarkMode = adaptive }
+        let light = ["https://www.rfc-editor.org/rfc/rfc9110.html", "https://news.ycombinator.com/", "https://pypi.org/project/requests/"]
+        let dark = ["https://linear.app/", "https://store.steampowered.com/"]
+        for (style, addresses, engines) in [("Dark", light, adaptive ? [true, false] : [false]), ("Light", dark, [false])] {
+            for engine in engines {
+                PageLook.hasAdaptiveDarkMode = engine
+                relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", style])
+                for address in addresses {
+                    AereSettings.shared.websitesMatchLook = false
+                    let tab = try await load(address)
+                    let before = try await averageLuminance(of: tab)
+                    AereSettings.shared.websitesMatchLook = true
+                    try await Task.sleep(for: .seconds(2))
+                    let after = try await averageLuminance(of: tab)
+                    record("PRIVACY-REAL look \(address) \(engine ? "WebKit" : "script") luminance \(String(format: "%.2f", before)) -> \(String(format: "%.2f", after))")
+                    if style == "Dark" { XCTAssertLessThan(after, 0.45, address) } else { XCTAssertGreaterThan(after, 0.55, address) }
+                }
             }
-            record("PRIVACY-REAL dark \(address) mode=\(mode) luminance \(String(format: "%.2f", before)) -> \(String(format: "%.2f", after)) imgFilter=\(imgFilter ?? "nil")")
-            XCTAssertTrue(ForceDark.toggle(in: try browser), "switched off again")
         }
     }
 
