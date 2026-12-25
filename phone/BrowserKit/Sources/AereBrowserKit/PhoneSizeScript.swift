@@ -5,20 +5,23 @@
 //  (iPhone browser, 2026-12-25) Old sites give their parts a size in points when `resize` comes. Outside Safari WebKit says it too early, while the
 //  page's new width still goes with its old zoom (bugs.webkit.org 170595 and 267545), and nothing once it is right. A page made for computers then
 //  hears 667 instead of 980, or 1440, and a part that got 1440 keeps the page that wide for good.
-//  So this script keeps a `resize` with such numbers from the page, waits until the size stands still, and says it then.
+//  So this script keeps a `resize` with such numbers from the page, and all those on the way while the width still moves (a phone that is being
+//  folded), waits until the size stands still, and says it then.
 //
 
 import Foundation
 
 public enum PhoneSizeScript {
     /// The app calls `aereSize.watch(sides)` when the page got another size; `sides` is what it keeps clear at the left and right, in points.
-    /// `aereSize.settle()` says at once what is left to say, for who is about to show the page.
+    /// `aereSize.settle()` says at once what is left to say, for who knows that this is the size and is about to show the page.
     public static let source = #"""
     (() => {
       if (typeof window.aereSize?.watch === "function") return;
       /** How long after something moved the size may still change. */
       const patience = 1500;
-      let told = null, last = null, still = 0, until = 0, frame = 0, timer = 0, isOurs = false, isOwed = false, left = 0, sides = 0;
+      /** So long without another width, and it is the one that stays. (Near the end of a fold the same one comes for two or three frames.) */
+      const calm = 100;
+      let told = null, last = null, still = 0, until = 0, frame = 0, timer = 0, isOurs = false, isOwed = false, left = 0, sides = 0, width = 0, movedAt = -Infinity;
 
       const now = () => [innerWidth, innerHeight, document.documentElement?.clientWidth ?? 0, document.documentElement?.clientHeight ?? 0];
       const isSame = (a, b) => a !== null && b !== null && a.every((each, index) => Math.abs(each - b[index]) < 1);
@@ -29,6 +32,15 @@ public enum PhoneSizeScript {
         const seen = view.width * view.scale;
         return [outerWidth, outerWidth - sides].some(width => Math.abs(seen - width) < 3);
       }
+      function isCalm() {
+        if (outerWidth !== width) {
+          width = outerWidth;
+          movedAt = performance.now();
+        }
+        return performance.now() - movedAt >= calm;
+      }
+      /** A page made for phones has no zoom that could be the one before: it hears everything at once. */
+      const isForPhones = () => Math.abs((window.visualViewport?.scale ?? 1) - 1) < 0.01;
 
       function say() {
         isOwed = false;
@@ -37,9 +49,10 @@ public enum PhoneSizeScript {
       }
       function settle() {
         if (!isTrue()) return;
-        if (isOwed) return say();
+        const isNews = told !== null && !isSame(now(), told);
+        if (!isNews) isOwed = false;
         // (A page that answers by changing its own size could go on forever.)
-        if (told === null || isSame(now(), told) || left <= 0) return;
+        if (!isNews || left <= 0 && !isOwed) return;
         left -= 1;
         say();
       }
@@ -48,7 +61,7 @@ public enum PhoneSizeScript {
         const size = now();
         still = isSame(size, last) ? still + 1 : 0;
         last = size;
-        if (still >= 1) settle();
+        if (isCalm() && still >= 1) settle();
         if (performance.now() < until) frame = requestAnimationFrame(step);
       }
       function watch(given) {
@@ -59,7 +72,7 @@ public enum PhoneSizeScript {
         if (!frame) frame = requestAnimationFrame(step);
         clearTimeout(timer);
         // What was kept from the page comes in any case.
-        timer = setTimeout(() => { if (isOwed) say(); }, patience + 100);
+        timer = setTimeout(() => { if (isOwed && !isSame(now(), told)) say(); }, patience + 100);
       }
 
       window.aereSize = { watch, settle };
@@ -68,7 +81,7 @@ public enum PhoneSizeScript {
         if (event.target !== window) return;
         if (!isOurs && event.isTrusted) {
           watch();
-          if (!isTrue()) {
+          if (!isTrue() || !isCalm() && !isForPhones()) {
             isOwed = true;
             event.stopImmediatePropagation();
             return;
@@ -83,7 +96,10 @@ public enum PhoneSizeScript {
       document.addEventListener("visibilitychange", () => { if (!document.hidden) watch(); });
       addEventListener("pageshow", event => { if (event.persisted) watch(); });
       // What the page's scripts found as they ran is their first size.
-      function begin() { told ??= now(); }
+      function begin() {
+        told ??= now();
+        width ||= outerWidth;
+      }
       if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", begin); else begin();
       addEventListener("load", () => watch());
     })();

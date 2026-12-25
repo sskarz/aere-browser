@@ -132,8 +132,8 @@ private struct WebHolder: UIViewRepresentable {
         let isCalm = context.environment.accessibilityReduceMotion
         room.arrange = { [page, hasTabsBeside, insets, least, most, corner] room in
             guard page.web.superview === room else { return }
-            // Only for the tabs' coming and going. (Folded, or under what says that a page can't be shown, it gets a new width for every frame:
-            // a picture of one of them would be blown up.)
+            // Only for the tabs' coming and going. (Folded, iOS has its own way from one to the other. And under what says that a page can't be
+            // shown, it gets a new width for every frame: a picture of one of them would be blown up.)
             let keeps = hasTabsBeside && page.problem == nil, turn = keeps ? room.keepPicture(of: page.web, isCalm: isCalm) : nil
             if !keeps { room.forgetPicture() }
             page.web.frame = room.bounds

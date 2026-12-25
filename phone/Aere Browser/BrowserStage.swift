@@ -610,14 +610,14 @@ private struct PageCard: View {
         // On its side the card is higher than the page would be in it: then it shows less of its width. With no page there is nothing to keep as it is.
         let isEmpty = model.page == nil, scale = isEmpty ? 1 : max(frame.width / max(1, whole.width), frame.height / max(1, whole.height))
         let away = CGSize(width: layout.safe.leading * (isBeside || isEmpty ? 0 : 1), height: model.page?.isCornerFree == true && corner != nil ? 0 : (corner?.size.height ?? layout.safe.top) * 0.75)
-        let isWeb = hasTabsBeside && model.page != nil && model.page?.problem == nil
+        let isShown = model.page != nil && model.page?.problem == nil, isWeb = hasTabsBeside && isShown
         ZStack(alignment: .topLeading) {
             CheckerPaper().clipShape(shape).offset(x: 5, y: 5).opacity(min(1, max(0, lift * 2 - 0.6)))
             PageScreen(layout: layout, corner: isBeside && corner?.isLeading == true ? nil : corner)
                 .frame(width: isEmpty ? frame.width : whole.width, height: isEmpty ? frame.height + away.height * lift : whole.height)
                 // Beside the tabs or without them, the page has its new width at once, and is drawn as wide as the card is by then: with a new width
-                // for every frame WebKit would still be at it when the card has long stopped.
-                .transaction(value: whole.width) { if isWeb { $0.animation = nil } }
+                // for every frame WebKit would still be at it when the card has long stopped. The same when the phone is folded and the tabs go.
+                .transaction(value: whole.width) { if isShown { $0.animation = nil } }
                 .modifier(AsWideAs(isOn: isWeb, card: whole.width, whole: whole.width))
                 .scaleEffect(scale, anchor: .topLeading)
                 // Lifted, what was behind the clock is out of the card. (Beside a Duo's camera is the page's header.)
