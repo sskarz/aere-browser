@@ -3,7 +3,7 @@
 //  Aere Agents
 //
 //  What an agent waits for: something it wants to be allowed, or its own question. What is on screen stays what is answered:
-//  when the agent asks something else meanwhile, the page says so instead of changing under the person's finger.
+//  when the agent asks something else meanwhile, the card says so instead of changing under the person's finger.
 //
 
 import AereAgentKit
@@ -12,56 +12,71 @@ import Foundation
 import SwiftUI
 
 struct AskScreen: View {
-    private enum Phase: Equatable { case asking, sending, done(problem: String?) }
+    /// `sending`: which button was pressed.
+    enum Phase: Equatable { case asking, sending(String), done(String) }
 
     let link: PhoneLink
     let project: UUID
     let chat: UUID
-    @Environment(\.dismiss) private var dismiss
+    let close: () -> Void
     @Environment(AppModel.self) private var app
+    @Environment(AskFits.self) private var fits
     @State private var shown: RemoteAsk?
     @State private var phase = Phase.asking
-    @State private var said = ""
+    @State private var problem: String?
     /// A press meant for the page before this one doesn't count.
     @State private var isReady = false
 
     private var current: RemoteAsk? { link.chats[chat]?.state.ask }
-    private var isOver: Bool { link.chats[chat] != nil && current?.id != shown?.id }
-    private var who: String {
-        let thread = link.thread(chat)
-        return thread?.label ?? (link.chats[chat]?.state.isCoordinator == true ? "the coordinator" : thread?.title ?? "it")
-    }
+    private var isOver: Bool { link.chats[chat] != nil && current?.id != shown?.id && phase == .asking }
 
     var body: some View {
-        Group {
-            switch phase {
-            case .sending: SentView(link: link, isThere: false, problem: nil, line: said) {}
-            case .done(let problem): SentView(link: link, isThere: problem == nil, problem: problem, line: said) { if problem == nil { dismiss() } else { phase = .asking } }
-            case .asking: asking
+        VStack(spacing: 0) {
+            head
+            if isOver, shown != nil { over.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fits.notice = $0 }.onDisappear { fits.notice = 0 } }
+            if let problem {
+                Text(problem).font(.subheadline.bold()).foregroundStyle(Color.signal).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.vertical, 8)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fits.notice = $0 }.onDisappear { fits.notice = 0 }
             }
+            asking
         }
-        .motion(value: phase)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            TitleLine(title: link.project(project)?.name ?? link.name, place: link.project(project)?.coordinator?.id == chat ? link.name : link.thread(chat)?.title ?? link.name, hasBack: true) {}
-        }
-        .onPaper()
-        .toolbar(.hidden, for: .navigationBar)
         .watching(chat, on: link)
         .onChange(of: current, initial: true) { _, new in
             guard let new else { return }
             if shown == nil || (follows(new) && phase != .asking) { show(new) }
         }
         // Its card was pressed in the list beside this page.
-        .onChange(of: app.opened) { if phase != .sending, isOver, let current { show(current) } }
+        .onChange(of: app.opened) { if phase == .asking, isOver, let current { show(current) } }
         .task(id: shown?.id) {
             isReady = false
             try? await Task.sleep(for: .milliseconds(500))
             isReady = !Task.isCancelled
         }
-        .sensoryFeedback(trigger: phase) { _, new in
-            guard case .done(let problem) = new else { return nil }
-            return problem == nil ? .success : .error
+        .sensoryFeedback(trigger: phase) { _, new in if case .done = new { .success } else { nil } }
+        .sensoryFeedback(.error, trigger: problem) { _, new in new != nil }
+    }
+
+    private var head: some View {
+        let project = link.project(project), isLead = project?.coordinator?.id == chat
+        return HStack(spacing: 9) {
+            ProjectMark(stored: project?.icon, side: 28)
+            Text(verbatim: (isLead ? project?.name : link.thread(chat)?.title) ?? link.name).font(.subheadline.weight(.heavy)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
+            Button(action: close) { PenMark(.close, side: 19).frame(width: 44, height: 44) }.buttonStyle(.press).foregroundStyle(Color.ink).accessibilityLabel("Close")
         }
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .padding(.leading, 20)
+        .padding(.trailing, 10)
+        .frame(height: AskFits.head)
+    }
+
+    /// Answered, or something else is asked by now.
+    private var over: some View {
+        HStack(spacing: 10) {
+            Text(current == nil ? "Not needed any more" : "It asks something else now").bold().frame(maxWidth: .infinity, alignment: .leading)
+            if let current { Button("Show It") { show(current) }.buttonStyle(.inkSmall) }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
     }
 
     /// The next question of the same form comes up by itself.
@@ -70,43 +85,32 @@ struct AskScreen: View {
     private func show(_ ask: RemoteAsk) {
         shown = ask
         phase = .asking
+        problem = nil
     }
 
     @ViewBuilder private var asking: some View {
         if let shown {
-            let isOff = isOver || !isReady
+            let isOff = isOver || !isReady || phase != .asking
             Group {
                 if let question = shown.question {
-                    QuestionView(question: question, options: shown.options, who: who, goesOn: shown.holdsTurn == false, isOff: isOff,
+                    QuestionView(question: question, options: shown.options, isOff: isOff, phase: phase,
                                  kept: link.answer(to: shown, in: chat), keep: { link.setAnswer(.init(picked: $0, words: $1), to: shown, in: chat) },
-                                 answer: { option, words in answer(option, words, option == AgentChatQuestion.skipID ? "It goes on without your answer." : "It goes on with your answer.") },
-                                 move: { back in send("", isGiven: !back) { .move(id: $0, chat: chat, request: shown.id, back: back) } })
-                        .id(shown.id)
+                                 answer: { option, words in answer(option, words, as: option == AgentChatQuestion.skipID ? AgentChatQuestion.skipID : "send") },
+                                 move: { back in send(as: back ? "back" : "keep", isGiven: !back) { .move(id: $0, chat: chat, request: shown.id, back: back) } })
                 } else {
-                    PermissionView(ask: PhoneAsk(shown, mac: link.name), who: who, place: link.project(project)?.folderLine ?? "", isOff: isOff,
-                                   allow: { option in allow(option) }, deny: { option in answer(option.id, nil, "It knows, and looks for another way.") })
-                        .id(shown.id)
+                    PermissionView(ask: PhoneAsk(shown, mac: link.name), place: [link.name, link.project(project)?.folderLine ?? ""].filter { !$0.isEmpty }.joined(separator: ", "), isOff: isOff, phase: phase,
+                                   allow: { option in allow(option) }, deny: { option in answer(option.id, nil, as: option.id) })
                 }
             }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if isOver {
-                    VStack(alignment: .leading, spacing: 9) {
-                        Text(current == nil ? "This was answered, or isn\u{2019}t needed any more." : "It asks something else now.").bold()
-                        if let current { Button("Show It") { show(current) }.buttonStyle(.inkSmall) }
-                    }
-                    .padding(15).frame(maxWidth: .infinity, alignment: .leading).paperCard(.signal).padding(.horizontal, 18).padding(.bottom, 8).background(Color.paper)
-                }
-            }
+            .id(shown.id)
+            .transition(.opacity)
         } else if link.chats[chat] != nil || link.gone.contains(chat) {
-            VStack(spacing: 16) {
-                Text("Nothing waits for you here any more.").soft()
-                NavigationLink("Open the Chat", value: Page.chat(mac: link.id, project: project, chat)).buttonStyle(.inkSmall)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // (Its alert came late.)
+            Text("Not needed any more").font(.headline2).fontDesign(.serif).soft().frame(maxWidth: .infinity).padding(.vertical, 54).measured { fits.content = $0 }
         } else if let trouble = link.troubleText {
-            VStack { TroubleView(link: link, text: trouble); Spacer() }.padding(18)
+            TroubleView(link: link, text: trouble).padding(18).measured { fits.content = $0 }
         } else {
-            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            LoopMark(side: 34).frame(maxWidth: .infinity).padding(.vertical, 60).measured { fits.content = $0 }
         }
     }
 
@@ -114,41 +118,83 @@ struct AskScreen: View {
         Task {
             switch await Owner.confirm("Allow this on \(link.name)") {
             // While the phone looked at the person's face the agent may have moved on.
-            case .yes: if !isOver { answer(option.id, nil, "It is working again.") }
+            case .yes: if !isOver { answer(option.id, nil, as: option.id) }
             case .no: break
-            case .noPasscode: said = ""; phase = .done(problem: "This iPhone has no passcode, so anyone holding it could allow this. Set one in Settings first.")
+            // (Nothing real happens on the pretend Mac.)
+            case .noPasscode where app.demo != nil: answer(option.id, nil, as: option.id)
+            case .noPasscode: problem = "This iPhone has no passcode, so anyone holding it could allow this. Set one in Settings first."
             }
         }
     }
 
-    private func answer(_ option: String?, _ words: [String]?, _ line: String) {
+    private func answer(_ option: String?, _ words: [String]?, as button: String) {
         guard let shown else { return }
-        send(line) { .answer(id: $0, chat: chat, request: shown.id, option: option, words: words) }
+        send(as: button) { .answer(id: $0, chat: chat, request: shown.id, option: option, words: words) }
     }
 
-    private func send(_ line: String, isGiven: Bool = true, _ make: @escaping (String) -> RemoteRequest) {
+    private func send(as button: String, isGiven: Bool = true, _ make: @escaping (String) -> RemoteRequest) {
         guard phase == .asking, !isOver else { return }
-        said = line
-        phase = .sending
+        phase = .sending(button)
+        problem = nil
         let asked = shown?.id, given = isGiven ? shown : nil
+        app.deck.hold(chat)
         Task {
-            let problem = await link.press(make)
+            let failed = await link.press(make)
             // At once: the next question may be on screen already.
-            if problem == nil, let given { link.setAnswer(nil, to: given, in: chat) }
+            if failed == nil, let given { link.setAnswer(nil, to: given, in: chat) }
             // What comes after it is said a moment later: the next question of a form, or nothing.
             let end = Date().addingTimeInterval(2)
-            while problem == nil, shown?.id == asked, current?.id == asked, Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
-            guard shown?.id == asked, phase == .sending else { return }
-            if problem == nil, let current, follows(current) { show(current) } else { phase = .done(problem: problem) }
+            while failed == nil, shown?.id == asked, current?.id == asked, Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
+            guard shown?.id == asked, phase == .sending(button) else { return }
+            if let failed {
+                app.deck.release(chat)
+                (phase, problem) = (.asking, failed)
+                return
+            }
+            if let current, follows(current) { return show(current) }
+            phase = .done(button)
+            app.coach.did("allow")
+            app.coach.did("answer")
+            // The tick is drawn, then it goes back into its card, which is ticked too.
+            try? await Task.sleep(for: .milliseconds(620))
+            app.deck.tick(chat, for: 1.2)
+            close()
         }
+    }
+}
+
+extension View {
+    fileprivate func measured(_ action: @escaping (CGFloat) -> Void) -> some View { onGeometryChange(for: CGFloat.self) { $0.size.height } action: { action($0) } }
+}
+
+/// What a button says, or how far its press is.
+private struct AskButton: View {
+    let key: String
+    let words: String
+    var icon: PenIcon?
+    let phase: AskScreen.Phase
+    var color = Color.card
+
+    var body: some View {
+        HStack(spacing: 11) {
+            switch phase {
+            case .sending(key): LoopMark(side: 21, color: color)
+            case .done(key): DrawnTick(isOn: true, color: color, side: 26)
+            default: if let icon { PenMark(icon, side: 22) }
+            }
+            Text(words)
+        }
+        .frame(minHeight: 28)
+        .animation(.fade, value: phase)
+        .accessibilityValue(phase == .sending(key) ? "Sending" : phase == .done(key) ? "Done" : "")
     }
 }
 
 private struct PermissionView: View {
     let ask: PhoneAsk
-    let who: String
     let place: String
     let isOff: Bool
+    let phase: AskScreen.Phase
     let allow: (RemoteAsk.Option) -> Void
     let deny: (RemoteAsk.Option) -> Void
     /// The end of what it wants was on screen once: only then it can be allowed.
@@ -157,6 +203,7 @@ private struct PermissionView: View {
     /// Where the next press of "Show More" goes: how far down the page.
     @State private var next: CGFloat = 0
     @Environment(\.dynamicTypeSize) private var size
+    @Environment(AskFits.self) private var fits
 
     var body: some View {
         // The buttons stand below the page, not over it: what they cover would count as seen.
@@ -165,7 +212,7 @@ private struct PermissionView: View {
                 scroll
                     // Once the mark is where it goes.
                     .onChange(of: next) { go(on: page) }
-                if !size.isAccessibilitySize { BottomBar { buttons { if seen.next == next { go(on: page) } else { next = seen.next } } }.disabled(isOff) }
+                if !size.isAccessibilitySize { AskBar { buttons { if seen.next == next { go(on: page) } else { next = seen.next } } }.disabled(isOff).measured { fits.buttons = $0 } }
             }
         }
     }
@@ -183,9 +230,8 @@ private struct PermissionView: View {
     private var scroll: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 17) {
-                Text("Let \(who) \(ask.verb)?").font(.display).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                Text("Let it \(ask.verb)?").font(.display).fontDesign(.serif).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                 VStack(alignment: .leading, spacing: 9) {
-                    Text(ask.lead).font(.small).soft()
                     ForEach(Array(ask.parts.enumerated()), id: \.offset) { _, part in
                         switch part {
                         case .code(let text): CodeView(text: text)
@@ -200,20 +246,21 @@ private struct PermissionView: View {
                     Label("This is only the start of it. Read the rest and allow it on the Mac.", systemImage: "scissors").font(.subheadline.bold()).foregroundStyle(Color.signal)
                 }
                 if let why = ask.why {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Why, in its own words").font(.small).soft()
-                        Text(verbatim: "\u{201C}\(why)\u{201D}")
-                    }
+                    Text(verbatim: "\u{201C}\(why)\u{201D}").accessibilityLabel("In its own words: \(why)")
                 }
-                if !place.isEmpty { HStack(alignment: .firstTextBaseline, spacing: 14) { Text("Where").soft(); Text(verbatim: place).bold() }.font(.subheadline) }
+                Text(verbatim: "On \(place)").font(.subheadline.bold()).soft()
                 // Large letters: buttons that stay would leave no room to read.
-                if size.isAccessibilitySize { VStack(spacing: 10) { buttons {} }.disabled(isOff) }
+                if size.isAccessibilitySize { VStack(spacing: 6) { buttons {} }.disabled(isOff).onAppear { fits.buttons = 0 } }
             }
-            .padding(18)
+            .padding(.horizontal, 20)
+            .padding(.top, 2)
+            .padding(.bottom, 14)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .measured { fits.content = $0 }
             .background(alignment: .top) { Color.clear.frame(height: 1).id(Self.next).padding(.top, next).accessibilityHidden(true) }
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { seen.top = $0 }
         }
+        .scrollBounceBehavior(.basedOnSize)
         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).maxY } action: { seen.bottom = $0 }
     }
 
@@ -222,22 +269,18 @@ private struct PermissionView: View {
             Button("Show More", action: showMore).buttonStyle(.inkPrimary)
         } else {
             ForEach(ask.allow, id: \.id) { option in
-                Button { allow(option) } label: { Label(ask.allow.count == 1 && !ask.isPlan ? "Allow Once" : option.name, systemImage: "faceid") }.buttonStyle(.inkPrimary)
+                Button { allow(option) } label: { AskButton(key: option.id, words: ask.allow.count == 1 && !ask.isPlan ? "Allow Once" : option.name, icon: .face, phase: phase) }.buttonStyle(.inkPrimary).place("allow")
             }
         }
-        if let option = ask.deny { Button(ask.isPlan ? option.name : "Don\u{2019}t Allow") { deny(option) }.buttonStyle(.ink) }
-        if ask.hasMoreOnTheMac, !ask.isCut {
-            Text(ask.isPlan ? "Its other answers can only be picked on the Mac." : "\u{201C}Always allow\u{201D} can only be set on the Mac.").font(.small).soft().fixedSize(horizontal: false, vertical: true)
-        }
+        if let option = ask.deny { Button { deny(option) } label: { AskButton(key: option.id, words: ask.isPlan ? option.name : "Don\u{2019}t Allow", phase: phase, color: .signal).frame(maxWidth: .infinity) }.buttonStyle(.word) }
     }
 }
 
 private struct QuestionView: View {
     let question: AgentChatQuestion
     let options: [RemoteAsk.Option]
-    let who: String
-    let goesOn: Bool
     let isOff: Bool
+    let phase: AskScreen.Phase
     /// What was picked and written before, on this page or before it was left.
     let kept: PhoneLink.Answer?
     let keep: (Set<Int>, String) -> Void
@@ -250,6 +293,7 @@ private struct QuestionView: View {
     /// Around the number of a choice.
     @ScaledMetric(relativeTo: .footnote) private var markSide = 28.0
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(AskFits.self) private var fits
 
     private var ownWords: String { words.trimmingCharacters(in: .whitespacesAndNewlines) }
     /// One thing is the answer: the choice, while there is one. What was written stays, and counts again without it.
@@ -265,33 +309,36 @@ private struct QuestionView: View {
     var body: some View {
         WritingPage {
             VStack(alignment: .leading, spacing: 13) {
-                if let position = question.position { Text("Question \(position.index + 1) of \(position.count)").font(.small).soft() }
-                Text(verbatim: question.text).font(question.text.count < 90 ? .display : .title3.bold()).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
+                if let position = question.position { Text("\(position.index + 1) of \(position.count)").font(.small).soft().accessibilityLabel("Question \(position.index + 1) of \(position.count)") }
+                Text(verbatim: question.text).font(question.text.count < 90 ? .display : .title3.bold()).fontDesign(question.text.count < 90 ? .serif : .rounded).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                 if let source = question.source { Label("\(source) asks this, not the agent itself", systemImage: "exclamationmark.bubble").font(.subheadline).foregroundStyle(Color.signal) }
-                if goesOn { Text("It goes on with other work while it waits.").font(.subheadline).soft() }
                 ForEach(Array(question.options.enumerated()), id: \.offset) { index, choice in choiceRow(index, choice) }
                 if question.allowsOther {
                     VStack(alignment: .leading, spacing: 6) {
-                        if !question.options.isEmpty { Text("Or say it your way").font(.subheadline).soft() }
-                        WritingBox(hint: "Your answer", text: typed, lines: (textSize.isAccessibilitySize ? 1 : 3)...8, isSecret: question.isSecret, isWriting: $isWriting)
+                        WritingBox(hint: question.options.isEmpty ? "Your answer" : "Something else", text: typed, lines: (textSize.isAccessibilitySize || !question.options.isEmpty ? 1 : 3)...8, isSecret: question.isSecret, isWriting: $isWriting)
                             .opacity(wordsCount || ownWords.isEmpty ? 1 : 0.7)
                     }
                     .padding(.top, 4)
                 }
             }
-            .padding(18)
+            .padding(.horizontal, 20)
+            .padding(.top, 2)
+            .padding(.bottom, 14)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .measured { fits.content = $0 }
         }
+        .scrollBounceBehavior(.basedOnSize)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            BottomBar {
-                Button("Send Answer", action: send).buttonStyle(.inkPrimary).disabled(picked.isEmpty && ownWords.isEmpty)
+            AskBar {
+                Button(action: send) { AskButton(key: "send", words: "Send Answer", phase: phase) }.buttonStyle(.inkPrimary).disabled(picked.isEmpty && ownWords.isEmpty)
                 HStack(spacing: 10) {
-                    if question.canGoBack { Button("Back") { move(true) }.buttonStyle(.ink).accessibilityLabel("Previous Question") }
-                    if question.wasAnswered { Button("Keep My Answer") { move(false) }.buttonStyle(.ink) }
-                    else if options.contains(where: { $0.id == AgentChatQuestion.skipID }) { Button("Skip") { answer(AgentChatQuestion.skipID, nil) }.buttonStyle(.ink) }
+                    if question.canGoBack { Button { move(true) } label: { AskButton(key: "back", words: "Back", phase: phase, color: .signal).frame(maxWidth: .infinity) }.buttonStyle(.word).accessibilityLabel("Previous Question") }
+                    if question.wasAnswered { Button { move(false) } label: { AskButton(key: "keep", words: "Keep My Answer", phase: phase, color: .signal).frame(maxWidth: .infinity) }.buttonStyle(.word) }
+                    else if options.contains(where: { $0.id == AgentChatQuestion.skipID }) { Button { answer(AgentChatQuestion.skipID, nil) } label: { AskButton(key: AgentChatQuestion.skipID, words: "Skip", phase: phase, color: .signal).frame(maxWidth: .infinity) }.buttonStyle(.word) }
                 }
             }
             .disabled(isOff)
+            .measured { fits.buttons = $0 }
         }
         .onAppear {
             if let kept {
@@ -325,10 +372,11 @@ private struct QuestionView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .padding(13)
-            .paperCard(isOn ? .ink : nil, corner: 15)
+            .background { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(isOn ? Color.ink.opacity(0.06) : .clear).strokeBorder(isOn ? Color.ink : .line, lineWidth: 2) }
+            .animation(.fade, value: isOn)
             .contentShape(.rect)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressRow)
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 
@@ -341,41 +389,18 @@ private struct QuestionView: View {
     }
 }
 
-/// "Sending to Mac mini", then "Mac mini has it": it counts only once that Mac says so.
-struct SentView: View {
-    let link: PhoneLink
-    let isThere: Bool
-    let problem: String?
-    let line: String
-    let close: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var isStill
-
-    private var isOver: Bool { isThere || problem != nil }
+/// Its buttons, at the bottom of the card.
+private struct AskBar<Content: View>: View {
+    @ViewBuilder var content: Content
+    @Environment(\.verticalSizeClass) private var height
 
     var body: some View {
-        VStack(spacing: 13) {
-            ZStack {
-                TimelineView(.animation(paused: isOver)) { time in
-                    let seconds = time.date.timeIntervalSinceReferenceDate
-                    Circle().trim(from: 0, to: isOver ? 1 : 0.7).stroke(isThere ? Color.good : .signal, style: .init(lineWidth: 4, lineCap: .round))
-                        .rotationEffect(.degrees(isStill || isOver ? 0 : (seconds / 1.1).truncatingRemainder(dividingBy: 1) * 360))
-                        // With less motion it stays where it is and fades a little, on and on.
-                        .opacity(isStill && !isOver ? 0.65 + 0.35 * cos(seconds * .pi) : 1)
-                }
-                if isThere { Image(systemName: "checkmark").font(.largeTitle.bold()).foregroundStyle(Color.good) }
-                if problem != nil { Image(systemName: "exclamationmark").font(.largeTitle.bold()).foregroundStyle(Color.signal) }
-            }
-            .frame(width: 72, height: 72)
-            .accessibilityHidden(true)
-            Text(isThere ? "\(link.name) has it" : problem != nil ? "That didn\u{2019}t go through" : "Sending to \(link.name)").font(.display)
-            Text(problem ?? (isThere ? line : "It counts only once your Mac says so.")).soft()
-        }
-        .multilineTextAlignment(.center)
-        .padding(30)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if isOver { BottomBar { Button(isThere ? "Done" : "Back", action: close).buttonStyle(.inkPrimary) } }
-        }
-        .accessibilityElement(children: .contain)
+        // On its side a phone has no room for buttons on top of each other.
+        let layout = height == .compact ? AnyLayout(HStackLayout(spacing: 10)) : AnyLayout(VStackLayout(spacing: 4))
+        layout { content }
+            .dynamicTypeSize(...(height == .compact ? DynamicTypeSize.xxxLarge : .accessibility5))
+            .padding(EdgeInsets(top: 8, leading: 18, bottom: 12, trailing: 18))
+            .frame(maxWidth: .infinity)
+            .background(Color.card)
     }
 }

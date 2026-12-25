@@ -24,8 +24,8 @@ struct FirstRunScene: Equatable {
         var color: Color
         var isDark: Bool
     }
-    /// Cue, the agents' face, looks over something.
-    enum Peek { case mac, phone }
+    /// Cue, the agents' face: large, drawn from the tangle, or looking over something.
+    enum Peek { case large, mac, phone }
     enum Slips: Equatable { case none, empty(isLarge: Bool), shown([Slip]) }
 
     var hasMark = false
@@ -44,6 +44,8 @@ struct FirstRunScene: Equatable {
     var cue: Peek?
     /// The phone waits for something: the loops run along the line, and the cursor in the title blinks. Nothing on the page may look stuck.
     var isWaiting = false
+    /// The Mac doesn't answer: the line falls short and reaches for it again.
+    var isAsleep = false
 
     /// The phone, and a Mac that isn't connected yet.
     static let tangled = FirstRunScene(macs: [.mac], hasLine: true)
@@ -88,7 +90,7 @@ struct FirstRunDrawing: View {
 
     /// Only where something can run: the line, or the edges of the empty slips.
     private var runs: Bool {
-        guard scene.isWaiting, !isCalm else { return false }
+        guard scene.isWaiting || scene.isAsleep, !isCalm else { return false }
         if case .empty = scene.slips { return true }
         return scene.hasLine
     }
@@ -102,7 +104,7 @@ struct FirstRunDrawing: View {
         let hasTwo = scene.macs.count > 1 && scene.hasLine, kind = scene.macs.first ?? .mac
         let foot = 146 + (MachinePicture.foot(kind) - MachinePicture.middle(kind)) * 3.9
         Group {
-            UntangledLine(tangle: scene.tangle, spread: hasTwo ? 1 : 0, foot: foot, run: run)
+            UntangledLine(tangle: scene.tangle, spread: hasTwo ? 1 : 0, foot: foot, short: scene.isAsleep ? 1 : 0, run: run)
                 .stroke(scene.tangle > 0.5 ? Color.inkSoft : .ink, style: StrokeStyle(lineWidth: scene.isDone ? 5 : 4, lineCap: .round, lineJoin: .round))
                 .opacity(scene.hasLine ? 1 : 0)
             UntangledLine(tangle: scene.tangle, spread: 1, foot: foot, isSecond: true, run: run)
@@ -110,9 +112,11 @@ struct FirstRunDrawing: View {
                 .opacity(hasTwo ? 1 : 0)
         }
         AereMark(isShown: scene.hasMark)
+        CueOpening(isShown: scene.cue == .large)
         FilmMac(reel: scene.film, start: filmStart)
         // Behind the machine it looks over, and down there when it hides.
-        CueMark().scaleEffect(scene.cue == .mac ? 0.105 : 0.075).position(cuePlace).opacity(scene.cue == nil ? 0 : 1)
+        CueMark(look: scene.cue == .mac && !scene.isDone ? CGSize(width: -1, height: 0.7) : .zero, isShut: scene.isAsleep, blinks: scene.cue == .mac || scene.cue == .phone)
+            .scaleEffect(scene.cue == .phone ? 0.075 : 0.105).position(cuePlace).opacity(scene.cue == .mac || scene.cue == .phone ? 1 : 0)
         machine(.phone, isShown: scene.hasLine || scene.hasAlert, x: scene.hasAlert ? 180 : 66, y: scene.hasAlert ? 206 : 262, scale: scene.hasAlert ? 7.4 : 3.8, line: scene.hasAlert ? 6 : 4.4)
         // Each kind is there all the time: one fades into the other, where the Mac stands.
         ForEach([MachineKind.mac, .iMac, .macMini, .macBook, .macStudio, .macPro], id: \.self) { each in
@@ -122,6 +126,8 @@ struct FirstRunDrawing: View {
         if hasTwo, scene.macs[0] == scene.macs[1] { machine(scene.macs[1], isShown: true, x: 256, y: 220, scale: 3).transition(.opacity) }
         SmallDigits(digits: scene.digits).scaleEffect(scene.digits.isEmpty ? 0.7 : 1).position(x: 250, y: 78).opacity(scene.digits.isEmpty ? 0 : 1)
         ForEach(slips) { SlipView(slip: $0.slip, isEmpty: $0.isEmpty, run: run, isFirst: $0.id == 0).scaleEffect($0.scale).rotationEffect(.degrees($0.turn)).position(x: $0.x, y: $0.y).opacity($0.opacity) }
+        Snores(run: run).position(x: 316, y: 52).opacity(scene.isAsleep ? 1 : 0)
+        RingingBell(isOn: scene.hasAlert).position(x: 180, y: 244).opacity(scene.hasAlert ? 1 : 0)
         AlertSlip().rotationEffect(.degrees(-1.5)).scaleEffect(scene.hasAlert ? 1 : 0.7).position(x: 180, y: scene.hasAlert ? 128 : 40).opacity(scene.hasAlert ? 1 : 0)
         Tick().scaleEffect(scene.isDone ? 1 : 0.2).position(x: 196, y: 254).opacity(scene.isDone ? 1 : 0)
     }
@@ -146,10 +152,10 @@ struct FirstRunDrawing: View {
 
     private var cuePlace: CGPoint {
         switch scene.cue {
-        case .mac: CGPoint(x: 250, y: 75)
+        case .mac: CGPoint(x: 250, y: scene.isAsleep ? 92 : 75)
         case .phone: CGPoint(x: 66, y: 190)
         // On its way: down behind the Mac at first, then up out of the phone.
-        case nil: scene.digits.isEmpty && !scene.hasAlert ? CGPoint(x: 250, y: 150) : CGPoint(x: 66, y: 256)
+        case nil, .large: scene.digits.isEmpty && !scene.hasAlert ? CGPoint(x: 250, y: 150) : CGPoint(x: 66, y: 256)
         }
     }
 
@@ -186,12 +192,14 @@ nonisolated struct UntangledLine: Shape {
     var spread: Double
     var foot: Double
     var isSecond = false
+    /// 1: it doesn't get to the Mac.
+    var short = 0.0
     /// The loops' way along the line, in loops. Not animated: whoever draws it says where it is now.
     var run = 0.0
 
-    var animatableData: AnimatablePair<Double, AnimatablePair<Double, Double>> {
-        get { AnimatablePair(tangle, AnimatablePair(spread, foot)) }
-        set { (tangle, spread, foot) = (newValue.first, newValue.second.first, newValue.second.second) }
+    var animatableData: AnimatablePair<AnimatablePair<Double, Double>, AnimatablePair<Double, Double>> {
+        get { AnimatablePair(AnimatablePair(tangle, short), AnimatablePair(spread, foot)) }
+        set { (tangle, short, spread, foot) = (newValue.first.first, newValue.first.second, newValue.second.first, newValue.second.second) }
     }
 
     func path(in rect: CGRect) -> Path {
@@ -201,10 +209,12 @@ nonisolated struct UntangledLine: Shape {
         let end = isSecond ? CGPoint(x: 198, y: 252) : CGPoint(x: 250 - 48 * e, y: foot + (94 - foot) * e)
         let plain = CGPoint(x: 180 + k * 66, y: isSecond ? 286 + k * 16 : 296 + k * 30)
         let middle = CGPoint(x: plain.x + (150 - plain.x) * e, y: isSecond ? plain.y : plain.y + (110 + k * 10 - plain.y) * e)
+        // It stretches, almost gets there, and falls back.
+        let reach = 1 - short * (0.56 - 0.36 * pow(sin(.pi * run / 2.2), 4))
         return Path { path in
             for step in 0...132 {
-                let t = Double(step) / 132, u = 1 - t, round = 19 * k * sin(.pi * t), angle = (t * 6 - run) * 2 * .pi
-                let x = u * u * start.x + 2 * u * t * middle.x + t * t * end.x, y = u * u * start.y + 2 * u * t * middle.y + t * t * end.y
+                let t = Double(step) / 132 * reach, u = 1 - t, round = 19 * k * sin(.pi * t), angle = (t * 6 - run) * 2 * .pi
+                let x = u * u * start.x + 2 * u * t * middle.x + t * t * end.x, y = u * u * start.y + 2 * u * t * middle.y + t * t * end.y + short * t * t * 34
                 let point = CGPoint(x: x + round * sin(angle), y: y - round * (1 - cos(angle)) * 0.9)
                 if step == 0 { path.move(to: point) } else { path.addLine(to: point) }
             }
@@ -247,8 +257,10 @@ struct AereMark: View {
 }
 
 /// From a tangle to the mark: the same line all the way, its start first.
-nonisolated private struct OpeningLine: Shape {
+nonisolated struct OpeningLine: Shape {
     var untangled: Double
+    /// What it turns into, `count` points in 1024 by 930. Nil: Aere's mark.
+    var goal: [CGPoint]?
     var animatableData: Double {
         get { untangled }
         set { untangled = newValue }
@@ -256,11 +268,11 @@ nonisolated private struct OpeningLine: Shape {
 
     func path(in rect: CGRect) -> Path {
         Path { path in
-            path.addLines(zip(Self.tangle, Self.mark).map { CGPoint(x: $0.x + ($1.x - $0.x) * untangled, y: $0.y + ($1.y - $0.y) * untangled) })
+            path.addLines(zip(Self.tangle, goal ?? Self.mark).map { CGPoint(x: $0.x + ($1.x - $0.x) * untangled, y: $0.y + ($1.y - $0.y) * untangled) })
         }
     }
 
-    private static let count = 420
+    static let count = 420
     private static let tangle: [CGPoint] = (0..<count).map { index in
         let t = Double(index) / Double(count - 1) * .pi * 7, r = 62 + 44 * sin(t * 1.62 + 0.5) + 16 * sin(t * 0.37)
         // (Drawn for 360 by 360, where the mark's middle is at 180, 196.)
@@ -374,50 +386,6 @@ nonisolated struct Checker: Shape {
     }
 }
 
-/// Aere Agents' own face (Brand, "Cue"), up to where the machine before it hides it. Its middle is at that edge.
-private struct CueMark: View {
-    var body: some View {
-        ZStack {
-            CueCard().stroke(Color.ink, style: StrokeStyle(lineWidth: 50, lineJoin: .round)).opacity(0.35).offset(x: 40, y: 26)
-            CueCard().fill(Color.card)
-            Path { $0.addLines([CGPoint(x: 96.7, y: 547.6), CGPoint(x: 856.5, y: 467.7)]) }.stroke(Color.signal, lineWidth: 66)
-            CueCard().stroke(Color.ink, style: StrokeStyle(lineWidth: 58, lineJoin: .round))
-            eye(347, 766.6)
-            eye(657.3, 734)
-        }
-        .frame(width: 1014, height: 1800)
-        .accessibilityHidden(true)
-    }
-
-    private func eye(_ x: CGFloat, _ y: CGFloat) -> some View {
-        ZStack {
-            Ellipse().fill(Color.ink).frame(width: 196, height: 252).rotationEffect(.degrees(-6)).position(x: x, y: y)
-            Circle().fill(Color.card).frame(width: 96, height: 96).position(x: x + 19.3, y: y - 46.3)
-        }
-    }
-}
-
-nonisolated private struct CueCard: Shape {
-    func path(in rect: CGRect) -> Path {
-        Path { path in
-            func to(_ x: CGFloat, _ y: CGFloat) { path.addLine(to: CGPoint(x: x, y: y)) }
-            func turn(_ a: CGFloat, _ b: CGFloat, _ c: CGFloat, _ d: CGFloat, _ x: CGFloat, _ y: CGFloat) {
-                path.addCurve(to: CGPoint(x: x, y: y), control1: CGPoint(x: a, y: b), control2: CGPoint(x: c, y: d))
-            }
-            path.move(to: CGPoint(x: 180.4, y: 357.8))
-            to(735.3, 299.5)
-            turn(799, 292.8, 856.1, 339, 862.8, 402.7)
-            to(938.9, 1126.7)
-            turn(945.6, 1190.4, 899.4, 1247.5, 835.6, 1254.2)
-            to(280.7, 1312.5)
-            turn(217, 1319.2, 159.9, 1273, 153.2, 1209.3)
-            to(77.1, 485.3)
-            turn(70.4, 421.6, 116.6, 364.5, 180.4, 357.8)
-            path.closeSubpath()
-        }
-    }
-}
-
 private struct SlipView: View {
     let slip: FirstRunScene.Slip
     let isEmpty: Bool
@@ -481,6 +449,35 @@ private struct AlertSlip: View {
         .padding(.leading, 21)
         .frame(width: 280, height: 74, alignment: .leading)
         .background { shape.fill(Color.card).overlay { shape.stroke(Color.ink, lineWidth: 3) }.background { Checker(side: 2.5).fill(Color.ink).clipShape(shape).offset(x: 7, y: 7) } }
+    }
+}
+
+/// The Mac is asleep.
+private struct Snores: View {
+    let run: Double
+    var body: some View {
+        ZStack {
+            ForEach(0..<3, id: \.self) { index in
+                let p = (run / 2 + Double(index) / 3).truncatingRemainder(dividingBy: 1)
+                Text("z").font(.system(size: 32, weight: .bold, design: .serif).italic()).foregroundStyle(Color.ink)
+                    .scaleEffect(0.5 + 0.65 * p).offset(x: 20 * p, y: 20 - 48 * p).opacity(sin(.pi * p))
+            }
+        }
+    }
+}
+
+private struct RingingBell: View {
+    let isOn: Bool
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+    var body: some View {
+        KeyframeAnimator(initialValue: 0.0, trigger: isOn) { turn in
+            PenMark(.bell, side: 78, weight: 1.8).foregroundStyle(Color.ink).rotationEffect(.degrees(turn), anchor: .top)
+        } keyframes: { _ in
+            KeyframeTrack {
+                LinearKeyframe(0, duration: 0.7)
+                for swing in [14.0, -12, 9, -6, 3, 0] { CubicKeyframe(isCalm || !isOn ? 0 : swing, duration: 0.16) }
+            }
+        }
     }
 }
 

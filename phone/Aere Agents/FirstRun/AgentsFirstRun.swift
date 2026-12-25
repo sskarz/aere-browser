@@ -60,8 +60,10 @@ final class AgentsFirstRun {
         guard let run, let end = run.end else { return }
         self.run = nil
         switch end {
-        case .connected: Tip.message.start()
-        case .lookAround: app.lookAround()
+        case .connected: app.teach(hasQuestions: false)
+        case .lookAround:
+            app.lookAround()
+            app.teach(hasQuestions: true)
         case .left: break
         }
     }
@@ -144,11 +146,11 @@ private struct MacPage: View {
 
     private var text: FirstRunText {
         if run.page == .scan, hasNoCamera, !run.isBusy {
-            return FirstRunText(title: "No camera, no problem", detail: "On your Mac, press Copy Link under the code, then paste it here. Or allow the camera in the Settings app.", other: "Back",
+            return FirstRunText(title: "Paste its link", detail: "On your Mac, press Copy Link under the code.", other: "Back",
                                 picture: "A phone and a Mac with a tangled line between them")
         }
         let words = run.words
-        return FirstRunText(title: words.title, detail: words.detail, checks: words.checks, button: words.button, other: words.other, picture: words.picture, isName: run.page == .hello)
+        return FirstRunText(title: words.title, detail: words.detail, checks: words.checks, steps: words.steps, wait: words.wait, button: words.button, other: words.other, picture: words.picture, isName: run.page == .hello)
     }
 
     /// Pages that differ only in a word stay the same one.
@@ -220,10 +222,12 @@ extension FirstRunScene {
         self = .tangled
         let kind = run.kind.map(MachineKind.init(_:)) ?? .mac
         switch run.page {
-        case .hello: cue = .mac
-        case .find, .help, .scan, .done, .trouble(.refused): break
+        case .hello: self = FirstRunScene(cue: .large)
+        case .find: self = FirstRunScene(film: FilmReel(story: .machines))
+        case .help, .scan, .done, .trouble(.refused): break
         case .mac:
             macs = [kind]
+            cue = .mac
             tangle = run.isBusy ? 0.3 : 0.45
         case .several:
             macs = run.macs.isEmpty ? [.mac] : run.macs.prefix(2).map { MachineKind($0.kind) }
@@ -236,9 +240,14 @@ extension FirstRunScene {
             macs = [kind]
             tangle = 0
             isDone = true
-            cue = .phone
+            cue = .mac
         case .alerts: self = FirstRunScene(hasAlert: true)
-        case .trouble: macs = [kind]
+        case .trouble(let trouble):
+            macs = [kind]
+            switch trouble {
+            case .gone, .dropped, .apart: (cue, isAsleep) = (.mac, true)
+            default: break
+            }
         }
         isWaiting = switch run.page {
         // The two troubles go on by themselves: when the Mac is back, and when the app may look.

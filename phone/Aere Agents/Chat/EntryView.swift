@@ -45,11 +45,12 @@ struct Bubble: View {
     var body: some View {
         VStack(alignment: .trailing, spacing: 5) {
             Text(verbatim: text).textSelection(.enabled)
-            if !note.isEmpty { Label(note, systemImage: "paperclip").font(.small).soft().lineLimit(2) }
+            if !note.isEmpty { Label(note, systemImage: "paperclip").font(.small).opacity(0.75).lineLimit(2) }
         }
         .padding(.horizontal, 15)
         .padding(.vertical, 11)
-        .background(Color.line.opacity(0.7), in: shape)
+        .foregroundStyle(Color.card)
+        .background(Color.ink, in: shape)
         .padding(.leading, 50)
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
@@ -75,18 +76,18 @@ private struct ActivityView: View {
     private var tools: [RemoteTool] { entry.activity?.tools ?? [] }
     private var isRunning: Bool { entry.activity?.isRunning ?? false }
     /// Nothing of it worked, or the person said no (to a plan: no failure either): no check mark then.
-    private var mark: String {
-        guard !tools.isEmpty, tools.allSatisfy({ $0.status == "failed" }) else { return "checkmark" }
-        return tools.contains(where: \.isFailure) ? "xmark" : "minus"
+    private var mark: PenIcon {
+        guard !tools.isEmpty, tools.allSatisfy({ $0.status == "failed" }) else { return .check }
+        return tools.contains(where: \.isFailure) ? .close : .stop
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Button { withAnimation(.snappy) { isOpen.toggle() } } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    if isRunning { ProgressView().controlSize(.mini).alignmentGuide(.firstTextBaseline) { $0[.bottom] } } else { Image(systemName: mark).font(.caption.bold()).accessibilityHidden(true) }
+                    if isRunning { LoopMark(side: 15).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 } } else { PenMark(mark, side: 15, weight: 2.8).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 } }
                     Text(PhoneText.activity(entry)).multilineTextAlignment(.leading).lineLimit(isOpen ? nil : 2)
-                    if !tools.isEmpty { Image(systemName: "chevron.right").font(.caption2.bold()).rotationEffect(.degrees(isOpen ? 90 : 0)).accessibilityHidden(true) }
+                    if !tools.isEmpty { PenMark(.next, side: 12, weight: 2.8).rotationEffect(.degrees(isOpen ? 90 : 0)).alignmentGuide(.firstTextBaseline) { $0[.bottom] } }
                 }
                 .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
                 .contentShape(.rect)
