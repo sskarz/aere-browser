@@ -93,7 +93,7 @@ final class AIFoundationE2ETests: AereE2ETestCase {
             XCTAssertTrue(note.stringValue.contains("entirely on this Mac"))
             XCTAssertEqual(statusValue(window), "turnedOff")
             XCTAssertEqual((driver.findView(identifier: "aere.settings.ai.status", in: window) as? NSTextField)?.stringValue,
-                           "Status: Off")
+                           "Off")
             // (#1416) On battery below 50 % the automatic group says it is paused, and why.
             window.orderOut(nil)
             relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light", "--ai-on-battery", "--ai-battery-percent=30"])
@@ -186,9 +186,9 @@ final class AIFoundationE2ETests: AereE2ETestCase {
             defer { window.orderOut(nil) }
             let cases: [(AIAvailability, String, String, Bool)] = [
                 (.available, "available", "Status: Available", false),
-                (.unavailable(.appleIntelligenceOff), "appleIntelligenceOff", "Status: Turn on Apple Intelligence", true),
-                (.unavailable(.modelNotReady), "modelNotReady", "Status: Model downloading", false),
-                (.unavailable(.deviceNotEligible), "deviceNotEligible", "Status: This Mac can't run it", false),
+                (.unavailable(.appleIntelligenceOff), "appleIntelligenceOff", "Turn on Apple Intelligence", true),
+                (.unavailable(.modelNotReady), "modelNotReady", "Model downloading", false),
+                (.unavailable(.deviceNotEligible), "deviceNotEligible", "This Mac can't run it", false),
             ]
             for (availability, code, text, showsButton) in cases {
                 fakeAI.availability = availability

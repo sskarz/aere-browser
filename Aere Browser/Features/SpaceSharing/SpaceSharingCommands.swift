@@ -98,7 +98,7 @@ extension BrowserWindowController {
         let count = document.tabCount
         let card = ShareSpaceCard(title: title, summary: "\(document.name): \(count) link\(count == 1 ? "" : "s")"
                                   + (dropped > 0 ? " (the first \(SharedSpaceLimits.maxTabs); \(dropped) more left out)" : "")
-                                  + ". Titles and addresses only, no passwords, history or page contents.")
+                                  + ". Only titles and addresses are shared.")
         card.onAction = { [weak self] action in self?.performShare(action, document: document) }
         card.onCancel = { [weak self] in self?.dismissOverlay() }
         presentCard(card, .centered)

@@ -59,7 +59,7 @@ final class WebAppCard: OverlayCardView {
     let iconView = WebAppIconView(identifier: "aere.webAppCard.icon", label: "App icon")
     let nameBox = ScribbleFieldBox(identifier: "aere.webAppCard.name", placeholder: "App name")
     let addressLabel = ScribbleLabels.body("", size: 11.5)
-    private let note = ScribbleLabels.body("Opens in its own window, without the sidebar. It goes in Applications ▸ Aere Web Apps, so you can keep it in the Dock.",
+    private let note = ScribbleLabels.body("It goes in Applications ▸ Aere Web Apps.",
                                            size: 11.5)
     private(set) var siteIconButton: ScribbleNSButton!
     private(set) var initialButton: ScribbleNSButton!
@@ -214,7 +214,7 @@ final class WebAppsCard: OverlayCardView {
         let reveal: ScribbleNSButton
     }
 
-    private let emptyLabel = ScribbleLabels.body("No web apps yet. Open a site and choose Add to Dock… from the Command Bar or the tab's menu.",
+    private let emptyLabel = ScribbleLabels.body("No web apps yet. Right-click a tab to add one.",
                                                  size: 12)
     private let scrollView = NSScrollView()
     private let listView = FlippedView()

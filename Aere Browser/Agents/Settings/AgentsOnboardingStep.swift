@@ -59,7 +59,7 @@ final class AgentsOnboardingStep: NSObject, OnboardingAgentsStep {
         }
         loadGeneration += 1
         let generation = loadGeneration
-        panel.setStatus("Looking for agents on this Mac…")
+        panel.setStatus("Looking for agents…")
         Task { [weak self] in
             // (2026-12-13) Both detections first, then one merge (`AereAgentRoster.merge`), and the rows and the "Not on this
             // Mac" line both come from it. Before, the rows came from the connector alone (Codex's config folder) and the
@@ -182,7 +182,7 @@ final class AgentsOnboardingStepView: NSView {
     let allButton = ScribbleNSButton.make("Connect every agent on this Mac", identifier: "aere.onboarding.agents.mode.all",
                                           target: nil, action: nil)
     let pickButton = ScribbleNSButton.make("Let me pick", identifier: "aere.onboarding.agents.mode.pick", target: nil, action: nil)
-    let modeNote = ScribbleLabels.body("Recommended. Agents you install later connect by themselves too.", size: 12, swatch: .inkSecondary)
+    let modeNote = ScribbleLabels.body("Includes agents you install later.", size: 12, swatch: .inkSecondary)
     private var rows: [(target: AgentConnectTarget, logo: AgentBrandLogoView, name: NSTextField, status: NSTextField,
                         use: ScribbleToggle)] = []
     private let accounts = AgentAccountsSectionView(frame: .zero)
@@ -240,7 +240,7 @@ final class AgentsOnboardingStepView: NSView {
             row.use.isOn = picked.contains(row.target)
             row.use.isEnabled = editable
             row.status.stringValue = (status?.isConnected == true || connected.contains(row.target)) ? "✓ Already connected"
-                : row.target == .codex ? "Found on this Mac · uses your ChatGPT plan" : "Found on this Mac"
+                : row.target == .codex ? "Uses your ChatGPT plan" : ""
         }
         // Codex signs in with ChatGPT: offer it right here.
         let hasCodex = rows.contains { $0.target == .codex }
@@ -251,12 +251,9 @@ final class AgentsOnboardingStepView: NSView {
 
     func setMissing(_ names: [String]?, nothingFound: Bool, notes: [String] = []) {
         if nothingFound {
-            let installable = AereAgent.allCases.map(\.displayName)
-            let list = installable.dropLast().joined(separator: ", ") + " or " + (installable.last ?? "")
-            missingLabel.stringValue = "Aere didn't find a coding agent on this Mac. You can set up \(list) with one click in "
-                + "Settings ▸ AI Agents whenever you like."
+            missingLabel.stringValue = "No agents on this Mac yet. Add one in Settings ▸ AI Agents."
         } else if let names, !names.isEmpty {
-            missingLabel.stringValue = "Not on this Mac: \(names.joined(separator: ", ")). You can set them up later in Settings ▸ AI Agents."
+            missingLabel.stringValue = "Not on this Mac: \(names.joined(separator: ", "))."
         } else {
             missingLabel.stringValue = ""
         }
@@ -293,8 +290,8 @@ final class AgentsOnboardingStepView: NSView {
             let textX = x0 + 50
             let textWidth = width - 50 - 36
             let nameHeight = ceil(row.name.fittingSize.height)
-            let statusHeight = ceil(row.status.fittingSize.height)
-            let top = y + (rowHeight - nameHeight - statusHeight - 2) / 2
+            let statusHeight = row.status.stringValue.isEmpty ? 0 : ceil(row.status.fittingSize.height)
+            let top = y + (rowHeight - nameHeight - (statusHeight > 0 ? statusHeight + 2 : 0)) / 2
             row.name.frame = NSRect(x: textX, y: top, width: textWidth, height: nameHeight)
             row.status.frame = NSRect(x: textX, y: top + nameHeight + 2, width: textWidth, height: statusHeight)
             y += rowHeight

@@ -78,9 +78,9 @@ final class ProjectInstructionsCard: OverlayCardView {
     let bodyBox = ScribbleCodeBox(identifier: "aere.instructionsCard.body", placeholder: "Like: Keep posts short and friendly. Show me a draft before you post.",
                                   font: AereTheme.nsBodyFont(size: 13), scrolls: true)
     private let subtitle: NSTextField
-    private let hint = ScribbleLabels.body("Agents get exactly these words when a chat starts. Aere adds nothing to them.", size: 11.5)
+    private let hint = ScribbleLabels.body("For new chats.", size: 11.5)
     let countLabel = ScribbleLabels.body("", size: 11.5)
-    private let openChats = ScribbleLabels.body("Chats that are already open may keep the old words. Start a new chat to use these.", size: 11.5)
+    private let openChats = ScribbleLabels.body("Open chats may keep the old words.", size: 11.5)
     let errorLabel = ScribbleLabels.body("", size: 11.5, swatch: .warningText)
     private(set) var saveButton: ScribbleNSButton!
     private(set) var cancelButton: ScribbleNSButton!

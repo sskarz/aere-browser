@@ -163,7 +163,7 @@ extension AgentSettingsE2ETests {
         XCTAssertTrue(loaded)
         settle(controller)
         let missing = try XCTUnwrap(agentText("aere.onboarding.agents.missing", in: window))
-        XCTAssertEqual(missing, "Not on this Mac: Codex, Antigravity, GitHub Copilot. You can set them up later in Settings ▸ AI Agents.")
+        XCTAssertEqual(missing, "Not on this Mac: Codex, Antigravity, GitHub Copilot.")
         XCTAssertFalse(missing.contains("Cursor"), "Cursor is gone from onboarding")
         XCTAssertNil(driver.findView(identifier: "aere.onboarding.agents.row.codex", in: window), "Codex isn't both missing and found")
         XCTAssertNotNil(driver.findView(identifier: "aere.onboarding.agents.row.claudeCode", in: window),

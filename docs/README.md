@@ -20,6 +20,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [sidebar: collapse, floating, width, side](features/ui-fixes-sidebar-layout.md) ·
 [page fit](features/ui-fixes-page-fit.md) ·
 [settings tabs](features/settings-tabs.md) ·
+[less text](features/less-text.md) ·
 [Learn Aere and the five quick moves](features/learn-aere.md) ([design](design/teaching/README.md)) ·
 [Tips from Cue](features/tips.md) ·
 [smooth transitions (Ink spring)](features/smooth-transitions.md) ·

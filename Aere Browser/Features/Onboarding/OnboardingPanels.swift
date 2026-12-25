@@ -36,11 +36,10 @@ final class OnboardingImportPanel: NSView {
     let status = OnboardingImportStatusView(frame: .zero)
     private(set) var permissionCard: OnboardingNoticeCard!
     private let emptyNote = ScribbleLabels.body("", size: 14, swatch: .inkSecondary, weight: .medium)
-    private let searchingNote = ScribbleLabels.body("Looking for other browsers on this Mac…", size: 14,
+    private let searchingNote = ScribbleLabels.body("Looking for other browsers…", size: 14,
                                                     swatch: .inkSecondary, weight: .medium)
     private let privacyNote = ScribbleLabels.body(
-        "Passwords, cookies and credit cards are never imported here. You can bring passwords in later from a CSV file "
-            + "(Tools ▸ Import Passwords…).",
+        "Passwords, cookies and credit cards are never imported here.",
         size: 12, swatch: .inkSecondary)
     private var hasDetected = false
 
@@ -103,7 +102,7 @@ final class OnboardingImportPanel: NSView {
             return tile
         }
         emptyNote.isHidden = !browsers.isEmpty
-        emptyNote.stringValue = "Aere didn't find another browser to import from on this Mac. If you exported your bookmarks to a file, import that instead."
+        emptyNote.stringValue = "No other browser on this Mac."
         importButton.isHidden = browsers.isEmpty
         choose(browsers.first?.kind)
         needsLayout = true
@@ -340,7 +339,8 @@ final class OnboardingCustomizePanel: NSView, NSTextFieldDelegate {
     private(set) var searchSuggestionsToggle: ScribbleToggle!
     private(set) var aiToggle: ScribbleToggle!
     private(set) var defaultBrowserButton: OnboardingButton!
-    let defaultBrowserNote = ScribbleLabels.body("macOS asks you to confirm. Nothing changes until you do.", size: 12)
+    /// Empty until the button is pressed: then it points at macOS' own dialog.
+    let defaultBrowserNote = ScribbleLabels.body("", size: 12)
     let preview = OnboardingPreviewView(frame: .zero)
 
     private let spaceLabel = OnboardingCustomizePanel.label("Space")
@@ -349,15 +349,12 @@ final class OnboardingCustomizePanel: NSView, NSTextFieldDelegate {
     private let blockingLabel = ScribbleLabels.body("Block ads and trackers", size: 13, swatch: .ink, weight: .medium)
     private let filterListsLabel = ScribbleLabels.body("Also use extra ad and tracker lists",
                                                        size: 12, swatch: .inkSecondary, weight: .medium)
-    /// What is already on without asking (Settings ▸ Privacy has each switch).
-    let privacyDefaultsNote = ScribbleLabels.body(
-        "Always on: cookie banners rejected, tracking stripped from links, HTTPS first.", size: 12)
     private let suggestionsLabel = ScribbleLabels.body("Show search suggestions as you type", size: 13, swatch: .ink,
                                                        weight: .medium)
     /// What is sent, and to whom (follows the chosen search engine).
     let suggestionsNote = ScribbleLabels.body("", size: 12)
     private let aiLabel = ScribbleLabels.body("Use on-device AI", size: 13, swatch: .ink, weight: .medium)
-    let aiNote = ScribbleLabels.body("Runs on this Mac only; nothing is sent to Apple.", size: 12)
+    let aiNote = ScribbleLabels.body("Runs entirely on this Mac.", size: 12)
 
     /// (M18) Set once at launch by feature areas (`AgentSettingsFeature.install()`); each panel makes its rows from them.
     static var extraRowFactories: [@MainActor () -> OnboardingExtraRow] = []
@@ -383,12 +380,9 @@ final class OnboardingCustomizePanel: NSView, NSTextFieldDelegate {
         searchSuggestionsToggle = ScribbleToggle(identifier: "aere.onboarding.searchSuggestionsToggle",
                                                  label: "Show search suggestions as you type", target: self,
                                                  action: #selector(suggestionsToggled))
-        ScribbleLabels.identify(privacyDefaultsNote, "aere.onboarding.privacyDefaultsNote")
         ScribbleLabels.identify(suggestionsNote, "aere.onboarding.searchSuggestionsNote")
-        for note in [privacyDefaultsNote, suggestionsNote] {
-            note.lineBreakMode = .byWordWrapping
-            note.maximumNumberOfLines = 2
-        }
+        suggestionsNote.lineBreakMode = .byWordWrapping
+        suggestionsNote.maximumNumberOfLines = 2
         aiToggle = ScribbleToggle(identifier: "aere.onboarding.aiToggle", label: "Use on-device AI", target: self,
                                   action: #selector(aiToggled))
         ScribbleLabels.identify(aiNote, "aere.onboarding.aiNote")
@@ -405,7 +399,7 @@ final class OnboardingCustomizePanel: NSView, NSTextFieldDelegate {
         spaceField.field.delegate = self
         profileField.field.delegate = self
         let views: [NSView] = [spaceLabel, spaceField, profileLabel, profileField, engineLabel, contentBlockingToggle,
-                               blockingLabel, filterListsToggle, filterListsLabel, privacyDefaultsNote, searchSuggestionsToggle, suggestionsLabel, suggestionsNote, aiToggle, aiLabel, aiNote, defaultBrowserButton, defaultBrowserNote, preview]
+                               blockingLabel, filterListsToggle, filterListsLabel, searchSuggestionsToggle, suggestionsLabel, suggestionsNote, aiToggle, aiLabel, aiNote, defaultBrowserButton, defaultBrowserNote, preview]
             + swatches + engineChips
         for view in views { addSubview(view) }
         extraRows = Self.extraRowFactories.map { $0() }
@@ -520,7 +514,6 @@ final class OnboardingCustomizePanel: NSView, NSTextFieldDelegate {
         toggleRow(contentBlockingToggle, blockingLabel)
         y += 8
         toggleRow(filterListsToggle, filterListsLabel, indent: 28)
-        noteRow(privacyDefaultsNote, after: 6)
         y += 10
         toggleRow(searchSuggestionsToggle, suggestionsLabel)
         noteRow(suggestionsNote)

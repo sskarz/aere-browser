@@ -4,7 +4,7 @@
 //
 //  (M16a) Settings ▸ AI (`aere.settings.page.ai`, tab `aere.settings.tab.ai`).
 //    `aere.settings.ai.enabled`            "Use on-device AI" (key `aere.ai.enabled`, OFF by default)
-//    `aere.settings.ai.note`               "On this Mac only — …"
+//    `aere.settings.ai.note`               "Runs entirely on this Mac."
 //    `aere.settings.ai.status`             Available / Turn on Apple Intelligence / Model downloading / This Mac can't run
 //                                          it / Off; accessibility help = the reason code (`available`, `turnedOff`,
 //                                          `appleIntelligenceOff`, `modelNotReady`, `deviceNotEligible`)
@@ -21,7 +21,7 @@ import Foundation
 
 final class AISettingsPageView: SettingsFormView {
     private(set) var enabledToggle: ScribbleToggle!
-    let noteLabel = SettingsText.note("Smart features that run entirely on this Mac with Apple's built-in model. Nothing is sent anywhere.")
+    let noteLabel = SettingsText.note("Runs entirely on this Mac.")
     let statusLabel = SettingsText.note("")
     private(set) var systemSettingsButton: ScribbleNSButton!
     /// (#1407) Features in groups.
@@ -71,8 +71,10 @@ final class AISettingsPageView: SettingsFormView {
             toggle.tag = AIFeature.allCases.firstIndex(of: feature) ?? 0
             featureToggles[feature] = toggle
             let tile = Self.tileText(feature)
-            featureRows[feature] = SettingsRowView(rowID: "aere.settings.ai.feature.\(feature.id)", label: tile.title, notes: [SettingsText.note(tile.detail)],
+            featureRows[feature] = SettingsRowView(rowID: "aere.settings.ai.feature.\(feature.id)", label: tile.title,
+                                                   notes: feature == .historyPageText ? [SettingsText.note(tile.detail)] : [],
                                                    controls: [toggle], tutorial: Self.tutorial(feature), isIndented: feature == .historyPageText)
+            featureRows[feature]?.otherWords = tile.detail
         }
         featureGroupViews = Self.featureGroups.map { group in
             var rows = group.features.compactMap { featureRows[$0] }
@@ -113,7 +115,8 @@ final class AISettingsPageView: SettingsFormView {
         }
     }
 
-    /// A feature's row: a short name and one or two lines (the toggle keeps the feature's full title for VoiceOver).
+    /// A feature's row: a short name, and what search finds it by (the toggle keeps the feature's full title for VoiceOver).
+    /// Only "Index page text" shows its line: it says what Aere reads.
     static func tileText(_ feature: AIFeature) -> (title: String, detail: String) {
         switch feature {
         case .tidyTabs: ("Group Tabs", "Groups Today's tabs into folders when you ask.")
@@ -123,12 +126,12 @@ final class AISettingsPageView: SettingsFormView {
         case .linkPreview: ("Link previews", "Previews a link while you hold ⇧ over it.")
         case .askTabsHistory: ("Find tabs and History", "Finds open tabs and History pages by topic in the Command Bar.")
         case .historySearch: ("Search by meaning", "Remembers page titles on this Mac so History finds pages by topic.")
-        case .historyPageText: ("Index page text", "Also reads pages open 20 s or more. Cleared with History.")
+        case .historyPageText: ("Index page text", "Reads pages open 20 s or more.")
         case .tidyTitlesAutomatic: ("Shorten new titles", "Shortens the titles of new pages as they load.")
         case .tidyDownloads: ("Name downloads", "Renames finished downloads readably; Undo keeps the original.")
         case .spaceSuggest: ("Suggest a Space", "Offers to move a new tab to a Space it fits better.")
         case .voiceControl: ("Cue voice control", "Hold ⌃⌥ and say a command: “new tab”, “switch to Work”, “open github.com”. Speech stays on this Mac.")
-        case .awaySummary: ("While you were away", "Says in a few words what a project’s threads worked on. Off, you see their titles.")
+        case .awaySummary: ("Sum up threads while you’re away", "Says in a few words what a project’s threads worked on while you were away.")
         }
     }
 
@@ -155,7 +158,9 @@ final class AISettingsPageView: SettingsFormView {
         enabledToggle.isOn = settings.aiEnabled
         let status = service.status
         let (text, code) = Self.statusText(for: status)
-        statusLabel.stringValue = "Status: \(text)"
+        statusLabel.stringValue = text
+        // The switch already says on or off.
+        statusLabel.isHidden = status == .available || status == .unavailable(.turnedOff)
         statusLabel.setAccessibilityHelp(code)  // NSTextField always reports its text as its value
         systemSettingsButton.isHidden = !settings.aiEnabled || service.modelAvailability != .unavailable(.appleIntelligenceOff)
         for feature in AIFeature.allCases {

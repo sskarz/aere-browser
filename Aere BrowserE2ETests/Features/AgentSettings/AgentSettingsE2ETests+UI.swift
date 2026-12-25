@@ -96,8 +96,6 @@ extension AgentSettingsE2ETests {
         let (window, tabs) = openAgentsSettings(advanced: false, sites: false)
         // (Agents redesign, PR 1) "More" is folded by default: its sections are out of the view tree until it is pressed.
         XCTAssertEqual(agentValue("aere.settings.agents.moreToggle", in: window), "hidden")
-        XCTAssertEqual(agentText("aere.settings.agents.moreSummary", in: window),
-                       "Connect automatically · Running now · Activity log · Apps that connect without asking · Agents working at once · Saved copies")
         for id in ["autoConnectSection", "autoConnect", "activeSessions", "allowedClients", "audit", "runLimitSection", "runLimit", "copies"] {
             XCTAssertNil(driver.findView(identifier: "aere.settings.agents.\(id)", in: window), "\(id) is folded by default")
         }
@@ -140,16 +138,16 @@ extension AgentSettingsE2ETests {
 
         let ids = [
             "aere.settings.page.agents", "aere.settings.agents.enabled", "aere.settings.agents.note",
-            "aere.settings.agents.detectRefresh", "aere.settings.agents.connectSubtitle",
+            "aere.settings.agents.detectRefresh",
             "aere.settings.agents.connect", "aere.settings.agents.connectUnavailable",
             "aere.settings.agents.accounts",
             "aere.settings.agents.keys", "aere.settings.agents.keys.note", "aere.settings.agents.keys.add",
             "aere.settings.agents.keys.empty",
-            "aere.settings.agents.permissions", "aere.settings.agents.browse", "aere.settings.agents.browseNote",
+            "aere.settings.agents.permissions", "aere.settings.agents.browse",
             "aere.settings.agents.sitesToggle",
             "aere.settings.agents.profile", "aere.settings.agents.profileNote", "aere.settings.agents.signedInSessions",
             "aere.settings.agents.sites", "aere.settings.agents.sitesUnavailable",
-            "aere.settings.agents.moreToggle", "aere.settings.agents.moreSummary",
+            "aere.settings.agents.moreToggle",
             "aere.settings.agents.autoConnectSection", "aere.settings.agents.runLimitSection",
             "aere.settings.agents.activeSessions", "aere.settings.agents.allowedClients",
             "aere.settings.agents.audit", "aere.settings.agents.auditUnavailable", "aere.settings.agents.copies",
@@ -165,7 +163,7 @@ extension AgentSettingsE2ETests {
         XCTAssertFalse(try toggle("aere.settings.agents.signedInSessions", in: window).isEnabled)
         XCTAssertTrue(try toggle("aere.settings.agents.enabled", in: window).isEnabled)
         // The note says, in plain words, that what agents read goes to their AI service.
-        XCTAssertTrue(try XCTUnwrap(agentText("aere.settings.agents.note", in: window)).contains("goes to the AI service"))
+        XCTAssertTrue(try XCTUnwrap(agentText("aere.settings.agents.note", in: window)).contains("goes to their AI service"))
 
         // Section order, top to bottom.
         let page = try page(in: window)
@@ -774,7 +772,6 @@ extension AgentSettingsE2ETests {
         XCTAssertEqual(row.toggle.accessibilityLabel(), "Use your coding agents in Aere")
         XCTAssertNotNil(driver.findView(identifier: "aere.onboarding.agentsToggle", in: window))
         let note = try XCTUnwrap(agentText("aere.onboarding.agentsNote", in: window))
-        XCTAssertTrue(note.contains("finds the agents on this Mac"), note)
         XCTAssertTrue(note.contains("only get the sites you allow"), note)
         XCTAssertEqual(agentValue("aere.onboarding.agentsToggle", in: window), "off")
 

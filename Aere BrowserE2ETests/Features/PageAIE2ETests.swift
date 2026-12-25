@@ -626,9 +626,9 @@ final class PageAIE2ETests: AereE2ETestCase {
             defer { window.close() }
             let picker = try XCTUnwrap(driver.findView(identifier: "aere.settings.ai.askProvider", in: window) as? NSButton)
             XCTAssertEqual(picker.accessibilityValue() as? String, AskProvider.none.title)
-            XCTAssertNotNil(driver.findView(identifier: "aere.settings.ai.askNote", in: window), "The page says it isn't on-device AI")
+            XCTAssertNotNil(driver.findView(identifier: "aere.settings.ai.askNote", in: window), "The page says where the question goes")
             let note = (driver.findView(identifier: "aere.settings.ai.askNote", in: window) as? NSTextField)?.stringValue ?? ""
-            XCTAssertTrue(note.contains("Not on-device AI"))
+            XCTAssertEqual(note, "Your question goes to this site.")
             AereSettings.shared.setAskProvider(.perplexity)
             _ = await waitUntil { (picker.accessibilityValue() as? String) == AskProvider.perplexity.title }
             XCTAssertEqual(picker.accessibilityValue() as? String, AskProvider.perplexity.title)

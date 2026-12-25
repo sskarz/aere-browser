@@ -27,9 +27,7 @@ enum ProjectAnswers {
     }
 
     static let title = "Answer your other projects"
-    static let note = "When one of your projects asks another something, its agent may send the answer without asking you first. "
-        + "It is told to still ask before it shares passwords or private details. Anything else it is asked to do works as before. "
-        + "After you turn this on, a Codex chat that is already open may still ask."
+    static let note = "Your projects answer each other without asking you. They’re told to still ask before sharing passwords or private details."
 
     /// What the agent is told with such a message while the switch is on.
     static let permission = "The person themselves turned on “\(title)” in Aere's settings: you may answer this message without "

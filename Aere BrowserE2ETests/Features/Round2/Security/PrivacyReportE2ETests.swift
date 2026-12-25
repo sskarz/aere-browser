@@ -197,7 +197,7 @@ final class PrivacyReportE2ETests: AereE2ETestCase {
             let window = try await openReportFromContentBlocking(in: browser)
             XCTAssertEqual(card(in: window)?.accessibilityValue() as? String, "empty")
             XCTAssertEqual(value("aere.privacyReportTotal", in: window), "0")
-            XCTAssertEqual(driver.findView(identifier: "aere.privacyReportEmpty", in: window)?.isHidden, false)
+            XCTAssertEqual(driver.findView(identifier: "aere.privacyReportEmpty", in: window)?.isHidden, true)
             browser.dismissOverlay()
         }
         try await scenario("A day older than 30 days is never shown and is pruned") {

@@ -213,7 +213,7 @@ struct HighlightsCardActions {
 final class HighlightsCard: OverlayCardView {
     let list = LibraryListView(identifier: "aere.highlightsList")
     private let subtitle: NSTextField
-    private let emptyLabel = ScribbleLabels.body("No highlights on this page yet. Select text, then right-click ▸ Highlight.", size: 12.5)
+    private let emptyLabel = ScribbleLabels.body("No highlights yet. Select text, then right-click.", size: 12.5)
     private let noticeLabel = ScribbleLabels.body("", size: 11.5, swatch: .inkSecondary, weight: .medium)
     private(set) var sendAllButton: ScribbleNSButton!
     private(set) var showAllButton: ScribbleNSButton!

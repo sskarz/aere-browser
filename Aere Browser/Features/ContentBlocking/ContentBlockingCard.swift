@@ -23,8 +23,6 @@ final class ContentBlockingCard: OverlayCardView {
 
     let spaceToggle: ScribbleToggle
     private let spaceLabel: NSTextField
-    private let builtInLabel = ScribbleLabels.body(
-        "Built-in list: blocks /ads/, /trackers/ and /analytics/ requests and hides ad slots.", size: 11.5)
 
     // (2026-12-08) What was actually blocked on the page the focused tab shows.
     let blockedLabel = ScribbleLabels.body("", size: 12.5, swatch: .ink, weight: .semibold)
@@ -44,17 +42,12 @@ final class ContentBlockingCard: OverlayCardView {
     private let filterLabel = ScribbleLabels.body("Use extra ad and tracker lists", size: 13, swatch: .ink, weight: .medium)
     let filterStatus = ScribbleLabels.body("", size: 11.5)
     let runtimeStatus = ScribbleLabels.body("", size: 11.5, swatch: .ink, weight: .medium)
-    private let filterNote = ScribbleLabels.body(
-        // (Bundle fixes 2026-12-13) Plain words: no server or publisher names.
-        "Downloaded only when switched on, from the public lists' publishers, and kept up to date automatically. "
-            + "Never bundled with Aere.", size: 10.5)
     let filterBanner = ScribbleBanner(identifier: "aere.contentBlockerFilterListsBanner")
     // (2026-12-09) Generic element hiding (off by default: it slows every page; see ContentBlockingSettings.genericHidingKey).
     let genericToggle: ScribbleToggle
     private let genericLabel = ScribbleLabels.body("Hide ad boxes on every site", size: 12, swatch: .ink, weight: .medium)
     private let genericNote = ScribbleLabels.body(
-        "Uses the lists' rules for all sites, not only the sites they name. Hides more empty ad boxes "
-            + "but slows every page (about 9 % in Speedometer).", size: 10.5)
+        "Slows every page a little.", size: 10.5)
     private(set) var updateButton: ScribbleNSButton!
 
     // Per-list toggles.
@@ -113,8 +106,6 @@ final class ContentBlockingCard: OverlayCardView {
         scrollView.borderType = .noBorder
         addSubview(scrollView)
 
-        builtInLabel.lineBreakMode = .byWordWrapping
-        builtInLabel.maximumNumberOfLines = 2
 
         spaceToggle.target = self
         spaceToggle.action = #selector(spaceToggled)
@@ -135,8 +126,7 @@ final class ContentBlockingCard: OverlayCardView {
         ScribbleLabels.identify(filterStatus, "aere.contentBlockerFilterListsStatus")
         ScribbleLabels.identify(runtimeStatus, "aere.contentBlockerRuntimeStatus")
         runtimeStatus.setAccessibilityElement(true)
-        ScribbleLabels.identify(filterNote, "aere.contentBlockerFilterListsNote")
-        for label in [filterStatus, runtimeStatus, filterNote] {
+        for label in [filterStatus, runtimeStatus] {
             label.lineBreakMode = .byWordWrapping
             label.maximumNumberOfLines = 3
         }
@@ -156,8 +146,8 @@ final class ContentBlockingCard: OverlayCardView {
         saveButton = .make("Save Rules", identifier: "aere.contentBlockerSaveButton", style: .primary, target: self,
                            action: #selector(saveClicked))
 
-        [spaceToggle, spaceLabel, builtInLabel, blockedLabel, blockedHosts, cookieBannerLabel, privacyReportButton,
-         filterToggle, filterLabel, filterStatus, runtimeStatus, filterNote, updateButton,
+        [spaceToggle, spaceLabel, blockedLabel, blockedHosts, cookieBannerLabel, privacyReportButton,
+         filterToggle, filterLabel, filterStatus, runtimeStatus, updateButton,
          genericToggle, genericLabel, genericNote, filterBanner,
          perListCaption,
          customListCaption, customListBox, addCustomListButton, customListBanner,
@@ -449,8 +439,7 @@ final class ContentBlockingCard: OverlayCardView {
     private func layoutBody(x: CGFloat, width contentWidth: CGFloat, apply: Bool) -> CGFloat {
         func place(_ view: NSView, _ frame: NSRect) { if apply { view.frame = frame } }
         let indented = contentWidth - 28
-        builtInLabel.preferredMaxLayoutWidth = contentWidth
-        for label in [filterStatus, runtimeStatus, filterNote, genericNote] { label.preferredMaxLayoutWidth = indented }
+        for label in [filterStatus, runtimeStatus, genericNote] { label.preferredMaxLayoutWidth = indented }
 
         place(spaceToggle, NSRect(x: x - 3, y: 0, width: 24, height: 24))
         let labelHeight = spaceLabel.fittingSize.height
@@ -462,7 +451,6 @@ final class ContentBlockingCard: OverlayCardView {
             place(view, NSRect(x: rowX, y: y, width: width, height: height))
             y += height + gap
         }
-        row(builtInLabel, x: x, width: contentWidth, gap: 6)
         row(blockedLabel, x: x, width: contentWidth, gap: 2)
         row(blockedHosts, x: x, width: contentWidth, gap: 2)
         row(cookieBannerLabel, x: x, width: contentWidth, gap: 6)
@@ -476,7 +464,6 @@ final class ContentBlockingCard: OverlayCardView {
         y += 24 + 4
         row(filterStatus, x: x + 28, width: indented, gap: 3)
         row(runtimeStatus, x: x + 28, width: indented, gap: 4)
-        row(filterNote, x: x + 28, width: indented, gap: 0)
         if !updateButton.isHidden {
             let size = updateButton.intrinsicContentSize
             place(updateButton, NSRect(x: x + 28, y: y + 6, width: size.width, height: size.height))

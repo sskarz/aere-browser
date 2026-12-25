@@ -955,7 +955,7 @@ final class AgentPaneController {
         if !AereSettings.shared.agentsEnabled {
             pane.mode = .unavailable
             pane.offersTurnOn = true
-            pane.unavailableLabel.stringValue = "Agents are switched off. Turn them on to chat with a coding agent (Claude Code, Codex, Antigravity or Copilot) here. It's the same switch as Settings ▸ AI Agents ▸ Let AI agents use Aere."
+            pane.unavailableLabel.stringValue = "Agents are off."
             pane.title = "Agent"
             pane.headerLogo.logo = nil
             pane.status = "off"

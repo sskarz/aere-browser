@@ -173,6 +173,8 @@ final class SettingsRowView: FlippedDrawnView, SettingsMeasured, SettingsFindabl
     let detail: (any SettingsMeasured)?
     /// A picture before the words (a machine).
     let leading: NSView?
+    /// Words that find it in search, but aren't on the page.
+    var otherWords = ""
     private var trackingArea: NSTrackingArea?
 
     /// The setting it depends on is on; dim when not.
@@ -216,7 +218,7 @@ final class SettingsRowView: FlippedDrawnView, SettingsMeasured, SettingsFindabl
     var name: String { label.stringValue }
 
     var searchText: String {
-        ([label.stringValue] + notes.filter { !$0.isHidden }.map(\.stringValue) + (tutorial.map { [$0.title, $0.caption] } ?? [])).joined(separator: " ")
+        ([label.stringValue] + notes.filter { !$0.isHidden }.map(\.stringValue) + (tutorial.map { [$0.title, $0.caption] } ?? []) + [otherWords]).joined(separator: " ")
     }
 
     func showFound() { enclosing(AereSettingsTabsView.self)?.mark(self) }

@@ -39,7 +39,6 @@ final class AereSettingsPaneView: SettingsFormView {
     let group: Group
     private let rowSet = SettingsRowSet()
     /// What pressing "Make Aere Your Default Browser" just did (nil: not pressed).
-    private var defaultBrowserAnswer: String?
     let askTemplate = SettingsAskTemplateView()
     /// The search keywords, on the Search page.
     private(set) var siteSearch: SiteSearchEditorView?
@@ -117,7 +116,6 @@ final class AereSettingsPaneView: SettingsFormView {
     var buildLabel: NSTextField! { rowSet.notes["aere.settings.buildLabel"] }
     var versionLabel: NSTextField! { rowSet.notes["aere.settings.versionLabel"] }
     var autoUpdateNote: NSTextField! { rowSet.notes["aere.settings.autoUpdateNote"] }
-    var filterListsNote: NSTextField! { rowSet.notes["aere.settings.filterListsNote"] }
 
     // MARK: The settings
 
@@ -128,9 +126,9 @@ final class AereSettingsPaneView: SettingsFormView {
     /// A switch kept in `AereSettings`.
     private func onOff(_ name: String, _ label: String, spoken: String? = nil, _ isOn: @escaping @MainActor () -> Bool,
                        _ set: @escaping @MainActor (Bool) -> Void, notes: [SettingsNote] = [], tutorial: SettingsTutorial? = nil,
-                       isIndented: Bool = false, isEnabled: @escaping @MainActor () -> Bool = { true }) -> SettingsRowSpec {
+                       isIndented: Bool = false, isEnabled: @escaping @MainActor () -> Bool = { true }, otherWords: String = "") -> SettingsRowSpec {
         SettingsRowSpec(label: label, control: .toggle(identifier: "aere.settings.\(name)", label: spoken, isOn: isOn, set: set), notes: notes,
-                        tutorial: tutorial, isIndented: isIndented, isEnabled: isEnabled)
+                        tutorial: tutorial, isIndented: isIndented, isEnabled: isEnabled, otherWords: otherWords)
     }
 
     /// A row with one button.
@@ -174,7 +172,7 @@ final class AereSettingsPaneView: SettingsFormView {
                   notes: [SettingsNote("aere.settings.autoUpdateNote") { Self.app.updater.isActive ? "" : Self.app.updater.status.reason ?? "" }],
                   isEnabled: { Self.app.updater.isActive }),
             onOff("autoInstallToggle", "Download and install updates automatically", { Self.app.updater.automaticallyDownloadsUpdates },
-                  { Self.app.updater.automaticallyDownloadsUpdates = $0 }, notes: [SettingsNote { "Installs when you quit Aere." }],
+                  { Self.app.updater.automaticallyDownloadsUpdates = $0 },
                   isEnabled: { Self.app.updater.isActive && Self.app.updater.automaticallyChecksForUpdates }),
         ]),
         ("Help make Aere better", [
@@ -186,29 +184,18 @@ final class AereSettingsPaneView: SettingsFormView {
 
     private var generalRows: [Section] {
         [(nil, [
-            button("defaultBrowserButton", "Default browser", "Make \(AereBuildIdentity.current.shortName) Your Default Browser", notes: [
-                SettingsNote("aere.settings.defaultBrowserNote") { [weak self] in self?.defaultBrowserAnswer ?? "macOS asks you to confirm." },
-            ]) { [weak self] in
-                Self.app.requestDefaultBrowser()
-                self?.defaultBrowserAnswer = AereBuildIdentity.current.isDev
-                    ? "Asked macOS to make Aere Browser Dev the default. Confirm in its dialog."
-                    : "Asked macOS to make Aere your default browser. Confirm in its dialog."
-            },
+            button("defaultBrowserButton", "Default browser", "Make \(AereBuildIdentity.current.shortName) Your Default Browser") { Self.app.requestDefaultBrowser() },
             button("importButton", "Import from another browser", "Import…") { Self.app.presentOnboarding(replay: true, startAt: .importData) },
             // (Managing things) Everything a person can make has a plainly named way in from here.
-            button("profilesButton", "Profiles", "Manage…", notes: [SettingsNote { "Separate sign-ins, for example for work." }]) {
-                Self.open { $0.showProfilesManager() }
-            },
+            button("profilesButton", "Profiles", "Manage…") { Self.open { $0.showProfilesManager() } },
             button("replayOnboardingButton", "Welcome tour", "Replay") { Self.app.presentOnboarding(replay: true) },
         ]),
         ("Learning Aere", [
             SettingsRowSpec(label: "Tips from Cue", control: .menu(
                 identifier: "aere.settings.tipsMode", choices: TipsMode.allCases.map { ($0.rawValue, $0.label) },
                 selected: { Self.settings.tipsMode.rawValue },
-                set: { raw in TipsMode(rawValue: raw).map { Self.settings.setTipsMode($0) } }),
-                notes: [note("tipsNote", "A card when Aere has an easier way, and a tag that shows a shortcut.")], tutorial: .cueTips),
-            button("showTipsAgainButton", "Show all tips again", "Show Again", notes: [SettingsNote { "Also the ones you said Not Now to." }],
-                   isEnabled: { AereTips.book.hasHistory }) { AereTips.showAllAgain() },
+                set: { raw in TipsMode(rawValue: raw).map { Self.settings.setTipsMode($0) } }), tutorial: .cueTips),
+            button("showTipsAgainButton", "Show all tips again", "Show Again", isEnabled: { AereTips.book.hasHistory }) { AereTips.showAllAgain() },
             button("learnAereButton", "Everything Aere can do", "Learn Aere") { Self.app.showLearn() },
         ]),
         ("Backups", [
@@ -235,8 +222,7 @@ final class AereSettingsPaneView: SettingsFormView {
                                                                isOn: { Self.settings.sidebarOnRight }, set: { Self.settings.setSidebarOnRight($0) }),
                             tutorial: .sidebarSide),
             // The same change as View ▸ Reset Sidebar Width.
-            button("resetSidebarWidthButton", "Sidebar width", "Reset", notes: [SettingsNote { "Drag the sidebar’s edge to change it." }],
-                   isEnabled: { Self.settings.sidebarWidth != SidebarWidth.default }) { Self.settings.setSidebarWidth(SidebarWidth.default) },
+            button("resetSidebarWidthButton", "Sidebar width", "Reset", isEnabled: { Self.settings.sidebarWidth != SidebarWidth.default }) { Self.settings.setSidebarWidth(SidebarWidth.default) },
             onOff("showEaselButtonToggle", "Show New Sketchbook button in the sidebar", { Self.settings.showsEaselButton },
                   { Self.settings.setShowsEaselButton($0) }),
         ]),
@@ -257,12 +243,10 @@ final class AereSettingsPaneView: SettingsFormView {
             SettingsRowSpec(label: "Put unused tabs to sleep", control: .menu(
                 identifier: "aere.settings.tabSleep", choices: TabSleepPace.allCases.map { ($0.rawValue, $0.label) },
                 selected: { Self.settings.tabSleepPace.rawValue },
-                set: { raw in TabSleepPace(rawValue: raw).map { Self.settings.setTabSleepPace($0) } }),
-                notes: [note("tabSleepNote", AereSettings.tabSleepNote), note("tabSleepKeptNote", AereSettings.tabSleepKeptNote)], tutorial: .tabSleep),
+                set: { raw in TabSleepPace(rawValue: raw).map { Self.settings.setTabSleepPace($0) } }), tutorial: .tabSleep),
         ]),
         ("Links from other apps", [
-            button("flightPathsButton", "Flight Paths", "Edit…", notes: [SettingsNote { "Choose which Space each site opens in." }],
-                   tutorial: .flightPaths) { Self.open { $0.showAirTrafficControl() } },
+            button("flightPathsButton", "Flight Paths", "Edit…", tutorial: .flightPaths) { Self.open { $0.showAirTrafficControl() } },
         ]),
         ("Reading List", [
             onOff("readingListRemoveAfterReadingToggle", "Remove Reading List items after reading", { Self.settings.readingListRemovesAfterReading },
@@ -284,7 +268,7 @@ final class AereSettingsPaneView: SettingsFormView {
                 identifier: "aere.settings.ai.askProvider", choices: AskProvider.allCases.map { ($0.rawValue, $0.title) },
                 selected: { Self.settings.askProvider.rawValue },
                 set: { raw in AskProvider(rawValue: raw).map { Self.settings.setAskProvider($0) } }),
-                notes: [note("ai.askNote", "Not on-device AI: an “Ask” row in the Command Bar opens this site in a new tab with only the question you typed, when you pick it. Works even when on-device AI is off.")],
+                notes: [note("ai.askNote", "Your question goes to this site.")],
                 detail: askTemplate),
         ])]
     }
@@ -301,9 +285,7 @@ final class AereSettingsPaneView: SettingsFormView {
             }, tutorial: .adBlocking, isEnabled: { blocking() != nil }),
             // (M9) EasyList and EasyPrivacy.
             onOff("filterListsToggle", "Use extra ad and tracker lists", { blocking()?.filterListsEnabled ?? false },
-                  { blocking()?.setFilterListsEnabled($0) }, notes: [
-                      note("filterListsNote", "Blocks more ads and trackers using well-known public lists, such as EasyList, kept up to date automatically."),
-                  ], isIndented: true, isEnabled: { blocking() != nil }),
+                  { blocking()?.setFilterListsEnabled($0) }, isIndented: true, isEnabled: { blocking() != nil }, otherWords: "EasyList"),
             onOff("cookieBannersToggle", "Reject cookie banners", { Self.settings.cookieBannerRejectionEnabled },
                   { Self.settings.cookieBannerRejectionEnabled = $0 }, tutorial: .cookieBanners),
             onOff("linkCleaningToggle", "Remove tracking from links", { Self.settings.linkCleaningEnabled },
@@ -317,8 +299,7 @@ final class AereSettingsPaneView: SettingsFormView {
         ])]
     }
 
-    static let passkeysNote = "Not supported in Aere yet, and neither are security keys. A browser needs Apple’s approval for them, and Aere has "
-        + "asked for it. Until then, sign in with your password or another way the site offers."
+    static let passkeysNote = "Passkeys and security keys don’t work in Aere yet."
 
     private var passwordsRows: [Section] {
         [("Passwords", [
@@ -342,8 +323,7 @@ final class AereSettingsPaneView: SettingsFormView {
             SettingsRowSpec(label: "Auto-play", control: .menu(
                 identifier: "aere.settings.autoplay", choices: AutoplayPolicy.allCases.map { ($0.rawValue, $0.label) },
                 selected: { Self.settings.autoplayDefault.rawValue },
-                set: { raw in AutoplayPolicy(rawValue: raw).map { Self.settings.autoplayDefault = $0 } }),
-                notes: [note("autoplayNote", "Sites with their own answer keep it.")]),
+                set: { raw in AutoplayPolicy(rawValue: raw).map { Self.settings.autoplayDefault = $0 } })),
         ]),
         ("Downloads", [
             onOff("askDownloadLocationToggle", "Ask where to save each download", { Self.settings.askWhereToSaveDownloads },
@@ -358,17 +338,15 @@ final class AereSettingsPaneView: SettingsFormView {
             button("alwaysTranslateButton", "Always-translated languages", "Edit…") { Self.open { $0.presentCard(AlwaysTranslateCard(), .centered) } },
             onOff("devModeToggle", "Show a developer bar on sites running on this Mac", { Self.settings.devModeEnabled },
                   { Self.settings.setDevModeEnabled($0) },
-                  notes: [note("devModeNote", "Sites on this Mac, like localhost, get a bar with quick tools: Web Inspector, Reload, Capture.")],
-                  tutorial: .developerBar),
+                  tutorial: .developerBar, otherWords: "localhost web inspector"),
         ]),
         ("Site by site", [
-            button("allWebsitesButton", "All websites", "Show All…", notes: [SettingsNote { "What each site may do, and the data it keeps." }]) { [weak self] in
+            button("allWebsitesButton", "All websites", "Show All…") { [weak self] in
                 self?.enclosing(AereSettingsTabsView.self)?.select("websiteList")
             },
         ]),
         ("Add-ons", [
-            button("manageExtensionsButton", "Extensions", "Manage…",
-                   notes: [note("manageExtensionsNote", "Turn extensions on or off, or remove them.")]) { Self.app.showExtensionsManager() },
+            button("manageExtensionsButton", "Extensions", "Manage…") { Self.app.showExtensionsManager() },
             button("manageWebAppsButton", "Web apps", "Manage…") { Self.open { $0.showWebApps() } },
         ])]
     }

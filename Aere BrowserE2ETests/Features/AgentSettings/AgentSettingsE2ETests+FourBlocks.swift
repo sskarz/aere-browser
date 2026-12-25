@@ -42,7 +42,6 @@ extension AgentSettingsE2ETests {
                 XCTAssertGreaterThan(y, lastY, "\(id) comes after the block above it")
                 lastY = y
             }
-            XCTAssertEqual(agentText("aere.settings.agents.connectSubtitle", in: window), "New chats start with the one you used last")
             XCTAssertEqual((driver.findView(identifier: "aere.settings.agents.keys", in: window) as? AgentKeysSectionView)?.headerLabel.stringValue,
                            "Your own keys")
             XCTAssertEqual(agentText("aere.settings.agents.permissions", in: window), "What agents can do")
@@ -81,7 +80,7 @@ extension AgentSettingsE2ETests {
 
         await scenario("OpenCode's row counts the services added in Your own keys") {
             let none = await waitUntil(timeout: 5) {
-                page.connect.readyLine(.opencode) == "✓ Ready · uses the keys below — none added yet"
+                page.connect.readyLine(.opencode) == "✓ Ready · your keys below · none yet"
             }
             XCTAssertTrue(none, page.connect.readyLine(.opencode))
             let target = try? XCTUnwrap(AgentCredentials.shared.target())
@@ -90,7 +89,7 @@ extension AgentSettingsE2ETests {
                 _ = await AgentCredentials.shared.addKey(AgentServiceCheckFixture.openAIKey, service: .openai, profileID: target.id)
             }
             page.keys.reload()
-            let two = await waitUntil(timeout: 5) { page.connect.readyLine(.opencode) == "✓ Ready · uses the keys below — 2 services" }
+            let two = await waitUntil(timeout: 5) { page.connect.readyLine(.opencode) == "✓ Ready · your keys below · 2 services" }
             XCTAssertTrue(two, page.connect.readyLine(.opencode))
             tabs.layoutSubtreeIfNeeded()
             await pause(0.3)

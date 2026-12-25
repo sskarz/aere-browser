@@ -312,7 +312,7 @@ extension AereSettings {
         NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
     }
 
-    static let bugReportsNote = "A report never includes the sites, tabs, files or chats you have open, and is sent only when you press Send."
+    static let bugReportsNote = "Never includes your sites, tabs, files or chats."
 }
 
 // MARK: - System services

@@ -423,7 +423,7 @@ final class AuditsE2ETests: AereE2ETestCase {
         XCTAssertTrue(report.isEmpty, "Layout problems:\n" + report.joined(separator: "\n"))
     }
 
-    /// Default browser is counted (never asked of macOS under tests) and the note says what happened; Import
+    /// Default browser is counted (never asked of macOS under tests); Import
     /// opens onboarding at the import step; Replay at the start. Neither opens a second browser window.
     func settingsAudit_defaultBrowserImportAndReplayButtons() async throws {
         let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light", "--onboarding-manual-clock"])
@@ -431,15 +431,9 @@ final class AuditsE2ETests: AereE2ETestCase {
         let app = AereAppController.shared
         let (settingsWindow, _) = openSettings()
         defer { settingsWindow.orderOut(nil) }
-        let note = try XCTUnwrap(driver.findView(identifier: "aere.settings.defaultBrowserNote", in: settingsWindow) as? NSTextField)
-        XCTAssertEqual(note.stringValue, "macOS asks you to confirm.")
         XCTAssertEqual(app.defaultBrowserRequestCount, 0)
         press("aere.settings.defaultBrowserButton", in: settingsWindow)
         XCTAssertEqual(app.defaultBrowserRequestCount, 1, "Counted, not sent to macOS, under tests")
-        XCTAssertTrue(note.stringValue.hasPrefix("Asked macOS"), "The note says what happened: \(note.stringValue)")
-        settingsWindow.contentView?.layoutSubtreeIfNeeded()
-        let needed = try XCTUnwrap(note.cell).cellSize(forBounds: NSRect(x: 0, y: 0, width: note.frame.width, height: 10_000)).height
-        XCTAssertGreaterThanOrEqual(note.frame.height, needed - 1, "The longer note fits: every line of it shows")
 
         press("aere.settings.importButton", in: settingsWindow)
         var controller = try XCTUnwrap(onboarding, "Import opens onboarding")

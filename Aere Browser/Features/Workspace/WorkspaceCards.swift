@@ -649,7 +649,6 @@ final class NewMenuCard: OverlayCardView {
                              action: #selector(sharedClicked))
         projectButton = .make("New Project…", identifier: "aere.menu.newProject", target: self,
                               action: #selector(projectClicked))
-        projectButton.toolTip = "A name, an icon, and the folders agents may work in"
         archiveButton = .make("Archived Tabs", identifier: "aere.menu.archivedTabs", target: self,
                               action: #selector(archiveClicked))
         downloadsButton = .make("Downloads", identifier: "aere.menu.downloads", target: self,
@@ -706,7 +705,7 @@ final class NewMenuCard: OverlayCardView {
 final class NewProfileCard: OverlayCardView, ErrorLabelCard {
     let nameBox = ScribbleFieldBox(identifier: "aere.newProfileNameInput", placeholder: "Profile name")
     let errorLabel = ScribbleLabels.body("", size: 11.5, swatch: .warningText)
-    private let note = ScribbleLabels.body("Its own passwords, history, cookies and tabs. Nothing is shared with your other profiles.",
+    private let note = ScribbleLabels.body("Shares nothing with your other profiles.",
                                            size: 11.5)
     private(set) var createButton: ScribbleNSButton!
     private(set) var cancelButton: ScribbleNSButton!

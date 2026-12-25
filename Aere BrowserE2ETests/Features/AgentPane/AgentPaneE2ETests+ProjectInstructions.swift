@@ -90,7 +90,7 @@ extension AgentPaneE2ETests {
         let (controller, window, space, _) = try kitProject("Community words")
         _ = try await paneCoordinator(controller, space.id)
         let context = openContext(controller, window)
-        XCTAssertEqual(context.noInstructionsLine?.hasPrefix("Nothing yet. Write what every chat"), true)
+        XCTAssertEqual(context.noInstructionsLine, "What every chat here should know.")
         XCTAssertTrue(context.editInstructionsButton.isHidden)
 
         press("aere.context.instructions.write", in: window)

@@ -291,7 +291,7 @@ final class PasswordsCard: OverlayCardView {
     @objc func checkClicked() {
         guard let manager = healthManager, let profileID = healthProfileID, checkButton.isEnabled else { return }
         checkButton.isEnabled = false
-        setStatus("Checking against known data breaches. Only 5 characters of each password's hash leave this Mac.")
+        setStatus("Checking known data breaches. Your passwords never leave this Mac.")
         Task { @MainActor [weak self] in
             let ok = await manager.checkPasswords(profileID: profileID)
             guard let self else { return }
@@ -507,7 +507,7 @@ final class PasswordsCard: OverlayCardView {
         let nothing = shownLogins.isEmpty && shownExceptions.isEmpty
         if nothing {
             emptyLabel.stringValue = query.trimmingCharacters(in: .whitespaces).isEmpty
-                ? "No saved passwords yet. Aere offers to save one when you sign in to a site."
+                ? "No saved passwords yet."
                 : "No saved password matches “\(query)”."
             emptyLabel.setAccessibilityValue(emptyLabel.stringValue)
         }

@@ -41,8 +41,8 @@ final class SyncSettingsView: SettingsFormView {
         ScribbleLabels.identify(troubleNote, "aere.settings.sync.trouble")
         troubleRow = SettingsRowView(rowID: "aere.settings.sync.troubleButton", label: "Sync is waiting", notes: [troubleNote], controls: [troubleButton])
         partsGroup = SettingsGroupView("The same on every Mac", [
-            part(.sidebar, "aere.settings.sync.sidebar", "Spaces, pinned tabs and Favorites", "With their folders, names, colours and order."),
-            part(.choices, "aere.settings.sync.choices", "Choices you’ve made in Settings", "Search engine, keywords, shortcuts and Flight Paths."),
+            part(.sidebar, "aere.settings.sync.sidebar", "Spaces, pinned tabs and Favorites"),
+            part(.choices, "aere.settings.sync.choices", "Choices you’ve made in Settings"),
         ])
         let data = SettingsGroupView("Your data", [
             rowSet.row(SettingsRowSpec(label: "Stays on this Mac", control: .none(identifier: "aere.settings.sync.staysHere"),
@@ -65,11 +65,11 @@ final class SyncSettingsView: SettingsFormView {
 
     isolated deinit { observers.forEach(NotificationCenter.default.removeObserver) }
 
-    private func part(_ part: SyncPart, _ identifier: String, _ label: String, _ note: String) -> SettingsRowView {
+    private func part(_ part: SyncPart, _ identifier: String, _ label: String) -> SettingsRowView {
         rowSet.row(SettingsRowSpec(label: label,
                                    control: .toggle(identifier: identifier, isOn: { SyncCenter.shared?.parts.contains(part) ?? false },
                                                     set: { SyncCenter.shared?.setPart(part, $0) }),
-                                   notes: [SettingsNote { note }], isEnabled: { SyncCenter.shared?.isOn ?? false }))
+                                   isEnabled: { SyncCenter.shared?.isOn ?? false }))
     }
 
     private static var status: String {

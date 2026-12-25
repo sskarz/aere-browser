@@ -11,7 +11,7 @@ import AppKit
 import Foundation
 
 final class TouchUpsCard: OverlayCardView {
-    private let emptyLabel = ScribbleLabels.body("No Touch-ups yet. Open a site and choose Touch Up This Site from the Command Bar or the page’s right-click menu.",
+    private let emptyLabel = ScribbleLabels.body("No Touch-ups yet. Right-click a page to add one.",
                                                  size: 12)
     private let scrollView = NSScrollView()
     private let listView = FlippedView()

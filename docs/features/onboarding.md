@@ -185,7 +185,6 @@ All choices apply live (the preview, `aere.onboarding.customizePreview`, follows
 | Profile name | `aere.onboarding.profileNameField` | the target Space's profile (`Workspace.renameProfile`) | `profiles` table |
 | Search engine: Google, DuckDuckGo, Bing, Kagi, Ecosia, Brave Search | `aere.onboarding.searchEngine.<raw>` | Command Bar and Little Arc searches | `aere.searchEngine` default |
 | Block ads and trackers | `aere.onboarding.contentBlockingToggle` | every Space (M6 content blocking) | the M6 per-Space setting |
-| (note) What is always on | `aere.onboarding.privacyDefaultsNote` | — ("cookie banners rejected, tracking stripped from links, HTTPS first"; each has a switch in Settings ▸ Privacy & Security) | — |
 | Show search suggestions as you type (on) | `aere.onboarding.searchSuggestionsToggle` + note `aere.onboarding.searchSuggestionsNote` (what is sent and to which engine; follows the engine chips) | Command Bar suggestions | `aere.searchSuggestions.enabled` |
 | Use on-device AI (off) | `aere.onboarding.aiToggle` + `aere.onboarding.aiNote` | Settings ▸ AI master switch | `aere.ai.enabled` |
 | Make Aere your default browser | `aere.onboarding.defaultBrowserButton` | `NSWorkspace.shared.setDefaultApplication(at:toOpenURLsWithScheme:)` for http and https; macOS asks the user to confirm | — |
@@ -287,7 +286,7 @@ The test also checks the result by reading the file back with `AVURLAsset`: trac
 - **Bottom bar:** `aere.onboarding.skipButton`, `aere.onboarding.backButton`, `aere.onboarding.nextButton`, `aere.onboarding.progress`.
 - **Import panel:** `aere.onboarding.importPanel`, `aere.onboarding.browser.<kind>`, `aere.onboarding.importButton`, `aere.onboarding.importProfilePicker` (items `aere.onboarding.importProfile.<n>`), `aere.onboarding.importFileButton`, `aere.onboarding.importStatus`, `aere.onboarding.noBrowsersNote`, `aere.onboarding.privacyNote`.
 - **Full Disk Access card:** `aere.onboarding.fullDiskAccessCard`, `aere.onboarding.openPrivacySettingsButton`, `aere.onboarding.retryImportButton`.
-- **Customize panel:** `aere.onboarding.customizePanel`, `aere.onboarding.spaceNameField`, `aere.onboarding.spaceColor.<theme>`, `aere.onboarding.profileNameField`, `aere.onboarding.searchEngine.<raw>`, `aere.onboarding.contentBlockingToggle`, `aere.onboarding.privacyDefaultsNote`, `aere.onboarding.searchSuggestionsToggle`, `aere.onboarding.searchSuggestionsNote`, `aere.onboarding.aiToggle`, `aere.onboarding.defaultBrowserButton`, `aere.onboarding.defaultBrowserNote`, `aere.onboarding.customizePreview`.
+- **Customize panel:** `aere.onboarding.customizePanel`, `aere.onboarding.spaceNameField`, `aere.onboarding.spaceColor.<theme>`, `aere.onboarding.profileNameField`, `aere.onboarding.searchEngine.<raw>`, `aere.onboarding.contentBlockingToggle`, `aere.onboarding.searchSuggestionsToggle`, `aere.onboarding.searchSuggestionsNote`, `aere.onboarding.aiToggle`, `aere.onboarding.defaultBrowserButton`, `aere.onboarding.defaultBrowserNote`, `aere.onboarding.customizePreview`.
 - **Pending link card:** `aere.onboarding.pendingLinkBanner`, `aere.onboarding.openPendingLinkButton`.
 - **Settings:** `aere.settingsPane`, `aere.settings.*`.
 
@@ -331,6 +330,8 @@ The test also checks the result by reading the file back with `AVURLAsset`: trac
 - **Not imported:** passwords, cookies, cards and autofill (by design), plus favicons, closed tabs and windows, Safari's open tabs, Firefox containers, Safari tab groups and profiles, Arc Easels and Boosts, and Edge collections.
 - **Existing users** don't see onboarding automatically (only a fresh database or an interrupted first run does).
 - **Demo video caret:** the typing caret is drawn by the recorder, not by AppKit. In the app the field shows the system caret as usual.
+
+(2026-12-24) Shorter since: the story scenes keep their titles and lose the sentences the drawings already show; see [less-text.md](less-text.md).
 
 ## Refresh (2026-12-10, #1410)
 

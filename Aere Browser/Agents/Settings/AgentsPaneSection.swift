@@ -4,7 +4,7 @@
 //
 //  (M18 Phase 5, pane-ui) Settings ▸ Agents ▸ "Agent pane":
 //    `aere.settings.agents.pane`                     the section
-//    `aere.settings.agents.paneShortcut`             "Open it with ⇧⌘A" (the toggle's current key)
+//    `aere.settings.agents.paneShortcut`             "⇧⌘A" (the toggle's current key)
 //    `aere.settings.agents.paneNote`                 what the agent can look at, in one line (2026-12-12: the history
 //                                                    switch is gone; agents ask on a card before searching history)
 //    `aere.settings.agents.panePermission`           (2026-12-11) "New chats start in": the permission mode for every
@@ -26,7 +26,7 @@ final class AgentsPaneSection: AgentsRowsSection {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     let shortcutLabel = SettingsText.note("")
-    let noteLabel = SettingsText.note("Agents can see your tabs and ask to read a page or search your history. Passwords and private windows are never shared.")
+    let noteLabel = SettingsText.note("Agents can see your open tabs, never your passwords or private windows.")
     static let kinds: [AgentPaneAgentKind] = AgentPaneAgentKind.allCases
     let permissionPicker = ScribbleMenuButton.popUp(identifier: "aere.settings.agents.panePermission", title: "Auto", label: "New chats start in")
     let permissionNote = SettingsText.note("")
@@ -57,10 +57,10 @@ final class AgentsPaneSection: AgentsRowsSection {
     override func refresh() {
         answersToggle.isOn = ProjectAnswers.isAllowed
         let key = AereSettings.shared.shortcuts.display(for: .toggleAgentPane)
-        shortcutLabel.stringValue = key.isEmpty ? "No shortcut (set one in Shortcuts)" : "Open or close it with \(key)"
+        shortcutLabel.stringValue = key.isEmpty ? "No shortcut" : key
         let mode = AgentPanePermissionDefault.current
         permissionPicker.title = mode.title
-        permissionNote.stringValue = mode.detail + ". You can change it for one chat in the pane."
+        permissionNote.stringValue = mode.detail + "."
         relayout()
     }
 
@@ -90,13 +90,11 @@ final class AgentsRunLimitSection: AgentsRowsSection {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     let runLimitPicker = ScribbleMenuButton.popUp(identifier: "aere.settings.agents.runLimit", title: "Automatic", label: "Agents working at once")
-    let runLimitNote = SettingsText.note("")
 
     init() {
         super.init(title: "Agents working at once", identifier: "aere.settings.agents.runLimitSection")
-        ScribbleLabels.identify(runLimitNote, "aere.settings.agents.runLimitNote")
         runLimitPicker.menuProvider = { [weak self] in self?.runLimitMenu() ?? NSMenu() }
-        setRows([SettingsRowView(rowID: "aere.settings.agents.runLimit", label: "Agents working at once", notes: [runLimitNote],
+        setRows([SettingsRowView(rowID: "aere.settings.agents.runLimit", label: "Agents working at once",
                                  controls: [runLimitPicker])])
         refresh()
     }
@@ -104,7 +102,6 @@ final class AgentsRunLimitSection: AgentsRowsSection {
     override func refresh() {
         let slots = AgentRunSlots.shared
         runLimitPicker.title = slots.chosenLimit.map { "\($0)" } ?? "Automatic (\(slots.automaticLimit))"
-        runLimitNote.stringValue = "When more chats have something to do, the rest wait their turn. Chats idle for 10 minutes rest and pick up where they left off when you come back."
         relayout()
     }
 

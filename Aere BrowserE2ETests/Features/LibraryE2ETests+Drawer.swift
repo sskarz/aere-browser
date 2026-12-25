@@ -176,9 +176,7 @@ extension LibraryE2ETests {
         XCTAssertEqual((dragged.item as? NSURL) as URL?, file, "The drag carries the file")
         XCTAssertFalse(dragged.draggingFrame.isEmpty)
 
-        // The footer: the hint and Open folder.
-        XCTAssertEqual(driver.findView(identifier: "aere.libraryNotice", in: window).flatMap { ($0 as? NSTextField)?.stringValue },
-                       "Click to open · drag a file anywhere")
+        // The footer: Open folder.
         XCTAssertTrue(driver.pressElement(identifier: "aere.library.openDownloadsFolder", in: window))
         XCTAssertEqual(downloads.folderOpenCount, 1, "Open folder (recorded, Finder never opens)")
         saveSnapshot(window: window, "library-drawer-downloads-light")

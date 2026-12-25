@@ -15,7 +15,7 @@
 //       unfolds AgentsSitesSection), the signed-in sessions switch (AgentsProfileSection), history in the agent chat
 //       and the default for new chats (AgentsPaneSection) and the floating monitor (AgentsMonitorSection).
 //    4. More (`aere.settings.agents.moreToggle`, value "shown" | "hidden", remembered in
-//       `aere.settings.agents.showAdvanced`, folded by default; its summary `aere.settings.agents.moreSummary`):
+//       `aere.settings.agents.showAdvanced`, folded by default):
 //       Connect agents automatically (AgentsAutoConnectSection) · Running now (AgentsActiveSessionsSection) · Activity
 //       log (AgentsAuditSection) · Apps that connect without asking (AgentsAllowedClientsSection) · Agents working at
 //       once (AgentsRunLimitSection) · Saved copies (AgentsCopiesSection). While folded those sections are out of the view tree, so they load nothing (tests
@@ -47,8 +47,7 @@ final class AgentsSettingsPageView: SettingsFormView {
     static let showAdvancedKey = "aere.settings.agents.showAdvanced"
 
     private(set) var enabledToggle: ScribbleToggle!
-    let noteLabel = SettingsText.note("Agents like Claude Code and Codex can browse for you in their own clearly marked tabs, "
-                                      + "only on the sites you allow. What they read goes to the AI service they use.")
+    let noteLabel = SettingsText.note("They browse only the sites you allow. What they read goes to their AI service.")
     let connect = AgentsConnectSection()
     /// Codex's ChatGPT sign-in, inside the Codex row of "Your agents".
     let accounts = AgentAccountsSectionView(frame: .zero)
@@ -67,8 +66,8 @@ final class AgentsSettingsPageView: SettingsFormView {
     let copies = AgentsCopiesSection()
     /// "More": the sections most people never need.
     private(set) var moreButton: ScribbleNSButton!
-    static let moreSummaryText = "Connect automatically · Running now · Activity log · Apps that connect without asking · Agents working at once · Saved copies"
-    let moreSummary = SettingsText.note(AgentsSettingsPageView.moreSummaryText)
+    /// What is under "More", for search while it is folded.
+    static let moreWords = "Connect automatically · Running now · Activity log · Apps that connect without asking · Agents working at once · Saved copies"
     private var sections: [AgentsSectionView] {
         [connect, keys, browse, sites, profile, pane, monitor, autoConnect, activeSessions, audit, allowedClients, runLimit, copies]
     }
@@ -93,7 +92,6 @@ final class AgentsSettingsPageView: SettingsFormView {
         enabledToggle.look = .onOff
         ScribbleLabels.identify(noteLabel, "aere.settings.agents.note")
         moreButton = ScribbleNSButton.flat("Show", identifier: "aere.settings.agents.moreToggle", target: self, action: #selector(morePressed))
-        ScribbleLabels.identify(moreSummary, "aere.settings.agents.moreSummary")
         for section in sections { section.onNeedsRelayout = { [weak section] in section?.settingsHeightChanged() } }
         // (Settings redesign) Sign in with ChatGPT is part of the Codex row, not a section of its own.
         accounts.onNeedsRelayout = { [weak self] in self?.connect.relayout() }
@@ -109,13 +107,15 @@ final class AgentsSettingsPageView: SettingsFormView {
         sitesBox = AgentsSectionBox(sites, left: SettingsMetrics.rowInset + SettingsMetrics.indent)
         let permissions = SettingsGroupView("What agents can do", [browse, sitesBox, monitor, profile, pane])
         ScribbleLabels.identify(permissions.headingLabel, "aere.settings.agents.permissions")
+        let moreRow = SettingsRowView(rowID: "aere.settings.agents.moreToggle", label: "More", controls: [moreButton])
+        moreRow.otherWords = Self.moreWords
         mainGroups = [
             SettingsGroupView([SettingsRowView(rowID: "aere.settings.agents.enabled", label: "Let AI agents use Aere", notes: [noteLabel],
                                                controls: [enabledToggle])]),
             SettingsGroupView("Your agents", [AgentsSectionBox(connect, words: AereAgent.allCases.map(\.displayName) + ["ChatGPT plan", "Sign in"])]),
             SettingsGroupView("Your own keys", [AgentsSectionBox(keys, words: AgentKeyService.allCases.map(\.title) + ["API key", "Add a service"])]),
             permissions,
-            SettingsGroupView([SettingsRowView(rowID: "aere.settings.agents.moreToggle", label: "More", notes: [moreSummary], controls: [moreButton])]),
+            SettingsGroupView([moreRow]),
         ]
         moreGroups = [
             SettingsGroupView([autoConnect, runLimit]),
