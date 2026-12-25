@@ -585,8 +585,12 @@ enum RemoteSettings {
     }
 
     static func remove(_ machine: RemoteMachine, at anchor: NSView) {
-        let isThere = RemoteMachines.shared.link(machine.id)?.isOn == true
-        ItemDeleteConfirm.ask(machine.direct != nil && !isThere
+        let link = RemoteMachines.shared.link(machine.id), isThere = link?.isOn == true
+        // That Mac took this one off its list already, or never kept it.
+        let isGone = link?.state == .trouble(.removed) || link?.state == .trouble(.notLooking)
+        ItemDeleteConfirm.ask(machine.direct != nil && isGone
+                                ? "Remove \(machine.name)? The projects themselves stay where they are."
+                                : machine.direct != nil && !isThere
                                 ? "Remove \(machine.name)? It isn\u{2019}t reachable now, so it still has this Mac in its list. Remove it there too."
                                 : machine.direct != nil
                                 ? "Remove \(machine.name)? Neither Mac opens the other\u{2019}s projects any more. The projects themselves stay where they are."

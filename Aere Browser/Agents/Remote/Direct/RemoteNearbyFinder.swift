@@ -8,7 +8,7 @@
 //
 
 import AereAgentKit
-import Foundation
+import AppKit
 import Network
 
 @MainActor
@@ -55,6 +55,7 @@ final class RemoteNearbyFinder {
     private var tailscale: [Found] = []
     private var ownSign: String?
     private var asking: Task<Void, Never>?
+    private var cameBack: NSObjectProtocol?
     private(set) var isOn = false
 
     private init() {}
@@ -68,6 +69,10 @@ final class RemoteNearbyFinder {
         }
         guard RemoteDirectCenter.mayUseTheNetwork else { return }
         browse()
+        // macOS says nothing when its switch for the local network was turned on in System Settings.
+        cameBack = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { if RemoteNearbyFinder.shared.isDenied { RemoteNearbyFinder.shared.lookAgain() } }
+        }
         let path = NWPathMonitor()
         self.path = path
         path.pathUpdateHandler = { [weak self] path in
@@ -97,6 +102,8 @@ final class RemoteNearbyFinder {
         isOn = false
         asking?.cancel()
         asking = nil
+        if let cameBack { NotificationCenter.default.removeObserver(cameBack) }
+        cameBack = nil
         browser?.cancel()
         browser = nil
         path?.cancel()
