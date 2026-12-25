@@ -11,6 +11,16 @@ import AereBrowserKit
 import Foundation
 import Observation
 import SwiftUI
+import Synchronization
+
+/// Where something is in this moment, written down from whatever thread draws it.
+nonisolated final class MovingNumber: Sendable {
+    private let number = Mutex(0.0)
+    var value: Double {
+        get { number.withLock { $0 } }
+        set { number.withLock { $0 = newValue } }
+    }
+}
 
 /// How far things are, while a finger or a spring moves them. What is on screen is said by `BrowserModel`.
 @Observable
@@ -20,7 +30,7 @@ final class BrowserStage {
     /// The Spaces lie side by side: which one is in the middle, and how much of the next one is there.
     var across = 0.0
     /// Where they are in this moment, also on the way to `across`. A finger takes them from there.
-    @ObservationIgnored var acrossNow = 0.0
+    @ObservationIgnored let acrossNow = MovingNumber()
     @ObservationIgnored private var acrossStart: Double?
     /// A finger moves it: nothing under it is pressed when it goes.
     var isHeld = false
@@ -50,7 +60,7 @@ final class BrowserStage {
     /// `by`: how much of a Space the finger has moved.
     func slide(_ by: Double, count: Int) {
         // (No further than the next one: there would be nothing drawn. And what was let go in the middle goes on from where it is.)
-        let by = min(1, max(-1, by)), start = acrossStart ?? acrossNow + by, last = Double(count - 1)
+        let by = min(1, max(-1, by)), start = acrossStart ?? acrossNow.value + by, last = Double(count - 1)
         if acrossStart == nil {
             acrossStart = start
             // (The one it was going to may be further away than its neighbor.)
@@ -67,7 +77,7 @@ final class BrowserStage {
 
     /// To a Space, from wherever it is.
     func go(to index: Int, isCalm: Bool) {
-        let now = Int(acrossNow.rounded())
+        let now = Int(acrossNow.value.rounded())
         drawn = min(now, index) - 1...max(now, index) + 1
         withAnimation(Feel.far.moving(isCalm)) { across = Double(index) } completion: { [weak self] in
             guard let self, across == Double(index) else { return }
