@@ -121,7 +121,7 @@ private struct RowView: View {
                     switch row.kind {
                     case .search, .suggestion: PenMark(.search, side: 20).soft()
                     case .history: PenMark(.clock, side: 20).soft()
-                    case .address, .site, .tab, .elsewhere: SiteMark(url: row.page, title: row.title, paper: .line, isTab: row.kind == .tab || row.kind == .elsewhere)
+                    case .address, .site, .tab, .elsewhere: SiteMark(url: row.page, title: row.title, paper: .line, isTab: row.kind == .tab)
                     }
                 }
                 .frame(width: side)

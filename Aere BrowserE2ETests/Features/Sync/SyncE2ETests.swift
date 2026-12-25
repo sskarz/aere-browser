@@ -252,7 +252,8 @@ final class SyncE2ETests: AereE2ETestCase {
         let home = mine.visibleSpaces[0], before = mine.items.count
         let sidebar = try XCTUnwrap(app.browserControllers.first?.rootView.sidebar)
         XCTAssertTrue(sidebar.devicesSection.isHidden)
-        other.sync()
+        let hasSpace = await waitUntil { other.sync(); return other.hasSpace }
+        XCTAssertTrue(hasSpace)
         other.open((1...8).map { ("Loaf \($0)", "loaf\($0)") })
         other.sync()
         let isListed = await waitUntil { sidebar.devicesSection.devices.count == 1 }
@@ -407,6 +408,8 @@ private final class OtherMac {
                                    fields: ["type": "tab", "section": "pinned", "space": space, "profile": nil, "parent": nil,
                                             "url": "https://\(page).example/", "title": title, "name": nil], list: "pinned|\(space)|"))
     }
+
+    var hasSpace: Bool { entities.contains { $0.kind == .space } }
 
     /// What is open there, in the first Space.
     func open(_ tabs: [(String, String)]) {

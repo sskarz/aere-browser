@@ -3,7 +3,8 @@
 //  AereBrowserKit
 //
 //  (iPhone browser) The sites' own icons. A page says which ones it has once it is open. A tab that came from a Mac was never open here:
-//  its site is asked for its start page, without cookies, and only for tabs the person has, never for what a search or History shows.
+//  its site is asked for its start page, without cookies, and only for tabs the person has (here, or in another device's list they
+//  unfolded), never for what a search or History shows.
 //  Kept for each profile where iOS may clean up by itself. What is fetched and what is refused is decided as on the Mac (`SiteIconFetch`).
 //
 

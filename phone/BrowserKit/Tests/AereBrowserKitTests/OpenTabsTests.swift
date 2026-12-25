@@ -90,6 +90,17 @@ import Testing
         #expect(sender.note(two, as: own, kind: .laptop, in: &ledger, .behind, now: start + 40) == nil)
     }
 
+    /// Back and forth between two apps, with another page each time.
+    @Test func goingToAnotherAppSendsSoonButNotEachTime() {
+        var ledger = ledger(), sender = SyncTabSender(), sent = 0
+        for step in 0..<60 {
+            let before = ledger.records[own]!.payload
+            let due = sender.note([tab("https://example.com/\(step)")], as: own, kind: .laptop, in: &ledger, .aside, now: start + Double(step) * 5)
+            if ledger.records[own]!.payload != before { sent += 1 } else { #expect(due! <= start + Double(step) * 5 + 30) }
+        }
+        #expect(sent == 10)
+    }
+
     @Test func anotherTitleGoesAlong() {
         var ledger = ledger(), sender = SyncTabSender()
         _ = sender.note([tab("https://one.example.com/", "One")], as: own, kind: .laptop, in: &ledger, .leaving, now: start)
@@ -116,6 +127,25 @@ import Testing
         _ = sender.note(tabs, as: own, kind: .laptop, in: &ledger, .leaving, now: later)
         other.merge(name: own, payload: ledger.records[own]!.payload, server: nil)
         #expect(reader.devices(in: &other, besides: "mac.TWO", now: later).first?.tabs == tabs)
+    }
+
+    /// A clock that is a month off: the list isn't shown, but nobody clears and sends it again without end.
+    @Test(arguments: [40.0, -40.0]) func aWrongClockDoesntGoBackAndForth(days: Double) {
+        let away = days * 24 * 3600, two = SyncKind.mac.recordName("TWO"), tabs = [tab("https://one.example.com/")]
+        var one = ledger(), other = SyncLedger(mac: "TWO"), sender = SyncTabSender(), reader = SyncTabReader(), changes = 0
+        for step in 0..<360 {
+            let now = start + Double(step) * 10
+            let before = one.records[own]!.payload
+            _ = sender.note(tabs, as: own, kind: .laptop, in: &one, .inFront, now: now)
+            if one.records[own]!.payload != before { changes += 1 }
+            other.merge(name: own, payload: one.records[own]!.payload, server: nil)
+            let sent = other.records[own]!.payload
+            _ = reader.devices(in: &other, besides: two, now: now + away)
+            if other.records[own]!.payload != sent { changes += 1 }
+            one.merge(name: own, payload: other.records[own]!.payload, server: nil)
+        }
+        #expect(changes <= 3, "\(changes)")
+        #expect(reader.devices(in: &other, besides: two, now: start + 3600).first?.tabs == tabs)
     }
 
     // MARK: Phones
@@ -206,6 +236,8 @@ import Testing
         await two.browser.sync.turnOff()
         await one.join()
         #expect(one.browser.sync.others.isEmpty)
+        await one.restart()
+        #expect(!one.browser.sync.sharesTabs, "and after the next start")
         one.browser.sync.setSharesTabs(true)
         await one.restart()
         #expect(one.browser.sync.sharesTabs)
@@ -222,6 +254,20 @@ import Testing
         #expect(two.browser.sync.others.isEmpty)
         #expect(!two.transport.cloud.changes(since: 0).records.contains { $0.payload.map { !SyncTabFields.pieces(in: $0).isEmpty && $0["name"] == "One" } ?? false })
         #expect(one.browser.sidebar.today(in: one.browser.sidebar.current).count == 1)
+    }
+
+    /// Only what is shown from another device takes the place of the same page in History.
+    @Test func historyKeepsWhatTheDevicesDontShow() async {
+        let (one, two) = await pair()
+        let pages = (1...5).map { URL(string: "https://bread.example.com/\($0)")! }
+        for page in pages { one.browser.change { $0.open(page, title: "Bread \(page.lastPathComponent)") } }
+        for page in pages { two.browser.store.visited(page, title: "Bread \(page.lastPathComponent)", profile: two.space("Everyday").profile) }
+        await one.sync()
+        await two.sync()
+        let rows = await two.browser.rows(for: "bread")
+        #expect(rows.filter { $0.kind == .elsewhere }.count == 2)
+        #expect(rows.filter { $0.kind == .history }.count >= 1)
+        #expect(Set(rows.compactMap(\.page)).count == rows.compactMap(\.page).count)
     }
 
     @Test func opensOnceAndIsFound() async {

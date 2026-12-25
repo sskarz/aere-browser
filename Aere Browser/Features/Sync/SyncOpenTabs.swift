@@ -58,7 +58,7 @@ nonisolated enum SyncTabFields {
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         var pieces: [[String]] = [], length = 0
         for tab in list.prefix(maxTabs) {
-            guard let data = try? encoder.encode(Wire(u: tab.url.absoluteString, t: tab.title, s: tab.space)) else { continue }
+            guard let data = try? encoder.encode(Wire(u: tab.url.absoluteString, t: tab.title, s: tab.space)), data.count + 2 <= maxPiece else { continue }
             if pieces.isEmpty || length + data.count + 1 > maxPiece {
                 if pieces.count == tabs.count { break }
                 pieces.append([])
@@ -101,8 +101,9 @@ extension SyncLedger {
 /// This device's list on its way out. A page that is read moves a tab every few seconds, and the others needn't know that at once: sent is what
 /// is open a moment after it opened, then every two minutes at most, and when the person leaves.
 nonisolated struct SyncTabSender: Sendable {
-    enum Moment: Sendable { case inFront, behind, leaving }
-    static let settles: TimeInterval = 10, between: TimeInterval = 120, betweenBehind: TimeInterval = 3600
+    /// `leaving`: the app won't run on. `aside`: the person went to another app, and may be back in a second.
+    enum Moment: Sendable { case inFront, behind, aside, leaving }
+    static let settles: TimeInterval = 10, between: TimeInterval = 120, betweenBehind: TimeInterval = 3600, betweenAside: TimeInterval = 30
 
     /// Since when something is open or closed that the others don't know of.
     private var noticed: Date?
@@ -126,12 +127,17 @@ nonisolated struct SyncTabSender: Sendable {
         if places(pieces) != places(old) {
             let first = noticed ?? now
             noticed = first
-            let time = moment == .leaving ? now : max(first + Self.settles, sent + (moment == .behind ? Self.betweenBehind : Self.between))
+            let time = switch moment {
+            case .leaving: now
+            case .aside: sent + Self.betweenAside
+            case .inFront: max(first + Self.settles, sent + Self.between)
+            case .behind: max(first + Self.settles, sent + Self.betweenBehind)
+            }
             guard time <= now else { return time }
         } else {
             // Only another title or order: it goes along with the rest.
             noticed = nil
-            guard moment == .leaving, sent + Self.between <= now else { return nil }
+            guard moment == .leaving || moment == .aside, sent + Self.between <= now else { return nil }
         }
         var fields: [String: String?] = [SyncTabFields.kind: kind.rawValue, "seen": String(Int64(now.timeIntervalSince1970 * 1000))]
         for (index, field) in SyncTabFields.tabs.enumerated() where index < pieces.count || record.payload[field] != nil {
@@ -150,6 +156,9 @@ nonisolated struct SyncTabReader: Sendable {
     static let keepsFor: TimeInterval = 30 * 24 * 3600
 
     private var read: [String: (pieces: [String], tabs: [SyncTab])] = [:]
+    /// Old lists that were cleared. One that is back at once, and still old, is a device whose clock is wrong, or this one's is: clearing it
+    /// again would go back and forth between the two without end.
+    private var cleared: Set<String> = []
 
     /// The one used last first. Lists of devices that were removed or not used for a month go from iCloud too; one that comes back sends its
     /// own again.
@@ -160,9 +169,10 @@ nonisolated struct SyncTabReader: Sendable {
             guard !pieces.isEmpty else { continue }
             let seen = record.payload["seen"].flatMap(Double.init).map { Date(timeIntervalSince1970: $0 / 1000) } ?? .distantPast
             guard record.payload["removed"] != "1", now.timeIntervalSince(seen) < Self.keepsFor else {
-                ledger.clearTabs(of: record.name, now: now)
+                if cleared.insert(record.name).inserted { ledger.clearTabs(of: record.name, now: now) }
                 continue
             }
+            cleared.remove(record.name)
             if read[record.name]?.pieces != pieces { read[record.name] = (pieces, SyncTabFields.unpack(pieces)) }
             let name = SharedSpaceText.line(record.payload["name"] ?? "", limit: 60)
             let kind = record.payload[SyncTabFields.kind].flatMap(SyncDeviceKind.init) ?? .desktop
