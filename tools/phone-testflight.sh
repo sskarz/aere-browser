@@ -67,19 +67,24 @@ run() {
 }
 
 # What a build for the App Store has to carry: iCloud's Production side and Apple's real push service.
+value() { /usr/libexec/PlistBuddy -c "Print :$1" "$box/entitlements.plist" 2>/dev/null || true; }
 check() {
-  local ipa="$1" id="$2" box app found
+  local ipa="$1" id="$2" box app found part
   box="$(mktemp -d)"
   ditto -x -k "$ipa" "$box"
   app=("$box"/Payload/*.app)
   found="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app[1]/Info.plist")"
   [[ "$found" == "$id" ]] || { echo "error: $ipa is $found, not $id" >&2; exit 1; }
   codesign --verify --deep --strict "$app[1]"
-  codesign -d --entitlements "$box/entitlements.plist" --xml "$app[1]" 2>/dev/null
-  value() { /usr/libexec/PlistBuddy -c "Print :$1" "$box/entitlements.plist" 2>/dev/null || true; }
-  [[ "$(value com.apple.developer.icloud-container-environment)" == Production ]] || { echo "error: $id isn't on iCloud's Production side" >&2; exit 1; }
-  [[ "$(value aps-environment)" == production ]] || { echo "error: $id isn't signed for Apple's real push service" >&2; exit 1; }
-  [[ "$(value get-task-allow)" != true ]] || { echo "error: $id lets a debugger in" >&2; exit 1; }
+  # The extension fetches from iCloud too, so it has to be on the same side as the app.
+  for part in "$app[1]" "$app[1]"/PlugIns/*.appex(N); do
+    found="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$part/Info.plist")"
+    codesign -d --entitlements "$box/entitlements.plist" --xml "$part" 2>/dev/null
+    [[ "$(value com.apple.developer.icloud-container-environment)" == Production ]] || { echo "error: $found isn't on iCloud's Production side" >&2; exit 1; }
+    [[ "$(value get-task-allow)" != true ]] || { echo "error: $found lets a debugger in" >&2; exit 1; }
+    # Pushes come to the app only.
+    [[ "$part" != "$app[1]" || "$(value aps-environment)" == production ]] || { echo "error: $found isn't signed for Apple's real push service" >&2; exit 1; }
+  done
   rm -rf "$box"
 }
 
