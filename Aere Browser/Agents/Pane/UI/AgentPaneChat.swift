@@ -378,6 +378,8 @@ final class AgentPaneChat {
     let resumeIsLastChat: Bool
     /// (Project Spaces, step 1) Where the agent works: no folder, the picked folder, or its own copy (made in `start`).
     private(set) var workplace: AgentChatWorkplace
+    /// The very folder picked for it in the new chat box: an own copy's `workplace` has the top folder of its git project.
+    var pickedFolder: URL?
     /// (Project Spaces, step 1) The chat's name (the pane's header, the sidebar's Chats), one line: the best there is (`AgentChatTitle`).
     private(set) var title: String?
     /// (2026-12-25) Where `title` comes from: a better source replaces it.

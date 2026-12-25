@@ -1381,6 +1381,10 @@ final class AgentPaneController {
             carriedAttachments = nil
         }
         chat.homeWindow = browser
+        if isNewChatBox, project == nil, let pickedFolder, let folder = place.folder,
+           (pickedFolder.path + "/").hasPrefix(folder.path + "/") {
+            chat.pickedFolder = pickedFolder
+        }
         let kind = choice.kind
         // (Your Machines, 2026-12-23) A closed chat opened again is the chat it was on the person's other machines too.
         let saved = project == nil ? resume.flatMap { resume in
@@ -1507,7 +1511,11 @@ final class AgentPaneController {
         chatOnItsWay = nil  // what was picked since goes first
         self.chat = chat
         if let chat, chat.isNewChat {
-            if changed { showFolder(ofNew: chat) }
+            if changed {
+                // (Its words are back in the box, so the folder kept with them is too: `showFolder`.)
+                if chat.projectSpaceID == nil { kept.folder = nil }
+                showFolder(ofNew: chat)
+            }
         } else {
             if chat != nil { opensFolderMenu = false }
             forgetPickedFolder()
@@ -1995,7 +2003,11 @@ final class AgentPaneController {
     private var newChatBoxHasDraft: Bool {
         let box = AgentPaneDrafts.Box.newChat(project: nil)
         if kept.hasDraft(in: box) || !(carriedAttachments == nil || carriedBox != box) { return true }
-        guard draftPlace == .box(box), !boxIsNew, let pane = view else { return false }
+        let shown = chat.flatMap { $0.phase == .closed ? nil : $0 }
+        // (The box stays on screen after its chat's first message: what is typed then is that chat's.)
+        guard (shown.map { draftHome(of: $0) } ?? draftPlace) == .box(box) else { return false }
+        if shown?.attachments.pending.isEmpty == false { return true }
+        guard !boxIsNew, let pane = view else { return false }
         return AgentPaneDrafts.draft(pane.composer.string) != nil
     }
 
@@ -2012,7 +2024,8 @@ final class AgentPaneController {
         folderCheckGeneration += 1
         restartsNewChatForWorkplace = false
         nextFolderKind = nil
-        pickedFolder = place.folder
+        pickedFolder = chat.pickedFolder ?? place.folder
+        nextMode = place.mode
         guard let folder = place.folder else { return nextWorkplace = .none }
         nextWorkplace = place.mode == .ownCopy ? .ownCopy(of: folder) : .sameFolder(folder)
         let generation = folderCheckGeneration
@@ -2029,6 +2042,7 @@ final class AgentPaneController {
         folderCheckGeneration += 1
         // (Agents redesign PR 2) Picked by the person: the new chat box on screen starts again there once it is known.
         if remember, chat?.isNewChat == true { restartsNewChatForWorkplace = true }
+        if remember, currentProject == nil { kept.folder = nil }  // (what is picked now goes first, "No folder" too)
         pickedFolder = folder
         guard let folder else {
             nextWorkplace = .none
