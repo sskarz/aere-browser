@@ -168,6 +168,7 @@ extension AgentPaneE2ETests {
         let first = controller.workspace.newFolder(in: space, name: "First")
         let second = controller.workspace.newFolder(in: space, name: "Second")
         paneMakeProject(controller, space.id, folder: try makePlainFolder("drop-site"))
+        controller.setProjectSide(.tabs)  // a Space without tabs of its own opens on its Agents side
         let sidebar = controller.rootView.sidebar
         _ = await waitUntil(timeout: 3) { sidebar.pinnedRows.count == 2 && !sidebar.projectSection.isHidden }
         window.layoutIfNeeded()
