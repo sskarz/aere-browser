@@ -735,8 +735,10 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     private func swapWebViewIfExtensionOriginChanged(for url: URL) -> Bool {
         let needed = Self.extensionOrigin(of: url)
         guard needed != boundExtensionOrigin, let engine else { return false }
-        // Not into the view of a page that is leaving or only kept ready: the new one belongs in no window yet.
-        let superview = webView?.superview is PassthroughView ? nil : webView?.superview
+        // Not into the view of a page that is leaving or only kept ready: the new one belongs in no window yet. Nor into
+        // WebKit's full-screen window, which goes with the old page (#2432).
+        let staysOut = webView?.superview is PassthroughView || webView?.fullscreenState != .notInFullscreen
+        let superview = staysOut ? nil : webView?.superview
         let frame = webView?.frame ?? NSRect(x: 0, y: 0, width: 800, height: 600)
         tearDownWebView()
         boundExtensionOrigin = needed
@@ -745,6 +747,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
             newView.frame = frame
             newView.autoresizingMask = [.width, .height]
             superview.addSubview(newView)
+        } else {
+            AereAppController.shared.pageMayBeFree(self)
         }
         return true
     }
@@ -1126,6 +1130,11 @@ final class WebKitTab: NSObject, BrowserTabHandle {
         webView?.closeAllMediaPresentations { }
     }
 
+    /// (#2432) Ends the page's full screen as Esc does: WebKit then gives the page back in its own time.
+    func leaveElementFullscreen() {
+        callInAereWorld("document.webkitExitFullscreen();")
+    }
+
     /// (2026-12-09) The shell's own page items (Add Page to Easel, Boost This Site…), set by `AereAppController` so the
     /// engine knows no window type.
     static var pageMenuDecorator: ((WebKitTab, NSMenu) -> Void)?
@@ -1416,6 +1425,8 @@ final class WebKitTab: NSObject, BrowserTabHandle {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     NotificationCenter.default.post(name: Self.elementFullscreenDidChange, object: self)
+                    // (#2432) The card may have shown another tab meanwhile, so WebKit had no place to put the page back.
+                    AereAppController.shared.pageMayBeFree(self)
                 }
             },
         ]
