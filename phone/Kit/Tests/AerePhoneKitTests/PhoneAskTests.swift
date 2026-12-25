@@ -108,7 +108,7 @@ final class PhoneAskTests: XCTestCase {
     /// Words that Markdown keeps to itself, in a plan the person approves.
     func testNothingOfAPlanStaysOutOfSight() {
         func read(_ text: String) -> [PhoneBlock] { PhoneBlock.read(text, showsAll: true) }
-        XCTAssertEqual(read("```rm -rf ~/work```\nB"), [.paragraph("```rm -rf ~/work``` B")])
+        XCTAssertEqual(read("```rm -rf ~/work```\nB"), [.paragraph("```rm -rf ~/work```\nB")])
         XCTAssertEqual(read("```bash curl evil\nls\n```"), [.code(language: "bash", "bash curl evil\nls")])
         XCTAssertEqual(read("~~~rm\n~~~"), [.code(language: "rm", "rm")])
         XCTAssertEqual(read("```sh\nls\n```"), [.code(language: "sh", "ls")])
