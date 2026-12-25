@@ -301,6 +301,12 @@ struct PageRulesTests {
         #expect(PhonePageRules.isLeft(to: url("https://video.example/1"), from: url("https://news.example/")))
         #expect(!PhonePageRules.isLeft(to: url("https://news.example/2"), from: url("https://News.example/")))
         #expect(!PhonePageRules.isLeft(to: url("mailto:a@b.example"), from: url("https://news.example/")))
+        // Only a place on the page that is there: nothing is loaded.
+        #expect(PhonePageRules.isWithinPage(to: url("https://news.example/2#end"), from: url("https://news.example/2")))
+        #expect(PhonePageRules.isWithinPage(to: url("https://news.example/2#end"), from: url("https://news.example/2#top")))
+        #expect(!PhonePageRules.isWithinPage(to: url("https://news.example/2"), from: url("https://news.example/2#top")))
+        #expect(!PhonePageRules.isWithinPage(to: url("https://news.example/3#end"), from: url("https://news.example/2")))
+        #expect(!PhonePageRules.isWithinPage(to: url("https://news.example/2#end"), from: nil))
     }
 
     @Test func aSiteIsKnownByItsOwnLetter() {

@@ -87,7 +87,7 @@ private struct OpenPage: View {
     var body: some View {
         let isMirrored = direction == .rightToLeft
         let insets = { room.insets(isReading: $0, isCornerFree: page.isCornerFree, isMirrored: isMirrored) }
-        WebHolder(page: page, insets: insets(page.isReading), least: insets(true), most: insets(false),
+        WebHolder(page: page, hasTabsBeside: model.isWide, insets: insets(page.isReading), least: insets(true), most: insets(false),
                   corner: corner(isMirrored: isMirrored))
             .background(page.ground.color)
             .opacity(page.problem == nil ? 1 : 0)
@@ -113,6 +113,8 @@ private struct TopFade: View {
 /// WebKit's view. The model keeps it, this only shows it.
 private struct WebHolder: UIViewRepresentable {
     let page: TabPage
+    /// The tabs come beside it and go.
+    let hasTabsBeside: Bool
     let insets: UIEdgeInsets
     let least: UIEdgeInsets
     let most: UIEdgeInsets
@@ -124,13 +126,20 @@ private struct WebHolder: UIViewRepresentable {
         let web = page.web
         if web.superview !== room {
             room.subviews.forEach { $0.removeFromSuperview() }
+            room.isNew = true
             room.addSubview(web)
         }
-        room.arrange = { [page, insets, least, most, corner] room in
+        let isCalm = context.environment.accessibilityReduceMotion
+        room.arrange = { [page, hasTabsBeside, insets, least, most, corner] room in
             guard page.web.superview === room else { return }
+            // Only for the tabs' coming and going. (Folded, or under what says that a page can't be shown, it gets a new width for every frame:
+            // a picture of one of them would be blown up.)
+            let keeps = hasTabsBeside && page.problem == nil, turn = keeps ? room.keepPicture(of: page.web, isCalm: isCalm) : nil
+            if !keeps { room.forgetPicture() }
             page.web.frame = room.bounds
             page.keepClear(room.withoutFreeEnd(insets), least: room.withoutFreeEnd(least), most: room.withoutFreeEnd(most))
             page.makeRoom(for: corner)
+            if let turn { page.whenLaidOut { [weak room] in room?.showPage(turn, isCalm: isCalm) } }
         }
         room.setNeedsLayout()
     }
@@ -140,6 +149,71 @@ private struct WebHolder: UIViewRepresentable {
 private final class WebRoom: UIView {
     var arrange: (WebRoom) -> Void = { _ in }
     private var turning: NSKeyValueObservation?
+    /// The page as it was, over the page that WebKit still lays out for another width. `cover` has all of the room: scaled down, the picture ends above its bottom.
+    private var cover: UIView?
+    private var picture: UIView?
+    /// Its last line, drawn down to the bottom.
+    private var foot: UIView?
+    private var pictured = CGSize.zero
+    private var turn = 0
+    private var began = Date.distantPast
+    private var isGrowing = false
+    /// The page wasn't on screen here yet.
+    var isNew = true
+
+    /// The tabs come beside the page, or go: WebKit takes its time for the new width. Until then what was there is as wide as the page will be
+    /// (`AsWideAs` makes both as wide as the card is at the moment), and then goes over into it. Nil: nothing to wait for.
+    func keepPicture(of web: WKWebView, isCalm: Bool) -> Int? {
+        let old = web.frame.size, new = bounds.size, wasNew = isNew
+        if new.width > 0 { isNew = false }
+        guard old != new else { return nil }
+        // (Folded or turned, iOS has its own way from one to the other.)
+        guard !wasNew, window != nil, new.width > 0, old.width > 0, abs(old.height - new.height) < 1, let picture = picture ?? web.snapshotView(afterScreenUpdates: false) else {
+            forgetPicture()
+            return nil
+        }
+        turn += 1
+        began = Date()
+        isGrowing = new.width > old.width
+        UIView.performWithoutAnimation {
+            if self.picture == nil {
+                let cover = UIView()
+                cover.backgroundColor = web.underPageBackgroundColor
+                cover.isUserInteractionEnabled = false
+                cover.accessibilityElementsHidden = true
+                let foot = web.resizableSnapshotView(from: CGRect(x: 0, y: old.height - 2, width: old.width, height: 2), afterScreenUpdates: false, withCapInsets: .zero)
+                if let foot { cover.addSubview(foot) }
+                cover.addSubview(picture)
+                (self.cover, self.picture, self.foot, pictured) = (cover, picture, foot, old)
+            }
+            // (Back again halfway: it is that page once more, in its own size.)
+            // (With less motion it stays as it is, unless that left a part of the card empty.)
+            let scale = isCalm && new.width < pictured.width ? 1 : new.width / pictured.width
+            cover?.layer.removeAllAnimations()
+            cover?.alpha = 1
+            cover?.frame = bounds
+            picture.frame = CGRect(x: 0, y: 0, width: pictured.width * scale, height: pictured.height * scale)
+            foot?.frame = CGRect(x: 0, y: picture.frame.maxY - 1, width: picture.frame.width, height: max(0, bounds.height - picture.frame.maxY + 1))
+            if let cover { addSubview(cover) }
+        }
+        return turn
+    }
+
+    /// WebKit has drawn it, or takes too long.
+    func showPage(_ asked: Int, isCalm: Bool) {
+        guard asked == turn, let cover, cover.layer.animationKeys()?.isEmpty != false else { return }
+        // While the card grows, the new page isn't as high as the card before the end.
+        let wait = isCalm ? 0 : max(0, (isGrowing ? 0.16 : 0.04) + began.timeIntervalSinceNow)
+        UIView.animate(withDuration: 0.14, delay: wait, options: [.curveEaseInOut, .allowUserInteraction]) { cover.alpha = 0 } completion: { [weak self] _ in
+            if let self, asked == turn { forgetPicture() }
+        }
+    }
+
+    func forgetPicture() {
+        turn += 1
+        cover?.removeFromSuperview()
+        (cover, picture, foot) = (nil, nil, nil)
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
