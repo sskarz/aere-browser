@@ -315,7 +315,10 @@ final class AgentPaneLayoutManager: NSLayoutManager {
             guard rect.height > 0 else { return rect }
             let point = NSPoint(x: rect.minX - origin.x, y: rect.midY - origin.y)
             let used = lineFragmentUsedRect(forGlyphAt: glyphIndex(for: point, in: container), effectiveRange: nil)
-            rect.size.width = max(0, min(rect.maxX, used.maxX + origin.x) - rect.minX)
+            // (In a list the next line starts at the item's words, not at the list's edge.)
+            let start = max(rect.minX, used.minX + origin.x), end = min(rect.maxX, used.maxX + origin.x)
+            rect.origin.x = start
+            rect.size.width = max(0, end - start)
             return rect
         }
         rects.withUnsafeBufferPointer { buffer in

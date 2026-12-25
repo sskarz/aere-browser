@@ -421,7 +421,9 @@ enum AgentPanePermissionText {
         // file's call: a command's title is the command that runs, word for word.
         let what = AgentAttentionCaption.singleLine(isFileCall(call) ? readablePaths(rawTitle, cwd: cwd) : rawTitle, limit: 240)
         let title = "\(agentName) asks: \(what.isEmpty ? "may it go on?" : what)"
-        if let arguments, !arguments.isEmpty, jsonObject(in: call.detail ?? "") != nil {
+        if var arguments, !arguments.isEmpty, jsonObject(in: call.detail ?? "") != nil {
+            // The command isn't said twice, when the title has all of it.
+            if let command = arguments["command"] as? String, what == AgentAttentionCaption.singleLine(command, limit: 4000) { arguments["command"] = nil }
             return Shown(title: title, detail: readable(arguments, limit: 240), isProse: false)
         }
         // (PR agent commands) No arguments ("{}", "[]", "null") show as nothing, not as code.

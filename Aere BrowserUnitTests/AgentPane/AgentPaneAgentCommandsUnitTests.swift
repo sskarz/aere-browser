@@ -69,6 +69,12 @@ final class AgentPaneAgentCommandsUnitTests: AereUnitTestCase {
         }
         let command = AgentChatToolCall(id: "c", title: "Bash", kind: "execute", status: .pending, detail: "ls -la")
         XCTAssertEqual(AgentPanePermissionText.present(command, agentName: "Claude Code").detail, "ls -la", "a real command still shows")
+        // Claude Code's title is the command: it isn't said twice, but never left out where the title says less.
+        for (title, detail) in [("ls -la", "description: List files"), ("ls", "command: ls -la · description: List files")] {
+            let call = AgentChatToolCall(id: "c", title: title, kind: "execute", status: .pending,
+                                         detail: #"{"command":"ls -la","description":"List files"}"#)
+            XCTAssertEqual(AgentPanePermissionText.present(call, agentName: "Claude Code").detail, detail)
+        }
     }
 
     func testAFilePathReadsFromTheHomeFolder() {
