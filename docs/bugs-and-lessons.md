@@ -6668,3 +6668,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** The pinned rows are compared with the pointer's place in `pinnedSection`.
 - **Verification:** `testADropInPinnedLandsWhereThePointerIsBelowTheSwitch`; found by hand with a real drag.
 - **Lesson:** A point and a frame are compared only in the same view's coordinates, also where the two views happen to start at the same place. Moving a container is a reason to look for who reads its children's frames.
+
+### 2420. A ring that says "looking" stood still (2026-12-24)
+- **Area:** Loading marks (Settings, agent pane), both iPhone apps
+- **Symptom:** "Looking for your other machines…" on the Mac, and the iPhone's waiting pages, looked frozen.
+- **Root Cause:** Mac: `AgentPaneSpinnerView` asked for Reduce Motion once, when it came into its window, and then drew a still ring. It stayed still after the setting was off again, also when Settings was closed and reopened, because the window keeps its page. iPhone: the waiting pages were drawn without any motion, and the "Sending" ring stopped under Reduce Motion.
+- **Files / Symbols:** `AgentPaneSpinnerView.updateMotion`, `FirstRunScene.isWaiting`, `FirstRunDrawing`, `UntangledLine`, `SlipView`, `SentView`.
+- **Fix / Mitigation:** With less motion the ring fades slowly in place; it follows both settings (macOS' and Aere's) while it is on screen, and nothing runs in a window nobody can see. On the iPhone the drawing's line runs and the title's cursor blinks while the app waits; under Reduce Motion only the cursor does.
+- **Verification:** Mac: `AgentPaneSpinnerUnitTests`, and pictures of the ring in a virtual Mac before and after the fix. The iPhone pages were watched in the simulator; they have no automatic test.
+- **Lesson:** Reduce Motion means less motion, not none: whatever says "working" must still change. A view that reads a setting must also listen to it. Measure before fixing: the first guess (Core Animation dropping the animation of a closed window) was wrong in all nine tries.
