@@ -13,8 +13,8 @@ import SwiftUI
 struct ReaderScreen: View {
     let page: TabPage
     let content: ReaderContent
-    let top: CGFloat
-    let bottom: CGFloat
+    /// What is in front of it: the clock, the camera, the bar.
+    let clear: EdgeInsets
     @Environment(BrowserModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
@@ -34,11 +34,13 @@ struct ReaderScreen: View {
                 }
                 .textSelection(.enabled)
                 .padding(.horizontal, 22)
-                .padding(.top, top + 20)
-                .padding(.bottom, bottom + 24)
+                .padding(.top, 20)
+                .padding(.bottom, 24)
                 .frame(maxWidth: 640)
+                .padding(clear)
                 .frame(maxWidth: .infinity)
             }
+            .onAppear { if let block = sentence?.block { reader.scrollTo(block, anchor: UnitPoint(x: 0.5, y: 0.35)) } }
             .onChange(of: sentence?.block) { _, block in if let block { withAnimation(Feel.quiet.moving(isCalm)) { reader.scrollTo(block, anchor: UnitPoint(x: 0.5, y: 0.35)) } } }
         }
         .foregroundStyle(Color.ink)
@@ -76,7 +78,7 @@ struct ReaderScreen: View {
     }
 }
 
-/// Over the address while a page is read aloud, whatever tab is on screen.
+/// Over the address, or the Spaces, while a page is read aloud, whatever tab is on screen.
 struct ListenRow: View {
     @Environment(BrowserModel.self) private var model
 
@@ -87,7 +89,7 @@ struct ListenRow: View {
             button(.before, "Previous Paragraph") { listener.skip(-1) }.disabled(listener.plan == nil)
             button(.after, "Next Paragraph") { listener.skip(1) }.disabled(listener.plan == nil)
             Button { if let tab = listener.tab { model.show(tab) } } label: {
-                Text(listener.title).font(.footnote.weight(.semibold)).lineLimit(1).frame(maxWidth: .infinity, minHeight: StageLayout.listen, alignment: .leading).padding(.horizontal, 6)
+                Text(listener.isPrivate && !model.sidebar.isPrivate ? "Private Tab" : listener.title).font(.footnote.weight(.semibold)).lineLimit(1).frame(maxWidth: .infinity, minHeight: StageLayout.listen, alignment: .leading).padding(.horizontal, 6)
             }
             .buttonStyle(.pressRow)
             .accessibilityHint("Shows the page that is read")
@@ -100,7 +102,7 @@ struct ListenRow: View {
                     }
                     .pickerStyle(.menu)
                 }
-            } label: { Text(ListenSpeed.label(listener.speed)).font(.footnote.weight(.heavy)).monospacedDigit().foregroundStyle(Color.ink).frame(width: 48, height: StageLayout.listen).contentShape(.rect) }
+            } label: { Text(ListenSpeed.label(listener.speed)).font(.footnote.weight(.heavy)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6).foregroundStyle(Color.ink).frame(width: 48, height: StageLayout.listen).contentShape(.rect) }
                 .accessibilityLabel("Speed and voice")
             button(.close, "Stop Listening") { listener.stop() }
         }

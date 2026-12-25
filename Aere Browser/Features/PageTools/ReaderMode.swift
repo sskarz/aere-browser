@@ -189,3 +189,22 @@ final class ReaderCard: OverlayCardView {
         textView.scrollRangeToVisible(range)
     }
 }
+
+// MARK: - Reading a tab for the AI features
+
+extension WebKitTab {
+    /// The page's text for the AI features, nil when the page has none worth reading (or isn't loaded). Reader's
+    /// extraction first (articles), else the rendered-text walk.
+    func extractAIPageText() async -> AIPageText? {
+        guard isLoaded, !isClosed else { return nil }
+        let reader: ReaderContent? = await withCheckedContinuation { continuation in
+            extractReaderContent { continuation.resume(returning: $0) }
+        }
+        var fallback: String?
+        if reader == nil || (reader?.blocks.isEmpty ?? true) {
+            fallback = await evaluateInAereWorld(AIPageTextExtraction.fallbackScript) as? String
+        }
+        let title = state.title
+        return await Task.detached { AIPageTextExtraction.make(reader: reader, fallback: fallback, pageTitle: title) }.value
+    }
+}

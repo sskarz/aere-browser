@@ -40,7 +40,7 @@ final class PageListener {
     /// iOS paused it (a call), not the person.
     @ObservationIgnored private var isInterrupted = false
     /// Its name isn't written on the locked screen.
-    @ObservationIgnored private var isPrivate = false
+    private(set) var isPrivate = false
     @ObservationIgnored private var hasControls = false
 
     init() {
@@ -61,7 +61,7 @@ final class PageListener {
     func start(_ page: TabPage, title: String, isPrivate: Bool) {
         stop()
         let turn = turn, web = page.web, reader = page.reader
-        (tab, state, index, plan, self.title, self.isPrivate, self.page) = (page.id, .preparing, 0, nil, title, isPrivate, page.url)
+        (tab, state, index, plan, self.title, self.isPrivate, self.page) = (page.id, .preparing, 0, nil, title, isPrivate, web.backForwardList.currentItem?.url)
         Task { [weak self] in
             var found = reader, words: String?
             if found == nil { found = await page.article() }
@@ -84,10 +84,10 @@ final class PageListener {
             let mine = chosen[ListenLanguage.primary(language)]
             voice = voices.first { $0.identifier == mine }?.identifier
             self.plan = plan
-            try? AVAudioSession.sharedInstance().setActive(true)
             takeControls()
             if state == .preparing {
                 state = .playing
+                try? AVAudioSession.sharedInstance().setActive(true)
                 speak()
             }
             tellPhone()
@@ -118,7 +118,7 @@ final class PageListener {
     }
     private static func withoutPlace(_ url: URL?) -> String? { url.map { String($0.absoluteString.prefix { $0 != "#" }) } }
 
-    func toggle() { if state == .playing { pause() } else { play() } }
+    func toggle() { if state == .paused { play() } else { pause() } }
 
     func pause() {
         guard tab != nil, state != .paused else { return }
@@ -171,7 +171,7 @@ final class PageListener {
         guard let sentence else { return stop() }
         let turn = turn, now = index
         isSpeaking = true
-        synthesizer.speak(ListenUtterance(text: sentence.text, speed: speed, rate: ListenSpeed.rate(for: speed), voiceIdentifier: voice, language: language)) { [weak self] in
+        synthesizer.speak(ListenUtterance(text: sentence.text, speed: speed, rate: ListenSpeed.rate(for: speed), voiceIdentifier: voice, language: voices.first?.language ?? language)) { [weak self] in
             guard let self, self.turn == turn, index == now, let plan else { return }
             isSpeaking = false
             guard index + 1 < plan.sentences.count else { return stop() }

@@ -24,8 +24,8 @@ struct TheBar: View {
         // iOS's box for Find in Page stands where the bar is.
         let isAway = model.isFinding && kind != .search
         ZStack(alignment: .bottom) {
-            if kind == .address || kind == .name { AddressPlace(isName: kind == .name, isListening: layout.isListening, frame: frame).modifier(Grounded()).transition(face) }
-            if kind == .tabs { SpacesRow(width: frame.width).frame(width: frame.width, height: frame.height).modifier(Grounded()).transition(face) }
+            if kind == .address || kind == .name { WithListening(isOn: layout.isListening && kind == .address) { AddressFace(isName: kind == .name).frame(height: kind == .name ? frame.height : StageLayout.bar) }.frame(width: frame.width).modifier(Grounded()).transition(face) }
+            if kind == .tabs { WithListening(isOn: layout.isListening) { SpacesRow(width: frame.width).frame(height: StageLayout.tabsBar) }.frame(width: frame.width).modifier(Grounded()).transition(face) }
             if kind == .menu { MenuFace(most: layout.mostMenu).frame(width: frame.width).modifier(Grounded()).transition(face) }
             if kind == .space { SpaceFace(most: frame.height).frame(width: frame.width).modifier(Grounded()).transition(face) }
             // It is there at once, on paper of its own: the address would shine through it while it goes.
@@ -59,17 +59,15 @@ private struct Grounded: ViewModifier {
 
 // MARK: - The address
 
-/// Above it, what is read aloud. The address stays where it is.
-private struct AddressPlace: View {
-    let isName: Bool
-    let isListening: Bool
-    let frame: CGRect
+/// Above what is there, a page that is read aloud. The rest stays where it is.
+private struct WithListening<Content: View>: View {
+    let isOn: Bool
+    @ViewBuilder let content: Content
     var body: some View {
         VStack(spacing: 0) {
-            if isListening, !isName { ListenRow().frame(height: StageLayout.listen).transition(.opacity) }
-            AddressFace(isName: isName).frame(height: isName ? frame.height : StageLayout.bar)
+            if isOn { ListenRow().frame(height: StageLayout.listen).transition(.opacity) }
+            content
         }
-        .frame(width: frame.width)
     }
 }
 
@@ -437,7 +435,7 @@ private struct MenuFace: View {
             if let page = model.page {
                 HStack(spacing: 0) {
                     row("Back", .back) { model.back() }.disabled(!model.canGoBack)
-                    if page.canGoForward { Button { act { page.web.goForward() } } label: { PenMark(.forward).frame(width: 52, height: 50) }.buttonStyle(.press).accessibilityLabel("Forward") }
+                    if page.canGoForward { Button { act { page.closeReader(); page.web.goForward() } } label: { PenMark(.forward).frame(width: 52, height: 50) }.buttonStyle(.press).accessibilityLabel("Forward") }
                 }
                 row("Reload", .reload) { page.reload() }
                 if page.url != nil, page.problem == nil { row("Find in Page", .find) { model.screen = .page; page.find() } }

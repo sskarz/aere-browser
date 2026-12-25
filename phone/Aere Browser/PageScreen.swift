@@ -94,7 +94,7 @@ private struct OpenPage: View {
             .accessibilityHidden(page.problem != nil || page.reader != nil)
             .overlay {
                 if page.problem == nil, let reader = page.reader {
-                    ReaderScreen(page: page, content: reader, top: max(room.safe.top, room.row?.height ?? 0), bottom: room.low + room.bar).transition(.opacity)
+                    ReaderScreen(page: page, content: reader, clear: EdgeInsets(top: max(room.safe.top, room.row?.height ?? 0), leading: room.safe.leading, bottom: room.low + room.bar, trailing: room.safe.trailing)).transition(.opacity)
                 }
             }
             .animation(.easeInOut(duration: 0.24), value: page.reader == nil)

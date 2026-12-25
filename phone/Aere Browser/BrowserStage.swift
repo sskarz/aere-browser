@@ -107,11 +107,12 @@ struct StageLayout: Equatable {
     var camera: CGFloat = 0
     /// A word stands over the bar: a search leaves room for it.
     var hasNote = false
-    /// A page is read aloud: the address has the row for it above it.
+    /// A page is read aloud: the address and the Spaces have the row for it above them.
     var isListening = false
 
     static let bar: CGFloat = 52, tabsBar: CGFloat = 56, tray: CGFloat = 58, gap: CGFloat = 14, listen: CGFloat = 46
     var address: CGFloat { Self.bar + (isListening ? Self.listen : 0) }
+    private var spaces: CGFloat { Self.tabsBar + (isListening ? Self.listen : 0) }
 
     /// Too low for the page above its tabs: they stand side by side.
     var isLow: Bool { size.height < 500 }
@@ -136,7 +137,7 @@ struct StageLayout: Equatable {
         return (0, size.width)
     }
     private var trayRoom: CGFloat { hasTray ? Self.tray + 8 : 0 }
-    private var foot: CGFloat { low + Self.tabsBar + 16 }
+    private var foot: CGFloat { low + spaces + 16 }
 
     /// The page lifted, over tabs that are `tabs` high: it has what they leave.
     func card(over tabs: CGFloat) -> CGRect {
@@ -184,7 +185,7 @@ struct StageLayout: Equatable {
         case .name: return middle(min(max(name + 32, 96), pane.width - 60), 34, max(8, low - 6))
         case .tabs:
             let x = tabs.x + Self.gap, width = tabs.width - 2 * Self.gap
-            return CGRect(x: x, y: size.height - low - Self.tabsBar, width: width, height: Self.tabsBar)
+            return CGRect(x: x, y: size.height - low - spaces, width: width, height: spaces)
         case .search:
             let bottom = max(low, keyboard + 8)
             return middle(min(pane.width - 16, 620), min(search, size.height - bottom - searchTop), bottom)

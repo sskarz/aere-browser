@@ -432,7 +432,7 @@ final class BrowserModel {
     /// Back to what the search, or the menu, was over.
     func leaveSearch() { screen = page == nil ? .tabs : under }
 
-    /// The same page again: it goes on, or waits.
+    /// Reads the page aloud, or ends that.
     func listen() {
         guard let page, let item = sidebar[page.id] else { return }
         if listener.tab == page.id { listener.stop() } else { listener.start(page, title: name(of: item), isPrivate: sidebar.isPrivate(item)) }
@@ -488,13 +488,13 @@ final class BrowserModel {
     /// Back: in the page, then to the page that opened this one.
     func back() {
         guard let page else { return }
-        if page.reader != nil { page.closeReader() } else if page.hasPageBehindProblem { page.leaveProblem() } else if page.canGoBack { page.web.goBack() } else if let opener = page.opener, sidebar[opener] != nil {
+        if page.reader != nil, page.problem == nil { page.closeReader() } else if page.hasPageBehindProblem { page.leaveProblem() } else if page.canGoBack { page.web.goBack() } else if let opener = page.opener, sidebar[opener] != nil {
             let id = page.id
             show(opener)
             close(id)
         }
     }
-    var canGoBack: Bool { page.map { $0.reader != nil || $0.hasPageBehindProblem || $0.canGoBack || $0.opener.map { sidebar[$0] != nil } == true } ?? false }
+    var canGoBack: Bool { page.map { $0.reader != nil && $0.problem == nil || $0.hasPageBehindProblem || $0.canGoBack || $0.opener.map { sidebar[$0] != nil } == true } ?? false }
 
     func close(_ id: UUID) {
         let item = sidebar[id]
