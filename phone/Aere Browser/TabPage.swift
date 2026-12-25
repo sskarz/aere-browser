@@ -631,8 +631,6 @@ extension TabPage: WKNavigationDelegate {
         let isDesktop = model?.isDesktop == true
         preferences.preferredContentMode = isDesktop ? .desktop : .mobile
         if action.targetFrame?.isMainFrame == true {
-            // (Not earlier: the page that is there keeps what it began with.)
-            web.customUserAgent = isDesktop ? Self.desktopAgent : nil
             let scroll = web.scrollView, isAtTop = scroll.contentOffset.y <= -scroll.contentInset.top + 1
             startsAtTop = !isRestoring && action.navigationType != .backForward && (action.navigationType != .reload || isAtTop) && action.request.url?.fragment() == nil
         }
@@ -640,6 +638,10 @@ extension TabPage: WKNavigationDelegate {
         switch PhonePageRules.answer(for: action.request.url, isTouched: isTouched(action)) {
         case .load:
             let request = action.request
+            // (Only for another page: the one that is there keeps what it began with.)
+            if action.targetFrame?.isMainFrame == true, action.navigationType == .reload || !PhonePageRules.isWithinPage(to: request.url, from: web.backForwardList.currentItem?.url) {
+                web.customUserAgent = isDesktop ? Self.desktopAgent : nil
+            }
             // What a form led to is only sent again when the person asks for it, never because the app started. (The Mac's lesson 312.)
             if isRestoring, action.targetFrame?.isMainFrame == true, action.navigationType == .formResubmitted || request.httpMethod?.uppercased() == "POST", let url = request.url {
                 load(url)

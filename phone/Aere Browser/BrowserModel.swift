@@ -87,7 +87,7 @@ final class BrowserModel {
         didSet {
             guard wantsDesktop != oldValue else { return }
             if !isDemo { UserDefaults.standard.set(wantsDesktop, forKey: Self.desktopKey) }
-            page?.reload()
+            page?.reloadByItself()
         }
     }
     var canBeDesktop: Bool { isDuo && isWide }
