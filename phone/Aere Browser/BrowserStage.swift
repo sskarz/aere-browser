@@ -183,8 +183,10 @@ struct BrowserStageView: View {
 
     var body: some View {
         GeometryReader { space in
-            StageParts(layout: layout(space), side: sideWidth(space), corner: corner)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            let layout = layout(space)
+            StageParts(layout: layout, side: sideWidth(space), corner: corner)
+                // (As large as the screen, in numbers: otherwise the Space's color ends above the bottom while the card moves.)
+                .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
                 // From here on every place is counted from the corner of the screen.
                 .ignoresSafeArea()
         }
@@ -466,7 +468,10 @@ private struct Lesson: View {
             guard layout.side > 0 || model.isOnTabs else { return nil }
             let shown = sidebar.space.selected, today = sidebar.today(in: sidebar.current, folder: nil) + sidebar.pinned(in: sidebar.current)
             if let row = today.first(where: { $0.kind == .tab && $0.id != shown && stage.rows[$0.id] != nil }).flatMap({ stage.rows[$0.id] }) { return (CGPoint(x: row.minX + 110, y: row.midY), nil) }
-            return layout.hasTray ? (CGPoint(x: layout.trayPlace.minX + 29, y: layout.trayPlace.midY), nil) : nil
+            guard layout.hasTray else { return nil }
+            // (The tray's first icon: `Tray` gives each the same width.)
+            let each = max(39, (layout.trayPlace.width - 10) / CGFloat(max(1, sidebar.favorites(of: sidebar.space.profile).count)))
+            return (CGPoint(x: layout.trayPlace.minX + 5 + each / 2, y: layout.trayPlace.midY), nil)
         case "pull":
             if layout.strip != nil { return (CGPoint(x: layout.stripButtons.midX, y: layout.stripButtons.minY + 26), nil) }
             return (CGPoint(x: bar.midX, y: bar.midY), CGPoint(x: bar.midX, y: bar.midY - 214))

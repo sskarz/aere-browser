@@ -139,7 +139,8 @@ private struct HomeRoom: ViewModifier {
     @State private var room: CGFloat = 0
     func body(content: Content) -> some View {
         content.environment(\.homeRoom, room)
-            .background { Color.clear.ignoresSafeArea(.keyboard).onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { room = $0 }.accessibilityHidden(true) }
+            // (Measured inside: outside of `ignoresSafeArea` the keyboard counts too.)
+            .background { Color.clear.onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { room = $0 }.ignoresSafeArea(.keyboard).accessibilityHidden(true) }
     }
 }
 
