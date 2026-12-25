@@ -23,6 +23,7 @@ names in code; plain-language settings; anything missing is set up for the perso
 - **Chats in the sidebar** (2026-12-24) lists every chat outside projects, the one used last first, however old, in the
   sidebar's own scrolling. Opening one to read it doesn't move it. Closed and deleted chats and a project's threads aren't
   listed (`ProjectSpaces.savedChats`). Rows are made as they come into view (`ProjectSectionView.fillChats`).
+  Pictures: [top](images/agent-chat-list/01-list-top.png), [end](images/agent-chat-list/02-list-end.png).
 - *(Superseded by Agents redesign PR 2: the "Work in" card is gone; the same choices are in + ▸ Folder (2026-12-16: no
   longer composer chips), see [agents-redesign.md](agents-redesign.md#pr-2-agent-chip).)* **Work in** at the top of the picker (`AgentPaneWorkplacePicker`): a folder button (recent folders, "Choose a
   folder…", "No folder"). For a git project, two choices: **Its own copy** (default) or **In this folder**. A plain
