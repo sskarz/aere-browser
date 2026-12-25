@@ -89,7 +89,7 @@ private struct Caption: View {
         HStack {
             Text(text).bold().accessibilityAddTraits(.isHeader)
             Spacer()
-            if isBusy { ProgressView().controlSize(.mini).accessibilityHidden(true) }
+            if isBusy { ProgressView().controlSize(.mini).frame(height: 0).accessibilityHidden(true) }
             Text(note)
         }
         .font(.footnote)

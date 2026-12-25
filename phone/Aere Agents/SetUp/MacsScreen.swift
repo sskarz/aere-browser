@@ -25,7 +25,7 @@ struct MacsScreen: View {
                                     Text(link.name).bold()
                                     HStack(spacing: 6) {
                                         Text(link.isOn ? "Connected" : link.troubleText?.title ?? "Connecting").font(.subheadline).soft()
-                                        if !link.isOn, link.trouble == nil { ProgressView().controlSize(.mini).accessibilityHidden(true) }
+                                        if !link.isOn, link.trouble == nil { ProgressView().controlSize(.mini).frame(height: 0).accessibilityHidden(true) }
                                     }
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)

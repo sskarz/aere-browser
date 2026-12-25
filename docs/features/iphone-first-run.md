@@ -40,4 +40,4 @@ Its name, then the Mac shows up by itself, the same number stands on both, and t
 - A question of iOS comes only right after the button that needs it.
 - One drawing for all pages (`FirstRunScene`): things move, nothing pops in. The line between phone and Mac is as untangled as the connection is far along.
 - With VoiceOver, pages that would go on by themselves wait for a button.
-- A page that waits for something sets `FirstRunScene.isWaiting`: the line runs from the phone to the Mac and the title's cursor blinks. Under Reduce Motion only the cursor blinks. A waiting page never stands quite still.
+- A page that waits for something sets `FirstRunScene.isWaiting`: the title's cursor blinks, and the line runs from the phone to the Mac or the empty slips' dashes go around, where the page has them. Under Reduce Motion only the cursor blinks. A waiting page never stands quite still.

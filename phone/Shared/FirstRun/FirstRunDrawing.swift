@@ -64,7 +64,7 @@ struct FirstRunDrawing: View {
     var body: some View {
         GeometryReader { space in
             let scale = min(space.size.width, space.size.height) / Self.side
-            ZStack { TimelineView(.animation(minimumInterval: 1 / 60, paused: !runs)) { time in ZStack { all(run: run(at: time.date)) } }.id(isCalm ? page : "").transition(.opacity) }
+            ZStack { TimelineView(.animation(minimumInterval: 1 / 30, paused: !runs)) { time in ZStack { all(run: run(at: time.date)) } }.id(isCalm ? page : "").transition(.opacity) }
                 .frame(width: Self.side, height: Self.side)
                 .scaleEffect(scale)
                 .position(x: space.size.width / 2, y: space.size.height / 2)
@@ -82,11 +82,16 @@ struct FirstRunDrawing: View {
         .accessibilityAddTraits(.isImage)
     }
 
-    private var runs: Bool { scene.isWaiting && !isCalm }
+    /// Only where something can run: the line, or the edges of the empty slips.
+    private var runs: Bool {
+        guard scene.isWaiting, !isCalm else { return false }
+        if case .empty = scene.slips { return true }
+        return scene.hasLine
+    }
 
-    /// In loops. Whole ones look the same, so the number stays small.
+    /// In loops. It only grows: starting over at 0 could slide the dashes back while the page changes.
     private func run(at date: Date) -> Double {
-        (ran + (runsSince.map { max(0, date.timeIntervalSince($0)) } ?? 0) / Self.loopTime).truncatingRemainder(dividingBy: 1)
+        ran + (runsSince.map { max(0, date.timeIntervalSince($0)) } ?? 0) / Self.loopTime
     }
 
     @ViewBuilder private func all(run: Double) -> some View {

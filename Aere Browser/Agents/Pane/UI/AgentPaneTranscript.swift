@@ -626,8 +626,6 @@ final class AgentPaneSpinnerView: NSView {
     private var settingsObservers: [(NotificationCenter, NSObjectProtocol)] = []
     /// What runs now (tests).
     var motion: Motion? { [Motion.spin, .fade].first { arc.animation(forKey: $0.rawValue) != nil } }
-    /// Where the ring is now, in radians (tests).
-    var turn: Double { (arc.presentation()?.value(forKeyPath: "transform.rotation.z") as? Double) ?? 0 }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -656,7 +654,7 @@ final class AgentPaneSpinnerView: NSView {
         super.viewDidMoveToWindow()
         stopListening()
         if let window {
-            // Also when the window can be seen again: whatever took its animation away, it doesn't stay still.
+            // A closed, minimised or covered window keeps its views: nothing runs in there until it can be seen again.
             windowObserver = NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.updateMotion() }
             }
@@ -681,7 +679,9 @@ final class AgentPaneSpinnerView: NSView {
     override func viewDidUnhide() { super.viewDidUnhide(); updateMotion() }
 
     private func updateMotion() {
-        let wanted: Motion? = window == nil || isHiddenOrHasHiddenAncestor ? nil : AereTheme.reduceMotion ? .fade : .spin
+        // Test windows never come on screen.
+        let isSeen = window.map { $0.occlusionState.contains(.visible) || AereLaunchOptions.current.isXCTestHost } ?? false
+        let wanted: Motion? = !isSeen || isHiddenOrHasHiddenAncestor ? nil : AereTheme.reduceMotion ? .fade : .spin
         guard motion != wanted else { return }
         [Motion.spin, .fade].forEach { arc.removeAnimation(forKey: $0.rawValue) }
         guard let wanted else { return }

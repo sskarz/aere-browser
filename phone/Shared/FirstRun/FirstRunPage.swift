@@ -170,11 +170,11 @@ struct FirstRunPage<Below: View, Instead: View>: View {
     }
 
     private var title: some View {
-        let height = text.isName ? min(66, titleSize * 1.8) : min(titleSize, 58)
+        let height = text.isName ? min(66, titleSize * 1.8) : min(titleSize, 58), cursor = Self.cursor(height)
         // While the phone waits the cursor blinks, also with less motion: nothing moves, and the page isn't stuck.
         return TimelineView(.animation(minimumInterval: 0.25, paused: !shown.scene.isWaiting)) { time in
             let isLit = !shown.scene.isWaiting || Int(time.date.timeIntervalSinceReferenceDate * 2) % 2 == 0
-            Text("\(text.title)\u{2060}\(Text(Self.cursor(height)).foregroundStyle(isLit ? Color.signal : .clear).baselineOffset(-height * 0.12))")
+            Text("\(text.title)\u{2060}\(Text(cursor).foregroundStyle(isLit ? Color.signal : .clear).baselineOffset(-height * 0.12))")
                 .font(.system(size: height, weight: .bold, design: .serif).italic())
                 .lineSpacing(-height * 0.08)
                 .minimumScaleFactor(0.6)
