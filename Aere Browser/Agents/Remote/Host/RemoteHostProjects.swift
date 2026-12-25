@@ -83,9 +83,18 @@ enum RemoteHostProjects {
 
     // MARK: Projects
 
+    /// A phone makes one, in a folder it is shown. The rest is done at this Mac.
+    static func changeFromPhone(_ change: RemoteProjectChange) async -> String? {
+        guard case .add(let folder, _, _, _, _) = change else { return RemotePhoneLimits.onlyOnTheMac }
+        let typed = folder.trimmingCharacters(in: .whitespacesAndNewlines), home = home, recent = recentFolders()
+        let isOffered = await offMain { typed.isEmpty || RemoteFolderLook.isOffered(typed, home: home, recent: recent) }
+        guard isOffered else { return "Make a project in that folder on the Mac itself." }
+        return await self.change(change)
+    }
+
     static func change(_ change: RemoteProjectChange) async -> String? {
         switch change {
-        case .add(let folder, let name, let agent, let icon): return await add(folder, name: name, agent: agent, icon: icon)
+        case .add(let folder, let name, let agent, let icon, let id): return await add(folder, name: name, agent: agent, icon: icon, id: id)
         case .rename(let id, let name):
             guard AereProjects.project(id) != nil else { return "This project isn\u{2019}t there any more." }
             AereProjects.edit(id) { $0.name = String(name.prefix(200)) }
@@ -112,7 +121,12 @@ enum RemoteHostProjects {
         return browser?.currentSpace.profileID ?? app.workspace?.profiles.first?.id
     }
 
-    private static func add(_ folder: String, name: String?, agent: String?, icon: String?) async -> String? {
+    private static func add(_ folder: String, name: String?, agent: String?, icon: String?, id: UUID?) async -> String? {
+        // (Asked once more after a line that broke.)
+        await AereProjects.waitUntilLoaded()
+        if let id, AereProjects.isTaken(id) || id == RemoteWire.noProject {
+            return AereProjects.allOpen().contains { $0.id == id } ? nil : "That project isn\u{2019}t open on that Mac any more."
+        }
         var folders: [AereProject.Folder] = []
         let typed = folder.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let profile else { return "Aere has no window open on that Mac." }
@@ -128,14 +142,14 @@ enum RemoteHostProjects {
         let title = [name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "", folders.first?.name ?? ""].first { !$0.isEmpty }
         guard let title else { return "A project needs a name." }
         AereProjects.create(name: title, icon: icon.map { RemoteIn.icon($0) } ?? .stamp(.star, ProjectStampColor.allCases.randomElement() ?? .red), folders: folders,
-                            coordinator: agent.flatMap(AgentPaneAgentKind.init(rawValue:)), profileID: profile)
+                            coordinator: agent.flatMap(AgentPaneAgentKind.init(rawValue:)), profileID: profile, id: id ?? UUID())
         return nil
     }
 
     // MARK: A new chat
 
     /// Outside projects, or a thread of `project`.
-    static func newChat(_ key: UUID, folder: String?, agent: String?, message: AgentPaneAfar, setup: RemoteChatSetup? = nil, project: UUID? = nil) async -> String? {
+    static func newChat(_ key: UUID, folder: String?, agent: String?, message: AgentPaneAfar, setup: RemoteChatSetup? = nil, project: UUID? = nil, isPhone: Bool = false) async -> String? {
         guard !message.text.isEmpty else { return "Write a message first." }
         guard message.text.count <= RemoteWire.maxMessageCharacters else { return "That message is too long." }
         guard key != RemoteWire.noProject else { return nil }
@@ -188,7 +202,9 @@ enum RemoteHostProjects {
             let path = RemoteFolderLook.whole(folder, home: home), url = URL(fileURLWithPath: path, isDirectory: true)
             guard await offMain({ AgentWorkplaceMemory.isFolder(path) }) else { return "There is no folder \(RemoteFolderLook.short(path, home: home)) there." }
             place = await ProjectSpaces.workplace(for: url, ownCopy: setup?.ownCopy ?? (AgentWorkplaceMemory.mode == .ownCopy))
-            AgentWorkplaceMemory.noteRecent(url)
+            // (One a phone wasn't shown doesn't get into the list of those it may make a project in.)
+            let home = home, recent = recentFolders()
+            if await offMain({ !isPhone || RemoteFolderLook.isOffered(path, home: home, recent: recent) }) { AgentWorkplaceMemory.noteRecent(url) }
         }
         guard let chat = pane.startChat(choice, workplace: place, shows: false, profileID: source?.profileID) else { return RemoteHostActions.couldNotStart }
         // Nothing went out under its first key yet: it starts with the next turn of the main loop.

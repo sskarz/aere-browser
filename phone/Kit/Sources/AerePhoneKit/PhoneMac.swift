@@ -33,6 +33,7 @@ public struct PhoneMac: Codable, Equatable, Identifiable, Sendable {
     /// Photos and files can go with a message there, as it last said.
     var takesFiles: Bool?
     var startsThreads: Bool?
+    var makesProjects: Bool?
     /// When that was last true.
     public var seen: Date?
     /// The name of the key its alerts open with (`RemoteAlertKey.name`). Nil: it sends this phone none.

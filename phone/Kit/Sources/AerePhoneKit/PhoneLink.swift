@@ -736,6 +736,7 @@ public final class PhoneLink: Identifiable {
             forgetEditsThatAreThere()
             mac.takesFiles = new.takesFiles
             mac.startsThreads = new.startsThreads
+            mac.makesProjects = new.makesProjects
             mac.agents = new.agents
             looksForAgents = new.looksForAgents ?? false
             if showsMedia != (new.showsMedia == true) { showsMedia = new.showsMedia == true }
@@ -1169,6 +1170,19 @@ public final class PhoneLink: Identifiable {
         return there.state.ask == nil && !PhoneText.canStop(there.state) && !["starting", "working", "waiting", "needsYou"].contains(there.state.status) && !outgoing.contains { $0.chat == chat }
     }
 
+    /// That Mac makes a project for this phone, in one of the folders it shows it.
+    public var makesProjects: Bool { mac.makesProjects == true }
+
+    /// `folder`: its path there. Nil: in none of the person's. Without a name it has the folder's. Answered once it is in the list, or with why
+    /// not. `id`: the same when it is tried again, so that one that was made after all isn't made twice.
+    public func makeProject(_ id: UUID, name: String, folder: String?, agent: String?) async -> String? {
+        let name = RemoteNames.oneLine(name, limit: 80)
+        if let problem = await press({ .project(id: $0, .add(folder: folder ?? "", name: name.isEmpty ? nil : name, agent: agent, id: id)) }) { return project(id) == nil ? problem : nil }
+        let end = Date().addingTimeInterval(20 * world.second)
+        while project(id) == nil, Date() < end { try? await Task.sleep(for: .seconds(0.05 * world.second)) }
+        return project(id) == nil ? unsure : nil
+    }
+
     /// That Mac starts threads of its projects for this phone.
     public var startsThreads: Bool { mac.startsThreads == true }
 
@@ -1441,7 +1455,8 @@ public final class PhoneLink: Identifiable {
     /// Taken away or back here, until that Mac says so too.
     private var takenFromLine: [UUID: Set<Int>] = [:]
     /// Chats with a message in the box that their Mac hasn't given up yet. Sent now, it could go twice.
-    public private(set) var takingBack: Set<UUID> = []
+    private var takingBack: [UUID: Int] = [:]
+    public func isTakingBack(in chat: UUID) -> Bool { takingBack[chat, default: 0] > 0 }
 
     /// What waits in line there and isn't on the page as a message from here.
     public func waiting(in chat: RemoteChat) -> [Waiting] {
@@ -1488,14 +1503,14 @@ public final class PhoneLink: Identifiable {
             let mine = old?.files ?? [], text = old?.text ?? waiting.text, said = mine.isEmpty || text != RemoteWire.filesOnly(mine.count) ? [text] : []
             let new = ((said + [words]).filter { !$0.isEmpty }.joined(separator: "\n\n"), mine + with)
             put = new
-            takingBack.insert(chat.id)
+            takingBack[chat.id, default: 0] += 1
             setDraft(new.0, project: chat.project, chat: chat.id)
             setDraftFiles(new.1, project: chat.project, chat: chat.id)
             outgoing.removeAll { $0.id == message }
         }
         press({ .queue(id: $0, chat: chat.id, item: held.id, text: waiting.text, edit) }) { [weak self] problem in
             guard let self else { return }
-            if edit == .takeBack { takingBack.remove(chat.id) }
+            if edit == .takeBack { takingBack[chat.id, default: 1] -= 1 }
             if problem == nil { if edit == .remove, let message { letGo { $0.id == message } } } else {
                 takenFromLine[chat.id]?.remove(held.id)
                 // The agent has it: it doesn't stay in the box as well, unless something was made of it. (Nor if nobody knows whether the

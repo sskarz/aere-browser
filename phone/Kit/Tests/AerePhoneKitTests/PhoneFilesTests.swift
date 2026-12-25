@@ -273,13 +273,13 @@ final class PhoneFilesTests: XCTestCase {
         let there = try XCTUnwrap(link.chats[chat]), new = now()[1]
         var said: String??
         link.change(new, in: there, .takeBack) { said = $0 }
-        XCTAssertEqual(link.takingBack, [chat], "nothing goes from this box meanwhile")
+        XCTAssertTrue(link.isTakingBack(in: chat), "nothing goes from this box meanwhile")
         await wait("asked") { mac.requests.contains { if case .queue(_, _, _, "New", .takeBack) = $0 { true } else { false } } }
         link.sleep()
         await wait("given up") { said != nil }
         XCTAssertNotNil(said ?? nil)
         XCTAssertEqual(link.draft(project: project, chat: chat), "New")
-        XCTAssertEqual(link.takingBack, [])
+        XCTAssertFalse(link.isTakingBack(in: chat))
     }
 
     @MainActor func testFilesOfAGoneChatGo() async throws {

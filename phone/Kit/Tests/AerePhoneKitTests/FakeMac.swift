@@ -34,6 +34,7 @@ final class FakeMac: @unchecked Sendable {
         var switchesAgents: Bool? = nil
         var takesFiles: Bool? = nil
         var startsThreads: Bool? = nil
+        var makesProjects: Bool? = nil
         /// What came of each file.
         var files: [UUID: Data] = [:]
         /// It says nothing about a file any more once it has so much of it.
@@ -196,7 +197,7 @@ final class FakeMac: @unchecked Sendable {
                     device = id
                     say(.line(RemoteWire.line(RemoteGreeting.welcome(app: "1"))))
                     send(.projects(RemoteProjects(mac.kept.projects, agents: mac.kept.agents, chats: mac.kept.plain, takesPicks: mac.kept.options == nil ? nil : true, showsMedia: true, saysUsage: mac.kept.usage == nil ? nil : true,
-                                                   keepsNotes: mac.kept.notes == nil ? nil : true, switchesAgents: mac.kept.switchesAgents, takesEdits: mac.kept.takesEdits, takesFiles: mac.kept.takesFiles, startsThreads: mac.kept.startsThreads)))
+                                                   keepsNotes: mac.kept.notes == nil ? nil : true, switchesAgents: mac.kept.switchesAgents, takesEdits: mac.kept.takesEdits, takesFiles: mac.kept.takesFiles, startsThreads: mac.kept.startsThreads, makesProjects: mac.kept.makesProjects)))
                     for (agent, options) in mac.kept.options ?? [:] { send(.options(RemoteOptions(agent: agent, options: options))) }
                     mac.kept.offer.map { send(.alerts($0)) }
                 }

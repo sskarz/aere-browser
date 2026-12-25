@@ -17,6 +17,7 @@ extension AppModel {
     private func place(of box: MessageBox) -> (link: PhoneLink, project: UUID, chat: UUID?)? {
         switch box {
         case .new: addressee.flatMap { shown[$0.mac] }.map { ($0, RemoteWire.noProject, nil) }
+        case .newProject: nil
         case .thread(let mac, let project): shown[mac].map { ($0, project, nil) }
         case .chat(let mac, let project, let chat): shown[mac].map { ($0, project, chat ?? $0.project(project)?.coordinator?.id) }
         }

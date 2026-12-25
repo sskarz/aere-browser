@@ -24,17 +24,19 @@ enum Page: Hashable {
     case chat(mac: UUID, project: UUID, UUID)
     /// Of every agent, beginning with that Mac's.
     case usage(mac: UUID)
+    /// `mac`: where it was asked for. Another one can be picked.
+    case newProject(mac: UUID)
 
     var mac: UUID {
         switch self {
-        case .project(let mac, _), .threads(let mac, _), .newThread(let mac, _), .chat(let mac, _, _), .usage(let mac): mac
+        case .project(let mac, _), .threads(let mac, _), .newThread(let mac, _), .chat(let mac, _, _), .usage(let mac), .newProject(let mac): mac
         }
     }
 
     var project: UUID {
         switch self {
         case .project(_, let project), .threads(_, let project), .newThread(_, let project), .chat(_, let project, _): project
-        case .usage: RemoteWire.noProject
+        case .usage, .newProject: RemoteWire.noProject
         }
     }
 
@@ -79,6 +81,15 @@ struct NewMessage: Codable, Equatable {
     var ownCopy: Bool?
     /// Of a new thread: the model picked for it, for each agent. Never one for the chats after it.
     var models: [String: String]?
+    /// Of a new project that was asked for: what it is to be known by, and what was asked. The same when that is tried again.
+    var asked: AskedProject?
+    struct AskedProject: Codable, Equatable {
+        var id: UUID
+        var mac: UUID
+        var agent: String
+        var name: String
+        var folder: String?
+    }
     /// What goes along (`AppModel.add`). Never an empty list.
     var files: [PhoneFile]?
     var isEmpty: Bool { files == nil && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -161,6 +172,7 @@ final class AppModel {
     var isWriting: Bool { writes != nil }
     /// The box of a chat that has it: two stand beside each other on a wide phone.
     var writer: UUID?
+    private(set) var isMakingProject = false
     let places = Places()
     let deck = NeedDeck()
     let coach = Coach()
@@ -252,7 +264,7 @@ final class AppModel {
 
     /// (Each writes only its own: while one is read back the other isn't there yet.)
     private func keepThreadMessages() {
-        let threads = threadMessages.filter { !$0.value.text.isEmpty || $0.value.files != nil }
+        let threads = threadMessages.filter { !$0.value.text.isEmpty || $0.value.files != nil || $0.value.folder != nil }
         UserDefaults.standard.set(threads.isEmpty ? nil : try? JSONEncoder().encode(threads), forKey: Self.threadsKey)
     }
 
@@ -286,6 +298,7 @@ final class AppModel {
     }
 
     func addressees(in box: MessageBox) -> [Addressee] {
+        if box == .newProject { return shown.links.filter(\.makesProjects).flatMap { addressees(on: $0) }.filter { if case .agent = $0 { true } else { false } } }
         guard case .thread(let mac, _) = box else { return shown.links.flatMap { addressees(on: $0) } }
         return (shown[mac].map { addressees(on: $0) } ?? []).filter { if case .agent = $0 { true } else { false } }
     }
@@ -297,7 +310,14 @@ final class AppModel {
     }
 
     /// The Mac a new chat runs on.
-    var addressedMac: PhoneLink? { (addressee ?? message.addressee ?? last).flatMap { shown[$0.mac] } ?? shown.links.first }
+    var addressedMac: PhoneLink? { addressedMac(in: .new) }
+
+    /// `box`: `.new` or `.newProject`.
+    func addressedMac(in box: MessageBox) -> PhoneLink? {
+        let to = (addressee(in: box) ?? self[box].addressee ?? last).flatMap { shown[$0.mac] }
+        guard box == .newProject else { return to ?? shown.links.first }
+        return to.flatMap { $0.makesProjects ? $0 : nil } ?? shown.links.first(where: \.makesProjects)
+    }
 
     private var last: Addressee? { didSet { if demo == nil { UserDefaults.standard.set(last.flatMap { try? JSONEncoder().encode($0) }, forKey: Self.lastKey) } } }
 
@@ -307,19 +327,21 @@ final class AppModel {
     }
 
     /// The same agent there, if it has it.
-    func address(_ link: PhoneLink) {
+    func address(_ link: PhoneLink, in box: MessageBox = .new) {
         let all = addressees(on: link)
         var kind: String?
-        if case .agent(_, let picked)? = addressee { kind = picked }
-        if let to = all.first(where: { $0 == .agent(mac: link.id, kind ?? "") }) ?? all.first { address(to) }
+        if case .agent(_, let picked)? = addressee(in: box) { kind = picked }
+        if let to = all.first(where: { $0 == .agent(mac: link.id, kind ?? "") }) ?? all.first { address(to, in: box) }
     }
 
-    /// The folder of the new chat. Of the Mac it runs on: one that was picked on another isn't there.
-    var folder: RemoteFolders.Folder? { message.folderMac == addressedMac?.id ? message.folder : nil }
+    /// The folder of the new chat, or project. Of the Mac it runs on: one that was picked on another isn't there.
+    func folder(in box: MessageBox) -> RemoteFolders.Folder? { self[box].folderMac == addressedMac(in: box)?.id ? self[box].folder : nil }
 
-    func take(_ folder: RemoteFolders.Folder?, on mac: UUID) {
-        holdAddressee()
+    func take(_ folder: RemoteFolders.Folder?, on mac: UUID, in box: MessageBox = .new) {
+        holdAddressee(in: box)
+        var message = self[box]
         (message.folder, message.folderMac, message.ownCopy) = (folder, folder == nil ? nil : mac, nil)
+        self[box] = message
     }
 
     /// From now on it is for this one, whoever comes or goes meanwhile.
@@ -353,7 +375,8 @@ final class AppModel {
 
     /// The same in a box. A thread starts with its project's model, not with the one of the last chat.
     func options(in box: MessageBox) -> [RemoteOption] {
-        let to = addressee(in: box), all = options(of: to)
+        // (A project's models are picked in the project.)
+        let to = addressee(in: box), all = box == .newProject ? [] : options(of: to)
         guard case .agent(_, let kind)? = to, let model = self[box].models?[kind] ?? threadModel(in: box) else { return all }
         return all.map { option in
             guard option.kind == "model", option.takes(model) else { return option }
@@ -532,6 +555,42 @@ final class AppModel {
         openThread(thread, of: project, on: mac)
     }
 
+    /// Its page takes the place of the one it was named on.
+    func makeProject() async {
+        Keyboard.putAway()
+        let box = MessageBox.newProject, message = self[box], folder = folder(in: box)
+        guard !isMakingProject, let to = addressee(in: box), case .agent(let mac, let kind) = to, let link = shown[mac], !message.isEmpty || folder != nil else { return }
+        var asked = NewMessage.AskedProject(id: UUID(), mac: mac, agent: kind, name: message.text, folder: folder?.path)
+        if let old = message.asked {
+            asked.id = old.id
+            if asked != old { asked.id = UUID() }
+        }
+        self[box].asked = asked
+        writes = nil
+        setup = nil
+        isMakingProject = true
+        let problem = await link.makeProject(asked.id, name: asked.name, folder: asked.folder, agent: kind)
+        isMakingProject = false
+        if let problem { return editProblem = problem }
+        last = to
+        openMadeProject()
+    }
+
+    /// The one that was asked for is there, maybe only now: its page takes the place of the one it was named on, in whichever tab that is.
+    func openMadeProject() {
+        guard !isMakingProject, let asked = self[.newProject].asked, shown[asked.mac]?.project(asked.id) != nil else { return }
+        self[.newProject] = NewMessage()
+        func isNaming(_ page: Page) -> Bool { if case .newProject = page { true } else { false } }
+        guard paths.values.contains(where: { $0.contains(where: isNaming) }) else { return }
+        paths = paths.mapValues { $0.map { isNaming($0) ? .project(mac: asked.mac, asked.id) : $0 } }
+    }
+
+    /// Named, but not there yet.
+    func newProject() {
+        guard let link = addressedMac(in: .newProject) else { return }
+        path.append(.newProject(mac: link.id))
+    }
+
     /// When it is written in, not when the app starts: for an alert iOS can start it before anything can be read.
     func bringMessageBack() {
         guard demo == nil else { return }
@@ -612,6 +671,7 @@ final class AppModel {
             MacsScreen.first = [.notes(mac: link.id)] + (name == "note" ? [.note(mac: link.id, PhoneNoteDraft(owner: RemoteWire.noProject), by: nil)] : [])
             sheet = .macs
         case "next": if let chat = link.plainChats?.first, let to = addressees(on: link).last { hand(chat.id, to: to); show([.chat(mac: link.id, project: RemoteWire.noProject, chat.id)]) }
+        case "newProject": tab = .projects; newProject()
         default: break
         }
     }

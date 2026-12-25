@@ -33,7 +33,7 @@ struct ProjectsScreen: View {
                         Button { app.show([.project(mac: link.id, project.id)]) } label: { ProjectRow(project: project, isFresh: link.isFresh) }.buttonStyle(.pressRow)
                     }
                     .opacity(link.isFresh ? 1 : 0.6)
-                    if link.isFresh, link.projects.isEmpty { Text("Make one in Aere on \(link.name).").font(.subheadline).soft().padding(.horizontal, 8) }
+                    if link.isFresh, link.projects.isEmpty, !link.makesProjects { Text("Make one in Aere on \(link.name).").font(.subheadline).soft().padding(.horizontal, 8) }
                 }
             }
             .motion(value: links.map { "\($0.trouble == nil)\($0.projects.count)" })

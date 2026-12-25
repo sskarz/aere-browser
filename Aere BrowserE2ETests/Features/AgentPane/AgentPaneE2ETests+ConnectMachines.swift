@@ -204,7 +204,7 @@ final class ConnectingMac {
             if let said = done[id] { return say(.done(id: id, problem: said)) }
             if let refusesProjects { return say(.done(id: id, problem: refusesProjects)) }
             switch change {
-            case .add(_, let name, _, _): projects.append(RemoteProject(id: UUID(), name: name ?? "Unnamed"))
+            case .add(_, let name, _, _, _): projects.append(RemoteProject(id: UUID(), name: name ?? "Unnamed"))
             case .rename(let project, let name): projects = projects.map { var one = $0; if one.id == project { one.name = name }; return one }
             case .remove(let project): projects.removeAll { $0.id == project }
             case .makeFolder(let path):

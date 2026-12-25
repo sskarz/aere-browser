@@ -31,13 +31,26 @@ nonisolated public enum RemoteFolderLook {
             out.problem = "\(short(place, home: home)) can\u{2019}t be looked into there."
             return out
         }
-        let packages: Set = ["app", "bundle", "framework", "photoslibrary", "musiclibrary", "tvlibrary", "xcodeproj", "xcworkspace"]
         let found = names.filter { !$0.hasPrefix(".") && !packages.contains(($0 as NSString).pathExtension.lowercased()) && !(place == home && $0 == "Library") }
             .map { (place == "/" ? "" : place) + "/" + $0 }.filter(isFolder)
             .sorted { ($0 as NSString).lastPathComponent.localizedStandardCompare(($1 as NSString).lastPathComponent) == .orderedAscending }
         out.folders = found.prefix(RemoteFolders.maxFolders).map(folder)
         if found.count > RemoteFolders.maxFolders { out.isCut = true }
         return out
+    }
+
+    private static let packages: Set = ["app", "bundle", "framework", "photoslibrary", "musiclibrary", "tvlibrary", "xcodeproj", "xcworkspace"]
+
+    /// Whether `path` is one of those a phone is shown (`list`, without going up): in the home folder, wherever links in it lead, nothing
+    /// hidden, no app's own. Or one that was used on this machine already.
+    public static func isOffered(_ path: String, home: String, recent: [String]) -> Bool {
+        let place = whole(path, home: home)
+        if recent.contains(place) { return true }
+        func real(_ path: String) -> String { URL(fileURLWithPath: path).resolvingSymlinksInPath().path }
+        let inside = real(home) + "/", there = real(place)
+        guard there.hasPrefix(inside) else { return false }
+        let names = there.dropFirst(inside.count).split(separator: "/")
+        return !names.isEmpty && names.first?.lowercased() != "library" && !names.contains { $0.hasPrefix(".") || packages.contains((String($0) as NSString).pathExtension.lowercased()) }
     }
 
     /// Makes one new folder inside one that is there. Nil: done.

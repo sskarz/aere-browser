@@ -52,10 +52,10 @@ enum RemoteHostActions {
             guard case .live(let chat) = RemoteHostChats.find(key), let card = chat.card(card) else { return gone }
             return press(card, in: chat, action: action, words: words)
         case .register(_, let key): return RemoteSetupHost.shared.register(key, device: device)
-        case .project(_, let change): return isPhone ? RemotePhoneLimits.onlyOnTheMac : await RemoteHostProjects.change(change)
+        case .project(_, let change): return isPhone ? await RemoteHostProjects.changeFromPhone(change) : await RemoteHostProjects.change(change)
         case .newChat(_, let chat, let folder, let agent, let text, let setup, let ids, let project):
             guard let files = RemoteHostFiles.shared.files(ids, of: device) else { return RemoteHostFiles.notThere }
-            let problem = await RemoteHostProjects.newChat(chat, folder: folder, agent: agent, message: AgentPaneAfar(text, files: files), setup: setup, project: project)
+            let problem = await RemoteHostProjects.newChat(chat, folder: folder, agent: agent, message: AgentPaneAfar(text, files: files), setup: setup, project: project, isPhone: isPhone)
             if problem == nil { RemoteHostFiles.shared.areDone(ids, of: device) }
             return problem
         case .option(_, let key, let option, let value):

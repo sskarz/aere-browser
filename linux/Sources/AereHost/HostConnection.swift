@@ -123,7 +123,7 @@ final class HostConnection {
         case .card(_, _, let card, let action, let words): return center.press(card: card, action: action, words: words)
         case .project(_, let change):
             switch change {
-            case .add(let folder, let name, let agent, _):
+            case .add(let folder, let name, let agent, _, _):
                 if case .failure(let why) = center.addProject(folder: folder, name: name, agent: agent.flatMap(HostAgentKind.init)) { return why }
                 return nil
             case .rename(let id, let name): return center.rename(id, to: name)

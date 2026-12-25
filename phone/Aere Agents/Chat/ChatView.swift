@@ -402,7 +402,7 @@ private struct WriteBox: View {
                         // What is written while it works waits in line. Stop stays beside it.
                         if canStop, let chat { StopButton(link: link, chat: chat, isQuiet: !isEmpty, height: hasChips ? 48 : tall).transition(.scale(scale: 0.6).combined(with: .opacity)) }
                         if !canStop || !isEmpty {
-                            SendButton(isOn: !isEmpty && app.coming[box]?.isEmpty != false && chat.map(link.takingBack.contains) != true && (next == nil || mayGoOn), height: hasChips ? 48 : tall) {
+                            SendButton(isOn: !isEmpty && app.coming[box]?.isEmpty != false && chat.map(link.isTakingBack) != true && (next == nil || mayGoOn), height: hasChips ? 48 : tall) {
                                 if app.runsCommand(in: box, open: { asks.wrappedValue = $0 }) { return }
                                 if let chat, next != nil {
                                     // A correction that iOS still has for the last word belongs to it.

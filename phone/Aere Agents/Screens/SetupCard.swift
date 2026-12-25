@@ -436,7 +436,7 @@ struct SetupCard: View {
     // MARK: Who, and how
 
     @ViewBuilder private var who: some View {
-        let all = everyone(for: chat), options = options, looks = app.looksForOptions(of: to), hasAgents = all.contains { if case .agent = $0 { true } else { false } }
+        let all = everyone(for: chat), options = options, looks = box != .newProject && app.looksForOptions(of: to), hasAgents = all.contains { if case .agent = $0 { true } else { false } }
         if all.count > 1 || options.isEmpty {
             // Agents beside each other, projects (an older Aere there) and very large letters below each other.
             if hasAgents {
@@ -468,7 +468,7 @@ struct SetupCard: View {
     /// Whoever can be picked. For a chat that runs only while another one can take it over, or was picked to.
     private func everyone(for chat: UUID?) -> [Addressee] {
         guard let link else { return [] }
-        guard let chat else { return box == .new ? app.addressees(on: link) : app.addressees(in: box) }
+        guard let chat else { return box == .new || box == .newProject ? app.addressees(on: link) : app.addressees(in: box) }
         guard link.mayGoOn(from: chat) || app.nextAgent(of: chat) != nil else { return [] }
         return app.addressees(on: link)
     }
@@ -525,7 +525,7 @@ struct SetupCard: View {
             if to != ownAgent, !app.knowsWhereItGoes { return asked = to }
             withAnimation(.fade) { app.hand(chat, to: to == ownAgent ? nil : to) }
         } else { withAnimation(.fade) { app.address(to, in: box) } }
-        if app.options(of: to).isEmpty, !app.looksForOptions(of: to), !app.isSignedOut(to) { close() }
+        if box == .newProject || (app.options(of: to).isEmpty && !app.looksForOptions(of: to) && !app.isSignedOut(to)) { close() }
     }
 
     /// An option with many choices: its page.
@@ -566,9 +566,9 @@ struct SetupCard: View {
     // MARK: Where
 
     private var macs: some View {
-        ForEach(app.shown.links) { link in
-            row(link.name, note: app.isWithoutAgents(link) ? "No agent signed in" : link.isOn ? nil : link.trouble == nil ? "Connecting" : "Away", isPicked: app.addressedMac?.id == link.id) { MacMark(link: link, side: 26, hasLamp: false) } action: {
-                app.address(link)
+        ForEach(app.shown.links.filter { box != .newProject || $0.makesProjects }) { link in
+            row(link.name, note: app.isWithoutAgents(link) ? "No agent signed in" : link.isOn ? nil : link.trouble == nil ? "Connecting" : "Away", isPicked: app.addressedMac(in: box)?.id == link.id) { MacMark(link: link, side: 26, hasLamp: false) } action: {
+                app.address(link, in: box)
                 close()
             }
             .disabled(app.addressees(on: link).isEmpty)
@@ -589,10 +589,10 @@ struct SetupCard: View {
     @ViewBuilder private var places: some View {
         let start = looks[""] ?? nil, recent = start?.recent ?? []
         if wanted.isEmpty {
-            if app.folder != nil { row("No folder", isPicked: false) { PenMark(.none, side: 21) } action: { take(nil) } }
+            if app.folder(in: box) != nil { row("No folder", isPicked: false) { PenMark(.none, side: 21) } action: { take(nil) } }
             if recent.isEmpty { folders(in: nil) } else {
                 ForEach(recent.prefix(6)) { folder in
-                    row(folder.name, isPicked: app.folder?.path == folder.path) { PenMark(.folder, side: 21) } action: { take(folder) }
+                    row(folder.name, isPicked: app.folder(in: box)?.path == folder.path) { PenMark(.folder, side: 21) } action: { take(folder) }
                 }
                 if let link {
                     Button { go(.folder(path: nil, name: link.name)) } label: { deeper(link.name) { MacMark(link: link, side: 26, hasLamp: false) } }.buttonStyle(.pressRow)
@@ -600,7 +600,7 @@ struct SetupCard: View {
             }
         } else {
             let known = recent + (start?.folders ?? []).filter { folder in !recent.contains { $0.path == folder.path } }, hits = known.filter { isWanted($0.name) }
-            ForEach(hits) { folder in row(folder.name, isPicked: app.folder?.path == folder.path) { PenMark(.folder, side: 21) } action: { take(folder) } }
+            ForEach(hits) { folder in row(folder.name, isPicked: app.folder(in: box)?.path == folder.path) { PenMark(.folder, side: 21) } action: { take(folder) } }
             if start == nil { folders(in: nil) } else if hits.isEmpty { nothing("Nothing found") }
         }
     }
@@ -647,7 +647,7 @@ struct SetupCard: View {
     }
 
     private func take(_ folder: RemoteFolders.Folder?) {
-        if let link { app.take(folder, on: link.id) }
+        if let link { app.take(folder, on: link.id, in: box) }
         Keyboard.putAway()
         close()
     }

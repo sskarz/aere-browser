@@ -642,6 +642,34 @@ final class PhoneLinkTests: XCTestCase {
         await wait("sent again") { starts().filter { $0 == "codex: Second" }.count == 2 }
     }
 
+    @MainActor func testANewProject() async throws {
+        let mac = FakeMac(), link = known(mac), id = UUID()
+        link.wake()
+        await wait("on") { link.isFresh }
+        XCTAssertFalse(link.makesProjects, "an Aere from before that")
+        mac[\.makesProjects] = true
+        link.sleep()
+        link.wake()
+        await wait("it can") { link.isFresh && link.makesProjects }
+
+        mac[\.refusal] = "That folder is a project already: Site."
+        let refused = await link.makeProject(id, name: "", folder: "/Users/me/site", agent: "codex")
+        XCTAssertEqual(refused, "That folder is a project already: Site.")
+        // Its page opens once it is there.
+        let making = Task { await link.makeProject(id, name: " Water\n the ferns ", folder: nil, agent: "codex") }
+        await wait("asked") { mac.requests.contains { if case .project(_, .add(folder: "", name: "Water the ferns", agent: "codex", icon: nil, id: id)) = $0 { true } else { false } } }
+        XCTAssertNil(link.project(id))
+        mac.send(.projects(RemoteProjects([RemoteProject(id: id, name: "Water the ferns")], makesProjects: true)))
+        let made = await making.value
+        XCTAssertNil(made)
+        XCTAssertNotNil(link.project(id))
+        // Made after all, though the answer was lost.
+        mac[\.refusal] = "The connection dropped."
+        let again = await link.makeProject(id, name: "Water the ferns", folder: nil, agent: "codex")
+        XCTAssertNil(again)
+        link.sleep()
+    }
+
     /// A thread of a project is started the same way: in the project's list at once, and said to be one of its.
     @MainActor func testANewThread() async throws {
         let mac = FakeMac(), keys = InMemoryPhoneKeys(), link = known(mac, keys: keys), home = site()

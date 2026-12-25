@@ -166,7 +166,9 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
 nonisolated public enum RemoteProjectChange: Codable, Equatable, Sendable {
     /// `folder`: on that machine, "~/code/app". `agent`: for its coordinator (`RemoteAgent.kind`); nil: the first that is ready.
     /// `icon`: the app's `ProjectIcon`, as JSON. A Mac also makes one without a folder ("").
-    case add(folder: String, name: String?, agent: String?, icon: String? = nil)
+    /// `id`: what it is to be known by, so that whoever asks can open it. From a phone only where `RemoteProjects.makesProjects` is said, and
+    /// only in a folder that `RemoteFolderLook.isOffered`.
+    case add(folder: String, name: String?, agent: String?, icon: String? = nil, id: UUID? = nil)
     case rename(project: UUID, name: String)
     /// The project and its chats. Its folder stays.
     case remove(project: UUID)
@@ -460,6 +462,8 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     public var takesFiles: Bool?
     /// A project's threads can be started from a phone (`RemoteRequest.newChat`).
     public var startsThreads: Bool?
+    /// A phone can make a project (`RemoteProjectChange.add`), and nothing else of `RemoteProjectChange`.
+    public var makesProjects: Bool?
     /// A phone gets the pictures, videos and sounds of a chat (`RemoteRequest.media`).
     public var showsMedia: Bool?
     /// It says to a phone what its agents say about their usage (`RemoteUsage`).
@@ -470,8 +474,9 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     public var switchesAgents: Bool?
     public init(_ projects: [RemoteProject], opensPorts: Bool? = nil, agents: [RemoteAgent]? = nil, linuxProgram: String? = nil, looksForAgents: Bool? = nil,
                 about: RemoteAbout? = nil, chats: [RemoteThread]? = nil, addresses: [String]? = nil, takesPicks: Bool? = nil, showsMedia: Bool? = nil, saysUsage: Bool? = nil,
-                keepsNotes: Bool? = nil, switchesAgents: Bool? = nil, takesEdits: Bool? = nil, takesFiles: Bool? = nil, startsThreads: Bool? = nil) {
+                keepsNotes: Bool? = nil, switchesAgents: Bool? = nil, takesEdits: Bool? = nil, takesFiles: Bool? = nil, startsThreads: Bool? = nil, makesProjects: Bool? = nil) {
         self.startsThreads = startsThreads
+        self.makesProjects = makesProjects
         self.takesFiles = takesFiles
         self.takesEdits = takesEdits
         self.keepsNotes = keepsNotes

@@ -71,8 +71,8 @@ extension AgentPaneE2ETests {
             guard case .project(let id, let change)? = RemoteWire.read(RemoteRequest.self, from: line) else { return }
             there.changes.append(change)
             switch change {
-            case .add("~/nothing", _, _, _): return say(.done(id: id, problem: "There is no folder ~/nothing on this machine."))
-            case .add(let folder, let name, _, _): there.projects.append(RemoteProject(id: UUID(), name: name ?? String(folder.split(separator: "/").last ?? "")))
+            case .add("~/nothing", _, _, _, _): return say(.done(id: id, problem: "There is no folder ~/nothing on this machine."))
+            case .add(let folder, let name, _, _, _): there.projects.append(RemoteProject(id: UUID(), name: name ?? String(folder.split(separator: "/").last ?? "")))
             case .rename(let project, let name): there.projects = there.projects.map { old in var new = old; if old.id == project { new.name = name }; return new }
             case .remove(let project): there.projects.removeAll { $0.id == project }
             case .makeFolder: break

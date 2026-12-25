@@ -1978,6 +1978,42 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(chat.entries.compactMap { if case .user(let text, _) = $0.kind { text } else { nil } }, ["Hello", "/compact the plan"])
     }
 
+    /// (iPhone, 2026-12-25) A phone makes a project, once, only in a folder it is shown, and does nothing else to projects.
+    func testThePhoneMakesAProject() async throws {
+        let (_, _, _, space, _, _) = try await machinesRig()
+        let phone = try await allowedPhone(), home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("aere-phone-home-\(UUID().uuidString)")
+        for name in ["site", ".keys"] { try FileManager.default.createDirectory(at: home.appendingPathComponent(name), withIntermediateDirectories: true) }
+        RemoteHostProjects.homeOverride = home.path
+        addTeardownBlock { @MainActor in
+            RemoteHostProjects.homeOverride = nil
+            try? FileManager.default.removeItem(at: home)
+        }
+        XCTAssertEqual(phone.projects.last?.makesProjects, true)
+        let count = AereProjects.allOpen().count, id = UUID()
+        phone.ask(.project(id: "p1", .add(folder: "~/.keys", name: "Keys", agent: "claude", id: UUID())))
+        phone.ask(.project(id: "p2", .add(folder: "/", name: "All", agent: "claude", id: UUID())))
+        phone.ask(.project(id: "p3", .add(folder: "~/site", name: nil, agent: "claude", id: id)))
+        phone.ask(.project(id: "p4", .add(folder: "~/site", name: nil, agent: "claude", id: id)))
+        phone.ask(.project(id: "p5", .rename(project: space, name: "Mine")))
+        phone.ask(.project(id: "p6", .remove(project: space)))
+        phone.ask(.project(id: "p7", .makeFolder(path: "~/new")))
+        _ = await waitUntil(timeout: 10) { phone.answer(to: "p7") != nil && phone.projects.last?.projects.contains { $0.id == id } == true }
+        for refused in ["p1", "p2", "p5", "p6", "p7"] { XCTAssertNotNil(phone.answer(to: refused) ?? nil, refused) }
+        XCTAssertEqual(phone.answer(to: "p3"), .some(nil))
+        XCTAssertEqual(phone.answer(to: "p4"), .some(nil), "the same one")
+        XCTAssertEqual(AereProjects.allOpen().count, count + 1)
+        XCTAssertEqual(AereProjects.project(id)?.name, "site")
+        // A chat may work in a folder it isn't shown, but that doesn't make it one for a project.
+        phone.ask(.newChat(id: "n1", chat: UUID(), folder: "~/.keys", agent: "claude", text: "Hello"))
+        phone.ask(.project(id: "p8", .add(folder: "~/.keys", name: "Keys", agent: "claude", id: UUID())))
+        _ = await waitUntil(timeout: 8) { phone.answer(to: "p8") != nil }
+        XCTAssertEqual(phone.answer(to: "n1"), .some(nil))
+        XCTAssertNotNil(phone.answer(to: "p8") ?? nil)
+        XCTAssertEqual(AereProjects.project(id)?.folders.map(\.path), [home.path + "/site"])
+        XCTAssertNotNil(AereProjects.project(space))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: home.path + "/new"))
+    }
+
     /// (iPhone, 2026-12-25) The buttons of a message in line: only of one that Aere still holds, and only of that one.
     func testThePhoneChangesWhatWaits() async throws {
         let (rig, controller, _, _, _, _) = try await machinesRig()

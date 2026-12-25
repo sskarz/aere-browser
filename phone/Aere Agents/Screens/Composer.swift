@@ -23,7 +23,7 @@ struct Composer: View {
     var body: some View {
         @Bindable var app = app
         let thread: (mac: UUID, project: UUID)? = if case .thread(let mac, let project) = box { (mac, project) } else { nil }
-        let to = app.addressee(in: box), link = thread.map { app.shown[$0.mac] } ?? app.addressedMac, options = app.options(in: box), folder = app.folder
+        let to = app.addressee(in: box), link = thread.map { app.shown[$0.mac] } ?? app.addressedMac, options = app.options(in: box), folder = app.folder(in: .new)
         let hint = thread == nil ? "Ask, or describe a job" : "What should it do?"
         let looks = link?.looksForAgents == true || app.shown.links.allSatisfy { !$0.isFresh && $0.trouble == nil }
         // On a phone on its side, over the keyboard, every point counts.
@@ -63,8 +63,8 @@ struct Composer: View {
 
 extension AppModel {
     /// With one Mac there is nothing to pick: all there is to know about it, then.
-    func ask(_ asks: Setup?) {
-        if asks == .mac, shown.links.count < 2 { if demo == nil { sheet = .macs } } else { setup = asks }
+    func ask(_ asks: Setup?, in box: MessageBox = .new) {
+        if asks == .mac, shown.links.count(where: { box == .new || $0.makesProjects }) < 2 { if demo == nil { sheet = .macs } } else { setup = asks }
     }
 
     func name(of to: Addressee?) -> String {
@@ -101,6 +101,7 @@ struct WhoMark: View {
 
 struct SendButton: View {
     let isOn: Bool
+    var name = "Send"
     var height = Floating.height
     let action: () -> Void
     var body: some View {
@@ -112,6 +113,6 @@ struct SendButton: View {
         .buttonStyle(.press)
         .disabled(!isOn)
         .animation(.fade, value: isOn)
-        .accessibilityLabel("Send")
+        .accessibilityLabel(name)
     }
 }

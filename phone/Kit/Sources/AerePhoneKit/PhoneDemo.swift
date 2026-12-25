@@ -28,6 +28,8 @@ public final class PhoneDemo: @unchecked Sendable {
     private var said: RemoteProjects?
     /// What the person did to them.
     private var names: [UUID: String] = [:]
+    /// Projects made here, the newest first.
+    private var made: [(id: UUID, name: String, folder: String, lead: UUID)] = []
     /// Threads that were started here, the newest first.
     private var threads: [(id: UUID, project: UUID)] = []
     private var resolved: Set<UUID> = []
@@ -193,7 +195,7 @@ public final class PhoneDemo: @unchecked Sendable {
             let threads = (new + threads).compactMap { $0 }
             return RemoteProject(id: id, name: name, icon: icon, folderLine: folder, needsYou: ([lead].compactMap { $0 } + threads).filter { $0.group == "needsYou" }.count, coordinator: lead, threads: threads)
         }
-        return RemoteProjects([
+        return RemoteProjects(made.map { project($0.id, $0.name, "stamp:star:plum", $0.folder, thread($0.lead, $0.name, minutes: 0)) } + [
             project(Self.project, "Field Notes", "stamp:leaf:moss", "field-notes, own copy per thread", thread(Self.lead, "Field Notes", minutes: 12),
                     [thread(Self.t4, "New photo grid", label: "t4", asks: "Asks: npm install sharp", minutes: 2), thread(Self.t3, "Fix the login test", label: "t3", rests: "review", minutes: 50)]),
             project(Self.bakery, "Bakery app", "stamp:heart:ochre", "bakery", thread(Self.bakeryLead, "Bakery app", asks: "How should orders be paid?", minutes: 9)),
@@ -202,7 +204,7 @@ public final class PhoneDemo: @unchecked Sendable {
             guard let state = streams[one.id]?.chat.state, var row = thread(one.id, state.title, minutes: 0) else { return nil }
             (row.agent, row.agentName, row.since) = (state.agent, state.agentName, one.since)
             return row
-        }, takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true, startsThreads: true)
+        }, takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true, startsThreads: true, makesProjects: true)
     }
 
     // MARK: Notes
@@ -321,9 +323,9 @@ public final class PhoneDemo: @unchecked Sendable {
                 plain.insert((chat, Date()), at: 0)
             }
             if let chat { resolved.remove(chat) }
-            let key = chat ?? [Self.project: Self.lead, Self.bakery: Self.bakeryLead][project] ?? Self.serverLead
+            let new = made.first { $0.id == project }, key = chat ?? new?.lead ?? [Self.project: Self.lead, Self.bakery: Self.bakeryLead][project] ?? Self.serverLead
             if streams[key] == nil {
-                streams[key] = RemoteStream(RemoteChat(id: key, project: project, revision: 1, state: RemoteChatState(title: "Home server", agent: "claude", agentName: "Claude Code", isCoordinator: true), entries: []))
+                streams[key] = RemoteStream(RemoteChat(id: key, project: project, revision: 1, state: RemoteChatState(title: new?.name ?? "Home server", agent: "claude", agentName: "Claude Code", isCoordinator: true), entries: []))
                 sayProjects()
             }
             say(text, kind: "user", with: files, in: key)
@@ -331,6 +333,11 @@ public final class PhoneDemo: @unchecked Sendable {
             if key == PhoneDemoKinds.chat { return write(in: key) }
             #endif
             work(in: key, step: "Reading your message", then: "Got it. This Mac is only here to look around with: on yours, an agent would start now.")
+        case .project(let press, .add(let folder, let name, _, _, let id)):
+            let id = id ?? UUID(), folder = (folder as NSString).lastPathComponent
+            if !made.contains(where: { $0.id == id }) { made.insert((id, name ?? folder, folder, UUID()), at: 0) }
+            done(press)
+            sayProjects()
         case .newChat(let press, let chat, let folder, let agent, let text, let setup, let files, let project):
             done(press)
             guard streams[chat] == nil else { return }

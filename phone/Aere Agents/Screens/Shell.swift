@@ -246,6 +246,7 @@ private struct PageView: View {
             case .newThread(_, let project): NewThreadScreen(link: link, project: project)
             case .chat(_, let project, let chat): ThreadScreen(link: link, project: project, chat: chat)
             case .usage(let mac): UsageScreen(mac: mac)
+            case .newProject: NewProjectScreen()
             }
         } else { GoneView(text: "That Mac isn\u{2019}t on this iPhone any more.") }
     }
@@ -254,7 +255,7 @@ private struct PageView: View {
 // MARK: - The buttons over them
 
 struct ShellAct: Identifiable, Equatable {
-    enum Kind { case side, back, macs, search, new, threads, newThread, find, pulls }
+    enum Kind { case side, back, macs, search, new, threads, newThread, newProject, find, pulls }
     let id: Kind
     let icon: PenIcon
     let name: String
@@ -277,7 +278,7 @@ extension AppModel {
         guard let page = path.last else {
             return switch tab {
             case .chats: [ShellAct(id: .macs, icon: .mac, name: "Your Macs")]
-            case .projects: [ShellAct(id: .search, icon: .search, name: "Search")]
+            case .projects: [ShellAct(id: .search, icon: .search, name: "Search")] + (shown.links.contains(where: \.makesProjects) ? [ShellAct(id: .newProject, icon: .plus, name: "New Project")] : [])
             case .needs: [new]
             }
         }
@@ -287,7 +288,7 @@ extension AppModel {
             // The first one.
             if threads.isEmpty { return thread(on: mac) }
             return [ShellAct(id: .threads, icon: .threads, name: "Threads", hasDot: threads.contains { $0.group == "needsYou" || $0.isUnseen == true })]
-        case .usage, .newThread: return beside
+        case .usage, .newThread, .newProject: return beside
         case .threads(let mac, _): return beside + [ShellAct(id: .find, icon: .search, name: "Search")] + thread(on: mac)
         case .chat(_, RemoteWire.noProject, _): return [new]
         case .chat(let mac, _, let chat):
@@ -305,6 +306,7 @@ extension AppModel {
         case .new: newChat()
         case .threads: if panel == nil { openThreads() } else { closePanel() }
         case .newThread: newThread()
+        case .newProject: newProject()
         case .find: searchesThreads.toggle()
         case .pulls: break
         }
