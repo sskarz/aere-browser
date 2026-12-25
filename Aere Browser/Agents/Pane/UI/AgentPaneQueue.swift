@@ -244,9 +244,9 @@ struct AgentPaneMessageQueue: Equatable {
     }
 
     /// Removes and returns everything (oldest first).
-    mutating func takeAll() -> [AgentPaneQueuedMessage] {
-        defer { items = [] }
-        return items
+    mutating func takeAll(where isWanted: (AgentPaneQueuedMessage) -> Bool = { _ in true }) -> [AgentPaneQueuedMessage] {
+        defer { items.removeAll(where: isWanted) }
+        return items.filter(isWanted)
     }
 
     /// Removes and returns the held messages that go after the turn (or every held one, `all`).

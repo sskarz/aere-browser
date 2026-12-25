@@ -1826,6 +1826,79 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(refused.entries.contains { if case .notice(let text, _) = $0.kind { text.contains("didn't switch to this chat's mode") } else { false } }, "\(refused.entries.map(\.kind))")
     }
 
+    /// (iPhone, 2026-12-25) What was written on the phone and didn't go is never in this Mac's box, and nothing done at this Mac loses it.
+    func testWhatThePhoneWroteWaitsForItsAgent() async throws {
+        let (rig, controller, window, _, coordinator, _) = try await machinesRig()
+        let panes = controller.agentPaneController
+        let phone = try await allowedPhone()
+        func live(_ key: UUID) -> AgentPaneChat? { panes.chats.first { $0.projectKey == key } }
+        func waiting(_ key: UUID) -> String? { live(key).flatMap { $0.hasFailed ? $0.unsentFromAfar.joined(separator: "\n\n") : nil } }
+        func said(_ key: UUID) -> [String] { live(key)?.entries.compactMap { if case .user(let text, _) = $0.kind { text } else { nil } } ?? [] }
+
+        // Two messages before the agent fails: the second one waits in the chat's own queue.
+        let key = UUID()
+        rig.launcher.holdsStart = true
+        rig.launcher.startErrorsByKind[.claude] = .timedOut("session/new")
+        phone.ask(.newChat(id: "n1", chat: key, folder: nil, agent: "claude", text: "Water the ferns", setup: nil))
+        phone.ask(.send(id: "s1", project: RemoteWire.noProject, chat: key, text: "And the moss"))
+        _ = await waitUntil(timeout: 8) { phone.answer(to: "s1") != nil }
+        XCTAssertEqual(phone.answer(to: "s1"), .some(nil))
+        rig.launcher.holdsStart = false
+        rig.launcher.clients.last?.releaseStart()
+        _ = await waitUntil(timeout: 8) { waiting(key) == "Water the ferns\n\nAnd the moss" }
+        XCTAssertEqual(waiting(key), "Water the ferns\n\nAnd the moss")
+
+        // Looked at here, and the pane put away: it is still there, and the box is empty.
+        let failed = try XCTUnwrap(live(key))
+        panes.select(failed)
+        window.layoutIfNeeded()
+        XCTAssertEqual(panes.view?.composer.string, "")
+        XCTAssertNotNil(failed.retryNoticeID)
+        panes.select(coordinator)
+        panes.select(failed)
+        XCTAssertTrue(live(key) === failed, "it doesn't give way like an empty new chat")
+        XCTAssertEqual(waiting(key), "Water the ferns\n\nAnd the moss")
+
+        // Try again here: the same chat for the phone.
+        rig.launcher.startErrorsByKind = [:]
+        panes.retryFailedChat()
+        _ = await waitUntil(timeout: 8) { live(key)?.phase == .ready && said(key).count == 1 }
+        XCTAssertEqual(said(key), ["Water the ferns\n\nAnd the moss"])
+        XCTAssertFalse(live(key) === failed)
+
+        // The same request once more, while its chat waits: it goes once.
+        let again = UUID()
+        rig.launcher.startErrorsByKind[.claude] = .timedOut("session/new")
+        phone.ask(.newChat(id: "n2", chat: again, folder: nil, agent: "claude", text: "Feed the cat", setup: nil))
+        _ = await waitUntil(timeout: 8) { waiting(again) == "Feed the cat" }
+        rig.launcher.startErrorsByKind = [:]
+        phone.ask(.newChat(id: "n3", chat: again, folder: nil, agent: "claude", text: "Feed the cat", setup: nil))
+        _ = await waitUntil(timeout: 8) { live(again)?.phase == .ready && !said(again).isEmpty }
+        XCTAssertEqual(said(again), ["Feed the cat"])
+
+        // A chat that slept, woken by the phone.
+        rig.launcher.historyByKind[.claude] = [AgentChatSessionSummary(id: "old-trip", title: "", cwd: nil, updatedAt: nil)]
+        var trip = AgentPaneLastChat(kind: .claude, sessionID: "old-trip", cwd: nil, title: "A weekend in Porto")
+        trip.profileID = controller.currentSpace.profileID
+        trip.savedAt = Date(timeIntervalSinceNow: -86_400)
+        AgentPaneRecentChats.record(trip)
+        rig.launcher.startErrorsByKind[.claude] = .timedOut("session/load")
+        phone.ask(.send(id: "s2", project: RemoteWire.noProject, chat: trip.wireKey, text: "Which train?"))
+        _ = await waitUntil(timeout: 8) { waiting(trip.wireKey) == "Which train?" }
+        XCTAssertEqual(waiting(trip.wireKey), "Which train?")
+        XCTAssertNil(live(trip.wireKey)?.unsentText, "not for this Mac's box")
+
+        // What is typed here stays here.
+        let asleep = try XCTUnwrap(live(trip.wireKey))
+        panes.select(asleep)
+        panes.view?.composer.string = "typed at the Mac"
+        rig.launcher.startErrorsByKind = [:]
+        phone.ask(.send(id: "s3", project: RemoteWire.noProject, chat: trip.wireKey, text: "The early one"))
+        _ = await waitUntil(timeout: 8) { live(trip.wireKey)?.phase == .ready && !said(trip.wireKey).isEmpty }
+        XCTAssertEqual(said(trip.wireKey).last, "Which train?\n\nThe early one")
+        XCTAssertEqual(panes.view?.composer.string, "typed at the Mac")
+    }
+
     /// (iPhone, 2026-12-24) A turn that went wrong left its project "idle" on the phone, as if the work were done.
     func testATurnThatWentWrongWaitsForThePersonOnThePhone() async throws {
         let (_, controller, _, space, coordinator, _) = try await machinesRig()
