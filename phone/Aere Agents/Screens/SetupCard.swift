@@ -119,7 +119,8 @@ struct WhereLine: View {
                 }
                 .foregroundStyle(link.isOn ? Color.ink : .inkSoft)
                 .accessibilityLabel("On \(link.name)\(link.isOn ? "" : link.trouble == nil ? ", connecting" : ", away")")
-                // The Mac and the folder share the room: with a long Mac name "fern" was only "f".
+                // A long name shares the room with the folder's: "fern" was only "f". A short one stays whole.
+                .layoutPriority(link.name.count > 12 ? 0 : 1)
                 if folder != nil || (isNew && link.takesPicks) {
                     part(isNew ? .folder : .again, hint: isNew ? "Picks the folder it works in" : "Offers a new chat here") {
                         PenMark(.folder, side: 16, weight: 2.4)
