@@ -219,8 +219,6 @@ Refs from before are stale and the error says why.
   or a password field turned into text before the script ran.
 - `run` under a page's CSP: tested only not to hang; WebKit may refuse the eval.
 - Frame offsets ignore CSS transforms on iframes, and nested scrolling frames are only as right as each parent's reported box.
-- Not examined: a child frame that navigates while the engine is put into it. `childSnapshots` checks the frame's origin first; the
-  call then reaches whatever document the frame holds by then.
 - What is under a form that shadows its own members may lose its roles (#1460). Nothing deeper than 1,200 levels is read (#1461).
 - `wait quiet` can answer though the page never went quiet. A value a script sets inside shadow DOM doesn't end the speculative snapshot.
 - Not tested: real keys while the person is working in Aere (the test host is inactive), a script click on a file field without a label.

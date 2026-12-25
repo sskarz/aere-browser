@@ -6740,3 +6740,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** Clearing covers both profiles, also in backups. Other profiles keep theirs.
 - **Verification:** `testClearingHistoryTakesThePagesAgentsVisited`.
 - **Lesson:** A hidden profile has no window to clear it from: every "clear" must name it.
+
+### 2443. A frame that went on to another site was read as the old one (2026-12-24)
+- **Area:** Agent driver, frames the person didn't allow
+- **Symptom:** Found by reading, never seen: a read could return the text of a frame from a site that isn't allowed.
+- **Root Cause:** The driver checked the origin in the frame's hello, then called into the frame. WebKit runs the call in whatever document the frame holds by then.
+- **Files / Symbols:** `AgentDriver.callAgent`.
+- **Fix / Mitigation:** For an allowed child frame the script itself compares `self.origin` with the allowed ones before anything else, and answers that the frame has gone.
+- **Verification:** `testAFrameThatWentOnToAnotherSiteIsNotReadAsTheOldOne`.
+- **Lesson:** Check where a call lands in the call itself, not beside it.
