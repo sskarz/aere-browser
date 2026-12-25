@@ -634,10 +634,12 @@ extension AgentPaneE2ETests {
         _ = await paneWaitTurn(controller)
         paneClick(try paneFind("aere.agentPane.newChat", in: window), in: window)
         let titles = { self.paneRecentRows(controller).map(\.item.title) }
-        _ = await waitUntil(timeout: 5) { titles().count == 2 }
-        XCTAssertEqual(titles(), ["Plan my trip", "Home notes"])
-
         let panes = controller.agentPaneController
+        // (Recent is there before the box's agent.)
+        _ = await waitUntil(timeout: 5) { titles().count == 2 && panes.chat?.isNewChat == true }
+        XCTAssertEqual(titles(), ["Plan my trip", "Home notes"])
+        XCTAssertEqual(panes.chat?.profileID, home.profileID)
+
         window.makeFirstResponder(nil)
         controller.switchToSpace(work.space.id)
         XCTAssertEqual(titles(), ["Work plan"], "neither the open chat nor the saved ones of the other profile")
