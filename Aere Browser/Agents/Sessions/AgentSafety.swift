@@ -68,14 +68,11 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
 
     static func isRunAllowed(for session: AgentSessionID) -> Bool { shared?.runAllowed.contains(session) == true }
 
-    static func setStrictMode(_ on: Bool, for session: AgentSessionID) async {
-        guard let safety = shared, let context = AgentSessionDirectory.session(session) else { return }
-        await safety.setStrictMode(on, for: context)
-    }
-
     // MARK: State
 
     let grants = AgentGrants()
+    /// Sessions whose Strict mode is being switched.
+    private var strictStarts: [AgentSessionID: Task<Void, Never>] = [:]
     let presenter = AgentGrantPresenter()
     let strict = AgentStrictMode()
     /// Origins a session's own navigation call just opened (same-origin redirects and the load itself pass the gate for
@@ -312,6 +309,18 @@ final class AgentSafety: AgentSafetyChecking, AgentPolicyReading, AgentGrantEdit
     func setStrictMode(_ on: Bool, for session: any AgentSessionContext) async {
         await grants.ensureFolderLoaded()
         await strict.setEnabled(on, session: session, grantedOrigins: grants.strictOrigins(session: session))
+    }
+
+    /// Before a session's next step: the switch in Settings (`AereSettings.agentsStrict`), on or off since the last one.
+    func followStrictSetting(_ session: any AgentSessionContext) async {
+        // (Two steps at once: the second waits for the first one's list.)
+        if let running = strictStarts[session.id] { await running.value }
+        let on = AereSettings.shared.agentsStrict
+        guard on ? !strict.isReady(session.id) : strict.isEnabled(session.id) else { return }
+        let start = Task { await setStrictMode(on, for: session) }
+        strictStarts[session.id] = start
+        await start.value
+        if strictStarts[session.id] == start { strictStarts[session.id] = nil }
     }
 
     func userTyped(_ url: URL, in tab: WebKitTab) {

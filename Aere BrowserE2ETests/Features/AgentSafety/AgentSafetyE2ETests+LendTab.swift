@@ -268,7 +268,9 @@ extension AgentSafetyE2ETests {
     func testTakingATabBackDropsItsGrantsAndStrictList() async throws {
         _ = realRig()
         let session = try await openAgentSession()
-        await AgentSafety.setStrictMode(true, for: session.id)
+        AereSettings.shared.setAgentsStrict(true)
+        defer { AereSettings.shared.setAgentsStrict(false) }
+        await safety.followStrictSetting(session)
         let tab = try await personsTab()
         try await AgentSessionManager.shared.lend(tab, to: session)
         XCTAssertNotNil(safety.grants.coverage(origin: originA, needed: .read, session: session, lentTab: tab.id))
