@@ -440,7 +440,7 @@ final class AgentPaneMediaDesk {
     /// anything. None that fetches another address for you, and none that shows how often a picture was seen (Unsplash,
     /// Pexels, Imgur): with many pictures to choose from, a count says which one was chosen.
     nonisolated static let openHosts: Set<String> = [
-        "upload.wikimedia.org", "m.media-amazon.com", "images-na.ssl-images-amazon.com", "images-eu.ssl-images-amazon.com",
+        "upload.wikimedia.org", "thumb.wikimedia.org", "m.media-amazon.com", "images-na.ssl-images-amazon.com", "images-eu.ssl-images-amazon.com",
         "i.ytimg.com", "img.youtube.com", "raw.githubusercontent.com", "user-images.githubusercontent.com",
         "avatars.githubusercontent.com", "i.redd.it", "pbs.twimg.com", "lh3.googleusercontent.com", "encrypted-tbn0.gstatic.com",
         "encrypted-tbn1.gstatic.com", "encrypted-tbn2.gstatic.com", "encrypted-tbn3.gstatic.com", "is1-ssl.mzstatic.com",
@@ -462,7 +462,11 @@ final class AgentPaneMediaDesk {
     private var askedOfSites = 0
 
     /// What is counted together. (A site has as many hosts as it likes.)
-    private nonisolated static func place(of url: URL) -> String? { isOpen(url) ? url.host()?.lowercased() : site(url) }
+    private nonisolated static func place(of url: URL) -> String? {
+        guard isOpen(url), let host = url.host()?.lowercased() else { return site(url) }
+        // (Wikimedia's two are one.)
+        return host == "thumb.wikimedia.org" ? "upload.wikimedia.org" : host
+    }
 
     private func hasRoom(for url: URL) -> Bool {
         let isOpen = Self.isOpen(url), address = url.absoluteString

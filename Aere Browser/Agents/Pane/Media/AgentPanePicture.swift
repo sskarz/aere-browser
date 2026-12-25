@@ -63,11 +63,29 @@ nonisolated final class AgentPanePicture: @unchecked Sendable {
         return turned ? NSSize(width: height, height: width) : NSSize(width: width, height: height)
     }
 
+    /// A drawing as a png file of its own, big and on white, as Quick Look has it. Nil: it can't be drawn.
+    @concurrent static func large(_ file: URL) async -> URL? {
+        guard let picture = await read(file, .svg, atMost: 2400) else { return nil }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(AgentPaneMediaPlayer.folderPrefix + UUID().uuidString, isDirectory: true)
+        let page = CGRect(x: 0, y: 0, width: picture.image.width, height: picture.image.height), out = folder.appendingPathComponent("picture.png")
+        guard let context = CGContext(data: nil, width: picture.image.width, height: picture.image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(page)
+        context.draw(picture.image, in: page)
+        guard let image = context.makeImage(), let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]),
+              (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil,
+              (try? data.write(to: out)) != nil else { return nil }
+        return out
+    }
+
+    static func forget(_ large: URL?) { if let large { try? FileManager.default.removeItem(at: large.deletingLastPathComponent()) } }
+
     private static func vector(_ file: URL, atMost pixels: CGFloat) -> AgentPanePicture? {
         guard let bytes = (try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? Int, bytes <= AgentPaneMediaDesk.maxVectorBytes,
               let data = try? Data(contentsOf: file), AgentPaneVectorCheck.isFine(data),
               let drawing = NSImage(data: data), drawing.size.width >= 1, drawing.size.height >= 1, drawing.size.width.isFinite, drawing.size.height.isFinite else { return nil }
-        let scale = min(pixels > maxPixels ? 4 : 2, pixels / max(drawing.size.width, drawing.size.height))
+        let scale = min(pixels > maxPixels ? 16 : 2, pixels / max(drawing.size.width, drawing.size.height))
         let width = Int((drawing.size.width * scale).rounded(.up)), height = Int((drawing.size.height * scale).rounded(.up))
         guard let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }

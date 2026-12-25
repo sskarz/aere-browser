@@ -377,7 +377,7 @@ final class AgentPaneMediaUnitTests: AereUnitTestCase {
     }
 
     func testOpenHostsNeitherFetchForOthersNorCount() {
-        for address in ["https://m.media-amazon.com/images/I/1.jpg", "https://encrypted-tbn0.gstatic.com/images?q=tbn:x"] {
+        for address in ["https://m.media-amazon.com/images/I/1.jpg", "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e6/a.jpg/250px-a.jpg", "https://encrypted-tbn0.gstatic.com/images?q=tbn:x"] {
             XCTAssertTrue(AgentPaneMediaDesk.isOpen(URL(string: address)!), address)
         }
         for address in ["https://camo.githubusercontent.com/x", "https://i0.wp.com/a.example/b.png", "https://wsrv.nl/?url=a", "https://images.unsplash.com/a", "https://i.imgur.com/a.png",
@@ -578,6 +578,32 @@ final class AgentPaneMediaUnitTests: AereUnitTestCase {
             XCTAssertFalse(isFine(unwanted), unwanted)
         }
         XCTAssertFalse(isFine(String(repeating: "<g>", count: 400) + String(repeating: "</g>", count: 400)))
+    }
+
+    /// WebKit keeps the wheel to itself, and the chat stood still under a playing video.
+    func testTheWheelOverAPlayerScrollsTheChat() throws {
+        final class Chat: NSView {
+            var scrolls = 0
+            override func scrollWheel(with event: NSEvent) { scrolls += 1 }
+        }
+        let chat = Chat(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        let player = AgentPaneMediaPlayer(folder.appendingPathComponent("none.mp4"), type: .mp4, dark: false)
+        chat.addSubview(player)
+        let page = try XCTUnwrap(player.subviews.first)
+        let wheel = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -40, wheel2: 0, wheel3: 0).flatMap(NSEvent.init(cgEvent:)))
+        page.scrollWheel(with: wheel)
+        XCTAssertEqual(chat.scrolls, 1)
+    }
+
+    func testASmallDrawingOpensLarge() async throws {
+        let file = folder.appendingPathComponent("boat.svg")
+        try Data(#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><circle cx="50" cy="50" r="40"/></svg>"#.utf8).write(to: file)
+        let made = await AgentPanePicture.large(file), large = try XCTUnwrap(made)
+        XCTAssertEqual(AgentPanePicture.size(of: large), NSSize(width: 2400, height: 1200))
+        AgentPanePicture.forget(large)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: large.deletingLastPathComponent().path))
+        let none = await AgentPanePicture.large(folder.appendingPathComponent("none.svg"))
+        XCTAssertNil(none)
     }
 
     func testThePlayersPageHoldsOnlyThePlayer() {

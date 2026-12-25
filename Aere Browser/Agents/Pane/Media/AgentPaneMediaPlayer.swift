@@ -11,6 +11,11 @@ import AereAgentKit
 import AppKit
 import WebKit
 
+/// There is nothing to scroll in the player's page, and WebKit keeps the wheel to itself all the same.
+private final class ScrollsTheChat: WKWebView {
+    override func scrollWheel(with event: NSEvent) { superview?.scrollWheel(with: event) }
+}
+
 final class AgentPaneMediaPlayer: NSView, WKNavigationDelegate {
     private static weak var playing: AgentPaneMediaPlayer?
 
@@ -30,7 +35,7 @@ final class AgentPaneMediaPlayer: NSView, WKNavigationDelegate {
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         configuration.mediaTypesRequiringUserActionForPlayback = []
         configuration.preferences.isElementFullscreenEnabled = type.kind == .video
-        page = WKWebView(frame: .zero, configuration: configuration)
+        page = ScrollsTheChat(frame: .zero, configuration: configuration)
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = 12

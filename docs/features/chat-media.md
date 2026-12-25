@@ -42,9 +42,9 @@ A plan to approve shows its text as written, with no media.
 
 ## On screen
 
-One picture stands alone, at most 520 by 400 points and never blown up. Several stand in rows of one height. A picture is looked for when it is within a screen and a half of what the person sees; its row settles (`unfolding`) and keeps the reader's place (`remeasure`). Only what isn't there (404, 410, no such file) and a broken file have their name struck out. What is there but can't be shown is a plain line: a press opens its address, or shows the file in the Finder. What couldn't be reached or took too long is tried again by a press. A click opens Quick Look; the menu has Copy, Save As…, Open in New Tab, Show in Finder. A picture that moves plays while it is seen, and stands still with Reduce Motion.
+One picture stands alone, at most 520 by 400 points and never blown up. Several stand in rows of one height. A picture is looked for when it is within a screen and a half of what the person sees; its row settles (`unfolding`) and keeps the reader's place (`remeasure`). Only what isn't there (404, 410, no such file) and a broken file have their name struck out. What is there but can't be shown is a plain line: a press opens its address, or shows the file in the Finder. What couldn't be reached or took too long is tried again by a press. A click opens Quick Look (an SVG as a big picture on white, because Quick Look shows the file no larger than it says it is); the menu has Copy, Save As…, Open in New Tab, Show in Finder. A picture that moves plays while it is seen, and stands still with Reduce Motion.
 
-A video or sound plays in its tile in WebKit's own player (`AgentPaneMediaPlayer`): a page without scripts that may load only media, with its own store. One plays at a time, and it stops when its row goes, is folded, or the pane closes.
+A video or sound plays in its tile in WebKit's own player (`AgentPaneMediaPlayer`): a page without scripts that may load only media, with its own store. One plays at a time, and it stops when its row goes, is folded, or the pane closes. The wheel over it scrolls the chat.
 
 ## On the iPhone
 
@@ -69,4 +69,5 @@ One line in the instructions of Aere's MCP server for its own chats (`AgentMCPSe
 - A WebM has no first picture before it is played (macOS makes none).
 - Another Mac's chat (Your Machines): the bytes don't travel there yet. It shows the name; a web picture opens as a link. The wire is the iPhone's, so only the asking side is missing.
 - On the iPhone a video on the web that sends on to another address is asked for there by WebKit, as on the Mac.
-- Pictures an agent writes as HTML (`<img>`).
+- Media an agent writes as HTML (`<img>`, `<audio>`, `<video>`): it shows as text. OpenCode's free model did that for a sound and a video (2026-12-25), the others write Markdown.
+- An answer from before a file was written again shows the old picture until the chat is opened again, then the new one: only the path is kept.

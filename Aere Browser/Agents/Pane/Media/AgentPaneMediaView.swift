@@ -296,8 +296,23 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
 
     private var file: URL? { if case .file(let url, _) = found { url } else { nil } }
 
+    /// A drawing as a big picture: Quick Look shows the file itself as small as it says it is.
+    private var large: URL?
+
     private func look() {
-        guard file != nil, let panel = QLPreviewPanel.shared() else { return }
+        guard large == nil, case .file(let file, .svg) = found else { return showPanel() }
+        Task { [weak self] in
+            let large = await AgentPanePicture.large(file)
+            guard let self else { return AgentPanePicture.forget(large) }
+            self.large = large
+            self.showPanel()
+        }
+    }
+
+    isolated deinit { AgentPanePicture.forget(large) }
+
+    private func showPanel() {
+        guard file != nil, window != nil, let panel = QLPreviewPanel.shared() else { return }
         window?.makeFirstResponder(self)
         if panel.isVisible { panel.orderOut(nil) } else { panel.makeKeyAndOrderFront(nil) }
     }
@@ -318,7 +333,7 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
     func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { file == nil ? 0 : 1 }
 
     func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
-        file.map { AgentPaneQuickLookItem($0, title: name) }
+        (large ?? file).map { AgentPaneQuickLookItem($0, title: name) }
     }
 
     func previewPanel(_ panel: QLPreviewPanel!, sourceFrameOnScreenFor item: (any QLPreviewItem)!) -> NSRect {
