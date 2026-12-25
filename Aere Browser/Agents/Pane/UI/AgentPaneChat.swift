@@ -492,6 +492,8 @@ final class AgentPaneChat {
     private var usageBeforeWake = AgentChatUsage()
     /// (Chat redesign) Files waiting to go with the next message, and the copies of sent ones (removed on close).
     let attachments = AgentPaneAttachmentStore()
+    /// (Media in chats) The pictures, videos and sounds of its answers and steps.
+    private(set) lazy var media = AgentPaneMediaDesk(chat: self)
     /// A setting change in flight (its menu row shows it; a second change waits for the answer).
     private(set) var changingOption: String?
     private var appliedRememberedOptions = false
@@ -3557,7 +3559,7 @@ final class AgentPaneChat {
             // (Project Spaces, step 1) The agent replays the transcript the chat already shows: only its settings,
             // commands, the end of the replay and a failure count.
             switch event {
-            case .messageChunk, .messageEnded, .userMessageChunk, .thoughtChunk, .toolCall, .toolCallUpdate, .plan, .asked, .turnEnded: return
+            case .messageChunk, .media, .messageEnded, .userMessageChunk, .thoughtChunk, .toolCall, .toolCallUpdate, .plan, .asked, .turnEnded: return
             case .permissionRequest(let request):
                 if let client { Task { await client.respond(to: request.id, with: .cancelled) } }
                 return
@@ -3566,7 +3568,7 @@ final class AgentPaneChat {
         }
         if onSettled != nil, phase == .running {
             switch event {
-            case .messageChunk, .thoughtChunk, .toolCall, .toolCallUpdate, .plan, .permissionRequest, .asked: settleMessage(arrived: true)
+            case .messageChunk, .media, .thoughtChunk, .toolCall, .toolCallUpdate, .plan, .permissionRequest, .asked: settleMessage(arrived: true)
             default: break
             }
         }
@@ -3578,6 +3580,8 @@ final class AgentPaneChat {
             let gap = gapBeforeNextMessage
             replyIsWhole = false
             receiveReply(gap + Self.displayText(raw))
+        case .media(let made):
+            show(made)
         case .messageEnded:
             replyIsWhole = true
             guard answeredWhileWriting else { break }
@@ -3622,11 +3626,11 @@ final class AgentPaneChat {
                 if room > 0 { activity.thought += text.utf16.count <= room ? text : String(text.prefix(room)) }
             }
         case .toolCall(let raw):
-            let call = Self.bounded(raw)
+            let call = media.kept(Self.bounded(raw))
             // (Thread safety PR 2) Which files a project thread changed (only watched, nothing is stopped).
             if projectSpaceID != nil, !isCoordinator, !isReplayingHistory { ProjectThreadEdits.note(call, of: self) }
             if cardedCalls.contains(call.id) { return }
-            defer { claimAwaitingCards(); queueSawStep(call) }
+            defer { claimAwaitingCards(); queueSawStep(call); showWhatItMade(call) }
             // (2026-12-14) The same step sent again after the agent wrote more: updated where it is, not copied.
             if updateEarlierTool(call) { return }
             updateActivity { activity in
@@ -3638,11 +3642,11 @@ final class AgentPaneChat {
                 }
             }
         case .toolCallUpdate(let raw):
-            let call = Self.bounded(raw)
+            let call = media.kept(Self.bounded(raw))
             // (Thread safety PR 2) Which files a project thread changed (only watched, nothing is stopped).
             if projectSpaceID != nil, !isCoordinator, !isReplayingHistory { ProjectThreadEdits.note(call, of: self) }
             if cardedCalls.contains(call.id) { return }
-            defer { claimAwaitingCards(); queueSawStep(call) }
+            defer { claimAwaitingCards(); queueSawStep(call); showWhatItMade(call) }
             // (2026-12-14) A step that finishes after the agent already wrote more (Antigravity does) is updated where it
             // is, in its own row: it used to start a new row with a copy of the step, and its first copy spun forever.
             if updateEarlierTool(call) { return }
@@ -3786,6 +3790,23 @@ final class AgentPaneChat {
         }
     }
 
+    /// (Media in chats) A picture, video or sound in the answer, on a line of its own.
+    private func show(_ made: AgentChatMedia) {
+        guard let picture = media.markdown(for: made) else { return }
+        chunkCount += 1
+        queueSawAnswer()
+        finishActivity()
+        receiveReply("\n\n" + picture + "\n\n")
+    }
+
+    /// What a step that makes pictures made stands in the answer too, not only in the step.
+    private func showWhatItMade(_ update: AgentChatToolCall) {
+        guard !update.media.isEmpty, update.status == .completed else { return }
+        let title = update.title.isEmpty ? media.title(ofStep: update.id) : update.title
+        guard AgentPaneMediaDesk.makesMedia(title), media.showsOnce(update.id) else { return }
+        update.media.forEach(show)
+    }
+
     /// Folds a tool call update into the call it updates.
     static func merge(_ call: AgentChatToolCall, into merged: inout AgentChatToolCall) {
         merged.status = call.status
@@ -3796,6 +3817,7 @@ final class AgentPaneChat {
         if !call.paths.isEmpty { merged.paths = call.paths }
         if call.summary != nil { merged.summary = call.summary }
         if call.plan != nil { merged.plan = call.plan }
+        if !call.media.isEmpty { merged.media = call.media }
         if merged.kind.isEmpty || merged.kind == "other", !call.kind.isEmpty { merged.kind = call.kind }
     }
 
@@ -4004,7 +4026,7 @@ final class AgentPaneChat {
 
     /// (#1740) The agent's answer as it may be drawn: bidi embedding / override / isolate controls (which can make a
     /// line read backwards or hide what follows), other format characters except the joiners emoji need, and control
-    /// characters other than line breaks and tabs are dropped. Markdown is drawn by `AgentPaneMarkdownView` (no HTML, no images, web and mail links only).
+    /// characters other than line breaks and tabs are dropped. Markdown is drawn by `AgentPaneMarkdownView` (no HTML, web and mail links only; pictures by `AgentPaneMediaDesk`'s rules).
     static func displayText(_ text: String) -> String {
         guard text.unicodeScalars.contains(where: { !isAllowedInReply($0) }) else { return text }
         var out = String.UnicodeScalarView()

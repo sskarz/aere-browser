@@ -410,7 +410,7 @@ final class HostChat {
             let wasBusy = isBusy
             letGo()
             if turnStartedAt == nil, wasBusy { say(problem: failure ?? "") }
-        case .plan, .commands, .usage, .userMessageChunk, .historyLoaded, .steerRead, .forkedSession: break
+        case .plan, .media, .commands, .usage, .userMessageChunk, .historyLoaded, .steerRead, .forkedSession: break
         }
         changed()
     }

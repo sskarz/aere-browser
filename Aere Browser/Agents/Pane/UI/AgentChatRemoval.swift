@@ -314,6 +314,7 @@ enum AgentChatRemoval {
             AgentPaneClosedChats.remove(session.id)
             AgentPaneDrafts.forgetClosed(session.id, kind: session.kind)
         }
+        AgentPaneMediaDesk.forget(gone.map { ArtifactCards.chatKey($0.kind, sessionID: $0.id) })
         // An agent that said since launch that it can't isn't started for nothing.
         let requests = gone.filter { !(heardFrom.contains($0.kind) && deletesSessions($0.kind) == false) }
             .map { AgentDeleteQueue.Request(kind: $0.kind, sessionID: $0.id, profileID: profileID) }

@@ -452,6 +452,8 @@ public actor CodexAppServerClient: AgentChatClient {
                     continuation.yield(.messageChunk(followsReply ? "\n\n" + text : text))
                     followsReply = true
                 }
+            case "imageGeneration":
+                if let media = AgentChatMedia.codexItem(item) { continuation.yield(.media(media)) }
             default:
                 break
             }
@@ -1131,6 +1133,7 @@ public actor CodexAppServerClient: AgentChatClient {
             guard let item = params["item"] as? [String: Any] else { return }
             if let call = tool(from: item, finished: true) {
                 continuation.yield(.toolCallUpdate(call))
+                if item["type"] as? String == "imageGeneration", let media = AgentChatMedia.codexItem(item) { continuation.yield(.media(media)) }
             } else if let asked = AgentChatAsked(codexItem: item) {
                 // Questions for the person that this turn doesn't wait for.
                 streamedMessages.remove(asked.id)
@@ -1264,6 +1267,7 @@ public actor CodexAppServerClient: AgentChatClient {
             if let result = item["result"] as? [String: Any] {
                 let texts = (result["content"] as? [[String: Any]] ?? []).compactMap { ($0["type"] as? String) == "text" ? $0["text"] as? String : nil }
                 if !texts.isEmpty { call.output = String(texts.joined(separator: "\n").prefix(16 * 1024)) }
+                call.media = AgentChatMedia.blocks(result["content"] as? [Any] ?? [])
             } else if let error = item["error"] as? [String: Any], let message = error["message"] as? String {
                 call.output = AgentChatText.line(message)
             }
@@ -1297,7 +1301,20 @@ public actor CodexAppServerClient: AgentChatClient {
             call.title = AgentChatText.line((item["tool"] as? String) ?? "Tool")
             call.kind = "other"
             call.detail = AgentChatText.compactJSON(item["arguments"], limit: 4096)
+            call.media = AgentChatMedia.blocks(item["contentItems"] as? [Any] ?? [])
             call.status = Self.status(item["status"] as? String)
+        case "imageGeneration":
+            // (The picture itself goes into the answer: `.media`.)
+            call.title = "Make a picture"
+            call.detail = (item["revisedPrompt"] as? String).map { String($0.prefix(AgentChatToolCall.maxDetailCharacters)) }
+            call.kind = "other"
+            call.status = item["failure"] is [String: Any] ? .failed : finished ? .completed : .inProgress
+        case "imageView":
+            call.title = AgentChatText.line("Look at " + (((item["path"] as? String) ?? "a picture") as NSString).lastPathComponent)
+            call.kind = "read"
+            call.paths = (item["path"] as? String).map { [String($0.prefix(1024))] } ?? []
+            call.media = AgentChatMedia.codexItem(item).map { [$0] } ?? []
+            call.status = finished ? .completed : .inProgress
         default:
             return nil  // user / agent messages, reasoning, plans, … have their own events
         }

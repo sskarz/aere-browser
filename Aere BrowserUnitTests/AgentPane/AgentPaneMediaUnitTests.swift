@@ -1,0 +1,303 @@
+//
+//  AgentPaneMediaUnitTests.swift
+//  Aere BrowserUnitTests
+//
+//  (Media in chats, 2026-12-25) Pictures, videos and sounds in chats: how they are found in an answer, which of them may load
+//  by themselves, and what agents hand over (docs/features/chat-media.md).
+//
+
+import AppKit
+import XCTest
+@testable import AereAgentKit
+@testable import Aere_Browser
+
+@MainActor
+final class AgentPaneMediaUnitTests: AereUnitTestCase {
+    /// A picture of 2 by 1 pixels.
+    private let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAC0lEQVR42mNgQAcAABIAAeRVjecAAAAASUVORK5CYII=")!
+    private var folder: URL!
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("chat-media-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    override func tearDown() { try? FileManager.default.removeItem(at: folder) }
+
+    private func makeChat(in place: URL? = nil) -> AgentPaneChat {
+        let choice = AgentPaneAgentChoice(kind: .codex, displayName: "Codex", isAvailable: true, unavailableReason: nil, models: [])
+        let chat = AgentPaneChat(choice: choice, workplace: .sameFolder(place ?? folder))
+        let kept = AgentPaneMediaDesk.folder(of: chat.projectKey)
+        addTeardownBlock { MainActor.assumeIsolated { chat.close(); try? FileManager.default.removeItem(at: kept) } }
+        return chat
+    }
+
+    private func pieces(_ markdown: String) -> [AgentPaneMediaText.Piece] { AgentPaneMediaText.pieces(AgentPaneMarkdownParser.parse(markdown)) }
+
+    private func item(_ target: String, _ words: String = "", link: String? = nil) -> AgentPaneMediaItem { AgentPaneMediaItem(target: target, words: words, link: link) }
+
+    // MARK: In the text
+
+    func testAPictureStandsUnderTheTextItWasWrittenIn() {
+        XCTAssertEqual(pieces("Here it is:\n\n![The keyboard](https://a.example/k.png \"MX\")\n\nNice."),
+                       [.block(.paragraph("Here it is:")), .media([item("https://a.example/k.png", "The keyboard")]), .block(.paragraph("Nice."))])
+        XCTAssertEqual(pieces("See ![a](/tmp/a (1).png) and ![b](<~/My Pictures/b.jpg>) here"),
+                       [.block(.paragraph("See and here")), .media([item("/tmp/a (1).png", "a"), item("~/My Pictures/b.jpg", "b")])])
+        XCTAssertEqual(pieces("[![Watch](https://i.ytimg.com/vi/x/0.jpg)](https://youtu.be/x)"),
+                       [.media([item("https://i.ytimg.com/vi/x/0.jpg", "Watch", link: "https://youtu.be/x")])])
+    }
+
+    func testAListIsCutWhereItsPictureStandsAndATableKeepsTheWords() {
+        let list = pieces("- one ![1](a.png)\n- two\n- ![3](c.png)")
+        XCTAssertEqual(list.count, 4)
+        XCTAssertEqual(list[1], .media([item("a.png", "1")]))
+        XCTAssertEqual(list[3], .media([item("c.png", "3")]))
+        let table = pieces("| Name | Look |\n|---|---|\n| K | ![photo](k.png) |")
+        guard case .block(.table(_, let rows, _)) = table.first else { return XCTFail("\(table)") }
+        XCTAssertEqual(rows, [["K", "photo"]])
+        XCTAssertEqual(table.last, .media([item("k.png", "photo")]))
+    }
+
+    func testCodeEscapesAndHalfWrittenOnesStayText() {
+        for text in ["`![a](b.png)`", "\\![a](b.png)", "![a]", "![a](", "wow![", "![a] (b.png)"] {
+            XCTAssertFalse(pieces(text).contains { if case .media = $0 { true } else { false } }, text)
+        }
+        XCTAssertEqual(pieces("```\n![a](b.png)\n```"), [.block(.code(language: "", text: "![a](b.png)"))])
+    }
+
+    func testALongLineOfOpenersIsReadQuickly() {
+        let start = Date()
+        _ = pieces(String(repeating: "![", count: 60_000))
+        _ = pieces(String(repeating: "![a](", count: 30_000))
+        XCTAssertLessThan(Date().timeIntervalSince(start), 3)
+    }
+
+    func testAPictureWaitsWhileItsAddressIsStillComing() {
+        for text in ["Look: ![The k", "Look: ![The keyboard]", "Look: ![The keyboard](https://a.exam", "Look: [![The keyboard](https://a.example/k.png)", "Look: [![x](https://a.example/k.png)](https://b"] {
+            XCTAssertEqual(AgentPaneStreamingMarkdown.settled(text).trimmingCharacters(in: .whitespaces), "Look:", text)
+        }
+        for text in ["Look: ![k](https://a.example/k.png)", "Look: [![x](https://a.example/k.png)](https://b.example)", "Look: [the docs](https://a.example)"] {
+            XCTAssertEqual(AgentPaneStreamingMarkdown.settled(text), text)
+        }
+    }
+
+    // MARK: What agents hand over
+
+    func testContentBlocksOfEveryKindAreRead() {
+        let data = png.base64EncodedString()
+        XCTAssertEqual(AgentChatMedia.block(["type": "image", "data": data, "mimeType": "image/jpeg"]), AgentChatMedia(source: .data(png), type: .png), "the bytes count, not the label")
+        XCTAssertEqual(AgentChatMedia.block(["type": "resource_link", "uri": "file:///tmp/a%20b.mp4", "name": "Clip"]), AgentChatMedia(source: .file("/tmp/a b.mp4"), type: .mp4, name: "Clip"))
+        XCTAssertEqual(AgentChatMedia.block(["type": "resource", "resource": ["uri": "x:/a.png", "blob": data]])?.source, .data(png))
+        XCTAssertNil(AgentChatMedia.block(["type": "resource_link", "uri": "file:///tmp/notes.txt"]))
+        XCTAssertNil(AgentChatMedia.block(["type": "resource_link", "uri": "javascript:alert(1)", "mimeType": "image/png"]))
+        XCTAssertNil(AgentChatMedia.block(["type": "text", "text": "hi"]))
+        XCTAssertEqual(AgentChatMedia.codexItem(["type": "imageGeneration", "result": data, "revisedPrompt": "a red\nbird"])?.name, "a red bird")
+        XCTAssertEqual(AgentChatMedia.codexItem(["type": "imageGeneration", "savedPath": "/Users/x/.codex/generated_images/a.png"])?.source, .file("/Users/x/.codex/generated_images/a.png"))
+        XCTAssertEqual(AgentChatMedia.dataAddress("data:image/png;base64," + data)?.type, .png)
+        XCTAssertNil(AgentChatMedia.dataAddress("data:text/html;base64,PGI+"))
+    }
+
+    func testTypesByNameLabelAndBytes() {
+        XCTAssertEqual(["a.PNG", "a.jpg", "a.heif", "a.m4v", "a.opus", "a.wave"].map { AgentMediaType(fileName: $0) }, [.png, .jpeg, .heic, .mp4, .ogg, .wav])
+        XCTAssertEqual(["image/svg+xml", "video/quicktime", "audio/mpeg; x=1", "video/webm"].map { AgentMediaType(mime: $0) }, [.svg, .mov, .mp3, .webm])
+        XCTAssertNil(AgentMediaType(fileName: "a.html"))
+        XCTAssertNil(AgentMediaType(mime: "text/html"))
+        XCTAssertNil(AgentMediaType(mime: "video/png"))
+        XCTAssertEqual(AgentMediaType.sniffed(Data("<?xml version=\"1.0\"?>\n<svg xmlns=\"x\"/>".utf8)), .svg)
+        XCTAssertNil(AgentMediaType.sniffed(Data("<html><svg/></html>".utf8)))
+    }
+
+    func testAPictureInTheAnswerIsKeptWithTheChatAndDrawnAtItsPlace() throws {
+        let chat = makeChat()
+        chat.handle(.messageChunk("Before"))
+        chat.handle(.media(AgentChatMedia(source: .data(png), type: .png, name: "A ]dot[")))
+        chat.handle(.messageChunk("After"))
+        guard case .agent(let text)? = chat.entries.last?.kind else { return XCTFail("no answer") }
+        let found = pieces(text)
+        XCTAssertEqual(found.count, 3, text)
+        guard found.count == 3, case .media(let items) = found[1], let target = items.first?.target else { return XCTFail(text) }
+        XCTAssertEqual(items.first?.words, "A dot")
+        XCTAssertTrue(target.hasPrefix(AgentPaneMediaDesk.scheme))
+        let kept = AgentPaneMediaDesk.folder(of: chat.projectKey)
+        XCTAssertEqual(try Data(contentsOf: kept.appendingPathComponent(String(target.dropFirst(AgentPaneMediaDesk.scheme.count)))), png)
+        XCTAssertEqual(chat.media.knownSize(of: items[0]), NSSize(width: 2, height: 1), "its row has its height before it is drawn")
+        chat.handle(.media(AgentChatMedia(source: .data(png), type: .png)))
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: kept.path).count, 1, "the same picture is one file")
+    }
+
+    func testAStepsPictureStaysInTheStepUnlessTheStepMadeIt() {
+        let chat = makeChat()
+        func step(_ id: String, _ title: String) -> AgentChatToolCall {
+            var call = AgentChatToolCall(id: id, title: title, kind: "other", status: .completed)
+            call.media = [AgentChatMedia(source: .data(png), type: .png)]
+            return call
+        }
+        chat.handle(.toolCallUpdate(step("1", "browser_act")))
+        guard case .activity(let activity)? = chat.entries.last?.kind, case .file(let path)? = activity.tools.first?.media.first?.source else { return XCTFail("no step") }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path), "the bytes went to a file")
+        XCTAssertEqual(AgentPaneMediaDesk.items(of: activity.tools[0]), [item(path)])
+        XCTAssertEqual(chat.entries.count, 1)
+        chat.handle(.toolCallUpdate(step("2", "mcp__pictures__generate_image")))
+        chat.handle(.toolCallUpdate(step("2", "mcp__pictures__generate_image")))
+        let answers = chat.entries.filter { if case .agent = $0.kind { true } else { false } }
+        XCTAssertEqual(answers.count, 1, "and only once")
+        for title in ["Generate Image", "text_to_speech", "create a short video clip"] { XCTAssertTrue(AgentPaneMediaDesk.makesMedia(title), title) }
+        for title in ["Read photo.png", "browser_act", "Take a screenshot", "Look at image.png"] { XCTAssertFalse(AgentPaneMediaDesk.makesMedia(title), title) }
+    }
+
+    // MARK: What may load
+
+    func testAWebAddressLoadsByItselfOnlyWhenTheAgentReadItOrItsHostTellsNobody() async {
+        let chat = makeChat()
+        let address = "https://shop.example.com/k.png?a=1&b=2"
+        func fetch(_ id: String, kind: String, output: String, detail: String? = nil) {
+            var call = AgentChatToolCall(id: id, title: "x", kind: kind, status: .completed)
+            call.output = output
+            call.detail = detail
+            chat.handle(.toolCallUpdate(call))
+        }
+        func wasRead() -> Bool { AgentPaneMediaDesk.wasRead(address, in: chat.entries, countsMessages: true) }
+        fetch("1", kind: "execute", output: address)
+        XCTAssertFalse(wasRead(), "a shell can print anything")
+        fetch("2", kind: "read", output: address)
+        XCTAssertFalse(wasRead(), "so can a file")
+        fetch("3", kind: "fetch", output: address + "&secret=1")
+        XCTAssertFalse(wasRead(), "another address that begins the same")
+        fetch("4", kind: "fetch", output: address, detail: address)
+        XCTAssertFalse(wasRead(), "it came from the agent's own question")
+        fetch("5", kind: "fetch", output: "<img src=\"https://shop.example.com/k.png?a=1&amp;b=2\">")
+        XCTAssertTrue(wasRead())
+        // Nobody was asked for anything yet.
+        let other = await makeChat().media.find(item("https://tracker.example.com/p.png?chat=secret"))
+        XCTAssertEqual(other, .link(URL(string: "https://tracker.example.com/p.png?chat=secret")!), ".example names are never asked for")
+        let unread = await makeChat().media.find(item("https://tracker.aere-test.com/p.png?chat=secret"))
+        XCTAssertEqual(unread, .asks)
+        for host in ["camo.githubusercontent.com", "i0.wp.com", "images.weserv.nl", "wsrv.nl"] { XCTAssertFalse(AgentPaneMediaDesk.openHosts.contains(host), "fetches other addresses") }
+    }
+
+    func testThisMacsOwnNetworkIsNeverAsked() async {
+        for address in ["https://192.168.1.1/a.png", "https://router.local/a.png", "https://127.0.0.1/a.png"] {
+            let found = await makeChat().media.find(item(address))
+            XCTAssertEqual(found, .link(URL(string: address)!), address)
+        }
+    }
+
+    func testVideoAndSoundOnTheWebLoadNothingBeforeTheyArePlayed() async {
+        let address = "https://media.aere-test.com/clip.mp4"
+        let found = await makeChat().media.find(item(address))
+        XCTAssertEqual(found, .web(URL(string: address)!, .mp4))
+    }
+
+    func testFilesAreReadOnlyFromTheChatsPlaces() async throws {
+        let inside = folder.appendingPathComponent("shot 1.png")
+        try png.write(to: inside)
+        let link = folder.appendingPathComponent("out.png")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: URL(fileURLWithPath: "/bin/ls"))
+        let chat = makeChat()
+        func isFile(_ target: String) async -> Bool { if case .file = await chat.media.find(item(target)) { true } else { false } }
+        for target in [inside.path, "shot 1.png", "shot%201.png", inside.absoluteString] {
+            let found = await isFile(target)
+            XCTAssertTrue(found, target)
+        }
+        let linked = await chat.media.find(item(link.path))
+        XCTAssertEqual(linked, .asks, "a link that leads out of the folder")
+        for target in ["/Library/Private/secret.png", "~/Pictures/me.png", "../../../../../../../Library/x.png"] {
+            let found = await chat.media.find(item(target))
+            XCTAssertEqual(found, .asks, target)
+        }
+        let gone = await chat.media.find(item("nothing.png"))
+        XCTAssertEqual(gone, .missing)
+        let climbing = await chat.media.find(item(AgentPaneMediaDesk.scheme + "../x.png"))
+        XCTAssertEqual(climbing, .missing)
+        chat.media.allow(item("/Library/Private/secret.png"))
+        let allowed = await chat.media.find(item("/Library/Private/secret.png"))
+        XCTAssertEqual(allowed, .missing, "looked for once the person pressed it")
+    }
+
+    // MARK: On screen
+
+    func testOnePictureStandsAloneAndSeveralInRows() {
+        let one = AgentPaneMediaView.frames([.picture(NSSize(width: 4000, height: 2000))], width: 700)
+        XCTAssertEqual(one, [NSRect(x: 0, y: 0, width: 520, height: 260)])
+        XCTAssertEqual(AgentPaneMediaView.frames([.picture(NSSize(width: 64, height: 64))], width: 700)[0].size, NSSize(width: 64, height: 64), "never blown up")
+        let four = AgentPaneMediaView.frames(Array(repeating: .picture(NSSize(width: 400, height: 400)), count: 4), width: 400)
+        XCTAssertEqual(Set(four.map(\.minY)).count, 2)
+        for width: CGFloat in [40, 200, 419, 760] {
+            let mixed = AgentPaneMediaView.frames([.picture(NSSize(width: 9000, height: 10)), .line(900), .picture(NSSize(width: 1, height: 9000)), .line(10)], width: width)
+            for (i, a) in mixed.enumerated() {
+                XCTAssertLessThanOrEqual(a.maxX, width + 0.5)
+                for b in mixed[(i + 1)...] { XCTAssertFalse(a.intersects(b)) }
+            }
+        }
+    }
+
+    func testAnAnswerDrawsItsPictureAndAPlanShowsItAsWritten() async throws {
+        try png.write(to: folder.appendingPathComponent("a.png"))
+        let chat = makeChat()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let transcript = AgentPaneTranscriptView(frame: window.contentView!.bounds)
+        window.contentView?.addSubview(transcript)
+        transcript.mediaDesk = chat.media
+        chat.handle(.messageChunk("Look\n\n![a](a.png) ![b](https://pictures.aere-test.com/b.png)"))
+        chat.flush()
+        transcript.reload(chat.entries, chat: ObjectIdentifier(chat))
+        transcript.layoutSubtreeIfNeeded()
+        let row = try XCTUnwrap(transcript.rows.first as? AgentPaneAgentRow)
+        let media = try XCTUnwrap(row.markdown.blockViews.compactMap { $0 as? AgentPaneMediaView }.first)
+        let isDrawn = await waitUntil(timeout: 5, pollIntervalMilliseconds: 20) { media.tiles.first?.picture != nil && media.tiles.last?.found == .asks }
+        XCTAssertTrue(isDrawn, "\(media.tiles.map(\.found))")
+        XCTAssertEqual(row.frame.height, row.height(forWidth: row.frame.width), accuracy: 1, "the row made room")
+        window.orderOut(nil)
+
+        let plan = AgentPaneMarkdownView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        plan.showsAll = true
+        plan.show("Do ![a](a.png)")
+        XCTAssertFalse(plan.blockViews.contains { $0 is AgentPaneMediaView })
+    }
+
+    func testAPicturesFileIsReadSmallAndABadOneNotAtAll() async throws {
+        let good = folder.appendingPathComponent("a.png"), bad = folder.appendingPathComponent("b.png"), bomb = folder.appendingPathComponent("c.svg")
+        try png.write(to: good)
+        try Data("not a picture".utf8).write(to: bad)
+        try Data("<?xml version=\"1.0\"?><!DOCTYPE svg [<!ENTITY a \"aaaa\">]><svg xmlns=\"http://www.w3.org/2000/svg\" width=\"9\" height=\"9\"/>".utf8).write(to: bomb)
+        let read = await AgentPanePicture.read(good, .png)
+        XCTAssertEqual(read?.size, NSSize(width: 2, height: 1))
+        let broken = await AgentPanePicture.read(bad, .png)
+        XCTAssertNil(broken)
+        let unfolding = await AgentPanePicture.read(bomb, .svg)
+        XCTAssertNil(unfolding)
+    }
+
+    func testThePlayersPageHoldsOnlyThePlayer() {
+        let page = AgentPaneMediaPlayer.html("https://a.example/x.mp4?a=1&b=\"><script>alert(1)</script>", type: .mp4, dark: true)
+        XCTAssertFalse(page.contains("<script"))
+        XCTAssertTrue(page.contains("default-src 'none'"))
+        XCTAssertTrue(page.contains("<video"))
+        XCTAssertTrue(AgentPaneMediaPlayer.html("media.mp3", type: .mp3, dark: false).contains("<audio"))
+    }
+
+    // MARK: What is kept
+
+    func testOldAndTooManyKeptPicturesGo() throws {
+        let files = FileManager.default
+        func keep(_ name: String, daysAgo: Double, bytes: Int) throws -> URL {
+            let one = folder.appendingPathComponent(name, isDirectory: true)
+            try files.createDirectory(at: one, withIntermediateDirectories: true)
+            try Data(count: bytes).write(to: one.appendingPathComponent("a.png"))
+            try files.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -daysAgo * 86_400)], ofItemAtPath: one.path)
+            return one
+        }
+        let ancient = try keep("ancient", daysAgo: 200, bytes: 10), older = try keep("older", daysAgo: 5, bytes: 600), newest = try keep("newest", daysAgo: 1, bytes: 600)
+        AgentPaneMediaDesk.tidy(folder, maxBytes: 1000)
+        XCTAssertFalse(files.fileExists(atPath: ancient.path))
+        XCTAssertFalse(files.fileExists(atPath: older.path))
+        XCTAssertTrue(files.fileExists(atPath: newest.path))
+    }
+
+    func testAgentsAreToldWhatAChatShows() {
+        XCTAssertTrue(ArtifactSkill.text.contains("![name](address)"))
+        XCTAssertFalse(AgentMCPServer.instructions(for: nil).contains(AgentMCPServer.chatShows), "only Aere's own chats")
+    }
+}

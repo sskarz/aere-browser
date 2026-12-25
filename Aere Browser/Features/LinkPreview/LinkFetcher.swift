@@ -11,6 +11,7 @@
 //      is dropped if it was not public (a name that changed its mind between the lookup and the connection);
 //    • at most `maxBytes` (2 MB) are read, streamed and cut (the rest is never downloaded); 5 s for the whole request;
 //    • only text/html, application/xhtml+xml and text/plain answers; anything else is "no preview";
+//    • (2026-12-25) a picture in an agent's answer comes the same way (`Want`, docs/features/chat-media.md);
 //    • nothing is parsed here and no JavaScript ever runs; the caller parses the bytes off the main actor.
 //
 
@@ -29,7 +30,27 @@ nonisolated final class LinkFetcher: NSObject, URLSessionDataDelegate, @unchecke
     static let timeout: TimeInterval = 5
     static let maxRedirects = 5
 
+    /// What is fetched: the answers it takes (by their lowercased type, "" when none is said) and where it may be sent on to.
+    struct Want: Sendable {
+        var accept: String
+        var takes: @Sendable (String) -> Bool
+        /// Whether a redirect to this address may be followed (it is checked by `LinkSafety` as well).
+        var follows: @Sendable (URL) -> Bool = { _ in true }
+        /// The person asked for it: addresses that carry a key or look like an action are fine (`LinkSafety.looksLikeAction`).
+        var isAskedFor = false
+
+        static let page = Want(accept: "text/html, application/xhtml+xml;q=0.9, text/plain;q=0.5") { type in
+            type.isEmpty || type.hasPrefix("text/html") || type.hasPrefix("application/xhtml") || type.hasPrefix("text/plain")
+        }
+
+        fileprivate func refusal(for url: URL) -> LinkSafety.Refusal? {
+            let refusal = LinkSafety.refusal(for: url)
+            return refusal == .actionLike && isAskedFor ? nil : refusal
+        }
+    }
+
     private let cap: Int
+    private let want: Want
     private let lock = NSLock()
     private var received = Data()
     private var response: HTTPURLResponse?
@@ -43,12 +64,12 @@ nonisolated final class LinkFetcher: NSObject, URLSessionDataDelegate, @unchecke
     private var dataTask: URLSessionDataTask?
     private var cancelled = false
 
-    private init(cap: Int) { self.cap = cap }
+    private init(cap: Int, want: Want) { (self.cap, self.want) = (cap, want) }
 
     /// Fetches `url` for a preview. `userAgent` is the browser's own.
     static func fetch(_ url: URL, userAgent: String, timeout: TimeInterval = LinkFetcher.timeout,
-                      maxBytes: Int = LinkFetcher.maxBytes) async -> LinkFetchResult {
-        if let refusal = LinkSafety.refusal(for: url) { return .refused(refusal) }
+                      maxBytes: Int = LinkFetcher.maxBytes, want: Want = .page) async -> LinkFetchResult {
+        if let refusal = want.refusal(for: url) { return .refused(refusal) }
         // The name must resolve to public addresses only (a lookup that can block: off the caller's actor).
         let host = url.host(percentEncoded: false) ?? ""
         let publicHost = await Task.detached(priority: .utility) { LinkSafety.resolvesToPublicAddresses(host) }.value
@@ -61,7 +82,7 @@ nonisolated final class LinkFetcher: NSObject, URLSessionDataDelegate, @unchecke
         configuration.timeoutIntervalForResource = timeout
         configuration.waitsForConnectivity = false
         configuration.httpAdditionalHeaders = [:]
-        let fetcher = LinkFetcher(cap: maxBytes)
+        let fetcher = LinkFetcher(cap: maxBytes, want: want)
         let session = URLSession(configuration: configuration, delegate: fetcher, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         var request = URLRequest(url: url)
@@ -70,7 +91,7 @@ nonisolated final class LinkFetcher: NSObject, URLSessionDataDelegate, @unchecke
         request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
         request.timeoutInterval = timeout
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-        request.setValue("text/html, application/xhtml+xml;q=0.9, text/plain;q=0.5", forHTTPHeaderField: "Accept")
+        request.setValue(want.accept, forHTTPHeaderField: "Accept")
         request.setValue("1", forHTTPHeaderField: "DNT")
         // Cancelling the calling task (the pointer left the link) hangs up at once instead of waiting for the server.
         let finished = await withTaskCancellationHandler {
@@ -124,8 +145,7 @@ nonisolated final class LinkFetcher: NSObject, URLSessionDataDelegate, @unchecke
             return completionHandler(.cancel)
         }
         let type = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
-        let isText = type.isEmpty || type.hasPrefix("text/html") || type.hasPrefix("application/xhtml") || type.hasPrefix("text/plain")
-        if (200..<300).contains(http.statusCode), !isText {
+        if (200..<300).contains(http.statusCode), !want.takes(type) {
             lock.withLock { unsupported = true }
             return completionHandler(.cancel)
         }
@@ -153,7 +173,7 @@ nonisolated final class LinkFetcher: NSObject, URLSessionDataDelegate, @unchecke
             redirects += 1
             if redirects > Self.maxRedirects { return .tooManyRedirects }
             guard let url = request.url else { return .notWeb }
-            return LinkSafety.refusal(for: url)
+            return want.follows(url) ? want.refusal(for: url) : .notWeb
         }
         // The redirect's host must resolve to public addresses too (this delegate runs off the main actor).
         var refused = verdict

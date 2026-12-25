@@ -125,6 +125,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [agents redesign: Settings, chat box, projects, coordinator](features/agents-redesign.md) ·
 [the chat pane and how agents are launched](features/m18-agent-pane.md) ·
 [several chats, in real folders](features/agent-chats-and-folders.md) ·
+[pictures, videos and sounds in chats](features/chat-media.md) ·
 [the project page](features/agent-experience-page.md) ·
 [coordinator inbox and decision cards](features/coordinator-inbox.md) ·
 [coordinators of two projects writing to each other](features/project-to-project.md) ·

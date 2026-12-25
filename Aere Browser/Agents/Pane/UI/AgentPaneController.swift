@@ -941,6 +941,7 @@ final class AgentPaneController {
         if isThreadPane {
             guard let chat else { return }
             pane.mode = .chat
+            pane.transcript.mediaDesk = chat.media
             pane.transcript.setLinkContext(AgentPaneLinkContext.of(chat), updatingRows: false)
             pane.transcript.hidesRelays = !chat.isCoordinator
             pane.transcript.reload(chat.entries, chat: ObjectIdentifier(chat))
@@ -972,6 +973,7 @@ final class AgentPaneController {
             openingRecord = nil
             pane.title = chatName(of: chat)
             pane.headerLogo.logo = AgentBrandLogo.forAgent(chat.choice.kind.rawValue)
+            pane.transcript.mediaDesk = chat.media
             pane.transcript.setLinkContext(AgentPaneLinkContext.of(chat), updatingRows: false)
             pane.transcript.hidesRelays = !chat.isCoordinator
             pane.transcript.reload(chat.entries, chat: ObjectIdentifier(chat))
@@ -2019,6 +2021,7 @@ final class AgentPaneController {
         guard let pane = view, let chat else { return }
         switch change {
         case .entries(let indexes):
+            pane.transcript.mediaDesk = chat.media
             pane.transcript.setLinkContext(AgentPaneLinkContext.of(chat), updatingRows: true)
             pane.transcript.hidesRelays = !chat.isCoordinator
             pane.transcript.apply(chat.entries, changed: indexes)
@@ -2026,6 +2029,7 @@ final class AgentPaneController {
             refreshEmpty()
             refreshWorking()
         case .reloaded:
+            pane.transcript.mediaDesk = chat.media
             pane.transcript.setLinkContext(AgentPaneLinkContext.of(chat), updatingRows: false)
             pane.transcript.hidesRelays = !chat.isCoordinator
             pane.transcript.reload(chat.entries, chat: ObjectIdentifier(chat))
@@ -4091,6 +4095,8 @@ enum AgentPaneFeature {
         // folder, and a host starting late would delete another host's files mid-test.
         if !(AereLaunchOptions.current.isXCTestHost || AereLaunchOptions.current.isUITesting) {
             AgentPaneAttachmentStore.removeLeftovers()
+            let media = AgentPaneMediaDesk.rootFolder
+            Task.detached(priority: .background) { AgentPaneMediaDesk.tidy(media) }
         }
         // (Project Spaces, step 1 follow-up) Copies a quit or crashed run left behind, once launch has settled. Not under
         // tests (they sweep their own copies folder on purpose).

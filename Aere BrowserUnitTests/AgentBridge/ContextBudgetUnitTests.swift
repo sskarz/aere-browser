@@ -40,6 +40,7 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
         /// the 21 tools alone).
         static let browserTools = 650
         static let otherMac = 70
+        static let chatShows = 65
     }
 
     /// JSON's estimate; text by its UTF-8 bytes / 3.5 (JSONSerialization refuses a bare string).
@@ -120,6 +121,8 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
         print("AGENT-METRIC context.tools browser=\(browser) coordinator=\(coordinator) thread=\(thread) ask=\(ask)")
         print("AGENT-METRIC context.role coordinator=\(coordinatorRole) thread=\(threadRole) base=\(tokens(AgentMCPServer.instructions))")
         XCTAssertLessThanOrEqual(browser + tokens(AgentMCPServer.instructions), Budget.browserTools)
+        // (Media in chats, 2026-12-25) One line for every chat of Aere's own.
+        XCTAssertLessThanOrEqual(tokens(AgentMCPServer.chatShows), Budget.chatShows)
         // (Your Machines) A project's chat where another Mac was let in.
         let withOtherMac = tokens(AgentMCPTools.definitions(otherMacs: ["MacBook Pro"])) - browser
         print("AGENT-METRIC context.tools otherMac=\(withOtherMac)")
@@ -164,11 +167,11 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
             .deletingLastPathComponent().appendingPathComponent("tools/context-budget/fixtures", isDirectory: true)
         let base = AgentMCPServer.instructions
         let fixtures: [(String, String, [[String: Any]])] = [
-            ("plain", base, AgentMCPTools.definitions() + artifactTools()),
+            ("plain", AgentMCPServer.chatShows + "\n\n" + base, AgentMCPTools.definitions() + artifactTools()),
             // Claude Code has its own question tool, so no ask_person (`ProjectMCPTools.hasOwnQuestionTool`).
-            ("coordinator", ProjectMCPTools.coordinatorRole + "\n\n" + base,
+            ("coordinator", ProjectMCPTools.coordinatorRole + "\n\n" + base + "\n\n" + AgentMCPServer.chatShows,
              AgentMCPTools.definitions() + projectTools(coordinatorNames, coordinator: true) + artifactTools()),
-            ("thread", ProjectMCPTools.threadRole + "\n\n" + base,
+            ("thread", ProjectMCPTools.threadRole + "\n\n" + base + "\n\n" + AgentMCPServer.chatShows,
              AgentMCPTools.definitions() + projectTools(threadNames(ask: false)) + artifactTools(thread: true)),
         ]
         let note = ProjectInbox.noteMessage([

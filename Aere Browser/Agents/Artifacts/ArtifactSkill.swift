@@ -21,7 +21,7 @@ nonisolated enum ArtifactSkill {
     static let text = """
     ---
     name: aere-artifacts
-    description: Make things the person can look at and keep in Aere (web pages, mockups, prototypes, slides, docs, diagrams, images). Use when Aere's MCP server offers create_artifact, and the result is visual or longer than a short reply.
+    description: Make things the person can look at and keep in Aere (web pages, mockups, prototypes, slides, docs, diagrams, images). Use when Aere's MCP server offers create_artifact, and the result is visual or longer than a short reply. Answers in Aere's chats also show pictures, video and audio, written ![name](address) with an https address or an absolute file path.
     ---
 
     # Aere artifacts
@@ -33,6 +33,12 @@ nonisolated enum ArtifactSkill {
     - Make one for: a report, plan or comparison longer than about 25 lines; any mockup, prototype, page or slide deck; a diagram of a flow or system; an image.
     - Don't for: short answers (say them in chat), code changes (they go in the repo and its branches), secrets (never put a key or token in an artifact).
     - One artifact per thing. To change it later use update_artifact or edit_artifact, never a second copy.
+
+    ## Pictures, video and audio in an answer
+
+    - Aere's chat shows them where you write ![name](address): an https address of the file itself, or an absolute path on this Mac. No artifact needed.
+    - png, jpeg, gif, webp, svg, heic, avif, tiff, bmp; mp4, mov, webm; mp3, m4a, wav, aiff, flac, ogg. Several in a row stand side by side.
+    - An address you read on the page or got from a search shows by itself; one you put together waits for the person to press it.
 
     ## The tools
 

@@ -412,6 +412,8 @@ nonisolated public struct AgentChatToolCall: Sendable, Equatable {
     public var diffs: [AgentChatDiff]
     /// (Chat redesign) Files the call touches (ACP `locations`), at most 20.
     public var paths: [String]
+    /// (Media in chats) Pictures, videos and sounds in the call's result, at most `AgentChatMedia.maxPerCall`.
+    public var media: [AgentChatMedia] = []
     /// (Friendly steps, 2026-12-16) What the step is for in the agent's own words, when its input carries one (the
     /// `description` a shell call gives: "Show working tree status"). One line, at most 200 characters.
     public var summary: String?
@@ -533,6 +535,8 @@ nonisolated public enum AgentChatStopReason: String, Sendable, Equatable {
 /// Everything the pane renders. Chunks arrive in order; a tool call's later updates carry the same `id`.
 nonisolated public enum AgentChatEvent: Sendable, Equatable {
     case messageChunk(String)
+    /// (Media in chats) A picture, video or sound in the answer itself, at this place in its text.
+    case media(AgentChatMedia)
     /// The message its chunks made is complete; later text is another one (Codex says so, other agents don't).
     case messageEnded
     case thoughtChunk(String)
