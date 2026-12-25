@@ -36,6 +36,7 @@ extension ErrorLabelCard {
         errorLabel.stringValue = message ?? ""
         errorLabel.isHidden = message == nil
         needsLayout = true
+        superview?.needsLayout = true  // the card's height follows the line
     }
 }
 

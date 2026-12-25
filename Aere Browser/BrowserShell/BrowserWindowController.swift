@@ -2777,7 +2777,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                 return space.id
             } catch {
                 card?.showError(error.localizedDescription)
-                self.rootView.overlay?.needsLayout = true
                 return nil
             }
         }
@@ -2895,7 +2894,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                 self.switchToSpace(made.space.id)
             } catch {
                 card.showError(error.localizedDescription)
-                self.rootView.overlay?.needsLayout = true
             }
         }
         card.onCancel = { [weak self] in self?.dismissOverlay() }
@@ -3326,7 +3324,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                 self.dismissOverlay()
             } catch {
                 card?.showError(error.localizedDescription)
-                self.rootView.overlay?.needsLayout = true
             }
         }
         presentCard(card, besides: view)

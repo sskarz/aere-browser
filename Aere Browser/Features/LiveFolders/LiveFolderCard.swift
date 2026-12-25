@@ -103,7 +103,7 @@ final class LiveFolderCard: OverlayCardView, ErrorLabelCard {
                 return
             }
             if source.state.needsToken, token == nil, !hasSavedToken {
-                showError("\(source.state.label) needs a token: paste one below.")
+                showError("\(source.state.label) needs a token: paste one above.")
                 return
             }
             _ = onCreateGitHub?(source, token)
