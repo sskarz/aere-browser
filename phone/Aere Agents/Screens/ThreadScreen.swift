@@ -14,12 +14,18 @@ struct ThreadScreen: View {
     let link: PhoneLink
     let project: UUID
     let chat: UUID
+    @Environment(AppModel.self) private var app
 
     var body: some View {
         let thread = link.thread(chat), state = link.chats[chat]?.state
         let title = thread?.title ?? state?.title ?? "Chat"
+        let mark = project == RemoteWire.noProject ? PageMark.agent(thread?.agent ?? state?.agent ?? "") : .thread(thread?.group ?? "idle")
         ChatView(link: link, project: project, chat: chat, placeholder: "Reply")
-            .safeAreaInset(edge: .top, spacing: 0) { TopLine(title: title, mark: project == RemoteWire.noProject ? .agent(thread?.agent ?? state?.agent ?? "") : .thread(thread?.group ?? "idle")) }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                TopLine(title: title, mark: mark, rename: app.naming == Naming(chat: chat, place: .top) ? { app.rename(chat, $0, on: link) } : nil) {
+                    thread.map { app.acts(for: $0, of: project, on: link, in: .top) } ?? []
+                }
+            }
             .navigationTitle(title)
             .toolbar(.hidden, for: .navigationBar)
     }

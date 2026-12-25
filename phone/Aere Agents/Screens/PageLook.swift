@@ -56,6 +56,10 @@ struct TopLine: View {
     var mark = PageMark.none
     /// Of a list: the page's own title is still on screen, and says the same. Nil: the page has none.
     var isAtRest: Bool?
+    /// Its name is typed over.
+    var rename: ((String) -> Void)?
+    /// What pressing and holding it offers.
+    var acts: () -> [HoldAct] = { [] }
     /// It has a row of its own (`RowButtons.isFull`), also until the page is as wide as it gets: between the buttons it was cut for a moment.
     @State private var isBelow: Bool?
     /// The same name in another place: it doesn't fade into itself.
@@ -68,7 +72,10 @@ struct TopLine: View {
         let isBelow = isBelow ?? buttons.isFull, isAway = isAtRest == true, isOver = isAtRest != nil && (buttons.isEmpty || isBelow)
         HStack(spacing: 9) {
             mark
-            Text(verbatim: title).font(.system(.callout, design: .rounded, weight: .heavy)).lineLimit(1).contentTransition(isMoving ? .identity : .opacity)
+            Group {
+                if let rename { NameField(name: title, done: rename) } else { Text(verbatim: title).lineLimit(1).contentTransition(isMoving ? .identity : .opacity) }
+            }
+            .font(.system(.callout, design: .rounded, weight: .heavy))
         }
         .padding(.leading, mark == .none ? 15 : 7)
         .padding(.trailing, 15)
@@ -77,9 +84,10 @@ struct TopLine: View {
         .opacity(isAway ? 0 : 1)
         .offset(y: isAway && !isCalm ? -12 : 0)
         .animation(isCalm ? .fade : Feel.quiet.animation, value: isAway)
-        .accessibilityElement(children: .ignore)
+        .accessibilityElement(children: rename == nil ? .ignore : .contain)
         .accessibilityLabel(title)
         .accessibilityAddTraits(.isHeader)
+        .holds(acts)
         .accessibilityHidden(isAway)
         .frame(maxWidth: 420)
         // In the middle of what the buttons leave: beside the clock of an iPhone Duo that isn't the page's.

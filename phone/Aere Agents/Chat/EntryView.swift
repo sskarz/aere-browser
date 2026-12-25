@@ -15,6 +15,7 @@ struct EntryView: View {
     let link: PhoneLink
     let project: UUID
     let chat: UUID
+    @Environment(AppModel.self) private var app
 
     var body: some View {
         switch entry.kind {
@@ -22,12 +23,13 @@ struct EntryView: View {
             if let from = entry.from {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("From \(from)").font(.small).soft()
-                    BlocksView(text: entry.text)
+                    BlocksView(text: entry.text, isHeld: true)
                 }
+                .holds { app.acts(for: entry.text) }
             } else {
                 Bubble(text: entry.text, note: ([entry.context].compactMap { $0 } + (entry.files ?? [])).joined(separator: ", "))
             }
-        case "agent": BlocksView(text: entry.text, isStreaming: entry.isStreaming ?? false)
+        case "agent": BlocksView(text: entry.text, isStreaming: entry.isStreaming ?? false, isHeld: true).holds { app.acts(for: entry.text) }
         case "activity": ActivityView(entry: entry)
         case "card":
             if let card = RemoteCard(entry) { CardView(card: card, words: entry.text, link: link, project: project, chat: chat) } else { NoticeView(text: entry.text) }
@@ -41,16 +43,18 @@ struct EntryView: View {
 struct Bubble: View {
     let text: String
     var note = ""
+    @Environment(AppModel.self) private var app
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 5) {
-            Text(verbatim: text).textSelection(.enabled)
+            Text(verbatim: text)
             if !note.isEmpty { Label(note, systemImage: "paperclip").font(.small).opacity(0.75).lineLimit(2) }
         }
         .padding(.horizontal, 15)
         .padding(.vertical, 11)
         .foregroundStyle(Color.card)
         .background(Color.ink, in: shape)
+        .holds { app.acts(for: text) }
         .padding(.leading, 50)
         .frame(maxWidth: .infinity, alignment: .trailing)
     }

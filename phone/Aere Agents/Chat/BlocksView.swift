@@ -8,19 +8,25 @@
 import AerePhoneKit
 import Foundation
 import SwiftUI
+import UIKit
 
 struct BlocksView: View {
     let text: String
     var isStreaming = false
     /// For what the person is asked to approve: nothing is left out, and nothing stands beside the screen.
     var showsAll = false
+    /// Pressed and held it has a menu (`holds`), so iOS's own for a paragraph isn't there.
+    var isHeld = false
 
     var body: some View {
+        if isHeld { blocks } else { blocks.textSelection(.enabled) }
+    }
+
+    private var blocks: some View {
         VStack(alignment: .leading, spacing: 11) {
             ForEach(Array(PhoneBlock.read(text, isStreaming: isStreaming, showsAll: showsAll).enumerated()), id: \.offset) { BlockView(block: $0.element, showsAll: showsAll) }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .textSelection(.enabled)
     }
 
     /// Bold, italic, code and links inside a line. Only web and mail links stay links.
@@ -61,7 +67,7 @@ private struct BlockView: View {
             Text(BlocksView.inline(text)).soft().padding(.leading, 12)
                 .overlay(alignment: .leading) { Rectangle().fill(Color.line).frame(width: 3) }
         case .code(_, let text):
-            CodeView(text: text, wraps: showsAll)
+            if showsAll { CodeView(text: text) } else { CodeView(text: text, wraps: false).overlay(alignment: .topTrailing) { CopyButton(text: text) } }
         case .table(let header, let rows) where showsAll:
             // Row by row, each cell behind its column's name: that has room on any screen.
             VStack(alignment: .leading, spacing: 10) {
@@ -112,5 +118,34 @@ struct CodeView: View {
         .fontDesign(.monospaced)
         .textSelection(.enabled)
         .background(Color.codeBack, in: .rect(cornerRadius: 11))
+    }
+}
+
+/// Beside code. A tick says that it is copied.
+private struct CopyButton: View {
+    let text: String
+    @State private var copies = 0
+    @State private var isDone = false
+
+    var body: some View {
+        Button {
+            UIPasteboard.general.string = text
+            copies += 1
+        } label: {
+            PenMark(isDone ? .check : .copy, side: 16, weight: 2.4).id(isDone).transition(.opacity).frame(width: 32, height: 32)
+                .background(Color.codeBack.opacity(0.92), in: .rect(cornerRadius: 9, style: .continuous))
+                .frame(width: 44, height: 44).contentShape(.rect)
+        }
+        .buttonStyle(.press)
+        .dynamicTypeSize(.large)
+        .animation(.fade, value: isDone)
+        .sensoryFeedback(.success, trigger: copies)
+        .accessibilityLabel(isDone ? "Copied" : "Copy Code")
+        .task(id: copies) {
+            guard copies > 0 else { return }
+            isDone = true
+            try? await Task.sleep(for: .seconds(1.2))
+            if !Task.isCancelled { isDone = false }
+        }
     }
 }

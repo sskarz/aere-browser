@@ -1,0 +1,293 @@
+//
+//  HoldMenu.swift
+//  Aere Agents
+//
+//  What pressing and holding something offers: a small card that grows out from under the finger. A thread or a chat is renamed, resolved,
+//  closed or deleted with it, a message is copied or shared. Deleting is asked for in the card itself.
+//
+
+import AereAgentKit
+import AerePhoneKit
+import Foundation
+import SwiftUI
+import UIKit
+
+/// One line of it.
+struct HoldAct: Identifiable {
+    let name: String
+    let icon: PenIcon
+    /// Asked first, in the same card: it can't be undone.
+    var question: String?
+    /// The card shows a tick before it goes: nothing else on screen says that it was done.
+    var ticks = false
+    let run: () -> Void
+    var id: String { name }
+}
+
+/// The card, and what it is about.
+struct Held {
+    let id = UUID()
+    /// On the screen.
+    let frame: CGRect
+    let finger: CGPoint
+    let acts: [HoldAct]
+    /// It opens with this one's question.
+    var asks: HoldAct?
+}
+
+/// A thread or chat whose name is typed over, and where: the same one can be on screen twice.
+struct Naming: Equatable {
+    enum Place { case side, threads, top }
+    let chat: UUID
+    let place: Place
+}
+
+// MARK: - What is held
+
+extension View {
+    /// `acts` is asked when the finger has rested. Empty: nothing opens, and the press is an ordinary one.
+    func holds(_ acts: @escaping () -> [HoldAct]) -> some View { modifier(Holds(acts: acts)) }
+}
+
+private struct Holds: ViewModifier {
+    let acts: () -> [HoldAct]
+    @State private var held: UUID?
+    @State private var last = Last()
+    @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+    /// Not observed: it changes with every frame of a scroll.
+    private final class Last { var frame = CGRect.zero }
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(held != nil && held == app.held?.id && !isCalm ? 1.02 : 1)
+            .animation(Feel.panel.moving(isCalm), value: app.held?.id)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { last.frame = $0 }
+            .highPriorityGesture(FingerRest(begins: { !acts().isEmpty }) { open(acts(), at: $0) })
+            .accessibilityActions {
+                ForEach(acts()) { act in
+                    Button(act.name) { if act.question == nil { act.run() } else { open([act], at: CGPoint(x: last.frame.midX, y: last.frame.midY), asks: act) } }
+                }
+            }
+    }
+
+    private func open(_ acts: [HoldAct], at finger: CGPoint, asks: HoldAct? = nil) {
+        guard !acts.isEmpty else { return }
+        Keyboard.putAway()
+        let new = Held(frame: last.frame, finger: finger, acts: acts, asks: asks)
+        (held, app.held) = (new.id, new)
+    }
+}
+
+/// A finger that rests where it is. What it is on isn't pressed then.
+private struct FingerRest: UIGestureRecognizerRepresentable {
+    let begins: () -> Bool
+    /// Where, on the screen.
+    let rested: (CGPoint) -> Void
+
+    func makeCoordinator(converter: CoordinateSpaceConverter) -> Judge { Judge(begins: begins) }
+
+    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
+        let press = UILongPressGestureRecognizer()
+        press.minimumPressDuration = 0.4
+        press.delegate = context.coordinator
+        return press
+    }
+
+    func updateUIGestureRecognizer(_ press: UILongPressGestureRecognizer, context: Context) { context.coordinator.begins = begins }
+
+    func handleUIGestureRecognizerAction(_ press: UILongPressGestureRecognizer, context: Context) {
+        if press.state == .began { rested(context.converter.location(in: .global)) }
+    }
+
+    final class Judge: NSObject, UIGestureRecognizerDelegate {
+        var begins: () -> Bool
+        init(begins: @escaping () -> Bool) { self.begins = begins }
+        func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool { begins() }
+    }
+}
+
+// MARK: - The card
+
+struct HoldCard: View {
+    let held: Held
+    @State private var isOpen = false
+    @State private var asks: HoldAct?
+    @State private var done: String?
+    @State private var size = CGSize.zero
+    @ScaledMetric(relativeTo: .body) private var width: CGFloat = 212
+    @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    init(held: Held) {
+        self.held = held
+        _asks = State(initialValue: held.asks)
+    }
+
+    var body: some View {
+        GeometryReader { space in
+            let all = space.frame(in: .global), finger = CGPoint(x: held.finger.x - all.minX, y: held.finger.y - all.minY)
+            // Something small stays in sight, above or below the card. Of a long answer that is where the finger is.
+            let isTall = held.frame.height > 130, top = isTall ? finger.y - 14 : held.frame.minY - all.minY, bottom = isTall ? finger.y + 14 : held.frame.maxY - all.minY
+            let isBelow = bottom + 10 + size.height < space.size.height - 8
+            let y = isBelow ? bottom + 10 : max(8, top - 10 - size.height), x = place(finger.x, in: space)
+            ZStack(alignment: .topLeading) {
+                Color.black.opacity(isOpen ? 0.18 : 0).ignoresSafeArea().contentShape(.rect).onTapGesture { close() }.accessibilityHidden(true)
+                card
+                    .onGeometryChange(for: CGSize.self) { $0.size } action: { new in
+                        // It opens once it is known where it goes.
+                        guard size == .zero else { return withAnimation(Feel.quiet.moving(isCalm)) { size = new } }
+                        size = new
+                        withAnimation(isCalm ? .fade : Feel.panel.animation) { isOpen = true }
+                    }
+                    .scaleEffect(isOpen || isCalm ? 1 : 0.55, anchor: UnitPoint(x: size.width > 0 ? (finger.x - x) / size.width : 0.5, y: isBelow ? 0 : 1))
+                    .opacity(isOpen ? 1 : 0)
+                    .offset(x: x, y: y)
+            }
+        }
+        .sensoryFeedback(.impact(weight: .medium), trigger: isOpen) { _, isOpen in isOpen }
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape) { close() }
+    }
+
+    /// Under the finger, inside the screen, and on one side of the bend of a half open phone.
+    private func place(_ finger: CGFloat, in space: GeometryProxy) -> CGFloat {
+        var from: CGFloat = 12, to = space.size.width - 12
+        if let bend = space.upright { if finger < bend.midX { to = bend.minX - 12 } else { from = bend.maxX + 12 } }
+        return min(max(from, finger - size.width / 2), max(from, to - size.width))
+    }
+
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if let asks {
+                Text(asks.question ?? "").font(.subheadline).soft().fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12).padding(.top, 9).padding(.bottom, 4)
+                row(asks.icon, asks.name, isRed: true) { close(); asks.run() }
+                row(.back, "Keep") { close() }
+            } else {
+                ForEach(held.acts) { act in
+                    row(done == act.id ? .check : act.icon, act.name, isRed: act.question != nil) { press(act) }
+                }
+            }
+        }
+        .id(asks?.id)
+        .transition(.opacity)
+        .padding(6)
+        .frame(width: min(300, width), alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+        .dynamicTypeSize(...DynamicTypeSize.accessibility1)
+        .onInk(corner: 18, shadow: 4)
+        .animation(.fade, value: asks?.id)
+    }
+
+    private func row(_ icon: PenIcon, _ name: String, isRed: Bool = false, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                PenMark(icon, side: 20).id(icon).transition(.opacity)
+                Text(name).bold()
+            }
+            .foregroundStyle(isRed ? Color.signal : .ink)
+            .padding(.horizontal, 11)
+            .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.pressRow)
+    }
+
+    private func press(_ act: HoldAct) {
+        guard done == nil else { return }
+        if act.question != nil { return asks = act }
+        act.run()
+        guard act.ticks else { return close() }
+        withAnimation(.fade) { done = act.id }
+        Task {
+            try? await Task.sleep(for: .milliseconds(550))
+            close()
+        }
+    }
+
+    private func close() {
+        guard isOpen else { return }
+        withAnimation(.easeOut(duration: 0.14), completionCriteria: .logicallyComplete) { isOpen = false } completion: { if app.held?.id == held.id { app.held = nil } }
+    }
+}
+
+// MARK: - A name that is typed over
+
+struct NameField: View {
+    let name: String
+    /// Once, with what is written then: also when the keyboard is put away.
+    let done: (String) -> Void
+    @State private var words: String
+    @State private var picked: TextSelection?
+    @State private var isOver = false
+    @FocusState private var isOn: Bool
+
+    init(name: String, done: @escaping (String) -> Void) {
+        self.name = name
+        self.done = done
+        _words = State(initialValue: name)
+    }
+
+    var body: some View {
+        TextField(text: $words, selection: $picked) { Text("Name") }
+            .focused($isOn)
+            .submitLabel(.done)
+            .onSubmit(finish)
+            .onAppear {
+                isOn = true
+                picked = TextSelection(range: words.startIndex..<words.endIndex)
+            }
+            .onChange(of: isOn) { if !isOn { finish() } }
+            .onDisappear(perform: finish)
+            .accessibilityLabel("Name")
+    }
+
+    private func finish() {
+        guard !isOver else { return }
+        isOver = true
+        done(words)
+    }
+}
+
+// MARK: - Threads, chats and messages
+
+extension AppModel {
+    /// Empty: its Mac can't be asked now, or its Aere is too old for that.
+    func acts(for thread: RemoteThread, of project: UUID, on link: PhoneLink, in place: Naming.Place) -> [HoldAct] {
+        let id = thread.id, isPlain = project == RemoteWire.noProject
+        guard link.mayEdit(id), naming?.chat != id else { return [] }
+        let settle = isPlain ? HoldAct(name: "Close", icon: .close) { self.edit(id, .close, on: link) }
+            : thread.group == "resolved" ? HoldAct(name: "Reopen", icon: .reload) { self.edit(id, .reopen, on: link) }
+            : HoldAct(name: "Resolve", icon: .check) { self.edit(id, .resolve, on: link) }
+        return [HoldAct(name: "Rename", icon: .pencil) { self.naming = Naming(chat: id, place: place) }, settle,
+                HoldAct(name: "Delete", icon: .bin, question: thread.group == "working" ? "It is still working. Delete it?" : "Delete it?") { self.edit(id, .delete, on: link) }]
+    }
+
+    func edit(_ chat: UUID, _ edit: RemoteChatEdit, on link: PhoneLink) {
+        if edit == .close || edit == .delete { leave(chat) }
+        Task { if let problem = await link.edit(chat, edit) { editProblem = problem } }
+    }
+
+    /// Typed over in place. An empty one keeps the name it had.
+    func rename(_ chat: UUID, _ name: String, on link: PhoneLink) {
+        // Before the field goes: one that leaves with the focus takes it back.
+        if naming?.chat == chat { Keyboard.putAway(); naming = nil }
+        edit(chat, .rename(name), on: link)
+    }
+
+    /// Of a message, or an answer.
+    func acts(for text: String) -> [HoldAct] {
+        [HoldAct(name: "Copy", icon: .copy, ticks: true) { UIPasteboard.general.string = text }, HoldAct(name: "Share", icon: .share) { self.share(text) }]
+    }
+
+    /// iOS's own sheet. (A `ShareLink` would go with the card it is in.)
+    private func share(_ text: String) {
+        let window = UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first, frame = held?.finger ?? .zero
+        guard let root = window?.rootViewController else { return }
+        let sheet = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+        sheet.popoverPresentationController?.sourceView = root.view
+        sheet.popoverPresentationController?.sourceRect = CGRect(origin: frame, size: CGSize(width: 1, height: 1))
+        root.present(sheet, animated: true)
+    }
+}

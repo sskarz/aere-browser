@@ -53,6 +53,8 @@ From a [playable mockup](https://claude.ai/artifact/Gj4sctq7Njt8X4WFn2eQvS) (202
 - **Short questions are answered on their card** (`NeedsScreen`). Two or three choices with nothing more to say about them are buttons right there (`NeedCard.choices`). A press draws the tick once that Mac has it, then the card goes. `NeedDeck` keeps the card until then, whatever the Mac says meanwhile.
 - **Anything to allow is looked at first.** Look at It opens the question out of its card (`AskStage`), over whatever page is on screen. The rules of [what a phone may do](iphone-app.md#what-a-phone-may-do) are as before: the exact command, all of it on screen once, Face ID.
 - **Threads** (`ThreadsScreen`) stand in the Mac's groups, each with its branch and pull requests on a twig below it.
+- **Pressing and holding** (`HoldMenu.swift`) opens a card under the finger: on a thread or chat, in the lists and on the name over its page, Rename, Resolve or Close, and Delete; on a message or an answer, Copy and Share. Delete asks in the same card.
+  A name is typed over where it stands (`NameField`). A message has this menu instead of iOS's own for text; the page of a question keeps iOS's (`BlocksView.isHeld`). Code has a button of its own that copies it.
 - **Agents have their own logos** (`AgentMark`), from the same lines as the Mac's (`AgentBrandMark`).
 
 ## First runs

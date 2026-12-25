@@ -889,6 +889,23 @@ enum ProjectCoordinator {
         ProjectSpaces.changed()
     }
 
+    /// A saved thread that has no chat is open again.
+    static func reopen(record key: UUID) {
+        guard var record = ProjectChatStore.record(key), record.resolved else { return }
+        record.resolved = false
+        record.resolvedNote = nil
+        ProjectChatStore.save(record)
+        ProjectSpaces.changed()
+    }
+
+    /// The person named a saved thread that has no chat.
+    static func rename(record key: UUID, to line: String) {
+        guard var record = ProjectChatStore.record(key) else { return }
+        record.title = line
+        ProjectChatStore.save(record)
+        ProjectSpaces.changed()
+    }
+
     /// (Review) Remembers the pull requests that resolved a live thread (see `settledPulls`).
     static func settle(pulls: [String], of key: UUID) {
         guard !pulls.isEmpty, var record = ProjectChatStore.record(key) else { return }

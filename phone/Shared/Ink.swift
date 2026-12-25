@@ -204,6 +204,8 @@ nonisolated enum PenIcon: String, CaseIterable {
     case drawer = "M4 13V19.5H20V13L17 5H7ZM4 13H9C9.5 16 14.5 16 15 13H20"
     case tabs = "M7 7H20.5V19.5H7ZM3.5 15.5V4H16"
     case power = "M12 3.5V11.5M7.5 6.5A7.5 7.5 0 1 0 16.5 6.5"
+    case pencil = "M5 19L6 15 16 5 19 8 9 18ZM14 7L17 10"
+    case bin = "M4.5 7H19.5M9.5 7V4.5H14.5V7M6.5 7L7.5 20H16.5L17.5 7M10.3 10.5V16.5M13.7 10.5V16.5"
     case letters = "M4 8V5H20V8M12 5V19M9 19H15"
     case none = "M12 4A8 8 0 1 0 12.1 4M6.5 17.5L17.5 6.5"
 }

@@ -49,8 +49,9 @@ struct RootView: View {
         @Bindable var app = app
         let firstRun = AgentsFirstRun.shared
         Shell()
-            .accessibilityHidden(firstRun.run != nil || app.asking != nil)
+            .accessibilityHidden(firstRun.run != nil || app.asking != nil || app.held != nil)
             .overlay { if let asking = app.asking { AskStage(asking: asking).id(asking).safeAreaPadding(.leading, stripRoom) } }
+            .overlay { if let held = app.held { HoldCard(held: held).id(held.id).safeAreaPadding(.leading, stripRoom) } }
             .overlay { Lessons().safeAreaPadding(.leading, stripRoom) }
             .overlay {
                 ZStack {
@@ -60,6 +61,7 @@ struct RootView: View {
             }
             .onChange(of: app.macs.links.map(\.id), initial: true) { firstRun.look(app) }
             .onChange(of: app.demo == nil) { firstRun.look(app) }
+            .background { Color.clear.alert("It didn\u{2019}t work", isPresented: Binding { app.editProblem != nil } set: { if !$0 { app.editProblem = nil } }) { Button("OK") {} } message: { Text(app.editProblem ?? "") }.inkQuestion() }
             .sheet(item: $app.sheet) { sheet in
                 Group {
                     switch sheet {

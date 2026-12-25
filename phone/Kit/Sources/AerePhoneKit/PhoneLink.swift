@@ -166,6 +166,16 @@ public final class PhoneLink: Identifiable {
     @ObservationIgnored private var picks = 0
     @ObservationIgnored private var lookings: [String: CheckedContinuation<RemoteFolders?, Never>] = [:]
 
+    /// That Mac lets threads and chats be renamed, resolved, closed and deleted from here.
+    private var takesEdits = false
+    /// Done here to a thread or chat, and not in that Mac's list yet, by chat.
+    private var edits: [UUID: [Edit]] = [:]
+    private struct Edit {
+        let what: RemoteChatEdit
+        let number: Int
+    }
+    @ObservationIgnored private var editCount = 0
+
     @ObservationIgnored private let world: PhoneWorld
     /// While it is being set up: the link's ten-minute key, and the lasting one that Mac is asked to take.
     @ObservationIgnored private var setupKey: Data?
@@ -270,7 +280,14 @@ public final class PhoneLink: Identifiable {
 
     public var isOn: Bool { state == .on }
     public var name: String { mac.name }
-    public var projects: [RemoteProject] { mac.projects }
+    public var projects: [RemoteProject] {
+        guard !edits.isEmpty else { return mac.projects }
+        return mac.projects.map { project in
+            var project = project
+            project.threads = edited(project.threads)
+            return project
+        }
+    }
     public func project(_ id: UUID) -> RemoteProject? { projects.first { $0.id == id } }
     public func thread(_ id: UUID) -> RemoteThread? { projects.lazy.flatMap(\.chats).first { $0.id == id } ?? plainChats?.first { $0.id == id } }
 
@@ -287,7 +304,7 @@ public final class PhoneLink: Identifiable {
         let changed = unstarted.sorted { $0.key < $1.key }.compactMap { key, start in
             UUID(uuidString: key).flatMap { id in drafts[key].map { row(id, $0, start, isOnItsWay: false) } }
         }
-        return (started + changed).filter { new in !there.contains { $0.id == new.id } } + there
+        return (started + changed).filter { new in !there.contains { $0.id == new.id } } + edited(there)
     }
 
     /// What is kept of it with the app closed.
@@ -324,7 +341,7 @@ public final class PhoneLink: Identifiable {
         guard isFresh || (trouble == nil && mac.seen.map { Date().timeIntervalSince($0) < 600 } == true) else { return [] }
         return projects.flatMap { project in
             project.chats.filter { $0.group == "needsYou" }.map { PhoneNeed(mac: id, project: project, thread: $0) }
-        } + (mac.chats ?? []).filter { $0.group == "needsYou" }.map { PhoneNeed(mac: id, project: nil, thread: $0) }
+        } + edited(mac.chats ?? []).filter { $0.group == "needsYou" }.map { PhoneNeed(mac: id, project: nil, thread: $0) }
     }
 
     public var troubleText: PhoneTroubleText? {
@@ -649,6 +666,8 @@ public final class PhoneLink: Identifiable {
             // The first list of a connection is whole: an older Aere there says none.
             mac.chats = new.chats(after: isFresh ? mac.chats : nil)
             startedChatsAreThere()
+            takesEdits = new.takesEdits ?? false
+            forgetEditsThatAreThere()
             mac.agents = new.agents
             looksForAgents = new.looksForAgents ?? false
             mac.options = new.takesPicks == true ? mac.options ?? [:] : nil
@@ -820,6 +839,77 @@ public final class PhoneLink: Identifiable {
         let waiting = lookings.values
         lookings = [:]
         waiting.forEach { $0.resume(returning: nil) }
+    }
+
+    // MARK: Threads and chats, renamed, settled and taken away
+
+    /// A thread or a chat that is there, on a Mac that lets it be changed from here. Never a project's coordinator.
+    public func mayEdit(_ chat: UUID) -> Bool {
+        isFresh && takesEdits && (mac.chats?.contains { $0.id == chat } == true || mac.projects.contains { $0.threads.contains { $0.id == chat } })
+    }
+
+    /// Shown at once. Returns why that Mac didn't do it, and it is as before then.
+    public func edit(_ chat: UUID, _ edit: RemoteChatEdit) async -> String? {
+        var what = edit
+        if case .rename(let words) = edit {
+            let name = RemoteNames.oneLine(words, limit: 80)
+            // Nothing typed keeps the name it has.
+            guard !name.isEmpty, name != thread(chat)?.title else { return nil }
+            what = .rename(name)
+        }
+        editCount += 1
+        let mine = editCount
+        edits[chat, default: []].append(Edit(what: what, number: mine))
+        if let problem = await press({ .edit(id: $0, chat: chat, what) }) {
+            forgetEdits(of: chat) { $0.number == mine }
+            return problem
+        }
+        if what == .delete {
+            drafts[chat.uuidString] = nil
+            outgoing.removeAll { $0.chat == chat }
+        }
+        // Its list says so any moment. If it never does, that Mac knows better.
+        let seconds = 5 * world.second
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            self?.forgetEdits(of: chat) { $0.number == mine }
+        }
+        return nil
+    }
+
+    private func forgetEdits(of chat: UUID, where isOver: (Edit) -> Bool) {
+        guard let kept = edits[chat]?.filter({ !isOver($0) }) else { return }
+        edits[chat] = kept.isEmpty ? nil : kept
+    }
+
+    private func edited(_ rows: [RemoteThread]) -> [RemoteThread] {
+        guard !edits.isEmpty else { return rows }
+        return rows.compactMap { row in
+            var row = row
+            for edit in edits[row.id] ?? [] {
+                switch edit.what {
+                case .rename(let title): row.title = title
+                case .resolve: (row.group, row.isUnseen, row.question) = ("resolved", nil, nil)
+                case .reopen: row.group = "idle"
+                case .close, .delete: return nil
+                }
+            }
+            return row
+        }
+    }
+
+    private func forgetEditsThatAreThere() {
+        for chat in edits.keys {
+            let row = mac.projects.lazy.flatMap(\.threads).first { $0.id == chat } ?? mac.chats?.first { $0.id == chat }
+            forgetEdits(of: chat) { edit in
+                switch edit.what {
+                case .rename(let title): row?.title == title
+                case .resolve: row?.group == "resolved"
+                case .reopen: row.map { $0.group != "resolved" } ?? false
+                case .close, .delete: row == nil
+                }
+            }
+        }
     }
 
     // MARK: Alerts

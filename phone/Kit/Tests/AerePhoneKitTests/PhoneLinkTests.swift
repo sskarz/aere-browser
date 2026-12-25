@@ -727,6 +727,63 @@ final class PhoneLinkTests: XCTestCase {
         XCTAssertNil(link.options(in: chat))
     }
 
+    /// Bug class: a name that jumps back until the Mac's list comes, or a chat that is gone here and still there.
+    @MainActor func testWhatIsDoneToAChatShowsAtOnceAndGoesBackIfRefused() async {
+        let mac = FakeMac(), link = known(mac), plain = RemoteThread(id: UUID(), title: "Trip", agent: "codex", agentName: "Codex")
+        mac[\.plain] = [plain]
+        mac[\.takesEdits] = true
+        link.wake()
+        await wait("there") { link.isFresh }
+        XCTAssertTrue(link.mayEdit(chat))
+        XCTAssertTrue(link.mayEdit(plain.id))
+        XCTAssertFalse(link.mayEdit(UUID()), "one that isn't there yet")
+
+        let none = await link.edit(chat, .rename("  \n "))
+        XCTAssertNil(none)
+        XCTAssertFalse(mac.requests.contains { if case .edit = $0 { true } else { false } }, "nothing typed keeps the name")
+        let named = await link.edit(chat, .rename(" Photo\ngrid "))
+        XCTAssertNil(named)
+        XCTAssertEqual(link.thread(chat)?.title, "Photo grid")
+        let settled = await link.edit(chat, .resolve)
+        XCTAssertNil(settled)
+        XCTAssertEqual(link.thread(chat)?.group, "resolved")
+        XCTAssertEqual(link.thread(chat)?.title, "Photo grid", "both, before that Mac's list came")
+
+        // That Mac's list comes: from now on it says how things are.
+        var now = site("resolved")
+        now.threads[0].title = "Photo grid"
+        mac.send(.projects(RemoteProjects([now], chats: [plain], takesEdits: true)))
+        now.threads[0].title = "Named at the Mac"
+        mac.send(.projects(RemoteProjects([now], chats: [plain], takesEdits: true)))
+        await wait("the Mac's own name") { link.thread(chat)?.title == "Named at the Mac" }
+
+        mac[\.refusal] = "Not now."
+        let refused = await link.edit(plain.id, .delete)
+        XCTAssertEqual(refused, "Not now.")
+        XCTAssertEqual(link.plainChats?.map(\.id), [plain.id], "back again")
+        link.setDraft("Half a", project: RemoteWire.noProject, chat: plain.id)
+        let deleted = await link.edit(plain.id, .delete)
+        XCTAssertNil(deleted)
+        XCTAssertEqual(link.plainChats, [])
+        XCTAssertEqual(link.draft(project: RemoteWire.noProject, chat: plain.id), "")
+        // It never said so: it knows better.
+        await wait("still there") { link.plainChats?.count == 1 }
+    }
+
+    @MainActor func testAnOlderMacLetsNoChatBeChanged() async {
+        let mac = FakeMac(), link = known(mac)
+        link.wake()
+        await wait("there") { link.isFresh }
+        XCTAssertFalse(link.mayEdit(chat))
+        link.sleep()
+        mac[\.takesEdits] = true
+        link.wake()
+        await wait("allowed") { link.mayEdit(chat) }
+        mac.drop()
+        await wait("away") { !link.isOn }
+        XCTAssertFalse(link.mayEdit(chat), "nothing to press while it can't be done")
+    }
+
     @MainActor func testAnOlderMacLetsNothingBePicked() async {
         let mac = FakeMac(), link = known(mac)
         mac[\.options] = ["claude": offered()]
