@@ -73,7 +73,7 @@ extension ProjectMCPTools {
         } else {
             // The window that has the project's other chats, else the sender's, else any.
             let panes = AgentPaneController.all.filter { pane in
-                pane.browser?.isIncognito == false && showsItsProfile(pane) && pane.chats.count < AgentPaneController.maxChats
+                pane.browser?.isIncognito == false && showsItsProfile(pane)
             }
             let sendersPane = ProjectSpaces.controller(of: sender)
             owner = panes.first { pane in pane.chats.contains { $0.projectSpaceID == target.id && $0.phase != .closed } }

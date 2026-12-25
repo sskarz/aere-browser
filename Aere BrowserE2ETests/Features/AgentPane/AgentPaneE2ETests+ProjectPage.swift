@@ -169,7 +169,7 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(card.isHidden)
     }
 
-    /// (Play-test, #2353) A window that is full refuses the thread: the card comes back with the words and the agent.
+    /// (Play-test, #2353) A project with all the threads it can have refuses one more: the card comes back with the words and the agent.
     func testARefusedThreadGivesItsWordsBack() async throws {
         _ = paneRig()
         let (controller, window, space) = try pageProject("Full site")
@@ -177,9 +177,9 @@ extension AgentPaneE2ETests {
         _ = try await paneCoordinator(controller, space.id)
         let panel = controller.projectDesk.threadsPanel
         panel.reduceMotion = { true }
-        let most = AgentPaneController.maxChats
-        addTeardownBlock { MainActor.assumeIsolated { AgentPaneController.maxChats = most } }
-        AgentPaneController.maxChats = controller.agentPaneController.chats.count
+        let most = ProjectSpaces.maxThreadsForCoordinator
+        addTeardownBlock { MainActor.assumeIsolated { ProjectSpaces.maxThreadsForCoordinator = most } }
+        ProjectSpaces.maxThreadsForCoordinator = 0
         let card = panel.newThreadCard
         func start(_ task: String) {
             panel.openNewThreadCard()
@@ -206,7 +206,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(card.task, "Something else")
 
         // With room again, the same card starts it.
-        AgentPaneController.maxChats = most
+        ProjectSpaces.maxThreadsForCoordinator = most
         start("Write the FAQ")
         _ = await waitUntil(timeout: 8) { ProjectSpaces.threads(in: space.id).count == 1 }
         XCTAssertEqual(ProjectSpaces.threads(in: space.id).count, 1)

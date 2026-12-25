@@ -441,29 +441,6 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(read.entries.isEmpty)
     }
 
-    /// (Review) With every place taken, the thread being read makes room for the next one.
-    func testTheThreadBeingReadMakesRoomForTheNext() async throws {
-        _ = paneRig()
-        let (controller, _, space, coordinator, thread) = try await pageWithThread("full-window")
-        let panes = controller.agentPaneController, mcp = try projectMCP(coordinator)
-        let second = await projectCall(mcp, "start_thread", ["pass_on": "none", "agent": "claude", "task": "Another"])
-        XCTAssertFalse(second.isError, second.text)
-        _ = await waitUntil(timeout: 8) { ProjectSpaces.threads(in: space.id).filter { $0.phase == .ready }.count == 2 }
-        let other = try XCTUnwrap(ProjectSpaces.threads(in: space.id).first { $0 !== thread })
-        let keys = [thread.projectKey, other.projectKey]
-        panes.closeChat(thread, ask: false)
-        panes.closeChat(other, ask: false)
-        controller.openThreadsPanelRow(.saved(keys[0]))
-        for index in 0..<(AgentPaneController.maxChats - panes.chats.count) {
-            XCTAssertNotNil(panes.startChat(coordinator.choice, workplace: AgentChatWorkplace.none,
-                                            project: AgentProjectStart(spaceID: space.id, firstMessage: ("Fill \(index)", nil)), shows: false))
-        }
-        XCTAssertEqual(panes.chats.count, AgentPaneController.maxChats)
-        controller.openThreadsPanelRow(.saved(keys[1]))
-        XCTAssertEqual(panes.panelThread?.projectKey, keys[1])
-        XCTAssertEqual(panes.chats.count, AgentPaneController.maxChats)
-    }
-
     // MARK: Every agent
 
     /// The page is the same with each agent Aere runs, as the coordinator and as the thread: quiet lines, a thread in the
