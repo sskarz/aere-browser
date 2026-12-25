@@ -84,7 +84,7 @@ final class AgentsMemorySection: AgentsSectionView {
         refresh()
     }
 
-    isolated deinit { observer.map(NotificationCenter.default.removeObserver) }
+    isolated deinit { [observer, closing].forEach { $0.map(NotificationCenter.default.removeObserver) } }
 
     // MARK: Whose
 
@@ -181,6 +181,7 @@ final class AgentsMemorySection: AgentsSectionView {
     // MARK: The card
 
     private(set) var cardLayer: OverlayView?
+    private var closing: NSObjectProtocol?
 
     /// Over the Settings window, as a browser window shows its cards.
     private func present(_ card: OverlayCardView, beside view: NSView?) {
@@ -192,6 +193,10 @@ final class AgentsMemorySection: AgentsSectionView {
         layer.autoresizingMask = [.width, .height]
         host.addSubview(layer)
         cardLayer = layer
+        // The Settings window is shown again as it was closed.
+        closing = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.dismissCard() }
+        }
         layer.needsLayout = true
         layer.layoutSubtreeIfNeeded()
         layer.wantsLayer = true
@@ -202,7 +207,12 @@ final class AgentsMemorySection: AgentsSectionView {
     private func dismissCard() {
         guard let layer = cardLayer else { return }
         cardLayer = nil
+        closing.map(NotificationCenter.default.removeObserver)
+        closing = nil
+        ItemDeleteConfirm.withdraw(askedIn: layer)
         layer.markOutgoing()
+        if let responder = window?.firstResponder as? NSView, responder.isDescendant(of: layer) { window?.makeFirstResponder(nil) }
+        layer.card.overlayDidDismiss()
         guard let plan = AereMotion.plan(.overlayOut, window: window), let shown = layer.layer else { return layer.removeFromSuperview() }
         AereMotion.start(.overlayOut, plan: plan, steps: [.init(layer: shown, keyPath: "opacity", from: Float(1), to: Float(0))]) {
             layer.removeFromSuperview()

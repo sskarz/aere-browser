@@ -304,14 +304,14 @@ enum ProjectChatStore {
         AgentPaneMediaDesk.forget(keys)
         EarlierChats.forget(keys)
         for record in records.values where record.projectID == projectID { remove(record.key) }
-        let folder = folder, media = AgentPaneMediaDesk.rootFolder
+        let folder = folder, media = AgentPaneMediaDesk.rootFolder, earlier = EarlierChats.folder
         queue.async {
             let unread = readAll(in: folder).filter { $0.projectID == projectID }.map(\.key)
             for key in unread {
                 try? FileManager.default.removeItem(at: media.appendingPathComponent(key.uuidString))
                 try? FileManager.default.removeItem(at: folder.appendingPathComponent("\(key.uuidString).json"))
             }
-            if !unread.isEmpty { Task { @MainActor in EarlierChats.forget(unread) } }
+            if !unread.isEmpty { EarlierChats.erase(Set(unread), in: earlier) }
         }
     }
 

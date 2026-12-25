@@ -591,7 +591,7 @@ final class AgentPaneChat {
     var threadOrigin: ProjectThreadOrigin = .person
     /// (Review) A stable id for the project's records (reports, the saved transcript) that outlive the chat object. A
     /// thread reopened after a quit takes its saved key back.
-    var projectKey = UUID() { didSet { EarlierChats.move(from: oldValue, to: projectKey) } }
+    var projectKey = UUID()
     /// (2026-12-22) What was typed for this chat and not sent, while its words aren't in the pane's box (`AgentPaneDrafts`).
     var unsentDraft: String?
     /// (PR 4) Rows to show instead of the agent's own replay (a saved project chat: its cards are Aere's, the agent
@@ -1320,7 +1320,13 @@ final class AgentPaneChat {
     /// first message names it). One the person gave it meanwhile stays, and a project's chat is still the same chat.
     private func dropReopenedName() {
         // Unless the earlier chat is still in the list, under its key.
-        if keepsSavedKey, let savedKey, !AgentPaneRecentChats.load().contains(where: { $0.wireKey == savedKey }) { keepGivenKey(savedKey) }
+        if keepsSavedKey, let savedKey, !AgentPaneRecentChats.load().contains(where: { $0.wireKey == savedKey }) {
+            keepGivenKey(savedKey)
+            EarlierChats.drop(savedKey)
+        } else if projectSpaceID == nil, !hasSessionKey {
+            // The earlier chat keeps its key and what it carried on from: this one isn't told of either.
+            projectKey = UUID()
+        }
         reopenFailed = true
         if projectSpaceID == nil, title == reopenedName {
             title = nil
@@ -1861,11 +1867,27 @@ final class AgentPaneChat {
         guard projectSpaceID == nil, !hasSessionKey else { return }
         hasSessionKey = true
         // One that another machine started kept the key it got there, and has it again when it is opened again.
-        if let savedKey, sessionID == resume?.id { projectKey = savedKey } else { projectKey = ArtifactCards.chatKey(choice.kind, sessionID: sessionID) }
+        if let savedKey, sessionID == resume?.id {
+            projectKey = savedKey
+        } else {
+            let key = ArtifactCards.chatKey(choice.kind, sessionID: sessionID)
+            EarlierChats.move(from: projectKey, to: key)
+            projectKey = key
+        }
     }
 
     /// The chat goes on in a new session, which knows only a summary: its agent can look up what was said in the one before.
     private func keepEarlierSession() { EarlierChats.carry(from: self, to: self) }
+
+    /// The agent tells the note that this chat began with as the person's words when it is opened again: it is Aere's.
+    private func markReplayedNote() async {
+        guard EarlierChats.has(projectKey), let first = entries.first(where: { if case .user = $0.kind { true } else { false } }),
+              first.isReplayed, first.from == nil, case .user(let text, _) = first.kind, EarlierChats.isNote(text: text),
+              let agent = await EarlierChats.record(projectKey)?.parts.last?.agent,
+              let index = entries.firstIndex(where: { $0.id == first.id }) else { return }
+        entries[index].from = EarlierChats.switchSource + agent
+        markDirty(index)
+    }
 
     /// The person's other machine started this chat and shows it under `key`: that one stays, whatever its session is called.
     func keepGivenKey(_ key: UUID) {
@@ -2136,6 +2158,7 @@ final class AgentPaneChat {
                     reopened = true
                     if projectSpaceID == nil {
                         await AereArtifacts.waitUntilLoaded()
+                        await markReplayedNote()
                         guard phase == .starting else { return }
                         restoreReplayedArtifacts()
                     }

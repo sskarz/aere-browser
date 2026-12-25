@@ -68,10 +68,14 @@ final class ChatMemoryUnitTests: AereUnitTestCase {
         XCTAssertEqual(ChatMemory.owner(of: chat()), profile)
         _ = try await call(chat(), ["command": "create", "path": "/memories/style.md", "file_text": style])
         XCTAssertTrue(ProjectMemoryTool.items(for: project).isEmpty)
-        // The profile was deleted: its notes go.
-        ProjectMemoryTool.forget(profile)
+        // The profile was deleted: its notes go, and a chat that is still open doesn't make them again.
+        ChatMemory.profileWasDeleted(profile)
         let gone = await waitUntil(timeout: 2) { ProjectMemoryTool.items(for: self.profile).isEmpty }
         XCTAssertTrue(gone)
+        XCTAssertFalse(ChatMemory.isOffered(to: chat()))
+        let late = await ChatMemory.call(["command": "create", "path": "/memories/style.md", "file_text": style], chat: chat(), owner: profile)
+        XCTAssertEqual(late["isError"] as? Bool, true)
+        XCTAssertTrue(ProjectMemoryTool.items(for: profile).isEmpty)
     }
 
     func testTheSwitchTakesItFromNewChatsAndKeepsTheNotes() async throws {

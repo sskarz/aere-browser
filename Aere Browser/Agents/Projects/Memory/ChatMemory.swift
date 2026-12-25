@@ -36,7 +36,25 @@ enum ChatMemory {
 
     /// Whether a chat outside projects is offered the tool.
     static func isOffered(to chat: AgentPaneChat) -> Bool {
-        chat.projectSpaceID == nil && AereSettings.shared.agentsRemember && owner(of: chat) != nil
+        chat.projectSpaceID == nil && AereSettings.shared.agentsRemember && owner(of: chat).map { !deleted.contains($0) } ?? false
+    }
+
+    /// Profiles deleted while Aere runs: a chat that goes on doesn't make their notes again, where nobody would find them.
+    private static var deleted: Set<UUID> = []
+
+    static func profileWasDeleted(_ id: UUID) {
+        deleted.insert(id)
+        ProjectMemoryTool.forget(id)
+    }
+
+    /// A call of `chat`'s, outside projects.
+    static func call(_ arguments: [String: Any], chat: AgentPaneChat, owner: UUID) async -> [String: Any] {
+        guard isOffered(to: chat) else {
+            return ProjectMemoryTool.error(deleted.contains(owner) ? "The profile this chat belongs to was deleted, and its memory with it." : off)
+        }
+        let answer = await ProjectMemoryTool.call(arguments, chat: chat, space: owner)
+        if deleted.contains(owner) { ProjectMemoryTool.forget(owner) }
+        return answer
     }
 
     static let off = "The person turned memory across chats off (Settings, AI Agents). Go on without it, and don't save it anywhere else."
@@ -45,7 +63,7 @@ enum ChatMemory {
     /// saved yet no chat is sent to look: that would be a call for nothing at the start of each.
     static func role(for chat: AgentPaneChat) -> String? {
         guard isOffered(to: chat), let owner = owner(of: chat) else { return nil }
-        return ProjectMemoryTool.items(for: owner).isEmpty ? roleWhenEmpty : role
+        return ProjectMemoryTool.hasNotes(owner) ? role : roleWhenEmpty
     }
 
     /// Short: Codex shows an agent about the first 330 characters, and what a chat can show comes after it

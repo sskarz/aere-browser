@@ -141,11 +141,9 @@ extension ProjectMemoryTidy {
     nonisolated static func snippet(_ text: String, around word: String) -> String {
         let flat = text.replacingOccurrences(of: "\n", with: " ")
         guard flat.count > snippetCharacters else { return flat }
-        let lowered = flat.lowercased()
         let start: String.Index
-        if let range = lowered.range(of: word) {
-            let offset = max(0, lowered.distance(from: lowered.startIndex, to: range.lowerBound) - snippetCharacters / 3)
-            // (Lower-casing can change the length of a few characters: clamped.)
+        if let range = flat.range(of: word, options: [.caseInsensitive, .diacriticInsensitive]) {
+            let offset = max(0, flat.distance(from: flat.startIndex, to: range.lowerBound) - snippetCharacters / 3)
             start = flat.index(flat.startIndex, offsetBy: min(offset, max(0, flat.count - snippetCharacters)))
         } else {
             start = flat.startIndex

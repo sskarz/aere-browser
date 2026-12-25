@@ -52,8 +52,9 @@ nonisolated struct EarlierChatRecord: Codable, Equatable, Sendable {
                 characters += row.text.count
                 return rows <= Self.maxRows && characters <= Self.maxCharacters
             }
+            // One with none left stays: its artifacts are still this chat's too.
             part.rows = fits.reversed()
-            if !part.rows.isEmpty { kept.insert(part, at: 0) }
+            kept.insert(part, at: 0)
         }
         return EarlierChatRecord(parts: kept)
     }
@@ -94,14 +95,21 @@ enum EarlierChats {
     /// is told of its tools once.
     static func carry(from chat: AgentPaneChat, to next: AgentPaneChat) {
         carry(ProjectChatStore.stored(chat.entriesToSave, limit: AgentPaneChat.maxEntries), key: chat.projectKey, kind: chat.choice.kind,
-              title: ProjectSpaces.title(of: chat), to: next.projectKey)
+              title: ProjectSpaces.title(of: chat), isInProject: chat.projectSpaceID != nil, to: next.projectKey)
     }
 
     /// The same from a saved chat's rows. `key` and `to` are the same for a chat that goes on in a new session.
-    static func carry(_ entries: [ProjectChatRecord.Entry], key: UUID, kind: AgentPaneAgentKind, title: String, to: UUID) {
+    static func carry(_ entries: [ProjectChatRecord.Entry], key: UUID, kind: AgentPaneAgentKind, title: String, isInProject: Bool, to: UUID) {
         var own = entries[...]
-        // The rows above the note it began with are in its file already (a coordinator shows them again).
-        if has(key), let note = entries.lastIndex(where: { $0.type == "user" && isNote(from: $0.from) }) { own = entries[note...] }
+        if has(key) {
+            // A project's chat shows the rows from before above the note it began with, and they are in its file already. No
+            // note: its agent never started, so all of them are.
+            if let note = entries.lastIndex(where: { $0.type == "user" && isNote(from: $0.from) }) {
+                own = entries[note...]
+            } else if isInProject, entries.first?.text != ProjectChatStore.trimmedNotice {
+                own = []
+            }
+        }
         let agent = AereAgent(kind: kind).displayName
         let rows = own.compactMap { row(of: $0, agent: agent) }
         guard has(key) || !rows.isEmpty else { return }
@@ -111,10 +119,21 @@ enum EarlierChats {
         queue.async {
             let gone = deleted.withLock { $0 }
             guard !gone.contains(to) else { return }
-            let record = EarlierChatRecord(parts: ((read(old)?.parts ?? []) + [part]).filter { !gone.contains($0.key) }).trimmed()
-            write(record, to: new, in: folder)
+            var parts = read(old)?.parts ?? []
+            // The agent didn't start the last time, and this is the same chat again.
+            if let last = parts.last, last.key == key, isAgain(part.rows, last.rows) { parts.removeLast() }
+            if !part.rows.isEmpty { parts.append(part) }
+            write(EarlierChatRecord(parts: parts.filter { !gone.contains($0.key) }).trimmed(), to: new, in: folder)
         }
     }
+
+    private nonisolated static func isAgain(_ rows: [EarlierChatRecord.Said], _ earlier: [EarlierChatRecord.Said]) -> Bool {
+        !earlier.isEmpty && (rows.starts(with: earlier) || rows.suffix(earlier.count).elementsEqual(earlier))
+    }
+
+    /// The same by its words, for a chat whose agent told it again (it doesn't know who wrote what).
+    static func isNote(text: String) -> Bool { text.hasPrefix(noteStart) || text.contains(EarlierChatTool.pointer) }
+    static let noteStart = "Picking up from \""
 
     /// Whether a message from `from` is the note a chat that carries on begins with.
     static func isNote(from: String?) -> Bool {
@@ -149,22 +168,32 @@ enum EarlierChats {
     static func forget(_ keys: some Sequence<UUID>) {
         let gone = Set(keys)
         guard !gone.isEmpty else { return }
-        deleted.withLock { $0.formUnion(gone) }
-        guard !carryingOn.isEmpty else { return }
+        let hasFiles = !carryingOn.isEmpty
         carryingOn.subtract(gone)
-        let folder = folder, others = carryingOn.map { (key: $0, file: file(of: $0)) }, own = gone.map(file(of:))
+        erase(gone, in: hasFiles ? folder : nil)
+    }
+
+    /// `forget` from any thread, done by the next `flushNow` also while the main thread is busy (quitting). `folder`: nil
+    /// when no chat has a record.
+    nonisolated static func erase(_ gone: Set<UUID>, in folder: URL?) {
+        deleted.withLock { $0.formUnion(gone) }
+        guard let folder else { return }
         queue.async {
-            own.forEach { try? FileManager.default.removeItem(at: $0) }
-            var emptied: Set<UUID> = []
-            for (key, file) in others {
-                guard let record = read(file) else { continue }
-                let kept = EarlierChatRecord(parts: record.parts.filter { !gone.contains($0.key) })
-                guard kept != record else { continue }
-                write(kept, to: file, in: folder)
-                if kept.parts.isEmpty { emptied.insert(key) }
+            var without = gone
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] {
+                guard name.hasSuffix(".json"), let key = UUID(uuidString: String(name.dropLast(5))) else { continue }
+                let file = folder.appendingPathComponent(name)
+                if gone.contains(key) {
+                    try? FileManager.default.removeItem(at: file)
+                } else if let record = read(file) {
+                    let kept = EarlierChatRecord(parts: record.parts.filter { !gone.contains($0.key) })
+                    guard kept != record else { continue }
+                    write(kept, to: file, in: folder)
+                    if kept.parts.isEmpty { without.insert(key) }
+                }
             }
-            guard !emptied.isEmpty else { return }
-            Task { @MainActor in carryingOn.subtract(emptied) }
+            let ended = without
+            Task { @MainActor in carryingOn.subtract(ended) }
         }
     }
 

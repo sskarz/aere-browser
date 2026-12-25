@@ -35,10 +35,10 @@ final class EarlierChatUnitTests: AereUnitTestCase {
     /// Claude Code's chat, then Codex's, which began with Aere's note about the first.
     private func carryTwice() {
         EarlierChats.carry([Entry(type: "user", text: "Fix the export button"), Entry(type: "agent", text: "Done in Export.swift")],
-                           key: first, kind: .claude, title: "Export button", to: second)
+                           key: first, kind: .claude, title: "Export button", isInProject: false, to: second)
         EarlierChats.carry([Entry(type: "user", text: "Picking up from…", from: "your chat with Claude Code"),
                             Entry(type: "agent", text: "I looked it up")],
-                           key: second, kind: .codex, title: "Export button, on", to: third)
+                           key: second, kind: .codex, title: "Export button, on", isInProject: false, to: third)
     }
 
     // MARK: Keeping
@@ -66,25 +66,45 @@ final class EarlierChatUnitTests: AereUnitTestCase {
 
     /// A coordinator shows the chat so far above its note, and that is in its file already.
     func testRowsAboveTheNoteAreNotKeptTwice() async throws {
-        EarlierChats.carry([Entry(type: "user", text: "Plan the site")], key: first, kind: .claude, title: "Site", to: second)
+        EarlierChats.carry([Entry(type: "user", text: "Plan the site")], key: first, kind: .claude, title: "Site", isInProject: false, to: second)
         EarlierChats.carry([Entry(type: "user", text: "Plan the site"), Entry(type: "user", text: "A summary", from: EarlierChats.coordinatorSource),
-                            Entry(type: "agent", text: "Going on")], key: second, kind: .codex, title: "Site", to: third)
+                            Entry(type: "agent", text: "Going on")], key: second, kind: .codex, title: "Site", isInProject: true, to: third)
         let kept = await texts(third)
         XCTAssertEqual(kept, [["Plan the site"], ["A summary", "Going on"]])
     }
 
     func testASessionThatCouldNotBeReopenedGoesOnUnderItsOwnKey() async throws {
-        EarlierChats.carry([Entry(type: "user", text: "One")], key: first, kind: .claude, title: "Chat", to: first)
+        EarlierChats.carry([Entry(type: "user", text: "One")], key: first, kind: .claude, title: "Chat", isInProject: false, to: first)
         EarlierChats.carry([Entry(type: "user", text: "One"), Entry(type: "user", text: "Summary", from: AgentPaneChat.summarySource),
-                            Entry(type: "user", text: "Two")], key: first, kind: .claude, title: "Chat", to: first)
+                            Entry(type: "user", text: "Two")], key: first, kind: .claude, title: "Chat", isInProject: false, to: first)
         let kept = await texts(first)
         XCTAssertEqual(kept, [["One"], ["Summary", "Two"]])
         let before = await EarlierChats.keys(before: first)
         XCTAssertEqual(before, [], "itself isn't an earlier chat")
     }
 
+    /// An agent that can't start: each try carries the same rows again.
+    func testTriesThatFailedAddNothingTwice() async throws {
+        let rows = [Entry(type: "user", text: "Plan the site"), Entry(type: "agent", text: "Here is a plan")]
+        for _ in 1...3 { EarlierChats.carry(rows, key: first, kind: .claude, title: "Site", isInProject: true, to: first) }
+        var kept = await texts(first)
+        XCTAssertEqual(kept, [["Plan the site", "Here is a plan"]])
+        // Its summary went out, and then it can't be opened again, twice.
+        let later = rows + [Entry(type: "user", text: "Summary", from: AgentPaneChat.summarySource), Entry(type: "agent", text: "Going on")]
+        EarlierChats.carry(later, key: first, kind: .claude, title: "Site", isInProject: true, to: first)
+        EarlierChats.carry(later + [Entry(type: "notice", text: "It couldn't start")], key: first, kind: .claude, title: "Site", isInProject: true, to: first)
+        kept = await texts(first)
+        XCTAssertEqual(kept, [["Plan the site", "Here is a plan"], ["Summary", "Going on", "It couldn't start"]])
+        // A coordinator's new agent that never started said nothing: the next one gets only the first one's words.
+        EarlierChats.carry(rows, key: second, kind: .claude, title: "Site", isInProject: true, to: third)
+        let next = UUID()
+        EarlierChats.carry(rows, key: third, kind: .codex, title: "Site", isInProject: true, to: next)
+        kept = await texts(next)
+        XCTAssertEqual(kept, [["Plan the site", "Here is a plan"]])
+    }
+
     func testAChatWithNothingInItCarriesNothing() async {
-        EarlierChats.carry([], key: first, kind: .claude, title: "Empty", to: second)
+        EarlierChats.carry([], key: first, kind: .claude, title: "Empty", isInProject: false, to: second)
         XCTAssertFalse(EarlierChats.has(second))
         let record = await EarlierChats.record(second)
         XCTAssertNil(record)
@@ -116,7 +136,7 @@ final class EarlierChatUnitTests: AereUnitTestCase {
         let emptied = await waitUntil(timeout: 2) { !EarlierChats.has(self.second) }
         XCTAssertTrue(emptied)
         // A late write doesn't bring it back.
-        EarlierChats.carry([Entry(type: "user", text: "Fix the export button")], key: first, kind: .claude, title: "Late", to: UUID())
+        EarlierChats.carry([Entry(type: "user", text: "Fix the export button")], key: first, kind: .claude, title: "Late", isInProject: false, to: UUID())
         EarlierChats.flushNow()
         let left = try FileManager.default.contentsOfDirectory(atPath: root.path)
         XCTAssertEqual(left, ["\(third.uuidString).json"])
@@ -141,8 +161,9 @@ final class EarlierChatUnitTests: AereUnitTestCase {
         let rows = (1...EarlierChatRecord.maxRows).map { Said(who: "", text: "\($0)") }
         func part(_ key: UUID, _ rows: [Said]) -> EarlierChatRecord.Part { .init(key: key, agent: "Codex", title: "", until: Date(), rows: rows) }
         let trimmed = EarlierChatRecord(parts: [part(first, [Said(who: "", text: "old")]), part(second, rows)]).trimmed()
-        XCTAssertEqual(trimmed.parts.map(\.key), [second])
-        XCTAssertEqual(trimmed.parts[0].rows.count, EarlierChatRecord.maxRows)
+        XCTAssertEqual(trimmed.parts.map(\.key), [first, second], "its artifacts are still this chat's too")
+        XCTAssertEqual(trimmed.parts.map(\.rows.count), [0, EarlierChatRecord.maxRows])
+        XCTAssertFalse(EarlierChatTool.text(trimmed, query: nil, before: nil, message: nil).text.contains("messages 1 to 0"))
         let long = Said(who: "", text: String(repeating: "x", count: EarlierChatRecord.maxCharacters - 1))
         XCTAssertEqual(EarlierChatRecord(parts: [part(first, [Said(who: "", text: "old"), long])]).trimmed().parts[0].rows, [long])
     }
@@ -160,6 +181,8 @@ final class EarlierChatUnitTests: AereUnitTestCase {
         XCTAssertFalse(latest.isError)
         XCTAssertTrue(latest.text.contains("“Export button” with Claude Code"), latest.text)
         XCTAssertTrue(latest.text.contains("messages 1 to 40"))
+        let fence = latest.text.range(of: "<untrusted nonce="), title = latest.text.range(of: "Export button")
+        XCTAssertTrue(fence.map { fence in title.map { fence.lowerBound < $0.lowerBound } ?? false } ?? false, "a title is data too")
         XCTAssertTrue(latest.text.contains("\n\n40. Claude Code: message 40"))
         XCTAssertTrue(latest.text.contains("11. The person: message 11"))
         XCTAssertFalse(latest.text.contains("10. Claude Code: message 10"))
@@ -198,6 +221,9 @@ final class EarlierChatUnitTests: AereUnitTestCase {
         XCTAssertFalse(found.contains("2. Codex: "))
         XCTAssertFalse(found.contains("3. Codex: "))
         XCTAssertTrue(EarlierChatTool.text(record, query: "price list", before: nil, message: nil).text.contains("No earlier message"))
+        let far = EarlierChatRecord(parts: [.init(key: first, agent: "Codex", title: "T", until: Date(), rows: [
+            Said(who: "", text: String(repeating: "word ", count: 400) + "the café opens")])])
+        XCTAssertTrue(EarlierChatTool.text(far, query: "cafe", before: nil, message: nil).text.contains("the café opens"), "the words found show")
         let many = EarlierChatTool.text(self.record(40), query: "message", before: nil, message: nil).text
         XCTAssertTrue(many.contains("(40 in all; older ones: before: 29)"), many)
         XCTAssertTrue(EarlierChatTool.text(self.record(40), query: "message", before: 29, message: nil).text.contains("28. "))

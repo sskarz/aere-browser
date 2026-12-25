@@ -287,8 +287,7 @@ enum ProjectMCPTools {
         }
         let chat = ProjectSpaces.chat(withSession: id)
         if name == ProjectMemoryTool.name, let chat, chat.projectSpaceID == nil, let owner = ChatMemory.owner(of: chat) {
-            guard ChatMemory.isOffered(to: chat) else { return error(ChatMemory.off) }
-            return await ProjectMemoryTool.call(arguments, chat: chat, space: owner)
+            return await ChatMemory.call(arguments, chat: chat, owner: owner)
         }
         guard let chat, let space = chat.projectSpaceID else {
             return error("This chat isn't part of an Aere project, so it has no project tools.")

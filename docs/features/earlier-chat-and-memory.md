@@ -21,10 +21,12 @@ couldn't be opened again, begins with Aere's short summary. The rest is in the `
   switch, without pictures and files, one part for each earlier chat, oldest first. Claude Code → Codex → Antigravity keeps both.
   At most 2,000 messages and 3 million characters; the oldest go first.
 - `EarlierChatTool` reads: no argument gives the latest messages, `before` pages back, `query` finds messages with all of its
-  words, `message` shows one whole. Answers are at most 12,000 characters, inside `<untrusted nonce=…>`: a record, not
+  words, `message` shows one whole. A page is at most 12,000 characters, one message at most
+  what Aere saved of it (20,000). What was said and the chats' titles stand inside `<untrusted nonce=…>`: a record, not
   instructions.
 - Only a chat that carries on is offered it, from its first connection on. The summary and one line of the server's instructions
   name it. Every other chat's tool list stays the same bytes.
+- A chat that couldn't be opened again and says "This is a new one" gets no record: the earlier chat keeps it.
 - The first time, the sheet says that the note goes to the new agent's provider, and so does whatever it looks up.
 - Artifacts of the earlier chats stay in reach of a chat outside projects (`ArtifactMaker.owns`).
 - **It goes with its chats.** Deleting a chat takes its record, and takes that chat out of every other record. A record whose chat
@@ -36,7 +38,7 @@ began with a summary passes on the first request, not Aere's words about it.
 ## Memory across chats outside projects
 
 The same notes, limits, checks and `memory` tool as a project's ([project-memory.md](project-memory.md)), one set for each
-profile, in `<storage>/Project Memory/<profile id>/`. A profile that is deleted takes its notes along.
+profile, in `<storage>/Project Memory/<profile id>/`. A profile that is deleted takes its notes along, and a chat of its that is still open can't save any more.
 
 - **Settings ▸ AI Agents ▸ "Remember across chats"** (`aere.agents.remember`, on by default). Off: new chats aren't offered the
   tool, calls from running ones are refused, and the notes stay. "N notes ›" beside it unfolds them: open, New Note…, rename, delete
@@ -44,6 +46,8 @@ profile, in `<storage>/Project Memory/<profile id>/`. A profile that is deleted 
 - **How agents know.** One short line at the start of the server's instructions (Codex shows about the first 330 characters, and
   the line on pictures comes right after it), the tool's description, and the `aere-memory` skill. While there are no notes the line
   doesn't ask agents to look: that would be a call for nothing in each chat.
+- **Rules** (`type: rule`) need the person's words from a chat as it runs. What an agent tells again when an old chat is opened
+  doesn't count: pasted text and Aere's own notes look typed there.
 - **No background tidy.** Nothing here runs by itself.
 - A note is signed "Saved by Claude Code". A call doesn't say whose memory it is, so its steps and cards say "Aere's memory".
 

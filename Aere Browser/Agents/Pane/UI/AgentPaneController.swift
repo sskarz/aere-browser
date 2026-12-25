@@ -3275,7 +3275,7 @@ final class AgentPaneController {
                 // (Review) The earlier chat's record goes only once the new one is there (else the project page
                 // carries it on from a summary next time).
                 if let next {
-                    EarlierChats.carry(said, key: oldKey, kind: chat.choice.kind, title: title, to: next.projectKey)
+                    EarlierChats.carry(said, key: oldKey, kind: chat.choice.kind, title: title, isInProject: true, to: next.projectKey)
                     EarlierChats.drop(oldKey)
                     next.restoredEntries = ProjectChatStore.kinds(earlier)
                     next.earlierSessions = sessions

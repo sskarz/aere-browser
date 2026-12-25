@@ -198,7 +198,9 @@ enum ProjectMemoryTool {
         var texts: [String] = []
         for chat in ProjectSpaces.allChats where ChatMemory.owner(of: chat) == space {
             for entry in chat.entries {
-                guard case .user(let text, _) = entry.kind, entry.from == nil || entry.from == AgentPaneChat.forwardedSource else { continue }
+                // (2026-12-25) Not what an agent told again when its chat was opened: pasted text and Aere's notes look typed there.
+                guard case .user(let text, _) = entry.kind, !entry.isReplayed,
+                      entry.from == nil || entry.from == AgentPaneChat.forwardedSource else { continue }
                 texts.append(entry.typed ?? text)
             }
         }
@@ -275,6 +277,12 @@ enum ProjectMemoryTool {
         shown = [:]
     }
 
+    /// Whether anything is saved (one look at the index's size; a save makes its line there).
+    static func hasNotes(_ owner: UUID) -> Bool {
+        let index = folder(for: owner).appendingPathComponent(ProjectMemoryStore.indexName)
+        return ((try? FileManager.default.attributesOfItem(atPath: index.path))?[.size] as? Int ?? 0) > 1
+    }
+
     /// The project (or profile) was deleted: its memory goes with it.
     static func forget(_ project: UUID) {
         let root = folder(for: project)
@@ -290,7 +298,7 @@ enum ProjectMemoryTool {
         ["content": [["type": "text", "text": text]]]
     }
 
-    private static func error(_ text: String) -> [String: Any] {
+    static func error(_ text: String) -> [String: Any] {
         ["content": [["type": "text", "text": text]], "isError": true]
     }
 }

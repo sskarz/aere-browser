@@ -57,7 +57,8 @@ extension AgentPaneController {
                                                                 firstMessage: (summary, EarlierChats.coordinatorSource)))
                 // (Review) The old record goes only once the new chat is there.
                 if let next {
-                    EarlierChats.carry(record.entries, key: record.key, kind: record.kind, title: record.title ?? project.name, to: next.projectKey)
+                    EarlierChats.carry(record.entries, key: record.key, kind: record.kind, title: record.title ?? project.name,
+                                       isInProject: true, to: next.projectKey)
                     EarlierChats.drop(record.key)
                     showSaved(record.entries, in: next)
                     next.earlierSessions = record.allSessions
