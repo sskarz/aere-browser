@@ -132,6 +132,38 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(AgentPaneRecentChats.load().first?.sessionID, "old-119")
     }
 
+    func testTheChatListKeepsItsPlaceWhileTabsAreInFront() async throws {
+        _ = paneRig()
+        let (controller, window) = try paneWindow()
+        plainAgentsSide(controller)
+        for index in 0..<80 {
+            var chat = AgentPaneLastChat(kind: .claude, sessionID: "old-\(index)", cwd: nil, title: "Chat \(index)")
+            chat.profileID = controller.currentSpace.profileID
+            chat.savedAt = Date(timeIntervalSinceNow: -Double(index + 1) * 86_400)
+            AgentPaneRecentChats.record(chat)
+        }
+        ProjectSpaces.changed()
+        let sidebar = controller.rootView.sidebar, section = sidebar.projectSection
+        _ = await waitUntil(timeout: 3) { section.model?.chats.filter { $0.title.hasPrefix("Chat ") }.count == 80 }
+        window.layoutIfNeeded()
+        let clip = sidebar.scrollView.contentView
+        clip.scroll(to: NSPoint(x: 0, y: 900))
+        sidebar.scrollView.reflectScrolledClipView(clip)
+        XCTAssertEqual(clip.bounds.minY, 900, accuracy: 1)
+
+        controller.setProjectSide(.tabs)
+        window.layoutIfNeeded()
+        XCTAssertLessThan(clip.bounds.minY, 900, "the tabs don't start where the chats were")
+        controller.setProjectSide(.agents)
+        window.layoutIfNeeded()
+        XCTAssertEqual(clip.bounds.minY, 900, accuracy: 1)
+        XCTAssertTrue(section.chatRows.contains { !$0.visibleRect.isEmpty }, "with its rows there")
+
+        // A change to the list leaves it where it is, whatever tab is selected behind it.
+        controller.reloadSidebar()
+        XCTAssertEqual(clip.bounds.minY, 900, accuracy: 1)
+    }
+
     func testCloseChatOnARowTakesChatsOutOfTheList() async throws {
         let rig = paneRig()
         rig.launcher.historyByKind[.claude] = []
