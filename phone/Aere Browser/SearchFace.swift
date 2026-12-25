@@ -151,13 +151,15 @@ struct SearchFace: View {
 private struct SiteChip: View {
     let site: PhoneSiteSearch
     let leave: () -> Void
+    @Environment(\.dynamicTypeSize) private var textSize
     var body: some View {
         Button(action: leave) {
             HStack(spacing: 7) {
                 SitePicture(url: site.page, letter: PhonePageRules.letter(for: site.page, title: site.name), size: 14, picture: 20, mayAsk: false).frame(width: 22, height: 22)
-                Text(site.name).font(.subheadline.weight(.heavy)).lineLimit(1)
+                // (With the largest letters the words that are written need the room. The row above says the name.)
+                if !textSize.isAccessibilitySize { Text(site.name).font(.subheadline.weight(.heavy)).lineLimit(1) }
             }
-            .padding(.leading, 7).padding(.trailing, 11)
+            .padding(.leading, 7).padding(.trailing, textSize.isAccessibilitySize ? 7 : 11)
             .frame(minHeight: 36)
             .background(Color.ink.opacity(0.09), in: .rect(cornerRadius: 11, style: .continuous))
             .frame(minHeight: 48)
@@ -178,7 +180,7 @@ private struct RowView: View {
     @Environment(\.dynamicTypeSize) private var textSize
 
     // (What tells suggestions apart is often their end.)
-    private var title: some View { Text(row.title).fontWeight(.semibold).lineLimit(row.kind == .suggestion ? 2 : 1) }
+    private var title: some View { Text(row.title).fontWeight(.semibold).lineLimit(row.kind == .suggestion || textSize.isAccessibilitySize ? 2 : 1) }
     @ViewBuilder private var detail: some View { if row.kind != .suggestion { Text(row.detail).font(.footnote).soft().lineLimit(textSize.isAccessibilitySize ? 2 : 1).truncationMode(row.kind == .tab || row.kind == .elsewhere ? .tail : .head) } }
 
     var body: some View {

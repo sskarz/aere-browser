@@ -49,6 +49,7 @@ private struct FileRow: View {
     let show: () -> Void
     @Environment(BrowserModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var isCalm
+    @Environment(\.dynamicTypeSize) private var textSize
 
     private var name: String { PhonePageRules.title(file.name) }
     private var size: String { file.got.formatted(.byteCount(style: .file)) }
@@ -59,7 +60,9 @@ private struct FileRow: View {
                 HStack(spacing: 11) {
                     FileMark(ending: (file.name as NSString).pathExtension)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(name).bold().lineLimit(1).truncationMode(.middle)
+                        Text(name).bold().lineLimit(textSize.isAccessibilitySize ? 3 : 1).truncationMode(.middle).multilineTextAlignment(.leading)
+                        // (With the largest letters the name needs the whole row.)
+                        if file.state == .here, textSize.isAccessibilitySize { sizeText }
                         if file.state == .failed { Text("Didn\u{2019}t arrive").font(.footnote).soft().transition(.opacity) }
                         if file.state == .coming || file.state == .paused { FileLine(share: file.share, isRunning: file.state == .coming).transition(.opacity) }
                     }
@@ -73,7 +76,7 @@ private struct FileRow: View {
             .accessibilityRemoveTraits(file.state == .here ? [] : .isButton)
             ZStack(alignment: .trailing) {
                 switch file.state {
-                case .here: Text(size).font(.footnote).soft().monospacedDigit().accessibilityHidden(true).transition(isCalm ? .opacity : .offset(y: 6).combined(with: .opacity))
+                case .here: if !textSize.isAccessibilitySize { sizeText.transition(isCalm ? .opacity : .offset(y: 6).combined(with: .opacity)) }
                 case .coming: button(.pause, "Pause") { model.downloads.pause(file.id) }
                 case .paused: button(.play, "Go On") { model.downloads.goOn(file.id) }
                 case .failed: if file.canGoOn { button(.reload, "Try Again") { model.downloads.goOn(file.id) } }
@@ -90,6 +93,8 @@ private struct FileRow: View {
             Button("Delete", systemImage: "trash", role: .destructive) { model.downloads.remove([file.id]) }
         }
     }
+
+    private var sizeText: some View { Text(size).font(.footnote).soft().monospacedDigit().accessibilityHidden(true) }
 
     private func button(_ icon: PenIcon, _ word: String, _ action: @escaping () -> Void) -> some View {
         Button(action: action) { PenMark(icon, side: 18, weight: 2.6).foregroundStyle(Color.ink).frame(width: 44, height: 44).contentShape(.rect) }
