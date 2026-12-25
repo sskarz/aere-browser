@@ -111,7 +111,8 @@ final class TabPage: NSObject {
     /// Another page is on its way to the screen, and the old one is still to be seen for a moment: that keeps its place and its colors until the new one says its own.
     @ObservationIgnored private var isArriving = false
     @ObservationIgnored private var hasAsked = false
-    @ObservationIgnored private var isDocument = true
+    /// What comes instead of a page: a PDF, a picture. Nil: a page.
+    @ObservationIgnored private var fileKind: String?
     @ObservationIgnored private var watching: [NSKeyValueObservation] = []
     @ObservationIgnored private var reading = PhoneReading()
     /// Below the page's end with only the site's name there. The same while the whole bar is there: an end that moved with the bar would move the
@@ -312,10 +313,15 @@ final class TabPage: NSObject {
 
     /// Pages whose header couldn't make room, for as long as the app runs: they start below the corner at once.
     private static var crowded: [String: Ground?] = [:]
-    /// PDFs and pictures: no header, and no script to ask.
-    private static var files: Set<String> = []
+    /// PDFs and pictures, and which they are: no header, and no script to ask.
+    private static var files: [String: String] = [:]
     /// Private pages were among them. (Of the others it is found out again.)
-    static func forgetPages() { (crowded, files) = ([:], []) }
+    static func forgetPages() { (crowded, files) = ([:], [:]) }
+
+    /// Nil: a page. Otherwise what it is instead ("application/pdf").
+    var kindOfFile: String? { Self.files[pageName(of: web.backForwardList.currentItem?.url)] }
+    /// It has no words that could be read out, translated or made larger here.
+    var isFile: Bool { url != nil && kindOfFile != nil }
 
     private func pageName(of url: URL?) -> String { "\(url?.host() ?? "")\(url?.path() ?? "")" }
     private func crowdedName(of url: URL?) -> String { "\(Int(corner?.page ?? 0)) \(pageName(of: url))" }
@@ -354,7 +360,7 @@ final class TabPage: NSObject {
     private var known: Ground?? {
         guard let corner else { return nil }
         let url = web.backForwardList.currentItem?.url
-        if Self.files.contains(pageName(of: url)) { return .some(nil) }
+        if Self.files[pageName(of: url)] != nil { return .some(nil) }
         if let found = Self.crowded[crowdedName(of: url)] { return .some(found) }
         return corner.isRow ? .some(nil) : nil
     }
@@ -571,6 +577,15 @@ final class TabPage: NSObject {
 
     private func writeText() {
         web.callAsyncJavaScript(Self.textScript, arguments: ["size": textSize], in: nil, in: .corner)
+    }
+
+    /// What is at `url`, as a file, with what the site knows of the person.
+    func fetch(_ url: URL) {
+        let request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad)
+        Task { [weak self] in
+            guard let download = await self?.web.startDownload(using: request) else { return }
+            self?.model?.downloads.take(download)
+        }
     }
 
     /// False: there is no room for it.
@@ -901,7 +916,7 @@ extension TabPage: WKNavigationDelegate {
         let isFile = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")?.lowercased().hasPrefix("attachment") ?? false
         guard !isFile, response.canShowMIMEType else { return .download }
         // A PDF or a picture has no header, and no script runs in it.
-        if response.isForMainFrame { isDocument = ["text/html", "application/xhtml+xml"].contains(response.response.mimeType ?? "text/html") }
+        if response.isForMainFrame { fileKind = response.response.mimeType.flatMap { ["text/html", "application/xhtml+xml"].contains($0) ? nil : $0 } }
         return .allow
     }
 
@@ -945,9 +960,9 @@ extension TabPage: WKNavigationDelegate {
         if isFinding { web.findInteraction?.dismissFindNavigator() }
         failed = nil
         problem = nil
-        let isFile = !isDocument, name = pageName(of: web.backForwardList.currentItem?.url)
-        if isFile { Self.files.insert(name) } else { Self.files.remove(name) }
-        isDocument = true
+        let isFile = fileKind != nil, name = pageName(of: web.backForwardList.currentItem?.url)
+        Self.files[name] = fileKind
+        fileKind = nil
         isArriving = true
         hasAsked = false
         if isFile { arrive(isLate: true) }

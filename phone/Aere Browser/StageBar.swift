@@ -445,11 +445,11 @@ private struct MenuFace: View {
                         .buttonStyle(.pressRow)
                         .accessibilityAddTraits(page.reader != nil ? .isSelected : [])
                 }
-                if page.url != nil, page.problem == nil { row(model.listener.tab == page.id ? "Stop Listening" : "Listen to Page", .speaker) { model.listen() } }
+                if page.url != nil, page.problem == nil, !page.isFile { row(model.listener.tab == page.id ? "Stop Listening" : "Listen to Page", .speaker) { model.listen() } }
                 if page.problem == nil, page.translation.state != .original { row(page.translation.state == .translating ? "Stop Translating" : "Show Original", .translate) { page.translation.stop() } } else if page.problem == nil, let language = page.translation.offer {
                     row("Translate to \(language)", .translate) { page.translation.start() }
                 }
-                if page.url != nil, page.problem == nil { textSize(page) }
+                if page.url != nil, page.problem == nil, !page.isFile { textSize(page) }
                 if page.video == .heard || page.video == .silent { row("Small Video Window", .small) { page.shrinkVideo() } }
                 if let item = model.sidebar[page.id], item.section == .today, item.url != nil, !model.sidebar.isPrivate(item) { row("Pin", .pin) { model.browser.change { $0.pin(item.id) } } }
                 if let url = page.url { row("Share", .share) { model.share(url) } }

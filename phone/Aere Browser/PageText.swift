@@ -67,6 +67,8 @@ extension TabPage {
     }
 
     func savePDF() {
+        // It is one already: the file itself, with its own name and pages.
+        if kindOfFile == "application/pdf", let url = web.backForwardList.currentItem?.url { return fetch(url) }
         let name = PhonePageRules.title(web.title?.isEmpty == false ? web.title! : PhonePageRules.shownHost(url))
         web.createPDF(configuration: WKPDFConfiguration()) { [weak self] result in
             guard case .success(let data) = result, self?.keepFile(data, named: name) == true else { return self?.say("This page can\u{2019}t be saved") ?? () }
