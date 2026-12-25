@@ -12,7 +12,7 @@
 //  How, in this order:
 //  1. The web view's appearance: a site with both looks shows the right one (`prefers-color-scheme`).
 //  2. Dark, macOS 27.3 on: WebKit's Adaptive Dark Mode, the engine behind Safari's. It leaves pages that are dark
-//     already alone and only ever darkens.
+//     already alone and only ever darkens. `PageLookScript` helps it with blue links it leaves too dark to read.
 //  3. Light, and dark on an older macOS: `PageLookScript`, on WebKit's colour filter (Mail's dark mode). Both work while
 //     WebKit draws: no second picture of the page, nothing for the page's own styles to notice, photos stay as they are.
 //  Every change is live, without a reload.

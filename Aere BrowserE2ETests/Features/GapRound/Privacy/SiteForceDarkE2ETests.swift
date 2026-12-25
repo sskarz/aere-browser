@@ -243,6 +243,37 @@ final class SiteForceDarkE2ETests: AereE2ETestCase {
         _ = browser
     }
 
+    /// WebKit leaves a blue link that stands right on the page's own ground too dark to read (RFC pages): Aere's script
+    /// helps it. Switched off, nothing of that is left on the page.
+    func testABlueLinkOnTheBarePageIsReadableInDark() async throws {
+        guard PageLook.hasAdaptiveDarkMode else { throw XCTSkip("Without Adaptive Dark Mode the script turns the page itself") }
+        relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        fixtureServer.registerRoute("/sm/links") { _ in
+            .html("""
+            <!doctype html><html><head><meta charset="utf-8"><title>Links</title><style>body{margin:0;background:#fff;color:#222}
+            p{margin:20px;font:60px/80px Menlo}a{color:#22e;text-decoration:none;transition:color .2s}.active{background:#1a56db;color:#fff}</style></head>
+            <body><p><a id="link" href="/x">███</a></p><p><a id="tab" href="/y">███</a></p><p><a id="red" href="/z" style="color:#c00">███</a></p></body></html>
+            """)
+        }
+        let url = fixtureURL("/sm/links"), tab = try await openTabAndWait(url)
+        _ = await waitUntil { (try? self.webView(of: tab).window) != nil }
+        try forceDark(for: url, profile: tab.profile)
+        let readable = await waitUntilAsync(timeout: 5) {
+            guard await self.isDark(tab), let link = try? await self.pixel(of: "#link", in: tab) else { return false }
+            return self.luminance(link) > 0.42 && link.b > link.r + 0.2
+        }
+        XCTAssertTrue(readable, "The blue is light enough on the dark ground")
+        let ids = "[...document.querySelectorAll('[data-aere-look]')].map((e) => e.id).join()"
+        let marks = try await js(ids, in: tab) as? String
+        XCTAssertEqual(marks, "link,tab", "Only the blue ones")
+        _ = try await js("document.getElementById('tab').className = 'active'; 0", in: tab)
+        let left = await waitUntilAsync(timeout: 5) { (try? await self.js(ids, in: tab) as? String) == "link" }
+        XCTAssertTrue(left, "A tab that is selected keeps the page's own white on blue")
+        try forceDark(false, for: url, profile: tab.profile)
+        let clean = await waitUntilAsync(timeout: 5) { (try? await self.js("document.querySelectorAll('[data-aere-look]').length", in: tab) as? Int) == 0 }
+        XCTAssertTrue(clean)
+    }
+
     // MARK: Adversarial (QA)
 
     private func registerHostilePages() {
@@ -606,6 +637,67 @@ final class SiteForceDarkByScriptE2ETests: AereE2ETestCase {
         _ = await (tab as? WebKitTab)?.evaluateInAereWorld("await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));")
         let mode = await mode(of: tab)
         XCTAssertEqual(mode, "native")
+    }
+
+    /// A dark shop with pictures under the whole page (Steam) turns light, its pictures only a faint pattern. The menu icon
+    /// in a clear header stays white over the first picture (Discord) and turns once the page has moved under it.
+    func testPicturesUnderThePageAndAHeaderOverOneTurnReadable() async throws {
+        relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        registerPages()
+        fixtureServer.registerRoute("/look/dark.svg") { _ in
+            LocalHTTPFixtureServer.HTTPResponse(contentType: "image/svg+xml", body: Data("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"80\" height=\"80\"><rect width=\"80\" height=\"80\" fill=\"#101a80\"/></svg>".utf8))
+        }
+        fixtureServer.registerRoute("/look/white.svg") { _ in
+            LocalHTTPFixtureServer.HTTPResponse(contentType: "image/svg+xml", body: Data("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"24\" height=\"36\"><path d=\"M20 2L4 18L20 34\" stroke=\"white\" stroke-width=\"4\" fill=\"none\"/></svg>".utf8))
+        }
+        fixtureServer.registerRoute("/look/shop") { _ in
+            .html("""
+            <!doctype html><title>Shop</title><style>body{margin:0;transition:all .3s;color:#ccd;background:url(/look/dark.svg) repeat,#1b2838}
+            #arrow{position:absolute;top:400px;left:10px;width:24px;height:36px;cursor:pointer;background:url(/look/white.svg)}
+            #back{position:absolute;inset:0;max-height:500px;background:url(/look/dark.svg) center/cover}#words{position:relative;height:3000px}</style>
+            <body><div id="ground" style="height:60px"></div><div style="position:relative"><div id="back"></div>
+            <div id="words"><svg id="ink" width="80" height="80" style="position:absolute;top:100px;color:#fff"><rect width="80" height="80" fill="currentColor"/></svg><i id="arrow"></i><p style="margin:0;padding:200px 100px 0;height:20px">Words of the shop</p><i id="over" style="position:absolute;top:300px;width:80px;height:80px"></i></div></div>
+            """)
+        }
+        fixtureServer.registerRoute("/look/header") { _ in
+            .html("""
+            <!doctype html><title>Header</title><style>body{margin:0;background:#1a2081;color:#fff}header{position:fixed;inset:0 0 auto;z-index:9;height:60px}
+            button{margin:10px;padding:0;border:0;background:#ffffff1a}svg{display:block}#hero{height:400px;background:url(/look/dark.svg) center/cover}</style>
+            <body><header><div style="position:relative;z-index:2"><button><svg id="icon" width="40" height="40"><rect width="40" height="40" fill="white"/></svg></button></div></header>
+            <div id="hero"><h1 style="margin:0;padding-top:120px">Hero</h1></div><div style="height:3000px">Words</div>
+            """)
+        }
+        let shop = try await openTabAndWait(fixtureURL("/look/shop"))
+        _ = await waitUntil { (try? self.webView(of: shop).window) != nil }
+        let turned = await waitUntilAsync(timeout: 5) { (try? await self.color(of: "#ground", in: shop)).map { self.light($0) > 0.7 } ?? false }
+        XCTAssertTrue(turned, "A picture with a dark ground under it doesn't keep the page dark")
+        let over = try await color(of: "#over", in: shop), ink = try await color(of: "#ink", in: shop)
+        XCTAssertGreaterThan(light(over), 0.6, "The picture behind the words is faint (\(over))")
+        XCTAssertLessThan(light(ink), 0.2, "The white words are dark (\(ink))")
+        let arrow = try await js("document.getElementById('arrow').getAttribute('data-aere-look')", in: shop) as? String
+        XCTAssertEqual(arrow, "halo", "A white icon drawn as a background gets an outline")
+        // Another picture under the page, chosen while it is open: faint as well.
+        _ = try await js("document.body.style.backgroundImage = 'url(/look/red.svg)'; 0", in: shop)
+        let changed = await waitUntilAsync(timeout: 5) { (try? await self.color(of: "#ground", in: shop)).map { self.light($0) > 0.6 && $0.r > $0.g + 0.03 } ?? false }
+        XCTAssertTrue(changed)
+
+        let page = try await openTabAndWait(fixtureURL("/look/header"))
+        _ = await waitUntil { (try? self.webView(of: page).window) != nil }
+        let done = await waitUntilAsync(timeout: 5) { await self.mode(of: page) == "turned" }
+        XCTAssertTrue(done)
+        let stays = await waitUntilAsync(timeout: 5) { (try? await self.color(of: "#icon", in: page)).map { self.light($0) > 0.9 } ?? false }
+        XCTAssertTrue(stays, "White on the dark first picture")
+        _ = try await js("scrollTo(0, 900); 0", in: page)
+        let follows = await waitUntilAsync(timeout: 5) { (try? await self.color(of: "#icon", in: page)).map { self.light($0) < 0.2 } ?? false }
+        XCTAssertTrue(follows, "Dark on the page's light ground")
+        _ = try await js("scrollTo(0, 0); 0", in: page)
+        let again = await waitUntilAsync(timeout: 5) { (try? await self.color(of: "#icon", in: page)).map { self.light($0) > 0.9 } ?? false }
+        XCTAssertTrue(again)
+        // A photo opened over the page is what the person wants to see: not a faint pattern.
+        _ = try await js("(() => { const d = document.createElement('div'); d.id = 'photo'; d.style = 'position:fixed;inset:0;z-index:99;background:url(/look/red.svg) center/cover'; document.body.append(d); })()", in: page)
+        _ = await (page as? WebKitTab)?.evaluateInAereWorld("await new Promise((r) => setTimeout(r, 300));")
+        let photo = try await color(of: "#photo", in: page)
+        XCTAssertGreaterThan(photo.r - max(photo.g, photo.b), 0.6, "\(photo)")
     }
 
     /// A tab that a page opens has switches of its own: its look doesn't change its opener's.
