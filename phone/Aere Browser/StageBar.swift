@@ -72,7 +72,7 @@ private struct AddressFace: View {
                 // Beside the page they are a sidebar: this puts it away, and brings it back.
                 ZStack { if model.isWide { PenMark(.sidebar, side: 24).transition(.opacity) } else { TabsMark(url: page?.url, isLoading: isLoading, side: 27).transition(.opacity) } }.frame(width: 52, height: 52).motion(value: model.isWide)
             }
-                .buttonStyle(.press).accessibilityLabel(model.tabsName).modifier(Folded(isFolded: !hasButtons))
+                .buttonStyle(.press).disabled(model.isWide && page == nil).accessibilityLabel(model.tabsName).modifier(Folded(isFolded: !hasButtons))
             Button { if let page, isName { page.stopReading() } else { model.search() } } label: {
                 PageAddress(url: page?.url).font(.system(size: isName ? small : size, weight: .heavy, design: .rounded)).frame(maxWidth: .infinity, maxHeight: .infinity).padding(.horizontal, hasButtons ? 0 : 14)
             }
@@ -313,7 +313,7 @@ private struct MenuFace: View {
                 if page.url != nil, page.problem == nil { row("Find in Page", .find) { model.screen = .page; page.find() } }
                 if let item = model.sidebar[page.id], item.section == .today, item.url != nil { row("Pin", .pin) { model.browser.change { $0.pin(item.id) } } }
                 if let url = page.url { row("Share", .share) { model.share(url) } }
-                if model.isWide {
+                if model.canBeDesktop {
                     Button { act { model.wantsDesktop.toggle() } } label: {
                         line("Desktop Websites", .mac).overlay(alignment: .trailing) { if model.wantsDesktop { PenMark(.check, side: 19).padding(.trailing, 12) } }
                     }

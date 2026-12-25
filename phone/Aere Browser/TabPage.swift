@@ -32,9 +32,9 @@ final class TabPage: NSObject {
     private(set) var problem: PhonePageRules.Problem?
     /// What is behind the page, in its own color.
     private(set) var ground = Ground(color: .card, isDark: false)
-    /// The same behind the clock, where it stands in a corner of the page. Nil: a picture, or nobody knows yet.
+    /// The same behind a Duo's camera, in a corner of the page. Nil: a picture, or nobody knows yet.
     private(set) var cornerGround: Ground?
-    /// What the page starts with where it starts below the clock: its color goes on up to the edge.
+    /// What the page starts with where it starts below the clock or the camera: its color goes on up to the edge.
     private(set) var topGround: Ground?
     /// That is to be seen, not scrolled on.
     private(set) var isAtTop = true
@@ -123,9 +123,7 @@ final class TabPage: NSObject {
     /// Plain http was tried for what was typed.
     @ObservationIgnored private var didTryPlain = false
 
-    /// Sites give it what a computer gets, from the next page on.
-    @ObservationIgnored var isDesktop = false { didSet { web.customUserAgent = isDesktop ? Self.desktopAgent : nil } }
-    /// Safari's on a Mac. (WebKit would add this app's own words to its desktop one, "Mobile" among them.)
+    /// What sites get for a computer: Safari's on a Mac. (WebKit would add this app's own words to its desktop one, "Mobile" among them.)
     private static let desktopAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion).0 Safari/605.1.15"
 
     init(id: UUID, website: UUID, model: BrowserModel, configuration given: WKWebViewConfiguration? = nil) {
@@ -150,9 +148,6 @@ final class TabPage: NSObject {
         super.init()
         scripts.addScriptMessageHandler(CornerMessages(page: self), contentWorld: .corner, name: PhoneCornerScript.name)
         scripts.add(IconMessages(page: self), contentWorld: .corner, name: PhoneIcons.name)
-        // (In here `didSet` isn't called.)
-        isDesktop = model.isDesktop
-        web.customUserAgent = isDesktop ? Self.desktopAgent : nil
         web.navigationDelegate = self
         web.uiDelegate = self
         web.allowsBackForwardNavigationGestures = true
@@ -538,7 +533,7 @@ final class TabPage: NSObject {
 
 // MARK: - The corner
 
-/// Where the clock of an iPhone Duo is, in the page's upper left or right.
+/// Where the camera of a closed iPhone Duo is, in the page's upper left or right.
 struct PageCorner: Equatable {
     let width: CGFloat
     let height: CGFloat
@@ -623,8 +618,11 @@ extension TabPage: UIGestureRecognizerDelegate {
 extension TabPage: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, preferences: WKWebpagePreferences) async -> (WKNavigationActionPolicy, WKWebpagePreferences) {
         if action.shouldPerformDownload { return (.download, preferences) }
+        let isDesktop = model?.isDesktop == true
         preferences.preferredContentMode = isDesktop ? .desktop : .mobile
         if action.targetFrame?.isMainFrame == true {
+            // (Not earlier: the page that is there keeps what it began with.)
+            web.customUserAgent = isDesktop ? Self.desktopAgent : nil
             let scroll = web.scrollView, isAtTop = scroll.contentOffset.y <= -scroll.contentInset.top + 1
             startsAtTop = !isRestoring && action.navigationType != .backForward && (action.navigationType != .reload || isAtTop) && action.request.url?.fragment() == nil
         }

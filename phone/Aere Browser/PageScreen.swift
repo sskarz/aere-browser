@@ -43,9 +43,9 @@ private struct PageRoom {
     let low: CGFloat
     let bar: CGFloat
 
-    /// `isCornerFree`: the page starts at the top of the screen, and what its header had under the clock is beside it.
+    /// `isCornerFree`: the page starts at the top of the screen, and what its header had at the camera is beside it. If it can't be, the page starts below it: that stays the same whether the clock is there or not.
     func insets(isReading: Bool, isCornerFree: Bool, isMirrored: Bool) -> UIEdgeInsets {
-        UIEdgeInsets(top: row != nil && isCornerFree ? 0 : safe.top, left: isMirrored ? safe.trailing : safe.leading, bottom: low + (isReading ? 36 : bar + 12), right: isMirrored ? safe.leading : safe.trailing)
+        UIEdgeInsets(top: row.map { isCornerFree ? 0 : $0.height } ?? safe.top, left: isMirrored ? safe.trailing : safe.leading, bottom: low + (isReading ? 36 : bar + 12), right: isMirrored ? safe.leading : safe.trailing)
     }
 }
 
