@@ -29,6 +29,8 @@ final class AgentChatTitleUnitTests: AereUnitTestCase {
             "Can you please find me the best deal on a mechanical keyboard under $100?": "The best deal on a mechanical keyboard under $100",
             "i want you to fix the login page. it shows an error when I sign in": "Fix the login page",
             "With the shell, copy the bell sound into this folder": "With the shell, copy the bell sound",
+            "With the shell tool, copy the bell sound into this folder": "With the shell tool, copy the bell sound",
+            "Fix the header, it is broken on phones since yesterday": "Fix the header",
             "npm test fails on the new branch since yesterday": "npm test fails on the new branch since yesterday",
         ]
         for (message, title) in titles { XCTAssertEqual(AgentChatTitle.words(of: message), title, message) }
@@ -177,6 +179,8 @@ final class AgentChatTitleUnitTests: AereUnitTestCase {
         XCTAssertEqual(found, ["/Users/x/Documents/site", "/Users/x/code/site-tools", "/Users/x/Documents/Old/my-site-backup"])
         XCTAssertEqual(AgentFolderFinder.best(["/Users/x/aere-worktrees/one/two/Aere", "/Users/x/aere-worktrees", "/Users/x/code/aere"], for: "aere", home: home),
                        ["/Users/x/code/aere", "/Users/x/aere-worktrees", "/Users/x/aere-worktrees/one/two/Aere"], "a near one before a deep one")
+        XCTAssertEqual(AgentFolderFinder.best((0..<8).map { "/Users/x/aere-\($0)" } + ["/Users/x/Documents/Work/aere"], for: "aere", home: home).first,
+                       "/Users/x/Documents/Work/aere", "the exact name always has a place")
         XCTAssertEqual(AgentFolderFinder.best((0..<30).map { "/Users/x/site-\($0)" }, for: "site", home: home).count, AgentFolderFinder.maxFound)
     }
 }

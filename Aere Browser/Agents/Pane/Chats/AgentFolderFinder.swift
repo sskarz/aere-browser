@@ -61,9 +61,9 @@ final class AgentFolderFinder {
         query.start()
     }
 
-    /// The likeliest first: the least deep down, where a name that starts with the words counts as one folder deeper than the name
-    /// itself, and one that only has them as two. (Play-test: six "Aere" far down hid "aere-worktrees" in the home folder.) Not
-    /// what programs keep for themselves.
+    /// The likeliest first: the nearest folder with exactly that name, then the least deep down, where a name that starts with
+    /// the words counts as one folder deeper than the name itself, and one that only has them as two. (Play-test: six "Aere"
+    /// far down hid "aere-worktrees" in the home folder.) Not what programs keep for themselves.
     nonisolated static func best(_ paths: [String], for words: String, home: String) -> [String] {
         let hidden: Set<String> = ["Library", "node_modules", "DerivedData", "Pods", "venv", "__pycache__", "build", "dist"]
         func rank(_ path: String) -> (Int, Int) {
@@ -82,6 +82,8 @@ final class AgentFolderFinder {
         let sorted = ranked.sorted { a, b in
             a.rank != b.rank ? a.rank < b.rank : a.path.localizedStandardCompare(b.path) == .orderedAscending
         }
-        return sorted.prefix(maxFound).map(\.path)
+        // (Typing more can't bring an exact name back: it always has a place.)
+        let exact = sorted.first { $0.rank.1 == 0 }.map { [$0.path] } ?? []
+        return Array((exact + sorted.map(\.path).filter { !exact.contains($0) }).prefix(maxFound))
     }
 }
