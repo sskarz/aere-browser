@@ -152,6 +152,37 @@ extension DesignSystemE2ETests {
         XCTAssertEqual(driver.pixelDiffRatio(between: a, and: b), 0, "Reduce Motion should draw one static frame")
     }
 
+    /// Behind another app the start page's mark finishes its drawing and stands still, with nothing ticking; in front it goes on.
+    func heroRestsBehindAnotherApp() async throws {
+        let window = try await locateMainWindow()
+        let mark = try XCTUnwrap(driver.findView(identifier: "aere.heroMark", in: window) as? AereBrowserMarkView)
+        let drawing = await waitUntil { mark.hasDisplayLink }
+        XCTAssertTrue(drawing, "The start page's mark is alive")
+
+        let isAppActive = AereBrowserMarkView.isAppActive
+        defer { AereBrowserMarkView.isAppActive = isAppActive }
+        // A fresh round opens on the finished drawing, so it rests at once instead of up to a round later.
+        mark.mode = .still
+        mark.mode = .hero
+        XCTAssertTrue(mark.hasDisplayLink)
+        AereBrowserMarkView.isAppActive = { false }
+        NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+        let rests = await waitUntil(timeout: 12) { mark.isResting && !mark.hasDisplayLink }
+        XCTAssertTrue(rests, "It rests")
+        let first = try XCTUnwrap(driver.captureBitmap(for: mark))
+        try await Task.sleep(for: .milliseconds(900))
+        let second = try XCTUnwrap(driver.captureBitmap(for: mark))
+        XCTAssertEqual(driver.pixelDiffRatio(between: first, and: second), 0, "Nothing moves, the cursor doesn't blink")
+
+        AereBrowserMarkView.isAppActive = { true }
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        XCTAssertFalse(mark.isResting)
+        XCTAssertTrue(mark.hasDisplayLink, "It goes on at once")
+        // From the finished drawing: the fade starts 0.6 s later, so the mark doesn't jump.
+        let moves = await waitUntil { self.driver.captureBitmap(for: mark).map { self.driver.pixelDiffRatio(between: second, and: $0) > 0.005 } ?? false }
+        XCTAssertTrue(moves)
+    }
+
     func markGeometryKeepsBrandRules() {
         typealias Geo = AereBrowserMarkGeometry
         let points = Geo.linePoints()

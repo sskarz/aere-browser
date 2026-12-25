@@ -32,6 +32,7 @@ final class DesignSystemE2ETests: AereE2ETestCase {
     /// Guards lessons: #410, #411 (closed, per-seed rough boxes), #10 (pixels read with srgbColor).
     func testLoadingMarkAndBoxPurityVariantsAndBounds() async throws {
         try await designPart("DesignSystemSmoke.testLoadingIndicatorAnimatesWhileLoadingAndFreezesUnderReduceMotion") { try await loadingIndicatorAnimatesWhileLoadingAndFreezesUnderReduceMotion() }
+        try await designPart("The start page's mark rests behind another app") { try await heroRestsBehindAnotherApp() }
         try await designPart("ScribbleBoxesSmoke.testBoxesAreDeterministicAndPureInTheirInputs (#410)") { boxesAreDeterministicAndPureInTheirInputs() }
         try await designPart("ScribbleBoxesSmoke.testDifferentSeedsGiveDifferentBoxesWithDifferentVariants (#411)") { differentSeedsGiveDifferentBoxesWithDifferentVariants() }
         try await designPart("ScribbleBoxesSmoke.testOutlinesStayWithinAboutOnePointOfTheirRect (#410)") { outlinesStayWithinAboutOnePointOfTheirRect() }

@@ -127,6 +127,7 @@ the browser shell is AppKit with SwiftUI inside.
     - 4.6–5.8 s: one blink ripple;
     - 5.8–6.5 s: the cursor returns;
     - 7.1–7.7 s: fade.
+    - **Behind another app** it plays on to the finished drawing (at most one round), rests there with the cursor lit and no display link, and goes on from there when Aere is in front again (`heroRest(after:)`, `isResting`). `.working` keeps running: it says a page is loading.
 - **Animation driver:** an `NSView.displayLink` with `preferredFrameRateRange` capped to the mode's fps. It is
   created only while the view is in a window that is on screen (it listens to
   `NSWindow.didChangeOcclusionStateNotification`) and is invalidated otherwise, so a hidden window costs

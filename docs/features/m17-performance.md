@@ -110,7 +110,7 @@ What makes pages slow is `css-display-none` rules, not blocked requests or scrip
 - **Title heights are cached** (`TabRowView.titleHeight()`): once for all plain ASCII titles of a font, scale and appearance, once per text for others. Text with a line break is measured every time (#1036).
 - **The sidebar isn't laid out on every window pass.** `headerInset` lays out only when it changes, and `BrowserRootView` asks for a layout when the size changes. The download tag reads a button's place from the sidebar, so the root view lays the sidebar out just before it places the tag. Do the same if you read a sidebar frame.
 - **A fade between two looks without a colour doesn't repaint the paper** (`colorFadeChanged`, #1021). Decide per view from what it paints, not from "a fade is running".
-- **The Aere mark holds a display link only while it works and is visible.** A hidden mark, or one in a hidden parent, stops it (#260).
+- **The Aere mark holds a display link only while it works and is visible.** A hidden mark, or one in a hidden parent, stops it (#260). The start page's also rests while another app is in front.
 - **Use the shared bases for new views:** `ScribbleDrawnView`, `FlippedDrawnView` and `ScribbleDrawnButton` (redraw when the appearance changes), `refreshHoverArea` (tracking areas), `PressableRowView`, `GlyphItemRowView`, `TransientCardView`, `SuggestionsLayer`, `UndoToastView`. A shared `NSView` base needs an explicit `nonisolated deinit {}` (#1030); inner buttons of a pressable row get clicks through `passesClick(to:)` (#1031).
 
 ### Saving
