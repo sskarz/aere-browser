@@ -34,7 +34,7 @@ enum HighlightsScript {
             .replacingOccurrences(of: "__COLOURS__", with: colours)
             .replacingOccurrences(of: "__MAX_TEXT__", with: String(HighlightLimits.maxTextLength))
             .replacingOccurrences(of: "__CONTEXT__", with: String(HighlightLimits.contextLength))
-            .replacingOccurrences(of: "__AGENT_MARK__", with: ScribbleGlyph.agentMarkSVG())
+            .replacingOccurrences(of: "__AGENT_MARK__", with: CuePeek.svg)
             .replacingOccurrences(of: "__ACCENT__", with: cssHex(AereTheme.Swatch.accent.hex(dark: false)))
             .replacingOccurrences(of: "__ACCENT_DARK__", with: cssHex(AereTheme.Swatch.accent.hex(dark: true)))
     }
@@ -458,9 +458,16 @@ enum HighlightsScript {
       .agent { display: flex; align-items: center; gap: 3px; border: 0; background: none; color: inherit; padding: 1px 3px;
         font: 600 12px -apple-system, system-ui, sans-serif; cursor: pointer; border-radius: 6px; }
       .agent:hover { background: rgba(127,127,127,0.18); }
-      .agent svg { width: 20px; height: 8px; }
-      .agent .tip { fill: __ACCENT__; }
-      @media (prefers-color-scheme: dark) { .bar { background: #1d1d1b; color: #f2f0e8; border-color: #f2f0e8; box-shadow: 3px 3px 0 0 rgba(242,240,232,0.4); } .dot { border-color: #f2f0e8; } .agent .tip { fill: __ACCENT_DARK__; } }`;
+      .agent .peek { display: block; width: 20px; height: 18.5px; margin: -1px 0; }
+      .agent .face { fill: #fffdf8; }
+      .agent .eye { fill: currentColor; }
+      .agent .ink { stroke: currentColor; }
+      .agent .tip { stroke: __ACCENT__; }
+      .agent .cue { transform-origin: 17px 20px; transition: transform 0.34s cubic-bezier(0.3, 1.9, 0.5, 1); }
+      .agent:hover .cue { transform: translateY(-3.8px) rotate(10deg); }
+      .agent:active .cue { transform: translateY(3px) rotate(6deg); }
+      @media (prefers-reduced-motion: reduce) { .agent .cue { transition: none; } }
+      @media (prefers-color-scheme: dark) { .bar { background: #1d1d1b; color: #f2f0e8; border-color: #f2f0e8; box-shadow: 3px 3px 0 0 rgba(242,240,232,0.4); } .dot { border-color: #f2f0e8; } .agent .face { fill: #1d1d1b; } .agent .tip { stroke: __ACCENT_DARK__; } }`;
 
   function ensureTools() {
     if (tools && tools.host.isConnected) { return tools; }
@@ -496,10 +503,10 @@ enum HighlightsScript {
     agent.setAttribute('data-agent', '1');
     agent.setAttribute('aria-label', 'Ask your agent about this');
     agent.title = 'Ask your agent about this';
-    // (2026-12-13) Aere's agent mark ("Ink tap"): the same mark as the sidebar's Agent button (`ScribbleGlyph.agentMarkSVG`).
-    const nib = document.createElement('span');
-    nib.innerHTML = '__AGENT_MARK__';
-    agent.appendChild(nib.firstChild);
+    // (2026-12-13) The same mark as the sidebar's Agents button: Cue looking over an edge (`CuePeek.svg`).
+    const cue = document.createElement('span');
+    cue.innerHTML = '__AGENT_MARK__';
+    agent.appendChild(cue.firstChild);
     const word = document.createElement('span');
     word.textContent = 'Ask';
     agent.appendChild(word);
