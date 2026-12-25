@@ -218,7 +218,9 @@ private struct WriteBox: View {
 
     var body: some View {
         let state = chat.flatMap { link.chats[$0]?.state }, agent = state?.agent ?? chat.flatMap { link.thread($0)?.agent }
-        let options = chat.flatMap { link.options(in: $0) } ?? [], folder = state?.folder.map { RemoteFolders.Folder(path: $0, name: ($0 as NSString).lastPathComponent) }
+        // Of a new chat its Mac hasn't got yet: what was picked for it here.
+        let start = state != nil ? nil : chat.flatMap { link.outgoing(project: RemoteWire.noProject, chat: $0).first?.start }, isOwnCopy = state?.isOwnCopy ?? start?.setup?.ownCopy
+        let options = chat.flatMap { link.options(in: $0) } ?? [], folder = (state?.folder ?? start?.folder).map { RemoteFolders.Folder(path: $0, name: ($0 as NSString).lastPathComponent) }
         let canStop = chat != nil && state.map { PhoneText.canStop($0) } == true, ends: CGFloat = canStop && !isEmpty ? 96 : 52
         // How it works, once there is something to send, or it was asked for.
         let hasKeyboard = isOverKeyboard && isMine, hasChips = !options.isEmpty && ((isMine && keyboard > 0) || !isEmpty || setup == .who)
@@ -269,7 +271,7 @@ private struct WriteBox: View {
                 }
             }
             .setupCard(asks, link: link, chat: chat)
-            if !hasKeyboard { WhereLine(link: link, folder: folder, isOwnCopy: state?.isOwnCopy == true ? true : nil, setup: asks).transition(.opacity) }
+            if !hasKeyboard { WhereLine(link: link, folder: folder, isOwnCopy: isOwnCopy == true ? true : nil, setup: asks).transition(.opacity) }
         }
         // (What comes and goes with the keyboard has no motion of its own: it takes the keyboard's.)
         .standsAtBottom()

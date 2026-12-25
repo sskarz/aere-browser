@@ -13,7 +13,7 @@ import SwiftUI
 struct ChatsHome: View {
     @Environment(AppModel.self) private var app
     /// Under these heights there is no room for the drawing: on a screen on its side, below a card about a Mac, in large letters. Mostly with the keyboard.
-    private static let rooms: [CGFloat] = [190, 330, 400]
+    nonisolated private static let rooms: [CGFloat] = [190, 330, 400]
     /// How many of them the page is under.
     @State private var tightness = 0
     private var isLow: Bool { tightness > (textSize.isAccessibilitySize ? 0 : app.shown.links.contains { $0.trouble != nil } ? 1 : 2) }
