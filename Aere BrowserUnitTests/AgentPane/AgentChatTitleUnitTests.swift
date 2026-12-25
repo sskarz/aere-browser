@@ -31,6 +31,7 @@ final class AgentChatTitleUnitTests: AereUnitTestCase {
             "With the shell, copy the bell sound into this folder": "With the shell, copy the bell sound",
             "With the shell tool, copy the bell sound into this folder": "With the shell tool, copy the bell sound",
             "Fix the header, it is broken on phones since yesterday": "Fix the header",
+            "On mobile fix the header, it is broken since yesterday": "On mobile fix the header",
             "npm test fails on the new branch since yesterday": "npm test fails on the new branch since yesterday",
         ]
         for (message, title) in titles { XCTAssertEqual(AgentChatTitle.words(of: message), title, message) }

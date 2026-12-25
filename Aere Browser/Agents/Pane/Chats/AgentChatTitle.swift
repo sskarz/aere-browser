@@ -62,7 +62,9 @@ nonisolated enum AgentChatTitle {
             title.append(word)
             // One sentence, or as much of it as says something ("With the shell," doesn't yet).
             guard let end = word.last, ".,?!;:".contains(end) else { continue }
-            if isLeadIn, end == "," { isLeadIn = false } else if title.count > 2 { break }
+            // (A longer opening has the request in it: "On mobile fix the header, it…")
+            if title.count > 2, !(isLeadIn && end == "," && title.count < 5) { break }
+            isLeadIn = false
         }
         if isCut { while title.count > 2, let last = title.last, loose.contains(last.lowercased()) { title.removeLast() } }
         let text = title.joined(separator: " ").trimmingCharacters(in: CharacterSet(charactersIn: isAsked ? " .,;:!" : " .,;:!?"))
