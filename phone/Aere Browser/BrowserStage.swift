@@ -12,6 +12,7 @@ import Foundation
 import Observation
 import SwiftUI
 import Synchronization
+import UniformTypeIdentifiers
 
 /// Where something is in this moment, written down from whatever thread draws it.
 nonisolated final class MovingNumber: Sendable {
@@ -291,7 +292,7 @@ struct BrowserStageView: View {
         }
         .sensoryFeedback(.selection, trigger: model.sidebar.current)
         .sensoryFeedback(.impact(weight: .light), trigger: model.isLifted)
-        .accessibilityAction(.escape) { if model.isFolded { model.closeFold() } else if model.isOnTabs { model.leaveTabs() } else if model.screen != .page { model.leaveSearch() } }
+        .accessibilityAction(.escape) { if model.isOnTabs { model.leaveTabs() } else if ![.page, .tabs].contains(model.screen) { model.leaveSearch() } else if model.isFolded { model.closeFold() } }
     }
 
     /// On an iPhone Duo a page has all of the screen. Closed, the clock comes back with the tabs: there is nothing else at the top then.
@@ -420,11 +421,11 @@ private struct StageParts: View {
                     PageCard(layout: layout, place: place, lift: lift, isBeside: isBeside, hasTabsBeside: room > 0, drag: pull, edge: edge, foldDrag: foldPull)
                         .transition(isCalm ? .opacity : .move(edge: place.isLeft ? .leading : .trailing).combined(with: .opacity))
                 }
+                if model.canPair { HalfDrop(middle: (halves.left.maxX + halves.right.minX) / 2 - layout.side, model: model, stage: stage).padding(.leading, layout.side) }
                 HalfMark(frame: stage.half.map { onLeft in onLeft ? halves.left : halves.right })
                 if let pair = model.pair, layout.side > 0 || layout.bend == nil { Cut(x: (halves.left.maxX + halves.right.minX) / 2, height: layout.size.height, cut: pair.cut, drag: resize).transition(.opacity) }
             }
             .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
-            .onDrop(of: [.aereTab], delegate: HalfDrop(middle: (halves.left.maxX + halves.right.minX) / 2, model: model, stage: stage))
             .accessibilityHidden(isCovered)
             // (The Space's new color is seen as it is.)
             Veil(isOn: isCovered && model.screen != .space) { model.leaveSearch() }
@@ -432,7 +433,7 @@ private struct StageParts: View {
             // (Over the tray too, where that is above the bar. A search from the tabs covers it.)
             Notes(bottom: layout.size.height - bar.minY + 12 + (kind == .tabs && layout.hasTray && !layout.isLow ? StageLayout.tray + 14 : 0), bar: bar, size: layout.size)
             TheBar(layout: layout, kind: kind, frame: bar)
-                .gesture(kind == .fold ? foldPull : pull)
+                .gesture(kind == .fold ? foldPull(nil) : pull)
             Lesson(layout: layout, bar: bar, card: card)
         }
         .animation(Feel.page.moving(isCalm), value: side)
@@ -540,8 +541,12 @@ private struct StageParts: View {
     }
 
     /// What lies over a pinned tab is pulled down by its upper edge, or by the bar.
-    private var foldPull: FingerPan {
-        FingerPan { way, by in way == .upright && by > 0 && model.isFolded && !isCovered } moved: { _, by in
+    private func foldPull(_ page: TabPage?) -> FingerPan {
+        FingerPan { way, by in
+            guard way == .upright, by > 0, !isCovered else { return false }
+            if let page { model.touched(page) }
+            return model.isFolded
+        } moved: { _, by in
             followFinger { stage.foldPull = max(0, by.height) }
         } ended: { _, by, velocity in
             if FingerPan.aim(by.height, velocity.height) > 130 { model.closeFold() }
@@ -655,31 +660,54 @@ private struct HalfMark: View {
     }
 }
 
-/// A tab from the list, on a page: they stand side by side then.
-private struct HalfDrop: DropDelegate {
+/// A tab from the list, on a page: they stand side by side then. (Over the pages, and iOS's own: with SwiftUI's, WebKit gets what is over a page.)
+private struct HalfDrop: UIViewRepresentable {
     let middle: CGFloat
     let model: BrowserModel
     let stage: BrowserStage
 
-    private var carried: UUID? { stage.carried.flatMap { model.sidebar[$0]?.kind == .tab ? $0 : nil } }
+    func makeUIView(context: Context) -> Glass { Glass(model: model, stage: stage) }
+    func updateUIView(_ glass: Glass, context: Context) { glass.middle = middle }
 
-    func validateDrop(info: DropInfo) -> Bool { model.canPair && model.page != nil && carried != nil && info.hasItemsConforming(to: [.aereTab]) }
+    final class Glass: UIView, UIDropInteractionDelegate {
+        var middle: CGFloat = 0
+        private let model: BrowserModel
+        private let stage: BrowserStage
 
-    func dropUpdated(info: DropInfo) -> DropProposal? {
-        // (The page that is there can't stand beside itself.)
-        let half = model.pair == nil && carried == model.base ? nil : info.location.x < middle
-        if stage.half != half { stage.half = half }
-        return DropProposal(operation: .move)
-    }
+        init(model: BrowserModel, stage: BrowserStage) {
+            (self.model, self.stage) = (model, stage)
+            super.init(frame: .zero)
+            addInteraction(UIDropInteraction(delegate: self))
+        }
+        required init?(coder: NSCoder) { nil }
 
-    func dropExited(info: DropInfo) { stage.half = nil }
+        private var carried: UUID? { stage.carried.flatMap { model.sidebar[$0]?.kind == .tab ? $0 : nil } }
 
-    func performDrop(info: DropInfo) -> Bool {
-        let half = stage.half, id = carried
-        (stage.half, stage.carried) = (nil, nil)
-        guard let id, let half else { return false }
-        model.showBeside(id, onLeft: half)
-        return true
+        /// Fingers go through to the page, also after a row was let go nowhere: nothing says that it was.
+        override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? { carried == nil || event?.type == .touches ? nil : super.hitTest(point, with: event) }
+
+        /// (The page that is there can't stand beside itself.)
+        private func half(_ session: any UIDropSession) -> Bool? {
+            guard model.canPair, model.page != nil, let carried, model.pair != nil || carried != model.base else { return nil }
+            return session.location(in: self).x < middle
+        }
+
+        func dropInteraction(_ interaction: UIDropInteraction, canHandle session: any UIDropSession) -> Bool { carried != nil && session.hasItemsConforming(toTypeIdentifiers: [UTType.aereTab.identifier]) }
+
+        func dropInteraction(_ interaction: UIDropInteraction, sessionDidUpdate session: any UIDropSession) -> UIDropProposal {
+            let half = half(session)
+            if stage.half != half { stage.half = half }
+            return UIDropProposal(operation: half == nil ? .cancel : .move)
+        }
+
+        func dropInteraction(_ interaction: UIDropInteraction, sessionDidExit session: any UIDropSession) { stage.half = nil }
+        func dropInteraction(_ interaction: UIDropInteraction, sessionDidEnd session: any UIDropSession) { (stage.half, stage.carried) = (nil, nil) }
+
+        func dropInteraction(_ interaction: UIDropInteraction, performDrop session: any UIDropSession) {
+            let half = half(session), id = carried
+            (stage.half, stage.carried) = (nil, nil)
+            if let id, let half { model.showBeside(id, onLeft: half) }
+        }
     }
 }
 
@@ -774,7 +802,7 @@ private struct PageCard: View {
     let hasTabsBeside: Bool
     let drag: FingerPan
     let edge: FingerPan
-    let foldDrag: FingerPan
+    let foldDrag: (TabPage) -> FingerPan
     @Environment(BrowserModel.self) private var model
     @Environment(BrowserStage.self) private var stage
 
@@ -851,14 +879,13 @@ private struct PageCard: View {
     }
 }
 
-/// Where a grip stands on the page's edge.
 /// A link from a pinned tab, over that tab's page.
 private struct FoldLayer: View {
     let layout: StageLayout
     let corner: ClockCorner?
     let under: TabPage
     let size: CGSize
-    let drag: FingerPan
+    let drag: (TabPage) -> FingerPan
     @Environment(BrowserModel.self) private var model
     @Environment(BrowserStage.self) private var stage
     @Environment(\.accessibilityReduceMotion) private var isCalm
@@ -869,13 +896,13 @@ private struct FoldLayer: View {
         let shape = UnevenRoundedRectangle(topLeadingRadius: round, topTrailingRadius: round, style: .continuous)
         ZStack(alignment: .topLeading) {
             if let page = fold?.page {
-                Button { model.closeFold(page.id) } label: { Color.black.opacity(0.34 * (1 - min(1, pull / 600))).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("Close").transition(.opacity)
+                Button { if !model.isTurning { model.closeFold(page.id) } } label: { Color.black.opacity(0.34 * (1 - min(1, pull / 600))).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("Close").transition(.opacity)
                 FoldScreen(layout: layout, corner: corner, page: page, top: top)
                     .background(page.ground.color)
                     .clipShape(shape)
                     .overlay { shape.stroke(Color.ink, lineWidth: Ink.line).padding(-Ink.line / 2).opacity(isWhole ? 0 : 1).allowsHitTesting(false) }
                     .overlay(alignment: .top) {
-                        Grip(way: .init(width: 0, height: 1)).modifier(Handle()).frame(width: 52, height: 16).offset(y: -8).gesture(drag).opacity(isWhole ? 0 : 1).allowsHitTesting(!isWhole)
+                        Grip(way: .init(width: 0, height: 1)).modifier(Handle()).frame(width: 52, height: 16).offset(y: -8).gesture(drag(page)).opacity(isWhole ? 0 : 1).allowsHitTesting(!isWhole)
                     }
                     .frame(width: size.width, height: size.height)
                     .offset(y: top + pull)
@@ -889,6 +916,7 @@ private struct FoldLayer: View {
     }
 }
 
+/// Where a grip stands on the page's edge.
 private struct Handle: ViewModifier {
     func body(content: Content) -> some View {
         content.frame(maxWidth: .infinity, maxHeight: .infinity)

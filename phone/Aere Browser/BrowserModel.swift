@@ -95,8 +95,10 @@ final class BrowserModel {
     var canAsk: Bool { !isBusy && !isOnTabs }
     /// The person writes, or has something open. (A page's own box: `isFree`.)
     private var isBusy: Bool { screen == .search || screen == .menu || screen == .space || sheet != nil || file != nil || deleting != nil || deletingSpace != nil || renaming != nil }
+    /// The box that a page on screen has open.
+    var asked: UUID? { onScreen.lazy.compactMap { self.pages[$0]?.question?.id }.first }
     /// Something new may come up by itself.
-    var isFree: Bool { !isBusy && !onScreen.contains { pages[$0]?.question != nil } && firstRun?.run == nil }
+    var isFree: Bool { !isBusy && asked == nil && firstRun?.run == nil }
 
     /// The tabs stand beside the page: an open iPhone Duo, a large iPhone on its side.
     private(set) var isWide = false
@@ -117,7 +119,7 @@ final class BrowserModel {
         didSet {
             guard wantsDesktop != oldValue else { return }
             if !isDemo { UserDefaults.standard.set(wantsDesktop, forKey: Self.desktopKey) }
-            page?.reloadByItself()
+            onScreen.forEach { pages[$0]?.reloadByItself() }
         }
     }
     var canBeDesktop: Bool { isDuo && isWide }
@@ -129,7 +131,7 @@ final class BrowserModel {
     /// The page is a small card, with the tabs below it: also while something is searched from there.
     var isLifted: Bool { !isWide && under == .tabs }
     /// iOS's box for Find in Page is there: it goes from side to side at the bottom, also under the tabs beside the page.
-    var isFinding: Bool { page?.isFinding == true }
+    var isFinding: Bool { onScreen.contains { pages[$0]?.isFinding == true } }
     /// What the button for them does.
     var tabsName: String { !isWide ? "Spaces and Tabs" : showsSidebar ? "Hide Spaces and Tabs" : "Show Spaces and Tabs" }
 
@@ -144,6 +146,7 @@ final class BrowserModel {
     /// For `turnVideos`.
     @ObservationIgnored private var lastShown = Set<UUID>()
     @ObservationIgnored private var asking: Task<Void, Never>?
+    @ObservationIgnored private var turning: Task<Void, Never>?
     @ObservationIgnored private var extraTime = UIBackgroundTaskIdentifier.invalid
 
     private static let askedKey = "browser.lookedForSync", sidebarKey = "browser.showsSidebar", desktopKey = "browser.wantsDesktop", pullKey = "browser.knowsPull", noMacKey = "browser.hasNoMac", putAwayKey = "browser.saidPutAway", smallVideoKey = "browser.smallVideo"
@@ -183,7 +186,7 @@ final class BrowserModel {
         network.start(queue: .main)
         // (Find in Page can also begin with the words the person selected.)
         NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.page?.watchFinding() }
+            MainActor.assumeIsolated { self?.onScreen.forEach { self?.pages[$0]?.watchFinding() } }
         }
         NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.rest(but: 1) }
@@ -302,12 +305,12 @@ final class BrowserModel {
     /// Something was opened, closed or turned with a box in front that has a field: iOS leaves that box under the keyboard. Without the keyboard it
     /// is in the middle again, with what was written, and a press on the field brings the keyboard back in the right place.
     func turned() {
-        let asked = page?.question?.id
+        let asked = asked
         guard asked != nil || renaming != nil else { return }
         Task { [weak self] in
             // Once everything stands where it belongs.
             try? await Task.sleep(for: .milliseconds(400))
-            guard let self, renaming != nil || (asked != nil && page?.question?.id == asked) else { return }
+            guard let self, renaming != nil || (asked != nil && self.asked == asked) else { return }
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         }
     }
@@ -509,7 +512,8 @@ final class BrowserModel {
             close(id)
         }
     }
-    var canGoBack: Bool { page.map { $0.reader != nil && $0.problem == nil || $0.hasPageBehindProblem || $0.canGoBack || $0.opener.map { sidebar[$0] != nil } == true } ?? false }
+    var canGoBack: Bool { page.map(canGoBack) ?? false }
+    func canGoBack(_ page: TabPage) -> Bool { page.reader != nil && page.problem == nil || page.hasPageBehindProblem || page.canGoBack || page.opener.map { sidebar[$0] != nil } == true }
 
     func close(_ id: UUID) {
         let item = sidebar[id]
@@ -528,7 +532,7 @@ final class BrowserModel {
         dismissNote()
     }
 
-    func clearToday() { closed { $0.clearToday(in: $0.current) } }
+    func clearToday() { closed(stays: bases) { $0.clearToday(in: $0.current) } }
 
     func rename(_ item: PhoneItem) {
         isNaming = false
@@ -551,13 +555,16 @@ final class BrowserModel {
     }
 
     /// A folder in Today, with its tabs.
-    func closeFolder(_ id: UUID) { closed { $0.closeFolder(id) } }
+    func closeFolder(_ id: UUID) { closed(stays: bases) { $0.closeFolder(id) } }
 
     /// Undo brings all of it back, and what was being read onto the screen again, where it was.
-    private func closed(_ words: String? = nil, _ work: (inout PhoneSidebar) -> [PhoneItem]) {
+    /// `stays`: what was on screen. Of two pages the other one is still there, and so is a pinned tab when what lay over it is closed.
+    private func closed(_ words: String? = nil, stays: [UUID] = [], _ work: (inout PhoneSidebar) -> [PhoneItem]) {
         let read = sidebar.space.selected, opener = read.flatMap { openers[$0] }, was = sidebar.items
         let hidden = Set(was.filter { sidebar.isPrivate($0) }.map(\.id))
-        let gone = browser.change(work)
+        let all = browser.change(work), gone = all.filter { folds[$0.id] == nil }
+        all.forEach { if folds[$0.id] != nil { forget($0.id) } }
+        stay(stays)
         // How far each was scrolled and what is behind Back: gone with the tab, unless it comes back.
         let places = gone.compactMap { item -> (id: UUID, state: Data, address: URL?, website: UUID)? in
             guard item.kind == .tab, let website = pages[item.id]?.website ?? sidebar.profile(of: item)?.website else { return nil }
@@ -579,6 +586,11 @@ final class BrowserModel {
             openers[read] = opener
             show(read)
         }
+    }
+
+    private func stay(_ shown: [UUID]) {
+        guard sidebar.space.selected == nil, let next = shown.first(where: isHere) else { return }
+        browser.change { $0.show(next) }
     }
 
     /// One that was closed, or put away.
@@ -606,7 +618,7 @@ final class BrowserModel {
             guard let self else { return }
             // (It took a moment: what was used meanwhile stays too.)
             ids.formIntersection(browser.unusedTabs().map(\.id))
-            ids.subtract(onScreen)
+            ids.subtract(onScreen.union(folds.keys))
             let gone = browser.change { $0.putAway(ids) }
             gone.forEach { forget($0.id) }
             guard !gone.isEmpty, note == nil, !UserDefaults.standard.bool(forKey: Self.putAwayKey) else { return }
@@ -788,9 +800,11 @@ final class BrowserModel {
 
     /// Deletes for good, on the Macs too.
     func delete(_ id: UUID) {
+        let shown = bases
         forget(id)
         browser.change { $0.delete(id) }
-        leaveFolds()
+        stay(shown)
+        showSelected()
         if sidebar.selected == nil, screen == .page || screen == .menu { screen = .tabs }
     }
 
@@ -845,9 +859,19 @@ final class BrowserModel {
     var base: UUID? { sidebar.space.selected.map { id in folds[id].flatMap { $0.isLeaving || sidebar[$0.under] == nil ? nil : $0.under } ?? id } }
     /// The person is in what lies over a pinned tab, and the bar is for that.
     var isFolded: Bool { sidebar.space.selected.flatMap { folds[$0] }.map { !$0.isLeaving && !$0.isGrowing && sidebar[$0.under] != nil } ?? false }
-    /// What lies over this tab.
+    /// One is coming or going: the second press of a quick double one isn't for what stands there now.
+    private(set) var isTurning = false
+    private func turn() {
+        isTurning = true
+        turning?.cancel()
+        turning = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            if !Task.isCancelled { self?.isTurning = false }
+        }
+    }
+    /// What lies over this tab. (A Favorite can be on screen in another Space too: there it has nothing over it.)
     func fold(over id: UUID) -> (page: TabPage, isGrowing: Bool)? {
-        for (top, fold) in folds where fold.under == id && !fold.isLeaving { if let page = pages[top] { return (page, fold.isGrowing) } }
+        for (top, fold) in folds where fold.under == id && !fold.isLeaving && sidebar[top]?.space == sidebar.current { if let page = pages[top] { return (page, fold.isGrowing) } }
         return nil
     }
 
@@ -857,14 +881,16 @@ final class BrowserModel {
     var canPair: Bool { isDuo && isWide }
     /// The two that are on screen. Another tab is shown alone, and either of the two brings both back.
     var pair: PhonePair? {
-        guard canPair, let base, let pair = pairs[sidebar.current], pair.has(base), sidebar[pair.other(than: base)]?.kind == .tab else { return nil }
+        guard canPair, let base, let pair = pairs[sidebar.current], pair.has(base), isHere(pair.other(than: base)) else { return nil }
         return pair
     }
+    /// A tab of the Space on screen.
+    private func isHere(_ id: UUID) -> Bool { sidebar[id].map { $0.kind == .tab && sidebar.home(of: $0)?.id == sidebar.current } ?? false }
     /// From the left.
     var bases: [UUID] { pair.map { [$0.left, $0.right] } ?? base.map { [$0] } ?? [] }
     var onScreen: Set<UUID> {
         let bases = bases
-        return Set(bases + folds.filter { !$0.value.isLeaving && bases.contains($0.value.under) }.keys + [sidebar.space.selected].compactMap(\.self))
+        return Set(bases + bases.compactMap { fold(over: $0)?.page.id } + [sidebar.space.selected].compactMap(\.self))
     }
     /// It is there and nothing lies over it: it may ask and say something.
     func isInFront(_ page: TabPage) -> Bool { onScreen.contains(page.id) && fold(over: page.id) == nil }
@@ -878,10 +904,15 @@ final class BrowserModel {
 
     /// A link was pressed. False: it is followed in its tab.
     func openFold(_ url: URL, from page: TabPage) -> Bool {
+        // (Pressed twice.)
+        if fold(over: page.id) != nil { return true }
+        // (VoiceOver's press in the other one of two pages is no touch.)
+        touched(page)
         guard screen == .page, self.page === page, let item = sidebar[page.id], item.section != .today, PhoneFold.opens(url, from: page.url, home: item.url) else { return false }
         let top = browser.change { $0.open(url) }
         folds[top] = Fold(under: page.id, returns: PhoneFold.returns(of: url, to: [item.url, page.url]))
         openers[top] = page.id
+        turn()
         showSelected()
         return true
     }
@@ -913,21 +944,29 @@ final class BrowserModel {
     private func leaveFold(_ top: UUID) {
         guard folds[top]?.isLeaving == false else { return }
         folds[top]?.isLeaving = true
+        turn()
         Task { [weak self] in
             // (It is still to be seen while it goes.)
             try? await Task.sleep(for: .milliseconds(600))
-            guard let self, folds[top] != nil else { return }
-            browser.change { _ = $0.close(top) }
+            guard let self, let under = folds[top]?.under else { return }
+            browser.change { $0.close(top, over: under) }
             forget(top)
         }
     }
 
     /// The person went to another tab of this Space: what lay over the last one goes with it.
     private func leaveFolds() {
+        // (Closed, the phone shows one of two pages. What lies over the other one is there again when it is opened.)
+        let bases = bases + hiddenHalf
         for (top, fold) in folds where !fold.isLeaving {
-            guard let item = sidebar[top], sidebar[fold.under] != nil, !fold.isGrowing || bases.contains(fold.under) else { freeFold(top); continue }
+            guard let item = sidebar[top], let under = sidebar[fold.under], sidebar.isTogether(item, under), !fold.isGrowing || bases.contains(fold.under) else { freeFold(top); continue }
             if item.space == sidebar.current, !bases.contains(fold.under) { leaveFold(top) }
         }
+    }
+
+    private var hiddenHalf: [UUID] {
+        guard !canPair, let base, let pair = pairs[sidebar.current], pair.has(base) else { return [] }
+        return [pair.other(than: base)]
     }
 
     /// From here on it is a tab like any other.
@@ -941,13 +980,19 @@ final class BrowserModel {
         guard let top = sidebar.space.selected, isFolded else { return }
         pages[top]?.isFold = false
         folds[top]?.isGrowing = true
+        turn()
         Task { [weak self] in
-            if !isCalm { try? await Task.sleep(for: .milliseconds(480)) }
-            guard let self, folds[top]?.isGrowing == true else { return }
+            try? await Task.sleep(for: .milliseconds(isCalm ? 200 : 480))
+            guard let self, let fold = folds[top], fold.isGrowing else { return }
             // It already is where the tab's page will be.
             var still = Transaction()
-            still.disablesAnimations = !isCalm
+            still.disablesAnimations = true
             withTransaction(still) {
+                // (Of two pages it is the one now that it lay over.)
+                if let space = self.sidebar[top]?.space, var pair = self.pairs[space], pair.has(fold.under) {
+                    pair.put(top, onLeft: pair.left == fold.under)
+                    self.pairs[space] = pair
+                }
                 self.freeFold(top)
                 self.showSelected()
             }
@@ -956,7 +1001,7 @@ final class BrowserModel {
 
     /// Beside the page that is there, or in the place of one of the two.
     func showBeside(_ id: UUID, onLeft: Bool) {
-        guard canPair, let base, sidebar[id]?.kind == .tab else { return }
+        guard canPair, let base, isHere(id) else { return }
         if var pair {
             pair.put(id, onLeft: onLeft)
             pairs[sidebar.current] = pair
@@ -1006,7 +1051,7 @@ final class BrowserModel {
         guard shown != last else { return }
         lastShown = shown
         // (Closed: then its video ends with it.)
-        if hasSmallVideo { for id in last.subtracting(shown) where sidebar[id] != nil { pages[id]?.shrinkVideo(isLeaving: true) } }
+        if hasSmallVideo { for id in last.subtracting(shown) where sidebar[id] != nil && folds[id]?.isLeaving != true { pages[id]?.shrinkVideo(isLeaving: true) } }
         for id in shown.subtracting(last) { pages[id]?.growVideo() }
     }
 
@@ -1026,7 +1071,8 @@ final class BrowserModel {
 
     /// Keeps the newest `count` ready, the one on screen always.
     private func rest(but count: Int) {
-        let shown = onScreen
+        // (With what lies over the page that only the open phone shows.)
+        let hidden = hiddenHalf, shown = onScreen.union(folds.filter { !$0.value.isLeaving && hidden.contains($0.value.under) }.keys)
         let old = pages.values.filter { !shown.contains($0.id) }.sorted { $0.used > $1.used }.dropFirst(max(0, count - shown.count))
         var kept = Set(pages.keys).subtracting(old.map(\.id))
         // A window to sign in with tells the page that opened it how it went: that one has to be there.

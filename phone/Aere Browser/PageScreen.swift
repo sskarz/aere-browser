@@ -47,7 +47,7 @@ struct FoldScreen: View {
             room.safe.top = 0
             room.low += top
         }
-        return OpenPage(page: page, room: room).environment(\.colorScheme, phone)
+        return OpenPage(page: page, room: room, isOver: true).environment(\.colorScheme, phone)
     }
 }
 
@@ -97,6 +97,8 @@ private struct StartPage: View {
 private struct OpenPage: View {
     let page: TabPage
     let room: PageRoom
+    /// It lies over a pinned tab.
+    var isOver = false
     @Environment(BrowserModel.self) private var model
     @Environment(\.layoutDirection) private var direction
 
@@ -106,21 +108,27 @@ private struct OpenPage: View {
         return row.taken > 0 ? PageCorner(width: row.taken, height: row.height, isLeft: row.isLeading != isMirrored) : nil
     }
 
+    /// Of two pages the person is in this one now. (On the site itself the page notices that.)
+    private var touch: some Gesture { TapGesture().onEnded { model.touched(page) } }
+
     var body: some View {
         let isMirrored = direction == .rightToLeft
         let insets = { room.insets(isReading: $0, isCornerFree: page.isCornerFree, isMirrored: isMirrored) }
-        WebHolder(page: page, hasTabsBeside: model.isWide, insets: insets(page.isReading), least: insets(true), most: insets(false),
+        WebHolder(page: page, isIts: isOver == (model.folds[page.id] != nil), hasTabsBeside: model.isWide, insets: insets(page.isReading), least: insets(true), most: insets(false),
                   corner: corner(isMirrored: isMirrored))
             .background(page.ground.color)
             .opacity(page.problem == nil ? 1 : 0)
             .accessibilityHidden(page.problem != nil || page.reader != nil)
             .overlay {
                 if page.problem == nil, let reader = page.reader {
-                    ReaderScreen(page: page, content: reader, clear: EdgeInsets(top: max(room.safe.top, room.row?.height ?? 0), leading: room.safe.leading, bottom: room.low + room.bar, trailing: room.safe.trailing)).transition(.opacity)
+                    ReaderScreen(page: page, content: reader, clear: EdgeInsets(top: max(room.safe.top, room.row?.height ?? 0), leading: room.safe.leading, bottom: room.low + room.bar, trailing: room.safe.trailing)).simultaneousGesture(touch).transition(.opacity)
                 }
             }
             .animation(.easeInOut(duration: 0.24), value: page.reader == nil)
-            .overlay { if let problem = page.problem { ProblemView(problem: problem, top: room.safe.top, again: { page.reload() }, back: model.canGoBack ? { model.back() } : nil).transition(.opacity) } }
+            .overlay { if let problem = page.problem { ProblemView(problem: problem, top: room.safe.top, again: { page.reload() }, back: model.canGoBack(page) ? {
+                model.touched(page)
+                model.back()
+            } : nil).simultaneousGesture(touch).transition(.opacity) } }
             .animation(.fade, value: page.problem == nil)
             .overlay(alignment: .top) {
                 if page.problem == nil, room.safe.top > 0, room.row == nil { TopFade(color: page.clockGround(inCorner: false).color, height: room.safe.top) }
@@ -142,6 +150,8 @@ private struct TopFade: View {
 /// WebKit's view. The model keeps it, this only shows it.
 private struct WebHolder: UIViewRepresentable {
     let page: TabPage
+    /// What lies over a pinned tab gets another holder when it becomes a tab. The old one, on its way out, mustn't take the page back.
+    let isIts: Bool
     /// The tabs come beside it and go.
     let hasTabsBeside: Bool
     let insets: UIEdgeInsets
@@ -153,6 +163,7 @@ private struct WebHolder: UIViewRepresentable {
 
     func updateUIView(_ room: WebRoom, context: Context) {
         let web = page.web
+        guard isIts else { return }
         if web.superview !== room {
             room.subviews.forEach { $0.removeFromSuperview() }
             room.isNew = true

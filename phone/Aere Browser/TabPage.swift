@@ -156,6 +156,8 @@ final class TabPage: NSObject {
     /// A button of the page can open another app too: then its script does, right after the person's press.
     @ObservationIgnored private let tap = UITapGestureRecognizer()
     @ObservationIgnored private var tapped = Date.distantPast
+    /// The press that is followed here at the moment. (For where a server sends it on to, WebKit says "a link was pressed" once more.)
+    @ObservationIgnored private var followed: Date?
     @ObservationIgnored private var committedHost: String?
     /// In the box for a name and password, until the site has it.
     @ObservationIgnored private var typed: (name: String, password: String)?
@@ -692,7 +694,7 @@ final class TabPage: NSObject {
     // MARK: Questions
 
     /// One box at a time, and only for the page that is on screen: another one can't talk over it.
-    private var mayAsk: Bool { question == nil && !isSilenced && model?.isInFront(self) == true && model?.canAsk == true }
+    private var mayAsk: Bool { question == nil && !isSilenced && model?.isInFront(self) == true && model?.asked == nil && model?.canAsk == true }
 
     private func ask(_ kind: Question.Kind, title: String, text: String) async -> String? {
         guard mayAsk || model?.screen == .menu && model?.page === self && question == nil && !isSilenced, !isAboutToAsk else { return nil }
@@ -888,12 +890,15 @@ extension TabPage: WKNavigationDelegate {
             let request = action.request
             if let url = request.url, action.targetFrame?.isMainFrame == true, request.httpMethod ?? "GET" == "GET", !isRestoring {
                 // (Pressed by the person: a page that goes somewhere by itself does that in its own tab.)
-                if action.navigationType == .linkActivated, isTouched(action), model?.openFold(url, from: self) == true { return (.cancel, preferences) }
+                if action.navigationType == .linkActivated, isTouched(action), followed != tapped, model?.openFold(url, from: self) == true { return (.cancel, preferences) }
                 if isFold, model?.takesBack(url, from: self) == true { return (.cancel, preferences) }
             }
             // (Only for another page: the one that is there keeps what it began with.)
             let isPage = action.targetFrame?.isMainFrame == true && (isRestoring || action.navigationType == .reload || !PhonePageRules.isWithinPage(to: request.url, from: web.backForwardList.currentItem?.url))
-            if isPage { web.customUserAgent = isDesktop ? Self.desktopAgent : nil }
+            if isPage {
+                web.customUserAgent = isDesktop ? Self.desktopAgent : nil
+                if action.navigationType == .linkActivated { followed = tapped }
+            }
             // What a form led to is only sent again when the person asks for it, never because the app started. (The Mac's lesson 312.)
             // One that the person sends off meanwhile, from the page that is still there, does go.
             if isRestoring, action.targetFrame?.isMainFrame == true, action.navigationType != .formSubmitted, action.navigationType == .formResubmitted || request.httpMethod?.uppercased() == "POST", let url = request.url {
@@ -980,6 +985,7 @@ extension TabPage: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        followed = nil
         isOnItsWay = false
         isRestoring = false
         holdsTopUntil = .distantPast
@@ -1024,7 +1030,10 @@ extension TabPage: WKNavigationDelegate {
         arriveSoon()
         fail(error)
     }
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) { fail(error) }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        followed = nil
+        fail(error)
+    }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         answer(nil)

@@ -58,4 +58,21 @@ struct PagesTests {
         cards.arrange([])
         #expect(cards.card(of: nil) == first)
     }
+
+    @Test func whatLiesOverAPinnedTabGoesBackToIt() throws {
+        var sidebar = PhoneSidebar()
+        let home = sidebar.current, pinned = sidebar.open(url("https://mail.example.com/")), other = sidebar.open(url("https://other.org/"))
+        sidebar.pin(pinned)
+        let top = sidebar.open(url("https://news.org/"))
+        #expect(sidebar.isTogether(try #require(sidebar[top]), try #require(sidebar[pinned])))
+        let space = sidebar.makeSpace()
+        #expect(sidebar.current == space)
+        sidebar.close(top, over: pinned)
+        #expect(sidebar[top] == nil && sidebar.space(home)?.selected == pinned && sidebar.current == space, "also in a Space that isn't on screen")
+        let far = sidebar.open(url("https://far.org/"))
+        #expect(!sidebar.isTogether(try #require(sidebar[far]), try #require(sidebar[pinned])))
+        sidebar.show(other)
+        sidebar.delete(pinned)
+        #expect(sidebar.space.selected == other)
+    }
 }

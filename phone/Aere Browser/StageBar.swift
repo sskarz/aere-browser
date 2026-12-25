@@ -36,6 +36,7 @@ struct TheBar: View {
         .geometryGroup()
         .frame(width: frame.width, height: frame.height, alignment: .bottom)
         .clipShape(.rect(cornerRadius: 18, style: .continuous))
+        .allowsHitTesting(!model.isTurning)
         .onInk(corner: min(18, frame.height / 2))
         .geometryGroup()
         .offset(x: frame.minX, y: frame.minY + (isAway ? 90 : 0))
