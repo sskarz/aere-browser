@@ -149,7 +149,7 @@ struct WhereLine: View {
                 if let chat, showsUsage {
                     Spacer(minLength: 0)
                     // Where the names need the room the ring says it alone.
-                    UsageButton(link: link, chat: chat, hasWords: textSize <= .xLarge && width > (folder != nil && isOwnCopy != nil ? 350 : 300), setup: $setup).fixedSize().transition(.opacity)
+                    UsageButton(link: link, chat: chat, hasWords: textSize <= .xLarge && width > (folder != nil && isOwnCopy != nil ? 390 : 300), setup: $setup).fixedSize().transition(.opacity)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

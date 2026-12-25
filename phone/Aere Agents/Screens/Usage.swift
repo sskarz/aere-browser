@@ -91,12 +91,17 @@ struct MeterLine: View {
 
     private var title: some View { Text(verbatim: name).font(.system(.body, design: .rounded, weight: .bold)) }
     private var said: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            if !line.isEmpty { Text(verbatim: line).font(.system(.subheadline, design: .rounded, weight: .heavy)).foregroundStyle(tone.ink).contentTransition(.numericText()) }
-            if let note { Text(verbatim: note).font(.small).soft() }
+        // Large letters: below each other, or both would break in the middle.
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) { parts }
+            VStack(alignment: .leading, spacing: 1) { parts }
         }
         .monospacedDigit()
         .animation(.fade, value: line)
+    }
+    @ViewBuilder private var parts: some View {
+        if !line.isEmpty { Text(verbatim: line).font(.system(.subheadline, design: .rounded, weight: .heavy)).foregroundStyle(tone.ink).contentTransition(.numericText()) }
+        if let note { Text(verbatim: note).font(.small).soft() }
     }
 }
 
@@ -155,7 +160,8 @@ struct UsageButton: View {
             }
             .font(.system(.footnote, design: .rounded, weight: .heavy))
             .foregroundStyle(Color.ink)
-            .padding(.horizontal, 8)
+            .padding(.leading, hasWords ? 8 : 2)
+            .padding(.trailing, 8)
             .frame(minHeight: 30)
             .contentShape(Rectangle().inset(by: -7))
             .animation(.fade, value: full)

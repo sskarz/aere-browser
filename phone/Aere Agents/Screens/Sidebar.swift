@@ -65,7 +65,7 @@ struct Sidebar: View {
                     place(.projects)
                     place(.needs)
                     if let link = links.first(where: \.saysUsage) {
-                        SideRow(title: "Usage", isShown: app.isWide && app.path.last.map { if case .usage = $0 { true } else { false } } == true) { PenMark(.meter, side: 21) } end: {} action: { app.show([.usage(mac: link.id)]) }
+                        SideRow(title: "Usage", isShown: app.isWide && showsUsage) { PenMark(.meter, side: 21) } end: {} action: { app.show([.usage(mac: link.id)]) }
                     }
                     if !projects.isEmpty {
                         FoldHeading(title: "Projects", isOpen: $showsProjects).padding(.leading, 10).padding(.top, 8)
@@ -142,6 +142,9 @@ struct Sidebar: View {
         .accessibilityLabel(name)
     }
 
+    /// Over a chat too: only its own row is marked then.
+    private var showsUsage: Bool { if case .usage? = app.path.last { true } else { false } }
+
     /// A tab, which has no other name here.
     private func place(_ tab: Tab) -> some View {
         SideRow(title: tab.name, isShown: app.isWide && app.tab == tab && app.path.isEmpty) { PenMark(tab.icon, side: 21) } end: { if tab == .needs, app.needsSomething { NeedDot() } } action: { app.show(tab) }
@@ -149,7 +152,7 @@ struct Sidebar: View {
 
     private func row(_ row: Row) -> some View {
         let isAlone = links.count == 1, group = row.thread?.group ?? row.project.map { project in project.chats.contains { $0.group == "needsYou" } ? "needsYou" : project.isWorking ? "working" : "" } ?? ""
-        return SideRow(title: row.title, isShown: app.isWide && app.path.contains(row.page)) {
+        return SideRow(title: row.title, isShown: app.isWide && !showsUsage && app.path.contains(row.page)) {
             if let project = row.project { ProjectMark(stored: project.icon, side: 26) } else { AgentMark(kind: row.thread?.agent ?? "") }
         } end: {
             RowState(group: row.link.isFresh && (isSeen || group != "working") ? group : "", isUnseen: row.thread?.isUnseen == true)

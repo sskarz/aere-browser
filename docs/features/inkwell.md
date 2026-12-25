@@ -57,6 +57,10 @@ Aere Agents shows the same numbers (Sanskar, 2026-12-25; [mockup](https://claude
 - **Usage** in the sidebar: every agent of a Mac with its plan and limits. With several Macs one is picked at the top.
 - **A small ring on an agent** in the card that picks one, once 80% of any of its limits is used.
 
+With the app's pretend Mac: [the card](images/iphone-agents-usage/card.png) and [in the dark](images/iphone-agents-usage/card-dark.png), [the page](images/iphone-agents-usage/page.png), [the ring on an agent](images/iphone-agents-usage/picker.png),
+[the largest text on an iPhone SE](images/iphone-agents-usage/largest-text.png); an iPhone Duo [closed](images/iphone-agents-usage/duo-closed.png), [open](images/iphone-agents-usage/duo-open.png) and
+[as the left of two apps](images/iphone-agents-usage/duo-split-left.png).
+
 An agent that says nothing has "Not reported". A limit whose reset time has passed shows its name and an empty bar without a number: what was used
 before says nothing about now, and Aere doesn't guess. While the Mac is away the last known limits stay, paler.
 
