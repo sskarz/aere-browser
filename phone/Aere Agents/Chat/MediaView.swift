@@ -143,7 +143,10 @@ private struct MediaTile: View {
         }
         .task(id: Drawn(version: item.picture == nil ? nil : item.version, isNear: place != .far)) {
             guard place != .far, let data = item.picture else { return image = nil }
-            let drawn = await UIImage(data: data)?.byPreparingForDisplay()
+            let read = UIImage(data: data)
+            var drawn = await read?.byPreparingForDisplay()
+            // (iOS prepares no png with a palette and nothing to see through, but makes a smaller one of it, as large as it is.)
+            if drawn == nil, let read { drawn = await read.byPreparingThumbnail(ofSize: read.size) }
             guard !Task.isCancelled else { return }
             if let drawn { image = drawn } else { item.gaveUp() }
         }
