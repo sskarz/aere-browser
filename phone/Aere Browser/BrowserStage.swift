@@ -47,6 +47,13 @@ final class BrowserStage {
     /// The Spaces that are drawn. More than the neighbors only while it goes past them.
     private(set) var drawn = 0...1
 
+    /// The line between two pages, while a finger has it.
+    var cut: Double?
+    /// The half of the screen that takes the tab the finger carries: the left one?
+    var half: Bool?
+    /// How far what lies over a pinned tab is pulled down.
+    var foldPull: CGFloat = 0
+
     /// The row the finger carries, and where it would go.
     var carried: UUID?
     var place: PhoneSidebar.DropPlace?
@@ -107,6 +114,8 @@ struct StageLayout: Equatable {
     var camera: CGFloat = 0
     /// A word stands over the bar: a search leaves room for it.
     var hasNote = false
+    /// The one of two pages that the person is in: the bar is over that.
+    var focus: CGRect?
     /// A page is read aloud: the address and the Spaces have the row for it above them.
     var isListening = false
 
@@ -121,6 +130,13 @@ struct StageLayout: Equatable {
 
     /// The page when it fills the screen. Beside the tabs it is a card of its own.
     var page: CGRect { CGRect(x: side, y: 0, width: size.width - side, height: size.height) }
+
+    /// Two pages, each a card on the Space's color. `cut`: how much of the width the left one has. In a half open phone the bend is between them.
+    func halves(_ cut: Double) -> (left: CGRect, right: CGRect) {
+        let edge: CGFloat = 7, high = size.height - 2 * edge, middle = side + (size.width - side) * cut
+        let ends = side == 0 ? bend.map { ($0.minX, $0.maxX) } : nil, end = ends?.0 ?? middle - 6, start = ends?.1 ?? middle + 6
+        return (CGRect(x: side + edge, y: edge, width: max(1, end - side - edge), height: high), CGRect(x: start, y: edge, width: max(1, size.width - edge - start), height: high))
+    }
 
     /// Clear of the camera on a phone on its side.
     private var clearLeft: CGFloat { max(safe.leading, isLow && side == 0 ? camera : 0) }
@@ -167,12 +183,13 @@ struct StageLayout: Equatable {
 
     /// Where it may be: over the page, and never in the bend.
     private var pane: (x: CGFloat, width: CGFloat) {
+        if let focus { return (focus.minX, focus.width) }
         let x = side + (side > 0 ? 0 : safe.leading), end = size.width - clearRight
         if side == 0, let bend, bend.maxX < end { return (bend.maxX, end - bend.maxX) }
         return (x, end - x)
     }
 
-    enum Bar: Equatable { case address, name, tabs, search, menu, space }
+    enum Bar: Equatable { case address, name, fold, tabs, search, menu, space }
 
     func bar(_ kind: Bar, search: CGFloat, menu: CGFloat, name: CGFloat, edit: CGFloat) -> CGRect {
         let pane = pane
@@ -181,7 +198,7 @@ struct StageLayout: Equatable {
             return CGRect(x: pane.x + (pane.width - width) / 2, y: size.height - bottom - height, width: width, height: height)
         }
         switch kind {
-        case .address: return middle(min(pane.width - 28, 460), address, low)
+        case .address, .fold: return middle(min(pane.width - 28, 460), address, low)
         case .name: return middle(min(max(name + 32, 96), pane.width - 60), 34, max(8, low - 6))
         case .tabs:
             let x = tabs.x + Self.gap, width = tabs.width - 2 * Self.gap
@@ -256,12 +273,12 @@ struct BrowserStageView: View {
             if !isBeside { model.coach.did("away") } else if model.coach.isNow("beside") { model.coach.did("beside") }
         }
         // (iOS ends what a finger carries without a word.)
-        .onChange(of: phase) { if phase == .background { (stage.carried, stage.place) = (nil, nil) } }
+        .onChange(of: phase) { if phase == .background { (stage.carried, stage.place, stage.half) = (nil, nil, nil) } }
         .onChange(of: model.isWide) { _, isWide in model.coach.leaveOut(isWide ? ["pull", "drop"] : ["away", "beside"]) }
         .onChange(of: model.screen) { _, screen in
             // (A link from another app can take away what the finger is on.)
             stage.letGo()
-            (stage.carried, stage.place) = (nil, nil)
+            (stage.carried, stage.place, stage.half) = (nil, nil, nil)
             switch screen {
             case .page:
                 model.coach.did("open")
@@ -274,7 +291,7 @@ struct BrowserStageView: View {
         }
         .sensoryFeedback(.selection, trigger: model.sidebar.current)
         .sensoryFeedback(.impact(weight: .light), trigger: model.isLifted)
-        .accessibilityAction(.escape) { if model.isOnTabs { model.leaveTabs() } else if model.screen != .page { model.leaveSearch() } }
+        .accessibilityAction(.escape) { if model.isFolded { model.closeFold() } else if model.isOnTabs { model.leaveTabs() } else if model.screen != .page { model.leaveSearch() } }
     }
 
     /// On an iPhone Duo a page has all of the screen. Closed, the clock comes back with the tabs: there is nothing else at the top then.
@@ -316,6 +333,20 @@ extension EnvironmentValues {
 
 extension BrowserModel {
     var spaceIndex: Int { sidebar.spaces.firstIndex { $0.id == sidebar.current } ?? 0 }
+}
+
+/// One page on the screen, or one of two.
+private struct PagePlace: Identifiable {
+    /// The card it is on (`PhoneCards`).
+    let id: Int
+    let page: TabPage?
+    /// How large the page is, and how much of the screen its card has at the moment.
+    let whole: CGRect
+    let frame: CGRect
+    var corner: ClockCorner?
+    var isHalf = false
+    var isLeft = true
+    var isFocus = true
 }
 
 private struct StageParts: View {
@@ -384,18 +415,29 @@ private struct StageParts: View {
                     .gesture(swipe)
                     .transition(.opacity)
             }
-            PageCard(layout: layout, corner: camera, frame: card, lift: lift, isBeside: isBeside, hasTabsBeside: room > 0, drag: pull, edge: edge)
-                .accessibilityHidden(isCovered)
+            ZStack(alignment: .topLeading) {
+                ForEach(places(card)) { place in
+                    PageCard(layout: layout, place: place, lift: lift, isBeside: isBeside, hasTabsBeside: room > 0, drag: pull, edge: edge, foldDrag: foldPull)
+                        .transition(isCalm ? .opacity : .move(edge: place.isLeft ? .leading : .trailing).combined(with: .opacity))
+                }
+                HalfMark(frame: stage.half.map { onLeft in onLeft ? halves.left : halves.right })
+                if let pair = model.pair, layout.side > 0 || layout.bend == nil { Cut(x: (halves.left.maxX + halves.right.minX) / 2, height: layout.size.height, cut: pair.cut, drag: resize).transition(.opacity) }
+            }
+            .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
+            .onDrop(of: [.aereTab], delegate: HalfDrop(middle: (halves.left.maxX + halves.right.minX) / 2, model: model, stage: stage))
+            .accessibilityHidden(isCovered)
             // (The Space's new color is seen as it is.)
             Veil(isOn: isCovered && model.screen != .space) { model.leaveSearch() }
             Veil(isOn: model.screen == .space, dark: 0) { model.leaveSearch() }
             // (Over the tray too, where that is above the bar. A search from the tabs covers it.)
             Notes(bottom: layout.size.height - bar.minY + 12 + (kind == .tabs && layout.hasTray && !layout.isLow ? StageLayout.tray + 14 : 0), bar: bar, size: layout.size)
             TheBar(layout: layout, kind: kind, frame: bar)
-                .gesture(pull)
+                .gesture(kind == .fold ? foldPull : pull)
             Lesson(layout: layout, bar: bar, card: card)
         }
         .animation(Feel.page.moving(isCalm), value: side)
+        .animation(isCalm ? .fade : Feel.page.animation, value: model.pair)
+        .animation(Feel.far.moving(isCalm), value: model.pair == nil ? nil : model.base)
         .animation(Feel.far.moving(isCalm), value: kind)
         .animation(Feel.quiet.moving(isCalm), value: stage.heights)
         .animation(Feel.quiet.moving(isCalm), value: layout.hasTray)
@@ -420,10 +462,29 @@ private struct StageParts: View {
         case .menu: .menu
         case .space: .space
         case .tabs where !model.isWide: .tabs
+        case .page where model.isFolded, .tabs where model.isFolded: .fold
         case .page, .tabs: model.page?.isReading == true && model.page?.problem == nil ? .name : .address
         }
     }
-    private var bar: CGRect { layout.bar(kind, search: stage.searchHeight, menu: stage.menuHeight, name: stage.nameWidth, edit: stage.editHeight) }
+    /// The two pages of now, or where they would be.
+    private var halves: (left: CGRect, right: CGRect) { layout.halves(stage.cut ?? model.pair?.cut ?? 0.5) }
+
+    private func places(_ card: CGRect) -> [PagePlace] {
+        let base = model.base, camera = side > 0 && camera?.isLeading == true ? nil : camera
+        guard let pair = model.pair else { return [PagePlace(id: model.cards.card(of: base), page: base.flatMap { model.pages[$0] }, whole: layout.page, frame: card, corner: camera)] }
+        // (While a finger has the line the pages stay as wide as they were: only their cards move. WebKit would be behind all the way.)
+        let whole = layout.halves(pair.cut), now = halves
+        func place(_ id: UUID, _ whole: CGRect, _ frame: CGRect, isLeft: Bool) -> PagePlace {
+            PagePlace(id: model.cards.card(of: id), page: model.pages[id], whole: whole, frame: frame, corner: camera?.isLeading == isLeft ? camera : nil, isHalf: true, isLeft: isLeft, isFocus: id == base)
+        }
+        return [place(pair.left, whole.left, now.left, isLeft: true), place(pair.right, whole.right, now.right, isLeft: false)]
+    }
+
+    private var bar: CGRect {
+        var layout = layout
+        if let pair = model.pair, let base = model.base, [.address, .name, .fold, .menu].contains(kind) { layout.focus = pair.left == base ? halves.left : halves.right }
+        return layout.bar(kind, search: stage.searchHeight, menu: stage.menuHeight, name: stage.nameWidth, edit: stage.editHeight)
+    }
 
     /// Between two Spaces: between the heights of their tabs.
     private var tabsHeight: CGFloat {
@@ -441,10 +502,11 @@ private struct StageParts: View {
     private var clock: UIStatusBarStyle? {
         guard model.sheet == nil, model.firstRun?.run == nil else { return nil }
         let space = model.sidebar.space.look.isDark(phone == .dark)
-        let isEmpty = model.page == nil || model.page?.problem != nil || model.page?.reader != nil, isOnSpace = (side > 0 ? corner?.isLeading == true : stage.lift > 0.5)
+        // (Under a link from a pinned tab it is that tab's page.)
+        let page = model.base.flatMap { model.pages[$0] }, isEmpty = page == nil || page?.problem != nil || page?.reader != nil, isOnSpace = (side > 0 ? corner?.isLeading == true : stage.lift > 0.5)
         // What stands there instead of a page is on the phone's own paper.
         if isEmpty, !isOnSpace { return nil }
-        let isDark = isOnSpace ? space : model.page?.clockGround(inCorner: corner != nil).isDark ?? space
+        let isDark = isOnSpace ? space : page?.clockGround(inCorner: corner != nil).isDark ?? space
         return isDark == (phone == .dark) ? nil : isDark ? .lightContent : .darkContent
     }
     @Environment(\.phoneScheme) private var phone
@@ -473,6 +535,32 @@ private struct StageParts: View {
             if goesUp == model.isLifted { withAnimation(Feel.far.moving(isCalm)) { stage.lift = goesUp ? 1 : 0 } } else {
                 model.didPull()
                 model.screen = goesUp ? .tabs : .page
+            }
+        }
+    }
+
+    /// What lies over a pinned tab is pulled down by its upper edge, or by the bar.
+    private var foldPull: FingerPan {
+        FingerPan { way, by in way == .upright && by > 0 && model.isFolded && !isCovered } moved: { _, by in
+            followFinger { stage.foldPull = max(0, by.height) }
+        } ended: { _, by, velocity in
+            if FingerPan.aim(by.height, velocity.height) > 130 { model.closeFold() }
+            // (What goes keeps its place on the way out.)
+            withAnimation(Feel.panel.moving(isCalm)) { stage.foldPull = 0 }
+        }
+    }
+
+    /// The line between two pages.
+    private var resize: FingerPan {
+        FingerPan { way, _ in way == .sideways && model.pair != nil && !isCovered } moved: { _, by in
+            guard let pair = model.pair else { return }
+            followFinger { stage.cut = min(0.95, max(0.05, pair.cut + by.width / max(1, layout.size.width - layout.side))) }
+        } ended: { _, by, _ in
+            guard let place = stage.cut else { return }
+            withAnimation(isCalm ? .fade : Feel.page.animation) {
+                // (A call took the finger away: it stays as it was.)
+                if by != .zero { model.letGoOfCut(at: place) }
+                stage.cut = nil
             }
         }
     }
@@ -524,6 +612,74 @@ struct SpaceGround: View {
             PaperDots()
         }
         .accessibilityHidden(true)
+    }
+}
+
+/// The line between two pages.
+private struct Cut: View {
+    let x: CGFloat
+    let height: CGFloat
+    let cut: Double
+    let drag: FingerPan
+    @Environment(BrowserModel.self) private var model
+
+    var body: some View {
+        Capsule().fill(Color.ink.opacity(0.55)).frame(width: 5, height: 46)
+            .frame(width: 26, height: height)
+            .contentShape(.rect)
+            .gesture(drag)
+            .offset(x: x - 13)
+            .accessibilityElement()
+            .accessibilityLabel("Size of the Pages")
+            .accessibilityValue(Text(cut, format: .percent.precision(.fractionLength(0))))
+            .accessibilityAdjustableAction { model.letGoOfCut(at: min(0.6, max(0.4, cut + ($0 == .increment ? 0.1 : -0.1)))) }
+    }
+}
+
+/// Where the tab the finger carries would be.
+private struct HalfMark: View {
+    let frame: CGRect?
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            if let frame {
+                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color.card.opacity(0.72))
+                    .overlay { RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.ink, style: .init(lineWidth: 2.6, lineCap: .round, dash: [9, 8])) }
+                    .frame(width: frame.width, height: frame.height)
+                    .offset(x: frame.minX, y: frame.minY)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.16), value: frame)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// A tab from the list, on a page: they stand side by side then.
+private struct HalfDrop: DropDelegate {
+    let middle: CGFloat
+    let model: BrowserModel
+    let stage: BrowserStage
+
+    private var carried: UUID? { stage.carried.flatMap { model.sidebar[$0]?.kind == .tab ? $0 : nil } }
+
+    func validateDrop(info: DropInfo) -> Bool { model.canPair && model.page != nil && carried != nil && info.hasItemsConforming(to: [.aereTab]) }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        // (The page that is there can't stand beside itself.)
+        let half = model.pair == nil && carried == model.base ? nil : info.location.x < middle
+        if stage.half != half { stage.half = half }
+        return DropProposal(operation: .move)
+    }
+
+    func dropExited(info: DropInfo) { stage.half = nil }
+
+    func performDrop(info: DropInfo) -> Bool {
+        let half = stage.half, id = carried
+        (stage.half, stage.carried) = (nil, nil)
+        guard let id, let half else { return false }
+        model.showBeside(id, onLeft: half)
+        return true
     }
 }
 
@@ -611,14 +767,14 @@ private struct Lesson: View {
 /// The page as a card. It is drawn as large as ever and only made smaller: WebKit doesn't lay it out anew while it moves.
 private struct PageCard: View {
     let layout: StageLayout
-    let corner: ClockCorner?
-    let frame: CGRect
+    let place: PagePlace
     let lift: Double
     let isBeside: Bool
     /// The tabs come beside it and go.
     let hasTabsBeside: Bool
     let drag: FingerPan
     let edge: FingerPan
+    let foldDrag: FingerPan
     @Environment(BrowserModel.self) private var model
     @Environment(BrowserStage.self) private var stage
 
@@ -626,16 +782,19 @@ private struct PageCard: View {
     static func grip(isBeside: Bool) -> CGFloat { isBeside ? 0 : 9 }
 
     var body: some View {
-        let whole = layout.page, line = max(min(1, lift * 3), isBeside ? 1 : 0)
-        let round: CGFloat = 16 * min(1, max(0, lift * 3)), left: CGFloat = isBeside ? 15 : round
+        let page = place.page, corner = place.corner, frame = place.frame, whole = place.whole, line = max(min(1, lift * 3), isBeside || place.isHalf ? 1 : 0)
+        let round: CGFloat = place.isHalf ? 16 : 16 * min(1, max(0, lift * 3)), left: CGFloat = place.isHalf ? 16 : isBeside ? 15 : round
         let shape = UnevenRoundedRectangle(topLeadingRadius: left, bottomLeadingRadius: left, bottomTrailingRadius: round, topTrailingRadius: round, style: .continuous)
         // On its side the card is higher than the page would be in it: then it shows less of its width. With no page there is nothing to keep as it is.
-        let isEmpty = model.page == nil, scale = isEmpty ? 1 : max(frame.width / max(1, whole.width), frame.height / max(1, whole.height))
-        let away = CGSize(width: layout.safe.leading * (isBeside || isEmpty ? 0 : 1), height: model.page?.isCornerFree == true && corner != nil ? 0 : (corner?.size.height ?? layout.safe.top) * 0.75)
-        let isShown = model.page != nil && model.page?.problem == nil, isWeb = hasTabsBeside && isShown
+        let isEmpty = page == nil, scale = isEmpty ? 1 : max(frame.width / max(1, whole.width), frame.height / max(1, whole.height))
+        let away = CGSize(width: layout.safe.leading * (isBeside || isEmpty ? 0 : 1), height: page?.isCornerFree == true && corner != nil ? 0 : (corner?.size.height ?? layout.safe.top) * 0.75)
+        let isShown = page != nil && page?.problem == nil, isWeb = hasTabsBeside && isShown
         ZStack(alignment: .topLeading) {
             CheckerPaper().clipShape(shape).offset(x: 5, y: 5).opacity(min(1, max(0, lift * 2 - 0.6)))
-            PageScreen(layout: layout, corner: isBeside && corner?.isLeading == true ? nil : corner)
+            let room = place.isHalf ? half : layout
+            PageScreen(layout: room, corner: corner, page: page)
+                .accessibilityHidden(page.map { model.fold(over: $0.id) != nil } ?? false)
+                .overlay { if let page { FoldLayer(layout: room, corner: corner, under: page, size: whole.size, drag: foldDrag) } }
                 .frame(width: isEmpty ? frame.width : whole.width, height: isEmpty ? frame.height + away.height * lift : whole.height)
                 // Beside the tabs or without them, the page has its new width at once, and is drawn as wide as the card is by then: with a new width
                 // for every frame WebKit would still be at it when the card has long stopped. The same when an iPhone Duo is folded and the tabs go.
@@ -646,12 +805,12 @@ private struct PageCard: View {
                 .offset(x: -away.width * lift * scale, y: -away.height * lift * scale)
                 .frame(width: frame.width, height: frame.height, alignment: .topLeading)
                 // (With the last tab closed the start page is as narrow as it will be before the card is: its paper goes on beside it.)
-                .background(model.page.map { $0.problem == nil ? $0.ground.color : .card } ?? .paper)
+                .background(page.map { $0.problem == nil ? $0.ground.color : .card } ?? .paper)
                 .clipShape(shape)
                 .allowsHitTesting(lift < 0.5)
                 // Small, it is one button (below), not a page to go through.
                 .accessibilityHidden(model.isOnTabs)
-            shape.stroke(Color.ink, lineWidth: Ink.line).padding(-Ink.line / 2).opacity(line).allowsHitTesting(false)
+            shape.stroke(place.isFocus ? Color.ink : .line, lineWidth: Ink.line).animation(.fade, value: place.isFocus).padding(-Ink.line / 2).opacity(line).allowsHitTesting(false)
             // Lifted, all of it leads back to the page.
             if model.isOnTabs {
                 Button { if !stage.isHeld { model.page == nil ? model.newTab() : model.leaveTabs() } } label: { Color.clear.contentShape(.rect) }
@@ -669,12 +828,12 @@ private struct PageCard: View {
                     .allowsHitTesting(lift > 0.5)
             }
             // Between the tabs and the page. Without the tabs it goes with the address while the person reads.
-            if model.page != nil, hasTabsBeside {
-                let isThere = isBeside || model.page?.isReading != true || model.page?.problem != nil
+            if page != nil, hasTabsBeside, place.isLeft {
+                let isThere = isBeside || place.isHalf || page?.isReading != true || page?.problem != nil
                 Grip(way: .init(width: isBeside ? -1 : 1, height: 0)).modifier(Handle()).frame(width: 16, height: 52)
                     .onTapGesture { model.pressTabs() }
                     .gesture(edge)
-                    .position(x: Self.grip(isBeside: isBeside) + (isBeside ? 0 : layout.safe.leading) - (isThere ? 0 : 24), y: frame.height / 2)
+                    .position(x: Self.grip(isBeside: isBeside) + (isBeside || place.isHalf ? 0 : layout.safe.leading) - (isThere ? 0 : 24), y: frame.height / 2)
                     .opacity(isThere ? 1 : 0)
                     .allowsHitTesting(isThere)
                     .animation(.easeOut(duration: 0.2), value: isThere)
@@ -683,9 +842,53 @@ private struct PageCard: View {
         .frame(width: frame.width, height: frame.height)
         .offset(x: frame.minX, y: frame.minY)
     }
+
+    /// Of what iOS keeps clear, each of two pages has the part at its own side.
+    private var half: StageLayout {
+        var half = layout
+        if place.isLeft { half.safe.trailing = 0 } else { half.safe.leading = 0 }
+        return half
+    }
 }
 
 /// Where a grip stands on the page's edge.
+/// A link from a pinned tab, over that tab's page.
+private struct FoldLayer: View {
+    let layout: StageLayout
+    let corner: ClockCorner?
+    let under: TabPage
+    let size: CGSize
+    let drag: FingerPan
+    @Environment(BrowserModel.self) private var model
+    @Environment(BrowserStage.self) private var stage
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    var body: some View {
+        let fold = model.fold(over: under.id), isWhole = fold?.isGrowing == true
+        let top: CGFloat = isWhole ? 0 : max(layout.safe.top + 6, 26), pull = isWhole || fold?.page.id != model.page?.id ? 0 : stage.foldPull, round: CGFloat = isWhole ? 0 : 20
+        let shape = UnevenRoundedRectangle(topLeadingRadius: round, topTrailingRadius: round, style: .continuous)
+        ZStack(alignment: .topLeading) {
+            if let page = fold?.page {
+                Button { model.closeFold(page.id) } label: { Color.black.opacity(0.34 * (1 - min(1, pull / 600))).contentShape(.rect) }.buttonStyle(.plain).accessibilityLabel("Close").transition(.opacity)
+                FoldScreen(layout: layout, corner: corner, page: page, top: top)
+                    .background(page.ground.color)
+                    .clipShape(shape)
+                    .overlay { shape.stroke(Color.ink, lineWidth: Ink.line).padding(-Ink.line / 2).opacity(isWhole ? 0 : 1).allowsHitTesting(false) }
+                    .overlay(alignment: .top) {
+                        Grip(way: .init(width: 0, height: 1)).modifier(Handle()).frame(width: 52, height: 16).offset(y: -8).gesture(drag).opacity(isWhole ? 0 : 1).allowsHitTesting(!isWhole)
+                    }
+                    .frame(width: size.width, height: size.height)
+                    .offset(y: top + pull)
+                    .id(page.id)
+                    .transition(isCalm ? .opacity : .move(edge: .bottom))
+            }
+        }
+        .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .animation(isCalm ? .fade : Feel.far.animation, value: fold?.page.id)
+        .animation(isCalm ? .fade : Feel.page.animation, value: isWhole)
+    }
+}
+
 private struct Handle: ViewModifier {
     func body(content: Content) -> some View {
         content.frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -25,6 +25,7 @@ struct TheBar: View {
         let isAway = model.isFinding && kind != .search
         ZStack(alignment: .bottom) {
             if kind == .address || kind == .name { WithListening(isOn: layout.isListening && kind == .address) { AddressFace(isName: kind == .name).frame(height: kind == .name ? frame.height : StageLayout.bar) }.frame(width: frame.width).modifier(Grounded()).transition(face) }
+            if kind == .fold { WithListening(isOn: layout.isListening) { FoldFace().frame(height: StageLayout.bar) }.frame(width: frame.width).modifier(Grounded()).transition(face) }
             if kind == .tabs { WithListening(isOn: layout.isListening) { SpacesRow(width: frame.width).frame(height: StageLayout.tabsBar) }.frame(width: frame.width).modifier(Grounded()).transition(face) }
             if kind == .menu { MenuFace(most: layout.mostMenu).frame(width: frame.width).modifier(Grounded()).transition(face) }
             if kind == .space { SpaceFace(most: frame.height).frame(width: frame.width).modifier(Grounded()).transition(face) }
@@ -96,21 +97,43 @@ private struct AddressFace: View {
         }
         // Up with it are the tabs. (Beside the page there is nothing to pull.)
         .overlay(alignment: .top) { if page != nil, !model.isWide { Grip(way: .init(width: 0, height: -1)).padding(.top, 5).opacity(hasButtons ? 1 : 0).allowsHitTesting(false) } }
-        .overlay(alignment: .bottom) {
-            // The ink runs as far as the page has come.
-            GeometryReader { space in
-                // (Only while it loads: it is drawn anew with every frame.)
-                if isLoading { InkLine(line: 2.2, isSoft: false).frame(width: max(0, (space.size.width - 28) * max(0.12, page?.progress ?? 0)), height: 7).padding(.leading, 14).transition(.opacity) }
-            }
-            .frame(height: 9)
-            .animation(.easeOut(duration: 0.25), value: isLoading)
-            .animation(.easeOut(duration: 0.3), value: page?.progress)
-            .allowsHitTesting(false)
-        }
+        .overlay(alignment: .bottom) { ComingLine(page: page) }
         // Read down, the bar is as wide as this.
         .background { PageAddress(url: page?.url).font(.system(size: small, weight: .heavy, design: .rounded)).fixedSize().hidden().onGeometryChange(for: CGFloat.self) { $0.size.width } action: { stage.nameWidth = $0 }.accessibilityHidden(true) }
         .id(page?.id)
         .transition(.opacity)
+    }
+}
+
+/// The ink runs as far as the page has come.
+private struct ComingLine: View {
+    let page: TabPage?
+    var body: some View {
+        let isLoading = page?.isLoading == true && page?.problem == nil
+        GeometryReader { space in
+            // (Only while it loads: it is drawn anew with every frame.)
+            if isLoading { InkLine(line: 2.2, isSoft: false).frame(width: max(0, (space.size.width - 28) * max(0.12, page?.progress ?? 0)), height: 7).padding(.leading, 14).transition(.opacity) }
+        }
+        .frame(height: 9)
+        .animation(.easeOut(duration: 0.25), value: isLoading)
+        .animation(.easeOut(duration: 0.3), value: page?.progress)
+        .allowsHitTesting(false)
+    }
+}
+
+/// What lies over a pinned tab goes again, or stays as a tab of its own.
+private struct FoldFace: View {
+    @Environment(BrowserModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+    @ScaledMetric(relativeTo: .callout) private var size = 16.0
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button { model.closeFold() } label: { PenMark(.close).frame(width: 52, height: 52) }.buttonStyle(.press).accessibilityLabel("Close")
+            PageAddress(url: model.page?.url).font(.system(size: size, weight: .heavy, design: .rounded)).frame(maxWidth: .infinity, maxHeight: .infinity)
+            Button { model.foldToTab(isCalm: isCalm) } label: { PenMark(.out).frame(width: 52, height: 52) }.buttonStyle(.press).accessibilityLabel("Open as a Tab")
+        }
+        .overlay(alignment: .bottom) { ComingLine(page: model.page) }
     }
 }
 
@@ -392,7 +415,7 @@ struct Tray: View {
         ScrollView(.horizontal) {
             HStack(spacing: 0) {
                 ForEach(Array(zip(items, marks)), id: \.0.id) { item, mark in
-                    let isShown = item.id == space.selected
+                    let isShown = item.id == model.row(of: space)
                     Button { if !stage.isHeld { model.show(item.id) } } label: {
                         SitePicture(url: item.url, letter: mark, size: 16, picture: 31, mayAsk: true)
                             .frame(width: 31, height: 31)
@@ -462,6 +485,7 @@ private struct MenuFace: View {
                     .buttonStyle(.pressRow)
                     .accessibilityAddTraits(model.wantsDesktop ? .isSelected : [])
                 }
+                if model.pair != nil { row("One Page", .one) { if let base = model.base { model.showOne(base) } } }
                 Menu {
                     if let url = page.url { Button("Copy Address", systemImage: "link") { act { UIPasteboard.general.url = url; model.say("Address copied") } } }
                     if page.url != nil, page.problem == nil {

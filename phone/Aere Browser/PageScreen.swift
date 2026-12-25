@@ -17,31 +17,53 @@ struct PageScreen: View {
     let layout: StageLayout
     /// The camera's, on a closed iPhone Duo.
     let corner: ClockCorner?
-    @Environment(BrowserModel.self) private var model
+    let page: TabPage?
     @Environment(\.phoneScheme) private var phone
 
     var body: some View {
-        let isBeside = layout.side > 0
-        let safe = EdgeInsets(top: layout.safe.top, leading: isBeside ? 0 : layout.safe.leading, bottom: 0, trailing: layout.safe.trailing)
+        let room = PageRoom(layout, corner: corner)
         ZStack {
-            if let page = model.page {
-                OpenPage(page: page, room: PageRoom(safe: safe, row: corner.map { TopRow(corner: $0, isInPane: true) }, low: layout.low, bar: layout.address)).id(page.id).transition(.opacity)
-            } else { StartPage(top: safe.top).transition(.opacity) }
+            if let page { OpenPage(page: page, room: room).id(page.id).transition(.opacity) } else { StartPage(top: room.safe.top).transition(.opacity) }
         }
         // Another tab fades over the one before.
-        .animation(.easeOut(duration: 0.15), value: model.page?.id)
+        .animation(.easeOut(duration: 0.15), value: page?.id)
         // What the app itself writes there is as light or dark as the phone, whatever the Space is.
         .environment(\.colorScheme, phone)
     }
 }
 
+/// The page that lies over a pinned tab. It is as large as the whole one and only stands lower, so nothing in it moves when it becomes a tab.
+struct FoldScreen: View {
+    let layout: StageLayout
+    let corner: ClockCorner?
+    let page: TabPage
+    /// How far down it stands. 0: it is as the tab will be.
+    let top: CGFloat
+    @Environment(\.phoneScheme) private var phone
+
+    var body: some View {
+        var room = PageRoom(layout, corner: top > 0 ? nil : corner)
+        if top > 0 {
+            room.safe.top = 0
+            room.low += top
+        }
+        return OpenPage(page: page, room: room).environment(\.colorScheme, phone)
+    }
+}
+
 /// What of the page is under something else: the clock, a camera, the bar. It runs on behind them, and stops scrolling clear of them.
 private struct PageRoom {
-    let safe: EdgeInsets
+    var safe: EdgeInsets
     let row: TopRow?
     /// Where the bar is, from the bottom, and how high.
-    let low: CGFloat
+    var low: CGFloat
     let bar: CGFloat
+
+    init(_ layout: StageLayout, corner: ClockCorner?) {
+        safe = EdgeInsets(top: layout.safe.top, leading: layout.side > 0 ? 0 : layout.safe.leading, bottom: 0, trailing: layout.safe.trailing)
+        row = corner.map { TopRow(corner: $0, isInPane: true) }
+        (low, bar) = (layout.low, layout.address)
+    }
 
     /// `isCornerFree`: the page starts at the top of the screen, and what its header had at the camera is beside it. If it can't be, the page starts below it: that stays the same whether the clock is there or not.
     func insets(isReading: Bool, isCornerFree: Bool, isMirrored: Bool) -> UIEdgeInsets {

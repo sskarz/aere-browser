@@ -67,8 +67,8 @@ private struct SpaceList: View {
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     var body: some View {
-        let sidebar = model.sidebar, pinned = sidebar.pinned(in: space.id), today = sidebar.today(in: space.id, folder: nil)
-        let devices = model.browser.devices(in: space.id)
+        let sidebar = model.sidebar, pinned = sidebar.pinned(in: space.id), today = sidebar.today(in: space.id, folder: nil).filter { model.folds[$0.id] == nil }
+        let shown = model.row(of: space), devices = model.browser.devices(in: space.id)
         ScrollViewReader { reader in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -87,9 +87,10 @@ private struct SpaceList: View {
                 .padding(.bottom, 14)
                 .backgroundPreferenceValue(ShownRow.self) { Slab(row: $0) }
                 .overlay { if space.id == sidebar.current { DropMark().transition(.opacity) } }
-                .environment(\.rowShown, space.selected)
+                .environment(\.rowShown, shown)
+                .environment(\.rowBeside, space.id == sidebar.current ? shown.flatMap { model.pair?.other(than: $0) } : nil)
                 .animation(Feel.panel.moving(isCalm), value: Rows(items: sidebar.items.filter { $0.space == space.id }))
-                .animation(Feel.panel.moving(isCalm), value: space.selected)
+                .animation(Feel.panel.moving(isCalm), value: shown)
                 .animation(Feel.panel.moving(isCalm), value: notes)
                 .animation(Feel.panel.moving(isCalm), value: devices)
                 .animation(Feel.panel.moving(isCalm), value: model.browser.openDevices)
@@ -113,7 +114,7 @@ private struct SpaceList: View {
         return "\(sync.isOn)\(sync.trouble?.words.title ?? "")\(sync.stopped?.words ?? "")\(model.hasNoMac)\(model.sidebar.spaces.count)"
     }
 
-    private func reveal(in reader: ScrollViewProxy) { if let shown = space.selected { reader.scrollTo(shown) } }
+    private func reveal(in reader: ScrollViewProxy) { if let shown = model.row(of: space) { reader.scrollTo(shown) } }
 
     /// What moves a row when it changes.
     private struct Rows: Equatable {
@@ -240,6 +241,8 @@ private struct Slab: View {
 private extension EnvironmentValues {
     /// The tab on screen in the Space the row is in.
     @Entry var rowShown: UUID?
+    /// The one beside it (`PhonePair`).
+    @Entry var rowBeside: UUID?
 }
 
 extension View {
@@ -440,13 +443,14 @@ private struct TabRow: View {
     @Environment(BrowserModel.self) private var model
     @Environment(BrowserStage.self) private var stage
     @Environment(\.rowShown) private var shown
+    @Environment(\.rowBeside) private var beside
 
     var body: some View {
-        let isShown = shown == item.id, name = model.name(of: item)
+        let isShown = shown == item.id, isBeside = beside == item.id, name = model.name(of: item)
         HStack(spacing: 0) {
             Button { if !stage.isHeld { model.show(item.id) } } label: {
                 HStack(spacing: 11) {
-                    SiteMark(url: model.address(of: item), title: name, paper: isShown ? .line : .card, isTab: !model.sidebar.isPrivate(item))
+                    SiteMark(url: model.address(of: item), title: name, paper: isShown || isBeside ? .line : .card, isTab: !model.sidebar.isPrivate(item))
                     Text(name).fontWeight(.semibold).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                     if item.entry?.isNew == true { Circle().fill(Color.signal).frame(width: 7, height: 7).padding(3).background(Color.card, in: .circle).padding(.trailing, 11).transition(.scale.combined(with: .opacity)) }
                 }
@@ -464,6 +468,9 @@ private struct TabRow: View {
         }
         .motion(value: [item.entry?.isNew == true, item.isAway, model.pages[item.id] != nil])
         .anchorPreference(key: ShownRow.self, value: .bounds) { isShown ? $0 : nil }
+        // The page beside the one the person is in.
+        .background { if isBeside { RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color.card.opacity(0.55)).overlay { RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(Color.line, lineWidth: Ink.line) }.transition(.opacity) } }
+        .accessibilityHint(isBeside ? "On screen beside it" : "")
         .carried(item)
         .contextMenu { TabActions(item: item) }
         // (Above the row, too: a finger that only wants to carry it up slides over what is nearest, and that isn't to be "Close Tab".)
@@ -485,6 +492,7 @@ struct TabActions: View {
     var body: some View {
         if item.isAway { Button("Back to Its Pinned Page", systemImage: "arrow.uturn.backward") { done(); model.goHome(item.id) } }
         let isPrivate = model.sidebar.isPrivate(item)
+        if model.canPair, model.base != nil, !model.bases.contains(item.id) { Button("Open Beside", systemImage: "rectangle.split.2x1") { done(); model.showBeside(item.id, onLeft: false) } }
         if item.section != .pinned, !isPrivate { Button("Pin", systemImage: "pin") { done(); model.browser.change { $0.pin(item.id) } }.disabled(item.url == nil) }
         if item.section != .favorite, !isPrivate { Button("Add to Favorites", systemImage: "star") { done(); model.browser.change { $0.favorite(item.id) } }.disabled(item.url == nil) }
         if item.section != .today { Button(item.section == .pinned ? "Unpin" : "Remove from Favorites", systemImage: "pin.slash") { done(); model.unpin(item.id) } }

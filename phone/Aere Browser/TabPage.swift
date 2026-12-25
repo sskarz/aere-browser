@@ -23,6 +23,14 @@ final class TabPage: NSObject {
     @ObservationIgnored var used = Date()
     /// The tab whose page opened this one.
     @ObservationIgnored var opener: UUID?
+    /// It lies over a pinned tab: pulled down it goes, so it isn't reloaded by that, and its bar stays.
+    @ObservationIgnored var isFold = false {
+        didSet {
+            web.scrollView.refreshControl = isFold ? nil : pull
+            stopReading()
+        }
+    }
+    @ObservationIgnored private let pull = UIRefreshControl()
 
     private(set) var url: URL?
     private(set) var progress = 0.0
@@ -200,7 +208,6 @@ final class TabPage: NSObject {
         #if DEBUG
         web.isInspectable = true
         #endif
-        let pull = UIRefreshControl()
         pull.addAction(UIAction { [weak self] _ in self?.reload() }, for: .valueChanged)
         web.scrollView.refreshControl = pull
         // (Above the page's beginning, and it goes up with the page.)
@@ -424,11 +431,15 @@ final class TabPage: NSObject {
     }
 
     @objc private func swiped() {
-        guard edge.state == .ended, abs(edge.translation(in: web).x) > 60, let model, model.page === self else { return }
+        guard edge.state == .ended, abs(edge.translation(in: web).x) > 60, let model, model.isInFront(self) else { return }
+        model.touched(self)
         model.back()
     }
 
-    @objc private func pressed() { tapped = Date() }
+    @objc private func pressed() {
+        tapped = Date()
+        model?.touched(self)
+    }
 
     // MARK: Going
 
@@ -510,7 +521,7 @@ final class TabPage: NSObject {
         guard videos[id] != nil || videos.count < 50 else { return }
         videos[id] = (news["state"] as? String).flatMap(PhoneVideoScript.State.init(rawValue:)).map { FrameVideo(state: $0, frame: frame) }
         video = .most(videos.values.lazy.map { $0.state })
-        guard news["isBack"] as? Bool == true, let model, model.page !== self, model.sidebar[self.id] != nil else { return }
+        guard news["isBack"] as? Bool == true, let model, !model.onScreen.contains(self.id), model.sidebar[self.id] != nil else { return }
         // iOS's button in the small window: back to where it plays. A page can end the window itself, and nothing says who did: so it can't bring itself back again and again.
         guard !cameBack else { return model.say("The video is back in its tab", button: "Show") { [weak model, id = self.id] in model?.show(id) } }
         model.sheet = nil
@@ -525,7 +536,7 @@ final class TabPage: NSObject {
             Task { [weak self] in
                 // (Until then the other page fades in over it, `PageScreen`.)
                 try? await Task.sleep(for: .milliseconds(120))
-                guard let self, !isOver, model?.page !== self else { return }
+                guard let self, !isOver, model?.onScreen.contains(id) != true else { return }
                 window.insertSubview(web, at: 0)
                 // (It says so when it is asked for, before iOS has begun.)
                 for _ in 0..<20 where video != .small { try? await Task.sleep(for: .milliseconds(100)) }
@@ -569,7 +580,7 @@ final class TabPage: NSObject {
     private var isPrivate: Bool { model?.sidebar.isPrivate(website: website) == true }
 
     func run(_ script: String, _ arguments: [String: Any] = [:]) async -> Any? { try? await web.callAsyncJavaScript(script, arguments: arguments, in: nil, contentWorld: .corner) }
-    func say(_ text: String) { if model?.page === self { model?.say(text) } }
+    func say(_ text: String) { if model?.isInFront(self) == true { model?.say(text) } }
 
     func setText(_ size: Int) {
         textSize = size
@@ -681,7 +692,7 @@ final class TabPage: NSObject {
     // MARK: Questions
 
     /// One box at a time, and only for the page that is on screen: another one can't talk over it.
-    private var mayAsk: Bool { question == nil && !isSilenced && model?.page === self && model?.canAsk == true }
+    private var mayAsk: Bool { question == nil && !isSilenced && model?.isInFront(self) == true && model?.canAsk == true }
 
     private func ask(_ kind: Question.Kind, title: String, text: String) async -> String? {
         guard mayAsk || model?.screen == .menu && model?.page === self && question == nil && !isSilenced, !isAboutToAsk else { return nil }
@@ -840,9 +851,19 @@ extension TabPage: UIScrollViewDelegate {
         guard reader == nil else { return }
         // Who can't see the page finds the bar where it always is.
         guard !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isSwitchControlRunning else { return stopReading() }
+        guard !isFold else { return }
         let inset = scroll.contentInset
         reading.moved(to: scroll.contentOffset.y + inset.top, end: scroll.contentSize.height + inset.top + belowEnd - scroll.bounds.height, isTouched: scroll.isTracking || scroll.isDecelerating)
         if isReading != reading.isReading { isReading = reading.isReading }
+    }
+}
+
+extension TabPage {
+    func scrollViewWillBeginDragging(_ scroll: UIScrollView) { model?.touched(self) }
+
+    /// Pulled down from its top, a page that lies over a pinned tab goes.
+    func scrollViewDidEndDragging(_ scroll: UIScrollView, willDecelerate: Bool) {
+        if isFold, scroll.contentOffset.y < -scroll.contentInset.top - 70 { model?.closeFold() }
     }
 }
 
@@ -865,6 +886,11 @@ extension TabPage: WKNavigationDelegate {
         switch PhonePageRules.answer(for: action.request.url, isTouched: isTouched(action)) {
         case .load:
             let request = action.request
+            if let url = request.url, action.targetFrame?.isMainFrame == true, request.httpMethod ?? "GET" == "GET", !isRestoring {
+                // (Pressed by the person: a page that goes somewhere by itself does that in its own tab.)
+                if action.navigationType == .linkActivated, isTouched(action), model?.openFold(url, from: self) == true { return (.cancel, preferences) }
+                if isFold, model?.takesBack(url, from: self) == true { return (.cancel, preferences) }
+            }
             // (Only for another page: the one that is there keeps what it began with.)
             let isPage = action.targetFrame?.isMainFrame == true && (isRestoring || action.navigationType == .reload || !PhonePageRules.isWithinPage(to: request.url, from: web.backForwardList.currentItem?.url))
             if isPage { web.customUserAgent = isDesktop ? Self.desktopAgent : nil }
@@ -975,6 +1001,8 @@ extension TabPage: WKNavigationDelegate {
         hasAsked = false
         if isFile { arrive(isLate: true) }
         blocking?.arrived(at: web.url)
+        // (What a form led to: the page it is over is signed in by now.)
+        if isFold, let url = web.url { model?.cameBack(to: url, from: self) }
         // A box of the page that is gone.
         answer(nil)
         let host = web.backForwardList.currentItem?.url.host()
@@ -1002,7 +1030,7 @@ extension TabPage: WKNavigationDelegate {
         answer(nil)
         isDrawn = false
         // Once by itself. A page that ends again within a minute would go on doing so.
-        if model?.page === self, UIApplication.shared.applicationState == .active {
+        if model?.onScreen.contains(id) == true, UIApplication.shared.applicationState == .active {
             if Date().timeIntervalSince(lastCrash) > 60 { reloadByItself() } else {
                 failed = web.url ?? url
                 problem = .keepsStopping
