@@ -291,6 +291,16 @@ final class TabPage: NSObject {
         web.callAsyncJavaScript("window.aereCorner?.start(corner)", arguments: ["corner": value], in: nil, in: .corner)
     }
 
+    /// Calls back once WebKit has drawn the page as wide as it is now, or takes too long. It can call twice.
+    func whenLaidOut(_ done: @escaping @MainActor () -> Void) {
+        let insets = web.obscuredContentInsets, width = web.bounds.width
+        web.callAsyncJavaScript(PhonePlaceScript.laidOut, arguments: ["widths": [width, width - insets.left - insets.right].map(Double.init)], in: nil, in: .corner) { _ in done() }
+        Task {
+            try? await Task.sleep(for: .seconds(1.2))
+            done()
+        }
+    }
+
     private func startCorner() {
         cornerGround = nil
         isCornerFree = known == nil
@@ -408,6 +418,7 @@ final class TabPage: NSObject {
         problem = nil
         failed = nil
         isOnItsWay = false
+        isRestoring = false
         refresh()
     }
 
@@ -621,8 +632,6 @@ extension TabPage: WKNavigationDelegate {
         let isDesktop = model?.isDesktop == true
         preferences.preferredContentMode = isDesktop ? .desktop : .mobile
         if action.targetFrame?.isMainFrame == true {
-            // (Not earlier: the page that is there keeps what it began with.)
-            web.customUserAgent = isDesktop ? Self.desktopAgent : nil
             let scroll = web.scrollView, isAtTop = scroll.contentOffset.y <= -scroll.contentInset.top + 1
             startsAtTop = !isRestoring && action.navigationType != .backForward && (action.navigationType != .reload || isAtTop) && action.request.url?.fragment() == nil
         }
@@ -630,8 +639,13 @@ extension TabPage: WKNavigationDelegate {
         switch PhonePageRules.answer(for: action.request.url, isTouched: isTouched(action)) {
         case .load:
             let request = action.request
+            // (Only for another page: the one that is there keeps what it began with.)
+            if action.targetFrame?.isMainFrame == true, isRestoring || action.navigationType == .reload || !PhonePageRules.isWithinPage(to: request.url, from: web.backForwardList.currentItem?.url) {
+                web.customUserAgent = isDesktop ? Self.desktopAgent : nil
+            }
             // What a form led to is only sent again when the person asks for it, never because the app started. (The Mac's lesson 312.)
-            if isRestoring, action.targetFrame?.isMainFrame == true, action.navigationType == .formResubmitted || request.httpMethod?.uppercased() == "POST", let url = request.url {
+            // One that the person sends off meanwhile, from the page that is still there, does go.
+            if isRestoring, action.targetFrame?.isMainFrame == true, action.navigationType != .formSubmitted, action.navigationType == .formResubmitted || request.httpMethod?.uppercased() == "POST", let url = request.url {
                 load(url)
                 return (.cancel, preferences)
             }
