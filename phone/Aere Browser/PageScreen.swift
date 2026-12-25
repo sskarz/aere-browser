@@ -16,10 +16,11 @@ struct PageScreen: View {
     @Environment(BrowserModel.self) private var model
     @Environment(\.bend) private var bend
     @Environment(\.topRow) private var row
+    @Environment(\.clockStrip) private var strip
 
     var body: some View {
         GeometryReader { space in
-            let room = PageRoom(safe: space.safeAreaInsets, row: row)
+            let room = PageRoom(safe: space.safeAreaInsets, row: strip == nil ? row : nil, strip: strip)
             ZStack(alignment: .bottom) {
                 if let page = model.page { OpenPage(page: page, room: room).id(page.id) } else if model.isWide { NothingOpen() } else { Color.clear }
                 VStack(spacing: 10) {
@@ -45,6 +46,7 @@ struct PageScreen: View {
 private struct PageRoom {
     let safe: EdgeInsets
     let row: TopRow?
+    let strip: HorizontalEdge?
     var belowBar: CGFloat { Floating.belowBar(safe.bottom) }
 
     /// `isCornerFree`: the page starts at the top of the screen, and what its header had under the clock is beside it.
@@ -81,9 +83,9 @@ private struct OpenPage: View {
         return isDark ? .lightContent : .darkContent
     }
 
-    /// Nil: there is no clock over the page.
+    /// Nil: there is no clock over the page, or beside it.
     private func corner(isMirrored: Bool) -> PageCorner? {
-        guard let row = room.row else { return room.safe.top > 0 ? PageCorner(width: 0, height: room.safe.top, isLeft: false, isRow: true) : nil }
+        guard let row = room.row else { return room.safe.top > 0 || room.strip != nil ? PageCorner(width: 0, height: max(1, room.safe.top), isLeft: false, isRow: true) : nil }
         return row.taken > 0 ? PageCorner(width: row.taken, height: row.height, isLeft: row.isLeading != isMirrored) : nil
     }
 
@@ -91,20 +93,34 @@ private struct OpenPage: View {
         let isMirrored = direction == .rightToLeft
         let insets = { room.insets(isReading: $0, isCornerFree: page.isCornerFree, isMirrored: isMirrored) }
         WebHolder(page: page, insets: insets(page.isReading), least: insets(true), most: insets(false),
-                  corner: corner(isMirrored: isMirrored))
+                  corner: corner(isMirrored: isMirrored), hasStrip: room.strip != nil)
             .background(page.ground.color)
             .opacity(page.problem == nil ? 1 : 0)
             .accessibilityHidden(page.problem != nil)
             .ignoresSafeArea()
             .overlay { if let problem = page.problem { ProblemView(problem: problem, again: { page.reload() }, back: model.canGoBack ? { model.back() } : nil) } }
             .overlay(alignment: .top) {
-                if page.problem == nil, room.row == nil || !page.isCornerFree { ClockFade(color: (shade ?? page.ground).color, strength: 0.55) }
+                if page.problem == nil, room.strip == nil, room.row == nil || !page.isCornerFree { ClockFade(color: (shade ?? page.ground).color, strength: 0.55) }
             }
             .overlay {
                 if page.problem == nil, let row = room.row, row.taken > 0, page.isCornerFree { CornerFade(row: row, depth: page.cornerDepth, color: (shade ?? page.ground).color, strength: shade == nil ? 0.55 : 0.85) }
             }
+            .overlay {
+                if page.problem == nil, let strip = room.strip { StripPaper(color: (shade ?? page.ground).color, edge: strip, width: strip == .leading ? room.safe.leading : room.safe.trailing) }
+            }
             .background { ClockInk(style: clock).accessibilityHidden(true) }
             .modifier(Questions(page: page))
+    }
+}
+
+/// Behind the clock where it has a strip of its own beside the page: the page's color goes on there.
+private struct StripPaper: View {
+    let color: Color
+    let edge: HorizontalEdge
+    let width: CGFloat
+    var body: some View {
+        Rectangle().fill(color).frame(width: width).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: edge == .leading ? .leading : .trailing).ignoresSafeArea()
+            .motion(value: color).allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 
@@ -115,6 +131,7 @@ private struct WebHolder: UIViewRepresentable {
     let least: UIEdgeInsets
     let most: UIEdgeInsets
     let corner: PageCorner?
+    let hasStrip: Bool
 
     func makeUIView(context: Context) -> WebRoom { WebRoom() }
 
@@ -124,10 +141,12 @@ private struct WebHolder: UIViewRepresentable {
             room.subviews.forEach { $0.removeFromSuperview() }
             room.addSubview(web)
         }
-        room.arrange = { [page, insets, least, most, corner] in
-            guard page.web.superview === $0 else { return }
-            page.web.frame = $0.bounds
-            page.keepClear($0.withoutFreeEnd(insets), least: $0.withoutFreeEnd(least), most: $0.withoutFreeEnd(most))
+        room.arrange = { [page, insets, least, most, corner, hasStrip] room in
+            guard page.web.superview === room else { return }
+            page.web.frame = room.bounds
+            // (Beside the strip nothing is free: the clock is there.)
+            let clear = { hasStrip ? $0 : room.withoutFreeEnd($0) }
+            page.keepClear(clear(insets), least: clear(least), most: clear(most))
             page.makeRoom(for: corner)
         }
         room.setNeedsLayout()

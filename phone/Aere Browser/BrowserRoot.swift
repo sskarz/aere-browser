@@ -19,7 +19,6 @@ struct BrowserRoot: View {
             .accessibilityHidden(isFirstRun)
             .overlay { if let firstRun = model.firstRun { BrowserFirstRunView(firstRun: firstRun) } }
             .environment(model)
-            .withoutSideBar()
             .findsHomeRoom()
             .findsClockCorner()
             // A Mac changed something, or the person did.
