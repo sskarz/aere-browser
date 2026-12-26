@@ -7,6 +7,7 @@
 
 import AereBrowserKit
 import Foundation
+import QuickLook
 import SwiftUI
 
 struct BrowserRoot: View {
@@ -89,12 +90,13 @@ private struct BrowserView: View {
             .inkButtons()
         }
         .modifier(Renaming())
-        .sheet(item: $model.file) { FileSheet(file: $0.url).fontDesign(.rounded).tint(.signal) }
+        .quickLookPreview(Binding { model.file.flatMap { model.downloads.files.url(of: $0) } } set: { if $0 == nil { model.closeFile() } })
         .sheet(item: $model.sheet) { sheet in
             Group {
                 switch sheet {
                 case .settings: BrowserSettings()
                 case .history: HistoryScreen()
+                case .downloads: DownloadsScreen()
                 case .join: JoinScreen()
                 case .feed: FeedScreen()
                 }

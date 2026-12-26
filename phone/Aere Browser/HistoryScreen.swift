@@ -68,7 +68,7 @@ struct HistoryList: View {
         }
     }
 
-    private static func name(of day: Date) -> String {
+    static func name(of day: Date) -> String {
         if Calendar.current.isDateInToday(day) { return "Today" }
         if Calendar.current.isDateInYesterday(day) { return "Yesterday" }
         return day.formatted(.dateTime.weekday(.wide).month(.wide).day())

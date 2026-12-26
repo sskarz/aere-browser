@@ -25,6 +25,9 @@ struct TheBar: View {
         let isAway = model.isFinding && kind != .search
         ZStack(alignment: .bottom) {
             if kind == .address || kind == .name { WithListening(isOn: layout.isListening && kind == .address) { AddressFace(isName: kind == .name).frame(height: kind == .name ? frame.height : StageLayout.bar) }.frame(width: frame.width).modifier(Grounded()).transition(face) }
+            if kind == .fold { WithListening(isOn: layout.isListening) { FoldFace().frame(height: StageLayout.bar) }.frame(width: frame.width).modifier(Grounded()).transition(face) }
+            if kind == .hide { HideFace().frame(width: frame.width, height: StageLayout.bar).modifier(Grounded()).transition(face) }
+            if kind == .ask, let asking = model.page?.asking { AskFace(asking: asking, most: layout.mostAsk).frame(width: frame.width).modifier(Grounded()).transition(face) }
             if kind == .tabs { WithListening(isOn: layout.isListening) { SpacesRow(width: frame.width).frame(height: StageLayout.tabsBar) }.frame(width: frame.width).modifier(Grounded()).transition(face) }
             if kind == .menu { MenuFace(most: layout.mostMenu).frame(width: frame.width).modifier(Grounded()).transition(face) }
             if kind == .space { SpaceFace(most: frame.height).frame(width: frame.width).modifier(Grounded()).transition(face) }
@@ -35,6 +38,7 @@ struct TheBar: View {
         .geometryGroup()
         .frame(width: frame.width, height: frame.height, alignment: .bottom)
         .clipShape(.rect(cornerRadius: 18, style: .continuous))
+        .allowsHitTesting(!model.isTurning)
         .onInk(corner: min(18, frame.height / 2))
         .geometryGroup()
         .offset(x: frame.minX, y: frame.minY + (isAway ? 90 : 0))
@@ -43,7 +47,7 @@ struct TheBar: View {
         .accessibilityHidden(isAway)
         .animation(Feel.quiet.moving(isCalm), value: isAway)
         // What stands in it has to fit. The address is in the search too, as large as the person likes.
-        .dynamicTypeSize(...(kind == .search || kind == .menu ? .accessibility5 : .accessibility1))
+        .dynamicTypeSize(...([.search, .menu, .ask].contains(kind) ? .accessibility5 : .accessibility1))
     }
 
     /// One goes up as the next one comes from below.
@@ -96,21 +100,58 @@ private struct AddressFace: View {
         }
         // Up with it are the tabs. (Beside the page there is nothing to pull.)
         .overlay(alignment: .top) { if page != nil, !model.isWide { Grip(way: .init(width: 0, height: -1)).padding(.top, 5).opacity(hasButtons ? 1 : 0).allowsHitTesting(false) } }
-        .overlay(alignment: .bottom) {
-            // The ink runs as far as the page has come.
-            GeometryReader { space in
-                // (Only while it loads: it is drawn anew with every frame.)
-                if isLoading { InkLine(line: 2.2, isSoft: false).frame(width: max(0, (space.size.width - 28) * max(0.12, page?.progress ?? 0)), height: 7).padding(.leading, 14).transition(.opacity) }
-            }
-            .frame(height: 9)
-            .animation(.easeOut(duration: 0.25), value: isLoading)
-            .animation(.easeOut(duration: 0.3), value: page?.progress)
-            .allowsHitTesting(false)
-        }
+        .overlay(alignment: .bottom) { ComingLine(page: page) }
         // Read down, the bar is as wide as this.
         .background { PageAddress(url: page?.url).font(.system(size: small, weight: .heavy, design: .rounded)).fixedSize().hidden().onGeometryChange(for: CGFloat.self) { $0.size.width } action: { stage.nameWidth = $0 }.accessibilityHidden(true) }
         .id(page?.id)
         .transition(.opacity)
+    }
+}
+
+/// The ink runs as far as the page has come.
+private struct ComingLine: View {
+    let page: TabPage?
+    var body: some View {
+        let isLoading = page?.isLoading == true && page?.problem == nil
+        GeometryReader { space in
+            // (Only while it loads: it is drawn anew with every frame.)
+            if isLoading { InkLine(line: 2.2, isSoft: false).frame(width: max(0, (space.size.width - 28) * max(0.12, page?.progress ?? 0)), height: 7).padding(.leading, 14).transition(.opacity) }
+        }
+        .frame(height: 9)
+        .animation(.easeOut(duration: 0.25), value: isLoading)
+        .animation(.easeOut(duration: 0.3), value: page?.progress)
+        .allowsHitTesting(false)
+    }
+}
+
+/// What lies over a pinned tab goes again, or stays as a tab of its own.
+private struct FoldFace: View {
+    @Environment(BrowserModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+    @ScaledMetric(relativeTo: .callout) private var size = 16.0
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button { model.closeFold() } label: { PenMark(.close).frame(width: 52, height: 52) }.buttonStyle(.press).accessibilityLabel("Close")
+            PageAddress(url: model.page?.url).font(.system(size: size, weight: .heavy, design: .rounded)).frame(maxWidth: .infinity, maxHeight: .infinity)
+            Button { model.foldToTab(isCalm: isCalm) } label: { PenMark(.out).frame(width: 52, height: 52) }.buttonStyle(.press).accessibilityLabel("Open as a Tab")
+        }
+        .overlay(alignment: .bottom) { ComingLine(page: model.page) }
+    }
+}
+
+/// While parts of the page are hidden.
+private struct HideFace: View {
+    @Environment(BrowserModel.self) private var model
+    @ScaledMetric(relativeTo: .callout) private var size = 16.0
+
+    var body: some View {
+        let hasAny = model.page?.justHidden.isEmpty == false
+        HStack(spacing: 0) {
+            Button { model.page?.unhide() } label: { PenMark(.undo).opacity(hasAny ? 1 : 0.3).frame(width: 52, height: 52) }.buttonStyle(.press).disabled(!hasAny).accessibilityLabel("Undo").motion(value: hasAny)
+            Text("Hide a Part").font(.system(size: size, weight: .heavy, design: .rounded)).lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity)
+            Button { model.page?.stopHiding() } label: { PenMark(.check).frame(width: 52, height: 52) }.buttonStyle(.press).accessibilityLabel("Done")
+        }
     }
 }
 
@@ -170,6 +211,7 @@ struct SpacesRow: View {
             Menu {
                 Button("Settings", systemImage: "gearshape") { model.sheet = .settings }
                 Button("History", systemImage: "clock") { model.sheet = .history }
+                Button("Downloads", systemImage: "arrow.down.circle") { model.sheet = .downloads }
                 Button("New Space", systemImage: "plus.square.on.square") { model.newSpace() }
                 if !model.sidebar.isPrivate { Button("New Feed Folder", systemImage: "dot.radiowaves.up.forward") { model.sheet = .feed } }
                 if model.canSort { Button("Sort Tabs", systemImage: "wand.and.stars") { model.sortTabs() } }
@@ -391,7 +433,7 @@ struct Tray: View {
         ScrollView(.horizontal) {
             HStack(spacing: 0) {
                 ForEach(Array(zip(items, marks)), id: \.0.id) { item, mark in
-                    let isShown = item.id == space.selected
+                    let isShown = item.id == model.row(of: space)
                     Button { if !stage.isHeld { model.show(item.id) } } label: {
                         SitePicture(url: item.url, letter: mark, size: 16, picture: 31, mayAsk: true)
                             .frame(width: 31, height: 31)
@@ -447,6 +489,7 @@ private struct MenuFace: View {
                         .accessibilityAddTraits(page.reader != nil ? .isSelected : [])
                 }
                 if page.url != nil, page.problem == nil, !page.isFile { row(model.listener.tab == page.id ? "Stop Listening" : "Listen to Page", .speaker) { model.listen() } }
+                if page.canBeAsked { row("Ask About Page", .ask) { page.startAsking() } }
                 if page.problem == nil, page.translation.state != .original { row(page.translation.state == .translating ? "Stop Translating" : "Show Original", .translate) { page.translation.stop() } } else if page.problem == nil, let language = page.translation.offer {
                     row("Translate to \(language)", .translate) { page.translation.start() }
                 }
@@ -461,6 +504,7 @@ private struct MenuFace: View {
                     .buttonStyle(.pressRow)
                     .accessibilityAddTraits(model.wantsDesktop ? .isSelected : [])
                 }
+                if model.pair != nil { row("One Page", .one) { if let base = model.base { model.showOne(base) } } }
                 Menu {
                     if let url = page.url { Button("Copy Address", systemImage: "link") { act { UIPasteboard.general.url = url; model.say("Address copied") } } }
                     if page.url != nil, page.problem == nil {
@@ -470,6 +514,8 @@ private struct MenuFace: View {
                     if let item = model.sidebar[page.id] { TabActions(item: item) { model.leaveSearch() } }
                     if PhonePageRules.isSite(page.url) {
                         Section(PhonePageRules.shownHost(page.url)) {
+                            if page.canHideParts { Button("Hide a Part", systemImage: "eraser") { act { page.startHiding() } } }
+                            if page.canHideParts, page.hasHiddenParts { Button("Show Hidden Parts", systemImage: "eye") { act { page.showHiddenParts() } } }
                             if model.browser.blocking.isOn { Toggle("Block Ads Here", isOn: Binding { model.blocksAds(on: page) } set: { blocks in act { model.setBlocksAds(blocks, on: page) } }) }
                             Toggle("Reject Cookie Banners Here", isOn: Binding { model.rejectsBanners(on: page) } set: { rejects in act { model.setRejectsBanners(rejects, on: page) } })
                         }

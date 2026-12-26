@@ -234,6 +234,15 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
         return (folder.map { self[$0.id] == nil ? [$0] : [] } ?? []) + [item]
     }
 
+    /// What lay over a pinned tab goes. That one is on screen again, also in a Space that isn't.
+    public mutating func close(_ top: UUID, over under: UUID, now: Date = Date()) {
+        for index in spaces.indices where spaces[index].selected == top && self[under] != nil { spaces[index].selected = under }
+        close(top, now: now)
+    }
+
+    /// A tab and what lies over it are in the same Space, or in one with the Favorite's profile.
+    public func isTogether(_ top: PhoneItem, _ under: PhoneItem) -> Bool { under.space.map { $0 == top.space } ?? (under.profile != nil && under.profile == top.space.flatMap(space(_:))?.profile) }
+
     /// A folder in Today is there for its tabs: it goes with the last one.
     nonisolated mutating func removeEmptyFolders() {
         let used = Set(items.compactMap(\.parent))

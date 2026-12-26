@@ -163,7 +163,7 @@ extension AgentPaneE2ETests {
         XCTAssertGreaterThan(document.frame.height, transcript.contentSize.height, "the chat is taller than its view")
         XCTAssertGreaterThanOrEqual(transcript.contentView.documentVisibleRect.maxY, document.frame.height - 24,
                                     "the end of the chat stays in view above the card")
-        XCTAssertLessThanOrEqual(transcript.frame.maxY, card.frame.minY, "the card is below the chat, never over it")
+        XCTAssertLessThanOrEqual(transcript.restingEnd, card.frame.minY, "the card is below the chat, never over it")
         await paneSnapshot(window, "agent-pane-permission-card-end-in-view")
         _ = chat
     }

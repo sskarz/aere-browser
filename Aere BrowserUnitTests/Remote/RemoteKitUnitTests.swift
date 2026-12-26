@@ -536,6 +536,16 @@ final class RemoteHandshakeUnitTests: XCTestCase {
         XCTAssertNil(RemoteWire.read(RemoteProjects.self, from: Data(#"{"projects":[]}"#.utf8))?.saysUsage)
     }
 
+    func testAChatIsRenamedResolvedAndDeletedOverTheWire() {
+        let chat = UUID()
+        for edit in [RemoteChatEdit.rename("Fix the build"), .resolve, .reopen, .close, .delete] {
+            let ask = RemoteRequest.edit(id: "1", chat: chat, edit)
+            XCTAssertEqual(ask.pressID, "1")
+            XCTAssertEqual(RemoteWire.read(RemoteRequest.self, from: RemoteWire.line(ask)), ask)
+        }
+        XCTAssertNil(RemoteWire.read(RemoteProjects.self, from: Data(#"{"projects":[]}"#.utf8))?.takesEdits, "an older Aere, or a Linux machine")
+    }
+
     /// A phone on the road hears of the chats that changed, not of all of them again.
     func testAPhoneHearsOnlyWhatChangedInTheChats() {
         func chat(_ title: String, _ line: String = "", id: UUID = UUID()) -> RemoteThread { RemoteThread(id: id, title: title, agent: "claude", agentName: "Claude Code", line: line) }
