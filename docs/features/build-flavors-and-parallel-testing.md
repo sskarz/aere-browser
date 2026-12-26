@@ -14,7 +14,7 @@ Approved by the owner on 2026-12-03. Two infrastructure changes, no new browser 
 | App name (`CFBundleName`, `CFBundleDisplayName`, file name) | `Aere Browser` / `Aere Browser.app` | `Aere Browser Dev` / `Aere Browser Dev.app` |
 | Executable | `Contents/MacOS/Aere Browser` | `Contents/MacOS/Aere Browser Dev` |
 | Bundle id | `com.sanskarthapa.Aere-Browser` (unchanged) | `com.sanskarthapa.Aere-Browser.dev` (+ `.slotN` for a test slot) |
-| Icon set | `AppIcon` | `AppIconDev` (the same icon with a "DEV" sash) |
+| Icon | `AppIcon` | `AppIconDev` (the same icon with a "DEV" sash) |
 | Built by | `tools/make-aere-browser-dmg.sh` (Release configuration) | the Debug configuration (Xcode runs, the E2E test host, `tools/e2e.sh`) and `tools/install-dev.sh` (an optimized Release-configuration build with the Dev identity) |
 | Swift module | `Aere_Browser` | `Aere_Browser` (pinned with `PRODUCT_MODULE_NAME`, so `@testable import Aere_Browser` is unchanged) |
 
@@ -108,10 +108,10 @@ Hiding it was rejected: the owner may want to try the Dev build as the default f
 ### Telling the apps apart
 
 - The menu bar, Dock, Finder, Spotlight, About panel and Activity Monitor say "Aere Browser Dev".
-- The icon has an ink sash across the bottom-right corner with "DEV" written on it in paper, followed by a small red text cursor (the mark's one red). At 16 and 32 px only the sash is drawn, because letters would be unreadable.
+- The icon has an ink sash across the bottom-right corner with "DEV" written on it in paper, followed by a small red text cursor (the mark's one red).
 - Settings shows a small grey label to the right of the title: "Dev build · com.sanskarthapa.Aere-Browser.dev" (`aere.settings.buildLabel`). It is hidden in Release.
 
-The icon is drawn by `tools/make-aere-browser-icon.swift` (`devSash(small:tile:)`), which now writes both `AppIcon.appiconset` (byte-identical to before) and `AppIconDev.appiconset`, plus `brand/logo-dev-1024.png` for reference. Never hand-edit either set; rerun `tools/make-aere-browser-icon.sh`.
+The icon is drawn by `tools/make-aere-browser-icon.swift` (`devSash(tile:)`), which writes both `AppIcon.icon` and `AppIconDev.icon`, plus `brand/logo-dev-1024.png` for reference. Never hand-edit either; rerun `tools/make-aere-browser-icon.sh`.
 
 ---
 

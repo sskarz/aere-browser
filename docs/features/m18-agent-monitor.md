@@ -102,7 +102,8 @@ keeps its red dot too, though the agent let go of the tab: `AgentMarkingHooks.ke
 - Working: the window mark, moving. Needs you: a red loop around the card, a note and a caret. Done: a tick. Failed: a cross and the
   reason. **Red is only for the loop, the caret and the row dot.** The pill has smaller marks and no note or reason.
 - The header mark sits left of Fold and the notes under the header, on cards of their own, so the name and Fold stay readable (#1631)
-  and the reason can be read over any page (#1630).
+  and the reason can be read over any page (#1630). A card without a page has none: its caption line says it, on more lines when
+  needed (`AgentMonitorCardView.message(for:)`).
 - Reduce Motion: the same marks, drawn finished, nothing moves; switched on in the middle of a stroke, it ends the stroke (#1617).
   Off screen nothing moves either. Tests turn motion on with `AgentAttentionMarksView.animatesUnderTests`.
 
