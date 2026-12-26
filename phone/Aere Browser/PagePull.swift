@@ -38,6 +38,9 @@ final class PagePull {
     @ObservationIgnored private var isBlocked = false
     /// How far the finger had gone when the page was at its beginning.
     @ObservationIgnored private var start: CGFloat = 0
+    /// This finger had the page kept at its beginning, and when it last moved.
+    @ObservationIgnored private var hasPulled = false
+    @ObservationIgnored private var moved = 0.0
     @ObservationIgnored private var isSitesOwn = false
     @ObservationIgnored private var link: CADisplayLink?
     @ObservationIgnored private let tap = UIImpactFeedbackGenerator(style: .light)
@@ -49,7 +52,7 @@ final class PagePull {
     func began(_ scroll: UIScrollView) {
         let past = scroll.contentOffset.y + scroll.contentInset.top
         start = scroll.panGestureRecognizer.translation(in: scroll.superview).y
-        (isBlocked, asksAgain) = (false, past > 1)
+        (isBlocked, hasPulled, asksAgain) = (false, false, past > 1)
         // (On its way home it goes on, under a finger that only reads.)
         began(height: scroll.bounds.height, reach: max(0, Self.reach(-past, of: scroll.bounds.height)), isReading: past > 1)
         if past < 600 { ask() }
@@ -68,6 +71,13 @@ final class PagePull {
         if pull.phase == .rest { start = along - Self.reach(-past, of: scroll.bounds.height) }
         drag(reach: along - start, x: pan.location(in: scroll.superview).x)
         keep(scroll)
+        moved = CACurrentMediaTime()
+        if pull.phase == .held { hasPulled = true }
+    }
+
+    /// Where the page was kept at its beginning before, iOS doesn't notice that the finger rested, and would let it roll on as fast as it was.
+    func willEnd(_ scroll: UIScrollView, target: UnsafeMutablePointer<CGPoint>) {
+        if hasPulled, scroll.contentOffset.y > -scroll.contentInset.top, CACurrentMediaTime() - moved > 0.1 { target.pointee.y = scroll.contentOffset.y }
     }
 
     /// True: it had moved, and is back at its beginning.
@@ -156,11 +166,21 @@ final class PagePull {
 
     // MARK: The page
 
-    /// The new page is drawn, or none will come.
+    /// The new page is there, or none will come.
     func arrived() { pull.arrive() }
 
+    /// It can be seen. Its first color goes on above it, for as long as it is still down.
+    func drawn() {
+        arrived()
+        if pull.phase != .rest { ask() }
+    }
+
     /// Another website: what the one before wanted doesn't count.
-    func forgetSite() { (isSitesOwn, above) = (false, nil) }
+    func forgetSite() {
+        isSitesOwn = false
+        // (While it is down the color stays until the new page has said its own.)
+        if pull.phase == .rest { above = nil }
+    }
 
     /// A website that says so (`overscroll-behavior`) does this itself, or doesn't want it. And the color it begins with goes on above it, up to
     /// the line. Asked with each finger: both can change.

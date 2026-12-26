@@ -903,6 +903,8 @@ extension TabPage {
         pulling.ended(scroll, rolls: willDecelerate)
     }
 
+    func scrollViewWillEndDragging(_ scroll: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset target: UnsafeMutablePointer<CGPoint>) { pulling.willEnd(scroll, target: target) }
+
     func scrollViewDidEndDecelerating(_ scroll: UIScrollView) { pulling.rested() }
 
     @objc fileprivate func panned() { pulling.panned(web.scrollView) }
@@ -1032,7 +1034,7 @@ extension TabPage: WKNavigationDelegate {
         isDrawn = true
         commits += 1
         pulling.forgetSite()
-        whenLaidOut { [weak self] in self?.pulling.arrived() }
+        whenLaidOut { [weak self] in self?.pulling.drawn() }
         (reader, hasArticle) = (nil, false)
         translation.reset()
         findText()
