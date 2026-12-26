@@ -32,7 +32,8 @@ struct ThreadsScreen: View {
                 VStack(alignment: .leading, spacing: 0) {
                     if app.searchesPage { PageSearch(name: "Search threads and artifacts", words: $words).transition(.opacity.combined(with: .offset(y: isCalm ? 0 : -10))) }
                     if app.searchesPage || filter != nil, !filters.isEmpty { FilterRow(filters: filters, picked: $filter).transition(.opacity) }
-                    if let trouble = link.troubleText { TroubleView(link: link, text: trouble).padding(.bottom, 8) }
+                    // (Beside its chat that says it, with the way out.)
+                    if app.panel == nil, let trouble = link.troubleText { TroubleView(link: link, text: trouble).padding(.bottom, 8) }
                     if !made.isEmpty {
                         FoldHeading(title: "Artifacts \u{00B7} \(made.count)", isOpen: Binding { isShelfOpen } set: { if $0 { folded.remove("artifacts") } else { folded.insert("artifacts") } }).padding(.leading, 6)
                         if isShelfOpen { ArtifactShelf(link: link, project: project, items: made).transition(.opacity) }
