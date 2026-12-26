@@ -126,6 +126,47 @@ final class RemoteHostUpdatesUnitTests: AereUnitTestCase {
         XCTAssertEqual(updates.now()?.problem, "No room")
     }
 
+    /// Bug class: the phone's next look forgot the page, and its person was never asked about it.
+    func testAPageThatKeptAereOpenIsStillNamedWhenThePhoneLooksAgain() async {
+        let (center, updates, offer) = rig()
+        var restarts = 0
+        center.showReadyOnQuit(offer) { restarts += 1 }
+        _ = await updates.take(.now(build: offer.build, stopping: [], others: []))
+        _ = await waitUntil(timeout: 5) { restarts == 1 }
+        XCTAssertEqual(LeavePageGate.answersForPerson?(), .stay)
+        center.quitWasRefused()
+        XCTAssertNil(LeavePageGate.answersForPerson?())
+        XCTAssertEqual(updates.now()?.others?.contains("page"), true)
+        _ = await updates.take(.look)
+        XCTAssertEqual(updates.now()?.others?.contains("page"), true)
+        XCTAssertEqual(updates.now()?.problem, RemoteHostUpdates.changedMeanwhile)
+
+        // Told of it, it goes.
+        _ = await updates.take(.now(build: offer.build, stopping: [], others: updates.now()?.others ?? []))
+        _ = await waitUntil(timeout: 5) { restarts == 2 }
+        XCTAssertEqual(LeavePageGate.answersForPerson?(), .leave)
+
+        // What was wrong with this one isn't said about the next.
+        center.quitWasRefused()
+        XCTAssertNotNil(updates.now()?.problem)
+        center.showReadyOnQuit(.init(name: "Beta 99", build: "another", note: "")) {}
+        XCTAssertNil(updates.now()?.problem)
+    }
+
+    func testOneThatHasToBeOpenedFirstIsLookedAtOnceMoreBeforeTheRestart() async {
+        let (center, updates, offer) = rig()
+        var choices: [AereUpdateCenter.Choice] = [], restarts: [AereUpdateCenter.Choice] = []
+        center.showFound(offer, downloaded: true, userInitiated: false, informationOnly: false) { choices.append($0) }
+        _ = await updates.take(.now(build: offer.build, stopping: [], others: []))
+        _ = await waitUntil(timeout: 5) { !choices.isEmpty }
+        XCTAssertNil(LeavePageGate.answersForPerson?(), "somebody who quits Aere meanwhile is asked")
+        center.showReadyToRelaunch { restarts.append($0) }
+        XCTAssertEqual(restarts, [], "not before that")
+        _ = await waitUntil(timeout: 5) { !restarts.isEmpty }
+        XCTAssertEqual(restarts, [.install])
+        XCTAssertTrue(updates.isLeaving)
+    }
+
     func testNowDownloadsItFirstAndThenRestartsOnce() async {
         let (center, updates, offer) = rig()
         var choices: [AereUpdateCenter.Choice] = [], restarts = 0

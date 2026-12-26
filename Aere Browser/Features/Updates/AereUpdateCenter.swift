@@ -274,6 +274,7 @@ final class AereUpdateCenter {
             startRestart { reply(.install) }
             return
         }
+        if beganByItself { QuietUpdate.shared.waitsAgain() }
         choiceReply = reply
         replyRelaunches = true
         wait(for: offer)
@@ -451,8 +452,9 @@ final class AereUpdateCenter {
                 startRestart { reply(.install) }
             } else if let reply = takeChoice() {
                 // A downloaded update offered by a scheduled check (stage .downloaded / .installing): install it,
-                // then relaunch without asking again.
-                installWhenReady = true
+                // then relaunch without asking again. (With nobody at the Mac, what is in the way is looked at once more first:
+                // it takes a while, and may have wanted a password.)
+                installWhenReady = !beganByItself
                 set(.preparing(nil))
                 reply(.install)
             }
@@ -573,7 +575,7 @@ final class AereUpdateCenter {
                 guard let self, self.restarts == restart, self.phase == .installing else { return }
                 // A page asks somebody at the Mac, for as long as that takes.
                 guard !AereAppController.shared.isAskingPagesBeforeQuitting else {
-                    RemoteHostUpdates.shared.stays()
+                    RemoteHostUpdates.shared.isAskedAtTheMac()
                     return self.watch(restart)
                 }
                 self.quitWasRefused()

@@ -50,7 +50,7 @@ struct UpdateStep: View {
         .motion(value: link.updateProblem)
         .motion(value: link.updatableAgents)
         .motion(value: link.update?.stops.count)
-        .onChange(of: step) { _, now in if now == .done || now == .none || now == .ready { asks = .no } }
+        .onChange(of: step) { _, now in if [.done, .none, .ready].contains(now) || asks == .pressed && [.waits, .needsYou].contains(now) { asks = .no } }
     }
 
     private var content: some View {

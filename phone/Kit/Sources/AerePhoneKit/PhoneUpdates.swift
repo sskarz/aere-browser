@@ -231,7 +231,7 @@ extension PhoneLink {
             try? await Task.sleep(for: .seconds(left))
             guard !Task.isCancelled, let self, self.updating != nil else { return }
             // It says nothing about it any more, though it is there.
-            if self.isOn { return self.endUpdate(Self.didntGoIn) }
+            if self.isOn { return self.endUpdate(self.update?.problem ?? Self.didntGoIn) }
             self.updating?.isLate = true
             self.dropOldPresses()
         }

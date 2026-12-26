@@ -35,13 +35,18 @@ final class RemoteHostUpdates {
     static let notThatOne = "That update isn\u{2019}t the newest any more."
     static let isUpdating = "Aere is updating there."
     static let hasASheet = "Something open on that Mac has to be closed there first."
-    static let calledOff = "The update was called off there."
+    static let calledOff = "The update was stopped there."
     static let didNotQuit = "Aere stayed open there. Something on that Mac may be waiting for an answer."
 
     private var wish: Wish?
-    private var problem: String?
+    private var problem: String? { didSet { (problemAt, problemBuild) = (Self.time, center.newer?.build) } }
+    private var problemAt: TimeInterval = 0, problemBuild: String?
+    /// Those who pressed have seen it by then.
+    private static let problemSeconds: TimeInterval = 600
     /// A page wouldn't come back as it is. Known only once one was asked.
-    private var pageHolds = false
+    private var pageHolds = false { didSet { pageHeldAt = Self.time } }
+    private var pageHeldAt: TimeInterval = 0
+    private static var time: TimeInterval { ProcessInfo.processInfo.systemUptime }
     private enum Leaving {
         case no
         /// The phone's press was answered, and Aere restarts in a moment.
@@ -69,6 +74,8 @@ final class RemoteHostUpdates {
     /// Nil: this Aere doesn't update itself.
     func now() -> RemoteUpdate? {
         guard isPossible else { return nil }
+        // About an earlier one, or from long ago.
+        if problem != nil, Self.time - problemAt > Self.problemSeconds || center.newer.map({ $0.build != problemBuild }) ?? false { problem = nil }
         let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
         var update = RemoteUpdate(running: .init(name: AereUpdateCenter.runningName(build: build), build: build), problem: problem)
         update.agents = agents.all.isEmpty ? nil : agents.all
@@ -90,7 +97,7 @@ final class RemoteHostUpdates {
         case .downloading(let done): 0.05 + 0.6 * (done ?? 0)
         case .preparing(let done): 0.65 + 0.15 * (done ?? 0)
         case .installing: 0.85
-        default: leaving == .no ? nil : 0.8
+        default: leaving != .no ? 0.8 : isAskingPages ? 0.79 : nil
         }
     }
 
@@ -157,7 +164,8 @@ final class RemoteHostUpdates {
         switch ask {
         case .agent: return nil
         case .look:
-            if wish == nil { pageHolds = false }
+            // (The phone looks again right after a page was in the way: that it hears.)
+            if wish == nil, Self.time - pageHeldAt > 60 { pageHolds = false }
             if !speaksInTests { AereAppController.shared.updater.lookForPhone() }
             if speaksInTests || AereAppController.shared.updater.automaticallyChecksForUpdates { agents.look() }
             return nil
@@ -182,7 +190,7 @@ final class RemoteHostUpdates {
                 if let problem = self.problem(with: build) { return problem.words }
                 if let problem = whatCame(besides: stopping, others) { return problem }
             }
-            pagesAskedAt = ProcessInfo.processInfo.systemUptime
+            pagesAskedAt = Self.time
             wish = .now(build: build, stopping: stopping, others: others)
             return nil
         }
@@ -255,7 +263,7 @@ final class RemoteHostUpdates {
             }
             let leavesPages = others.contains(RemoteUpdate.Other.page.rawValue)
             // Somebody may have typed in one while it was downloaded.
-            if !leavesPages, pagesAskedAt.map({ ProcessInfo.processInfo.systemUptime - $0 > 5 }) ?? true { return askPagesAgain(for: build) }
+            if !leavesPages, pagesAskedAt.map({ Self.time - $0 > 5 }) ?? true { return askPagesAgain(for: build) }
             pageHolds = false
             leaving = .soon
             // The answer to the press goes out first.
@@ -281,7 +289,7 @@ final class RemoteHostUpdates {
             let mayGo = await pagesMayGo()
             isAskingPages = false
             guard case .now(build: build, stopping: _, others: _) = wish else { return changed() }
-            if mayGo { pagesAskedAt = ProcessInfo.processInfo.systemUptime } else {
+            if mayGo { pagesAskedAt = Self.time } else {
                 wish = .whenDone(build: build)
                 pageHolds = true
                 follow()
@@ -302,6 +310,12 @@ final class RemoteHostUpdates {
             pageHolds = page
             problem = page ? Self.changedMeanwhile : Self.didNotQuit
         }
+        stays()
+    }
+
+    /// A page there asks somebody whether it may go, and that can take long.
+    func isAskedAtTheMac() {
+        problem = Self.didNotQuit
         stays()
     }
 
