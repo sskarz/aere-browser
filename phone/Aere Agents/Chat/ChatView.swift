@@ -381,9 +381,10 @@ private struct WriteBox: View {
         // On a phone on its side, over the keyboard, there is room for the files or for how it works.
         let isTight = height == .compact && isOverKeyboard && app.hasFiles(in: box)
         // How it works, once there is something to send, or it was asked for. An agent that was picked for the next message stays in sight.
-        let hasKeyboard = isOverKeyboard && isMine, hasChips = !isTight && (next != nil || after == nil && !options.isEmpty && ((isMine && keyboard > 0) || !isEmpty || setup == .who))
-        // Another agent can take over, or was picked to.
-        let mayGoOn = chat.map { link.mayGoOn(from: $0) } == true, name = next == nil ? state?.agentName ?? "" : app.name(of: next)
+        // Another agent can take over, or was picked to. That's all there is to pick where its own can't open the chat.
+        let mayGoOn = chat.map { link.mayGoOn(from: $0) } == true
+        let hasKeyboard = isOverKeyboard && isMine, hasChips = !isTight && (next != nil || after == nil && (!options.isEmpty || mayGoOn) && ((isMine && keyboard > 0) || !isEmpty || setup == .who))
+        let name = next == nil ? state?.agentName ?? "" : app.name(of: next)
         // An Aere there that takes no files: only who it is, and how it works.
         let hasAdd = link.takesFiles || !options.isEmpty || next != nil || mayGoOn
         // The card has the room of the keyboard.
