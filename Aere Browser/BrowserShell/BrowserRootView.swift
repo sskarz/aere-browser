@@ -875,13 +875,11 @@ final class BrowserRootView: NSView {
 
     override func layout() {
         super.layout()
-        let b = Self.bezelThickness
         let w = bounds.width, h = bounds.height
         bezel.frame = bounds
         overlay?.frame = bounds
         for ghost in outgoingOverlays { ghost.frame = bounds }
         let headerHeight: CGFloat = 30
-        let sidebarWidth = effectiveSidebarWidth
         // (#430) Every later rect is worked out from these locals, never read back from `sidebar.frame` /
         // `container.frame`: inside the animated collapse (`allowsImplicitAnimation`) those still hold the previous
         // layout's frame, and a read-back left the resize handle at the collapsed position and the find bar,
