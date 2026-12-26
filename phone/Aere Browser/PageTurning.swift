@@ -62,7 +62,7 @@ extension TabPage {
         if !turning.next.isTurned { getPaper() }
     }
 
-    /// The page is drawn on WebKit's own paper again, white or black.
+    /// The page is drawn on WebKit's own paper again, white or black. (Not one that is turned: what it has drawn already would stay on the other paper.)
     private func getPaper() {
         guard !web.isOpaque else { return }
         web.isOpaque = true
@@ -114,7 +114,6 @@ extension TabPage {
     func lookIsDue() {
         let commit = commits
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-            self?.getPaper()
             guard let self, commits == commit, turning.isDue, web.window != nil else { return }
             turning.isDue = false
             show(nil, behind: nil)
@@ -124,6 +123,7 @@ extension TabPage {
     private func show(_ new: PageTurn?, behind color: UIColor?) {
         if web.underPageBackgroundColor != color { web.underPageBackgroundColor = color }
         if turn != new { turn = new }
+        if new == nil { getPaper() }
         paint()
     }
 
@@ -161,10 +161,7 @@ extension TabPage {
         case "paint":
             guard frame.isMainFrame, turning.look.isTurned, !turning.isOff else { return }
             turning.isDue = false
-            guard news["turned"] as? Bool == true, let soft = news["soft"] as? Double, let ground = Tone(news["ground"] as? [Double], most: 1) else {
-                getPaper()
-                return show(nil, behind: nil)
-            }
+            guard news["turned"] as? Bool == true, let soft = news["soft"] as? Double, let ground = Tone(news["ground"] as? [Double], most: 1) else { return show(nil, behind: nil) }
             let new = PageTurn(soft: soft)
             show(new, behind: UIColor(ground.ground(new).color))
         default: break
