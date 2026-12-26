@@ -230,11 +230,12 @@ final class AppModel {
         let keys = KeychainPhoneKeys(service: (Bundle.main.bundleIdentifier ?? "AereAgents") + ".macs")
         macs = PhoneMacs(file: folder.appending(path: "macs.json"), world: PhoneWorld(keys: keys, alertKeys: KeychainPhoneKeys(service: PhoneAlertKeys.service, group: PhoneAlertKeys.accessGroup), name: UIDevice.current.name, files: folder.appending(path: "Files", directoryHint: .isDirectory)))
         if UserDefaults.standard.bool(forKey: "demo") {
-            var everyKind = false
+            var everyKind = false, hasUpdate = false
             #if DEBUG
             everyKind = UserDefaults.standard.string(forKey: "page") == "media"
+            hasUpdate = UserDefaults.standard.bool(forKey: "update")
             #endif
-            demo = PhoneDemo.macs(everyKind: everyKind)
+            demo = PhoneDemo.macs(everyKind: everyKind, hasUpdate: hasUpdate)
         }
         Task { [weak self] in
             for await _ in NotificationCenter.default.notifications(named: UIApplication.protectedDataDidBecomeAvailableNotification).map({ _ in () }) { self?.macs.readAgain() }
@@ -698,7 +699,7 @@ final class AppModel {
     }
 
     #if DEBUG
-    /// `-demo YES -page ask`: straight to a page, for pictures of each without a hand on the screen.
+    /// `-demo YES -page ask`: straight to a page, for pictures of each without a hand on the screen. `-update YES`: a newer Aere waits on that Mac.
     private func show(_ name: String) async {
         try? await Task.sleep(for: .seconds(1))
         guard let link = shown.links.first, let project = link.projects.first else {
@@ -932,6 +933,14 @@ final class AppModel {
         // What isn't a question stands in the chat: why it stopped, what its browser waits for.
         if need.isQuestion { ask(Asking(mac: need.mac, project: need.projectID, chat: need.thread.id, place: NeedDeck.place(need.id))) }
         else { show([need.project.map { page(of: need.thread.id, in: $0, on: need.mac) } ?? .chat(mac: need.mac, project: need.projectID, need.thread.id)]) }
+    }
+
+    /// One that an update there would stop, or that waits for the person first.
+    func open(_ chat: RemoteUpdate.Chat, on link: PhoneLink) {
+        sheet = nil
+        if let need = link.needs.first(where: { $0.thread.id == chat.id }) { return open(need) }
+        let project = link.projects.first { $0.chats.contains { $0.id == chat.id } }
+        show([project.map { page(of: chat.id, in: $0, on: link.id) } ?? .chat(mac: link.id, project: RemoteWire.noProject, chat.id)])
     }
 
     /// Where a message is that didn't arrive.

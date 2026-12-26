@@ -299,6 +299,7 @@ final class AereUpdateCenter {
     func quitWasRefused() {
         guard phase == .installing, !isSimulated else { return }
         QuietUpdate.shared.wasRefused()
+        RemoteHostUpdates.shared.didntRestart()
         guard immediateInstall != nil || retryQuit != nil else { return }
         if waitingOffer == nil { wait(for: offer) }
         offer = waitingOffer
@@ -331,6 +332,29 @@ final class AereUpdateCenter {
         primary()
     }
 
+    /// The newer Aere there is, whether it is downloaded or not.
+    var newer: Offer? {
+        switch phase {
+        case .available, .downloading, .preparing, .installing: offer
+        default: waitingOffer
+        }
+    }
+
+    /// Downloads the update that the card offers (somebody pressed Update on a phone). It then waits.
+    func downloadOffered() {
+        guard phase == .available else { return }
+        beganByItself = true
+        primary()
+    }
+
+    static let lastOfferKey = "aere.updates.lastOffer"
+
+    /// "Beta 54" for the running app, if it came as an update: a build doesn't know what people call it.
+    static func runningName(build: String) -> String? {
+        guard let last = AereSettings.shared.defaults.dictionary(forKey: lastOfferKey) as? [String: String], last["build"] == build else { return nil }
+        return last["name"]
+    }
+
     func showUpToDate(acknowledgement: @escaping () -> Void) {
         cancellation = nil
         self.acknowledgement = acknowledgement
@@ -354,6 +378,7 @@ final class AereUpdateCenter {
             forgetWaiting()
             set(.hidden)
             QuietUpdate.shared.wasRefused()
+            RemoteHostUpdates.shared.failed(Self.message(for: error))
             return acknowledgement()
         }
         // (#2411) The network or the server can fail for a moment: a check somebody asked for tries once more by itself,
@@ -515,7 +540,10 @@ final class AereUpdateCenter {
     // MARK: Helpers
 
     private func set(_ new: Phase) {
-        if new != phase { phase = new }
+        let isNew = new != phase
+        if isNew { phase = new }
+        if new == .installing, !isSimulated { RemoteHostUpdates.shared.restarts() }
+        defer { if isNew { RemoteHostUpdates.shared.changed() } }
         if new == .hidden {
             isUserInitiated = false
             isSimulated = false
@@ -555,7 +583,9 @@ final class AereUpdateCenter {
     private func wait(for offer: Offer?) {
         guard waitingOffer != offer else { return }
         waitingOffer = offer
+        if let offer { AereSettings.shared.defaults.set(["build": offer.build, "name": offer.name], forKey: Self.lastOfferKey) }
         QuietUpdate.shared.follow()
+        RemoteHostUpdates.shared.changed()
     }
 
     private func takeChoice() -> ((Choice) -> Void)? {

@@ -122,14 +122,16 @@ public final class PhoneLink: Identifiable {
     public private(set) var state: State = .off {
         didSet {
             switch state {
-            case .trouble(let why): trouble = why
-            case .on, .waiting: trouble = nil
+            case .trouble(let why): lastTrouble = why
+            case .on, .waiting: lastTrouble = nil
             case .off, .connecting: break
             }
         }
     }
     /// Why it isn't on, also while it tries again by itself: the words on screen don't come and go with each try.
-    public private(set) var trouble: RemoteTrouble?
+    /// Nor while Aere there restarts for an update.
+    public var trouble: RemoteTrouble? { lastTrouble.flatMap { isFromUpdate($0) ? nil : $0 } }
+    private var lastTrouble: RemoteTrouble?
     /// This connection has said what there is. Until then `mac.projects` is from the last time.
     public private(set) var isFresh = false
     /// The agents that are ready there, for a new chat, or were when it was last connected. Nil: it hasn't said, or its Aere doesn't let a
@@ -226,6 +228,20 @@ public final class PhoneLink: Identifiable {
     /// Pages on screen that show them.
     @ObservationIgnored var notePages = 0
     @ObservationIgnored var readings: [String: CheckedContinuation<PhoneNoteText, Never>] = [:]
+
+    /// (PhoneUpdates.swift) Which Aere that Mac runs, and whether a newer one can go in. Nil: it hasn't said, or doesn't.
+    public internal(set) var update: RemoteUpdate?
+    /// It is going in.
+    var updating: Updating?
+    /// It went in, a moment ago.
+    var updated: RemoteUpdate.Version?
+    /// Pressed here, and that Mac hasn't said it yet.
+    var wantsToWait: Bool?
+    /// Why the last try didn't end well.
+    public internal(set) var updateProblem: String?
+    @ObservationIgnored var updateClock: Task<Void, Never>?
+    /// Agents whose update was asked for here, and that Mac hasn't said it yet.
+    var agentsAsked: Set<String> = []
 
     /// A chat outside projects can go on there with another agent (`startChat`).
     public private(set) var switchesAgents = false
@@ -421,7 +437,10 @@ public final class PhoneLink: Identifiable {
     }
 
     public var troubleText: PhoneTroubleText? {
-        trouble.map { PhoneTroubleText($0, name: name, isAdded: isAdded, hint: isOffline ? .offline : hint) }
+        trouble.map {
+            if isUpdateLate, $0 == .aereNotOpen || $0 == .nothingAnswers { return PhoneTroubleText(neverBack: name) }
+            return PhoneTroubleText($0, name: name, isAdded: isAdded, hint: isOffline ? .offline : hint)
+        }
     }
 
     // MARK: Connecting
@@ -431,6 +450,7 @@ public final class PhoneLink: Identifiable {
         if !isAwake { wokeAt = Date() }
         isAwake = true
         attempt = 0
+        followUpdate()
         if isOn { return check() }
         connect()
     }
@@ -444,6 +464,7 @@ public final class PhoneLink: Identifiable {
         retry = nil
         letGo()
         state = .off
+        updateClock?.cancel()
         finishPresses()
     }
 
@@ -579,7 +600,8 @@ public final class PhoneLink: Identifiable {
         state = .trouble(why)
         guard isAwake, triesAgain(why) else { return finishPresses() }
         // At once the first time, then 2, 4, 8 … seconds, at most a minute: the person is looking.
-        let wait = attempt == 0 ? 0.3 : min(60, pow(2, Double(min(attempt, 6))))
+        // (An update there takes seconds.)
+        let wait = attempt == 0 ? 0.3 : min(isUpdating ? 3 : 60, pow(2, Double(min(attempt, 6))))
         attempt += 1
         let seconds = wait * world.second
         retry = Task { [weak self] in
@@ -596,6 +618,8 @@ public final class PhoneLink: Identifiable {
         return switch why {
         // On another network a stranger may have its address, and a Mac that was busy or closing is soon back.
         case .hostKeyChanged, .remoteLoginOff, .tryLater: mac.seen != nil
+        // (Also for the moment in which the old app is gone and the new one isn't there.)
+        case _ where isFromUpdate(why): true
         default: why.triesAgain
         }
     }
@@ -611,6 +635,7 @@ public final class PhoneLink: Identifiable {
         saidYes = false
         endLookings()
         endReadings()
+        updateWasCut()
         guard isFresh else { return }
         isFresh = false
         comingOptions = []
@@ -802,6 +827,7 @@ public final class PhoneLink: Identifiable {
             artifacts.forget(key)
         case .done(let id, let problem): finish(id, problem)
         case .alerts(let offer): take(offer)
+        case .update(let new): take(new)
         case .options(let new):
             if let chat = new.chat { if watching[chat] != nil { chatOptions[chat] = new.options } } else {
                 if new.isComing == true { comingOptions.insert(new.agent) } else { comingOptions.remove(new.agent) }
@@ -1224,7 +1250,7 @@ public final class PhoneLink: Identifiable {
         await withCheckedContinuation { continuation in press(make) { continuation.resume(returning: $0) } }
     }
 
-    private func press(_ make: (_ id: String) -> RemoteRequest, done: @escaping (String?) -> Void) {
+    func press(_ make: (_ id: String) -> RemoteRequest, done: @escaping (String?) -> Void) {
         let id = UUID().uuidString
         let request = make(id)
         guard isOn || state == .connecting || retry != nil else { return done(unsent) }
@@ -1264,7 +1290,11 @@ public final class PhoneLink: Identifiable {
         }
     }
 
-    private func dropOldPresses() {
+    func isPressed(_ isOne: (RemoteRequest) -> Bool) -> Bool { presses.values.contains { isOne($0.request) } }
+
+    func dropOldPresses() {
+        // They wait for it, however long it takes.
+        guard !isUpdating else { return }
         let lifetime = Self.pressLifetime * world.second
         for id in order where presses[id].map({ Date().timeIntervalSince($0.at) >= lifetime }) ?? true {
             finish(id, presses[id]?.wasSent == true ? unsure : unsent)

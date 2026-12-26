@@ -642,6 +642,7 @@ final class RemoteHost {
         RemoteHostMedia.shared.resetForTests()
         RemoteHostArtifacts.resetForTests()
         RemoteHostUsage.resetForTests()
+        RemoteHostUpdates.shared.resetForTests()
         refusals = 0
         tries = []
         unaskedNos = 0

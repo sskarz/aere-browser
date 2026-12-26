@@ -48,6 +48,25 @@ final class QuietUpdateUnitTests: AereUnitTestCase {
         XCTAssertNil(why { $0.sinceRefusal = QuietUpdate.pauseAfterRefusal })
     }
 
+    /// Asked for on a phone it needn't be night, but still nothing is lost and nobody is interrupted.
+    func testAskedForOnAPhoneItGoesInAsSoonAsNothingIsInTheWay() {
+        func why(_ change: (inout QuietUpdate.Look) -> Void) -> QuietUpdate.Obstacle? {
+            var look = QuietUpdate.Look()
+            change(&look)
+            return QuietUpdate.obstacle(look, asked: true)
+        }
+        XCTAssertNil(why { $0.nobodyIsHere = false; $0.sinceLast = 60; $0.quietFor = 21; $0.sinceRefusal = 61 })
+        XCTAssertEqual(why { $0.isTouched = true }, .personIsHere)
+        XCTAssertEqual(why { $0.quietFor = 19 }, .justFinished)
+        XCTAssertEqual(why { $0.sinceRefusal = 59 }, .lately)
+        XCTAssertEqual(why { $0.working = 1 }, .agentsWork(1))
+        XCTAssertEqual(why { $0.questions = 1 }, .questionsWait(1))
+        XCTAssertEqual(why { $0.drafts = true }, .draft)
+        XCTAssertEqual(why { $0.downloads = true }, .download)
+        XCTAssertEqual(why { $0.sheets = true }, .sheet)
+        XCTAssertEqual(why { $0.passingWindows = true }, .passingWindow)
+    }
+
     // MARK: An update that waits
 
     private func offerWaiting(_ asked: @escaping () -> Void) {

@@ -2531,6 +2531,83 @@ extension AgentPaneE2ETests {
         XCTAssertEqual([gone?.state, file?.state], [.gone, .gone])
     }
 
+    /// (Update from the phone, 2026-12-26) Bug class: an agent's work ends that the person didn't know of, a press gets lost with the Aere
+    /// that quits or is done twice, and a phone that can do more than say when.
+    func testAPhoneSaysWhenThisAereIsUpdated() async throws {
+        let (_, _, _, project, coordinator, _) = try await machinesRig()
+        let center = AereUpdateCenter.shared, updates = RemoteHostUpdates.shared
+        center.resetForTests()
+        updates.speaksInTests = true
+        updates.agents.newest = { _ in nil }
+        addTeardownBlock { @MainActor in
+            QuietUpdate.shared.wasRefused()
+            center.resetForTests()
+            [AereUpdateCenter.lastOfferKey, QuietUpdate.lastKey].forEach { AereSettings.shared.defaults.removeObject(forKey: $0) }
+        }
+        let phone = try await allowedPhone()
+        func said() -> RemoteUpdate? { phone.events.reversed().lazy.compactMap { if case .update(let update) = $0 { update } else { nil } }.first }
+        func press(_ id: String, _ ask: RemoteUpdateAsk) async -> String?? {
+            phone.ask(.update(id: id, ask))
+            _ = await waitUntil(timeout: 10) { phone.answer(to: id) != nil }
+            return phone.answer(to: id)
+        }
+        _ = await waitUntil(timeout: 5) { said() != nil }
+        XCTAssertNotNil(said())
+        XCTAssertNil(said()?.offer)
+
+        var restarts = 0
+        let offer = AereUpdateCenter.Offer.preview
+        center.showReadyOnQuit(offer) { restarts += 1 }
+        _ = await waitUntil(timeout: 5) { said()?.offer != nil }
+        XCTAssertEqual(said()?.offer, .init(name: offer.name, build: offer.build))
+        let key = coordinator.projectKey
+        XCTAssertTrue(coordinator.send("[slow] keep at it", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 5) { said()?.working?.first?.id == key }
+        XCTAssertEqual(said()?.working?.map(\.id), [key])
+
+        // Not that one, and not with an agent at work that the person wasn't told of.
+        let other = await press("1", .now(build: "9", stopping: [], others: []))
+        XCTAssertEqual(other, .some(RemoteHostUpdates.notThatOne))
+        let unknown = await press("2", .now(build: offer.build, stopping: [], others: []))
+        XCTAssertEqual(unknown, .some(RemoteHostUpdates.changedMeanwhile))
+        XCTAssertEqual(restarts, 0)
+
+        // Once it is done: it waits, and can be called off.
+        let later = await press("3", .whenDone(build: offer.build))
+        XCTAssertEqual(later, .some(nil))
+        _ = await waitUntil(timeout: 5) { said()?.waits == true }
+        XCTAssertEqual(said()?.waits, true)
+        XCTAssertEqual(restarts, 0)
+        _ = await press("4", .cancel)
+        _ = await waitUntil(timeout: 5) { said()?.waits == nil }
+        XCTAssertNil(said()?.waits)
+
+        // Now, with what it ends: answered first, then it goes. What comes meanwhile waits.
+        let now = await press("5", .now(build: offer.build, stopping: [key], others: said()?.others ?? []))
+        XCTAssertEqual(now, .some(nil))
+        XCTAssertEqual(restarts, 0, "the answer first")
+        _ = await waitUntil(timeout: 5) { restarts == 1 }
+        XCTAssertEqual(restarts, 1)
+        XCTAssertNotNil(said()?.progress)
+        phone.ask(.send(id: "6", project: project, chat: key, text: "And the ferns"))
+        let again = await press("7", .now(build: offer.build, stopping: [], others: []))
+        XCTAssertEqual(again, .some(nil), "it is under way")
+        try? await Task.sleep(for: .milliseconds(300))
+        XCTAssertNil(phone.answer(to: "6"), "the next Aere gets it, or this one if it stays")
+
+        // Something at the Mac kept it open: the phone hears why, and the message goes on, once.
+        center.quitWasRefused()
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "6") != nil && said()?.progress == nil }
+        XCTAssertEqual(phone.answer(to: "6"), .some(nil))
+        XCTAssertEqual(said()?.problem, RemoteHostUpdates.didNotQuit)
+        XCTAssertEqual(restarts, 1, "not tried again by itself")
+
+        // A Mac, or an agent's tool, has no say in it.
+        XCTAssertEqual(restarts, 1)
+        let refused = await RemoteHostActions.perform(.update(id: "8", .now(build: offer.build, stopping: [key], others: [])), device: "mac", isPhone: false)
+        XCTAssertEqual(refused, RemotePhoneLimits.onlyOnTheMac)
+    }
+
     nonisolated private final class MediaAskLog: @unchecked Sendable {
         private let lock = NSLock()
         private var asked: [String] = []

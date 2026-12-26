@@ -51,6 +51,8 @@ its first start (`lookAgainAfterUpdate`), since the one that waited may be an ol
 
 ### A Mac that stays reachable
 
+(An iPhone can ask for the update too: [update-from-iphone.md](update-from-iphone.md).)
+
 With Stay reachable on, ⌘Q only puts Aere away while a device is allowed, and Sparkle installs at a quit. `QuietUpdate` looks once a
 minute, only while an update waits, and restarts Aere when all of this holds (`QuietUpdate.obstacle`):
 
@@ -62,7 +64,7 @@ minute, only while an update waits, and restarts Aere when all of this holds (`Q
 - No download, private window, Little Arc, web app window, app sign-in, sheet, open card, or page read aloud. No page with typed text, a call or sound (`checkCanSleep`, as before a tab sleeps).
 - Not twice within 20 hours, and an hour after a try that something stopped or a page didn't answer.
 
-A page that would ask "Leave this page?" all the same gets Stay, never Leave (`LeavePageGate.nobodyIsThere`), and the update waits.
+A page that would ask "Leave this page?" all the same gets Stay, never Leave (`LeavePageGate.answersForPerson`), and the update waits.
 Aere comes back put away if it was. A new build that doesn't start isn't put back to the old one: the old one can't read a newer
 database, and Sparkle would offer the bad build again.
 

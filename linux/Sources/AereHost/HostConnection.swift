@@ -85,6 +85,7 @@ final class HostConnection {
         case .folders(let id, let path): send(.folders(id: id, RemoteFolderLook.list(path, home: HostFiles.home.path, recent: center.projects.reversed().map(\.folder))))
         // For phones, which it doesn't let in.
         case .usage, .notes, .note: break
+        case .update(let id, _): send(.done(id: id, problem: "Aere on that machine is updated there."))
         case .changeNote(let id, _): send(.done(id: id, problem: "That machine keeps no notes."))
         // Not offered (`RemoteProjects.chats`): every chat here is a project's.
         case .newChat(let id, _, _, _, _, _, _, _), .option(let id, _, _, _): send(.done(id: id, problem: "Chats on that machine belong to a project."))

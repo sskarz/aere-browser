@@ -5,6 +5,7 @@
 //  The Macs this iPhone was let in by: add one, take one off, and the notes of each (`NotesScreen`).
 //
 
+import AereAgentKit
 import AerePhoneKit
 import Foundation
 import SwiftUI
@@ -21,6 +22,13 @@ struct MacsScreen: View {
     /// (The pretend one only for pictures: there this page isn't offered.)
     private var links: [PhoneLink] { app.shown.links }
 
+    private func state(of link: PhoneLink) -> String {
+        if link.isUpdating { return "Updating" }
+        if link.isUpdateLate, !link.isOffline { return "Not back yet" }
+        guard link.isOn else { return link.troubleText?.title ?? "Connecting" }
+        return ["Connected", link.update?.running.name].compactMap(\.self).joined(separator: " \u{00B7} ")
+    }
+
     var body: some View {
         NavigationStack(path: $pages) {
             ScrollView {
@@ -31,14 +39,15 @@ struct MacsScreen: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(link.name).bold()
                                     HStack(spacing: 6) {
-                                        Text(link.isOn ? "Connected" : link.troubleText?.title ?? "Connecting").font(.subheadline).soft()
-                                        if !link.isOn, link.trouble == nil { LoopMark(side: 13).frame(height: 0).accessibilityHidden(true) }
+                                        Text(state(of: link)).font(.subheadline).soft().contentTransition(.opacity)
+                                        if link.isUpdating || !link.isOn && link.trouble == nil { LoopMark(side: 13).frame(height: 0).accessibilityHidden(true) }
                                     }
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 Button("Remove") { removing = link }.buttonStyle(.inkSmall)
                             }
                             if let trouble = link.troubleText { TroubleHelp(link: link, text: trouble) }
+                            if link.hasUpdateToShow { UpdateStep(link: link).transition(.opacity) }
                             if case .waiting(let code) = link.state { AskedAnew(link: link, code: code) }
                             NotesRow(link: link)
                             AlertSwitch(link: link)
@@ -46,6 +55,9 @@ struct MacsScreen: View {
                         .padding(14)
                         .onInk()
                         .motion(value: link.trouble == nil)
+                        .motion(value: link.hasUpdateToShow)
+                        // (An older Aere there would never answer.)
+                        .task(id: link.isOn && link.update != nil) { link.lookForUpdate() }
                     }
                     Text("Lost this iPhone? Take it off in Aere on each Mac: Settings, Your Machines.").font(.subheadline).soft().padding(.top, 6)
                     Text("Aere Agents \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""))").font(.caption).soft()

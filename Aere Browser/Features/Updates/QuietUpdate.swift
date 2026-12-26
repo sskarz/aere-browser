@@ -9,8 +9,10 @@
 //  nobody is at the Mac, the agents have been done for a while, and nothing would be lost (`obstacle`, `pagesMayGo`).
 //  It is looked at once a minute, only while an update waits.
 //
-//  A page that wants to ask "Leave this page?" after all gets Stay (`LeavePageGate.nobodyIsThere`), never Leave: the
+//  A page that wants to ask "Leave this page?" after all gets Stay (`LeavePageGate.answersForPerson`), never Leave: the
 //  update then waits for another hour.
+//
+//  A phone can ask for the same (`RemoteHostUpdates`): then it needn't be night, only nothing may get lost.
 //
 
 import AppKit
@@ -47,6 +49,8 @@ final class QuietUpdate {
     nonisolated struct Look: Equatable {
         /// Every window was put away, or nobody can be at the screen.
         var nobodyIsHere = true
+        /// Somebody touched it in the last minutes.
+        var isTouched = false
         var passingWindows = false
         var sheets = false
         var listening = false
@@ -93,8 +97,12 @@ final class QuietUpdate {
     private var app: AereAppController { .shared }
     private var defaults: UserDefaults { AereSettings.shared.defaults }
 
-    nonisolated static func obstacle(_ look: Look) -> Obstacle? {
-        if !look.nobodyIsHere { return .personIsHere }
+    /// A phone asked for it: how long the agents have to be done, the Mac untouched, and a page left alone after it held it up.
+    nonisolated static let askedQuiet: TimeInterval = 20, askedUntouched: TimeInterval = 120, askedPause: TimeInterval = 60
+
+    /// `asked`: from a phone, for when nothing is in the way.
+    nonisolated static func obstacle(_ look: Look, asked: Bool = false) -> Obstacle? {
+        if asked ? look.isTouched : !look.nobodyIsHere { return .personIsHere }
         if look.passingWindows { return .passingWindow }
         if look.sheets { return .sheet }
         if look.listening { return .listening }
@@ -102,7 +110,8 @@ final class QuietUpdate {
         if look.drafts { return .draft }
         if look.working > 0 || look.guestsWork { return .agentsWork(look.working) }
         if look.questions > 0 { return .questionsWait(look.questions) }
-        if look.quietFor < 180 { return .justFinished }
+        if look.quietFor < (asked ? askedQuiet : 180) { return .justFinished }
+        if asked { return look.sinceRefusal < askedPause ? .lately : nil }
         if look.sincePress < pauseAfterPress { return .usedFromAfar }
         if let time = look.lookedAtFor, time < longestLook { return .usedFromAfar }
         if look.sinceLast < pause || look.sinceRefusal < pauseAfterRefusal { return .lately }
@@ -128,8 +137,13 @@ final class QuietUpdate {
     }
 
     func check() {
-        guard isReady, KeepWorking.shared.isOn, AereSettings.shared.agentsEnabled, !isAsking else { return }
-        guard Self.obstacle(look()) == nil else { return }
+        guard KeepWorking.shared.isOn, AereSettings.shared.agentsEnabled else { return }
+        attempt(asked: false)
+    }
+
+    /// Restarts if nothing is in the way.
+    func attempt(asked isWanted: Bool) {
+        guard isReady, !isAsking, Self.obstacle(look(), asked: isWanted) == nil else { return }
         isAsking = true
         asked += 1
         let ask = asked, tabs = LeavePageGate.tabsThatMayAsk(app.engine.openTabs)
@@ -146,7 +160,7 @@ final class QuietUpdate {
             guard let self, self.asked == ask else { return }
             self.isAsking = false
             // The pages took a moment: somebody may be back.
-            guard self.isReady, Self.obstacle(self.look()) == nil else { return }
+            guard self.isReady, Self.obstacle(self.look(), asked: isWanted) == nil else { return }
             guard mayGo else { return self.wasRefused() }
             self.install()
         }
@@ -154,7 +168,7 @@ final class QuietUpdate {
 
     private var isReady: Bool { AereUpdateCenter.shared.canInstallWaiting }
 
-    private func look() -> Look {
+    func look() -> Look {
         let now = ProcessInfo.processInfo.systemUptime
         let work = KeepWorking.shared.work()
         if work.isAny { quietSince = nil } else if quietSince == nil { quietSince = now }
@@ -164,13 +178,14 @@ final class QuietUpdate {
         // Short turns fall between two looks.
         let lastDone = ProjectSpaces.allChats.map { -$0.idleSince.timeIntervalSinceNow }.min() ?? .infinity
         let sessions = AgentSessionManager.shared
-        return Look(nobodyIsHere: nobodyIsHere,
+        return Look(nobodyIsHere: nobodyIsHere, isTouched: !KeepWorking.shared.isAway && !Self.isUntouched(for: Self.askedUntouched),
                     passingWindows: windows.contains(where: \.isIncognito) || !app.littleArcControllers.isEmpty || !WebAppCenter.shared.windows.isEmpty
                         || !AppSignInCenter.shared.slips.isEmpty,
                     sheets: NSApp.modalWindow != nil || app.onboarding != nil || windows.contains { $0.rootView.overlay != nil }
                         || NSApp.windows.contains { $0.attachedSheet != nil || Self.isTypedIn($0) },
                     listening: ListenToPage.shared.speakingTabID != nil && ListenToPage.shared.status != .paused,
-                    downloads: app.engine.downloads.items.contains { $0.status == .inProgress },
+                    // (An agent that is being updated would be left half there.)
+                    downloads: app.engine.downloads.items.contains { $0.status == .inProgress } || !AgentUpdates.running.isEmpty,
                     drafts: AgentPaneDrafts.somethingIsUnsent(controllers: panes, remote: remote),
                     working: work.working + panes.count(where: \.isStartPending), questions: work.needsYou,
                     guestsWork: sessions.sessions.values.contains { sessions.clock().timeIntervalSince($0.lastCallAt) < AgentBridgeCLI.idleTimeout },
@@ -193,10 +208,12 @@ final class QuietUpdate {
     }
 
     /// The screen is locked, or nobody touched the Mac for hours.
-    static var nobodyIsAtTheScreen: Bool {
+    static var nobodyIsAtTheScreen: Bool { isUntouched(for: untouched) }
+
+    private static func isUntouched(for seconds: TimeInterval) -> Bool {
         if RemoteHostAlerts.isScreenLocked { return true }
         guard let any = CGEventType(rawValue: ~0) else { return false }
-        return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any) >= untouched
+        return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any) >= seconds
     }
 
     /// Whether every page can come back as it is: nothing typed in it, no call, nothing playing, no question on it. The same as
@@ -211,22 +228,24 @@ final class QuietUpdate {
 
     // MARK: Installing
 
-    private func install() {
+    /// `leavesPages`: the person was told on the phone that what is typed in a page goes.
+    func install(leavesPages: Bool = false) {
         quietLog.notice("installing an update while nobody is here")
         defaults.set(Date(), forKey: Self.lastKey)
-        LeavePageGate.nobodyIsThere = { QuietUpdate.shared.nobodyIsHere }
+        LeavePageGate.answersForPerson = { leavesPages ? .leave : QuietUpdate.shared.nobodyIsHere ? .stay : nil }
         AereUpdateCenter.shared.installWaiting()
         // Still here, whatever became of it: from now on a page asks the person again.
         DispatchQueue.main.asyncAfter(deadline: .now() + AereUpdateCenter.quitSeconds + 5) {
-            MainActor.assumeIsolated { if LeavePageGate.nobodyIsThere != nil { self.wasRefused() } }
+            MainActor.assumeIsolated { if LeavePageGate.answersForPerson != nil { self.wasRefused() } }
         }
     }
 
     /// The restart didn't happen (`AereUpdateCenter.quitWasRefused`), or a page wouldn't come back as it is.
     func wasRefused() {
         refusedAt = ProcessInfo.processInfo.systemUptime
-        guard LeavePageGate.nobodyIsThere != nil else { return }
-        LeavePageGate.nobodyIsThere = nil
+        RemoteHostUpdates.shared.wasHeldUp()
+        guard LeavePageGate.answersForPerson != nil else { return }
+        LeavePageGate.answersForPerson = nil
         defaults.removeObject(forKey: Self.lastKey)
         quietLog.notice("the update waits: something kept Aere open")
     }

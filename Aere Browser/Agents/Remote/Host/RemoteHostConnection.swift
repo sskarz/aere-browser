@@ -55,6 +55,7 @@ final class RemoteHostConnection {
     static let maxLookings = 32
     /// And of usage, the same way.
     private var saidUsage: [String: RemoteUsage] = [:]
+    private var saidUpdate: RemoteUpdate?
     /// It asked for it, so it hears of every agent, also that there is nothing to say.
     private var askedForUsage: Date?
     /// It asks again every five minutes while somebody looks.
@@ -124,7 +125,9 @@ final class RemoteHostConnection {
         }
     }
 
-    private func take(_ request: RemoteRequest) {
+    func take(_ request: RemoteRequest) {
+        // Done now, its answer could get lost with this Aere, and the next one would do it again.
+        if RemoteHostUpdates.shared.holds(request, from: self) { return }
         switch request {
         case .ping: send(.pong)
         case .mutual(let about):
@@ -224,6 +227,15 @@ final class RemoteHostConnection {
                 // Sent again after a broken line: by now it could stop the next turn.
                 if let done = host.presses[device]?.answer(to: id) { self?.send(.done(id: id, problem: done)); return }
                 let problem = await RemoteHostActions.perform(request, device: device)
+                host.presses[device, default: RemotePresses()].note(id, problem: problem)
+                self?.send(.done(id: id, problem: problem))
+            }
+        case .update(let id, _):
+            // Nor behind that one, or it would wait for the very agent it is asked to stop.
+            guard isPhone, id.count <= 100, let device, let host, host.isStillAllowed(device) else { return }
+            if let done = host.presses[device]?.answer(to: id) { return send(.done(id: id, problem: done)) }
+            Task { @MainActor [weak self] in
+                let problem = await RemoteHostActions.perform(request, device: device, isPhone: true)
                 host.presses[device, default: RemotePresses()].note(id, problem: problem)
                 self?.send(.done(id: id, problem: problem))
             }
@@ -412,6 +424,13 @@ final class RemoteHostConnection {
         send(.usage(usage))
     }
 
+    /// Which Aere this is, and whether a newer one can go in.
+    func say(_ update: RemoteUpdate?) {
+        guard isPhone, device != nil, let update, update != saidUpdate else { return }
+        saidUpdate = update
+        send(.update(update))
+    }
+
     func sayNotes() {
         guard followsNotes, device != nil else { return }
         let now = RemoteHostNotes.all()
@@ -421,7 +440,7 @@ final class RemoteHostConnection {
     }
 
     func show(_ projects: RemoteProjects) {
-        defer { sayOptionsOfNewChats(); sayLimits(); sayNotes() }
+        defer { sayOptionsOfNewChats(); sayLimits(); sayNotes(); if isPhone { say(RemoteHostUpdates.shared.now()) } }
         guard projects != lastProjects || addresses != nil else { return }
         let hadChats = lastProjects?.chats, had = lastProjects?.projects.reduce(into: [UUID: String?]()) { $0[$1.id] = $1.icon } ?? [:]
         lastProjects = projects

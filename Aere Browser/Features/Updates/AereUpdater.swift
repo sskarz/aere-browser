@@ -96,6 +96,17 @@ final class AereUpdater {
         updater.checkForUpdates()
     }
 
+    @ObservationIgnored private var lastLook: TimeInterval?
+    /// A phone shows this Mac's card: an update that came out since Sparkle's last daily look is found now. At most every ten
+    /// minutes, and not where the person turned looking off.
+    func lookForPhone() {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard let updater, automaticallyChecksForUpdates, canCheckForUpdates, AereUpdateCenter.shared.phase == .hidden,
+              AereUpdateCenter.shared.waitingOffer == nil, lastLook.map({ now - $0 >= 600 }) ?? true else { return }
+        lastLook = now
+        updater.checkForUpdatesInBackground()
+    }
+
     /// Whether "Check for Updates…" has something to do.
     var hasSomethingToShow: Bool { canCheckForUpdates || isActive && AereUpdateCenter.shared.waitingOffer != nil }
 

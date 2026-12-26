@@ -81,6 +81,7 @@ struct ChatView: View {
                         }
                         if entries.isEmpty, let chat { from(chat) }
                         ForEach(outgoing) { OutgoingView(link: link, message: $0) }
+                        if link.isUpdating { UpdateLine(link: link).transition(.opacity) }
                         // At the end: a chat opens at its newest line, and what is above that isn't on screen.
                         if let trouble = link.troubleText { TroubleView(link: link, text: trouble) }
                     }
@@ -322,6 +323,12 @@ private struct OutgoingView: View {
                 }
             } else if link.isInLine(message) {
                 Text("Next in line").font(.small).soft()
+            } else if link.isUpdating {
+                HStack(spacing: 5) {
+                    PenMark(.clock, side: 14)
+                    Text("Waits")
+                }
+                .font(.small).soft().accessibilityElement(children: .combine)
             } else {
                 let progress = link.progress(of: message.id)
                 HStack(spacing: 9) {

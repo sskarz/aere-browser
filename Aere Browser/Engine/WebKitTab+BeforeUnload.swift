@@ -213,13 +213,13 @@ extension WebKitTab {
             return completionHandler(true)
         }
         let request = pendingCloseRequest
-        // (Update from the phone) Aere restarts by itself: a question would stand there until somebody comes, and nobody
-        // but the person may choose Leave.
-        if LeavePageGate.nobodyIsThere?() == true, AereAppController.shared.isAskingPagesBeforeQuitting, let request {
+        // (Update from the phone) Aere restarts by itself: a question would stand there until somebody comes. Leave only where
+        // the person said so on the phone.
+        if AereAppController.shared.isAskingPagesBeforeQuitting, let request, let answer = LeavePageGate.answersForPerson?() {
             request.askedPerson = true
             pendingCloseRequest = nil
-            request.finish(.stay)
-            completionHandler(false)
+            request.finish(answer)
+            completionHandler(answer.mayGo)
             whenPageHasAnswered { [weak self] in
                 guard let self, self.pendingCloseRequest == nil else { return }
                 self.awaitingTryClose = false
@@ -267,9 +267,9 @@ extension WebKitTab {
 /// (Pages 2026-12-13) Closing a window or quitting: each tab that may ask is asked in turn; the first "Stay" stops it.
 @MainActor
 enum LeavePageGate {
-    /// Aere quits for an update with nobody at the Mac: a page that would ask stays, and so does Aere (`QuietUpdate`).
-    /// Asked again for each page: the person may be back. nil: Aere doesn't quit by itself.
-    static var nobodyIsThere: (() -> Bool)?
+    /// Aere quits for an update with nobody at the Mac (`QuietUpdate`): what a page that would ask gets for an answer. Asked for
+    /// each page, since the person may be back: nil then. Itself nil: Aere doesn't quit by itself.
+    static var answersForPerson: (() -> LeaveAnswer?)?
 
     /// Tabs whose pages may ask before they go: live (not hibernated), not the agent's own (a tab the person lent to an
     /// agent still asks), not crashed.
