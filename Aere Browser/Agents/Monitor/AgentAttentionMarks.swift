@@ -9,6 +9,7 @@
 //               under it                         (`aere.agentAttention.circle` / `.note` / `.caret`)
 //    done     → an ink tick scribbled in                                                      (`aere.agentAttention.tick`)
 //    failed   → an ink × and the reason in one line                      (`aere.agentAttention.cross` / `.reason`)
+//  A card without a page has no note card, caret or reason: its caption line says it (`AgentMonitorCardView.message(for:)`).
 //  Folded (the pill) draws smaller marks without the note card. Reduce Motion: the same marks, finished, no boil / blink /
 //  draw-in. With no entry nothing is drawn and no display link, timer or boil runs; animations also stop while the view
 //  isn't in an on-screen window. Under the XCTest host the draw-in and blink stay off unless `animatesUnderTests`.
@@ -27,7 +28,7 @@ extension AereMotion.Timing {
 
 // MARK: - One scribbled stroke
 
-private final class AgentAttentionStrokeView: NSView {
+final class AgentAttentionStrokeView: NSView {
     enum Kind { case circle, tick, cross }
 
     let kind: Kind
@@ -79,7 +80,9 @@ private final class AgentAttentionStrokeView: NSView {
             return CGPoint(x: rect.minX + r + r * cos(a), y: rect.minY + r + r * sin(a))
         }
         let turns: CGFloat = 1.08
-        let start = perimeter * (0.06 + ScribblePen.jitter(seed, 9) * 0.1)
+        // Along the top edge. (2026-12-26) `jitter` is -1...1: a start below 0 lay left of the corner, so the loop began with
+        // a straight stub sticking out past it.
+        let start = perimeter * (0.06 + (ScribblePen.jitter(seed, 9) + 1) * 0.05)
         var points: [CGPoint] = []
         let count = 160
         for i in 0...count {
@@ -342,10 +345,10 @@ final class AgentAttentionMarksView: AgentAttentionOverlayView {
             circle.isHidden = false
             circle.setAccessibilityValue(need.note)
             circle.setAccessibilityLabel("Needs you")
-            if !folded {
+            if !folded, showsNote {
                 note.text = need.note
                 let width = note.fittingWidth(max: max(120, cardRect.width - 16))
-                note.frame = NSRect(x: (cardRect.midX - width / 2).rounded(), y: cardRect.minY + (noteTop ?? Self.noteTop(in: cardRect)),
+                note.frame = NSRect(x: (cardRect.midX - width / 2).rounded(), y: cardRect.minY + Self.noteTop(in: cardRect),
                                     width: width, height: AgentAttentionNoteCard.height)
                 note.isHidden = false
                 caret.frame = NSRect(x: note.frame.minX + 14, y: note.frame.maxY + 1, width: 2, height: 14)
@@ -361,10 +364,10 @@ final class AgentAttentionMarksView: AgentAttentionOverlayView {
             cross.isHidden = false
             cross.setAccessibilityLabel("Failed")
             cross.setAccessibilityValue(reason)
-            if !folded {
+            if !folded, showsNote {
                 reasonLabel.text = reason
                 let width = reasonLabel.fittingWidth(max: max(120, cardRect.width - 16))
-                reasonLabel.frame = NSRect(x: (cardRect.midX - width / 2).rounded(), y: cardRect.minY + (noteTop ?? Self.noteTop(in: cardRect)),
+                reasonLabel.frame = NSRect(x: (cardRect.midX - width / 2).rounded(), y: cardRect.minY + Self.noteTop(in: cardRect),
                                            width: width, height: AgentAttentionNoteCard.height)
                 reasonLabel.isHidden = false
             }
@@ -437,7 +440,7 @@ final class AgentAttentionMarksView: AgentAttentionOverlayView {
     }
 
     private func updateAnimations() {
-        let needs = entry?.state.needsUser == true && !folded
+        let needs = entry?.state.needsUser == true && !folded && showsNote
         if needs, animates, isOnScreen, window != nil {
             if blinkTimer == nil {
                 let timer = Timer(timeInterval: AereMotion.Timing.agentAttentionBlink, repeats: true) { [weak self] _ in

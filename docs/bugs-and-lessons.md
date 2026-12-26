@@ -134,6 +134,7 @@ Every significant bug, SDK quirk, build failure, or architectural pitfall encoun
 - **Verification:** Logo test finds ≥ 1 % `#C92A2A`-range pixels; bezel test reads the blue Space ring as blue.
 
 ### 11. Debug Builds Ship a Thinned `AppIcon.icns` (256 px Max)
+- **History (2026-12-26):** The icon is an `.icon` file now, not a set of ten PNGs. Its `.icns` still stops at 256 px, in Release too, and `Assets.car` still has the 1024 px one, which is what the test looks for.
 - **Area:** Asset Catalog / Packaging
 - **Symptom:** A test loading `Contents/Resources/AppIcon.icns` found only 16–256 px images even though all 10 PNG slots (up to 1024 px) were in the asset catalog.
 - **Root Cause:** In Debug, `actool` writes a reduced standalone `.icns`; the complete set lives in `Assets.car` (confirmed with `xcrun assetutil --info …/Assets.car`, which lists `icon_512x512@2x.png` at 1024 px).
@@ -1565,6 +1566,7 @@ Every significant bug, SDK quirk, build failure, or architectural pitfall encoun
 - A run whose build failed still writes an `.xcresult`, with `totalTestCount` 0 and result "unknown". The summary says "no tests ran" rather than "0 failed".
 
 ### 184. Only the Build's Own App-Icon Set Is Compiled at Every Size
+- **History (2026-12-26):** The icon sets are gone (`AppIcon.icon`, `AppIconDev.icon`). The test still asks the bundle for the icon's name, but no longer lists the sizes: actool picks them.
 - **Area:** `DesignSystemSmokeE2ETests.testAppIconIsBundledAtFullResolutionWithInkAndCursorRed`, `ASSETCATALOG_COMPILER_APPICON_NAME`
 - **Symptom:** in the first full run under the Dev identity, `NSImage(named: "AppIcon")` in the Dev test host had only the 16, 32, 128 and 256 px representations. The test wants 16–1024 px, so it failed with "Missing icon slots: [16, 32, 128, 256]".
 - **Root cause:** actool compiles the set named by `ASSETCATALOG_COMPILER_APPICON_NAME` (now `AppIconDev` in Debug) as the app icon, with every slot. Another `.appiconset` in the same catalog is only carried as a thinned image.
@@ -6895,7 +6897,16 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `NoPopIn.emptySpaces` in `SpaceSwitchE2ETests`.
 - **Lesson:** Anything that comes in with a gesture has to look right for as long as fingers hold it, not only for the length of the animation.
 
-### 2456. The Macs used from elsewhere never got an update (2026-12-26)
+### 2456. "Needs you" lay in a box over the agent card's own line (2026-12-26)
+- **Area:** Agent monitor (floating card)
+- **Symptom:** While an agent without a tab asked to open a site, a second box with "Needs you: allow …?" lay inside its small card, with the first letters of "Opening …" sticking out beside it. The red loop around the card began with a straight stub past its corner.
+- **Root Cause:** The note card is made to lie over the agent's page. A card without a page put it over the caption, which stayed visible, and the note is only as wide as its text. The loop's start took `ScribblePen.jitter` for 0...1; it is -1...1, so with this seed the loop began before the top edge's start.
+- **Files / Symbols:** `AgentMonitorCardView.message(for:)`, `AgentAttentionOverlayView.showsNote`, `AgentAttentionStrokeView.scribbledRing`.
+- **Fix / Mitigation:** Without a page there is no note card: the caption line itself says what is needed, or why it failed. The loop starts on the top edge.
+- **Verification:** `testMonitorCardWithoutATabSaysWhatItNeedsInItsOwnLine`, `testTheRedLoopStaysCloseToTheCard`.
+- **Lesson:** Something drawn to cover one thing needs its own look where that thing is missing; moving it over the next thing makes two texts in one place.
+
+### 2457. The Macs used from elsewhere never got an update (2026-12-26)
 - **Area:** Updates, Stay reachable
 - **Symptom:** None reported; found while working out updates from the phone. On a Mac with Stay reachable on and a device allowed, a downloaded update waited for good. After Later nothing could start it but a real quit, and after a page's Stay the card said "Updating Aere…" for the rest of the session.
 - **Root Cause:** Sparkle installs at a quit, and ⌘Q there only puts Aere away. `later()` threw away the only way to install, `retryTerminatingApplication` was ignored, and `willInstallUpdateOnQuit` returning true stops Sparkle from looking for anything newer.

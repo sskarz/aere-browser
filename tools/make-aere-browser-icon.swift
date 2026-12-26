@@ -1,4 +1,4 @@
-// Aere Browser logo ("Window"), macOS app icon set and SVGs, drawn from one set of shapes.
+// Aere Browser logo ("Window"): the Mac's and the iPhone's app icons and the brand SVGs, drawn from one set of shapes.
 //
 //   tools/make-aere-browser-icon.sh        (run from the repo root)
 //
@@ -6,10 +6,12 @@
 // generator and the app, so the PNGs, SVGs and the live in-app mark (AereBrowserMark) always match.
 // Rendering follows Aere's tools/make-icon.swift: ink on warm paper with a faint dot grid, round-capped heavy
 // strokes, and a hard offset shadow filled with a 50% checkerboard. No gradients, no soft shadows, one red.
+// (The dark app icon's paper is the exception: the systems' own dark, a soft gradient.)
 //
 // Outputs (overwritten on every run):
-//   Aere Browser/Assets.xcassets/AppIcon.appiconset/icon_*.png + Contents.json   (10 macOS slots, Release build)
-//   Aere Browser/Assets.xcassets/AppIconDev.appiconset/icon_*.png + Contents.json (the same + a "DEV" sash; Dev build)
+//   Aere Browser/AppIcon.icon      the Mac's icon: light, dark and tinted (Icon Composer's format, Release build)
+//   Aere Browser/AppIconDev.icon   the same + a "DEV" sash (Dev build)
+//   phone/Aere Browser/Assets.xcassets/AppIcon.appiconset/   the iPhone's icon: light, dark and tinted
 //   brand/logo.svg, brand/logo-1024.png          full icon artwork (squircle paper tile, transparent corners)
 //   brand/logo-mark.svg/.png, logo-mark-dark.png  the mark alone with its checker shadow
 //   brand/logo-mark-small.svg                     small cut, follows prefers-color-scheme
@@ -42,7 +44,6 @@ struct Palette {
     var background: RGBA?
     var ink: RGBA
     var accent: RGBA
-    var dots: Bool
 
     func color(_ role: Role) -> RGBA? {
         switch role {
@@ -53,9 +54,13 @@ struct Palette {
         }
     }
 
-    static let light = Palette(background: RGBA(0xFBFBF9), ink: RGBA(0x111111), accent: RGBA(0xC92A2A), dots: true)
-    static let markColor = Palette(background: nil, ink: RGBA(0x111111), accent: RGBA(0xC92A2A), dots: false)
-    static let markDark = Palette(background: nil, ink: RGBA(0xF2F2EE), accent: RGBA(0xFF6B6B), dots: false)
+    static let light = Palette(background: RGBA(0xFBFBF9), ink: RGBA(0x111111), accent: RGBA(0xC92A2A))
+    static let markColor = Palette(background: nil, ink: RGBA(0x111111), accent: RGBA(0xC92A2A))
+    static let markDark = Palette(background: nil, ink: RGBA(0xF2F2EE), accent: RGBA(0xFF6B6B))
+    // The app icons' dark and tinted looks. `background` only draws the Dev sash's letters: the paper behind the
+    // mark stays clear, because the system (iPhone) or icon.json (Mac) paints it.
+    static let iconDark = Palette(background: RGBA(0x1C1C1B), ink: RGBA(0xF2F2EE), accent: RGBA(0xFF6B6B))
+    static let iconTinted = Palette(background: RGBA(0x1C1C1B), ink: RGBA(0xC4C4C4), accent: RGBA(0xFFFFFF))
 }
 
 // MARK: - Scene
@@ -126,19 +131,18 @@ let tileRadius: CGFloat = 185.4
 
 /// The Dev build's marker: an ink sash across the tile's bottom-right corner with "DEV" pen-written on it in
 /// paper, followed by a small red text cursor (the mark's one red, "a place to start"), over a hard checker
-/// shadow. Clipped to the tile. The small cut keeps only the sash (letters would be mush at 16–32 px).
-func devSash(small: Bool, tile: CGPath) -> [Shape] {
+/// shadow. Clipped to the tile, if there is one.
+func devSash(tile: CGPath?) -> [Shape] {
     // The sash runs up-right at 45° through a point on the corner's diagonal (y-down canvas).
-    let inset: CGFloat = small ? 190 : 205
+    let inset: CGFloat = 205
     let centre = CGPoint(x: tileRect.maxX - inset, y: tileRect.maxY - inset)
-    let height: CGFloat = small ? 200 : 132
+    let height: CGFloat = 132
     let toCanvas = CGAffineTransform(translationX: centre.x, y: centre.y).rotated(by: -.pi / 4)
     let band = transformed(CGPath(rect: CGRect(x: -700, y: -height / 2, width: 1400, height: height), transform: nil), toCanvas)
     var shapes = [
         Shape(path: translated(band, 18, 18), fill: Paint(role: .ink, pattern: .checker(Geo.ditherCell)), clip: tile),
         Shape(path: band, fill: Paint(role: .ink), clip: tile),
     ]
-    guard !small else { return shapes }
 
     // Letters on a local y-down grid, centred on the sash: D, E, V, then the cursor.
     let h: CGFloat = 66, w: CGFloat = 46, gap: CGFloat = 22, pen: CGFloat = 18
@@ -178,38 +182,45 @@ func devSash(small: Bool, tile: CGPath) -> [Shape] {
     return shapes
 }
 
-/// Full macOS app icon: paper squircle with dot grid + ink rim + hard checker shadow, the mark inside.
-/// `small`: the small cut (16/32 px slots) — no shadows, heavier strokes, the mark fills more of the tile.
-/// `dev`: the Dev build's icon (`devSash` over the corner).
-func iconArtwork(small: Bool, dev: Bool = false) -> Artwork {
-    let tile = CGPath(roundedRect: tileRect, cornerWidth: tileRadius, cornerHeight: tileRadius, transform: nil)
-    var shapes: [Shape] = []
-    if !small {
-        // Tile's own hard checker shadow, down-right, inside the icon grid margin.
-        shapes.append(Shape(path: translated(tile, 18, 18), fill: Paint(role: .ink, pattern: .checker(Geo.ditherCell))))
+/// Faint dot-grid paper over the whole canvas.
+func dotGrid() -> CGPath {
+    let dots = CGMutablePath()
+    for y in stride(from: CGFloat(13), to: 1024, by: 32) {
+        for x in stride(from: CGFloat(13), to: 1024, by: 32) { dots.addRect(CGRect(x: x, y: y, width: 6, height: 6)) }
     }
-    shapes.append(Shape(path: tile, fill: Paint(role: .bg)))
-    if !small {
-        let dots = CGMutablePath()
-        var y: CGFloat = 13
-        while y < 1024 { var x: CGFloat = 13; while x < 1024 { dots.addRect(CGRect(x: x, y: y, width: 6, height: 6)); x += 32 }; y += 32 }
-        shapes.append(Shape(path: dots, fill: Paint(role: .dot), clip: tile))
-    }
+    return dots
+}
 
-    // Fit the mark into the tile with air around it.
-    let inner = tileRect.insetBy(dx: small ? 34 : 92, dy: small ? 34 : 92)
-    let bounds = Geo.drawingBounds(small: small)
+/// The mark, fitted into the tile with air around it.
+func markInTile() -> [Shape] {
+    let inner = tileRect.insetBy(dx: 92, dy: 92)
+    let bounds = Geo.drawingBounds(small: false)
     let scale = min(inner.width / bounds.width, inner.height / bounds.height)
-    let tx = inner.midX - bounds.midX * scale
-    let ty = inner.midY - bounds.midY * scale
-    shapes += markShapes(small: small, transform: CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: tx, ty: ty))
+    return markShapes(small: false, transform: CGAffineTransform(
+        a: scale, b: 0, c: 0, d: scale, tx: inner.midX - bounds.midX * scale, ty: inner.midY - bounds.midY * scale))
+}
 
-    if dev { shapes += devSash(small: small, tile: tile) }
-
+/// The logo as a picture of its own: paper squircle with dot grid + ink rim + hard checker shadow, the mark inside.
+/// `dev`: the Dev build's (`devSash` over the corner).
+func logoArtwork(dev: Bool = false) -> Artwork {
+    let tile = CGPath(roundedRect: tileRect, cornerWidth: tileRadius, cornerHeight: tileRadius, transform: nil)
+    var shapes = [
+        // Tile's own hard checker shadow, down-right, inside the icon grid margin.
+        Shape(path: translated(tile, 18, 18), fill: Paint(role: .ink, pattern: .checker(Geo.ditherCell))),
+        Shape(path: tile, fill: Paint(role: .bg)),
+        Shape(path: dotGrid(), fill: Paint(role: .dot), clip: tile),
+    ]
+    shapes += markInTile()
+    if dev { shapes += devSash(tile: tile) }
     // A crisp ink rim so the paper tile doesn't vanish on light wallpapers.
-    shapes.append(Shape(path: tile, fill: nil, stroke: Paint(role: .rim), strokeWidth: small ? 40 : 14, round: true))
+    shapes.append(Shape(path: tile, fill: nil, stroke: Paint(role: .rim), strokeWidth: 14, round: true))
     return Artwork(shapes: shapes, viewBox: CGRect(x: 0, y: 0, width: 1024, height: 1024))
 }
+
+// The systems cut the tile's shape out themselves, so the app icons are square pictures of what lies inside it: the
+// Mac's shows the whole tile, the iPhone's comes a little closer.
+let macIconBox = tileRect
+let phoneIconBox = CGRect(x: 132, y: 132, width: 760, height: 760)
 
 func markArtwork(small: Bool) -> Artwork {
     Artwork(shapes: markShapes(small: small), viewBox: Geo.squareBox(small: small, pad: small ? 8 : 24))
@@ -217,39 +228,34 @@ func markArtwork(small: Bool) -> Artwork {
 
 // MARK: - PNG rendering
 
-func fillPattern(_ ctx: CGContext, _ area: CGPath, _ pattern: Pattern, _ color: RGBA, scale: CGFloat) {
+func fillPattern(_ ctx: CGContext, _ area: CGPath, _ pattern: Pattern, _ color: RGBA) {
     ctx.saveGState()
     ctx.addPath(area); ctx.clip()
-    if pattern.cell * scale < 2.5 {
-        // Too small to resolve: paint the pattern's average (50%) instead of a moiré.
-        var c = color; c.a *= 0.5
-        ctx.setFillColor(c.cg)
-        ctx.fill(area.boundingBox)
-    } else {
-        ctx.setFillColor(color.cg)
-        let b = area.boundingBox
-        let t = 2 * pattern.cell
-        var ty = (b.minY / t).rounded(.down) * t
-        while ty < b.maxY {
-            var tx = (b.minX / t).rounded(.down) * t
-            while tx < b.maxX {
-                ctx.addRect(CGRect(x: tx, y: ty, width: pattern.cell, height: pattern.cell))
-                ctx.addRect(CGRect(x: tx + pattern.cell, y: ty + pattern.cell, width: pattern.cell, height: pattern.cell))
-                tx += t
-            }
-            ty += t
+    ctx.setFillColor(color.cg)
+    let b = area.boundingBox
+    let t = 2 * pattern.cell
+    var ty = (b.minY / t).rounded(.down) * t
+    while ty < b.maxY {
+        var tx = (b.minX / t).rounded(.down) * t
+        while tx < b.maxX {
+            ctx.addRect(CGRect(x: tx, y: ty, width: pattern.cell, height: pattern.cell))
+            ctx.addRect(CGRect(x: tx + pattern.cell, y: ty + pattern.cell, width: pattern.cell, height: pattern.cell))
+            tx += t
         }
-        ctx.fillPath()
+        ty += t
     }
+    ctx.fillPath()
     ctx.restoreGState()
 }
 
-func render(_ art: Artwork, palette: Palette, pixelWidth: Int, to url: URL) {
+/// A PNG 1024 pixels wide. `opaque`: without an alpha channel, which the App Store wants of the iPhone's light icon.
+func render(_ art: Artwork, palette: Palette, opaque: Bool = false, to url: URL) {
+    let pixelWidth = 1024
     let scale = CGFloat(pixelWidth) / art.viewBox.width
     let pixelHeight = Int((art.viewBox.height * scale).rounded())
     let space = CGColorSpace(name: CGColorSpace.sRGB)!
     let ctx = CGContext(data: nil, width: pixelWidth, height: pixelHeight, bitsPerComponent: 8, bytesPerRow: 0,
-                        space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                        space: space, bitmapInfo: (opaque ? CGImageAlphaInfo.noneSkipLast : .premultipliedLast).rawValue)!
     ctx.setShouldAntialias(true)
     ctx.translateBy(x: 0, y: CGFloat(pixelHeight))
     ctx.scaleBy(x: scale, y: -scale)
@@ -260,7 +266,7 @@ func render(_ art: Artwork, palette: Palette, pixelWidth: Int, to url: URL) {
         if let clip = shape.clip { ctx.addPath(clip); ctx.clip() }
         if let fill = shape.fill, let resolved = palette.color(fill.role) {
             if let pattern = fill.pattern {
-                fillPattern(ctx, shape.path, pattern, resolved, scale: scale)
+                fillPattern(ctx, shape.path, pattern, resolved)
             } else {
                 ctx.setFillColor(resolved.cg)
                 ctx.addPath(shape.path)
@@ -269,7 +275,7 @@ func render(_ art: Artwork, palette: Palette, pixelWidth: Int, to url: URL) {
         }
         if let stroke = shape.stroke, let color = palette.color(stroke.role) {
             if let pattern = stroke.pattern {
-                fillPattern(ctx, shape.outline, pattern, color, scale: scale)
+                fillPattern(ctx, shape.outline, pattern, color)
             } else {
                 ctx.setStrokeColor(color.cg)
                 ctx.setLineWidth(shape.strokeWidth)
@@ -392,6 +398,75 @@ func write(_ text: String, to url: URL) {
     print("wrote \(url.lastPathComponent)")
 }
 
+// MARK: - App icons
+
+/// The Mac's icon, in Icon Composer's format: a Mac app can only have a dark icon this way, an asset catalog's icon
+/// set is always light there. macOS cuts out the shape; glass, shine and blur are off, so the ink stays flat.
+/// The layers are PNGs because Icon Composer's SVGs know no patterns, and the checker shadow is one.
+func writeMacIcon(to url: URL, dev: Bool) {
+    let mark = Artwork(shapes: markInTile() + (dev ? devSash(tile: nil) : []), viewBox: macIconBox)
+    let dots = Artwork(shapes: [Shape(path: dotGrid(), fill: Paint(role: .dot))], viewBox: macIconBox)
+    let assets = url.appendingPathComponent("Assets")
+    render(mark, palette: .light, to: assets.appendingPathComponent("mark.png"))
+    render(mark, palette: .iconDark, to: assets.appendingPathComponent("mark-dark.png"))
+    render(mark, palette: .iconTinted, to: assets.appendingPathComponent("mark-tinted.png"))
+    render(dots, palette: .light, to: assets.appendingPathComponent("dots.png"))
+    // The dark paper is the one iOS puts behind a dark icon, so the Mac's and the iPhone's look the same.
+    write("""
+    {
+      "fill-specializations" : [
+        { "value" : { "solid" : "srgb:0.98431,0.98431,0.97647,1.00000" } },
+        {
+          "appearance" : "dark",
+          "value" : { "linear-gradient" : [ "srgb:0.19216,0.19216,0.19216,1.00000", "srgb:0.07843,0.07843,0.07843,1.00000" ] }
+        }
+      ],
+      "groups" : [
+        {
+          "layers" : [
+            {
+              "glass" : false,
+              "image-name-specializations" : [
+                { "value" : "mark.png" },
+                { "appearance" : "dark", "value" : "mark-dark.png" },
+                { "appearance" : "tinted", "value" : "mark-tinted.png" }
+              ],
+              "name" : "mark"
+            },
+            {
+              "glass" : false,
+              "image-name" : "dots.png",
+              "name" : "dots",
+              "opacity-specializations" : [
+                { "value" : 1 },
+                { "appearance" : "dark", "value" : 0 },
+                { "appearance" : "tinted", "value" : 0 }
+              ]
+            }
+          ],
+          "shadow" : { "kind" : "none", "opacity" : 0 },
+          "specular" : false,
+          "translucency" : { "enabled" : false, "value" : 0 }
+        }
+      ],
+      "supported-platforms" : { "squares" : [ "macOS" ] }
+    }
+
+    """, to: url.appendingPathComponent("icon.json"))
+}
+
+/// The iPhone's icon. Dark and tinted have clear paper: iOS puts its own dark behind them. Tinted is grey, and iOS
+/// colours it. (The set's Contents.json is written by hand and names these three files.)
+func writePhoneIcon(to url: URL) {
+    let paper = [Shape(path: CGPath(rect: CGRect(x: 0, y: 0, width: 1024, height: 1024), transform: nil), fill: Paint(role: .bg)),
+                 Shape(path: dotGrid(), fill: Paint(role: .dot))]
+    let mark = Artwork(shapes: markInTile(), viewBox: phoneIconBox)
+    render(Artwork(shapes: paper + mark.shapes, viewBox: phoneIconBox), palette: .light, opaque: true,
+           to: url.appendingPathComponent("AppIcon.png"))
+    render(mark, palette: .iconDark, to: url.appendingPathComponent("AppIcon-Dark.png"))
+    render(mark, palette: .iconTinted, to: url.appendingPathComponent("AppIcon-Tinted.png"))
+}
+
 // MARK: - Main
 
 @main
@@ -403,42 +478,21 @@ struct MakeAereBrowserIcon {
         }
         let brand = root.appendingPathComponent("brand")
 
-        // macOS AppIcon: 10 slots. 16/32 px use the small cut, 64 px and up the full artwork.
-        struct Slot { var points: Int; var scale: Int; var pixels: Int { points * scale } }
-        let slots = [Slot(points: 16, scale: 1), Slot(points: 16, scale: 2), Slot(points: 32, scale: 1),
-                     Slot(points: 32, scale: 2), Slot(points: 128, scale: 1), Slot(points: 128, scale: 2),
-                     Slot(points: 256, scale: 1), Slot(points: 256, scale: 2), Slot(points: 512, scale: 1),
-                     Slot(points: 512, scale: 2)]
         // AppIcon = the Release build ("Aere Browser"), AppIconDev = the Dev build ("Aere Browser Dev"); the target
         // picks one per configuration through ASSETCATALOG_COMPILER_APPICON_NAME = $(AERE_APP_ICON_$(AERE_FLAVOR)).
-        for (setName, dev) in [("AppIcon", false), ("AppIconDev", true)] {
-            let appIcon = root.appendingPathComponent("Aere Browser/Assets.xcassets/\(setName).appiconset")
-            var entries: [String] = []
-            for slot in slots {
-                let name = "icon_\(slot.points)x\(slot.points)\(slot.scale == 2 ? "@2x" : "").png"
-                render(iconArtwork(small: slot.pixels <= 32, dev: dev), palette: .light, pixelWidth: slot.pixels,
-                       to: appIcon.appendingPathComponent(name))
-                entries.append("""
-                    {
-                      "filename" : "\(name)",
-                      "idiom" : "mac",
-                      "scale" : "\(slot.scale)x",
-                      "size" : "\(slot.points)x\(slot.points)"
-                    }
-                """)
-            }
-            write("{\n  \"images\" : [\n\(entries.joined(separator: ",\n"))\n  ],\n  \"info\" : {\n    \"author\" : \"xcode\",\n    \"version\" : 1\n  }\n}\n",
-                  to: appIcon.appendingPathComponent("Contents.json"))
+        for (name, dev) in [("AppIcon", false), ("AppIconDev", true)] {
+            writeMacIcon(to: root.appendingPathComponent("Aere Browser/\(name).icon"), dev: dev)
         }
+        writePhoneIcon(to: root.appendingPathComponent("phone/Aere Browser/Assets.xcassets/AppIcon.appiconset"))
 
         // Brand masters.
-        render(iconArtwork(small: false), palette: .light, pixelWidth: 1024, to: brand.appendingPathComponent("logo-1024.png"))
-        render(iconArtwork(small: false, dev: true), palette: .light, pixelWidth: 1024,
+        render(logoArtwork(), palette: .light, to: brand.appendingPathComponent("logo-1024.png"))
+        render(logoArtwork(dev: true), palette: .light,
                to: brand.appendingPathComponent("logo-dev-1024.png"))
-        write(svg(iconArtwork(small: false), palette: .light, adaptiveDark: nil, title: "Aere Browser"),
+        write(svg(logoArtwork(), palette: .light, adaptiveDark: nil, title: "Aere Browser"),
               to: brand.appendingPathComponent("logo.svg"))
-        render(markArtwork(small: false), palette: .markColor, pixelWidth: 1024, to: brand.appendingPathComponent("logo-mark.png"))
-        render(markArtwork(small: false), palette: .markDark, pixelWidth: 1024, to: brand.appendingPathComponent("logo-mark-dark.png"))
+        render(markArtwork(small: false), palette: .markColor, to: brand.appendingPathComponent("logo-mark.png"))
+        render(markArtwork(small: false), palette: .markDark, to: brand.appendingPathComponent("logo-mark-dark.png"))
         write(svg(markArtwork(small: false), palette: .markColor, adaptiveDark: nil, title: "Aere Browser"),
               to: brand.appendingPathComponent("logo-mark.svg"))
         write(svg(markArtwork(small: true), palette: .markColor, adaptiveDark: .markDark, title: "Aere Browser"),

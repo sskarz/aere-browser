@@ -1,7 +1,7 @@
 # M2 — Aere Browser Logo & Scribble Design System
 
 This milestone gives the browser its identity: a custom logo derived from Aere's "Untangle" mark, a full
-macOS app icon set, and a native macOS port of Aere's hand-drawn **Scribble** design language that the rest
+app icon, and a native macOS port of Aere's hand-drawn **Scribble** design language that the rest
 of the browser chrome (M3+) is built from.
 
 Source of truth for the brand: `~/Documents/GitHub/aere/brand/README.md`, `aere/tools/make-icon.swift`,
@@ -29,9 +29,9 @@ The page is blank except for the red text cursor, the place where you start.
 Brand rules kept (from Aere's brand README):
 - One continuous ink line.
 - **Only the cursor is red.**
-- No gradients, and no soft shadows. The only shadow is hard, offset down-right and filled with a 50% checkerboard. (M11) The one exception: a Space's custom colour, chosen by the user in the colour picker, may blend 2–3 colours across the frame and sidebar; ink, checker shadows and the dot grid still draw on top. The picker itself takes Zen's layout but is drawn in Scribble (`docs/features/space-colour.md`).
+- No gradients, and no soft shadows. The only shadow is hard, offset down-right and filled with a 50% checkerboard. (M11) The one exception: a Space's custom colour, chosen by the user in the colour picker, may blend 2–3 colours across the frame and sidebar; ink, checker shadows and the dot grid still draw on top. The dark app icon's paper is the systems' own dark, a soft gradient (§1.2). The picker itself takes Zen's layout but is drawn in Scribble (`docs/features/space-colour.md`).
 - Warm paper with a faint dot grid.
-- A heavier, shadowless **small cut** below ~48 px.
+- A heavier, shadowless **small cut** below ~48 px (the app icon has none, §1.2).
 
 ### 1.1 Geometry (`Aere Browser/Design/AereBrowserMarkGeometry.swift`)
 
@@ -73,14 +73,21 @@ It writes:
 
 | Output | Notes |
 |---|---|
-| `Aere Browser/Assets.xcassets/AppIcon.appiconset/icon_{16,32,128,256,512}x…[@2x].png` + `Contents.json` | All 10 macOS slots. 16 px / 32 px slots use the small cut; 64 px and up use the full art. |
+| `Aere Browser/AppIcon.icon`, `AppIconDev.icon` | The Mac's icon in Icon Composer's format, with a light, a dark and a tinted look (see below). |
+| `phone/Aere Browser/Assets.xcassets/AppIcon.appiconset/AppIcon{,-Dark,-Tinted}.png` | The iPhone's icon. Dark and tinted have clear paper, because iOS puts its own dark behind them. |
 | `brand/logo.svg`, `brand/logo-1024.png` | Full icon: macOS squircle tile (824 × 824 at inset 100, corner radius 185.4) on transparent corners, dot-grid paper, 14-unit ink rim (so the paper tile doesn't vanish on light wallpapers), and its own hard checker shadow (+18, +18). |
 | `brand/logo-mark.svg/.png`, `brand/logo-mark-dark.png` | Mark alone with its checker shadow (light ink / dark chalk). |
 | `brand/logo-mark-small.svg` | Small cut that follows `prefers-color-scheme` (for a future website/README). |
 
+**Light, dark, tinted.** The dark icon is the same mark in chalk with the lighter red (`markDark`'s colors), without the
+dot grid, on iOS's own dark. A Mac app can only have one in an `.icon` file: an asset catalog's Mac icon set is always
+light. macOS cuts out the tile itself there, so the app's icon has no ink rim and no shadow under the tile any more
+(`brand/logo*` keep both), and there is no small cut for 16 and 32 px. Glass, shine and blur are off in `icon.json`.
+On an iPhone the icon follows the Home Screen's look. On a Mac it follows System Settings › Appearance › Icon & widget
+style: Dark with Auto goes with light and dark mode, and Default always shows the light one.
+
 The renderer (PNG via CoreGraphics + ImageIO, SVG by walking `CGPath` elements) is adapted from Aere's
-`make-icon.swift`. Checkerboard cells smaller than 2.5 device pixels are painted as their 50 % average,
-which avoids moiré at small sizes.
+`make-icon.swift`.
 
 ---
 
@@ -166,7 +173,7 @@ xcodebuild test -project "Aere Browser.xcodeproj" -scheme "Aere Browser" -destin
 
 | Test | Verifies |
 |---|---|
-| `testAppIconIsBundledAtFullResolutionWithInkAndCursorRed` | `NSImage(named: "AppIcon")` has 16…1024 px reps; rendered 1024 px icon has ink, red and paper pixels. |
+| `testAppIconIsBundledAtFullResolutionWithInkAndCursorRed` | The build's own icon (`CFBundleIconName`) is in the bundle at 1024 px and has ink, red and paper pixels; its dark layer is there too, with chalk and the lighter red. |
 | `testLogoMarkAndChromeIdentifiersRenderInTheMainWindow` | All `aere.*` M2 identifiers exist; the logo's bitmap has ink + red; it doesn't overlap the traffic lights. |
 | `testLightAndDarkAppearanceSwitchPaperColors` | `-AppleInterfaceStyle Light/Dark`: window luminance > 0.75 vs < 0.25; dark mark uses the lighter red. |
 | `testChoosingASpaceRetintsTheBezel` | Pressing `aere.spaceButton.blue` sets the bezel's value to `blue` and its ring pixels turn blue. |
