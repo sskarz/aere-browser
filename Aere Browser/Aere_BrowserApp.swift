@@ -1679,7 +1679,10 @@ final class AereAppDelegate: NSObject, NSApplicationDelegate {
         // (2026-12-16) Chat deletes an agent still owes (Aere quit during the Undo, or the agent couldn't start), a little
         // after launch so they never slow it down.
         if !controller.launchOptions.isXCTestHost {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 20) { MainActor.assumeIsolated { AgentChatRemoval.resumeAgentDeletes() } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 20) { MainActor.assumeIsolated {
+                AgentChatRemoval.resumeAgentDeletes()
+                Task { await AgentPaneLauncher.shared.moveClaudeCodeOn() }
+            } }
         }
         #if AERE_DEV
         StateDump.listen { StateDump.json(windows: controller.orderedBrowserControllers, workspace: controller.workspace) }

@@ -117,7 +117,7 @@ nonisolated public struct AgentChatSessionOptions: Sendable, Equatable {
     public var hiddenServers: [String] = []
 
     /// Aere's own server first, then the project's.
-    public var allServers: [AgentChatMCPServer] { [mcpServer] + projectServers }
+    public var allServers: [AgentChatMCPServer] { ([mcpServer] + projectServers).filter { !$0.command.isEmpty } }
 
     public init(mcpServer: AgentChatMCPServer, projectFolder: URL? = nil, model: String? = nil,
                 additionalDirectories: [URL] = []) {
