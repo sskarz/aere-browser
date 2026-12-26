@@ -9,6 +9,7 @@ import AereAgentKit
 import AerePhoneKit
 import Foundation
 import SwiftUI
+import UIKit
 
 struct ChatView: View {
     let link: PhoneLink
@@ -29,6 +30,7 @@ struct ChatView: View {
     private struct Place: Equatable { var y: CGFloat = 0, number = 0 }
     @State private var place = Place()
     @State private var seen = Seen()
+    @State private var heights = MediaHeights()
     /// The newest line is far below.
     @State private var isAway = false
     /// Counts the presses that lead there.
@@ -40,6 +42,9 @@ struct ChatView: View {
     /// Not observed: it changes with every frame of a scroll.
     private final class Seen {
         var top: CGFloat = 0
+        weak var scroll: UIScrollView?
+        /// The end of the page was in sight, before the page got another height too.
+        var isAtEnd = true
         /// Where the page ended before it last grew, and the lowest there was to see: without the keyboard.
         var end: CGFloat = 0, bottom: CGFloat = 0
         /// Where the newest line ends.
@@ -71,6 +76,7 @@ struct ChatView: View {
                         if let trouble = link.troubleText { TroubleView(link: link, text: trouble) }
                     }
                     .modifier(OnThePage())
+                    .background { ScrollFinder { seen.scroll = $0 } }
                     .background(alignment: .top) { Color.clear.frame(height: 1).id(Self.place).padding(.top, place.y).accessibilityHidden(true) }
                     .id(Self.all)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { old, new in
@@ -92,7 +98,10 @@ struct ChatView: View {
                     seen.bottom = old.width == new.width ? max(seen.bottom, new.maxY) : new.maxY
                 }
                 // (The room at the bottom is left out: for a moment it is wrong while the keyboard comes and goes.)
-                .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { _, now in
+                .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { was, now in
+                    let before = abs(was.contentSize.height - now.contentSize.height) < 1 ? now : was
+                    // (Here `containerSize` is without the insets: measured, 0 at the very end, with the keyboard too.)
+                    seen.isAtEnd = before.contentSize.height - before.contentOffset.y - before.contentInsets.top - before.containerSize.height < 1
                     seen.isFar = now.contentSize.height - now.contentOffset.y - now.contentInsets.top - now.containerSize.height > 260
                     // Once iOS is done: a chat that opens is at its top for a moment, and the button stayed.
                     if isAway != seen.isFar { Task { if isAway != seen.isFar { isAway = seen.isFar } } }
@@ -141,8 +150,17 @@ struct ChatView: View {
         }
         .background { PaperDots().ignoresSafeArea() }
         .onPaper()
+        .environment(\.mediaHeights, heights)
+        .onAppear { heights.changed = keepPlace }
         .watching(chat, on: link)
         .onChange(of: shown?.state.isUnseen, initial: true) { if let chat { link.saySeen(chat) } }
+    }
+
+    /// What the reader looks at stays where it is. By the row's own height: where it is changes with every scroll, a height is rounded another
+    /// way there, and iOS holds the end of the page itself. At once: `scrollTo` came some frames later, and never under a finger.
+    private func keepPlace(_ old: CGRect, _ new: CGRect) {
+        guard old.height > 0, old.maxY <= seen.top, abs(new.height - old.height) >= 1, !seen.isAtEnd else { return }
+        seen.scroll?.contentOffset.y += new.height - old.height
     }
 
     /// The chat that goes on from this one and is about to be here.
@@ -182,6 +200,33 @@ struct ChatView: View {
             NeedNote(title: "Needs you on \(link.name)", line: what)
         } else if ["working", "starting", "waiting"].contains(shown.state.status), shown.entries.last?.activity?.isRunning != true {
             WorkingLine(text: shown.state.line.isEmpty ? "Working" : shown.state.line).font(.subheadline).soft()
+        }
+    }
+}
+
+/// Tells which scroll view it stands in.
+private struct ScrollFinder: UIViewRepresentable {
+    let found: (UIScrollView) -> Void
+
+    func makeUIView(context: Context) -> Finder {
+        let view = Finder()
+        view.found = found
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ view: Finder, context: Context) {}
+
+    final class Finder: UIView {
+        var found: ((UIScrollView) -> Void)?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            // (Not as it leaves: the page made anew has said its own by then.)
+            guard window != nil else { return }
+            var above = superview
+            while let view = above, !(view is UIScrollView) { above = view.superview }
+            if let scroll = above as? UIScrollView { found?(scroll) }
         }
     }
 }
@@ -315,7 +360,7 @@ private struct WriteBox: View {
                     .animation(.fade, value: canStop)
                 }
             }
-            .setupCard(asks, link: link, chat: chat)
+            .setupCard(asks, link: link, chat: chat, isBelowTitle: true)
             if !hasKeyboard { WhereLine(link: link, folder: folder, isOwnCopy: isOwnCopy == true ? true : nil, chat: chat, setup: asks).transition(.leavesAtOnce) }
         }
         // (What comes and goes with the keyboard has no motion of its own: it takes the keyboard's.)

@@ -41,7 +41,7 @@ nonisolated enum AgentPaneMediaFound: Equatable, Sendable {
 final class AgentPaneMediaDesk {
     /// The person pressed a picture: others of its site may show too (the object is the desk).
     static let didAllowNotification = Notification.Name("aere.agentPane.media.didAllow")
-    nonisolated static let scheme = "aere-media:"
+    private nonisolated static let scheme = AgentPaneMediaItem.keptScheme
     nonisolated static let maxPictureBytes = 24 * 1024 * 1024
     nonisolated static let maxVectorBytes = 2 * 1024 * 1024
 
@@ -67,6 +67,8 @@ final class AgentPaneMediaDesk {
     /// Pictures already drawn: a row made again shows them at once.
     private let pictures = NSCache<NSString, AgentPanePicture>()
     private var sizes: [String: NSSize] = [:]
+    /// Kept files that say no size before they are drawn (a video, a drawing): not opened again to ask.
+    private var sizeless: Set<String> = []
     /// Bytes on their way into the chats' folders, off the main thread and in order (`forget` waits its turn too).
     private static var writing: Task<Void, Never>?
     /// A file an answer names wasn't there, or no step had worked with it.
@@ -82,6 +84,16 @@ final class AgentPaneMediaDesk {
     init(savedChat key: UUID) {
         savedKey = key
         pictures.totalCostLimit = 32 * 1024 * 1024
+    }
+
+    private static let savedDesks = NSMapTable<NSUUID, AgentPaneMediaDesk>.strongToWeakObjects()
+
+    /// The one desk of a saved chat, on this Mac's screen and on a phone's: a press on either counts for both.
+    static func ofSaved(_ key: UUID) -> AgentPaneMediaDesk {
+        if let desk = savedDesks.object(forKey: key as NSUUID) { return desk }
+        let desk = AgentPaneMediaDesk(savedChat: key)
+        savedDesks.setObject(desk, forKey: key as NSUUID)
+        return desk
     }
 
     // MARK: The chat's folder
@@ -176,19 +188,20 @@ final class AgentPaneMediaDesk {
     func knownSize(of item: AgentPaneMediaItem) -> NSSize? {
         if let size = sizes[item.target] { return size }
         // (Only what Aere keeps itself is opened here. Anything else goes through `find`.)
-        let size = (keptFile(item.target) ?? Self.webAddress(item.target).flatMap { keptWebPictures[Self.webName($0)] }).flatMap { AgentPanePicture.size(of: $0) }
-        sizes[item.target] = size
+        guard !sizeless.contains(item.target), let file = keptFile(item.target) ?? item.webAddress.flatMap({ keptWebPictures[Self.webName($0)] }) else { return nil }
+        let size = AgentPanePicture.size(of: file)
+        if let size { sizes[item.target] = size } else { sizeless.insert(item.target) }
         return size
     }
 
     /// The picture when it was drawn before and can't have changed since (what Aere keeps is never written again).
     func drawn(_ item: AgentPaneMediaItem) -> AgentPanePicture? {
-        keptFile(item.target) != nil || Self.webAddress(item.target) != nil ? pictures.object(forKey: item.target as NSString) : nil
+        keptFile(item.target) != nil || item.webAddress != nil ? pictures.object(forKey: item.target as NSString) : nil
     }
 
     func picture(of item: AgentPaneMediaItem, in file: URL, _ type: AgentMediaType) async -> AgentPanePicture? {
         var key = item.target
-        if keptFile(key) == nil, Self.webAddress(key) == nil {
+        if keptFile(key) == nil, AgentPaneMediaItem.webAddress(key) == nil {
             // (The person's file: another version of it is another picture.)
             key = await Task.detached(priority: .userInitiated) {
                 let about = try? FileManager.default.attributesOfItem(atPath: file.path)
@@ -318,7 +331,7 @@ final class AgentPaneMediaDesk {
         case .asks, .offline, .missing:
             finding[item.target] = nil
             waitsForFiles = true
-            if found == .asks, waiting.count < 500, let url = Self.webAddress(item.target) { waiting.insert(url.absoluteString) }
+            if found == .asks, waiting.count < 500, let url = item.webAddress { waiting.insert(url.absoluteString) }
         default: break
         }
         return found
@@ -335,7 +348,7 @@ final class AgentPaneMediaDesk {
 
     /// What was found but gives no picture. (One of the web is there, so its address may still show it.)
     func unshown(_ item: AgentPaneMediaItem) -> AgentPaneMediaFound {
-        tookTooLong.contains(item.target) ? .offline : Self.webAddress(item.target).map(AgentPaneMediaFound.link) ?? .missing
+        tookTooLong.contains(item.target) ? .offline : item.webAddress.map(AgentPaneMediaFound.link) ?? .missing
     }
 
     func gaveUp(on item: AgentPaneMediaItem) { tookTooLong.insert(item.target) }
@@ -345,7 +358,7 @@ final class AgentPaneMediaDesk {
 
     /// The person pressed it: it shows, and so do others of its host that wait beside it.
     func allow(_ item: AgentPaneMediaItem) {
-        if let url = Self.webAddress(item.target) {
+        if let url = item.webAddress {
             let host = url.host()?.lowercased()
             pressed.insert(url.absoluteString)
             let others = waiting.filter { URL(string: $0)?.host()?.lowercased() == host }
@@ -358,29 +371,10 @@ final class AgentPaneMediaDesk {
         NotificationCenter.default.post(name: Self.didAllowNotification, object: self)
     }
 
-    /// The kind as far as its address tells (a web address without an ending is most likely a picture).
-    nonisolated static func kind(of target: String) -> AgentMediaType.Kind {
-        if target.prefix(5).lowercased() == "data:" {
-            return AgentMediaType(mime: String(target.dropFirst(5).prefix { $0 != ";" && $0 != "," }))?.kind ?? .picture
-        }
-        let path = target.contains("://") ? URL(string: target)?.path ?? target : target
-        return AgentMediaType(fileName: path)?.kind ?? .picture
-    }
-
-    /// What the person reads for one that isn't shown.
-    nonisolated static func name(of item: AgentPaneMediaItem) -> String {
-        if !item.words.isEmpty { return item.words }
-        if item.target.hasPrefix(scheme) || item.target.prefix(5).lowercased() == "data:" { return "" }
-        let path = webAddress(item.target)?.path ?? item.target
-        return ((path.removingPercentEncoding ?? path) as NSString).lastPathComponent
-    }
-
-    /// The https address (an http one is asked for over https); nil for anything else.
-    nonisolated static func webAddress(_ target: String) -> URL? {
-        guard let url = URL(string: target), let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http", url.host()?.isEmpty == false else { return nil }
-        guard scheme == "http", url.port == nil, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
-        parts.scheme = "https"
-        return parts.url ?? url
+    /// macOS may ask about the file's folder before it can be shown, and only somebody at this Mac can answer. (Pressed on a phone.)
+    func needsItsMac(_ item: AgentPaneMediaItem) async -> Bool {
+        guard item.webAddress == nil, let path = Self.path(item.target, base: roots.base) else { return false }
+        return await AgentPaneMediaGate.finding.run(atMost: 10) { AgentPaneMediaPlaces.needsItsMac(path) } ?? true
     }
 
     /// The file an address names ("/…", "~/…", "file:", or one from `base`).
@@ -415,7 +409,7 @@ final class AgentPaneMediaDesk {
                 return .file(folder.appendingPathComponent(file), media.type)
             }.value
         }
-        if let url = Self.webAddress(target) { return await web(url, in: folder) }
+        if let url = AgentPaneMediaItem.webAddress(target) { return await web(url, in: folder) }
         let (base, roots) = roots
         guard let path = Self.path(target, base: base) else { return .missing }
         let isNamed = allowedFiles.contains(path) || Self.namesFile(path, in: chat?.entries ?? [])
@@ -446,7 +440,7 @@ final class AgentPaneMediaDesk {
     /// anything. None that fetches another address for you, and none that shows how often a picture was seen (Unsplash,
     /// Pexels, Imgur): with many pictures to choose from, a count says which one was chosen.
     nonisolated static let openHosts: Set<String> = [
-        "upload.wikimedia.org", "m.media-amazon.com", "images-na.ssl-images-amazon.com", "images-eu.ssl-images-amazon.com",
+        "upload.wikimedia.org", "thumb.wikimedia.org", "m.media-amazon.com", "images-na.ssl-images-amazon.com", "images-eu.ssl-images-amazon.com",
         "i.ytimg.com", "img.youtube.com", "raw.githubusercontent.com", "user-images.githubusercontent.com",
         "avatars.githubusercontent.com", "i.redd.it", "pbs.twimg.com", "lh3.googleusercontent.com", "encrypted-tbn0.gstatic.com",
         "encrypted-tbn1.gstatic.com", "encrypted-tbn2.gstatic.com", "encrypted-tbn3.gstatic.com", "is1-ssl.mzstatic.com",
@@ -468,7 +462,11 @@ final class AgentPaneMediaDesk {
     private var askedOfSites = 0
 
     /// What is counted together. (A site has as many hosts as it likes.)
-    private nonisolated static func place(of url: URL) -> String? { isOpen(url) ? url.host()?.lowercased() : site(url) }
+    private nonisolated static func place(of url: URL) -> String? {
+        guard isOpen(url), let host = url.host()?.lowercased() else { return site(url) }
+        // (Wikimedia's two are one.)
+        return host == "thumb.wikimedia.org" ? "upload.wikimedia.org" : host
+    }
 
     private func hasRoom(for url: URL) -> Bool {
         let isOpen = Self.isOpen(url), address = url.absoluteString
@@ -510,7 +508,7 @@ final class AgentPaneMediaDesk {
     /// The addresses in the input's own fields for them, not those in a question that goes with them.
     static func fetched(by call: AgentChatToolCall) -> [URL] {
         fields(of: call).filter { ["url", "urls", "uri"].contains($0.key.lowercased()) }.values
-            .flatMap { ($0 as? String).map { [$0] } ?? $0 as? [String] ?? [] }.compactMap(webAddress)
+            .flatMap { ($0 as? String).map { [$0] } ?? $0 as? [String] ?? [] }.compactMap(AgentPaneMediaItem.webAddress)
     }
 
     private static func hasQuestion(_ call: AgentChatToolCall) -> Bool {
@@ -525,7 +523,7 @@ final class AgentPaneMediaDesk {
         return plain.matches(of: #/https?://[^\s"'<>()\[\]\\`]+/#.ignoresCase()).prefix(2000).compactMap { match in
             var address = match.output
             while let last = address.last, ".,;:!?*".contains(last) { address.removeLast() }
-            return webAddress(String(address))?.absoluteString
+            return AgentPaneMediaItem.webAddress(String(address))?.absoluteString
         }
     }
 
@@ -661,10 +659,48 @@ nonisolated enum AgentPaneMediaPlaces {
     static func chatFolders(_ roots: [URL], home: URL) -> [URL] {
         func real(_ url: URL) -> URL { url.standardizedFileURL.resolvingSymlinksInPath() }
         let home = real(home)
-        let own = Set(["Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music", "Library"].map { home.appendingPathComponent($0).path })
+        let own = Set(personsFolders.map { home.appendingPathComponent($0).path })
         return roots.filter { root in
             let root = real(root)
             return !ArtifactFiles.isInside(home, root) && root.path != "/" && !own.contains(root.path)
+        }
+    }
+
+    private static let personsFolders = ["Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music", "Library"]
+
+    /// In a folder macOS asks the person about, on another disk or only in iCloud. Nothing there is opened to find out.
+    /// Links are followed one at a time, so nothing behind one that leads there is looked at.
+    static func needsItsMac(_ path: String, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> Bool {
+        func real(_ path: String) -> String {
+            guard let found = realpath(path, nil) else { return path }
+            defer { free(found) }
+            return String(cString: found)
+        }
+        // (macOS tells big letters from small ones in no name.)
+        let places = Set([home.path, real(home.path)]).flatMap { home in personsFolders.map { (home + "/" + $0).lowercased() } } + ["/volumes"]
+        func isThere(_ path: String) -> Bool {
+            let path = path.precomposedStringWithCanonicalMapping.lowercased()
+            return places.contains { path == $0 || path.hasPrefix($0 + "/") }
+        }
+        return Set([path, path.removingPercentEncoding ?? path]).contains { spelling in
+            var left = spelling.split(separator: "/").map(String.init), at: [String] = [], links = 0
+            while !left.isEmpty {
+                let name = left.removeFirst()
+                if name == "." { continue }
+                if name == ".." {
+                    _ = at.popLast()
+                    continue
+                }
+                at.append(name)
+                let here = "/" + at.joined(separator: "/")
+                if isThere(here) { return true }
+                guard let end = try? FileManager.default.destinationOfSymbolicLink(atPath: here) else { continue }
+                links += 1
+                if links > 40 { return true }
+                if end.hasPrefix("/") { at = [] } else { at.removeLast() }
+                left = end.split(separator: "/").map(String.init) + left
+            }
+            return isFar(URL(fileURLWithPath: "/" + at.joined(separator: "/")))
         }
     }
 

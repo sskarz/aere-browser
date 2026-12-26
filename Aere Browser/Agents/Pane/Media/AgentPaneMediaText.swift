@@ -3,10 +3,11 @@
 //  Aere Browser
 //
 //  (Media in chats, 2026-12-25) The pictures, videos and sounds an answer names in Markdown, `![words](address)`, taken out
-//  of its blocks: each stands under the text it was written in, neighbours together. The parser itself is shared with the
-//  iPhone app and doesn't know them. docs/features/chat-media.md
+//  of its blocks: each stands under the text it was written in, neighbours together. The iPhone app finds them the same way, so there
+//  is nothing of the Mac app here. docs/features/chat-media.md
 //
 
+import AereAgentKit
 import Foundation
 
 /// One picture, video or sound of an answer or a step.
@@ -17,6 +18,36 @@ nonisolated struct AgentPaneMediaItem: Hashable, Sendable {
     var words: String
     /// The address it links to (`[![words](picture)](address)`).
     var link: String?
+
+    /// Bytes an agent handed over, by their file in the chat's own folder.
+    static let keptScheme = "aere-media:"
+
+    /// As far as its address tells (a web address without an ending is most likely a picture).
+    var kind: AgentMediaType.Kind {
+        if target.prefix(5).lowercased() == "data:" {
+            return AgentMediaType(mime: String(target.dropFirst(5).prefix { $0 != ";" && $0 != "," }))?.kind ?? .picture
+        }
+        let path = target.contains("://") ? URL(string: target)?.path ?? target : target
+        return AgentMediaType(fileName: path)?.kind ?? .picture
+    }
+
+    /// What the person reads for one that isn't shown.
+    var name: String {
+        if !words.isEmpty { return words }
+        if target.hasPrefix(Self.keptScheme) || target.prefix(5).lowercased() == "data:" { return "" }
+        let path = webAddress?.path ?? target
+        return ((path.removingPercentEncoding ?? path) as NSString).lastPathComponent
+    }
+
+    var webAddress: URL? { Self.webAddress(target) }
+
+    /// The https address (an http one is asked for over https); nil for anything else.
+    static func webAddress(_ target: String) -> URL? {
+        guard let url = URL(string: target), let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http", url.host()?.isEmpty == false else { return nil }
+        guard scheme == "http", url.port == nil, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        parts.scheme = "https"
+        return parts.url ?? url
+    }
 }
 
 nonisolated enum AgentPaneMediaText {
@@ -114,6 +145,35 @@ nonisolated enum AgentPaneMediaText {
         }
         guard !items.isEmpty else { return (text, []) }
         return (String(out).trimmingCharacters(in: .whitespacesAndNewlines), items)
+    }
+
+    /// An answer as the person copies or shares it: a picture that only its chat has an address for is left as its words.
+    static func shared(_ text: String) -> String {
+        guard text.contains("![") else { return text }
+        let all = Array(text)
+        var out: [Character] = []
+        var misses = 0, i = 0
+        while i < all.count {
+            if all[i] == "\\", i + 1 < all.count { out += all[i...i + 1]; i += 2; continue }
+            if all[i] == "`" {
+                let run = all[i...].prefix { $0 == "`" }.count, end = closingTicks(all, from: i + run, run: run) ?? i + run
+                out += all[i..<end]
+                i = end
+                continue
+            }
+            if misses < 8, all[i] == "!", i + 1 < all.count, all[i + 1] == "[" {
+                if let found = picture(all, at: i) {
+                    let isOwn = found.item.target.hasPrefix(AgentPaneMediaItem.keptScheme) || found.item.target.prefix(5).lowercased() == "data:"
+                    out += isOwn ? Array(found.item.words) : Array(all[i..<found.end])
+                    i = found.end
+                    continue
+                }
+                misses += 1
+            }
+            out.append(all[i])
+            i += 1
+        }
+        return String(out).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private static func closingTicks(_ all: [Character], from start: Int, run: Int) -> Int? {

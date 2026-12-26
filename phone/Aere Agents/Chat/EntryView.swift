@@ -17,6 +17,8 @@ struct EntryView: View {
     let chat: UUID
     @Environment(AppModel.self) private var app
 
+    private var media: ChatMedia { ChatMedia(link: link, chat: chat) }
+
     var body: some View {
         switch entry.kind {
         case "user":
@@ -26,10 +28,15 @@ struct EntryView: View {
                     BlocksView(text: entry.text) { app.acts(for: entry.text) }
                 }
             } else {
-                Bubble(text: entry.text, note: ([entry.context].compactMap { $0 } + (entry.files ?? [])).joined(separator: ", "))
+                let sent = media.isShown ? entry.media ?? [] : []
+                let note = ([entry.context].compactMap { $0 } + PhoneText.files(of: entry, showsMedia: media.isShown)).joined(separator: ", ")
+                VStack(alignment: .trailing, spacing: 8) {
+                    if !sent.isEmpty { MediaView(names: sent.map(PhoneMediaName.init), from: media, isTrailing: true).padding(.leading, 50) }
+                    if sent.isEmpty || !entry.text.isEmpty || !note.isEmpty { Bubble(text: entry.text, note: note) }
+                }
             }
-        case "agent": BlocksView(text: entry.text, isStreaming: entry.isStreaming ?? false) { app.acts(for: entry.text) }
-        case "activity": ActivityView(entry: entry)
+        case "agent": BlocksView(text: entry.text, isStreaming: entry.isStreaming ?? false, media: media) { app.acts(for: entry.text) }
+        case "activity": ActivityView(entry: entry, media: media)
         case "card":
             if let card = RemoteCard(entry) { CardView(card: card, words: entry.text, link: link, project: project, chat: chat) } else { NoticeView(text: entry.text) }
         // A notice, and anything a newer Aere adds: its words.
@@ -107,6 +114,7 @@ struct NoticeView: View {
 /// The steps in one line; a press shows each.
 private struct ActivityView: View {
     let entry: RemoteEntry
+    let media: ChatMedia
     @State private var isOpen = false
 
     private var tools: [RemoteTool] { entry.activity?.tools ?? [] }
@@ -134,7 +142,7 @@ private struct ActivityView: View {
             if isOpen {
                 VStack(alignment: .leading, spacing: 9) {
                     if let dropped = entry.activity?.dropped, dropped > 0 { Text("\(dropped) earlier steps are on the Mac") }
-                    ForEach(tools) { StepView(tool: $0) }
+                    ForEach(tools) { StepView(tool: $0, media: media) }
                 }
                 .padding(.leading, 12)
                 .overlay(alignment: .leading) { Rectangle().fill(Color.line).frame(width: 2) }
@@ -147,6 +155,7 @@ private struct ActivityView: View {
 
 private struct StepView: View {
     let tool: RemoteTool
+    let media: ChatMedia
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -162,6 +171,7 @@ private struct StepView: View {
                     .frame(maxWidth: .infinity, alignment: .leading).padding(11).background(Color.codeBack, in: .rect(cornerRadius: 11))
                     .accessibilityLabel("It printed: \(output)")
             }
+            if media.isShown, let made = tool.media, !made.isEmpty { MediaView(names: made.map(PhoneMediaName.init), from: media) }
         }
     }
 }
