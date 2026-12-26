@@ -1,0 +1,135 @@
+//
+//  RemoteArtifact.swift
+//  AereAgentKit
+//
+//  (iPhone, 2026-12-25) What an agent made, a page, doc, diagram or image, on its way to a phone that opens it (docs/features/artifacts.md,
+//  "On the iPhone"). A chat's card only names it. The phone asks what it is, and then for each file its view loads, in parts, as for a
+//  chat's pictures (RemoteMedia.swift). That Mac gives the files as its own view gets them, and both views are held to `ArtifactRules`.
+//
+
+import Foundation
+
+nonisolated public struct RemoteArtifactAsk: Codable, Equatable, Sendable {
+    public struct Part: Codable, Equatable, Sendable {
+        public var version: Int
+        /// As its page names it, or one of Aere's own (`ArtifactRules`).
+        public var file: String
+        /// The first byte that is wanted.
+        public var from: Int
+        public init(version: Int, file: String, from: Int = 0) {
+            self.version = version
+            self.file = file
+            self.from = from
+        }
+    }
+    public var artifact: UUID
+    /// Nil: what it is.
+    public var part: Part?
+
+    public init(_ artifact: UUID, part: Part? = nil) {
+        self.artifact = artifact
+        self.part = part
+    }
+}
+
+nonisolated public struct RemoteArtifact: Codable, Equatable, Sendable {
+    public enum State: String, Codable, Sendable {
+        case here
+        /// The person deleted it. It may come back: there is an Undo.
+        case gone
+        /// This chat names no such artifact, or it has no such file.
+        case missing
+        /// The chat is only being opened there: ask again.
+        case later
+    }
+
+    public struct Part: Codable, Equatable, Sendable {
+        public var from: Int
+        /// Of the whole file.
+        public var total: Int
+        /// "text/html"
+        public var type: String
+        public var data: Data
+        public init(from: Int, total: Int, type: String, data: Data) {
+            self.from = from
+            self.total = total
+            self.type = type
+            self.data = data
+        }
+    }
+
+    public var state: State
+    public var title: String?
+    /// "page", "doc", "diagram" or "image".
+    public var kind: String?
+    /// The newest.
+    public var version: Int?
+    /// The file that shows it: its own page, or the one Aere writes for the other kinds.
+    public var view: String?
+    /// The agent's own file ("doc.md").
+    public var file: String?
+    /// That one is all there is to it.
+    public var isAlone: Bool?
+    /// A small one of it, once that Mac has drawn it.
+    public var picture: Data?
+    public var part: Part?
+
+    public init(_ state: State) { self.state = state }
+}
+
+/// What agents make is untrusted. These rules hold for every view of it, on the Mac and on a phone: only its own files and a few libraries, and
+/// nothing of what is in it goes anywhere.
+nonisolated public enum ArtifactRules {
+    public static let scheme = "aere-artifact"
+    /// The host of Aere's own stylesheet for pages (`aere-artifact://kit/notebook.css`).
+    public static let kit = "kit"
+    public static let kitFile = "notebook.css"
+    /// A phone asks for that one by this name. Agents can't store files that begin with a dot.
+    public static let kitName = ".aere-kit.css"
+    public static let mermaidFile = ".aere-mermaid.js"
+    /// The sites a page may load libraries and fonts from.
+    public static let libraries = ["cdn.jsdelivr.net", "unpkg.com", "cdnjs.cloudflare.com", "fonts.googleapis.com", "fonts.gstatic.com"]
+
+    public static let csp = "default-src 'none'; "
+        + "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com; "
+        + "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net aere-artifact://kit; "
+        + "font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' data: blob:; "
+        + "connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'"
+
+    /// The same sites for WebKit's content rules, which hold also where the CSP has no say.
+    public static let siteRules: String = {
+        let blocked = ["^https?:", "^wss?:"].map { #"{"trigger":{"url-filter":"\#($0)"},"action":{"type":"block"}}"# }
+        let open = libraries.map { #"{"trigger":{"url-filter":"^https://\#($0.replacingOccurrences(of: ".", with: #"\\."#))/"},"action":{"type":"ignore-previous-rules"}}"# }
+        return "[" + (blocked + open).joined(separator: ",") + "]"
+    }()
+
+    /// Runs before a page's own scripts, in every frame: the CSP says nothing about these.
+    public static let script = "for (const n of ['RTCPeerConnection','webkitRTCPeerConnection','WebTransport']) { try { delete window[n] } catch {} }"
+
+    /// The host of one version, "3f2c…-v4": each is an origin of its own.
+    public static func host(_ artifact: UUID, version: Int) -> String { "\(artifact.uuidString.lowercased())-v\(version)" }
+
+    public static func url(_ artifact: UUID, version: Int, file: String) -> URL? {
+        URL(string: "\(scheme)://\(host(artifact, version: version))/\(file.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? file)")
+    }
+
+    /// Goes with every file.
+    public static func headers(type: String, bytes: Int) -> [String: String] {
+        ["Content-Type": type + (type.hasPrefix("text/") || type == "image/svg+xml" ? "; charset=utf-8" : ""),
+         "Content-Length": String(bytes),
+         "Content-Security-Policy": csp,
+         "X-Content-Type-Options": "nosniff",
+         "X-DNS-Prefetch-Control": "off",
+         "Permissions-Policy": "camera=(), microphone=(), geolocation=(), display-capture=()",
+         "Cache-Control": "no-store"]
+    }
+
+    /// The links that may leave the view, once the person said so.
+    public static func opensOutside(_ url: URL) -> Bool {
+        switch url.scheme?.lowercased() {
+        case "http", "https": url.host?.isEmpty == false
+        case "mailto": true
+        default: false
+        }
+    }
+}

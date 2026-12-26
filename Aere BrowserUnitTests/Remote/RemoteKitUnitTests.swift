@@ -25,6 +25,8 @@ final class RemoteWireUnitTests: XCTestCase {
             .changeNote(id: "10", .delete(owner: project, file: "units.md")), .changeNote(id: "11", .putBack(owner: project, file: "units.md")), .changeNote(id: "12", .remember(false)),
             .newChat(id: "13", chat: chat, folder: nil, agent: "codex", text: "Go on", setup: RemoteChatSetup(goesOnFrom: UUID())),
             .project(id: "5", .add(folder: "~/code/app", name: nil, agent: "codex")), .project(id: "6", .rename(project: project, name: "Site")), .project(id: "7", .remove(project: project)),
+            .send(id: "8", project: project, chat: chat, text: "Look", files: [chat, project]),
+            .file(id: "9", RemoteFilePart(file: chat, name: "a b.jpg", total: 5, from: 2, data: Data([0, 10, 255]))),
         ]
         for request in requests {
             let line = RemoteWire.line(request)
@@ -38,7 +40,7 @@ final class RemoteWireUnitTests: XCTestCase {
         let sent = RemoteNumbered(n: 7, event: .chat(RemoteChat(id: chat, project: project, revision: 1, state: state,
                                                                  entries: [RemoteEntry(id: 1, kind: "user", text: "é 👩‍👩‍👧")])))
         XCTAssertEqual(RemoteWire.read(RemoteNumbered.self, from: RemoteWire.line(sent)), sent)
-        for event in [RemoteEvent.browse(id: "s", chat: chat, agent: "Claude Code", step: "{\"tool\":\"tabs\"}"), .stopBrowsing(id: "s"), .browsingDone(chat: chat), .browsingOpen(chats: [chat]),
+        for event in [RemoteEvent.browse(id: "s", chat: chat, agent: "Claude Code", step: "{\"tool\":\"tabs\"}"), .stopBrowsing(id: "s"), .browsingDone(chat: chat), .browsingOpen(chats: [chat]), .file(id: "9", RemoteFileState(have: 5)), .file(id: "9", RemoteFileState(have: 0, problem: "Full")),
                       .notes(RemoteNotes(isOn: true, groups: [.init(id: project, name: "Work", notes: [RemoteNote(file: "units.md", name: "Units", line: "Metric.", by: "Saved by Codex", changed: Date(timeIntervalSince1970: 1_798_000_000))])])),
                       .note(id: "8", text: nil), .note(id: "8", text: "Metric.")] {
             let sent = RemoteNumbered(n: 8, event: event)

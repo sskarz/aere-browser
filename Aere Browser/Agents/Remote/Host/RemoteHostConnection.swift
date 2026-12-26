@@ -46,7 +46,10 @@ final class RemoteHostConnection {
     /// What this phone was told can be picked, by agent and by chat.
     private var saidOptions: [String: [AgentChatConfigOption]] = [:]
     private var saidComing: Set<String> = []
-    /// Pictures it asked for that are on their way.
+    private var saidCommands: [String: RemoteHostCommands.Source] = [:]
+    /// What it asked about, for each chat it looks at.
+    private var artifacts: [UUID: Set<UUID>] = [:]
+    /// Pictures and artifacts it asked for that are on their way.
     private var lookings = 0
     /// A phone asks for up to 14 at once, those pressed aside, and leaves some behind when it goes to another chat.
     static let maxLookings = 32
@@ -136,6 +139,12 @@ final class RemoteHostConnection {
                 let folders = await RemoteHostProjects.folders(path)
                 self?.send(.folders(id: id, folders))
             }
+        case .projectSettings(let id, let project):
+            guard isPhone, id.count <= 100 else { return }
+            Task { @MainActor [weak self] in
+                let settings = await RemoteHostProjectSettings.look(at: project)
+                self?.send(.projectSettings(id: id, settings))
+            }
         case .media(let id, let key, let ask):
             guard isPhone, id.count <= 100 else { return }
             guard watched.contains(key), lookings < Self.maxLookings else { return send(.media(id: id, RemoteMedia(.offline))) }
@@ -145,6 +154,22 @@ final class RemoteHostConnection {
                 self?.lookings -= 1
                 self?.send(.media(id: id, media))
             }
+        case .artifact(let id, let key, let ask):
+            guard isPhone, id.count <= 100 else { return }
+            guard watched.contains(key), lookings < Self.maxLookings else { return send(.artifact(id: id, RemoteArtifact(.later))) }
+            lookings += 1
+            Task { @MainActor [weak self] in
+                let artifact = await RemoteHostArtifacts.answer(ask, in: key) {
+                    // It hears of changes to those that the chat names.
+                    if let self, watched.contains(key) { artifacts[key, default: []].insert(ask.artifact) }
+                }
+                guard let self else { return }
+                lookings -= 1
+                send(.artifact(id: id, artifact))
+            }
+        case .file(let id, let part):
+            guard isPhone, id.count <= 100, let device, host?.isStillAllowed(device) == true else { return }
+            send(.file(id: id, RemoteHostFiles.shared.take(part, from: device)))
         case .usage:
             guard isPhone else { return }
             askedForUsage = Date()
@@ -165,8 +190,10 @@ final class RemoteHostConnection {
             host?.watch(key, from: have, on: self)
         case .unwatch(let key):
             watched.remove(key)
+            artifacts[key] = nil
             ends[key] = nil
             saidOptions[key.uuidString] = nil
+            saidCommands[key.uuidString] = nil
             saidUsage[key.uuidString] = nil
             host?.followStreams()
         case .seen(let key):
@@ -198,9 +225,9 @@ final class RemoteHostConnection {
             guard let device, let host else { return }
             // After what came before it: the chat may only be about to start.
             carryOut(request, id, after: [host.work[device], host.picks[key]]) { host.picks[key] = $0 }
-        case .send, .answer, .card, .move, .register, .project, .newChat, .edit, .alerts, .tryAlert, .changeNote:
+        case .send, .answer, .card, .move, .register, .project, .newChat, .edit, .queue, .alerts, .tryAlert, .changeNote:
             guard let id = request.pressID, let device, let host else { return }
-            let pick: Task<Void, Never>? = if case .send(_, _, let chat?, _) = request { host.picks[chat] } else { nil }
+            let pick: Task<Void, Never>? = if case .send(_, _, let chat?, _, _) = request { host.picks[chat] } else { nil }
             carryOut(request, id, after: [host.work[device], pick]) { host.work[device] = $0 }
         }
     }
@@ -302,6 +329,11 @@ final class RemoteHostConnection {
     }
 
     func watches(_ key: UUID) -> Bool { watched.contains(key) }
+    /// Nil: any of them.
+    func artifactChanged(_ id: UUID?) {
+        for one in Set(artifacts.values.joined()) where id == nil || one == id { send(.artifactChanged(one)) }
+    }
+
     func startWatching(_ key: UUID) {
         watched.insert(key)
         sayOptions(of: key)
@@ -321,6 +353,7 @@ final class RemoteHostConnection {
         // Asleep: nothing until it is awake.
         guard case .live(let chat) = RemoteHostChats.find(key) else { return say([], of: "", in: key) }
         say(chat.shownOptions, of: chat.choice.kind.rawValue, in: key)
+        say(RemoteHostCommands.Source(kind: chat.choice.kind, sent: chat.commands, found: chat.watchedSkills), in: key)
     }
 
     /// And for the next chat with each agent that is ready here.
@@ -329,7 +362,15 @@ final class RemoteHostConnection {
         for agent in RemoteHostProjects.agents ?? [] {
             guard let kind = AgentPaneAgentKind(rawValue: agent.kind) else { continue }
             say(AgentPaneOptionsMemory.predicted(for: kind), of: agent.kind, in: nil, isComing: RemoteHostOptions.asking.contains(kind))
+            say(RemoteHostCommands.Source(kind: kind, sent: AgentPaneCommandsMemory.last(for: kind)), in: nil)
         }
+    }
+
+    private func say(_ commands: RemoteHostCommands.Source, in chat: UUID?) {
+        let key = chat?.uuidString ?? commands.kind.rawValue
+        guard commands != saidCommands[key] else { return }
+        saidCommands[key] = commands
+        send(.commands(RemoteAgentCommands(agent: commands.kind.rawValue, chat: chat, commands: commands.wire)))
     }
 
     private func say(_ options: [AgentChatConfigOption], of agent: String, in chat: UUID?, isComing: Bool = false) {

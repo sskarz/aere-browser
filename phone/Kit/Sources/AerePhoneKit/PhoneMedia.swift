@@ -181,6 +181,14 @@ public final class PhoneMediaItem {
     /// How large it is, said with the chat.
     func take(_ size: CGSize) { if self.size == nil, state == .looking { self.size = size } }
 
+    /// The person sent it from here a moment ago.
+    func has(_ picture: Data?, size: CGSize?) {
+        if let size { take(size) }
+        guard self.picture == nil, let picture else { return }
+        version += 1
+        self.picture = picture
+    }
+
     // MARK: Its picture
 
     /// About to be seen at `place`, or no longer.
@@ -353,7 +361,7 @@ public final class PhoneMedia {
     private weak var link: PhoneLink?
     private var files: [PhoneMediaItem] = []
     /// A few are asked for at once, so that what is said comes through. The one asked last goes first: it is nearest to the reader.
-    private final class Lane {
+    @MainActor final class Lane {
         var places: Int
         var waiting: [CheckedContinuation<Void, Never>] = []
         init(_ places: Int) { self.places = places }

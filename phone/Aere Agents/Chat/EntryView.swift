@@ -82,6 +82,8 @@ struct FromEarlier: View {
 struct Bubble: View {
     let text: String
     var note = ""
+    /// What holding it offers. Nil or empty: what every message does.
+    var acts: (() -> [HoldAct])?
     @Environment(AppModel.self) private var app
 
     var body: some View {
@@ -93,7 +95,10 @@ struct Bubble: View {
         .padding(.vertical, 11)
         .foregroundStyle(Color.card)
         .background(Color.ink, in: shape)
-        .holds { app.acts(for: text) }
+        .holds {
+            let own = acts?() ?? []
+            return own.isEmpty ? app.acts(for: text) : own
+        }
         .padding(.leading, 50)
         .frame(maxWidth: .infinity, alignment: .trailing)
     }

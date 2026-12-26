@@ -30,9 +30,18 @@ enum RemoteHostChats {
                 var thread = RemoteOut.thread(row)
                 if let chat = ProjectSpaces.allChats.first(where: { $0.projectKey == thread.id }) { sayProblem(of: chat, in: &thread) }
                 return thread
-            })
+            }, threadModels: threadModels(in: project.id), isMuted: ProjectSpaces.isMuted(project.id) ? true : nil)
         }, opensPorts: true, agents: RemoteHostProjects.agents ?? [], looksForAgents: RemoteHostProjects.agents == nil ? true : nil,
-           about: RemoteDirectCenter.shared.about, chats: plain(), takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true)
+           about: RemoteDirectCenter.shared.about, chats: plain(), takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true, startsThreads: true, makesProjects: true, changesProjects: true, showsArtifacts: true)
+    }
+
+    /// As the New thread card here would start one with each agent that is ready.
+    private static func threadModels(in project: UUID) -> [String: String]? {
+        let all = (RemoteHostProjects.agents ?? []).compactMap { agent -> (String, String)? in
+            guard let kind = AgentPaneAgentKind(rawValue: agent.kind), let option = AgentPaneOptionsMemory.last(for: kind).first(where: \.isModel) else { return nil }
+            return ProjectModels.model(for: .thread, kind, in: project, from: option).map { (agent.kind, $0) }
+        }
+        return all.isEmpty ? nil : Dictionary(all) { $1 }
     }
 
     /// Another Mac shows the first few and has the rest behind "Show more"; to it about 40 KB with every change. A phone gets only what changed
@@ -131,6 +140,7 @@ enum RemoteHostChats {
         case .live(let chat):
             // While its agent brings back what was said, only that it is being opened: all of it follows at once (`RemoteHost.refresh`).
             let isComingBack = chat.projectSpaceID == nil && chat.resume != nil && !chat.hasBeenReady && chat.phase == .starting
+            if chat.hasBeenReady { RemoteHostProjects.isLive(key) }
             return RemoteChat(id: key, project: chat.projectSpaceID ?? RemoteWire.noProject, revision: 1, state: state(of: chat), entries: isComingBack ? [] : chat.entries.map { RemoteOut.entry(said($0, in: chat)) },
                               isCut: chat.droppedEntries > 0).fitted()
         case .saved(let record):
@@ -170,7 +180,7 @@ enum RemoteHostChats {
         let status = ProjectSpaces.status(of: chat)
         let started = chat.turnStartedAt
         let waiting = chat.personQueue.items.map(\.text) + chat.queuedMessages.filter { AgentPaneChat.isThePersons($0.from) }.map(\.text)
-            + chat.unsentFromAfar
+            + chat.unsentFromAfar.map(\.text)
         var closed: String?
         // A message starts it again (`RemoteHostActions.write`), as long as its agent is there.
         if case .failed(let why) = chat.phase, ProjectSpaces.controller(of: chat)?.canOpen(chat.choice.kind) != true { closed = why }
@@ -181,8 +191,14 @@ enum RemoteHostChats {
                                     waiting: waiting,
                                     ask: chat.pendingPermission.map { RemoteOut.ask($0, holdsTurn: !chat.localQuestions.contains($0.id)) },
                                     asksMore: max(0, chat.permissionQueue.count - 1), closed: closed)
+        let held = chat.personQueue.items.map { item in
+            item.state == .held && RemoteHostEdits.changesQueue(of: chat)
+                ? RemoteHeld(id: item.id, hasMore: item.files.isEmpty && item.context.isEmpty ? nil : true, files: item.files.isEmpty ? nil : item.files.map(\.id)) : nil
+        }
+        if held.contains(where: { $0 != nil }) { state.held = held + Array(repeating: nil, count: waiting.count - held.count) }
         if chat.hasUnseenFinish || chat.turnProblem != nil { state.isUnseen = true }
         if chat.lastTurnWentWell { state.wentWell = true }
+        state.steps = RemoteStep.all(chat.plan)
         if let folder = chat.workplace.folder, !AereProjects.isScratchFolder(folder), !AereProjects.isThreadScratch(folder) {
             state.folder = RemoteFolderLook.short(folder.path, home: RemoteHostProjects.home)
             if chat.workplace.mode == .ownCopy { state.isOwnCopy = true }

@@ -13,6 +13,8 @@ import SwiftUI
 
 /// What the card asks.
 enum Setup: Hashable {
+    /// What goes with the message.
+    case add
     /// Which agent, and how it works.
     case who
     case mac, folder
@@ -22,6 +24,10 @@ enum Setup: Hashable {
     case again
     /// How full a chat is, and what is left of its agent's plan.
     case usage
+    /// What "/" offers.
+    case commands
+    /// The agent's own to-do list.
+    case steps
 }
 
 extension RemoteOption {
@@ -42,6 +48,23 @@ extension RemoteOption {
 }
 
 // MARK: - In the box
+
+/// What goes with the message. It turns into a cross while its card is open.
+struct AddButton: View {
+    @Binding var setup: Setup?
+    let height: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    var body: some View {
+        Button { setup = setup == .add ? nil : .add } label: {
+            PenMark(.plus, side: 20, weight: 2.6).rotationEffect(.degrees(setup == .add ? 45 : 0)).frame(width: 48, height: height).contentShape(.rect)
+                .animation(Feel.quiet.moving(isCalm), value: setup == .add)
+        }
+        .buttonStyle(.press)
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        .accessibilityLabel("Add")
+    }
+}
 
 /// Who does it and how: the model with how much it thinks, and what it may do by itself.
 struct SetupChips<Mark: View>: View {
@@ -197,6 +220,8 @@ struct SetupCard: View {
     let link: PhoneLink?
     /// Nil: the next new chat.
     var chat: UUID?
+    /// The one it stands on.
+    let box: MessageBox
     /// How high it can be: never more than `most`.
     let room: CGFloat
     static let most: CGFloat = 380
@@ -226,10 +251,16 @@ struct SetupCard: View {
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     /// Who the card is about when it isn't the chat's own agent: whoever gets a new chat, or this one's next message.
-    private var to: Addressee? { chat == nil ? app.addressee : app.nextAgent(of: chat) }
-    private var options: [RemoteOption] { chat.flatMap { app.nextAgent(of: $0) == nil ? link?.options(in: $0) ?? [] : nil } ?? app.options(of: to) }
+    private var to: Addressee? { chat == nil ? app.addressee(in: box) : app.nextAgent(of: chat) }
+    private var options: [RemoteOption] { chat.flatMap { app.nextAgent(of: $0) == nil ? link?.options(in: $0) ?? [] : nil } ?? (chat == nil ? app.options(in: box) : app.options(of: to)) }
     private var wanted: String { words.trimmingCharacters(in: .whitespaces) }
     private func isWanted(_ name: String) -> Bool { wanted.isEmpty || name.localizedStandardContains(wanted) }
+
+    /// A long list of steps opens at the one that is worked on.
+    private var start: UnitPoint? {
+        guard asks == .steps, let chat, let steps = link?.chats[chat]?.state.steps, steps.count > 1, let now = steps.firstIndex(where: { $0.state != RemoteStep.done }) else { return nil }
+        return UnitPoint(x: 0, y: Double(now) / Double(steps.count - 1))
+    }
 
     var body: some View {
         let away: CGFloat = isCalm ? 0 : isGoingBack ? -50 : 50
@@ -244,6 +275,7 @@ struct SetupCard: View {
                         .padding(7)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [deep] new in if deep == self.deep { tall = new } }
                 }
+                .defaultScrollAnchor(start)
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollDismissesKeyboard(.interactively)
                 .id(deep)
@@ -281,7 +313,8 @@ struct SetupCard: View {
         }
         // Asked again when that Mac is back.
         .task(id: "\(link?.isOn == true) \(folderOnScreen ?? "")") { if asks == .folder { await look(in: folderOnScreen) } }
-        .accessibilityAddTraits(.isModal)
+        // (The words that look for a command are written in the box.)
+        .accessibilityAddTraits(asks == .commands ? [] : .isModal)
         .accessibilityAction(.escape) { if deep.isEmpty { setup = nil } else { back() } }
     }
 
@@ -373,11 +406,14 @@ struct SetupCard: View {
         case .folder(let path, _)?: folders(in: path)
         case nil:
             switch asks {
+            case .add: add
             case .who: who
             case .mac: macs
             case .folder: places
             case .own: own
             case .usage: if let link, let chat { UsageOfChat(link: link, chat: chat) }
+            case .commands: commands
+            case .steps: if let link, let chat { StepsOfChat(steps: link.chats[chat]?.state.steps ?? []) }
             case .again:
                 row("New chat here", isPicked: false) { PenMark(.write, side: 21) } action: {
                     setup = nil
@@ -387,10 +423,56 @@ struct SetupCard: View {
         }
     }
 
+    // MARK: What goes along
+
+    private var nextKind: String? { if case .agent(_, let kind)? = app.nextAgent(of: chat) { kind } else { nil } }
+
+    @ViewBuilder private var add: some View {
+        // (In a new one its chip is beside the button.)
+        let next = app.nextAgent(of: chat)
+        if let chat, let link, !options.isEmpty || next != nil || link.mayGoOn(from: chat), let agent = nextKind ?? link.chats[chat]?.state.agent ?? link.thread(chat)?.agent {
+            Button { setup = .who } label: { deeper(options.first { $0.kind == "model" }?.choice.map { RemoteOption.short($0.name) } ?? (next == nil ? link.chats[chat]?.state.agentName ?? agent : app.name(of: next))) { AgentMark(kind: agent, side: 22) } }
+                .buttonStyle(.pressRow)
+                .disabled(!link.isOn)
+        }
+        if link?.takesFiles == true {
+            ForEach(FileSource.all, id: \.self) { source in
+                row(source.name, isPicked: false) { PenMark(source.icon, side: 21) } action: {
+                    setup = nil
+                    app.pickFiles(from: source, for: box)
+                }
+            }
+            .disabled(app.room(in: box) == 0)
+        }
+        if !app.offeredCommands(in: box).isEmpty {
+            // (A command is the beginning of a message.)
+            let words = app.words(in: box)
+            row("Commands", isPicked: false) { PenMark(.slash, side: 21) } action: {
+                if words.isEmpty { app.setWords("/", in: box) }
+                setup = .commands
+            }
+            .disabled(!words.isEmpty && PhoneCommands.query(words) == nil)
+        }
+    }
+
+    // MARK: "/"
+
+    private var commands: some View {
+        let found = PhoneCommands.found(PhoneCommands.query(app.words(in: box)) ?? "", in: app.offeredCommands(in: box))
+        return LazyVStack(alignment: .leading, spacing: 0) {
+            ForEach(found) { command in
+                row("/" + command.name, note: command.inNewChat == true ? "In a new chat" : nil, below: command.line.isEmpty ? command.hint : command.line, isPicked: false) { EmptyView() } action: {
+                    app.take(command, in: box) { setup = $0 }
+                }
+            }
+            if found.isEmpty { nothing("Nothing by that name") }
+        }
+    }
+
     // MARK: Who, and how
 
     @ViewBuilder private var who: some View {
-        let all = everyone(for: chat), options = options, looks = app.looksForOptions(of: to), hasAgents = all.contains { if case .agent = $0 { true } else { false } }
+        let all = everyone(for: chat), options = options, looks = box != .newProject && app.looksForOptions(of: to), hasAgents = all.contains { if case .agent = $0 { true } else { false } }
         if all.count > 1 || options.isEmpty {
             // Agents beside each other, projects (an older Aere there) and very large letters below each other.
             if hasAgents {
@@ -421,9 +503,12 @@ struct SetupCard: View {
 
     /// Whoever can be picked. For a chat that runs only while another one can take it over, or was picked to.
     private func everyone(for chat: UUID?) -> [Addressee] {
-        guard let chat else { return app.addressedMac.map { app.addressees(on: $0) } ?? [] }
-        guard let link, link.mayGoOn(from: chat) || app.nextAgent(of: chat) != nil else { return [] }
-        return app.addressees(on: link)
+        guard let link else { return [] }
+        guard let chat else { return box == .new || box == .newProject ? app.addressees(on: link) : app.addressees(in: box) }
+        guard link.couldGoOn(from: chat) || app.nextAgent(of: chat) != nil else { return [] }
+        // Its own is missing there while it is signed out, and it can be picked again after another one.
+        let all = app.addressees(on: link)
+        return ownAgent.map { all.contains($0) ? all : [$0] + all } ?? all
     }
 
     /// The agent of a chat that runs.
@@ -444,7 +529,7 @@ struct SetupCard: View {
 
     private func pick(_ value: String, for option: RemoteOption) {
         guard value != option.value else { return }
-        if let chat, to == nil { link?.pick(value, for: option.id, in: chat) } else { app.pick(value, for: option.id, of: to) }
+        if let chat, to == nil { link?.pick(value, for: option.id, in: chat) } else { app.pick(value, for: option.id, of: chat == nil ? nil : to, in: box) }
     }
 
     private func tile(_ to: Addressee) -> some View {
@@ -477,8 +562,8 @@ struct SetupCard: View {
         if let chat {
             if to != ownAgent, !app.knowsWhereItGoes { return asked = to }
             withAnimation(.fade) { app.hand(chat, to: to == ownAgent ? nil : to) }
-        } else { withAnimation(.fade) { app.address(to) } }
-        if app.options(of: to).isEmpty, !app.looksForOptions(of: to), !app.isSignedOut(to) { close() }
+        } else { withAnimation(.fade) { app.address(to, in: box) } }
+        if box == .newProject || (app.options(of: to).isEmpty && !app.looksForOptions(of: to) && !app.isSignedOut(to)) { close() }
     }
 
     /// An option with many choices: its page.
@@ -519,9 +604,9 @@ struct SetupCard: View {
     // MARK: Where
 
     private var macs: some View {
-        ForEach(app.shown.links) { link in
-            row(link.name, note: app.isWithoutAgents(link) ? "No agent signed in" : link.isOn ? nil : link.trouble == nil ? "Connecting" : "Away", isPicked: app.addressedMac?.id == link.id) { MacMark(link: link, side: 26, hasLamp: false) } action: {
-                app.address(link)
+        ForEach(app.shown.links.filter { box != .newProject || $0.makesProjects }) { link in
+            row(link.name, note: app.isWithoutAgents(link) ? "No agent signed in" : link.isOn ? nil : link.trouble == nil ? "Connecting" : "Away", isPicked: app.addressedMac(in: box)?.id == link.id) { MacMark(link: link, side: 26, hasLamp: false) } action: {
+                app.address(link, in: box)
                 close()
             }
             .disabled(app.addressees(on: link).isEmpty)
@@ -542,10 +627,10 @@ struct SetupCard: View {
     @ViewBuilder private var places: some View {
         let start = looks[""] ?? nil, recent = start?.recent ?? []
         if wanted.isEmpty {
-            if hadFolder ?? (app.folder != nil) { row("No folder", isPicked: false) { PenMark(.none, side: 21) } action: { take(nil) } }
+            if hadFolder ?? (app.folder(in: box) != nil) { row("No folder", isPicked: false) { PenMark(.none, side: 21) } action: { take(nil) } }
             if recent.isEmpty { folders(in: nil) } else {
                 ForEach(recent.prefix(6)) { folder in
-                    row(folder.name, isPicked: app.folder?.path == folder.path) { PenMark(.folder, side: 21) } action: { take(folder) }
+                    row(folder.name, isPicked: app.folder(in: box)?.path == folder.path) { PenMark(.folder, side: 21) } action: { take(folder) }
                 }
                 if let link {
                     Button { go(.folder(path: nil, name: link.name)) } label: { deeper(link.name) { MacMark(link: link, side: 26, hasLamp: false) } }.buttonStyle(.pressRow)
@@ -553,7 +638,7 @@ struct SetupCard: View {
             }
         } else {
             let known = recent + (start?.folders ?? []).filter { folder in !recent.contains { $0.path == folder.path } }, hits = known.filter { isWanted($0.name) }
-            ForEach(hits) { folder in row(folder.name, isPicked: app.folder?.path == folder.path) { PenMark(.folder, side: 21) } action: { take(folder) } }
+            ForEach(hits) { folder in row(folder.name, isPicked: app.folder(in: box)?.path == folder.path) { PenMark(.folder, side: 21) } action: { take(folder) } }
             if start == nil { folders(in: nil) } else if hits.isEmpty { nothing("Nothing found") }
         }
     }
@@ -600,8 +685,8 @@ struct SetupCard: View {
     }
 
     private func take(_ folder: RemoteFolders.Folder?) {
-        hadFolder = hadFolder ?? (app.folder != nil)
-        if let link { app.take(folder, on: link.id) }
+        hadFolder = hadFolder ?? (app.folder(in: box) != nil)
+        if let link { app.take(folder, on: link.id, in: box) }
         Keyboard.putAway()
         close()
     }
@@ -755,8 +840,8 @@ struct ModeLine: View {
 
 extension View {
     /// The card over a message box. It grows out of where it was pressed.
-    func setupCard(_ setup: Binding<Setup?>, link: PhoneLink?, chat: UUID? = nil, isBelowTitle: Bool = false) -> some View {
-        modifier(WithSetupCard(setup: setup, link: link, chat: chat, isBelowTitle: isBelowTitle))
+    func setupCard(_ setup: Binding<Setup?>, link: PhoneLink?, chat: UUID? = nil, box: MessageBox = .new, isBelowTitle: Bool = false) -> some View {
+        modifier(WithSetupCard(setup: setup, link: link, chat: chat, message: box, isBelowTitle: isBelowTitle))
     }
 }
 
@@ -769,10 +854,13 @@ private struct WithSetupCard: ViewModifier {
     @Binding var setup: Setup?
     let link: PhoneLink?
     let chat: UUID?
+    let message: MessageBox
     /// The page has its name at the top, also where the buttons are in the strip.
     let isBelowTitle: Bool
     /// Where the box is on the screen: only up and down, so that a sidebar that moves it says nothing.
     @State private var box = CGRect.zero
+    /// The card is, or was last, what "/" finds: the person sees what they type for it, and there is a place left to press that closes it.
+    @State private var isTyped = false
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.clockStrip) private var strip
     @Environment(\.clockRoom) private var clock
@@ -781,16 +869,21 @@ private struct WithSetupCard: ViewModifier {
     private var edge: CGFloat { strip == nil ? clock + AtTop.height : isBelowTitle ? AtTop.height + 10 : 12 }
     /// Not even one row fits between them and the box, as on a phone on its side with the keyboard up: then the card lies over the box. Higher up
     /// its Back would be under the buttons' row, where a press closes the card.
-    private var isOver: Bool { box.minY - 11 - edge < 96 }
-    private var room: CGFloat { min(SetupCard.most, max(96, isOver ? box.maxY - edge : box.minY - 11 - edge)) }
+    private var isOver: Bool { !isTyped && box.minY - 11 - edge < 96 }
+    private var room: CGFloat {
+        let free = box.minY - 11 - edge
+        // (On its side, over the keyboard, there may be room for one row of what is looked for: writing on makes the list shorter.)
+        return min(SetupCard.most, isTyped ? free > 200 ? free - 44 : max(58, free) : max(96, isOver ? box.maxY - edge : free))
+    }
 
     func body(content: Content) -> some View {
         content
             .onGeometryChange(for: CGRect.self) { CGRect(x: 0, y: $0.frame(in: .global).minY, width: 0, height: $0.size.height) } action: { box = $0 }
+            .onChange(of: setup, initial: true) { if let setup { isTyped = setup == .commands } }
             .overlay(alignment: .topLeading) {
                 ZStack {
                     if let asks = setup {
-                        SetupCard(asks: asks, setup: $setup, link: link, chat: chat, room: room).id("\(asks) \(link?.id.uuidString ?? "")")
+                        SetupCard(asks: asks, setup: $setup, link: link, chat: chat, box: message, room: room).id("\(asks) \(link?.id.uuidString ?? "")")
                             .transition(isCalm ? .opacity : .scale(scale: 0.3, anchor: UnitPoint(x: start(of: asks), y: 1)).combined(with: .opacity))
                     }
                 }
@@ -804,6 +897,7 @@ private struct WithSetupCard: ViewModifier {
 
     private func start(of asks: Setup) -> CGFloat {
         switch asks {
+        case .add, .commands, .steps: 0.06
         case .who, .mac, .again: 0.12
         case .folder: 0.45
         case .own: 0.75

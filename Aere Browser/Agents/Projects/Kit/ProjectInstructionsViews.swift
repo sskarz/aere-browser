@@ -180,10 +180,17 @@ extension BrowserWindowController {
 
     func editProjectInstructions() {
         guard let project = openProject, !project.isArchived else { return }
-        let id = project.id, before = ProjectInstructions.text(in: id)
+        let id = project.id
+        var before = ProjectInstructions.text(in: id)
         let card = ProjectInstructionsCard(text: before)
         card.save = { text in
             guard AereProjects.project(id) != nil else { return "This project is gone." }
+            // (iPhone, 2026-12-25) On a phone, or in another window.
+            let now = ProjectInstructions.text(in: id)
+            guard now == before || now == text else {
+                before = now
+                return "They were changed somewhere else meanwhile. Save again to replace them."
+            }
             return ProjectInstructions.save(text, in: id) ? nil : ProjectKit.saveFailure
         }
         card.onCancel = { [weak self] in self?.dismissOverlay() }

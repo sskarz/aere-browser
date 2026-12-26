@@ -220,11 +220,13 @@ final class HostTests: XCTestCase {
 
         XCTAssertNil(mac.press { .send(id: $0, project: project, chat: chat, text: "wait") })
         XCTAssertTrue(mac.until { mac.chats[chat]?.entries.last?.activity?.thought == "thinking" })
+        XCTAssertTrue(mac.until { mac.chats[chat]?.state.steps == [RemoteStep("Look", state: RemoteStep.done), RemoteStep("Wait", state: RemoteStep.now)] })
         XCTAssertNil(mac.press { .send(id: $0, project: project, chat: chat, text: "say after") })
         XCTAssertTrue(mac.until { mac.chats[chat]?.state.waiting == ["say after"] })
         XCTAssertNil(mac.press { .stop(id: $0, chat: chat) })
         XCTAssertTrue(mac.until { mac.texts(chat).last == "after" && mac.isIdle(chat) })
         XCTAssertEqual(mac.chats[chat]?.state.waiting, [])
+        XCTAssertNil(mac.chats[chat]?.state.steps, "of the turn before")
 
         XCTAssertNil(mac.press { .send(id: $0, project: project, chat: chat, text: "die") })
         XCTAssertTrue(mac.until { mac.chats[chat]?.state.status == "failed" })

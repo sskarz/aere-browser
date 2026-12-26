@@ -83,12 +83,28 @@ enum RemoteHostProjects {
 
     // MARK: Projects
 
+    /// A phone makes one, in a folder it is shown, and changes what `RemoteHostProjectSettings` does. The rest is done at this Mac.
+    static func changeFromPhone(_ change: RemoteProjectChange) async -> String? {
+        guard case .add(let folder, _, _, _, _) = change else {
+            return switch change {
+            case .rename, .mute, .archive, .instruct, .model: await self.change(change)
+            default: RemotePhoneLimits.onlyOnTheMac
+            }
+        }
+        let typed = folder.trimmingCharacters(in: .whitespacesAndNewlines), home = home, recent = recentFolders()
+        let isOffered = await offMain { typed.isEmpty || RemoteFolderLook.isOffered(typed, home: home, recent: recent) }
+        guard isOffered else { return "Make a project in that folder on the Mac itself." }
+        return await self.change(change)
+    }
+
     static func change(_ change: RemoteProjectChange) async -> String? {
         switch change {
-        case .add(let folder, let name, let agent, let icon): return await add(folder, name: name, agent: agent, icon: icon)
+        case .add(let folder, let name, let agent, let icon, let id): return await add(folder, name: name, agent: agent, icon: icon, id: id)
         case .rename(let id, let name):
-            guard AereProjects.project(id) != nil else { return "This project isn\u{2019}t there any more." }
-            AereProjects.edit(id) { $0.name = String(name.prefix(200)) }
+            guard RemoteHostChats.isOpen(id) else { return "This project isn\u{2019}t open on that Mac any more." }
+            let name = AgentAttentionCaption.singleLine(name, limit: 200)
+            guard !name.isEmpty else { return "A project needs a name." }
+            AereProjects.edit(id) { $0.name = name }
             return nil
         case .remove(let id):
             guard let summary = await ProjectDeletion.summary(of: id) else { return nil }
@@ -98,6 +114,7 @@ enum RemoteHostProjects {
         case .makeFolder(let path):
             let home = home
             return await offMain { RemoteFolderLook.make(path, home: home) }
+        case .mute, .archive, .instruct, .model: return await RemoteHostProjectSettings.change(change)
         case .lookForAgents:
             await lookForAgents()
             Task { await RemoteHostOptions.askAgents() }
@@ -112,7 +129,12 @@ enum RemoteHostProjects {
         return browser?.currentSpace.profileID ?? app.workspace?.profiles.first?.id
     }
 
-    private static func add(_ folder: String, name: String?, agent: String?, icon: String?) async -> String? {
+    private static func add(_ folder: String, name: String?, agent: String?, icon: String?, id: UUID?) async -> String? {
+        // (Asked once more after a line that broke.)
+        await AereProjects.waitUntilLoaded()
+        if let id, AereProjects.isTaken(id) || id == RemoteWire.noProject {
+            return AereProjects.allOpen().contains { $0.id == id } ? nil : "That project isn\u{2019}t open on that Mac any more."
+        }
         var folders: [AereProject.Folder] = []
         let typed = folder.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let profile else { return "Aere has no window open on that Mac." }
@@ -128,50 +150,67 @@ enum RemoteHostProjects {
         let title = [name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "", folders.first?.name ?? ""].first { !$0.isEmpty }
         guard let title else { return "A project needs a name." }
         AereProjects.create(name: title, icon: icon.map { RemoteIn.icon($0) } ?? .stamp(.star, ProjectStampColor.allCases.randomElement() ?? .red), folders: folders,
-                            coordinator: agent.flatMap(AgentPaneAgentKind.init(rawValue:)), profileID: profile)
+                            coordinator: agent.flatMap(AgentPaneAgentKind.init(rawValue:)), profileID: profile, id: id ?? UUID())
         return nil
     }
 
-    // MARK: A chat outside projects
+    // MARK: A new chat
 
-    static func newChat(_ key: UUID, folder: String?, agent: String?, text: String, setup: RemoteChatSetup? = nil) async -> String? {
-        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return "Write a message first." }
-        guard text.count <= RemoteWire.maxMessageCharacters else { return "That message is too long." }
+    /// Outside projects, or a thread of `project`.
+    static func newChat(_ key: UUID, folder: String?, agent: String?, message: AgentPaneAfar, setup: RemoteChatSetup? = nil, project: UUID? = nil, isPhone: Bool = false) async -> String? {
+        guard !message.text.isEmpty else { return "Write a message first." }
+        guard message.text.count <= RemoteWire.maxMessageCharacters else { return "That message is too long." }
         guard key != RemoteWire.noProject else { return nil }
         switch RemoteHostChats.find(key) {
         case nil: break
         // It is there already. The same message was only sent again; another one (changed there after the line dropped) is for that chat.
-        case .live(let chat)?: return isFirst(text, of: chat) && chat.unsentFromAfar.isEmpty ? nil : RemoteHostActions.write(text, to: chat)
-        case .asleep(let saved)?: return await wake(saved, for: text)
-        case .saved?: return nil
+        case .live(let chat)?: return isFirst(message, of: chat) && chat.unsentFromAfar.isEmpty ? nil : RemoteHostActions.write(message, to: chat)
+        case .asleep(let saved)?: return await wake(saved, for: message)
+        // A thread that isn't open here any more.
+        case .saved(let record)?:
+            let first = record.entries.first { $0.type == "user" }?.text
+            // (It doesn't say which files that one had: with some it goes, rather twice than not at all.)
+            return message.files.isEmpty && first == String(message.text.prefix(ProjectChatRecord.maxEntryCharacters)) ? nil : await RemoteHostActions.wake(record, for: message)
         }
         var source: AgentPaneChat?
-        if let earlier = setup?.goesOnFrom { needed.insert(earlier) }
+        // (A thread is no other agent's next message.)
+        let earlier = project == nil ? setup?.goesOnFrom : nil
+        if let earlier { needed.insert(earlier) }
         defer {
-            if let earlier = setup?.goesOnFrom { needed.remove(earlier) }
+            if let earlier { needed.remove(earlier) }
             // Opened only for this, and its agent couldn't: it sleeps again. (Not one whose copy of the project the next one may need,
             // nor one that still holds a message.)
             if let source, source.hasFailed, source.isOnlyRead, !source.hasMessageWaiting, source.unsentFromAfar.isEmpty, [.none, .sameFolder].contains(source.workplace.mode), let its = ProjectSpaces.controller(of: source), its.chat !== source {
                 its.closeChat(source, ask: false, reselect: false)
             }
         }
-        if let earlier = setup?.goesOnFrom {
+        if let earlier {
             let (chat, problem) = await opened(earlier)
             guard let chat else { return problem }
             source = chat
         }
-        guard let pane = source.flatMap(ProjectSpaces.controller) ?? RemoteHostActions.pane(for: nil) else { return RemoteHostActions.noWindow }
+        guard let pane = source.flatMap(ProjectSpaces.controller) ?? RemoteHostActions.pane(for: project) else { return RemoteHostActions.noWindow }
         guard await pane.findAgents(within: 15) else { return "That Mac is still looking for its agents. Try again in a moment." }
         let ready = pane.readyChoices
         guard let first = AgentPaneAgentPicking.defaultChoice(ready, last: AgentPaneLastAgent.load()) else { return "No agent is ready on that Mac. Set one up there first." }
         // Never another one than the person picked.
         guard let choice = agent == nil ? first : ready.first(where: { $0.kind.rawValue == agent }) else {
-            let kind = agent.flatMap(AgentPaneAgentKind.init(rawValue:)), name = kind.map { AereAgent(kind: $0).displayName } ?? "That agent"
-            return kind.map { AgentPaneSignInMemory.load().contains($0) } == true ? "\(name) isn\u{2019}t signed in on that Mac. Sign in there first." : "\(name) isn\u{2019}t set up on that Mac any more."
+            return missing(agent.flatMap(AgentPaneAgentKind.init(rawValue:)))
         }
+        if let problem = RemoteHostCommands.problem(with: message, for: choice.kind) { return problem }
         let picks = setup?.picks ?? [:], offered = RemoteHostOptions.wire(AgentPaneOptionsMemory.predicted(for: choice.kind), of: choice.kind)
         if let problem = RemoteHostOptions.problem(with: picks, in: offered, agent: choice.displayName) { return problem }
+        if let project {
+            // As Start on the project's New thread card.
+            await ProjectChatStore.waitUntilLoaded()
+            guard RemoteHostChats.isOpen(project) else { return RemoteHostActions.noProject }
+            if let full = RemoteHostActions.threadsAreFull(project) { return full }
+            switch await ProjectMCPTools.startThread(choice.kind, task: "", in: project, byCoordinator: nil, owner: pane, afar: message, key: key) {
+            case .success(let started): RemoteHostOptions.setUp(started.chat, with: picks, from: offered)
+            case .failure(let refusal): return refusal.text
+            }
+            return nil
+        }
         var place = AgentChatWorkplace.none
         if let source {
             guard !source.isBusy, source.pendingPermission == nil else { return "\(source.choice.displayName) is still at work in that chat. Stop it first, or wait until it is done." }
@@ -181,16 +220,19 @@ enum RemoteHostProjects {
             let path = RemoteFolderLook.whole(folder, home: home), url = URL(fileURLWithPath: path, isDirectory: true)
             guard await offMain({ AgentWorkplaceMemory.isFolder(path) }) else { return "There is no folder \(RemoteFolderLook.short(path, home: home)) there." }
             place = await ProjectSpaces.workplace(for: url, ownCopy: setup?.ownCopy ?? (AgentWorkplaceMemory.mode == .ownCopy))
-            AgentWorkplaceMemory.noteRecent(url)
+            // (One a phone wasn't shown doesn't get into the list of those it may make a project in.)
+            let home = home, recent = recentFolders()
+            if await offMain({ !isPhone || RemoteFolderLook.isOffered(path, home: home, recent: recent) }) { AgentWorkplaceMemory.noteRecent(url) }
         }
         guard let chat = pane.startChat(choice, workplace: place, shows: false, profileID: source?.profileID) else { return RemoteHostActions.couldNotStart }
         // Nothing went out under its first key yet: it starts with the next turn of the main loop.
         chat.keepGivenKey(key)
-        if let source {
-            chat.openingNote = (BrowserWindowController.handOffNote(for: source, messageFollows: true), EarlierChats.switchSource + source.choice.displayName)
-            EarlierChats.carry(from: source, to: chat)
+        if let source { chat.openingNote = (BrowserWindowController.handOffNote(for: source, messageFollows: true), EarlierChats.switchSource + source.choice.displayName) }
+        guard chat.takeFromAfar(message) else {
+            pane.closeChat(chat, ask: false, reselect: false)
+            return RemoteHostActions.cantTake
         }
-        _ = chat.takeFromAfar([text])
+        if let source { EarlierChats.carry(from: source, to: chat) }
         // As picked in the box before the agent said what it has: only what it offered last time.
         RemoteHostOptions.setUp(chat, with: picks, from: offered)
         ProjectSpaces.changed()
@@ -219,21 +261,32 @@ enum RemoteHostProjects {
         return (nil, "The earlier chat is still being opened. Try again in a moment.")
     }
 
-    private static func isFirst(_ text: String, of chat: AgentPaneChat) -> Bool {
-        let said = chat.entries.lazy.compactMap { if case .user(let text, _) = $0.kind, $0.from == nil { text } else { nil } }.first
-        return (said ?? chat.personQueue.items.first?.text).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) == text } ?? !chat.hasFailed
+    private static func isFirst(_ message: AgentPaneAfar, of chat: AgentPaneChat) -> Bool {
+        let said = chat.entries.lazy.compactMap { if case .user(let text, _) = $0.kind, $0.from == nil { AgentPaneAfar(text, files: $0.attachments) } else { nil } }.first
+        // (Its files keep the ids they had on the phone: with another photo it is another one, whatever it says.)
+        return (said ?? chat.personQueue.items.first.map { AgentPaneAfar($0.text, files: $0.files) }).map { $0.text == message.text && $0.files.map(\.id) == message.files.map(\.id) } ?? !chat.hasFailed
+    }
+
+    /// Why an agent can't be written to that isn't among the ready ones.
+    private static func missing(_ kind: AgentPaneAgentKind?) -> String {
+        let name = kind.map { AereAgent(kind: $0).displayName } ?? "That agent"
+        return kind.map { AgentPaneSignInMemory.load().contains($0) } == true ? "\(name) isn\u{2019}t signed in on that Mac. Sign in there first." : "\(name) isn\u{2019}t set up on that Mac any more."
     }
 
     /// A chat that isn't open here any more, for a message to it: its agent brings it back.
-    static func wake(_ saved: AgentPaneLastChat, for text: String) async -> String? {
+    static func wake(_ saved: AgentPaneLastChat, for message: AgentPaneAfar) async -> String? {
+        if let problem = RemoteHostCommands.problem(with: message, for: saved.kind) { return problem }
         guard let pane = RemoteHostActions.pane(for: nil) else { return RemoteHostActions.noWindow }
         guard await pane.findAgents(within: 15) else { return "That Mac is still looking for its agents. Try again in a moment." }
         // Opened meanwhile, by a look at it from there (`open`) or by the person here.
-        if case .live(let chat) = RemoteHostChats.find(saved.wireKey) { return RemoteHostActions.write(text, to: chat) }
+        if case .live(let chat) = RemoteHostChats.find(saved.wireKey) { return RemoteHostActions.write(message, to: chat) }
         guard !AgentPaneController.all.contains(where: { $0.chatHolding(saved.sessionID) != nil }) else { return "That chat is being opened. Try again in a moment." }
-        guard let choice = pane.readyChoices.first(where: { $0.kind == saved.kind }) else { return "\(AereAgent(kind: saved.kind).displayName) isn't set up on that Mac any more." }
+        guard let choice = pane.readyChoices.first(where: { $0.kind == saved.kind }) else { return missing(saved.kind) }
         guard let chat = pane.startChat(choice, resume: saved.resume, shows: false, profileID: saved.profileID) else { return RemoteHostActions.couldNotStart }
-        _ = chat.takeFromAfar([text])
+        guard chat.takeFromAfar(message) else {
+            pane.closeChat(chat, ask: false, reselect: false)
+            return RemoteHostActions.cantTake
+        }
         return nil
     }
 
@@ -246,6 +299,11 @@ enum RemoteHostProjects {
     /// What Aere's own copy says of the ones whose agent couldn't open them, with why (`ChatCopies`): of the last few looked at.
     private static var shown: [UUID: [RemoteEntry]] = [:]
     static func copy(of key: UUID) -> [RemoteEntry]? { shown[key] }
+    /// The chat goes on: asleep again later, the old copy would take what was said since from a phone that looks at it.
+    static func isLive(_ key: UUID) {
+        shown[key] = nil
+        if case .failed? = openings[key] { openings[key] = nil }
+    }
     /// Another agent waits to go on from them.
     private static var needed: Set<UUID> = []
     static func isOpening(_ key: UUID) -> Bool { if case .underWay? = openings[key] { true } else { false } }
@@ -285,7 +343,7 @@ enum RemoteHostProjects {
         guard isWanted() else { return nil }
         // One that isn't signed in, or isn't there any more, still has Aere's copy.
         let copied = ChatCopies.has(key, profile: saved.profileID) ? pane.knownChoices.first { $0.kind == saved.kind } : nil
-        guard let choice = pane.readyChoices.first(where: { $0.kind == saved.kind }) ?? copied else { return "\(AereAgent(kind: saved.kind).displayName) isn\u{2019}t set up on that Mac any more." }
+        guard let choice = pane.readyChoices.first(where: { $0.kind == saved.kind }) ?? copied else { return missing(saved.kind) }
         // As `startChat` finds it.
         let profile = saved.profileID ?? AgentChatProfiles.profile(of: saved.sessionID, kind: saved.kind) ?? pane.browser?.currentSpace.profileID
         // A look must not put macOS' Touch ID question on this Mac's screen. A message may: then somebody waits for the answer.

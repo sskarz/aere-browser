@@ -59,6 +59,17 @@ Aere Agents shows the same pictures, videos and sounds in the same places, and t
 - **Memory:** a picture is unpacked only while it is within a screen of what the person sees, 40 MB of small ones are kept, and the last six whole files (`PhoneMedia`), in the temporary folder.
 - **A press on a picture** opens it in iOS's Quick Look, with its zoom, Share and Save. The keyboard is put away first.
 
+## From the iPhone
+
+Photos and files go with a message, up to 10 of at most 50 MB each (`RemoteFile.swift`). The Mac says that it takes them (`RemoteProjects.takesFiles`); without that the phone doesn't offer it.
+
+- **Picked** (`MessageFiles.swift`) from iOS's own photo picker, the camera or Files, so Aere Agents never gets to see the library. A photo becomes a JPEG of at most 3000 pixels, without the place it was taken: HEIC isn't read by every agent. Screenshots and pictures that move stay as they are up to 10 MB, and so do videos and whatever comes from Files. The photo picker's own Options leave a video's place out.
+- **Kept on the phone** (`PhoneFiles`) from then on, in the app's own folder, each with a small picture: a message may wait for its Mac, or be changed and sent again. Copies no message needs go when the app starts.
+- **On the line** each file goes in parts (`RemoteRequest.file`, 16 to 256 KB, as fast as the line is), one after the other, before its message. The Mac answers how much it has, so a line that drops goes on from there. Then the message names them by their ids (`files` of `.send` and `.newChat`). Messages of one chat stay in order: a short one written after a long video waits for it. Until the files are there, Edit takes the message back.
+- **On the Mac** (`RemoteHostFiles`) they wait in a folder of that phone's, which nothing opens: at most 40 files or 600 MB, the oldest go first. It takes none while less than 2 GB of the disk would be left. Their message's chat takes copies of its own, and from there they are attachments like any other. A message whose files aren't all there is refused as a whole.
+- **In the chat** the phone already has the small picture, so it stands there from the press on Send on, in the place it keeps, also while the message waits in line.
+- A message without words says "Take a look at this file." (`RemoteWire.filesOnly`): agents need some.
+
 ## Agents know
 
 One line in the instructions of Aere's MCP server for its own chats (`AgentMCPServer.chatShows`), and the description of the `aere-artifacts` skill (Antigravity sees only skill descriptions). Facts, no orders.

@@ -78,3 +78,17 @@ nonisolated public struct RemoteHostCard: Encodable, Equatable, Sendable {
         return entry
     }
 }
+
+extension RemoteStep {
+    /// What an agent has to do, as it says it.
+    public nonisolated static func all(_ entries: [AgentChatPlanEntry]) -> [RemoteStep]? {
+        entries.isEmpty ? nil : entries.prefix(50).map { entry in
+            let state: String? = switch entry.status {
+            case .pending: nil
+            case .inProgress: now
+            case .completed: done
+            }
+            return RemoteStep(String(entry.content.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(200)), state: state)
+        }
+    }
+}

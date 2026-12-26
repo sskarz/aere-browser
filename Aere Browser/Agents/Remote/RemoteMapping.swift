@@ -72,7 +72,13 @@ enum RemoteOut {
         case .away: "What happened while you were away"
         case .catchUp(let lines, _): lines.joined(separator: "\n")
         case .question(_, let title, _, let question, let answer): "\(title) asks: \(question.text)" + (answer.map { " · \($0)" } ?? "")
-        case .artifact(let artifact): "Made \(artifact.title)"
+        case .artifact(let artifact):
+            switch artifact.state {
+            case .making: "Making \(artifact.title)"
+            case .saved: "Made \(artifact.title)"
+            case .updated: "Updated \(artifact.title)"
+            case .refused: "Couldn\u{2019}t save \(artifact.title). \(artifact.note)"
+            }
         case .projectServers(_, let servers, _): "This folder's MCP servers: " + servers.map(\.shownName).joined(separator: ", ")
         case .answered(_, let answers): answers.map { "\($0.topic): \($0.line)" }.joined(separator: "\n")
         }
@@ -120,6 +126,7 @@ enum RemoteOut {
         thread.branch = row.branch
         let pulls = row.pullRequests.compactMap { $0.url?.absoluteString }.prefix(maxPulls)
         if !pulls.isEmpty { thread.pulls = Array(pulls) }
+        thread.merge = ProjectThreadMerge.offer(of: row.id.key)
         return thread
     }
 }

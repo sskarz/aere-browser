@@ -22,6 +22,21 @@ final class RemoteFolderLookUnitTests: XCTestCase {
 
     override func tearDown() { try? FileManager.default.removeItem(atPath: home) }
 
+    /// What a phone may name is what it is shown, wherever a link leads.
+    func testWhatIsOffered() throws {
+        let away = home + "-away"
+        try FileManager.default.createDirectory(atPath: away, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: away) }
+        for (link, to) in [("code/keys", ".ssh"), ("code/out", "../" + (away as NSString).lastPathComponent), ("code/same", "code/app")] {
+            try FileManager.default.createSymbolicLink(atPath: home + "/" + link, withDestinationPath: home + "/" + to)
+        }
+        func isOffered(_ path: String, _ recent: [String] = []) -> Bool { RemoteFolderLook.isOffered(path, home: home, recent: recent) }
+        for path in ["~/code", "code/app", home + "/code/site 9", "code/../empty", "code/same", "Library notes"] { XCTAssertTrue(isOffered(path), path) }
+        for path in ["~", "", "/", "..", "code/../..", "~/.ssh", "code/keys", "code/app/.git", "Library", "Library/Mail", "library/Mail", "Tool.app/Contents", "code/out", away, "/etc"] { XCTAssertFalse(isOffered(path), path) }
+        XCTAssertTrue(isOffered(away, [away]), "used there already")
+        XCTAssertFalse(isOffered(away + "/more", [away]))
+    }
+
     func testWhereToBegin() {
         let start = RemoteFolderLook.list(nil, home: home, recent: [home + "/code/app", home + "/gone", home + "/code/app"])
         XCTAssertEqual(start.folders.map(\.name), ["code", "empty"], "no files, nothing hidden, no apps, no Library")
