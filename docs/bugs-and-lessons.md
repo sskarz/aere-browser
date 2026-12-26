@@ -6876,3 +6876,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** Aere's own pull: a line that bends, curls and turns red after about 150 points, with a light tap. The scroll view is kept at the page's beginning and WebKit's view only drawn lower: with iOS's rubber, what a site pins to the top stayed up there under the line, and its scripts heard of every point.
 - **Verification:** `PullTests` for the motion; every kind of `tools/phone-pages/pull.html`, Wikipedia and GitHub in the iPhone and Duo simulators, filmed and looked at frame by frame. Not on a real phone.
 - **Lesson:** A system control that is there isn't one that can be found. Try a gesture the way a person makes it, with a short pull, before calling it done.
+
+### 2454. The setup came back right after a Mac was connected on the iPhone (2026-12-26)
+- **Area:** Aere Agents, first run
+- **Symptom:** Last Mac taken off, Connect Another Mac, its code pasted, Allow on both: "You’re connected", then "Found" another Mac nearby. Not This One led to "Can’t see your Mac?". After a restart the phone was connected.
+- **Root Cause:** Two setups. Taking the last Mac off starts the first run, which nobody sees because Your Macs lies over it. It opened on its second page, where it was left some time before (`firstRun.place`; concluded from the code, not seen), and found the neighbor there. When a Mac was added on the page above, it ended only if it still stood at its very first page.
+- **Files / Symbols:** `AgentsFirstRun.look`, `PhoneFirstRun.isOvertaken`.
+- **Fix / Mitigation:** The first run is over, whatever its page, once there is a Mac that it didn't connect itself.
+- **Verification:** `testAMacConnectedOnAnotherPageEndsTheFirstRun`, `testTheFirstRunsOwnMacDoesntEndIt`. `AgentsFirstRun.look` itself has no test.
+- **Lesson:** A page that starts by itself can start under another one. End it by what is true (a Mac is there), not by the page it happens to show.

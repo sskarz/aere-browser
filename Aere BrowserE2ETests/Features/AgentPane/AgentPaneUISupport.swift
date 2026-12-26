@@ -93,6 +93,8 @@ final class FakePaneChatClient: AgentChatClient {
     var listsOptionsOnLoad = false
     /// `start()` waits until `releaseStart()` (a real agent's program takes a second or two to come up) or `close()`.
     var holdsStart = false
+    /// Meanwhile macOS asks the person to confirm that a saved key may be read (OpenCode).
+    var asksToConfirm = false
     private var startWaiter: CheckedContinuation<Void, Never>?
 
     func releaseStart() {
@@ -103,7 +105,9 @@ final class FakePaneChatClient: AgentChatClient {
 
     func start() async throws -> AgentChatAgentInfo {
         guard !closed else { throw AgentChatError.closed }
+        if asksToConfirm { await AgentSecretQuestion.isUp?(true) }
         if holdsStart { await withCheckedContinuation { startWaiter = $0 } }
+        if asksToConfirm { await AgentSecretQuestion.isUp?(false) }
         guard !closed else { throw AgentChatError.closed }
         if let startError { throw startError }
         started = true
@@ -590,6 +594,8 @@ final class FakePaneLauncher: AgentPaneLaunching {
     var chunkDelay: TimeInterval = 0.01
     /// Each new client's `start()` waits for its `releaseStart()`.
     var holdsStart = false
+    /// macOS asks the person to confirm something while it starts.
+    var asksToConfirm = false
     /// (Session history) The earlier chats each kind's clients list (none: the agent can't list or reopen).
     var historyByKind: [AgentPaneAgentKind: [AgentChatSessionSummary]] = [:]
     /// Claude as it is: it lists, reopens and deletes its own chats. (Without a history the fake can do none of it, so a delete
@@ -721,6 +727,7 @@ final class FakePaneLauncher: AgentPaneLaunching {
         let client = FakePaneChatClient(kind: kind)
         client.chunkDelay = chunkDelay
         client.holdsStart = holdsStart
+        client.asksToConfirm = asksToConfirm
         if signedOut.contains(kind) { client.startError = .notSignedIn("Not logged in. Run /login.") }
         if let error = startErrorsByKind[kind] { client.startError = error }
         client.acceptsAdditionalDirectories = takesExtraRoots
