@@ -55,13 +55,8 @@ public nonisolated enum PhoneLookScript {
               /// A logo in dark ink with a color in it: the ink turns, the color stays. (The Mac's filter can't do one without the other.)
               const MIXED = 'hue';
               /// The filter is there at once, and until its colors are too they are wrong: while a page comes, few long steps are better than many short ones.
-              /// (`waited`: in the middle of it the page let nobody do anything for that long.)
-              let turnedAt = 0, slicedAt = 0;
-              const slice = () => {
-                const now = performance.now(), waited = stack.length ? now - slicedAt : 0;
-                slicedAt = now;
-                return Math.max(now - turnedAt < 4000 ? 45 : 10, waited > 100 ? Math.min(250, waited / 2) : 0);
-              };
+              let turnedAt = 0;
+              const slice = () => (performance.now() - turnedAt < 4000 ? 45 : 10);
         """#,
         "parse": #"""
               /// What the page said before a color of ours stood there.
