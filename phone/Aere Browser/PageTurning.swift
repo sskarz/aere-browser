@@ -75,6 +75,14 @@ extension TabPage {
         web.backgroundColor = paper
     }
 
+    /// And here is one that is turned again. (WebKit would mix a frame's shade with its own white where the page goes on behind the clock and the app's bar.)
+    private func putPaperAway() {
+        guard isDark(turning.look), web.isOpaque else { return }
+        if turning.paper == nil { turning.paper = .some(web.backgroundColor) }
+        web.backgroundColor = PageTurning.dark
+        web.isOpaque = false
+    }
+
     /// It has answered, and is read now: a site with both looks asks for the right one from its first line on.
     func lookIsNext() { wear(turning.next) }
 
@@ -133,7 +141,7 @@ extension TabPage {
             web.setNeedsLayout()
         }
         if turn != new { turn = new }
-        if new == nil { getPaper() }
+        if new == nil { getPaper() } else { putPaperAway() }
         paint()
     }
 

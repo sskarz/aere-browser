@@ -37,13 +37,23 @@ final class TabPage: NSObject {
     /// What is behind the page, in its own color.
     private(set) var ground = Ground(color: .card, isDark: false)
     /// The same behind a Duo's camera, in a corner of the page. Nil: a picture, or nobody knows yet.
-    var cornerGround: Ground? { cornerTone?.ground(turn) }
+    var cornerGround: Ground? { cornerTone?.ground(toneTurn) }
     private var cornerTone: Tone?
     /// What the page starts with where it starts below the clock or the camera: its color goes on up to the edge.
-    var topGround: Ground? { topTone?.ground(turn) }
+    var topGround: Ground? { topTone?.ground(toneTurn) }
     private var topTone: Tone?
     /// The page there was made in one look and is shown in the other (`PageTurning.swift`). Nil: as it was made.
-    var turn: PageTurn? { didSet { if turn != oldValue, topTone != nil { paintTop(topTone) } } }
+    var turn: PageTurn? {
+        didSet {
+            // (What is known of the page before stays as it was seen, until the new one says something.)
+            guard turn != oldValue, toneCommit == commits else { return }
+            toneTurn = turn
+            if topTone != nil { paintTop(topTone) }
+        }
+    }
+    /// The one that `cornerTone` and `topTone` were seen with, and the page they are of.
+    private var toneTurn: PageTurn?
+    @ObservationIgnored private var toneCommit = 0
     @ObservationIgnored var turning = PageTurning()
     /// That is to be seen, not scrolled on.
     private(set) var isAtTop = true
@@ -409,6 +419,7 @@ final class TabPage: NSObject {
     }
 
     private func startCorner() {
+        (toneTurn, toneCommit) = (turn, commits)
         cornerTone = nil
         isCornerFree = known == nil
         paintTop(known ?? nil)
@@ -465,6 +476,7 @@ final class TabPage: NSObject {
         let new = Tone(color, most: 255)
         let wasArriving = isArriving
         isArriving = false
+        (toneTurn, toneCommit) = (turn, commits)
         if isFree {
             Self.crowded.removeValue(forKey: name)
             if !isCornerFree { isCornerFree = true }
