@@ -70,6 +70,19 @@ nonisolated public protocol AgentSecretAuthorizer: Sendable {
     func authorize(reason: String) async -> Bool
 }
 
+/// Who reads a secret can say on screen that the person is being asked: only the authorizer knows whether it really asks.
+nonisolated public enum AgentSecretQuestion {
+    /// Called with true when the question comes up and with false once it is answered, before the read goes on.
+    @TaskLocal public static var isUp: (@Sendable (Bool) async -> Void)?
+
+    public static func ask(_ question: () async -> Bool) async -> Bool {
+        await isUp?(true)
+        let answer = await question()
+        await isUp?(false)
+        return answer
+    }
+}
+
 nonisolated public protocol AgentCredentialStore: AnyObject, Sendable {
     /// The credential, or nil when there is none (or the user declined the confirmation).
     func credential(provider: AgentProvider, account: String, profileID: UUID) async -> AgentCredential?
@@ -289,7 +302,7 @@ nonisolated public final class LocalAuthenticationAuthorizer: AgentSecretAuthori
         var error: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { return false }
         // macOS writes "Aere is trying to" before it and a full stop after it.
-        let ok = (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
+        let ok = await AgentSecretQuestion.ask { (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false }
         if ok { lock.withLock { $0 = Date() } }
         return ok
     }

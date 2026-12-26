@@ -2307,7 +2307,7 @@ final class AgentPaneChat {
                 onChange?(.usage)
             }
             attach(client)
-            let info = try await client.start()
+            let info = try await sayingWhenAsked { try await client.start() }
             guard phase == .starting else { return }
             agentInfo = info
             AgentChatRemoval.noteAgent(choice.kind, deletesSessions: info.canDeleteSessions)
@@ -4757,6 +4757,15 @@ final class AgentPaneChat {
         onChange?(.phase)
     }
 
+    /// Reading a key saved in Aere can ask the person on this Mac to confirm it, and they may be looking at their phone.
+    private func sayingWhenAsked<Result: Sendable>(_ start: () async throws -> Result) async throws -> Result {
+        let noteBefore = startingNote, generation = clientGeneration
+        return try await AgentSecretQuestion.$isUp.withValue({ @MainActor [weak self] isUp in
+            guard let self, phase == .starting, clientGeneration == generation else { return }
+            setStartingNote(isUp ? "confirm it on your Mac…" : noteBefore)
+        }) { try await start() }
+    }
+
     /// Takes `client` as the chat's agent: its events are handled until another client replaces it.
     private func attach(_ client: any AgentChatClient) {
         eventsTask?.cancel()
@@ -4912,7 +4921,7 @@ final class AgentPaneChat {
                                                      profileID: self.profileID, kit: kit)
                 self.usageBeforeWake = self.usage
                 self.attach(client)
-                let info = try await client.start()
+                let info = try await self.sayingWhenAsked { try await client.start() }
                 guard self.phase == .starting else { return }
                 self.agentInfo = info
                 let server = try launcher.mcpServer(for: sessionID)
