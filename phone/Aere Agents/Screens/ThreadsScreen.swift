@@ -46,7 +46,7 @@ struct ThreadsScreen: View {
                 .motion(value: made.isEmpty)
                 .animation(Feel.quiet.moving(isCalm) ?? .fade, value: app.searchesPage)
             }
-            .onChange(of: app.searchesPage) { if !app.searchesPage { (words, filter) = ("", nil) } }
+            .onChange(of: app.searchesPage) { if !app.searchesPage { (words, self.filter) = ("", nil) } }
             // It went into a folded group while its card was open.
             .onChange(of: app.naming) {
                 guard let naming = app.naming, naming.place == .threads, let thread = found.threads.first(where: { $0.id == naming.chat }) else { return }
