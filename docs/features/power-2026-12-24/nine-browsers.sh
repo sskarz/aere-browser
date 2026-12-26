@@ -6,6 +6,7 @@
 # PARTS="safari rest" (default) or one of them:
 #   safari   Aere, Chrome and Safari, and the controls that say whether the test is hard on Safari
 #   rest     Firefox, Zen, Helium, Ardia, Dia, Aside
+#   again    Aere, Chrome and Safari once more (round 3): to compare them with browsers measured on another day
 #   trial    one short run of each suite in BROWSERS (default safari), to see that keys and players work
 # STOP_AT=HHMM (its next occurrence) starts no run after that. Safe to start again: runs that counted are skipped.
 # Nobody's browser is quit: a run waits while one of the eight others is open, and doesn't count if one is opened during it.
@@ -100,7 +101,11 @@ run() {     # <label> <browser> <suite> [option]...: again if a phase failed, tw
   done
   say "$label did not count twice; going on"
 }
-both() { run "$1-r$2-power" "$1" power && run "$1-r$2-everyday" "$1" everyday; }
+both() {    # <browser> <round>
+  # Starting Aside sets off about 2.5 minutes of macOS indexing (siriactionsd, a whole core): wait until it is over.
+  local wait=45; [[ "$1" == aside ]] && wait=240
+  run "$1-r$2-power" "$1" power --settle "$wait" && run "$1-r$2-everyday" "$1" everyday --settle "$wait"
+}
 round() {   # <round> <browser>...
   local r="$1" b; shift
   for b in "$@"; do both "$b" "$r" || return 1; done
@@ -121,6 +126,7 @@ for part in ${PARTS:-safari rest}; do
       round 2 aere chrome safari &&
       run safarikeys-r2-power safari power --switch-keys safari=cmd+1,cmd+2 &&
       run chromekeys-r2-power chrome power --switch-keys chrome=ctrl+shift+tab,ctrl+tab ;;
+    again) round 3 aere chrome safari ;;
     rest) round 1 firefox zen helium ardia dia aside && round 2 aside dia ardia helium zen firefox ;;
   esac || break
 done

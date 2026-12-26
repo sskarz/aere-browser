@@ -1284,6 +1284,20 @@ class RealWorld(bb.Session):
         time.sleep(0.4)
         self.inp(root, "key", "return")
 
+    def dismiss_dia_sheet(self, root, w, shot):
+        """Dia's "Set Dia to default" sheet lies over the page: clicks its "Not now" where the text is read in the
+        window shot. Never a key: Return is "Set as default"."""
+        seen = self.bb("ocr", shot)
+        lines = {line["text"].strip().lower(): line for line in seen.get("lines", [])}
+        button = lines.get("not now")
+        if "set dia to default" not in lines or not button:
+            return False
+        s = seen["width"] / w["w"]
+        self.inp(root, "click", round(w["x"] + (button["x"] + button["w"] / 2) / s),
+                 round(w["y"] + (button["y"] + button["h"] / 2) / s))
+        time.sleep(1.5)
+        return True
+
     def page_rect(self, root, wid, gid, rec):
         """The page area in screen points: the start page shows the calibration colour; its box in a window shot."""
         self.server.state[gid] = "calib"
@@ -1293,6 +1307,10 @@ class RealWorld(bb.Session):
         if not self.shot(wid, shot):
             raise RuntimeError("window screenshot failed")
         box = self.bb("colorbox", shot, CALIB)
+        if "error" in box and self.cur_name == "dia" and self.dismiss_dia_sheet(root, w, shot):
+            rec["diaDefaultSheet"] = "Not now"
+            self.shot(wid, shot)
+            box = self.bb("colorbox", shot, CALIB)
         if "error" in box:
             raise RuntimeError(f"page area not found: {box['error']}")
         s = box["imageW"] / w["w"]
