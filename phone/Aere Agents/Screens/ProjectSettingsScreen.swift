@@ -102,7 +102,11 @@ struct ProjectSettingsScreen: View {
 
     @ViewBuilder private func model(_ option: RemoteOption) -> some View {
         let isOpen = opened == option.id
-        Button { opened = isOpen ? nil : option.id } label: {
+        Button {
+            // (The models would come below it.)
+            Keyboard.putAway()
+            opened = isOpen ? nil : option.id
+        } label: {
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 10) {
                     Text(verbatim: option.name).bold().fixedSize()
