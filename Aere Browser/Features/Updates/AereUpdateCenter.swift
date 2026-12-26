@@ -224,6 +224,7 @@ final class AereUpdateCenter {
             set(.hidden)
             return
         }
+        if downloaded { wait(for: offer) }
         set(downloaded ? .ready : .available)
         celebrationRequest += 1
     }
@@ -272,13 +273,23 @@ final class AereUpdateCenter {
         }
         choiceReply = reply
         replyRelaunches = true
+        wait(for: offer)
         set(.ready)
     }
 
     /// `retry`: asks Aere to quit once more; nil when it has.
     func showInstalling(retry: (() -> Void)? = nil) {
+        installWhenReady = false
         retryQuit = retry
         set(.installing)
+        if retry != nil { watchRestart() }
+    }
+
+    /// Sparkle gave up on an update that was to be installed at the next quit (its installer is gone): it can look again.
+    func cycleFailed() {
+        guard immediateInstall != nil else { return }
+        forgetWaiting()
+        if phase == .ready || phase == .installing { set(.hidden) }
     }
 
     /// Aere stays open though it was to quit for the update: a page's person chose Stay, or a sheet was in the way.
@@ -288,12 +299,18 @@ final class AereUpdateCenter {
         guard immediateInstall != nil || retryQuit != nil else { return }
         if waitingOffer == nil { wait(for: offer) }
         offer = waitingOffer
+        restarts += 1
         set(.ready)
+    }
+
+    /// An update waits, there is a way to install it, and the card isn't in the middle of something else.
+    var canInstallWaiting: Bool {
+        waitingOffer != nil && (immediateInstall != nil || retryQuit != nil || choiceReply != nil) && (phase == .hidden || phase == .ready)
     }
 
     /// Shows the update that waits (Check for Updates… after Later). False: none does.
     func showWaiting() -> Bool {
-        guard let waitingOffer, phase == .hidden || phase == .ready else { return false }
+        guard let waitingOffer, canInstallWaiting else { return false }
         offer = waitingOffer
         isUserInitiated = true
         set(.ready)
@@ -303,7 +320,7 @@ final class AereUpdateCenter {
 
     /// Restarts for the update that waits, also after Later.
     func installWaiting() {
-        guard let waitingOffer, phase == .hidden || phase == .ready else { return }
+        guard let waitingOffer, canInstallWaiting else { return }
         offer = waitingOffer
         set(.ready)
         primary()
@@ -410,6 +427,8 @@ final class AereUpdateCenter {
     func later() {
         record("later:\(phase.id)")
         if !isSimulated { takeChoice()?(.dismiss) }
+        // Sparkle's question was all there was: its next check asks again.
+        if immediateInstall == nil, retryQuit == nil { forgetWaiting() }
         set(.hidden)
     }
 
@@ -497,10 +516,14 @@ final class AereUpdateCenter {
 
     private func startRestart(_ ask: () -> Void) {
         set(.installing)
+        watchRestart()
+        ask()
+    }
+
+    /// A window with a sheet refuses to quit without a word.
+    private func watchRestart() {
         restarts += 1
         let restart = restarts
-        ask()
-        // A window with a sheet refuses to quit without a word.
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.quitSeconds) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.restarts == restart, !AereAppController.shared.isAskingPagesBeforeQuitting else { return }

@@ -215,7 +215,7 @@ extension WebKitTab {
         let request = pendingCloseRequest
         // (Update from the phone) Aere restarts by itself: a question would stand there until somebody comes, and nobody
         // but the person may choose Leave.
-        if LeavePageGate.nobodyIsThere, let request {
+        if LeavePageGate.nobodyIsThere?() == true, AereAppController.shared.isAskingPagesBeforeQuitting, let request {
             request.askedPerson = true
             pendingCloseRequest = nil
             request.finish(.stay)
@@ -268,7 +268,8 @@ extension WebKitTab {
 @MainActor
 enum LeavePageGate {
     /// Aere quits for an update with nobody at the Mac: a page that would ask stays, and so does Aere (`QuietUpdate`).
-    static var nobodyIsThere = false
+    /// Asked again for each page: the person may be back. nil: Aere doesn't quit by itself.
+    static var nobodyIsThere: (() -> Bool)?
 
     /// Tabs whose pages may ask before they go: live (not hibernated), not the agent's own (a tab the person lent to an
     /// agent still asks), not crashed.

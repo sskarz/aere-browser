@@ -109,8 +109,8 @@ Settings ▸ Your Machines ▸ **Stay reachable** (`KeepWorking`). Off at first,
 - **Three minutes**, because a project's coordinator reads its threads' reports up to two minutes later (`ProjectInbox.maxHold`).
 - **These quit for real:** the Dock's Quit, logging out, a restart, an update (each asks with an Apple event), Quit and Stop Agents,
   and the move to Applications.
-- **After a restart of the Mac** macOS opens Aere when the person logs in (`OpensAtLogin`, a login item Aere asks for once each time
-  the switch goes on), put away, without a window (`KeepWorking.comesUpAway`). Turned off in System Settings ▸ Login Items, it stays off.
+- **After a restart of the Mac** macOS opens Aere when the person logs in (`OpensAtLogin`, a login item Aere asks for once while
+  the switch is on and a device is allowed), put away, without a window (`KeepWorking.comesUpAway`). Turned off in System Settings ▸ Login Items, it stays off.
 - **Updates.** A Mac where ⌘Q only puts Aere away would never get one, so Aere restarts for a downloaded update by itself when nobody
   would notice: [how](updates-and-releases.md#a-mac-that-stays-reachable).
 - **Limits.** Until somebody has logged in after a restart nothing works. The Mac may sleep as always, unless Stay reachable

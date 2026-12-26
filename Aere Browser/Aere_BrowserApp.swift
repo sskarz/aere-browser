@@ -618,7 +618,7 @@ final class AereAppController {
                 self.windowsHeldForSignIn = opened.snapshot.windows
             }
             // (Update from the phone) Nobody asked for a window: the last session's are made, put away, and come with the Dock icon.
-            if KeepWorking.shared.comesUpAway, urls.isEmpty, littleArcURLs.isEmpty, self.wantsWindowAfterLaunch {
+            if KeepWorking.shared.comesUpAway, AppSignInCenter.shared.waiting.isEmpty, urls.isEmpty, littleArcURLs.isEmpty, self.wantsWindowAfterLaunch {
                 self.wantsWindowAfterLaunch = false
                 self.restoreWindows(opened.snapshot.windows, wakesSelections: false, putAway: true)
                 KeepWorking.shared.goAway()
@@ -812,6 +812,7 @@ final class AereAppController {
                 window.orderBack(nil)
                 restored.append(controller)
             } else if putAway {
+                controller.returnsFullScreen = record.isFullScreen
                 restored.insert(controller, at: 0)
             } else {
                 window.makeKeyAndOrderFront(nil)
@@ -825,7 +826,7 @@ final class AereAppController {
             lastActiveBrowser = front
             activeMainWindow = window
             configureMainWindow(window)
-            showStoreIssueOnce(in: front)
+            if !putAway { showStoreIssueOnce(in: front) }
         }
         if launchOptions.isNonIntrusiveTesting, NSApp.isActive { NSApp.deactivate() }
         return restored
@@ -959,7 +960,7 @@ final class AereAppController {
     }
 
     /// (M7) The database's opening problem, said once per session in the first window that can say it.
-    private func showStoreIssueOnce(in controller: BrowserWindowController) {
+    func showStoreIssueOnce(in controller: BrowserWindowController) {
         guard let storeIssue, !hasShownStoreIssue else { return }
         hasShownStoreIssue = true
         controller.showStoreIssue(storeIssue)

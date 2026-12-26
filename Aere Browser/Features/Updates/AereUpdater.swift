@@ -213,4 +213,8 @@ extension AereUpdateDriver: SPUUpdaterDelegate {
         center.showReadyOnQuit(.init(item: item), install: immediateInstallHandler)
         return true
     }
+
+    func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
+        if error != nil { center.cycleFailed() }
+    }
 }

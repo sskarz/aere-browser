@@ -2,13 +2,13 @@
 //  OpensAtLogin.swift
 //  Aere Browser
 //
-//  (Update from the phone, 2026-12-26) While "Stay reachable" is on, macOS opens Aere when the person logs in. Without it a Mac
+//  (Update from the phone, 2026-12-26) While "Stay reachable" is on and a device may come in, macOS opens Aere when the person logs in. Without it a Mac
 //  that restarted was out of reach until somebody opened Aere there: nothing else can open it, no other Mac and no phone.
 //
-//  Aere asks macOS once, each time the switch goes on. Someone who then turns Aere off under Login Items in System Settings isn't
-//  overruled at the next launch. Aere only takes back what it asked for: a login item the person made stays when the switch goes off.
+//  Aere asks macOS once, each time that begins. Someone who then turns Aere off under Login Items in System Settings isn't
+//  overruled at the next launch. Aere only takes back what it asked for: a login item the person made stays, and opens Aere with its windows as before.
 //
-//  Opened that way Aere comes up put away (`KeepWorking.comesUpAway`): nobody asked for a window.
+//  Opened by its own login item Aere comes up put away (`KeepWorking.comesUpAway`): nobody asked for a window.
 //
 
 import AppKit
@@ -41,10 +41,13 @@ enum OpensAtLogin {
             && !AereAppController.shared.launchOptions.isXCTestHost && InstallLocation.current == .applications
     }
 
-    /// Called at launch, and when the switch or agents went on or off.
+    /// macOS opens Aere because Aere asked for it.
+    static var isAeres: Bool { AereSettings.shared.defaults.string(forKey: key) == Whose.aere.rawValue }
+
+    /// Called at launch, and when the switch, agents or the devices changed.
     static func follow() {
         guard isPossible else { return }
-        follow(wanted: KeepWorking.shared.isOn && AereSettings.shared.agentsEnabled, defaults: AereSettings.shared.defaults, service: .system)
+        follow(wanted: KeepWorking.shared.isOn && KeepWorking.shared.isShared, defaults: AereSettings.shared.defaults, service: .system)
     }
 
     static func follow(wanted: Bool, defaults: UserDefaults, service: Service) {

@@ -23,11 +23,17 @@ final class QuietUpdate {
     static let shared = QuietUpdate()
 
     /// Why a waiting update isn't installed now. The first one that holds, the most lasting first.
-    enum Obstacle: Equatable {
+    nonisolated enum Obstacle: Equatable {
         case personIsHere
-        /// A private window, a Little Arc: gone after a restart.
+        /// Another device just asked for something, or somebody looks at a chat or a site of this Mac there.
+        case usedFromAfar
+        /// A private window, a Little Arc, a web app's window: gone after a restart.
         case passingWindow
-        case sheet, download
+        /// A sheet, or a card with something half done.
+        case sheet
+        /// A page is read aloud.
+        case listening
+        case download
         /// Words for an agent that weren't sent.
         case draft
         case agentsWork(Int), questionsWait(Int)
@@ -38,15 +44,22 @@ final class QuietUpdate {
     }
 
     /// What `obstacle` goes by.
-    struct Look: Equatable {
+    nonisolated struct Look: Equatable {
         /// Every window was put away, or nobody can be at the screen.
         var nobodyIsHere = true
         var passingWindows = false
         var sheets = false
+        var listening = false
         var downloads = false
         var drafts = false
         var working = 0
         var questions = 0
+        /// An agent outside Aere, or another Mac's, used the browser lately.
+        var guestsWork = false
+        /// Since a device last asked for something to be done here.
+        var sincePress: TimeInterval = .infinity
+        /// Since somebody began to look at a chat or a site of this Mac from elsewhere; nil: nobody does.
+        var lookedAtFor: TimeInterval?
         /// Since the agents finished.
         var quietFor: TimeInterval = .infinity
         /// Since Aere last restarted for an update by itself.
@@ -60,14 +73,23 @@ final class QuietUpdate {
     nonisolated static let pauseAfterRefusal: TimeInterval = 3600
     /// A Mac that is never locked: nobody touched it for this long.
     nonisolated static let untouched: TimeInterval = 2 * 3600
+    /// Somebody who uses this Mac from elsewhere may only be reading or writing the next message.
+    nonisolated static let pauseAfterPress: TimeInterval = 600
+    /// A phone or a site left open doesn't hold an update up for good.
+    nonisolated static let longestLook: TimeInterval = 2 * 3600
     static let lastKey = "aere.updates.quietAt"
     /// Aere was put away when it quit for an update, so it comes up put away again.
     static let returnsAwayKey = "aere.updates.returnsAway"
+    /// After this long it is somebody who opens Aere, not the update.
+    static let returnsWithin: TimeInterval = 600
 
     private var timer: Timer?
     private var quietSince: TimeInterval?
     private var refusedAt: TimeInterval?
+    private var lookedAtSince: TimeInterval?
     private var isAsking = false
+    /// Counts the times the pages were asked: a late answer changes nothing.
+    private var asked = 0
     private var app: AereAppController { .shared }
     private var defaults: UserDefaults { AereSettings.shared.defaults }
 
@@ -75,11 +97,14 @@ final class QuietUpdate {
         if !look.nobodyIsHere { return .personIsHere }
         if look.passingWindows { return .passingWindow }
         if look.sheets { return .sheet }
+        if look.listening { return .listening }
         if look.downloads { return .download }
         if look.drafts { return .draft }
-        if look.working > 0 { return .agentsWork(look.working) }
+        if look.working > 0 || look.guestsWork { return .agentsWork(look.working) }
         if look.questions > 0 { return .questionsWait(look.questions) }
         if look.quietFor < 180 { return .justFinished }
+        if look.sincePress < pauseAfterPress { return .usedFromAfar }
+        if let time = look.lookedAtFor, time < longestLook { return .usedFromAfar }
         if look.sinceLast < pause || look.sinceRefusal < pauseAfterRefusal { return .lately }
         return nil
     }
@@ -105,8 +130,19 @@ final class QuietUpdate {
         guard isReady, KeepWorking.shared.isOn, AereSettings.shared.agentsEnabled, !isAsking else { return }
         guard Self.obstacle(look()) == nil else { return }
         isAsking = true
-        Self.pagesMayGo(LeavePageGate.tabsThatMayAsk(app.engine.openTabs)) { [weak self] mayGo in
-            guard let self else { return }
+        asked += 1
+        let ask = asked, tabs = LeavePageGate.tabsThatMayAsk(app.engine.openTabs)
+        // A page that hangs never answers.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10 + Double(tabs.count) / 2) {
+            MainActor.assumeIsolated {
+                guard self.isAsking, self.asked == ask else { return }
+                self.asked += 1
+                self.isAsking = false
+                self.wasRefused()
+            }
+        }
+        Self.pagesMayGo(tabs) { [weak self] mayGo in
+            guard let self, self.asked == ask else { return }
             self.isAsking = false
             // The pages took a moment: somebody may be back.
             guard self.isReady, Self.obstacle(self.look()) == nil else { return }
@@ -115,27 +151,40 @@ final class QuietUpdate {
         }
     }
 
-    /// An update waits, and the card isn't in the middle of something else.
-    private var isReady: Bool {
-        let center = AereUpdateCenter.shared
-        return center.waitingOffer != nil && (center.phase == .hidden || center.phase == .ready)
-    }
+    private var isReady: Bool { AereUpdateCenter.shared.canInstallWaiting }
 
     private func look() -> Look {
         let now = ProcessInfo.processInfo.systemUptime
         let work = KeepWorking.shared.work()
         if work.isAny { quietSince = nil } else if quietSince == nil { quietSince = now }
-        return Look(nobodyIsHere: KeepWorking.shared.isAway || Self.nobodyIsAtTheScreen,
-                    passingWindows: app.browserControllers.contains { $0.isIncognito } || !app.littleArcControllers.isEmpty,
-                    sheets: NSApp.modalWindow != nil || NSApp.windows.contains { $0.attachedSheet != nil } || app.onboarding != nil,
+        if !RemoteHost.shared.isLookedAt { lookedAtSince = nil } else if lookedAtSince == nil { lookedAtSince = now }
+        let windows = app.browserControllers, panes = windows.filter(\.hasAgentPaneController).map(\.agentPaneController)
+        // Short turns fall between two looks.
+        let lastDone = ProjectSpaces.allChats.map { -$0.idleSince.timeIntervalSinceNow }.min() ?? .infinity
+        let sessions = AgentSessionManager.shared
+        return Look(nobodyIsHere: nobodyIsHere,
+                    passingWindows: windows.contains(where: \.isIncognito) || !app.littleArcControllers.isEmpty || !WebAppCenter.shared.windows.isEmpty,
+                    sheets: NSApp.modalWindow != nil || app.onboarding != nil || windows.contains { $0.rootView.overlay != nil }
+                        || NSApp.windows.contains { $0.attachedSheet != nil || Self.isTypedIn($0) },
+                    listening: ListenToPage.shared.speakingTabID != nil,
                     downloads: app.engine.downloads.items.contains { $0.status == .inProgress },
-                    drafts: AgentPaneDrafts.somethingIsUnsent(in: NSApp.windows, controllers: app.browserControllers
-                        .filter(\.hasAgentPaneController).map(\.agentPaneController)),
-                    working: work.working, questions: work.needsYou,
-                    quietFor: quietSince.map { now - $0 } ?? 0,
+                    drafts: AgentPaneDrafts.somethingIsUnsent(in: NSApp.windows, controllers: panes),
+                    working: work.working + panes.count(where: \.isStartPending), questions: work.needsYou,
+                    guestsWork: sessions.sessions.values.contains { sessions.clock().timeIntervalSince($0.lastCallAt) < AgentBridgeCLI.idleTimeout },
+                    sincePress: RemoteHost.shared.lastPressAt.map { now - $0 } ?? .infinity,
+                    lookedAtFor: lookedAtSince.map { now - $0 },
+                    quietFor: min(quietSince.map { now - $0 } ?? 0, lastDone),
                     // The clock may have been set back: then it isn't known, and counts as long ago.
                     sinceLast: (defaults.object(forKey: Self.lastKey) as? Date).map { -$0.timeIntervalSinceNow }.flatMap { $0 < 0 ? nil : $0 } ?? .infinity,
                     sinceRefusal: refusedAt.map { now - $0 } ?? .infinity)
+    }
+
+    private var nobodyIsHere: Bool { KeepWorking.shared.isAway || Self.nobodyIsAtTheScreen }
+
+    /// A field of Settings with something typed that isn't saved yet.
+    private static func isTypedIn(_ window: NSWindow) -> Bool {
+        guard window.windowController is AereSettingsWindowController, let field = window.firstResponder as? NSTextView, field.isEditable else { return false }
+        return field.undoManager?.canUndo == true
     }
 
     /// The screen is locked, or nobody touched the Mac for hours.
@@ -160,31 +209,32 @@ final class QuietUpdate {
     private func install() {
         quietLog.notice("installing an update while nobody is here")
         defaults.set(Date(), forKey: Self.lastKey)
-        LeavePageGate.nobodyIsThere = true
+        LeavePageGate.nobodyIsThere = { QuietUpdate.shared.nobodyIsHere }
         AereUpdateCenter.shared.installWaiting()
         // Still here, whatever became of it: from now on a page asks the person again.
         DispatchQueue.main.asyncAfter(deadline: .now() + AereUpdateCenter.quitSeconds + 5) {
-            MainActor.assumeIsolated { if LeavePageGate.nobodyIsThere { self.wasRefused() } }
+            MainActor.assumeIsolated { if LeavePageGate.nobodyIsThere != nil { self.wasRefused() } }
         }
     }
 
     /// The restart didn't happen (`AereUpdateCenter.quitWasRefused`), or a page wouldn't come back as it is.
     func wasRefused() {
         refusedAt = ProcessInfo.processInfo.systemUptime
-        guard LeavePageGate.nobodyIsThere else { return }
-        LeavePageGate.nobodyIsThere = false
+        guard LeavePageGate.nobodyIsThere != nil else { return }
+        LeavePageGate.nobodyIsThere = nil
         defaults.removeObject(forKey: Self.lastKey)
         quietLog.notice("the update waits: something kept Aere open")
     }
 
     /// Aere quits, whatever for.
     func willQuit() {
-        if AereUpdateCenter.shared.phase == .installing, KeepWorking.shared.isAway { defaults.set(true, forKey: Self.returnsAwayKey) }
+        if AereUpdateCenter.shared.phase == .installing, KeepWorking.shared.isAway { defaults.set(Date(), forKey: Self.returnsAwayKey) }
     }
 
     /// Asked once, at launch.
     func takeReturnsAway() -> Bool {
         defer { defaults.removeObject(forKey: Self.returnsAwayKey) }
-        return defaults.bool(forKey: Self.returnsAwayKey)
+        guard let quit = defaults.object(forKey: Self.returnsAwayKey) as? Date else { return false }
+        return (0..<Self.returnsWithin).contains(-quit.timeIntervalSinceNow)
     }
 }

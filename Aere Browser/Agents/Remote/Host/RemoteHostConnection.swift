@@ -65,6 +65,8 @@ final class RemoteHostConnection {
     /// To go out with the next list.
     private var addresses: [String]?
     /// The sites of this Mac that are open there.
+    /// A site of this Mac is open there.
+    var showsSites: Bool { ports.count > 0 }
     private lazy var ports = RemoteHostPorts { [weak self] stream, message in self?.send(.port(stream: stream, message)) }
 
     init(host: RemoteHost, line: RemoteDirectLine? = nil, send: @escaping (Data) -> Void, close: @escaping () -> Void) {
@@ -214,6 +216,7 @@ final class RemoteHostConnection {
         case .stop:
             // Not behind a message that is still waking an agent.
             guard let id = request.pressID, id.count <= 100, let device, let host else { return }
+            host.lastPressAt = ProcessInfo.processInfo.systemUptime
             Task { @MainActor [weak self] in
                 // Sent again after a broken line: by now it could stop the next turn.
                 if let done = host.presses[device]?.answer(to: id) { self?.send(.done(id: id, problem: done)); return }
@@ -238,6 +241,7 @@ final class RemoteHostConnection {
         // Outer nil: not done yet.
         if let done = host.presses[device]?.answer(to: id) { return send(.done(id: id, problem: done)) }
         let isPhone = isPhone
+        host.lastPressAt = ProcessInfo.processInfo.systemUptime
         keep(Task { @MainActor [weak self] in
             for one in earlier { await one?.value }
             guard host.isStillAllowed(device) else {

@@ -178,6 +178,7 @@ final class RemoteHost {
     }
 
     func changed() {
+        OpensAtLogin.follow()
         NotificationCenter.default.post(name: Self.didChange, object: self)
         NotificationCenter.default.post(name: AereSettings.didChangeNotification, object: AereSettings.shared)
     }
@@ -519,6 +520,11 @@ final class RemoteHost {
             for key in connection.watched where RemoteHostMedia.shared.desk(of: key).map(ObjectIdentifier.init) == desk { connection.send(.mediaChanged(chat: key)) }
         }
     }
+
+    /// Somebody looks at a chat on a phone, or at a site of this Mac.
+    var isLookedAt: Bool { connections.contains { $0.isPhone && !$0.watched.isEmpty || $0.showsSites } }
+    /// When a device last asked for something to be done here (`ProcessInfo.systemUptime`).
+    var lastPressAt: TimeInterval?
 
     var watchedOnPhones: Set<UUID> { connections.reduce(into: []) { if $1.isPhone { $0.formUnion($1.watched) } } }
 

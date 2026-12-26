@@ -104,7 +104,8 @@ final class AgentPaneDrafts {
     /// Something somebody typed or attached for an agent is only in memory: put by here, or in a box on or off the screen (another
     /// Mac's chat has the same box).
     static func somethingIsUnsent(in windows: [NSWindow], controllers: [AgentPaneController]) -> Bool {
-        if !closed.isEmpty || ProjectSpaces.allChats.contains(where: { $0.unsentDraft != nil || !$0.attachments.pending.isEmpty }) { return true }
+        // (A closed chat's words don't hold an update up for good.)
+        if closed.values.contains(where: { -$0.at.timeIntervalSinceNow < 24 * 3600 }) || ProjectSpaces.allChats.contains(where: { $0.unsentDraft != nil || !$0.attachments.pending.isEmpty }) { return true }
         if controllers.contains(where: \.keepsUnsentWords) { return true }
         func isTyped(_ view: NSView) -> Bool {
             if let box = view as? AgentPaneComposerTextView { return draft(box.string) != nil }
@@ -115,7 +116,7 @@ final class AgentPaneDrafts {
 
     // MARK: Closed chats
 
-    private static var closed: [String: String] = [:]
+    private static var closed: [String: (words: String, at: Date)] = [:]
 
     private static func key(_ kind: AgentPaneAgentKind, _ sessionID: String) -> String { "\(kind.rawValue)|\(sessionID)" }
 
@@ -123,11 +124,11 @@ final class AgentPaneDrafts {
     static func chatClosed(_ chat: AgentPaneChat) {
         guard let draft = chat.unsentDraft, let id = chat.listedSessionID else { return }
         chat.unsentDraft = nil
-        closed[key(chat.choice.kind, id)] = draft
+        closed[key(chat.choice.kind, id)] = (draft, Date())
     }
 
     static func takeClosed(_ sessionID: String, kind: AgentPaneAgentKind) -> String? {
-        closed.removeValue(forKey: key(kind, sessionID))
+        closed.removeValue(forKey: key(kind, sessionID))?.words
     }
 
     /// The chat was deleted for good.

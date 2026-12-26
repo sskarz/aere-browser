@@ -253,7 +253,11 @@ final class AgentPaneController {
 
     private let kept = AgentPaneDrafts()
     /// Words or files that wait for a box to come back.
-    var keepsUnsentWords: Bool { !kept.isEmpty || threadPane?.drafts.isEmpty == false }
+    var keepsUnsentWords: Bool {
+        guard kept.isEmpty, let panel = threadPane else { return !kept.isEmpty }
+        // (Those of the thread on screen are in its box.)
+        return !panel.unsent.isEmpty || panel.drafts.keys.contains { $0 != panel.chat?.projectKey }
+    }
     /// Whose words the box holds now.
     private var draftPlace = AgentPaneDraftPlace.box(.newChat(project: nil))
     /// Try again is starting a chat its own words go to: it isn't the new chat box, whose waiting words and files stay put.

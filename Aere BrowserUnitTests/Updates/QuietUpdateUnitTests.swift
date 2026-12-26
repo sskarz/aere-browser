@@ -31,9 +31,14 @@ final class QuietUpdateUnitTests: AereUnitTestCase {
         XCTAssertEqual(why { $0.nobodyIsHere = false }, .personIsHere)
         XCTAssertEqual(why { $0.passingWindows = true }, .passingWindow)
         XCTAssertEqual(why { $0.sheets = true }, .sheet)
+        XCTAssertEqual(why { $0.listening = true }, .listening)
         XCTAssertEqual(why { $0.downloads = true }, .download)
         XCTAssertEqual(why { $0.drafts = true }, .draft)
         XCTAssertEqual(why { $0.working = 2 }, .agentsWork(2))
+        XCTAssertEqual(why { $0.guestsWork = true }, .agentsWork(0))
+        XCTAssertEqual(why { $0.sincePress = 60 }, .usedFromAfar)
+        XCTAssertEqual(why { $0.lookedAtFor = 60 }, .usedFromAfar)
+        XCTAssertNil(why { $0.lookedAtFor = QuietUpdate.longestLook }, "a phone left open doesn't hold it up for good")
         XCTAssertEqual(why { $0.questions = 1 }, .questionsWait(1))
         XCTAssertEqual(why { $0.quietFor = 179 }, .justFinished)
         XCTAssertNil(why { $0.quietFor = 180 })
@@ -94,6 +99,44 @@ final class QuietUpdateUnitTests: AereUnitTestCase {
         XCTAssertEqual(retried, 1)
     }
 
+    /// The person asked for it, saw "Restart" and went away: it waits like any other.
+    func testAnUpdateFromACheckWaitsToo() {
+        var answers: [AereUpdateCenter.Choice] = []
+        center.showFound(.preview, downloaded: false, userInitiated: true, informationOnly: false) { answers.append($0) }
+        XCTAssertNil(center.waitingOffer, "it isn't here yet")
+        center.primary()
+        center.showReadyToRelaunch { answers.append($0) }
+        XCTAssertTrue(center.canInstallWaiting)
+        center.installWaiting()
+        XCTAssertEqual(answers, [.install, .install])
+
+        // Later answers Sparkle's question: only its next check can ask again.
+        center.resetForTests()
+        center.showFound(.preview, downloaded: true, userInitiated: false, informationOnly: false) { answers.append($0) }
+        XCTAssertTrue(center.canInstallWaiting)
+        center.later()
+        XCTAssertEqual(answers.last, .dismiss)
+        XCTAssertNil(center.waitingOffer)
+        XCTAssertFalse(center.showWaiting())
+    }
+
+    /// Sparkle restarts at once for one it prepared earlier, without asking "install and relaunch?".
+    func testARestartSparkleBeginsByItselfIsWatchedToo() async {
+        AereUpdateCenter.quitSeconds = 0.05
+        center.showFound(.preview, downloaded: true, userInitiated: true, informationOnly: false) { _ in }
+        center.primary()
+        center.showInstalling {}
+        let isBack = await waitUntil(timeout: 5) { self.center.phase == .ready }
+        XCTAssertTrue(isBack)
+    }
+
+    func testSparkleGivingUpMakesRoomForAnotherCheck() {
+        offerWaiting {}
+        center.cycleFailed()
+        XCTAssertEqual(center.phase, .hidden)
+        XCTAssertFalse(center.showWaiting())
+    }
+
     /// AppKit refuses to quit under a sheet without telling anybody.
     func testAQuitNobodyAnsweredIsNoticed() async {
         AereUpdateCenter.quitSeconds = 0.05
@@ -114,6 +157,17 @@ final class QuietUpdateUnitTests: AereUnitTestCase {
         offerWaiting { new += 1 }
         center.primary()
         XCTAssertEqual([old, new], [0, 1])
+    }
+
+    func testOnlyTheUpdatesOwnStartComesUpPutAway() {
+        let defaults = AereSettings.shared.defaults
+        defer { defaults.removeObject(forKey: QuietUpdate.returnsAwayKey) }
+        XCTAssertFalse(QuietUpdate.shared.takeReturnsAway())
+        defaults.set(Date(), forKey: QuietUpdate.returnsAwayKey)
+        XCTAssertTrue(QuietUpdate.shared.takeReturnsAway())
+        XCTAssertFalse(QuietUpdate.shared.takeReturnsAway(), "asked once")
+        defaults.set(Date().addingTimeInterval(-QuietUpdate.returnsWithin - 1), forKey: QuietUpdate.returnsAwayKey)
+        XCTAssertFalse(QuietUpdate.shared.takeReturnsAway(), "the person opened Aere much later")
     }
 
     // MARK: The login item
