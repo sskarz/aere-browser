@@ -9,8 +9,8 @@
 import Foundation
 
 public nonisolated struct PhoneSearchRow: Equatable, Identifiable, Sendable {
-    public nonisolated enum Kind: Sendable { case address, site, search, suggestion, tab, elsewhere, history }
-    public nonisolated enum Action: Equatable, Sendable { case show(UUID), open(URL) }
+    public nonisolated enum Kind: Sendable { case address, site, search, suggestion, tab, elsewhere, history, inSite, siteSearch }
+    public nonisolated enum Action: Equatable, Sendable { case show(UUID), open(URL), search(PhoneSiteSearch) }
 
     public let kind: Kind
     public let title: String
@@ -22,6 +22,7 @@ public nonisolated struct PhoneSearchRow: Equatable, Identifiable, Sendable {
         switch action {
         case .show(let id): "tab \(id)"
         case .open(let url): "\(kind) \(url.absoluteString)"
+        case .search(let site): "in \(site.id)"
         }
     }
 }
@@ -30,7 +31,7 @@ public nonisolated enum PhoneSearch {
     static let maxRows = 8
 
     /// `hits`: from History, best first. `suggestions`: the search engine's. `others`: the person's other devices.
-    static func rows(for text: String, in sidebar: PhoneSidebar, hits: [HistoryHit], suggestions: [String] = [], others: [SyncTabDevice] = [], engine: SearchEngine) -> [PhoneSearchRow] {
+    static func rows(for text: String, in sidebar: PhoneSidebar, hits: [HistoryHit], suggestions: [String] = [], others: [SyncTabDevice] = [], sites: [SiteSearchEngine] = [], engine: SearchEngine) -> [PhoneSearchRow] {
         let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return start(sidebar) }
         var rows: [PhoneSearchRow] = []
@@ -58,6 +59,8 @@ public nonisolated enum PhoneSearch {
         let search = AddressResolver.searchURL(for: query, template: engine.template).map {
             PhoneSearchRow(kind: .search, title: query, detail: "Search \(engine.displayName)", action: .open($0))
         }
+        // Its first word is one for a site.
+        if let inSite = siteSearch(query, in: sites) { rows.append(inSite) }
         if let url = PhonePageRules.typed(query) {
             _ = note(url)
             // (A `#section` that no tab is at is still to be gone to.)
@@ -70,6 +73,7 @@ public nonisolated enum PhoneSearch {
                                                                  action: .open(top.url), page: top.url))
         }
         if let search { rows.append(search) }
+        if let site = site(for: query, in: sites) { rows.append(PhoneSearchRow(kind: .siteSearch, title: "Search \(site.name)", detail: site.keyword, action: .search(site), page: site.page)) }
         // `readme.md` is searched first, with its address one row down.
         if let url = AddressResolver.searchFirstAddress(from: query), note(url) {
             rows.append(PhoneSearchRow(kind: .address, title: "Open \(URLDisplay.host(of: url))", detail: "As an address", action: .open(url), page: url))

@@ -25,8 +25,10 @@ One stage (`BrowserStage`) has everything on it, and one number says how far the
 
 - **The Space's color fills the screen.** The page is a card on it that takes the height the tabs leave, and grows to the whole screen when it is opened. It is drawn at full size and only scaled: WebKit lays nothing out while it moves.
 - **One bar** (`StageBar`) is the address, the row of Spaces, the search, the menu and what a Space looks like, one after the other. Pulled up, it brings the tabs. A drawn `Grip` on the bar and on the lifted page's lower edge says that they can be pulled, and moves a little until it was done once.
+  What a page alone needs takes its place too, and ends by itself with that page: a link over a pinned tab, hiding a part, asking about it.
 - **Every Space is a tile in its own color**, the one the person is in has an outline and its name. No button stands for "the next one" without saying so.
 - **Favorites are a tray** of one row above the thumb, not a grid.
+- **Two pages, or a page over a pinned tab, are cards** on the Space's color. A page keeps its card for as long as it is seen, so it slides and grows and is never drawn anew.
 - What stands on the Space's color is dark or light with the Space (`SpaceInk`), the page's own boxes with the phone (`phoneScheme`).
 - **iPhone Duo.** The page has the whole screen, without a clock ([the rules](iphone-browser.md)). Open, the tabs stand beside the page until the bar's first button puts them away.
   The page is as wide as its card in every frame of that: WebKit gets the new width once, at the start, a picture of the old page covers it until it is drawn, and both are scaled with the card (`WebRoom.keepPicture`, `AsWideAs`).

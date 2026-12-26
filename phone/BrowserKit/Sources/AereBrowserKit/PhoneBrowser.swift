@@ -184,10 +184,16 @@ public final class PhoneBrowser {
     /// At once, from what the phone knows. `suggestions` as `suggest` answered for this text or the start of it.
     public func rows(for text: String, suggestions: [String] = []) async -> [PhoneSearchRow] {
         // Private: only what is open there, and where the text itself leads.
-        guard !sidebar.isPrivate else { return PhoneSearch.rows(for: text, in: sidebar, hits: [], engine: engine) }
+        guard !sidebar.isPrivate else { return PhoneSearch.rows(for: text, in: sidebar, hits: [], sites: sync.searches, engine: engine) }
         let hits = await store.search(text, profile: sidebar.space.profile, limit: HistorySuggestions.fetchLimit)
-        return PhoneSearch.rows(for: text, in: sidebar, hits: hits, suggestions: suggestions, others: sync.others, engine: engine)
+        return PhoneSearch.rows(for: text, in: sidebar, hits: hits, suggestions: suggestions, others: sync.others, sites: sync.searches, engine: engine)
     }
+
+    /// The same for a site that was chosen with its word. Nothing of that is asked anywhere before the person goes there.
+    public func rows(for text: String, in site: PhoneSiteSearch) -> [PhoneSearchRow] { PhoneSearch.rows(for: text, in: site, engine: engine) }
+
+    /// "yt"
+    public func site(for word: String) -> PhoneSiteSearch? { PhoneSearch.site(for: word, in: sync.searches) }
 
     #if !os(Linux)
     /// Asks the search engine, when what is typed may go there.
