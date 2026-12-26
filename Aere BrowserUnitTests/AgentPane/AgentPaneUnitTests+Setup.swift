@@ -27,7 +27,7 @@ extension AgentPaneUnitTests {
 
     /// A tarball shaped like nodejs.org's: `<top>/bin/node` (prints a version) and `<top>/bin/npm` (records how it was
     /// run, then "installs" `program` into `--prefix`'s node_modules/.bin). Returns its file URL and SHA-256.
-    private func fakeNodeArchive(nodeVersion: String = "v26.15.0", program: String) throws -> (URL, String) {
+    private func fakeNodeArchive(nodeVersion: String = "v26.15.0", program: String, exits: Int = 0) throws -> (URL, String) {
         let work = FileManager.default.temporaryDirectory.appendingPathComponent("aere-fake-node-\(UUID().uuidString)", isDirectory: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: work) }
         let bin = work.appendingPathComponent("node-fake/bin", isDirectory: true)
@@ -45,7 +45,7 @@ extension AgentPaneUnitTests {
         printf '%s\\n' "$all" > "$prefix/npm-args.txt"
         printf '%s\\n' "$PATH" > "$prefix/npm-path.txt"
         printf '%s\\n' "$npm_config_cache" > "$prefix/npm-cache.txt"
-        printf '#!/bin/sh\\necho ok\\n' > "$prefix/node_modules/.bin/\(program)"
+        printf '#!/bin/sh\\necho ok\\nexit \(exits)\\n' > "$prefix/node_modules/.bin/\(program)"
         chmod +x "$prefix/node_modules/.bin/\(program)"
 
         """
@@ -195,5 +195,92 @@ extension AgentPaneUnitTests {
         XCTAssertNil(AgentNodeRuntime.installedBin(), "no download when the Mac's Node is new enough")
         let args = try String(contentsOf: root.appendingPathComponent("npm-args.txt"), encoding: .utf8)
         XCTAssertTrue(args.contains("@openai/codex@"), args)
+    }
+
+    /// Claude Code's adapter in the one folder it had until beta 51.
+    private func earlyClaudeCopy(in root: URL) throws -> String {
+        let bin = root.appendingPathComponent("node_modules/.bin", isDirectory: true)
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        let old = bin.appendingPathComponent("claude-agent-acp")
+        try "#!/bin/sh\nexit 0\n".write(to: old, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: old.path)
+        return old.path
+    }
+
+    /// (2026-12-25) A new Claude Code goes beside the one that is there, which a chat may be running, and counts once it has answered.
+    func testClaudeCodeIsInstalledBesideTheCopyThatRuns() async throws {
+        let root = try adapterRoot(), old = try earlyClaudeCopy(in: root)
+        XCTAssertTrue(AgentAdapterInstaller.claudeCopies.isBehind)
+        let (archive, hash) = try fakeNodeArchive(program: "claude-agent-acp")
+        AgentNodeRuntime.sourceOverride = .init(url: archive, sha256: hash)
+        addTeardownBlock { AgentNodeRuntime.sourceOverride = nil }
+        let path = try await AgentAdapterInstaller.install(.claude, loginPath: "/nonexistent-folder")
+        let place = root.appendingPathComponent("Claude Code/\(AgentAdapterCopies.version)", isDirectory: true)
+        XCTAssertEqual(path, place.appendingPathComponent("node_modules/.bin/claude-agent-acp").path)
+        XCTAssertEqual(AgentAdapterInstaller.installedClaudeAdapter(), path)
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: old), "a chat may still run it")
+        let args = try String(contentsOf: place.appendingPathComponent("npm-args.txt"), encoding: .utf8)
+        for part in ["--ignore-scripts", "--before=\(AgentAdapterCopies.reviewed)", "@agentclientprotocol/claude-agent-acp@\(AgentAdapterCopies.version)"] {
+            XCTAssertTrue(args.contains(part), args)
+        }
+        // Started by its new path, with Aere's Node.
+        let launch = try AgentPaneLauncher.launch(plan: .init(kind: .claude, protocolKind: .acp, executable: URL(fileURLWithPath: path), arguments: [],
+                                                              keyVariable: nil, loginPath: "/usr/bin:/bin"), credential: nil, workingDirectory: root)
+        XCTAssertTrue(launch.environment["PATH"]?.hasPrefix(root.path + "/Node/") ?? false, launch.environment["PATH"] ?? "")
+    }
+
+    /// One that arrives broken never takes over, and leaves nothing behind.
+    func testABrokenClaudeCodeLeavesTheOldOneInPlace() async throws {
+        let root = try adapterRoot(), old = try earlyClaudeCopy(in: root)
+        addTeardownBlock { AgentNodeRuntime.sourceOverride = nil }
+        // Its program is missing, then it is there but doesn't start.
+        for (program, exits) in [("something-else", 0), ("claude-agent-acp", 1)] {
+            let (archive, hash) = try fakeNodeArchive(program: program, exits: exits)
+            AgentNodeRuntime.sourceOverride = .init(url: archive, sha256: hash)
+            try? FileManager.default.removeItem(at: root.appendingPathComponent("Node"))
+            do {
+                _ = try await AgentAdapterInstaller.install(.claude, loginPath: "/nonexistent-folder")
+                XCTFail("\(program) can't be used")
+            } catch let failure as AgentAdapterInstaller.Failure {
+                XCTAssertFalse(failure.errorDescription?.contains("npm") ?? true, failure.errorDescription ?? "")
+            }
+            XCTAssertEqual(AgentAdapterInstaller.installedClaudeAdapter(), old)
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Claude Code").path), [])
+        }
+    }
+
+    /// Looking for the agents moves an older copy on, once an hour at most.
+    func testAnOlderClaudeCopyMovesOnByItself() async throws {
+        let root = try adapterRoot(), launcher = AgentPaneLauncher.shared
+        let asked = Lines()
+        AgentPaneServices.testSetUpOverride = { asked.add($0.rawValue) }
+        AgentPaneLauncher.movesClaudeCodeInTests = true
+        launcher.resetForTests()
+        addTeardownBlock { MainActor.assumeIsolated {
+            AgentPaneServices.testSetUpOverride = nil
+            AgentPaneLauncher.movesClaudeCodeInTests = false
+            launcher.resetForTests()
+        } }
+        _ = try earlyClaudeCopy(in: root)
+        launcher.resetForTests()
+        _ = await launcher.choices()
+        let moves = await waitUntil { !asked.all.isEmpty }
+        XCTAssertTrue(moves, "the older copy moves on")
+        let gap = await waitUntil(timeout: 0.3) { launcher.plan(for: .claude) == nil }
+        XCTAssertFalse(gap, "a chat can start all the while")
+        _ = await launcher.choices()
+        launcher.forgetDetection()
+        _ = await launcher.choices()
+        XCTAssertEqual(asked.all, ["claude"])
+    }
+
+    /// "Update" in the model menu: only for a program of the person's own that the chats run.
+    func testOnlyAnOwnProgramIsOfferedForUpdate() {
+        func has(_ kind: AgentPaneAgentKind, _ found: [String: String]) -> Bool { AgentPaneLauncher.hasOwnProgram(kind, detection(found)) }
+        XCTAssertTrue(has(.claude, ["claude": "/x/claude"]))
+        XCTAssertTrue(has(.codex, ["codex": "/x/codex"]))
+        XCTAssertFalse(has(.claude, [:]), "Aere's copy moves on by itself")
+        XCTAssertFalse(has(.claude, ["claude": "/x/claude", "claude-agent-acp": "/x/claude-agent-acp"]), "their own adapter doesn't run it")
+        XCTAssertFalse(has(.codex, ["codex": "/x/codex", "codex-acp": "/x/codex-acp"]))
     }
 }
