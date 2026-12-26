@@ -237,98 +237,120 @@ extension MediaE2ETests {
         _ = await waitUntil(timeout: 5) { !auto.miniplayer.panel.isVisible }
     }
 
-    // MARK: - Arc's pointer
+    // MARK: - The pointer
 
-    /// Over the panel the pointer hides at once (first gesture without hovering, or the panel appearing under a still
-    /// pointer), a move after the grace or a click shows it, it hides again after the dwell, and leaving, the app
-    /// resigning active, closing and teardown always give it back. Hides and shows are balanced. The test host's
-    /// sink only counts: the real cursor is never hidden.
-    func testMiniplayerPointerHidesOverThePanelLikeArc() async throws {
+    /// (#2458) The pointer stays while it hovers, while two fingers rest on the trackpad and through a two-finger click
+    /// that shakes; it goes once two fingers really move the panel, stays hidden to the end of the move, and is back
+    /// when the panel has settled. A click, the app resigning active, closing and teardown give it back too. Hides and
+    /// shows are balanced. The test host's sink only counts: the real cursor is never hidden.
+    func testMiniplayerPointerHidesOnlyWhileTwoFingersMoveThePanel() async throws {
         let sink = try XCTUnwrap(MiniplayerCursorAutoHide.recording, "Under the test host the cursor sink only counts")
         let hides0 = sink.hides, shows0 = sink.shows
-        MiniplayerCursorPolicy.enterGrace = 0
-        MiniplayerCursorPolicy.idleDwell = 0.25
         let env = try await firstContactStart()
         defer { firstContactFinish() }
         let panel = env.auto.miniplayer.panel
         let cursor = panel.cursorAutoHide
         let hud = panel.hudContainer
-        let point = try placePageUnderPanel(env)
-        XCTAssertFalse(cursor.hidesCursor, "No pointer over the panel yet")
-
-        // 1. First contact, no hover: a wheel over the panel (addressed to the browser window) hides the pointer.
-        guard let wheel = MiniplayerTestEvents.scroll(at: point, to: env.window, dx: 0, dy: -1, phase: .none, continuous: false) else {
-            return XCTFail("Could not make a wheel event")
+        var pointer = try placePageUnderPanel(env)
+        MiniplayerPointer.locationProvider = { pointer }
+        MiniplayerPointer.warpHandler = { pointer = $0 }
+        var t = ProcessInfo.processInfo.systemUptime
+        @MainActor func send(_ dx: Int32, _ dy: Int32, _ phase: MiniplayerTestEvents.Phase, continuous: Bool = true) throws {
+            t += 0.012
+            NSApp.sendEvent(try XCTUnwrap(MiniplayerTestEvents.scroll(at: pointer, to: env.window, dx: dx, dy: dy, phase: phase,
+                                                                      continuous: continuous, timestamp: t)))
         }
-        NSApp.sendEvent(wheel)
-        XCTAssertTrue(cursor.hidesCursor, "The first gesture over the panel hides the pointer")
-        XCTAssertTrue(sink.isHidden)
-        XCTAssertTrue(hud.isHUDVisible, "…and shows the controls, as hovering does")
+        func click(_ down: NSEvent.EventType, _ up: NSEvent.EventType) throws {
+            let at = panel.cardView.convert(NSPoint(x: panel.cardView.bounds.midX, y: panel.cardView.bounds.maxY - 6), to: nil)
+            for type in [down, up] {
+                panel.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(
+                    with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: panel.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: type == down ? 1 : 0)))
+            }
+        }
 
-        // 2. A move shows it; still, it hides again after the dwell.
+        // 1. Hovering, a mouse wheel (volume) and a pinch never hide it.
+        hud.mouseEntered(with: try pointerEvent(.mouseEntered, in: hud, panel: panel))
         hud.mouseMoved(with: try pointerEvent(.mouseMoved, in: hud, panel: panel))
-        XCTAssertFalse(cursor.hidesCursor, "A move over the panel shows the pointer")
-        XCTAssertTrue(cursor.isIdleTimerArmed)
-        let rehidden = await waitUntil(timeout: 2) { cursor.hidesCursor }
-        XCTAssertTrue(rehidden, "A still pointer over the panel hides again after the dwell")
-
-        // 3. A click shows it.
-        let centre = panel.cardView.convert(NSPoint(x: panel.cardView.bounds.midX, y: panel.cardView.bounds.maxY - 6), to: nil)
-        if let down = NSEvent.mouseEvent(with: .leftMouseDown, location: centre, modifierFlags: [],
-                                         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
-                                         context: nil, eventNumber: 1, clickCount: 1, pressure: 1),
-           let up = NSEvent.mouseEvent(with: .leftMouseUp, location: centre, modifierFlags: [],
-                                       timestamp: ProcessInfo.processInfo.systemUptime + 0.02, windowNumber: panel.windowNumber,
-                                       context: nil, eventNumber: 1, clickCount: 1, pressure: 0) {
-            panel.sendEvent(down)
-            XCTAssertFalse(cursor.hidesCursor, "A click on the panel shows the pointer")
-            panel.sendEvent(up)
+        try send(0, -1, .none, continuous: false)
+        for phase in [MiniplayerTestEvents.Phase.began, .changed, .ended] {
+            if let pinch = MiniplayerTestEvents.magnify(0.1, phase: phase, at: pointer, to: env.window) { NSApp.sendEvent(pinch) }
         }
-        _ = await waitUntil(timeout: 2) { cursor.hidesCursor }
+        XCTAssertTrue(hud.isHUDVisible, "Hovering shows the controls")
+        XCTAssertEqual(cursor.hideCount, 0, "…and leaves the pointer alone")
 
-        // 4. Leaving gives it back.
+        // 2. Two fingers rest, and click with a point of shake: the pointer and the panel stay.
+        let still = panel.frame
+        try send(0, 0, .mayBegin)
+        try send(0, 1, .began)
+        try send(1, 0, .changed)
+        try click(.rightMouseDown, .rightMouseUp)
+        XCTAssertEqual(panel.frame, still, "Before the fingers lift, which would send the panel back to its corner")
+        try send(0, 0, .ended)
+        XCTAssertEqual(cursor.hideCount, 0, "A two-finger click never hides the pointer")
+
+        // 3. Small steps add up to a move: the pointer goes, once, and travels with the panel.
+        try send(0, 0, .began)
+        for _ in 0..<20 { try send(-2, -2, .changed) }
+        XCTAssertTrue(cursor.hidesCursor, "Moving the panel with two fingers hides the pointer")
+        XCTAssertNotEqual(panel.frame.origin, still.origin)
+        XCTAssertEqual(abs(panel.frame.minX - still.minX), 40, accuracy: 1, "The steps before it was a move are not lost")
+        // The panel sliding under the pointer reports leaving and moves: neither shows it mid-gesture.
+        hud.mouseExited(with: try pointerEvent(.mouseExited, in: hud, panel: panel))
+        hud.mouseEntered(with: try pointerEvent(.mouseEntered, in: hud, panel: panel))
+        hud.mouseMoved(with: try pointerEvent(.mouseMoved, in: hud, panel: panel))
+        XCTAssertTrue(cursor.hidesCursor, "It doesn't flicker during the move")
+        try send(0, 0, .ended)
+        let settled = await waitUntil(timeout: 2) { !panel.isSnapAnimating && !cursor.hidesCursor }
+        XCTAssertTrue(settled, "The pointer is back once the panel has settled")
+        XCTAssertEqual(cursor.hideCount, 1)
+        XCTAssertTrue(panel.cardRectOnScreen?.contains(pointer) ?? false, "…on the panel")
+
+        // 4. Should the end of a gesture never come: a click, leaving for real, or a later mouse move gives it back.
+        cursor.twoFingersMovedPanel()
+        try click(.leftMouseDown, .leftMouseUp)
+        XCTAssertFalse(cursor.hidesCursor, "A click shows the pointer")
+        cursor.twoFingersMovedPanel()
+        let onPanel = pointer
+        pointer = NSPoint(x: panel.frame.minX - 50, y: pointer.y)
         hud.mouseExited(with: try pointerEvent(.mouseExited, in: hud, panel: panel))
         XCTAssertFalse(cursor.hidesCursor, "Leaving the panel shows the pointer")
-        XCTAssertFalse(cursor.isPointerInside)
-        try await Task.sleep(for: .milliseconds(400))
-        XCTAssertFalse(cursor.hidesCursor, "…and nothing hides it while outside")
+        pointer = onPanel
+        cursor.twoFingersMovedPanel()
+        MiniplayerCursorPolicy.moveGrace = 0
+        hud.mouseMoved(with: try pointerEvent(.mouseMoved, in: hud, panel: panel))
+        XCTAssertFalse(cursor.hidesCursor, "A normal mouse move shows the pointer")
 
-        // 5. Entering hides at once; the app resigning active gives it back.
-        hud.mouseEntered(with: try pointerEvent(.mouseEntered, in: hud, panel: panel))
-        XCTAssertTrue(cursor.hidesCursor, "Entering the panel hides the pointer at once")
+        // 5. The app resigning active, closing and teardown.
+        cursor.twoFingersMovedPanel()
         NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
         XCTAssertFalse(cursor.hidesCursor, "The app resigning active shows the pointer")
-
-        // 6. Closing the panel gives it back.
-        hud.mouseEntered(with: try pointerEvent(.mouseEntered, in: hud, panel: panel))
-        XCTAssertTrue(cursor.hidesCursor)
-        // (2026-12-09) Minimize, so the video keeps playing for step 7 (× pauses).
+        cursor.twoFingersMovedPanel()
         XCTAssertTrue(driver.pressElement(identifier: "aere.miniplayerMinimizeButton", in: panel))
         XCTAssertFalse(cursor.hidesCursor, "Closing the panel shows the pointer")
         let closed = await waitUntil(timeout: 4) { !panel.isVisible }
         XCTAssertTrue(closed)
 
-        // 7. The panel appearing under a still pointer hides it at once; teardown gives it back.
-        let card = panel.cardRectOnScreen ?? NSRect(origin: NSPoint(x: point.x - 2, y: point.y - 2), size: NSSize(width: 4, height: 4))
-        MiniplayerPointer.locationProvider = { NSPoint(x: card.midX, y: card.midY) }
+        // 6. A panel that appears under a still pointer shows its controls and leaves the pointer alone.
+        let hidesBefore = cursor.hideCount
+        MiniplayerPointer.locationProvider = { [weak panel] in panel?.cardRectOnScreen.map { NSPoint(x: $0.midX, y: $0.midY) } }
         env.browser.selectTab(id: env.video.id)
         _ = await waitUntil(timeout: 3) { env.browser.selectedTabID == env.video.id }
         try await Task.sleep(for: .milliseconds(300))
         env.browser.selectTab(id: env.page.id)
         let again = await waitUntil(timeout: 8) { env.auto.miniplayer.isPresented }
         XCTAssertTrue(again)
-        let under = await waitUntil(timeout: 2) { cursor.hidesCursor }
-        XCTAssertTrue(under, "A panel that appears under a still pointer hides it at once (card \(String(describing: panel.cardRectOnScreen)))")
-        XCTAssertTrue(hud.isHUDVisible)
+        let hovered = await waitUntil(timeout: 2) { hud.isHUDVisible }
+        XCTAssertTrue(hovered, "The controls are shown (card \(String(describing: panel.cardRectOnScreen)))")
+        XCTAssertEqual(cursor.hideCount, hidesBefore)
+        cursor.twoFingersMovedPanel()
         env.auto.tearDownAll()
         XCTAssertFalse(cursor.hidesCursor, "Teardown shows the pointer")
         XCTAssertFalse(panel.isVisible)
 
-        print("MINIPLAYER-CURSOR hides=\(sink.hides - hides0) shows=\(sink.shows - shows0) panel hides=\(cursor.hideCount) shows=\(cursor.showCount)")
         XCTAssertEqual(sink.hides - hides0, sink.shows - shows0, "Every hide was matched by a show")
         XCTAssertEqual(cursor.hideCount, cursor.showCount)
         XCTAssertFalse(sink.isHidden)
-        XCTAssertGreaterThanOrEqual(cursor.hideCount, 5)
     }
 
     // MARK: - Router ownership

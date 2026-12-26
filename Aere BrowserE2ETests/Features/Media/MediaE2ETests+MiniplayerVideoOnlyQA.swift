@@ -26,59 +26,36 @@ extension MediaE2ETests {
 
     private func settleCursor(_ env: FirstContactEnv, _ label: String, sinceHides hides0: Int, sinceShows shows0: Int) async throws {
         let sink = try recordingSink()
-        // Idle timers armed anywhere get their chance to (wrongly) hide the pointer.
+        // Anything still under way gets its chance to (wrongly) hide the pointer.
         try await Task.sleep(for: .milliseconds(700))
         let panel = env.auto.miniplayer.panel
         if panel.isVisible { env.auto.tearDownAll() }
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertFalse(panel.cursorAutoHide.hidesCursor, "\(label): the panel never keeps the pointer")
-        XCTAssertFalse(panel.cursorAutoHide.isIdleTimerArmed, "\(label): no idle timer left armed")
         XCTAssertEqual(sink.hides - hides0, sink.shows - shows0, "\(label): hides \(sink.hides - hides0) vs shows \(sink.shows - shows0)")
         XCTAssertFalse(panel.eventRouter.isInstalled, "\(label): the event monitor is gone")
     }
 
-    /// The pointer is given back whichever way the panel ends while the pointer is hidden, armed to hide, or the
+    /// The pointer is given back whichever way the panel ends while the pointer is hidden, or the
     /// pointer's panel changes under it. (Hidden while the tab or the window closes, the panel is ordered out or another
     /// video replaces it: `testMiniplayerQARouterIsRemovedOnEveryEndPathAndNeverTakesAnEventAfterwards`.)
     func testMiniplayerQAPointerIsNeverLeftHiddenUnderEveryInterleaving() async throws {
         let sink = try recordingSink()
-        MiniplayerCursorPolicy.enterGrace = 0
-        MiniplayerCursorPolicy.idleDwell = 0.25
         XCTAssertEqual(sink.hides, sink.shows, "Nothing left the pointer hidden before this test")
 
-        try await scenario("QA pointer: close while the idle timer is armed") {
-            let hides0 = sink.hides, shows0 = sink.shows
-            let env = try await self.firstContactStart()
-            defer { self.firstContactFinish() }
-            let panel = env.auto.miniplayer.panel
-            let hud = panel.hudContainer
-            hud.mouseMoved(with: try self.pointerEvent(.mouseMoved, in: hud, panel: panel)) // enters: hides
-            hud.mouseMoved(with: try self.pointerEvent(.mouseMoved, in: hud, panel: panel)) // moves: shows + arms
-            XCTAssertTrue(panel.cursorAutoHide.isIdleTimerArmed)
-            XCTAssertTrue(self.driver.pressElement(identifier: "aere.miniplayerCloseButton", in: panel))
-            XCTAssertFalse(panel.cursorAutoHide.isIdleTimerArmed, "Closing cancels the idle timer")
-            try await self.settleCursor(env, "close while armed", sinceHides: hides0, sinceShows: shows0)
-        }
-
-        try await scenario("QA pointer: resign active while hidden, and while armed") {
+        try await scenario("QA pointer: close and resign active in the middle of a two-finger move") {
             let hides0 = sink.hides, shows0 = sink.shows
             let env = try await self.firstContactStart()
             defer { self.firstContactFinish() }
             let panel = env.auto.miniplayer.panel
             let cursor = panel.cursorAutoHide
-            panel.noteGestureContact()
-            XCTAssertTrue(cursor.hidesCursor)
+            cursor.twoFingersMovedPanel()
             NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
             XCTAssertFalse(cursor.hidesCursor)
-            let hud = panel.hudContainer
-            hud.mouseMoved(with: try self.pointerEvent(.mouseMoved, in: hud, panel: panel))
-            hud.mouseMoved(with: try self.pointerEvent(.mouseMoved, in: hud, panel: panel))
-            XCTAssertTrue(cursor.isIdleTimerArmed)
-            NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
-            XCTAssertFalse(cursor.isIdleTimerArmed, "Resigning active cancels the idle timer")
-            try await Task.sleep(for: .milliseconds(500))
-            XCTAssertFalse(cursor.hidesCursor, "…and nothing hides the pointer afterwards")
-            try await self.settleCursor(env, "resign active", sinceHides: hides0, sinceShows: shows0)
+            cursor.twoFingersMovedPanel()
+            XCTAssertTrue(self.driver.pressElement(identifier: "aere.miniplayerCloseButton", in: panel))
+            XCTAssertFalse(cursor.hidesCursor)
+            try await self.settleCursor(env, "close mid-move", sinceHides: hides0, sinceShows: shows0)
         }
 
         try await scenario("QA pointer: pop out and Back to Tab ten times under a still pointer") {
@@ -125,8 +102,9 @@ extension MediaE2ETests {
                 }
             }
             send(0, 0, .began)
-            XCTAssertTrue(panel.cursorAutoHide.hidesCursor, "The gesture over the panel hides the pointer")
-            for _ in 0..<6 { send(stepX, stepY, .changed) }
+            send(stepX, stepY, .changed)
+            XCTAssertTrue(panel.cursorAutoHide.hidesCursor, "Moving the panel hides the pointer")
+            for _ in 0..<5 { send(stepX, stepY, .changed) }
             send(0, 0, .ended)
             XCTAssertNotEqual(panel.dockedCorner, .bottomRight, "The panel moved to another corner")
             XCTAssertFalse(panel.cardRectOnScreen?.contains(point) ?? false, "…out from under the pointer")
@@ -136,12 +114,9 @@ extension MediaE2ETests {
         }
     }
 
-    /// While a mouse button is held on the panel (dragging it, scrubbing the video) the pointer is never hidden by the
-    /// idle dwell: the dwell starts when the button goes up.
+    /// Dragging the panel with the mouse button never hides the pointer, during the drag or after it.
     func testMiniplayerQAPointerStaysShownWhileAMouseButtonIsHeldOnThePanel() async throws {
         let sink = try recordingSink()
-        MiniplayerCursorPolicy.enterGrace = 0
-        MiniplayerCursorPolicy.idleDwell = 0.25
         let hides0 = sink.hides, shows0 = sink.shows
         let env = try await firstContactStart()
         defer { firstContactFinish() }
@@ -156,8 +131,7 @@ extension MediaE2ETests {
                                              pressure: type == .leftMouseUp ? 0 : 1))
         }
         panel.sendEvent(try mouse(.leftMouseDown, at: centre))
-        XCTAssertFalse(cursor.hidesCursor, "A press shows the pointer")
-        // A held button with the pointer still, or dragging the panel: more than the dwell passes.
+        XCTAssertFalse(cursor.hidesCursor, "A press leaves the pointer alone")
         for step in 1...8 {
             try await Task.sleep(for: .milliseconds(100))
             panel.sendEvent(try mouse(.leftMouseDragged, at: NSPoint(x: centre.x + CGFloat(step), y: centre.y)))
@@ -165,9 +139,8 @@ extension MediaE2ETests {
         XCTAssertFalse(cursor.hidesCursor, "The pointer is not hidden while the button is held (\(cursor.hideCount) hides)")
         panel.sendEvent(try mouse(.leftMouseUp, at: NSPoint(x: centre.x + 8, y: centre.y)))
         XCTAssertFalse(cursor.hidesCursor)
-        // After the release the dwell applies as before.
-        let hidden = await waitUntil(timeout: 2) { cursor.hidesCursor }
-        XCTAssertTrue(hidden, "After the release a still pointer over the panel hides again")
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(cursor.hideCount, 0, "…nor once the panel has gone to its corner")
         env.auto.tearDownAll()
         XCTAssertEqual(sink.hides - hides0, sink.shows - shows0)
     }
@@ -179,8 +152,6 @@ extension MediaE2ETests {
     func testMiniplayerQARouterIsRemovedOnEveryEndPathAndNeverTakesAnEventAfterwards() async throws {
         enum End: String, CaseIterable { case closeButton, backToTab, tabClosed, windowClosed, teardown, orderedOut, replaced }
         let sink = try recordingSink()
-        MiniplayerCursorPolicy.enterGrace = 0
-        MiniplayerCursorPolicy.idleDwell = 0.25
         for end in End.allCases {
             try await scenario("QA router: \(end.rawValue)") {
                 let hides0 = sink.hides, shows0 = sink.shows
@@ -194,7 +165,7 @@ extension MediaE2ETests {
                 let ready = await self.primePageWheel(env, outside: NSPoint(x: try XCTUnwrap(panel.cardRectOnScreen).minX - 30, y: point.y))
                 XCTAssertTrue(ready, "The page takes wheels before the scenario starts")
                 if pointerHidden {
-                    panel.noteGestureContact()
+                    panel.cursorAutoHide.twoFingersMovedPanel()
                     XCTAssertTrue(panel.cursorAutoHide.hidesCursor)
                 }
                 switch end {

@@ -88,13 +88,16 @@ final class MiniplayerPanel: NSPanel {
 
     private var velocityBuffer = VelocityBuffer()
     private var unclampedPanOrigin: NSPoint?
+    /// How far two fingers have travelled while it isn't yet clear that they move the panel; nil once it is.
+    private var heldTwoFingerTravel: CGVector?
+    static let twoFingerMoveThreshold: CGFloat = 3
     private var snapTimer: Timer?
     var isSnapAnimating: Bool { snapTimer?.isValid == true }
 
     let cardView = MiniplayerCardView()
     /// (PiP build, #964) Gestures over the card reach the panel whichever window AppKit addressed them to.
     private(set) lazy var eventRouter = MiniplayerEventRouter(panel: self)
-    /// (PiP build, #965) Arc-style: the pointer hides over the panel, a move or click brings it back.
+    /// (#965, #2458) The pointer hides while two fingers move the panel.
     let cursorAutoHide = MiniplayerCursorAutoHide()
 
     var viewportContainer: NSView { cardView.viewportContainer }
@@ -151,9 +154,8 @@ final class MiniplayerPanel: NSPanel {
             self?.layoutLens()
         }
         let hud = cardView.hudContainer
-        hud.onPointerEntered = { [weak self] in self?.cursorAutoHide.pointerEntered() }
         hud.onPointerMoved = { [weak self] in self?.cursorAutoHide.pointerMoved() }
-        hud.onPointerExited = { [weak self] in self?.cursorAutoHide.pointerExited() }
+        hud.onPointerExited = { [weak self] in self?.cursorAutoHide.checkStillInside() }
         cursorAutoHide.cardRectOnScreen = { [weak self] in self?.cardRectOnScreen }
     }
 
@@ -165,20 +167,18 @@ final class MiniplayerPanel: NSPanel {
         return rect.isEmpty || !rect.origin.x.isFinite ? nil : rect
     }
 
-    /// A gesture reached the panel: it is under the pointer, so the panel acts as hovered (HUD shown) and the pointer
-    /// hides, even when no mouse-entered event ever came (it appeared under a still pointer).
+    /// A gesture reached the panel: it is under the pointer, so the panel acts as hovered (HUD shown), even when no
+    /// mouse-entered event ever came (it appeared under a still pointer).
     func noteGestureContact() {
         if !hudContainer.isPointerInside {
             hudContainer.pointerArrived()
         }
-        cursorAutoHide.gestureContact()
     }
 
     /// Tracking areas only report entering on a move: a panel that appears under a still pointer is entered now.
     func adoptPointerIfInside() {
         guard let point = MiniplayerPointer.location(), let card = cardRectOnScreen, card.contains(point) else { return }
         hudContainer.pointerArrived()
-        cursorAutoHide.pointerEntered()
     }
 
     override var canBecomeKey: Bool { false }
@@ -201,7 +201,7 @@ final class MiniplayerPanel: NSPanel {
     /// While the panel holds the hidden pointer (a two-finger move or the snap after a flick), the pointer
     /// keeps its place inside the panel: the rest of the gesture still reaches the panel wherever it goes (Arc).
     private func carryPointer(from old: NSRect) {
-        guard isVisible, cursorAutoHide.isInGestureMode, old != frame, old.width > 0, old.height > 0,
+        guard isVisible, cursorAutoHide.hidesCursor, old != frame, old.width > 0, old.height > 0,
               let pointer = MiniplayerPointer.location() else { return }
         let u = min(1, max(0, (pointer.x - old.minX) / old.width))
         let v = min(1, max(0, (pointer.y - old.minY) / old.height))
@@ -447,6 +447,7 @@ final class MiniplayerPanel: NSPanel {
     func detachWebView() -> WKWebView? {
         cancelSnapAnimation()
         isDragging = false
+        cursorAutoHide.show()
         cornerResize = nil
         unclampedPanOrigin = nil
         velocityBuffer.clear()
@@ -473,6 +474,8 @@ final class MiniplayerPanel: NSPanel {
         showOpaque()  // (2026-12-17) a slide's return may have left it clear (`hideAtOnce`)
         cancelSnapAnimation()
         isDragging = false
+        cursorAutoHide.show()
+        MiniplayerCursorAutoHide.sink.allowInBackground()
         cornerResize = nil
         unclampedPanOrigin = nil
         velocityBuffer.clear()
@@ -552,20 +555,20 @@ final class MiniplayerPanel: NSPanel {
         velocityBuffer.clear()
         hudContainer.resetHoverState()
         eventRouter.remove()
-        cursorAutoHide.reset()
+        cursorAutoHide.show()
     }
 
     /// (#965) However the panel leaves the screen (also when something other than `dismiss` orders every window out,
     /// as the test host's session teardown does), the monitor goes and the pointer is given back.
     override func orderOut(_ sender: Any?) {
         eventRouter.remove()
-        cursorAutoHide.reset()
+        cursorAutoHide.show()
         super.orderOut(sender)
     }
 
     override func close() {
         eventRouter.remove()
-        cursorAutoHide.reset()
+        cursorAutoHide.show()
         super.close()
     }
 
@@ -574,9 +577,7 @@ final class MiniplayerPanel: NSPanel {
     override func sendEvent(_ event: NSEvent) {
         // (#965) Any click on the panel (HUD buttons included) brings the pointer back.
         if event.type == .leftMouseDown || event.type == .rightMouseDown || event.type == .otherMouseDown {
-            cursorAutoHide.clicked()
-        } else if event.type == .leftMouseUp || event.type == .rightMouseUp || event.type == .otherMouseUp {
-            cursorAutoHide.released() // (PiP QA) the held button's dwell starts now
+            cursorAutoHide.show()
         }
         if event.windowNumber == 0, event.type == .scrollWheel || event.type == .magnify {
             let pointInWindow = convertPoint(fromScreen: event.locationInWindow)
@@ -607,7 +608,7 @@ final class MiniplayerPanel: NSPanel {
     }
 
     func handleScrollWheel(_ event: NSEvent) {
-        guard cornerResize == nil else { return }
+        guard isVisible, cornerResize == nil else { return }
         if event.momentumPhase.isEmpty {
             noteGestureContact()
         }
@@ -641,19 +642,14 @@ final class MiniplayerPanel: NSPanel {
 
         if event.phase.contains(.mayBegin) && !event.phase.contains(.began) {
             // Two fingers touched. Nothing moves until it is a scroll.
-        } else if event.phase.contains(.began) {
+        } else if event.phase.contains(.began) || event.phase.contains(.changed) {
             if !isDragging {
                 beginPanSession()
+            } else if event.phase.contains(.began) {
+                heldTwoFingerTravel = .zero // the last gesture's end never came
             }
             if !isCancelled, screenDX != 0 || screenDY != 0 {
-                applyPanDelta(dx: screenDX, dy: screenDY, at: event.timestamp)
-            }
-        } else if event.phase.contains(.changed) {
-            if !isDragging {
-                beginPanSession()
-            }
-            if !isCancelled, screenDX != 0 || screenDY != 0 {
-                applyPanDelta(dx: screenDX, dy: screenDY, at: event.timestamp)
+                applyTwoFingerDelta(dx: screenDX, dy: screenDY, at: event.timestamp)
             }
         }
 
@@ -662,7 +658,7 @@ final class MiniplayerPanel: NSPanel {
                 || event.phase.contains(.began)
                 || event.phase.contains(.changed)
             if !isCancelled, !handledDeltaAlready, screenDX != 0 || screenDY != 0 {
-                applyPanDelta(dx: screenDX, dy: screenDY, at: event.timestamp)
+                applyTwoFingerDelta(dx: screenDX, dy: screenDY, at: event.timestamp)
             }
             finishPanSession(cancelled: isCancelled, at: event.timestamp)
         }
@@ -778,12 +774,29 @@ final class MiniplayerPanel: NSPanel {
     }
 
     private func beginPanSession() {
+        isDragging = true // before the snap is cancelled: fingers catching a sliding panel keep the pointer hidden
         cancelSnapAnimation()
         velocityBuffer.clear()
-        isDragging = true
+        heldTwoFingerTravel = .zero
         dockedCorner = nil
         hasCustomFrame = true
         unclampedPanOrigin = frame.origin
+    }
+
+    /// (#2458) Two fingers have to travel `twoFingerMoveThreshold` before they move the panel and hide the pointer:
+    /// a two-finger click shakes by a point or two. The held travel is not lost.
+    private func applyTwoFingerDelta(dx: CGFloat, dy: CGFloat, at timestamp: TimeInterval) {
+        var delta = CGVector(dx: dx, dy: dy)
+        if let held = heldTwoFingerTravel {
+            delta = CGVector(dx: held.dx + dx, dy: held.dy + dy)
+            guard hypot(delta.dx, delta.dy) >= Self.twoFingerMoveThreshold else {
+                heldTwoFingerTravel = delta
+                return
+            }
+            heldTwoFingerTravel = nil
+        }
+        cursorAutoHide.twoFingersMovedPanel()
+        applyPanDelta(dx: delta.dx, dy: delta.dy, at: timestamp)
     }
 
     private func applyPanDelta(dx: CGFloat, dy: CGFloat, at timestamp: TimeInterval) {
@@ -813,10 +826,7 @@ final class MiniplayerPanel: NSPanel {
         unclampedPanOrigin = nil
         isDragging = false
         snapToNearestCorner(velocity: velocity)
-        if !isSnapAnimating {
-            // The panel may have left the still pointer: give the pointer back if it is no longer over the card.
-            cursorAutoHide.checkStillInside()
-        }
+        if !isSnapAnimating { cursorAutoHide.show() } // else once the slide to the corner is over
     }
 
     func snapToNearestCorner(velocity: CGVector = .zero) {
@@ -834,9 +844,12 @@ final class MiniplayerPanel: NSPanel {
         animateFrame(to: target.frame)
     }
 
+    /// Ends the slide to a corner, arrived or not: the pointer comes back, unless two fingers have caught the panel.
     func cancelSnapAnimation() {
-        snapTimer?.invalidate()
-        snapTimer = nil
+        guard let snapTimer else { return }
+        snapTimer.invalidate()
+        self.snapTimer = nil
+        if !isDragging { cursorAutoHide.show() }
     }
 
     private func animateFrame(to targetFrame: CGRect) {
@@ -873,7 +886,6 @@ final class MiniplayerPanel: NSPanel {
                 self.layoutLens()
                 if rawT >= 1.0 {
                     self.cancelSnapAnimation()
-                    self.cursorAutoHide.checkStillInside()
                 }
             }
         }
@@ -1435,8 +1447,7 @@ final class MiniplayerHUDView: FlippedView {
             }
         }
     }
-    /// (PiP build, #965) Pointer events for the panel's Arc-style pointer hiding.
-    var onPointerEntered: (() -> Void)?
+    /// (PiP build, #965) Pointer events for the panel's pointer hiding.
     var onPointerMoved: (() -> Void)?
     var onPointerExited: (() -> Void)?
 
@@ -1700,19 +1711,18 @@ final class MiniplayerHUDView: FlippedView {
         isPointerInside = true
         cancelHideTimer()
         setHUDVisible(true)
-        if !wasInside { updateTrackingAreas() }
+        if !wasInside {
+            updateTrackingAreas()
+            if resizingCorner == nil { NSCursor.arrow.set() } // as in `mouseEntered`, which doesn't come now
+        }
     }
 
     override func mouseEntered(with event: NSEvent) {
-        let wasInside = isPointerInside
         isPointerInside = true
         cancelHideTimer()
         setHUDVisible(true)
-        if wasInside {
-            onPointerMoved?()
-        } else {
-            onPointerEntered?()
-        }
+        // (#2458) The pointer is seen from the start now: not with the hand or the text beam of the page behind.
+        if resizingCorner == nil, resizeHandle(at: convert(event.locationInWindow, from: nil)) == nil { NSCursor.arrow.set() }
     }
 
     override func mouseMoved(with event: NSEvent) {

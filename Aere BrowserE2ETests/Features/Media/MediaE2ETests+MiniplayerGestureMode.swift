@@ -4,16 +4,15 @@ import Foundation
 import WebKit
 import XCTest
 
-/// (2026-12-09, docs/features/miniplayer.md) Arc's gesture mode: while the pointer is hidden
-/// over the panel, two-finger moves keep driving the panel wherever it goes (the hidden pointer is carried
-/// with it), a normal mouse move ends the mode; (2026-12-12) a pinch over the panel does nothing; Minimize keeps the
+/// (2026-12-09, docs/features/miniplayer.md) gesture mode: two-finger moves hide the pointer and
+/// keep driving the panel wherever it goes (the hidden pointer is carried with it), and it comes back on the settled panel; (2026-12-12) a pinch over the panel does nothing; Minimize keeps the
 /// video playing, × pauses it; the three top buttons are a natural size and never overlap.
 ///
 /// The pointer is pretend (`MiniplayerPointer.locationProvider`) and the warp only moves that pretend pointer
 /// (`warpHandler`): the real pointer is never moved or hidden under the test host.
 extension MediaE2ETests {
     func testMiniplayerGestureModeMinimizeAndButtons() async throws {
-        try await scenario("Gesture mode: the hidden pointer travels with the panel, a mouse move ends it") {
+        try await scenario("Gesture mode: the hidden pointer travels with the panel and comes back when it settles") {
             let env = try await self.firstContactStart()
             defer { self.firstContactFinish(); MiniplayerPointer.resetForTests() }
             let panel = env.auto.miniplayer.panel
@@ -36,7 +35,7 @@ extension MediaE2ETests {
                 }
             }
             send(0, 0, .began)
-            XCTAssertTrue(panel.cursorAutoHide.isInGestureMode, "A two-finger touch over the panel enters gesture mode")
+            XCTAssertFalse(panel.cursorAutoHide.hidesCursor, "Two fingers that haven't moved leave the pointer alone")
             for _ in 0..<6 { send(stepX, stepY, .changed) }
             XCTAssertGreaterThan(MiniplayerPointer.warpCount, warps0, "The hidden pointer is carried with the panel")
             XCTAssertTrue(panel.cardRectOnScreen?.contains(pointer) ?? false, "…and stays inside the card: \(pointer)")
@@ -46,7 +45,7 @@ extension MediaE2ETests {
             XCTAssertTrue(snapped, "The panel moved to another corner")
             try await Task.sleep(for: .milliseconds(500))
             XCTAssertTrue(panel.cardRectOnScreen?.contains(pointer) ?? false, "After the snap the pointer is still on the card")
-            XCTAssertTrue(panel.cursorAutoHide.isInGestureMode, "Still in gesture mode after the snap")
+            XCTAssertFalse(panel.cursorAutoHide.hidesCursor, "…and is shown again")
 
             // A second gesture at the panel's new place moves it again (it reaches the panel, not the page).
             let corner1 = panel.dockedCorner
@@ -56,15 +55,9 @@ extension MediaE2ETests {
             let back = await self.waitUntil(timeout: 3) { panel.dockedCorner != corner1 }
             XCTAssertTrue(back, "A second flick from the new place moves the panel again")
 
-            // A normal mouse move (after the enter grace) brings the pointer back and ends gesture mode.
-            MiniplayerCursorPolicy.enterGrace = 0
-            panel.cursorAutoHide.pointerMoved()
-            XCTAssertFalse(panel.cursorAutoHide.hidesCursor, "A mouse move shows the pointer")
-            XCTAssertFalse(panel.cursorAutoHide.isInGestureMode, "…and leaves gesture mode")
             let warps1 = MiniplayerPointer.warpCount
             panel.setFrameOrigin(NSPoint(x: panel.frame.minX - 10, y: panel.frame.minY))
             XCTAssertEqual(MiniplayerPointer.warpCount, warps1, "Outside gesture mode the pointer is never moved")
-            MiniplayerCursorPolicy.resetForTests()
         }
 
         try await scenario("(2026-12-12) A pinch over the panel does nothing: no resize, and the page behind never zooms") {

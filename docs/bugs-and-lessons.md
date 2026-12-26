@@ -4053,7 +4053,7 @@ How it works now: `docs/features/m17-performance.md`.
   this app. When the miniplayer slid out from under the still, hidden pointer, the rest of the two-finger move went
   to whatever was there (another app, the desktop, the page) and the HUD's tracking area showed the pointer again, so
   the move stopped. Fix (Arc's behaviour): while the pointer is hidden over the panel and no button is held
-  (`MiniplayerCursorAutoHide.isInGestureMode`), every panel frame change carries the pointer to the same relative
+  (then `MiniplayerCursorAutoHide.isInGestureMode`; since #2458 `hidesCursor`), every panel frame change carries the pointer to the same relative
   place inside the card (`MiniplayerPanel.carryPointer`, `CGWarpMouseCursorPosition`). Call
   `CGAssociateMouseAndMouseCursorPosition(1)` after a warp, or the system freezes mouse input for ~0.25 s.
 - **#1081** A two-finger touch sends a scroll `.mayBegin` before anything else. Treating it as the start of a pan set
@@ -6914,3 +6914,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** The buttons stand in iOS's own layout guide for such bars, `layoutGuide(for: .bar(onEdge:extent:))`, and move with it.
 - **Verification:** By hand in a simulated iPhone Duo with a Live Activity that makes the clock's part grow. Not on a real phone.
 - **Lesson:** Where iOS has a layout guide for a place, use it. A number worked out from safe areas and reserved regions holds only for the cases that somebody measured.
+
+### 2458. The pointer came and went over the miniplayer (2026-12-26)
+- **Area:** Miniplayer (picture in picture)
+- **Symptom:** Moving the pointer onto the miniplayer hid it, moving on showed it, resting hid it again after 1.2 s, and so did a two-finger click.
+- **Root Cause:** It was built so (#965): the pointer was hidden for entering, for a dwell and for any gesture event, also `.mayBegin`, which two resting fingers send. Only one thing needs it hidden: the panel moving under two fingers, where the pointer travels with it (#1080).
+- **Files / Symbols:** `MiniplayerCursorAutoHide`, `MiniplayerPanel.applyTwoFingerDelta`, `cancelSnapAnimation`.
+- **Fix / Mitigation:** It is hidden from the moment two fingers have travelled 3 pt until the panel has settled. A shaking two-finger click no longer nudges the panel either.
+- **Verification:** `testMiniplayerPointerHidesOnlyWhileTwoFingersMoveThePanel`.
+- **Lesson:** Hide the pointer for what the person does, not for where it is. `.mayBegin`, and `.began` with a point of travel, are not yet a move.
