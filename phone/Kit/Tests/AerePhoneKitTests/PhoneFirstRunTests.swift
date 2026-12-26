@@ -607,6 +607,47 @@ final class PhoneFirstRunTests: XCTestCase {
         await wait("taken off its list") { link.trouble == .removed }
     }
 
+    /// The last Mac was taken off, so the first run waits under that page; another one is connected on the page itself.
+    @MainActor func testAMacConnectedOnAnotherPageEndsTheFirstRun() async {
+        for place in ["hello", "mac"] {
+            let stage = Stage(), first = stage.run(place: place), neighbor = PhoneFoundMac(name: "Studio", kind: .macStudio, sign: "00112233445566aa")
+            stage.finder.found = [neighbor]
+            if place == "mac" { await wait("the neighbor") { first.page == .mac } }
+            XCTAssertFalse(first.isOvertaken, "none is connected yet")
+            let run = stage.run(.mac)
+            await wait("the neighbor there too") { run.page == .mac }
+            run.pressOther()
+            run.press()
+            run.read(stage.mac.invite)
+            await wait("the digits") { run.page == .digits }
+            await rest(20)
+            run.press()
+            stage.mac.answer(true)
+            await wait("ready") { run.page == .ready }
+            XCTAssertTrue(first.isOvertaken, place)
+            XCTAssertFalse(run.isOvertaken, "it shows that it's connected")
+            await wait("the end") { run.end == .connected }
+            first.close()
+        }
+    }
+
+    @MainActor func testTheFirstRunsOwnMacDoesntEndIt() async {
+        let stage = Stage(), run = stage.run(place: "mac")
+        await digits(stage, run)
+        run.press()
+        XCTAssertFalse(run.isOvertaken)
+        stage.mac.answer(true)
+        await wait("ready") { run.page == .ready }
+        XCTAssertFalse(run.isOvertaken)
+        await wait("the end") { run.end == .connected }
+        XCTAssertFalse(run.isOvertaken)
+        run.close()
+        let again = stage.run(place: "alerts")
+        XCTAssertEqual(again.page, .ready)
+        XCTAssertFalse(again.isOvertaken, "its last pages are still to come")
+        again.close()
+    }
+
     @MainActor func testBadCodes() async {
         let stage = Stage(), run = stage.run(.mac)
         run.pressOther()
