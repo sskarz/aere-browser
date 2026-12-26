@@ -11,6 +11,8 @@ import Observation
 @MainActor @Observable
 public final class PhoneBrowser {
     public private(set) var sidebar: PhoneSidebar
+    /// The Reading List, highlights and notes.
+    public private(set) var shelf: PhoneShelf
     public let sync: PhoneSync
     public let feeds: PhoneFeeds
     public let icons: PhoneIcons
@@ -33,6 +35,7 @@ public final class PhoneBrowser {
         Self.fillInChoices(&kept, store, defaults)
         // (Private tabs are never in there. If they were, they would go now.)
         sidebar = kept?.sidebar.kept ?? Self.fresh(defaults)
+        shelf = kept?.shelf ?? PhoneShelf()
         sync = PhoneSync(transport: transport, store: store, phoneName: phoneName, machine: machine)
         self.feeds = feeds ?? PhoneFeeds()
         self.icons = icons ?? PhoneIcons(folder: nil)
@@ -50,6 +53,8 @@ public final class PhoneBrowser {
         // Nor private tabs (`PhonePrivate`).
         sync.sidebar = { [unowned self] in sidebar.kept }
         sync.setSidebar = { [unowned self] in sidebar = $0.withPrivate(of: sidebar) }
+        sync.shelf = { [unowned self] in shelf }
+        sync.setShelf = { [unowned self] in shelf = $0 }
         sync.resume(kept)
         self.feeds.browser = self
     }
@@ -83,8 +88,11 @@ public final class PhoneBrowser {
                 var new = kept.sidebar.kept
                 new.putBack(meanwhile)
                 sidebar = new.withPrivate(of: old)
+                var all = kept.shelf ?? PhoneShelf()
+                all.putBack(Set(shelf.pages.map(\.id) + shelf.marks.map(\.id) + shelf.notes.map(\.id)), from: shelf)
+                shelf = all
             }
-            store.keep(sidebar.kept)
+            store.keep(sidebar.kept, shelf: shelf)
             sync.resume(kept)
             #if !os(Linux)
             blocking.readAgain()
@@ -120,6 +128,27 @@ public final class PhoneBrowser {
         #if !os(Linux)
         blocking.hidden = new.hidden?.profile
         #endif
+        let profiles = Set(new.profiles.map(\.id))
+        var kept = shelf
+        kept.keepOnly(profiles)
+        if kept != shelf { shelf = kept }
+        saveSoon()
+        return answer
+    }
+
+    /// The same for what is kept beside the tabs. What is written there is on the disk at once.
+    @discardableResult
+    public func changeShelf<Answer>(_ body: (inout PhoneShelf) -> Answer) -> Answer {
+        var new = shelf
+        let answer = body(&new)
+        guard new != shelf else { return answer }
+        shelf = new
+        store.keep(nil, shelf: new)
+        sync.sidebarChanged()
+        return answer
+    }
+
+    private func saveSoon() {
         sync.sidebarChanged()
         if saving == nil {
             saving = Task { [weak self] in
@@ -127,13 +156,12 @@ public final class PhoneBrowser {
                 if !Task.isCancelled { self?.saveNow() }
             }
         }
-        return answer
     }
 
     private func saveNow() {
         saving?.cancel()
         saving = nil
-        store.keep(sidebar.kept)
+        store.keep(sidebar.kept, shelf: shelf)
     }
 
     // MARK: Other devices (`PhoneOpenTabs`)
@@ -185,8 +213,9 @@ public final class PhoneBrowser {
     private static let engineKey = "browser.searchEngine", suggestsKey = "browser.suggestions"
     /// (Where it was before it was one of `PhoneChoices`.)
     private static func fillInChoices(_ kept: inout PhoneStore.Kept?, _ store: PhoneStore, _ defaults: UserDefaults) {
-        guard kept?.fillInChoices(engine: defaults.string(forKey: engineKey)) == true, let kept else { return }
-        store.keep(kept.sidebar.kept, records: kept.records, state: kept.state)
+        let isNew = kept?.fillInShelf() == true
+        guard kept?.fillInChoices(engine: defaults.string(forKey: engineKey)) == true || isNew, let kept else { return }
+        store.keep(kept.sidebar.kept, shelf: kept.shelf, records: kept.records, state: kept.state)
     }
     private static func fresh(_ defaults: UserDefaults) -> PhoneSidebar {
         var new = PhoneSidebar()
