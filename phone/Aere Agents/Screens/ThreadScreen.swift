@@ -28,6 +28,12 @@ struct ThreadScreen: View {
                     thread.map { app.acts(for: $0, of: project, on: link, in: .top) } ?? []
                 }
             }
+            // Gone while its name is typed over.
+            .onChange(of: thread == nil) {
+                guard thread == nil, app.naming == Naming(chat: chat, place: .top) else { return }
+                Keyboard.putAway()
+                app.endNaming()
+            }
             .navigationTitle(title)
             .toolbar(.hidden, for: .navigationBar)
     }

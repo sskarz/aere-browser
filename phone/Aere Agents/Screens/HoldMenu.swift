@@ -62,7 +62,8 @@ private struct Holds: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .scaleEffect(held != nil && held == app.held?.id && !isCalm ? 1.02 : 1)
+            // (Of something tall the end would move over what is below it.)
+            .scaleEffect(held != nil && held == app.held?.id && !isCalm && last.frame.height <= 130 ? 1.02 : 1)
             .animation(Feel.panel.moving(isCalm), value: app.held?.id)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { last.frame = $0 }
             .gesture(FingerRest(begins: { !acts().isEmpty }) { open(acts(), at: $0) })
@@ -119,6 +120,8 @@ struct HoldCard: View {
     @State private var asks: HoldAct?
     @State private var done: String?
     @State private var size = CGSize.zero
+    /// Below or above, as it opened: with other words in it, it doesn't change sides.
+    @State private var opensBelow: Bool?
     @ScaledMetric(relativeTo: .body) private var width: CGFloat = 212
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var isCalm
@@ -136,15 +139,15 @@ struct HoldCard: View {
             let all = space.frame(in: .global), finger = CGPoint(x: held.finger.x - all.minX, y: held.finger.y - all.minY)
             // Something small stays in sight, above or below the card. Of a long answer that is where the finger is.
             let isTall = held.frame.height > 130, top = isTall ? finger.y - 14 : held.frame.minY - all.minY, bottom = isTall ? finger.y + 14 : held.frame.maxY - all.minY
-            let isBelow = bottom + 10 + size.height < space.size.height - 8
-            let y = isBelow ? bottom + 10 : max(8, top - 10 - size.height), x = place(finger.x, in: space)
+            let isBelow = opensBelow ?? true
+            let y = isBelow ? min(bottom + 10, space.size.height - 8 - size.height) : max(8, top - 10 - size.height), x = place(finger.x, in: space)
             ZStack(alignment: .topLeading) {
                 Color.black.opacity(isOpen ? 0.18 : 0).ignoresSafeArea().contentShape(.rect).onTapGesture { close() }.accessibilityHidden(true)
                 card
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { new in
                         // It opens once it is known where it goes.
                         guard size == .zero else { return withAnimation(Feel.quiet.moving(isCalm)) { size = new } }
-                        size = new
+                        (size, opensBelow) = (new, bottom + 10 + new.height < space.size.height - 8)
                         if isPast { return app.held = nil }
                         withAnimation(isCalm ? .fade : Feel.panel.animation) { isOpen = true }
                     }
@@ -312,8 +315,10 @@ extension AppModel {
         let settle = isPlain ? HoldAct(name: "Close", icon: .close) { self.edit(id, .close, on: link) }
             : now.group == "resolved" ? HoldAct(name: "Reopen", icon: .reload) { self.edit(id, .reopen, on: link) }
             : HoldAct(name: "Resolve", icon: .check) { self.edit(id, .resolve, on: link) }
+        // By its name: its row may be somewhere else by the time that it is answered.
+        let name = now.title.count > 40 ? now.title.prefix(40).trimmingCharacters(in: .whitespaces) + "\u{2026}" : now.title, asks = "Delete \u{201C}\(name)\u{201D} for good?"
         return [HoldAct(name: "Rename", icon: .pencil) { self.startNaming(Naming(chat: id, place: place), now.title) }, settle,
-                HoldAct(name: "Delete", icon: .bin, question: ["working", "needsYou"].contains(now.group) ? "It isn\u{2019}t finished. Delete it for good?" : "Delete it for good?") { self.edit(id, .delete, on: link) }]
+                HoldAct(name: "Delete", icon: .bin, question: ["working", "needsYou"].contains(now.group) ? "It isn\u{2019}t finished. \(asks)" : asks) { self.edit(id, .delete, on: link) }]
     }
 
     func edit(_ chat: UUID, _ edit: RemoteChatEdit, on link: PhoneLink) {
