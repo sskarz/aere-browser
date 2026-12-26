@@ -31,6 +31,8 @@ struct PageTurning {
     var isOff = false
     /// WebKit's own color behind everything, while ours is there.
     var paper: UIColor??
+    /// It stays until the page is drawn.
+    var isHeld = false
     /// Those of the page's frames that said hello: an app can't ask for them.
     var frames: [WKFrameInfo] = []
 
@@ -66,13 +68,9 @@ extension TabPage {
 
     /// The page is drawn on WebKit's own paper again, white or black. (Not one that is turned: what it has drawn already would stay on the other paper.)
     private func getPaper() {
-        guard !web.isOpaque else { return }
-        web.isOpaque = true
-        getPaperColor()
-    }
-
-    private func getPaperColor() {
-        guard let paper = turning.paper else { return }
+        if !web.isOpaque { web.isOpaque = true }
+        // (`isRight` gives it back a moment later.)
+        guard !turning.isHeld, let paper = turning.paper else { return }
         turning.paper = nil
         web.backgroundColor = paper
     }
@@ -129,23 +127,28 @@ extension TabPage {
     }
 
     private func show(_ new: PageTurn?, behind color: UIColor?) {
-        if web.underPageBackgroundColor != color { web.underPageBackgroundColor = color }
+        if web.underPageBackgroundColor != color {
+            web.underPageBackgroundColor = color
+            // (Or WebKit keeps the old one behind the clock, where a site's own bar has no color.)
+            web.setNeedsLayout()
+        }
         if turn != new { turn = new }
         if new == nil { getPaper() }
         paint()
     }
 
     /// It has the look already, and is about to be drawn. (Until then WebKit has no color for it but white.)
-    private func isRight() {
+    private func isRight(on ground: Tone?) {
         guard isDark(turning.look) else { return show(nil, behind: nil) }
         let commit = commits
         // (And our dark stays behind it that long.)
-        if !web.isOpaque { web.isOpaque = true }
-        show(nil, behind: web.underPageBackgroundColor)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-            guard let self, commits == commit, turn == nil else { return }
-            show(nil, behind: nil)
-            getPaperColor()
+        turning.isHeld = true
+        show(nil, behind: ground.map { UIColor($0.ground(nil).color) } ?? web.underPageBackgroundColor)
+        DispatchQueue.main.asyncAfter(deadline: .now() + (ground == nil ? 0.15 : 1)) { [weak self] in
+            guard let self else { return }
+            turning.isHeld = false
+            guard turn == nil else { return }
+            if commits == commit { show(nil, behind: nil) } else if web.isOpaque { getPaper() }
         }
     }
 
@@ -183,7 +186,8 @@ extension TabPage {
         case "paint":
             guard frame.isMainFrame, turning.look.isTurned, !turning.isOff else { return }
             turning.isDue = false
-            guard news["turned"] as? Bool == true, let soft = news["soft"] as? Double, let ground = Tone(news["ground"] as? [Double], most: 1) else { return isRight() }
+            let ground = Tone(news["ground"] as? [Double], most: 1)
+            guard news["turned"] as? Bool == true, let soft = news["soft"] as? Double, let ground else { return isRight(on: ground) }
             let new = PageTurn(soft: soft)
             show(new, behind: UIColor(ground.ground(new).color))
         default: break

@@ -231,12 +231,24 @@ public nonisolated enum PhoneLookScript {
               /// The word for an element's own movements, but for its fades of colors. What it says can only be read before it has any of our words: what comes
               /// later (a class that a menu gets when it opens) finds `MOVES`.
               const motion = (el, style) => {
-                if (!moving.has(el)) { moving.set(el, el.hasAttribute(DYE) ? '' : motionIn(style)); }
-                return moving.get(el);
+                const last = moving.get(el);
+                if (last !== undefined && (last || !/[1-9]/.test(style.transitionDuration))) { return last; }
+                let own = style;
+                if (el.hasAttribute(DYE)) {
+                  // (It had no movements when it got our words. A look at it without them, for once: what runs already goes on with the same ones.)
+                  const words = el.getAttribute(DYE);
+                  el.removeAttribute(DYE);
+                  own = { transitionProperty: getComputedStyle(el).transitionProperty, transitionDuration: style.transitionDuration };
+                  el.setAttribute(DYE, words);
+                }
+                const word = motionIn(own);
+                moving.set(el, word);
+                return word;
               };
               const motionIn = (style) => {
                 const own = style.transitionProperty;
-                if (own === 'all' || !/[1-9]/.test(style.transitionDuration)) { return ''; }
+                if (!/[1-9]/.test(style.transitionDuration)) { return ''; }
+                if (own === 'all') { return wordFor('t', '', 'transition-property:' + MOVES + '!important'); }
                 // (One for one, or the others would get its times.)
                 const kept = own.split(', ').map((one) => (one === 'all' ? 'transform' : /color|background|shadow|border|outline|filter|fill|stroke/.test(one) ? '--none' : one)).join();
                 return wordFor('t', '', 'transition-property:' + kept + '!important');
@@ -279,8 +291,9 @@ public nonisolated enum PhoneLookScript {
                 };
                 // (A link's line is drawn in its own color, also under words of another one.)
                 paint(style, '', hasWords(el) || style.textDecorationLine !== 'none', keep);
-                // WebKit's own paper isn't in the filter where it goes on behind the clock and the app's bar: a page without a ground gets one like it.
-                if (el === document.documentElement && isBareGround(style) && (!document.body || isBareGround(getComputedStyle(document.body)))) {
+                // WebKit's own paper isn't in the filter where it goes on behind the clock and the app's bar: a page without a ground gets one like it. (Not a
+                // frame: what is behind it may shine through.)
+                if (window === top && el === document.documentElement && isBareGround(style) && (!document.body || isBareGround(getComputedStyle(document.body)))) {
                   const paper = made === 'dark' ? 0 : 1;
                   all.push(wordFor('b', '', 'background-color:' + ours([paper, paper, paper], 1, 'rgba(0, 0, 0, 0)') + '!important'));
                 }
@@ -378,8 +391,8 @@ public nonisolated enum PhoneLookScript {
                 const c = parse(style.backgroundColor);
                 return !!c && c.a > 0.9 && chroma(c) < 0.1 && (target === 'dark' ? lightness(c) < 0.25 : lightness(c) > 0.92) &&
                   el.offsetHeight <= 72 && el.offsetWidth < innerWidth && !!el.closest('button,a,[role=button],input') && !/fixed|sticky/.test(style.position) &&
-                  // (A white picture on it would stay white.)
-                  !el.querySelector('img,video,canvas');
+                  // (A white picture on it would stay white, and yellow words are made for black.)
+                  !el.querySelector('img,video,canvas') && ![el, ...el.querySelectorAll('*')].slice(0, 6).some((one) => hasWords(one) && chroma(parse(getComputedStyle(one).color) || c) > 0.2);
               };
               /// Those, and what is written on them: white words there are no reason to keep anything.
               const loud = new WeakSet();
@@ -527,7 +540,7 @@ public nonisolated enum PhoneLookScript {
                   if (isIntersecting && part > 0 && part < 0.05) { chase(el); }
                 }
               }, { threshold: [0, 0.001] });
-              const away = new Set(), chased = new Map();
+              const away = new Set(), looking = new Set(), chased = new Map();
               const isOut = (r) => r.bottom < 0.01 || r.top > innerHeight - 0.01 || r.right < 0.01 || r.left > innerWidth - 0.01;
               const settle = (el) => {
                 const box = el.getBoundingClientRect();
@@ -550,7 +563,12 @@ public nonisolated enum PhoneLookScript {
               /// Something in one of them has changed: it may be only that which comes in.
               const lookAway = () => {
                 for (const el of away) {
-                  if (!el.isConnected) { away.delete(el); } else if ([...queue, ...restyled].some((one) => el.contains(one))) { chase(el); }
+                  if (!el.isConnected) { away.delete(el); continue; }
+                  if (looking.has(el) || !(rescan || [...queue, ...restyled].some((one) => el.contains(one) || one.contains(el)))) { continue; }
+                  // (A few looks while it may be coming in. Something hidden that changes all the time isn't to cost more than that.)
+                  looking.add(el);
+                  [60, 200, 450].forEach((wait) => setTimeout(() => { if (mode === 'turned' && away.has(el) && el.isConnected) { settle(el); } }, wait));
+                  setTimeout(() => { looking.delete(el); }, 450);
                 }
               };
               /// Its color has faded into another one. (`faded`)
@@ -576,11 +594,16 @@ public nonisolated enum PhoneLookScript {
                 const base = made === 'dark' ? 0 : 1;
                 return mix ? [mix.r, mix.g, mix.b].map((v) => Math.round((v * mix.a + base * (1 - mix.a)) * 1000) / 1000) : [base, base, base];
               };
+              /// Of a page that stays as it is, if it says so.
+              const ownGround = () => {
+                const c = [document.documentElement, document.body].filter(Boolean).map((el) => read(getComputedStyle(el).backgroundColor)).find((c) => c && c.a > 0);
+                return c && c.a > 0.95 ? [c.r, c.g, c.b].map((v) => Math.round(v * 1000) / 1000) : [];
+              };
               /// The app paints around the page, in its color as it is seen.
               let told = '';
               const tellPaint = () => {
                 if (window !== top || mode === 'pending') { return; }
-                const news = { kind: 'paint', turned: mode === 'turned', soft: soft(), ground: mode === 'turned' ? canvas() : [] }, text = JSON.stringify(news);
+                const news = { kind: 'paint', turned: mode === 'turned', soft: soft(), ground: mode === 'turned' ? canvas() : ownGround() }, text = JSON.stringify(news);
                 if (text === told) { return; }
                 told = text;
                 try { window.webkit.messageHandlers.aere.postMessage(news); } catch (e) {}
