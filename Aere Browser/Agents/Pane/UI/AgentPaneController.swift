@@ -252,6 +252,14 @@ final class AgentPaneController {
     // MARK: What is typed and not sent (2026-12-22, `AgentPaneDrafts`; the thread pane has its own, above)
 
     private let kept = AgentPaneDrafts()
+    /// Words or files that wait for a box to come back, or stand in one (a chat's page is out of the window while a tab shows).
+    var keepsUnsentWords: Bool {
+        func isTyped(_ pane: AgentPaneController) -> Bool { pane.view.flatMap { AgentPaneDrafts.draft($0.composer.string) } != nil }
+        guard kept.isEmpty, !isTyped(self) else { return true }
+        guard let panel = threadPane else { return false }
+        // (Those of the thread that is open are in its box.)
+        return isTyped(panel) || !panel.unsent.isEmpty || panel.drafts.keys.contains { $0 != panel.chat?.projectKey }
+    }
     /// Whose words the box holds now.
     private var draftPlace = AgentPaneDraftPlace.box(.newChat(project: nil))
     /// Try again is starting a chat its own words go to: it isn't the new chat box, whose waiting words and files stay put.

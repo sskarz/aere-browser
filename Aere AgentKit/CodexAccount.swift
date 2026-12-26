@@ -9,6 +9,8 @@
 //                                client id, PKCE, state) and runs its own callback listener on localhost; Aere only
 //                                opens `authUrl` exactly as given, in the person's default browser, and waits for
 //                                `account/login/completed` {loginId, success, error};
+//                                With {type: "chatgptDeviceCode"} it answers `{loginId, verificationUrl, userCode}` instead: the
+//                                person types the code on that page, on any device (signing in from the phone);
 //    • `account/login/cancel`    {loginId} when the person presses Cancel (or the wait times out);
 //    • `account/logout`          for Remove.
 //  Codex keeps the sign-in where it always does (its own `~/.codex`), so the chat, `codex` in Terminal and this line
@@ -61,15 +63,30 @@ nonisolated public enum CodexAccount {
     /// Throws `AgentSignInError` (`.cancelled`, `.timedOut`, `.denied(text)`, `.badResponse(text)`) or `AgentChatError`.
     public static func signInWithChatGPT(launch: AgentChatLaunch, openURL: @Sendable (URL) async -> Void,
                                          timeout: TimeInterval = signInTimeout) async throws -> CodexAccountState {
+        try await signIn(launch: launch, isByCode: false, timeout: timeout) { url, _ in await openURL(url) }
+    }
+
+    /// How long OpenAI keeps a one-time code.
+    public static let codeTimeout: TimeInterval = 900
+
+    /// The same with a one-time code: `show(page, code)`, and the person types the code there, on whatever device they have. ChatGPT takes
+    /// it only with "Device code authorization" on in its settings.
+    public static func signInWithCode(launch: AgentChatLaunch, timeout: TimeInterval = codeTimeout,
+                                      show: @Sendable (URL, String) async -> Void) async throws -> CodexAccountState {
+        try await signIn(launch: launch, isByCode: true, timeout: timeout) { url, code in await show(url, code ?? "") }
+    }
+
+    private static func signIn(launch: AgentChatLaunch, isByCode: Bool, timeout: TimeInterval,
+                               open: @Sendable (URL, String?) async -> Void) async throws -> CodexAccountState {
         try await withConnection(launch) { connection in
             if Task.isCancelled { throw AgentSignInError.cancelled }
-            let (loginID, url) = try await connection.startChatGPTLogin()
+            let (loginID, url, code) = try await connection.startLogin(isByCode: isByCode)
             // A cancel that arrived while Codex prepared the sign-in must not open a browser tab.
             if Task.isCancelled {
                 await connection.cancelLogin(loginID)
                 throw AgentSignInError.cancelled
             }
-            await openURL(url)
+            await open(url, code)
             switch await connection.waitForCompletion(loginID: loginID, timeout: timeout) {
             case .succeeded:
                 return (try? await connection.readAccount()) ?? .chatGPT(email: nil, plan: nil)
@@ -159,14 +176,18 @@ actor CodexAccountConnection {
         CodexAccountState(accountRead: try await call("account/read", ["refreshToken": false])?.object)
     }
 
-    func startChatGPTLogin() async throws -> (String, URL) {
-        let answer = try await call("account/login/start", ["type": "chatgpt"])?.object
+    func startLogin(isByCode: Bool) async throws -> (String, URL, String?) {
+        let answer = try await call("account/login/start", ["type": isByCode ? "chatgptDeviceCode" : "chatgpt"])?.object
         guard let loginID = answer?["loginId"] as? String, !loginID.isEmpty,
-              let text = answer?["authUrl"] as? String, let url = URL(string: text),
+              let text = answer?[isByCode ? "verificationUrl" : "authUrl"] as? String, let url = URL(string: text),
               let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http" else {
             throw AgentSignInError.badResponse("Codex didn't give a sign-in address.")
         }
-        return (loginID, url)
+        guard isByCode else { return (loginID, url, nil) }
+        guard let code = (answer?["userCode"] as? String).map(AgentChatText.line), !code.isEmpty, code.count <= 40 else {
+            throw AgentSignInError.badResponse("Codex didn't give a code.")
+        }
+        return (loginID, url, code)
     }
 
     func cancelLogin(_ loginID: String) async {

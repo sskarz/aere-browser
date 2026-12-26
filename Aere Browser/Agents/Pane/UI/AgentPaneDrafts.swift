@@ -51,6 +51,7 @@ final class AgentPaneDrafts {
     var folder: (url: URL, mode: AgentChatWorkplace.Mode)?
 
     func hasDraft(in box: Box) -> Bool { words[box] != nil || files[box]?.isEmpty == false }
+    var isEmpty: Bool { words.isEmpty && files.values.allSatisfy(\.isEmpty) }
 
     /// `text` as a draft: nil when there is nothing in it.
     nonisolated static func draft(_ text: String) -> String? {
@@ -98,9 +99,18 @@ final class AgentPaneDrafts {
         folder = nil
     }
 
+    // MARK: Before Aere restarts by itself
+
+    /// Something somebody typed or attached for an agent is only in memory: put by here, or in a box on or off the screen.
+    static func somethingIsUnsent(controllers: [AgentPaneController], remote: [RemoteChatView]) -> Bool {
+        // (A closed chat's words don't hold an update up for good.)
+        if closed.values.contains(where: { -$0.at.timeIntervalSinceNow < 24 * 3600 }) || ProjectSpaces.allChats.contains(where: { $0.unsentDraft != nil || !$0.attachments.pending.isEmpty }) { return true }
+        return controllers.contains(where: \.keepsUnsentWords) || remote.contains(where: \.keepsUnsentWords)
+    }
+
     // MARK: Closed chats
 
-    private static var closed: [String: String] = [:]
+    private static var closed: [String: (words: String, at: Date)] = [:]
 
     private static func key(_ kind: AgentPaneAgentKind, _ sessionID: String) -> String { "\(kind.rawValue)|\(sessionID)" }
 
@@ -108,11 +118,11 @@ final class AgentPaneDrafts {
     static func chatClosed(_ chat: AgentPaneChat) {
         guard let draft = chat.unsentDraft, let id = chat.listedSessionID else { return }
         chat.unsentDraft = nil
-        closed[key(chat.choice.kind, id)] = draft
+        closed[key(chat.choice.kind, id)] = (draft, Date())
     }
 
     static func takeClosed(_ sessionID: String, kind: AgentPaneAgentKind) -> String? {
-        closed.removeValue(forKey: key(kind, sessionID))
+        closed.removeValue(forKey: key(kind, sessionID))?.words
     }
 
     /// The chat was deleted for good.

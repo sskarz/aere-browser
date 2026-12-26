@@ -51,11 +51,25 @@ public final class PhoneDemo: @unchecked Sendable {
     private var answers = 0
     #endif
     private var files: [UUID: (name: String, data: Data)] = [:]
+    /// Nil: it says nothing about updates.
+    private var update: RemoteUpdate?
+    /// It restarts for one.
+    private var isAway = false
+
+    /// Those that have to be signed in again, and since when the others end.
+    private var signedOut: [RemoteSignInOffer] = []
+    private var signIn: RemoteSignIn?
 
     /// `everyKind`: with the chat that has every picture, video and sound there can be (`PhoneDemoKinds`, only in Debug builds).
-    @MainActor public static func macs(everyKind: Bool = false) -> PhoneMacs {
+    /// `hasUpdate`: with a newer Aere, and a newer Codex (the same). `signedOut`: with agents whose sign-in ended (the same).
+    @MainActor public static func macs(everyKind: Bool = false, hasUpdate: Bool = false, signedOut: [RemoteSignInOffer] = []) -> PhoneMacs {
         let demo = PhoneDemo(), keys = InMemoryPhoneKeys(), key = RemoteSSHKey()
         #if DEBUG
+        if hasUpdate {
+            demo.update = RemoteUpdate(running: .init(name: "Beta 53", build: "1"), offer: .init(name: "Beta 54", build: "2"),
+                                       agents: [.init(id: "codex", name: "Codex", version: "0.180.0", newer: "0.181.2")])
+        }
+        demo.signedOut = signedOut
         if everyKind {
             demo.streams[PhoneDemoKinds.chat] = RemoteStream(PhoneDemoKinds.talk())
             demo.plain.insert((PhoneDemoKinds.chat, Date()), at: 0)
@@ -217,7 +231,47 @@ public final class PhoneDemo: @unchecked Sendable {
             guard let state = streams[one.id]?.chat.state, var row = thread(one.id, state.title, minutes: 0) else { return nil }
             (row.agent, row.agentName, row.since) = (state.agent, state.agentName, one.since)
             return row
-        }, takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true, startsThreads: true, makesProjects: true, changesProjects: true, showsArtifacts: true, listsArtifacts: true, setsUpProjects: true, archived: all.filter { archived.contains($0.id) }.map { RemoteProject(id: $0.id, name: $0.name, icon: $0.icon) })
+        }, takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true, startsThreads: true, makesProjects: true, changesProjects: true, showsArtifacts: true, listsArtifacts: true, setsUpProjects: true, archived: all.filter { archived.contains($0.id) }.map { RemoteProject(id: $0.id, name: $0.name, icon: $0.icon) }, signIns: signedOut)
+    }
+
+    // MARK: Signing in
+
+    private func take(_ ask: RemoteSignInAsk, run: UUID) {
+        func say(_ step: RemoteSignIn.Step, after seconds: Double = 0) {
+            queue.asyncAfter(deadline: .now() + seconds) { [weak self] in
+                guard let self, let now = signIn, now.run == run else { return }
+                signIn?.step = step
+                line?.send(.signIn(RemoteSignIn(run: run, agent: now.agent, step: step)))
+                guard case .done = step else { return }
+                signedOut.removeAll { $0.agent == now.agent }
+                sayProjects()
+            }
+        }
+        switch ask {
+        case .start(let agent):
+            signIn = RemoteSignIn(run: run, agent: agent, step: .starting)
+            say(.starting)
+            switch agent {
+            case "codex": say(.page(.init(address: URL(string: "https://auth.openai.com/codex/device")!, code: "8F3C-2D91")), after: 0.8)
+            case "opencode": say(.choose([.init(id: "openai", name: "OpenAI"), .init(id: "github-copilot", name: "GitHub Copilot")]), after: 0.8)
+            case "antigravity": say(.page(.init(address: URL(string: "https://accounts.google.com/")!, takesCode: true)), after: 0.8)
+            default: say(.page(.init(address: URL(string: "https://claude.ai/")!, takesCode: true)), after: 0.8)
+            }
+        case .pick(let one):
+            say(.starting)
+            say(.page(.init(address: URL(string: one == "openai" ? "https://auth.openai.com/codex/device" : "https://github.com/login/device")!, code: "5B7E-90AC")), after: 0.8)
+        // What a test can write to see the other ends.
+        case .code("other"): say(.otherAccount(was: "sa\u{2026}@example.com", now: "sam.work@example.com"), after: 0.8)
+        case .code("wrong"):
+            guard case .page(var page)? = signIn?.step else { return }
+            say(.checking)
+            page.said = "Invalid code. Please make sure the full code was copied."
+            say(.page(page), after: 0.8)
+        case .code:
+            say(.checking)
+            say(.done(account: "sam@example.com"), after: 1)
+        case .stop: signIn = nil
+        }
     }
 
     // MARK: Notes
@@ -310,6 +364,7 @@ public final class PhoneDemo: @unchecked Sendable {
         said = now
         line?.send(.projects(now))
         sayArtifacts()
+        sayUpdate()
     }
 
     private func sayArtifacts() {
@@ -321,6 +376,9 @@ public final class PhoneDemo: @unchecked Sendable {
     private func take(_ request: RemoteRequest) {
         switch request {
         case .ping: line?.send(.pong)
+        case .signIn(let press, let run, let ask):
+            done(press)
+            take(ask, run: run)
         case .watch(let id, _, let most):
             guard let chat = streams[id]?.chat else { line?.send(.gone(chat: id)); return }
             line?.send(.chat(most.map { chat.ending($0) } ?? chat))
@@ -514,6 +572,11 @@ public final class PhoneDemo: @unchecked Sendable {
             done(press)
             // What it asked goes with the turn.
             change(chat) { $0.state.status = "ready"; $0.state.turnSeconds = nil; $0.state.ask = nil; if $0.entries.last?.kind == "activity" { $0.entries[$0.entries.count - 1].activity?.isRunning = false } }
+        #if DEBUG
+        case .update(let press, let ask):
+            done(press)
+            update(ask)
+        #endif
         default: if let press = request.pressID { done(press) }
         }
     }
@@ -536,6 +599,61 @@ public final class PhoneDemo: @unchecked Sendable {
         RemoteAgentCommand(name: "rename", line: "Rename this chat", hint: "<name>", act: .rename),
         RemoteAgentCommand(name: "copy", line: "Copy the last answer", act: .copy),
     ]
+
+    private func sayUpdate() {
+        guard var now = update else { return }
+        if now.progress == nil, now.offer != nil {
+            func those(_ status: String) -> [RemoteUpdate.Chat]? {
+                let all = streams.values.map(\.chat).filter { $0.state.status == status }.sorted { $0.state.title < $1.state.title }
+                return all.isEmpty ? nil : all.map { .init(id: $0.id, title: $0.state.title, agent: $0.state.agent) }
+            }
+            (now.working, now.asking) = (those("working"), those("needsYou"))
+        }
+        line?.send(.update(now))
+    }
+
+    #if DEBUG
+    private func later(_ seconds: Double, _ body: @escaping @Sendable (PhoneDemo) -> Void) {
+        queue.asyncAfter(deadline: .now() + seconds) { [weak self] in self.map(body) }
+    }
+
+    /// It fetches, checks, quits and comes back.
+    private func goUpdate() {
+        update?.waits = nil
+        for (seconds, progress) in [(0.1, 0.2), (0.8, 0.55), (1.6, 0.85)] { later(seconds) { $0.update?.progress = progress; $0.sayUpdate() } }
+        later(2.2) { demo in
+            demo.isAway = true
+            if let new = demo.update?.offer { demo.update?.running = new }
+            demo.update?.offer = nil
+            demo.update?.progress = nil
+            demo.line?.end(.lost)
+            demo.line = nil
+        }
+        later(4) { $0.isAway = false }
+    }
+
+    private func update(_ ask: RemoteUpdateAsk) {
+        guard update?.offer != nil || { if case .agent = ask { true } else { false } }() else { return }
+        switch ask {
+        case .look: break
+        case .cancel: update?.waits = nil
+        case .now: goUpdate()
+        case .whenDone:
+            update?.waits = true
+            later(4) { if $0.update?.waits == true { $0.goUpdate() } }
+        case .agent(let id):
+            guard let place = update?.agents?.firstIndex(where: { $0.id == id }) else { return }
+            update?.agents?[place].isUpdating = true
+            later(2) { demo in
+                if let new = demo.update?.agents?[place].newer { demo.update?.agents?[place].version = new }
+                demo.update?.agents?[place].newer = nil
+                demo.update?.agents?[place].isUpdating = nil
+                demo.sayUpdate()
+            }
+        }
+        sayUpdate()
+    }
+    #endif
 
     private func done(_ press: String) { line?.send(.done(id: press, problem: nil)) }
 
@@ -625,6 +743,7 @@ public final class PhoneDemo: @unchecked Sendable {
             (events, out) = AsyncStream.makeStream(of: PhonePipeEvent.self)
             shake = RemoteHostHandshake(identity: demo.identity, name: "Mac mini")
             out.yield(.opened(binding: nil))
+            demo.queue.async { [self] in if demo.isAway { end(.unreachable) } }
         }
 
         func send(_ event: RemoteEvent) {
@@ -647,8 +766,14 @@ public final class PhoneDemo: @unchecked Sendable {
                     demo.sayProjects()
                     demo.sayUsual()
                     send(.usage(PhoneDemo.limits(of: "claude")))
+                    demo.sayUpdate()
                 }
             }
+        }
+
+        func end(_ why: PhoneSSHEnd) {
+            out.yield(.ended(why))
+            out.finish()
         }
 
         func close() { out.finish() }
