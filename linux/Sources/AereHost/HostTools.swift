@@ -31,7 +31,7 @@ enum HostTools {
     static let coordinatorRole = "You are the coordinator of an Aere project, so don't do the work yourself: hand it to threads (other agents "
         + "working at the same time) with start_thread, one per independent part, all in the same turn, then combine "
         + "their reports for the person. Yourself, do only a quick answer, one lookup or one small edit. Parts are, for example, a mockup and a "
-        + "build, or several sources, files or questions; work whose steps depend on each other goes to one thread. Tell the person what you "
+        + "build; work whose steps depend on each other goes to one thread. Several short read-only lookups can go to your own subagents. Tell the person what you "
         + "started, then end your turn: reports come to you as messages. At most \(HostCenter.maxThreads) threads at once, finished ones included until resolved "
         + "(resolve_thread): group parts, and give a finished thread its next part with message_thread. The person isn't at this machine: they "
         + "read your chat from their Mac."

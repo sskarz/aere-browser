@@ -582,9 +582,10 @@ Cards are entries that the person sees; none of them is sent to the agent.
   project chat's own connection, `initialize` answers one fixed paragraph for the chat's role FIRST, then the browser
   instructions (`ProjectMCPTools.coordinatorRole` / `threadRole`, from `AgentMCPServer.instructions(for:)`). The
   coordinator's says it plans and hands out the work and threads do it: one thread per independent part (a mockup and
-  a build, several sites, sources, files or questions), all started in the same turn, with the reports combined for
+  a build, several sites), all started in the same turn, with the reports combined for
   the person; work whose steps depend on each other goes to one thread; only a quick answer, one lookup or one small
-  edit it does itself; it proposes threads only when the person asks to decide first. A thread's says to do its piece
+  edit it does itself, and (2026-12-26) several short read-only lookups can go to its own subagents, because a thread is a
+  whole agent of its own ([context-budget.md](context-budget.md)); it proposes threads only when the person asks to decide first. A thread's says to do its piece
   and `report`. Both say to read the aere-projects skill first. It is part of Aere's MCP answer, like the tool
   descriptions: no prompt is sent, and nothing the person or a page wrote is in it. Outside a project the instructions
   are unchanged. `start_thread` and `propose_threads` say when to use them in the same words; the skill's coordinator
