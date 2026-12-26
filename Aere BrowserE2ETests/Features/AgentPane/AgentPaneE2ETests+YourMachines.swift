@@ -2020,7 +2020,10 @@ extension AgentPaneE2ETests {
     func testThePhoneChangesAProject() async throws {
         let (rig, controller, _, space, coordinator, _) = try await machinesRig()
         let phone = try await allowedPhone(), old = try XCTUnwrap(AereProjects.project(space))
+        // (An agent that hasn't said its models yet has none to pick.)
+        AgentPaneOptionsMemory.remember(FakePaneChatClient.sampleOptions, for: .claude)
         addTeardownBlock { @MainActor in
+            AgentPaneOptionsMemory.clear()
             _ = ProjectInstructions.save("", in: space)
             ProjectModels.resetForTests()
             ProjectSpaces.setMuted(space, false)

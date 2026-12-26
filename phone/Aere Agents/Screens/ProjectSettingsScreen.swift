@@ -50,8 +50,8 @@ struct ProjectSettingsScreen: View {
                 .animation(.fade, value: isSilent)
                 .animation(Feel.quiet.moving(isCalm) ?? .fade, value: opened)
             }
-            // Again when that Mac is back, when a model was picked there, and when the instructions were saved.
-            .task(id: "\(isThere) \(isSaving) \(found.threadModels?.sorted { $0.key < $1.key }.description ?? "")") { if isThere { await look() } }
+            // Again when that Mac is back, when an agent there has said its models, when one was picked there, and when the instructions were saved.
+            .task(id: "\(isThere) \(isSaving) \(link.agents?.count { link.options(for: $0.kind) != nil } ?? 0) \(found.threadModels?.sorted { $0.key < $1.key }.description ?? "")") { if isThere { await look() } }
         } else {
             GoneView(text: "This project isn\u{2019}t on \(link.name) any more.")
         }
