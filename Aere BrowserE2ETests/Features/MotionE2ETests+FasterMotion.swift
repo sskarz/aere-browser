@@ -450,16 +450,29 @@ extension MotionE2ETests {
         var alphas: [CGFloat] = []
         let previous = transition.onFrame
         transition.onFrame = { previous?(); alphas.append(transition.alpha) }
-        defer { transition.onFrame = previous }
-        let started = Date()
+        // Its clock goes on by one frame at a time, and waits at the second one: on a busy Mac the first tick can come when the time is already up.
+        var clock = 0.0, waits = true
+        transition.now = {
+            defer { clock = waits ? min(clock + 1, 2) : clock + 1 }
+            return Date(timeIntervalSinceReferenceDate: clock / SpaceColorTransition.framesPerSecond)
+        }
+        defer {
+            transition.onFrame = previous
+            transition.now = { Date() }
+        }
         browser.switchToSpace(all[1].id)
         XCTAssertTrue(transition.isRunning)
         XCTAssertEqual(transition.alpha, 1, "The old look starts fully painted")
         // Interrupt it midway with another change: the new fade starts from the full old look again.
-        try await Task.sleep(for: .milliseconds(70))
+        let midway = await waitUntil(timeout: 3) { alphas.count >= 3 }
+        XCTAssertTrue(midway)
+        XCTAssertTrue(transition.isRunning)
+        XCTAssertLessThan(transition.alpha, 1)
+        let started = Date()
         browser.switchToSpace(all[0].id)
         XCTAssertTrue(transition.isRunning)
         XCTAssertEqual(transition.alpha, 1, "A second change restarts from the look now on screen")
+        (clock, waits) = (3, false)
         let ended = await waitUntil(timeout: 3) { !transition.isRunning }
         XCTAssertTrue(ended)
         let elapsed = Date().timeIntervalSince(started)
@@ -467,7 +480,7 @@ extension MotionE2ETests {
         XCTAssertNil(transition.from)
         XCTAssertNil(root.sidebar.colorFade)
         XCTAssertNil(root.bezel.colorFade)
-        XCTAssertGreaterThanOrEqual(elapsed, 0.07 + SpaceColorTransition.duration - 0.06)
+        XCTAssertGreaterThanOrEqual(elapsed, SpaceColorTransition.duration - 0.06)
         // Every drawn alpha is within 0...1, and the second fade's first tick has not already gone most of the way.
         XCTAssertTrue(alphas.allSatisfy { $0 >= 0 && $0 <= 1 })
         let secondStart = try XCTUnwrap(alphas.lastIndex(of: 1), "The restart frame")
