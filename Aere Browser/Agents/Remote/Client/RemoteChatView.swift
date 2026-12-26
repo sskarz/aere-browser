@@ -63,6 +63,8 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
     static var isInFront: (NSWindow) -> Bool = { NSApp.isActive && $0.isKeyWindow }
     /// What was typed for each chat that isn't on screen.
     private var drafts: [UUID: String] = [:]
+    /// Something typed for any chat there wasn't sent.
+    var keepsUnsentWords: Bool { ([composerCard.textView.string] + drafts.values).contains { AgentPaneDrafts.draft($0) != nil } }
 
     var onOpenThread: ((UUID) -> Void)?
     var onOpenLink: ((URL) -> Void)?

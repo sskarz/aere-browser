@@ -57,6 +57,8 @@ final class FakeMac: @unchecked Sendable {
         var pressed: [String: RemoteMedia] = [:]
         var partBytes = 1_000
         var mark = "1"
+        /// Nil: an Aere that says nothing about updates.
+        var update: RemoteUpdate? = nil
         /// Nil: an Aere from before alerts.
         var offer: RemoteAlertOffer? = nil
     }
@@ -217,6 +219,7 @@ final class FakeMac: @unchecked Sendable {
                                                    keepsNotes: mac.kept.notes == nil ? nil : true, switchesAgents: mac.kept.switchesAgents, takesEdits: mac.kept.takesEdits, takesFiles: mac.kept.takesFiles, startsThreads: mac.kept.startsThreads, makesProjects: mac.kept.makesProjects, changesProjects: mac.kept.changesProjects, showsArtifacts: mac.kept.showsArtifacts)))
                     for (agent, options) in mac.kept.options ?? [:] { send(.options(RemoteOptions(agent: agent, options: options))) }
                     mac.kept.offer.map { send(.alerts($0)) }
+                    mac.kept.update.map { send(.update($0)) }
                 }
             }
         }

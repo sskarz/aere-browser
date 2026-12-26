@@ -6905,3 +6905,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** Without a page there is no note card: the caption line itself says what is needed, or why it failed. The loop starts on the top edge.
 - **Verification:** `testMonitorCardWithoutATabSaysWhatItNeedsInItsOwnLine`, `testTheRedLoopStaysCloseToTheCard`.
 - **Lesson:** Something drawn to cover one thing needs its own look where that thing is missing; moving it over the next thing makes two texts in one place.
+
+### 2457. The Macs used from elsewhere never got an update (2026-12-26)
+- **Area:** Updates, Stay reachable
+- **Symptom:** None reported; found while working out updates from the phone. On a Mac with Stay reachable on and a device allowed, a downloaded update waited for good. After Later nothing could start it but a real quit, and after a page's Stay the card said "Updating Aere…" for the rest of the session.
+- **Root Cause:** Sparkle installs at a quit, and ⌘Q there only puts Aere away. `later()` threw away the only way to install, `retryTerminatingApplication` was ignored, and `willInstallUpdateOnQuit` returning true stops Sparkle from looking for anything newer.
+- **Files / Symbols:** `AereUpdateCenter.waitingOffer`, `quitWasRefused`, `QuietUpdate`, `OpensAtLogin`, `KeepWorking.comesUpAway`.
+- **Fix / Mitigation:** The update is kept until it is installed, and Aere restarts for it by itself when nobody would notice. After a restart of the Mac it opens at login.
+- **Verification:** `QuietUpdateUnitTests`, the quit case in `PageSafetyE2ETests`.
+- **Lesson:** A feature that keeps an app from quitting takes along everything that waits for a quit. Look for those when adding one.

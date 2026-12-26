@@ -29,6 +29,12 @@ public struct PhoneTroubleText: Equatable, Sendable {
     public var detail: String
     public var help = Help.tryAgain
 
+    /// It was updated from here, and doesn't answer since.
+    init(neverBack name: String) {
+        title = "Aere didn\u{2019}t open again"
+        detail = "Someone has to open it on \(name)."
+    }
+
     /// `isAdded`: false while the Mac is being set up.
     public init(_ trouble: RemoteTrouble, name: String, isAdded: Bool = true, hint: Hint? = nil) {
         switch trouble {

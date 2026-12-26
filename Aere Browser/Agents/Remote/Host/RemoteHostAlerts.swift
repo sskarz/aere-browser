@@ -202,9 +202,13 @@ final class RemoteHostAlerts {
         return AgentPanePermissionText.aereSummary(call) ?? RemoteAskText.line(kind: call.kind, title: call.title, input: call.input ?? call.detail)
     }
 
+    static var isScreenLocked: Bool {
+        (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true
+    }
+
     /// They typed or moved something a moment ago, and the screen isn't locked.
     static func isAtThisMac() -> Bool {
-        if (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true { return false }
+        if isScreenLocked { return false }
         guard let any = CGEventType(rawValue: ~0) else { return false }
         return CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: any) < RemoteAlertPlan.waitWhenSeen
     }

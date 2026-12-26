@@ -128,6 +128,8 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     case alerts(id: String, on: Bool, account: String?)
     /// (A phone) One alert in a few seconds, to see that they arrive.
     case tryAlert(id: String)
+    /// (A phone) About a newer Aere there. Answered before that Aere restarts for it. Only after `RemoteEvent.update` was said.
+    case update(id: String, RemoteUpdateAsk)
     /// (A phone) How much of each agent's plan is used, as each says it now. Answered with `RemoteEvent.usage` for every agent; one nobody
     /// used there for a while is asked first. Only where `RemoteProjects.saysUsage` is said.
     case usage
@@ -160,7 +162,7 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     public var pressID: String? {
         switch self {
         case .send(let id, _, _, _, _), .stop(let id, _), .answer(let id, _, _, _, _), .card(let id, _, _, _, _), .move(let id, _, _, _),
-             .register(let id, _), .project(let id, _), .newChat(let id, _, _, _, _, _, _, _), .option(let id, _, _, _), .edit(let id, _, _), .queue(let id, _, _, _, _), .alerts(let id, _, _), .tryAlert(let id),
+             .register(let id, _), .project(let id, _), .newChat(let id, _, _, _, _, _, _, _), .option(let id, _, _, _), .edit(let id, _, _), .queue(let id, _, _, _, _), .alerts(let id, _, _), .tryAlert(let id), .update(let id, _),
              .changeNote(let id, _): id
         case .watch, .unwatch, .seen, .folders, .projectSettings, .media, .artifact, .file, .usage, .notes, .note, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: nil
         }
@@ -410,6 +412,8 @@ nonisolated public enum RemoteEvent: Codable, Equatable, Sendable {
     case note(id: String, text: String?)
     case port(stream: Int, RemotePortMessage)
     case alerts(RemoteAlertOffer)
+    /// (To a phone) Which Aere this is, and whether a newer one can go in. Never said by one that doesn't update itself.
+    case update(RemoteUpdate)
     /// An agent of `chat` wants something done in the client's browser: one of the app's steps, as JSON. Only to a device that said
     /// `RemoteRequest.offersBrowser(true)`, which asks its own person first.
     case browse(id: String, chat: UUID, agent: String, step: String)

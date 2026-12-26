@@ -617,6 +617,14 @@ final class AereAppController {
                 self.wantsWindowAfterLaunch = false
                 self.windowsHeldForSignIn = opened.snapshot.windows
             }
+            // (Update from the phone) Nobody asked for a window: the last session's are made, put away, and come with the Dock icon.
+            if KeepWorking.shared.comesUpAway, AppSignInCenter.shared.waiting.isEmpty, urls.isEmpty, littleArcURLs.isEmpty, self.wantsWindowAfterLaunch {
+                self.wantsWindowAfterLaunch = false
+                self.restoreWindows(opened.snapshot.windows, wakesSelections: false, putAway: true)
+                KeepWorking.shared.goAway()
+            } else {
+                KeepWorking.shared.comesUpInSight()
+            }
             if self.wantsWindowAfterLaunch || !urls.isEmpty {
                 self.wantsWindowAfterLaunch = false
                 // (M9) The windows of the last session, else one new window; links open in the front one.
@@ -648,6 +656,7 @@ final class AereAppController {
     }
 
     func prepareForTermination() {
+        QuietUpdate.shared.willQuit()
         // (Sign-in Slip) Windows get no `windowWillClose` on quit: every open app sign-in hears "cancelled" now.
         AppSignInCenter.shared.cancelAll()
         // (Agent experience PR C) Deletes still in their 8 s of Undo are final, before the store closes.
@@ -780,7 +789,7 @@ final class AereAppController {
     /// `wakesSelections: false` (M17, a launch that opens links): the restored windows' selected tabs aren't loaded
     /// yet, so the link's page gets WebKit's prewarmed web process and the CPU; the caller wakes them afterwards.
     @discardableResult
-    func restoreWindows(_ records: [WindowRecord], wakesSelections: Bool = true) -> [BrowserWindowController] {
+    func restoreWindows(_ records: [WindowRecord], wakesSelections: Bool = true, putAway: Bool = false) -> [BrowserWindowController] {
         guard let workspace else { return [] }
         let screens = WindowRestore.currentScreens
         var restored: [BrowserWindowController] = []
@@ -804,6 +813,9 @@ final class AereAppController {
                 window.isRestorable = false
                 window.orderBack(nil)
                 restored.append(controller)
+            } else if putAway {
+                controller.returnsFullScreen = record.isFullScreen
+                restored.insert(controller, at: 0)
             } else {
                 window.makeKeyAndOrderFront(nil)
                 if record.isFullScreen { window.toggleFullScreen(nil) }
@@ -816,7 +828,7 @@ final class AereAppController {
             lastActiveBrowser = front
             activeMainWindow = window
             configureMainWindow(window)
-            showStoreIssueOnce(in: front)
+            if !putAway { showStoreIssueOnce(in: front) }
         }
         if launchOptions.isNonIntrusiveTesting, NSApp.isActive { NSApp.deactivate() }
         return restored
@@ -845,6 +857,7 @@ final class AereAppController {
             return nil
         }
         guard let workspace else {
+            KeepWorking.shared.comesUpInSight()
             pendingURLs.append(contentsOf: urls)
             wantsWindowAfterLaunch = true
             // (Install 2026-12-16) While the install card is up the links wait: the browser starts when it goes.
@@ -949,7 +962,7 @@ final class AereAppController {
     }
 
     /// (M7) The database's opening problem, said once per session in the first window that can say it.
-    private func showStoreIssueOnce(in controller: BrowserWindowController) {
+    func showStoreIssueOnce(in controller: BrowserWindowController) {
         guard let storeIssue, !hasShownStoreIssue else { return }
         hasShownStoreIssue = true
         controller.showStoreIssue(storeIssue)
@@ -1671,6 +1684,7 @@ final class AereAppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let controller = AereAppController.shared
+        if !controller.launchOptions.isXCTestHost { KeepWorking.shared.decideHowToComeUp() }
         if !controller.launchOptions.isXCTestHost && controller.browserControllers.isEmpty {
             // (Install 2026-12-16) Opened from the disk image, or the first launch after installing: the install card
             // comes first, and the browser starts when it goes. Not when a link that opened Aere already started it.
@@ -1717,7 +1731,10 @@ final class AereAppDelegate: NSObject, NSApplicationDelegate {
             }
             return .terminateCancel
         }
-        return Self.askToQuit { allowed in sender.reply(toApplicationShouldTerminate: allowed) }
+        return Self.askToQuit { allowed in
+            if !allowed { AereUpdateCenter.shared.quitWasRefused() }
+            sender.reply(toApplicationShouldTerminate: allowed)
+        }
     }
 
     /// (Your Machines, step 3) With agents at work and the setting on, Aere leaves the screen instead once every page agreed.
@@ -1800,7 +1817,7 @@ struct BrowserCommands: Commands {
         CommandGroup(after: .appInfo) {
             let updater = AereAppController.shared.updater
             Button("Check for Updates…") { updater.checkForUpdates() }
-                .disabled(!updater.canCheckForUpdates)
+                .disabled(!updater.hasSomethingToShow)
                 .help(updater.status.reason ?? "Look for a newer version of Aere Browser.")
         }
         // (Report Bug 2026-12-19) Help ▸ Report a Bug… (Aere has no help book: the system's item only searched menus).

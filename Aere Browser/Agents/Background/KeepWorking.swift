@@ -66,6 +66,8 @@ final class KeepWorking {
     static var idleTime: TimeInterval = 180
     /// Aere becomes active for a moment while it leaves the Dock: that isn't the person coming back.
     private static let leavingTime: TimeInterval = 1
+    /// The updater makes Aere active too, a moment after it came up put away.
+    private static let arrivingTime: TimeInterval = 10
 
     private var app: AereAppController { .shared }
     /// Tests share the screen with the person: no Dock, no menu bar, no focus.
@@ -82,6 +84,22 @@ final class KeepWorking {
         RemoteHost.shared.changed()
         look()
     }
+
+    // MARK: Starting
+
+    /// This launch shows no window: macOS opened Aere at login, or it was put away when it restarted for an update. Decided
+    /// once (`decideHowToComeUp`), and over as soon as the person asks for a window.
+    private(set) var comesUpAway = false
+
+    func decideHowToComeUp() {
+        let returnsAway = QuietUpdate.shared.takeReturnsAway()
+        let isLogin = OpensAtLogin.isPossible && OpensAtLogin.isThisLaunch && OpensAtLogin.isAeres
+        // (At a login with nobody to stay for, Aere would only quit again.)
+        comesUpAway = isOn && AereSettings.shared.agentsEnabled && (returnsAway || isLogin && isShared)
+    }
+
+    /// The person wants to see Aere before it is up, or it came up another way.
+    func comesUpInSight() { comesUpAway = false }
 
     // MARK: Closing and quitting
 
@@ -209,6 +227,7 @@ final class KeepWorking {
             if isQuiet || isAgentWindow(other) { other.window?.orderBack(nil) } else { other.window?.orderFront(nil) }
         }
         window.returnToScreen()
+        app.showStoreIssueOnce(in: window)
         look()
         RemoteHost.shared.changed()  // a device that asks meanwhile shows its card now
     }
@@ -226,6 +245,7 @@ final class KeepWorking {
     private func endAway() {
         guard isAway else { return }
         isAway = false
+        comesUpAway = false
         takeDoneNoteBack()
         if !isQuiet {
             NSApp.setActivationPolicy(.regular)
@@ -253,14 +273,14 @@ final class KeepWorking {
         // Aere was brought to the front some other way (a notification, a link, Spotlight).
         observers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.isAway, !self.isQuiet,
-                      ProcessInfo.processInfo.systemUptime - self.wentAwayAt > Self.leavingTime else { return }
+                let sinceAway = ProcessInfo.processInfo.systemUptime - (self?.wentAwayAt ?? 0)
+                guard let self, self.isAway, !self.isQuiet, sinceAway > Self.leavingTime else { return }
                 // A link's own small window, or a sign-in, is what the person asked for: the browser's windows wait.
                 if NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeKey && $0.level.rawValue < NSWindow.Level.statusBar.rawValue
                     && $0 !== AgentOffscreenHost.shared.window }) {
                     self.endAway()
                     self.look()
-                } else {
+                } else if !self.comesUpAway || sinceAway > Self.arrivingTime {
                     self.comeBack()
                 }
             }
@@ -285,9 +305,12 @@ final class KeepWorking {
         for chat in ProjectSpaces.allChats where Self.isAtWork(chat) {
             if ProjectSpaces.status(of: chat).kind == .needsYou { work.needsYou += 1 } else { work.working += 1 }
         }
-        work.isShared = AereSettings.shared.agentsEnabled && RemoteHost.shared.isSharing && !RemoteHost.shared.devices.isEmpty
+        work.isShared = isShared
         return work
     }
+
+    /// Another device may open this Mac's projects.
+    var isShared: Bool { AereSettings.shared.agentsEnabled && RemoteHost.shared.isSharing && !RemoteHost.shared.devices.isEmpty }
 
     /// Told by every chat on every change: nothing to do unless a window is put away.
     func chatChanged() {
