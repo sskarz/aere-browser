@@ -374,7 +374,7 @@ private struct StageParts: View {
         let isBeside = side > 0, lift = isBeside ? 0 : stage.lift
         // (Beside the page nothing depends on them: a swipe from Space to Space leaves the page alone.)
         let over = room > 0 ? 0 : tabsHeight
-        let card = blend(layout.page, layout.card(over: over), lift), place = beside, list = place.list(under: place.card(over: over)), tray = place.trayPlace
+        let card = blend(layout.page, layout.card(over: over), lift), place = beside, list = place.list(under: place.card(over: over)), tray = place.trayPlace, now = halves(in: card)
         // The tabs come up with the page's edge.
         let shown = isBeside ? 1 : min(1, max(0, lift * 1.6 - 0.2)), behind = room > 0 ? 0 : (1 - lift) * 60
         // Put away, they go a little to the side while the page comes over them.
@@ -429,9 +429,10 @@ private struct StageParts: View {
                     PageCard(layout: layout, place: place, lift: lift, isBeside: isBeside, hasTabsBeside: room > 0, drag: pull, edge: edge, foldDrag: foldPull)
                         .transition(isCalm ? .opacity : .move(edge: place.isLeft ? .leading : .trailing).combined(with: .opacity))
                 }
-                if model.canPair { HalfDrop(middle: (halves.left.maxX + halves.right.minX) / 2 - layout.side, model: model, stage: stage).padding(.leading, layout.side) }
-                HalfMark(frame: stage.half.map { onLeft in onLeft ? halves.left : halves.right })
-                if let pair = model.pair, layout.side > 0 || layout.bend == nil { Cut(x: (halves.left.maxX + halves.right.minX) / 2, height: layout.size.height, cut: pair.cut, drag: resize).transition(.opacity) }
+                // (Over the pages only: with the page lifted, a tab can also go to another place in the list below it.)
+                if model.canPair { HalfDrop(middle: (now.left.maxX + now.right.minX) / 2 - card.minX, model: model, stage: stage).frame(width: card.width, height: card.height).offset(x: card.minX, y: card.minY) }
+                HalfMark(frame: stage.half.map { onLeft in onLeft ? now.left : now.right })
+                if let pair = model.pair, layout.side > 0 || layout.bend == nil { Cut(x: (halves.left.maxX + halves.right.minX) / 2, height: layout.size.height, cut: pair.cut, drag: resize).opacity(1 - min(1, lift * 3)).allowsHitTesting(lift < 0.02).accessibilityHidden(model.isLifted).transition(.opacity) }
             }
             .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
             .accessibilityHidden(isCovered)
@@ -481,11 +482,18 @@ private struct StageParts: View {
     /// The two pages of now, or where they would be.
     private var halves: (left: CGRect, right: CGRect) { layout.halves(stage.cut ?? model.pair?.cut ?? 0.5) }
 
+    /// The same while the page is on its way up: each has its part of the card.
+    private func halves(in card: CGRect) -> (left: CGRect, right: CGRect) {
+        let page = layout.page, wide = card.width / max(1, page.width), high = card.height / max(1, page.height), now = halves
+        func small(_ half: CGRect) -> CGRect { CGRect(x: card.minX + (half.minX - page.minX) * wide, y: card.minY + (half.minY - page.minY) * high, width: half.width * wide, height: half.height * high) }
+        return (small(now.left), small(now.right))
+    }
+
     private func places(_ card: CGRect) -> [PagePlace] {
         let base = model.base, camera = side > 0 && camera?.isLeading == true ? nil : camera
         guard let pair = model.pair else { return [PagePlace(id: model.cards.card(of: base), page: base.flatMap { model.pages[$0] }, whole: layout.page, frame: card, corner: camera)] }
         // (While a finger has the line the pages stay as wide as they were: only their cards move. WebKit would be behind all the way.)
-        let whole = layout.halves(pair.cut), now = halves
+        let whole = layout.halves(pair.cut), now = halves(in: card)
         func place(_ id: UUID, _ whole: CGRect, _ frame: CGRect, isLeft: Bool) -> PagePlace {
             PagePlace(id: model.cards.card(of: id), page: model.pages[id], whole: whole, frame: frame, corner: camera?.isLeading == isLeft ? camera : nil, isHalf: true, isLeft: isLeft, isFocus: id == base)
         }
@@ -852,10 +860,10 @@ private struct PageCard: View {
             shape.stroke(place.isFocus ? Color.ink : .line, lineWidth: Ink.line).animation(.fade, value: place.isFocus).padding(-Ink.line / 2).opacity(line).allowsHitTesting(false)
             // Lifted, all of it leads back to the page.
             if model.isOnTabs {
-                Button { if !stage.isHeld { model.page == nil ? model.newTab() : model.leaveTabs() } } label: { Color.clear.contentShape(.rect) }
+                Button { if !stage.isHeld { model.page == nil ? model.newTab() : model.leaveTabs(to: place.isHalf ? page : nil) } } label: { Color.clear.contentShape(.rect) }
                     .buttonStyle(.plain)
                     .gesture(drag)
-                    .accessibilityLabel(model.page.map { "Back to \(PhonePageRules.shownHost($0.url))" } ?? "Search or enter an address")
+                    .accessibilityLabel((place.isHalf ? page : model.page).map { "Back to \(PhonePageRules.shownHost($0.url))" } ?? "Search or enter an address")
             }
             // At its lower edge, where it is pulled down again.
             if model.page != nil, !hasTabsBeside {
@@ -989,5 +997,10 @@ nonisolated private struct AsWideAs: GeometryEffect {
 }
 
 extension BrowserModel {
-    func leaveTabs() { if page != nil { screen = .page } }
+    /// `half`: the one of two pages that was pressed.
+    func leaveTabs(to half: TabPage? = nil) {
+        guard page != nil else { return }
+        screen = .page
+        if let half { touched(half) }
+    }
 }

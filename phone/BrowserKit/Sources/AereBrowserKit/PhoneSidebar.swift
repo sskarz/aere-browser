@@ -104,6 +104,12 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
     nonisolated var closedList: PhoneClosedList?
     /// Private tabs (`PhonePrivate`). Never written down.
     nonisolated var hidden: PhonePrivate?
+    /// What was chosen for all devices. (Nil in files from before that was a part of this.)
+    nonisolated var keptChoices: PhoneChoices?
+    nonisolated var choices: PhoneChoices {
+        get { keptChoices ?? PhoneChoices() }
+        set { keptChoices = newValue }
+    }
 
     /// As a new Mac starts: one Space, "Home".
     public init(id: UUID = UUID()) {
@@ -486,6 +492,7 @@ extension PhoneSidebar {
     /// Nothing pinned, and the profile the person is in with its sign-ins. Its own "Home" goes as soon as iCloud's Spaces are there.
     nonisolated func startingOver() -> PhoneSidebar {
         var new = PhoneSidebar()
+        new.keptChoices = keptChoices
         guard let profile = profile(space.profile) else { return new }
         new.profiles = [profile]
         new.spaces[0].profile = profile.id

@@ -102,8 +102,10 @@ final class BrowserModel {
     /// Something new may come up by itself.
     var isFree: Bool { !isBusy && asked == nil && firstRun?.run == nil }
 
-    /// The tabs stand beside the page: an open iPhone Duo, a large iPhone on its side.
+    /// The tabs stand beside the page: an open iPhone Duo on its side, a large iPhone on its side.
     private(set) var isWide = false
+    /// The same for an iPhone Duo that is held upright: too narrow for tabs beside the page (`Panes.leastWidth`), but not for two pages.
+    private(set) var isOpen = false
     /// There, the whole width is the page's until the person asks for the tabs.
     private(set) var showsSidebar: Bool { didSet { if !isDemo { UserDefaults.standard.set(showsSidebar, forKey: Self.sidebarKey) } } }
     /// (`EnvironmentValues.isDuo`)
@@ -124,7 +126,7 @@ final class BrowserModel {
             onScreen.forEach { pages[$0]?.reloadByItself() }
         }
     }
-    var canBeDesktop: Bool { isDuo && isWide }
+    var canBeDesktop: Bool { isDuo && isOpen }
     var isDesktop: Bool { canBeDesktop && wantsDesktop }
     /// With no page there is nothing to make room for.
     var isBesideTabs: Bool { isWide && (showsSidebar || page == nil) }
@@ -295,11 +297,13 @@ final class BrowserModel {
     // MARK: Going somewhere
 
     /// The phone was opened, closed or turned. The page that was beside the tabs stays when it is closed: that one is being read.
-    func resize(isWide: Bool) {
-        guard isWide != self.isWide else { return }
-        self.isWide = isWide
+    func resize(isOpen: Bool, width: CGFloat) {
+        let isWide = isOpen && width >= Panes.leastWidth
+        guard isWide != self.isWide || isOpen != self.isOpen else { return }
+        let wasWide = self.isWide
+        (self.isWide, self.isOpen) = (isWide, isOpen)
         defer { if pairs[sidebar.current] != nil { showSelected() } }
-        guard isWide, under == .tabs else { return }
+        guard isWide, !wasWide, under == .tabs else { return }
         showsSidebar = true
         guard page != nil else { return }
         if screen == .tabs { screen = .page } else { under = .page }
@@ -887,7 +891,7 @@ final class BrowserModel {
     /// The row that stands for what is on screen.
     func row(of space: PhoneSpace) -> UUID? { space.selected.map { id in folds[id].flatMap { $0.isLeaving || $0.isGrowing ? nil : $0.under } ?? id } }
 
-    var canPair: Bool { isDuo && isWide }
+    var canPair: Bool { isDuo && isOpen }
     /// The two that are on screen. Another tab is shown alone, and either of the two brings both back.
     var pair: PhonePair? {
         guard canPair, let base, let pair = pairs[sidebar.current], pair.has(base), isHere(pair.other(than: base)) else { return nil }

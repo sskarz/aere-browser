@@ -93,6 +93,13 @@ private struct BrowserView: View {
     @Environment(BrowserModel.self) private var model
 
     @Environment(\.horizontalSizeClass) private var width
+    @State private var room: CGFloat?
+    /// Before anything is laid out: the tabs are where they belong from the first frame on.
+    private static var firstWidth: CGFloat { UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.coordinateSpace.bounds.width }.first ?? 0 }
+    private struct Room: Equatable {
+        let width: CGFloat
+        let isOpen: Bool
+    }
 
     private var deletes: String {
         guard let item = model.deleting else { return "" }
@@ -112,8 +119,8 @@ private struct BrowserView: View {
     var body: some View {
         @Bindable var model = model
         BrowserStageView()
-        .onChange(of: width, initial: true) { model.resize(isWide: width == .regular) }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { _ in model.turned() }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { room = $0; model.turned() }
+        .onChange(of: Room(width: room ?? Self.firstWidth, isOpen: width == .regular), initial: true) { _, room in model.resize(isOpen: room.isOpen, width: room.width) }
         .background {
             Color.clear.alert(deletes, isPresented: Binding { model.deleting != nil } set: { if !$0 { model.deleting = nil } }, presenting: model.deleting) { item in
                 Button(item.kind == .folder ? "Delete Folder" : "Delete") { model.delete(item.id) }

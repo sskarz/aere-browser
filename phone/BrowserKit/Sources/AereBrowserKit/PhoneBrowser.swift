@@ -31,11 +31,10 @@ public final class PhoneBrowser {
         self.defaults = defaults
         let kept = store.kept()
         // (Private tabs are never in there. If they were, they would go now.)
-        sidebar = kept?.sidebar.kept ?? PhoneSidebar()
+        sidebar = Self.withChoices(kept?.sidebar.kept ?? PhoneSidebar(), kept, defaults)
         sync = PhoneSync(transport: transport, store: store, phoneName: phoneName, machine: machine)
         self.feeds = feeds ?? PhoneFeeds()
         self.icons = icons ?? PhoneIcons(folder: nil)
-        engine = defaults.string(forKey: Self.engineKey).flatMap(SearchEngine.init(rawValue:)) ?? .google
         suggests = defaults.object(forKey: Self.suggestsKey) as? Bool ?? true
         look = defaults.string(forKey: Self.lookKey).flatMap(AppLook.init(rawValue:)) ?? .system
         websitesMatch = defaults.object(forKey: Self.websitesMatchKey) as? Bool ?? true
@@ -79,7 +78,7 @@ public final class PhoneBrowser {
             if let kept {
                 // What was opened meanwhile comes along.
                 let old = sidebar, meanwhile = old.kept.allOfToday(in: old.kept.current)
-                var new = kept.sidebar.kept
+                var new = Self.withChoices(kept.sidebar.kept, kept, defaults)
                 new.putBack(meanwhile)
                 sidebar = new.withPrivate(of: old)
             }
@@ -182,7 +181,14 @@ public final class PhoneBrowser {
     // MARK: Search
 
     private static let engineKey = "browser.searchEngine", suggestsKey = "browser.suggestions"
-    private var engine: SearchEngine
+    /// (Where it was before it was one of `PhoneChoices`.)
+    private static func withChoices(_ sidebar: PhoneSidebar, _ kept: PhoneStore.Kept?, _ defaults: UserDefaults) -> PhoneSidebar {
+        guard sidebar.keptChoices == nil else { return sidebar }
+        var sidebar = sidebar
+        sidebar.choices = PhoneSync.firstChoices(engine: defaults.string(forKey: engineKey), kept)
+        return sidebar
+    }
+    private var engine: SearchEngine { sidebar.choices.engine }
     /// What is typed goes to the search engine for its suggestions (never addresses, numbers or what looks like a password).
     public var suggests: Bool { didSet { defaults.set(suggests, forKey: Self.suggestsKey) } }
 
@@ -194,8 +200,10 @@ public final class PhoneBrowser {
     public var engineID: String {
         get { engine.rawValue }
         set {
-            engine = SearchEngine(rawValue: newValue) ?? engine
-            defaults.set(engine.rawValue, forKey: Self.engineKey)
+            let new = SearchEngine(rawValue: newValue) ?? engine
+            change { $0.choices.engine = new }
+            // (For a sidebar that can't be read one day.)
+            defaults.set(new.rawValue, forKey: Self.engineKey)
         }
     }
 

@@ -18,6 +18,12 @@ extension GeometryProxy {
     }
 }
 
+nonisolated enum Panes {
+    /// Two stand beside each other from this width on. An open iPhone Duo that is upright has 669, and iOS calls that wide too: a page beside a sidebar was
+    /// cramped there. On its side it has 867 beside the strip with the clock, and a large iPhone more than 800.
+    static let leastWidth: CGFloat = 700
+}
+
 /// An open iPhone Duo that stands upright has the clock, the battery and its camera in one corner, not in a row from side to side.
 nonisolated struct ClockCorner: Equatable {
     /// From the corner of the screen.

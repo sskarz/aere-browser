@@ -259,7 +259,7 @@ struct Dice: RandomNumberGenerator {
         #expect(moved.browser.sidebar.today(in: moved.browser.sidebar.current).map(\.shownTitle) == ["Open"])
         #expect(moved.browser.sidebar.profiles.map(\.website) == [website], "its sign-ins stay")
         #expect(other.pinned("Everyday") == ["Mail", "News", "Trip"])
-        #expect(second.changes(since: 0).records.filter { !$0.name.hasPrefix("mac") }.count <= before)
+        #expect(second.changes(since: 0).records.filter { ["profile", "space", "item"].contains($0.name.prefix { $0 != "." }) }.count <= before)
         #expect(moved.browser.sidebar.isSound)
     }
 
