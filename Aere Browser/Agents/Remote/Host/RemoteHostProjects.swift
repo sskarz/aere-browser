@@ -195,8 +195,7 @@ enum RemoteHostProjects {
         guard let first = AgentPaneAgentPicking.defaultChoice(ready, last: AgentPaneLastAgent.load()) else { return "No agent is ready on that Mac. Set one up there first." }
         // Never another one than the person picked.
         guard let choice = agent == nil ? first : ready.first(where: { $0.kind.rawValue == agent }) else {
-            let kind = agent.flatMap(AgentPaneAgentKind.init(rawValue:)), name = kind.map { AereAgent(kind: $0).displayName } ?? "That agent"
-            return kind.map { AgentPaneSignInMemory.load().contains($0) } == true ? "\(name) isn\u{2019}t signed in on that Mac. Sign in there first." : "\(name) isn\u{2019}t set up on that Mac any more."
+            return missing(agent.flatMap(AgentPaneAgentKind.init(rawValue:)))
         }
         if let problem = RemoteHostCommands.problem(with: message, for: choice.kind) { return problem }
         let picks = setup?.picks ?? [:], offered = RemoteHostOptions.wire(AgentPaneOptionsMemory.predicted(for: choice.kind), of: choice.kind)
@@ -268,6 +267,12 @@ enum RemoteHostProjects {
         return (said ?? chat.personQueue.items.first.map { AgentPaneAfar($0.text, files: $0.files) }).map { $0.text == message.text && $0.files.map(\.id) == message.files.map(\.id) } ?? !chat.hasFailed
     }
 
+    /// Why an agent can't be written to that isn't among the ready ones.
+    private static func missing(_ kind: AgentPaneAgentKind?) -> String {
+        let name = kind.map { AereAgent(kind: $0).displayName } ?? "That agent"
+        return kind.map { AgentPaneSignInMemory.load().contains($0) } == true ? "\(name) isn\u{2019}t signed in on that Mac. Sign in there first." : "\(name) isn\u{2019}t set up on that Mac any more."
+    }
+
     /// A chat that isn't open here any more, for a message to it: its agent brings it back.
     static func wake(_ saved: AgentPaneLastChat, for message: AgentPaneAfar) async -> String? {
         if let problem = RemoteHostCommands.problem(with: message, for: saved.kind) { return problem }
@@ -276,7 +281,7 @@ enum RemoteHostProjects {
         // Opened meanwhile, by a look at it from there (`open`) or by the person here.
         if case .live(let chat) = RemoteHostChats.find(saved.wireKey) { return RemoteHostActions.write(message, to: chat) }
         guard !AgentPaneController.all.contains(where: { $0.chatHolding(saved.sessionID) != nil }) else { return "That chat is being opened. Try again in a moment." }
-        guard let choice = pane.readyChoices.first(where: { $0.kind == saved.kind }) else { return "\(AereAgent(kind: saved.kind).displayName) isn't set up on that Mac any more." }
+        guard let choice = pane.readyChoices.first(where: { $0.kind == saved.kind }) else { return missing(saved.kind) }
         guard let chat = pane.startChat(choice, resume: saved.resume, shows: false, profileID: saved.profileID) else { return RemoteHostActions.couldNotStart }
         guard chat.takeFromAfar(message) else {
             pane.closeChat(chat, ask: false, reselect: false)
@@ -338,7 +343,7 @@ enum RemoteHostProjects {
         guard isWanted() else { return nil }
         // One that isn't signed in, or isn't there any more, still has Aere's copy.
         let copied = ChatCopies.has(key, profile: saved.profileID) ? pane.knownChoices.first { $0.kind == saved.kind } : nil
-        guard let choice = pane.readyChoices.first(where: { $0.kind == saved.kind }) ?? copied else { return "\(AereAgent(kind: saved.kind).displayName) isn\u{2019}t set up on that Mac any more." }
+        guard let choice = pane.readyChoices.first(where: { $0.kind == saved.kind }) ?? copied else { return missing(saved.kind) }
         // As `startChat` finds it.
         let profile = saved.profileID ?? AgentChatProfiles.profile(of: saved.sessionID, kind: saved.kind) ?? pane.browser?.currentSpace.profileID
         // A look must not put macOS' Touch ID question on this Mac's screen. A message may: then somebody waits for the answer.
