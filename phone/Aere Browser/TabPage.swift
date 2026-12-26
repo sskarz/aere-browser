@@ -24,13 +24,9 @@ final class TabPage: NSObject {
     /// The tab whose page opened this one.
     @ObservationIgnored var opener: UUID?
     /// It lies over a pinned tab: pulled down it goes, so it isn't reloaded by that, and its bar stays.
-    @ObservationIgnored var isFold = false {
-        didSet {
-            web.scrollView.refreshControl = isFold ? nil : pull
-            stopReading()
-        }
-    }
-    @ObservationIgnored private let pull = UIRefreshControl()
+    @ObservationIgnored var isFold = false { didSet { stopReading() } }
+    /// Pulled down from its beginning it is loaded again.
+    @ObservationIgnored private(set) lazy var pulling = PagePull(page: self)
 
     private(set) var url: URL?
     private(set) var progress = 0.0
@@ -217,8 +213,6 @@ final class TabPage: NSObject {
         #if DEBUG
         web.isInspectable = true
         #endif
-        pull.addAction(UIAction { [weak self] _ in self?.reload() }, for: .valueChanged)
-        web.scrollView.refreshControl = pull
         // (Above the page's beginning, and it goes up with the page.)
         band.frame = CGRect(x: 0, y: -1000, width: web.scrollView.bounds.width, height: 1000)
         band.autoresizingMask = .flexibleWidth
@@ -258,7 +252,7 @@ final class TabPage: NSObject {
         canGoForward = web.canGoForward
         edge.isEnabled = !canGoBack && opener != nil
         paint()
-        if !isLoading { web.scrollView.refreshControl?.endRefreshing() }
+        if !isLoading { pulling.arrived() }
         // The address of the page that is there, never of one that was only asked for (`web.url` says that one at once): a page could
         // otherwise show itself under an address that never answers.
         guard !isOnItsWay, let item = web.backForwardList.currentItem else { return }
@@ -792,7 +786,7 @@ final class TabPage: NSObject {
         isLoading = web.isLoading
         canGoBack = web.canGoBack
         canGoForward = web.canGoForward
-        web.scrollView.refreshControl?.endRefreshing()
+        pulling.arrived()
     }
 }
 
@@ -874,6 +868,9 @@ extension TabPage: UIScrollViewDelegate {
             scroll.contentOffset.y = -scroll.contentInset.top
             return
         }
+        // (With two fingers it is made larger or smaller.)
+        let isHeld = scroll.isTracking && scroll.panGestureRecognizer.numberOfTouches == 1 && !scroll.isZooming
+        pulling.moved(rubber: -scroll.contentOffset.y - scroll.contentInset.top, x: isHeld ? scroll.panGestureRecognizer.location(in: web).x : nil, isHeld: isHeld)
         let isUp = scroll.contentOffset.y < -scroll.contentInset.top / 2 + 1
         if isAtTop != isUp { isAtTop = isUp }
         // (Under Reader the page may still move by itself.)
@@ -888,11 +885,17 @@ extension TabPage: UIScrollViewDelegate {
 }
 
 extension TabPage {
-    func scrollViewWillBeginDragging(_ scroll: UIScrollView) { model?.touched(self) }
+    func scrollViewWillBeginDragging(_ scroll: UIScrollView) {
+        model?.touched(self)
+        let rubber = -scroll.contentOffset.y - scroll.contentInset.top
+        pulling.began(rubber: rubber, height: scroll.bounds.height)
+        if rubber > -600 { pulling.askSite() }
+    }
 
     /// Pulled down from its top, a page that lies over a pinned tab goes.
     func scrollViewDidEndDragging(_ scroll: UIScrollView, willDecelerate: Bool) {
         if isFold, scroll.contentOffset.y < -scroll.contentInset.top - 70 { model?.closeFold() }
+        pulling.ended(isCancelled: scroll.panGestureRecognizer.state == .cancelled)
     }
 }
 
@@ -1019,6 +1022,8 @@ extension TabPage: WKNavigationDelegate {
         nudgedUntil = startsAtTop ? Date(timeIntervalSinceNow: 10) : .distantPast
         isDrawn = true
         commits += 1
+        pulling.forgetSite()
+        whenLaidOut { [weak self] in self?.pulling.arrived() }
         (reader, hasArticle) = (nil, false)
         translation.reset()
         findText()

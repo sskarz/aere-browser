@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Serves this folder on this Mac only, and prints what sizes.html says, one line for each: tools/phone-pages/serve.py [port]
-sizes.html?slow=3 : its last part comes three seconds later, as from a slow server."""
+sizes.html?slow=3 : its last part comes three seconds later, as from a slow server. pull.html?wait=3 : all of it does."""
 import functools, http.server, json, pathlib, sys, time, urllib.parse
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         address = urllib.parse.urlparse(self.path)
-        slow = urllib.parse.parse_qs(address.query).get("slow")
+        asked = urllib.parse.parse_qs(address.query)
+        slow = asked.get("slow")
+        time.sleep(min(float(asked.get("wait", ["0"])[0]), 30))
         if not slow or address.path != "/sizes.html":
             return super().do_GET()
         page = pathlib.Path(__file__).with_name("sizes.html").read_bytes()
