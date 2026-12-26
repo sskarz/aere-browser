@@ -85,7 +85,12 @@ final class WebViewHostContainerView: NSView {
     /// never builds its SwiftUI hosting view.
     func setStartPage(_ makeView: @escaping () -> NSView) {
         primaryPane.placeholderFactory = makeView
+        makeStartPage = makeView
     }
+    private var makeStartPage: (() -> NSView)?
+    /// A second start page: from one empty Space to another, the card's own leaves while this one comes in. They swap when
+    /// the slide lands.
+    private var spareStartPage: NSView?
 
     /// (M6) The Easel canvas shown full-card instead of a tab, if any.
     private(set) var hostedEasel: NSView?
@@ -482,7 +487,7 @@ final class WebViewHostContainerView: NSView {
     /// Pushes that brought a borrowed view in (tests).
     private(set) var spacePreviewsBorrowed = 0
 
-    /// The start page for the push to an empty Space; nil while the card shows it. `creating`: build it if it never was
+    /// The start page for the push to an empty Space. `creating`: build it if it never was
     /// (neighbour warming does, for an empty Space beside this one; a window that never goes near one never builds it).
     func startPageForPush(creating: Bool) -> NSView? {
         guard let page = creating ? primaryPane.makePlaceholderIfNeeded() : primaryPane.placeholder else { return nil }
@@ -490,7 +495,9 @@ final class WebViewHostContainerView: NSView {
         // (2026-12-17) Under a Sketchbook, a note or a chat the primary pane keeps it attached though nothing shows it:
         // it can come in with the push, and landing puts it back.
         if page.superview === primaryPane, hostedEasel != nil { return page }
-        return nil
+        // The card shows it: another empty Space brings in the spare.
+        if creating, spareStartPage == nil { spareStartPage = makeStartPage?() }
+        return spareStartPage
     }
 
     /// (2026-12-17) The size of what the push brings in (the card's content).
@@ -545,6 +552,10 @@ final class WebViewHostContainerView: NSView {
         setContentFrame(splitView, content)
         hostedEasel?.frame = content
         previewPane.frame = content
+        if let spare = spareStartPage, spare === spacePreviewBorrowed {
+            spareStartPage = primaryPane.placeholder
+            primaryPane.placeholder = spare
+        }
     }
 
     /// Takes the push away (the slide was cancelled, or has landed and the page is in the card now): the content that

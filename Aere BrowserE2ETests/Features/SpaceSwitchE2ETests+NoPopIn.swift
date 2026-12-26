@@ -292,6 +292,35 @@ extension SpaceSwitchE2ETests {
         assertNoPopIn(try await popInCheck(browser, window, to: splitSpace, "split"), "Split View")
     }
 
+    /// From one empty Space to another, there and back: the start page that leaves and the one that comes in are both whole.
+    func scenarioNoPopInBetweenEmptySpaces() async throws {
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try browser, workspace = try workspace
+        let first = try XCTUnwrap(workspace.spaces.first)
+        let second = try workspace.createSpace(name: "Empty", theme: .paper)
+        browser.switchToSpace(first.id)
+        XCTAssertTrue(workspace.todayItems(in: first).isEmpty)
+        browser.warmNeighboursNow()
+        let card = browser.rootView.container
+        for (target, label) in [(second, "empty-to-empty"), (first, "empty-and-back")] {
+            let left = try XCTUnwrap(heroMarks(in: card).first)
+            assertNoPopIn(try await popInCheck(browser, window, to: target, label) {
+                XCTAssertEqual(self.heroMarks(in: card).filter { !$0.visibleRect.isEmpty }.count, 2, "\(label): both start pages in the slide")
+            }, label)
+            let marks = heroMarks(in: card)
+            XCTAssertEqual(marks.count, 1, "\(label): one start page after it")
+            XCTAssertFalse(marks.first === left, "\(label): the one that came in stays")
+            XCTAssertTrue(marks.first?.hasDisplayLink == true, "\(label): and draws itself")
+        }
+        // A slide that is taken back leaves the card's own start page where it was.
+        let own = try XCTUnwrap(heroMarks(in: card).first)
+        browser.switchToSpace(second.id, animated: true)
+        browser.spaceSlide.advance(toFraction: 0.4)
+        browser.spaceSlide.abort()
+        XCTAssertEqual(heroMarks(in: card).count, 1)
+        XCTAssertTrue(heroMarks(in: card).first === own)
+    }
+
     /// A relaunched window warms the Space beside it with no switch first: a Split View there has both panes loaded
     /// before the first slide (2026-12-17: they came in blank, loading only once the slide began).
     func scenarioRestoredWindowWarmsASplitViewBeside() async throws {
@@ -336,6 +365,7 @@ extension SpaceSwitchE2ETests {
         try await scenario("NoPopIn.aiAndGroupTabs", .slideWarming, startsSession: true) { try await scenarioNoPopInWithAIAndGroupTabs() }
         try await scenario("NoPopIn.miniPlayer", .slideWarming, startsSession: true) { try await scenarioNoPopInWithTheMiniPlayer() }
         try await scenario("NoPopIn.nonPageTargets", .slideWarming, startsSession: true) { try await scenarioNoPopInOnNonPageTargets() }
+        try await scenario("NoPopIn.emptySpaces", .slideWarming, startsSession: true) { try await scenarioNoPopInBetweenEmptySpaces() }
         try await scenario("NoPopIn.restoredSplit", .slideWarming, startsSession: true) { try await scenarioRestoredWindowWarmsASplitViewBeside() }
     }
 }

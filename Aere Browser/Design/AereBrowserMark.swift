@@ -152,6 +152,7 @@ final class AereBrowserMarkView: ScribbleDrawnView {
         guard isResting || away > 0.25 else { return }
         startTime = CACurrentMediaTime()
         restTime = nil
+        needsDisplay = true
     }
 
     /// Decides when the hero rests, always on a finished drawing: after its rounds, or at the next one behind another app.
