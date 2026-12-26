@@ -61,6 +61,8 @@ final class SyncCenter {
     let workspace: Workspace
     private let settings: AereSettings
     private let store: AereStore
+    private let shelf: SyncMacShelf
+    private var shelfLater: Task<Void, Never>?
     private let transport: any SyncTransport
     private let macName: String
     private let machine: String
@@ -124,6 +126,7 @@ final class SyncCenter {
         self.workspace = workspace
         self.settings = settings
         self.store = store
+        shelf = SyncMacShelf(workspace: workspace, store: store)
         self.transport = transport
         self.macName = macName
         self.machine = machine
@@ -158,8 +161,9 @@ final class SyncCenter {
     func open(presenting presenter: ((Notice) -> Void)? = nil) async {
         noticePresenter = presenter
         let state = await store.syncState(), records = await store.syncRecords()
-        guard !isOpen else { return }
         func text(_ key: String) -> String? { state[key].map { String(decoding: $0, as: UTF8.self) } }
+        if text(StateKey.isOn) == "1" { await shelf.read() }
+        guard !isOpen else { return }
         macID = text(StateKey.mac) ?? ""
         offReason = text(StateKey.offReason).flatMap(OffReason.init(rawValue:))
         if let kept = state[StateKey.parts].flatMap({ try? JSONDecoder().decode(Set<SyncPart>.self, from: $0) }) { parts = kept }
@@ -190,6 +194,7 @@ final class SyncCenter {
     /// The app quits: what changed in the last moments is noted, and goes out next time.
     func close() {
         if isOn {
+            workspace.windows.forEach { $0.saveNotesNow(of: workspace) }
             // A name typed a moment ago is written with a delay; without it the next launch would take it for one removed.
             TabTitleCenter.center(for: workspace).flush()
             noteChanges(.leaving)
@@ -213,6 +218,7 @@ final class SyncCenter {
         watch(SiteSearchSettings.didChangeNotification, nil) { $0.somethingChanged() }
         watch(ShortcutBindings.didChangeNotification, nil) { $0.somethingChanged() }
         watch(AirTrafficControl.didChangeNotification, workspace.airTraffic) { $0.somethingChanged() }
+        watch(AereStore.shelfDidChange, store) { $0.shelfChanged() }
         watch(NSApplication.didBecomeActiveNotification, nil) { $0.appBecameActive() }
         watch(TabTitleCenter.didSetNameNotification, TabTitleCenter.center(for: workspace)) { $0.somethingChanged() }
         // For whatever isn't announced, leaving the app is a good moment to look.
@@ -260,13 +266,40 @@ final class SyncCenter {
         tabsLater = nil
         pending?.cancel()
         pending = nil
+        shelfLater?.cancel()
+        shelfLater = nil
         regularly?.invalidate()
         regularly = nil
     }
 
     // MARK: What changed here
 
-    private func entities() -> [SyncEntity] { workspace.syncEntities() + SyncChoices.entities(settings, workspace.airTraffic) }
+    /// How things are here now. What the database has and wasn't read since it changed is left out, and `ledger` leaves it alone.
+    private func entities() -> [SyncEntity] {
+        let isShelfCurrent = shelf.isCurrent
+        ledger.unread = isShelfCurrent ? [] : SyncShelf.kinds
+        return workspace.syncEntities() + SyncChoices.entities(settings, workspace.airTraffic) + (isShelfCurrent ? shelf.entities : [])
+    }
+
+    /// The Reading List, a highlight or a note changed in the database. They are read together, a moment later.
+    private func shelfChanged() {
+        guard isOn, shelfLater == nil else { return }
+        shelfLater = Task { [weak self, changeDelay] in
+            try? await Task.sleep(for: changeDelay)
+            guard !Task.isCancelled, let self else { return }
+            self.shelfLater = nil
+            await self.readShelf()
+        }
+    }
+
+    /// Reads them, and catches up on what waited for that, in both directions.
+    func readShelf() async {
+        await shelf.read()
+        guard isOn, shelf.isCurrent else { return }
+        if isUpToDate { return carryOut() }
+        noteChanges()
+        transport.changesAreWaiting()
+    }
 
     private func somethingChanged() {
         guard isOn, !isApplying, pending == nil else { return }
@@ -357,7 +390,11 @@ final class SyncCenter {
         changed()
     }
 
-    private func save(_ state: [String: Data?] = [:]) { store.saveSync(ledger.takeUnsaved(), dropped: ledger.takeDropped(), state: state) }
+    private func save(_ state: [String: Data?] = [:]) {
+        let spared = ledger.takeSpared()
+        if !spared.isEmpty { shelf.keep(spared) }
+        store.saveSync(ledger.takeUnsaved(), dropped: ledger.takeDropped(), state: state)
+    }
 
     private func changed() { NotificationCenter.default.post(name: Self.didChangeNotification, object: self) }
 
@@ -373,6 +410,9 @@ final class SyncCenter {
             }
             return
         }
+        workspace.windows.forEach { $0.saveNotesNow(of: workspace) }
+        // Something was written here a moment ago: the rest doesn't wait for it.
+        if !shelf.isCurrent { Task { await readShelf() } }
         noteChanges()
         if arrival == .waiting {
             guard mayComeIn, hasTurn else { return }
@@ -402,7 +442,10 @@ final class SyncCenter {
         isApplying = true
         defer { isApplying = false }
         // Spaces before Flight Paths, which name them.
-        if parts.contains(.sidebar) { workspace.applySync(plan) }
+        if parts.contains(.sidebar) {
+            workspace.applySync(plan)
+            shelf.apply(plan)
+        }
         if parts.contains(.choices) { SyncChoices.apply(plan, settings, workspace.airTraffic) }
     }
 
@@ -411,7 +454,7 @@ final class SyncCenter {
             guard removal.kind == .space, let mac = removal.mac, mac != macID, let recordName = removal.recordName, workspace.visibleSpaces.count > 1,
                   let id = UUID(uuidString: removal.id), let space = workspace.space(id) else { return nil }
             let tabs = ledger.deletedTogether(with: recordName).count { name in ledger.records[name].map { $0.isHere && $0.payload["type"] == "tab" } ?? false }
-            let (notes, sketchbooks, liveFolders) = workspace.syncOnlyHere(in: id)
+            let (notes, sketchbooks, liveFolders) = workspace.syncOnlyHere(in: id, besides: Set(plan.removals.lazy.filter { $0.kind == .note }.map(\.id)))
             guard let message = SyncText.deletedSpace(tabs: tabs, notes: notes, sketchbooks: sketchbooks, liveFolders: liveFolders) else { return nil }
             return Notice(title: "\(space.name) was deleted on your \(name(ofMac: mac))", message: message, recordName: recordName)
         }
@@ -570,6 +613,7 @@ final class SyncCenter {
                 return .problem((error as? SyncAccountError)?.problem ?? CloudKitSyncTransport.problem(error))
             }
             found = (account, records)
+            await shelf.read()
             let ledger = Self.ledger(mac: macID, records)
             guard ledger.records.values.contains(where: { $0.kind != nil && $0.kind != .mac && $0.isAlive }) else { return .first }
             if account == accountID, wasPart(of: records) { return .resume }
@@ -615,6 +659,8 @@ final class SyncCenter {
         // Also when iCloud has nothing yet: another Mac's things can be there by the time this one sends.
         guard await backUp(!isResuming) else { throw TurnOnError.noBackup }
         guard case .success(found.account) = await transport.account() else { throw TurnOnError.accountChanged }
+        workspace.windows.forEach { $0.saveNotesNow(of: workspace) }
+        await shelf.read()
         guard !isOn else { return }
         self.found = nil
         accountID = found.account
@@ -695,6 +741,7 @@ final class SyncCenter {
         problem = nil
         offReason = reason
         setOthers([])
+        store.keepNotesPutAway()
         save([StateKey.isOn: Data("0".utf8), StateKey.offReason: reason.map { Data($0.rawValue.utf8) }])
         changed()
     }
@@ -712,6 +759,7 @@ final class SyncCenter {
         ledger = SyncLedger(mac: "")
         offReason = reason
         setOthers([])
+        store.keepNotesPutAway()
         store.forgetSync()
         store.saveSync([], state: [StateKey.parts: try? JSONEncoder().encode(parts), StateKey.noTabs: sharesTabs ? nil : Data("1".utf8), StateKey.offReason: reason.map { Data($0.rawValue.utf8) }])
         changed()

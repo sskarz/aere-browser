@@ -11,11 +11,14 @@ Real iCloud, a real iPhone and a real iPhone Duo are untried.
 
 | Screen | What |
 |---|---|
-| A page (`PageScreen`) | The page on the whole screen, behind the clock and behind one bar: the tabs (the site's icon), the address, and "…" with Back, Forward, Reload, Find in Page (iOS's own box, in the bar's place), Reader, Listen to Page, Translate, the text's size, Pin, Share, and in "More" Save as PDF, Print and the site's own switches for ads and cookie banners. Reading down leaves only the site's name, turning around brings the bar back. Pulling the bar up lifts the page off its Space |
+| A page (`PageScreen`) | The page on the whole screen, behind the clock and behind one bar: the tabs (the site's icon), the address, and "…" with Back, Forward, Reload, Find in Page (iOS's own box, in the bar's place), Read Later, Reader, Listen to Page, Translate, the text's size, Pin, Share, and in "More" Save as PDF, Print and the site's own switches for ads and cookie banners. Reading down leaves only the site's name, turning around brings the bar back. Pulling the bar up lifts the page off its Space |
 | Spaces and tabs (`BrowserStage`, `SpaceLists`) | The Space's color fills the screen, with the page as a card at the top and below it pinned tabs with their folders and Today, which can have folders too. Above the thumb a tray of Favorites, then the bar: the Spaces as tiles in their colors, the gear, New Tab (held: private tabs, and those that were closed). A swipe goes to the next Space. A row that is held and moved goes to another place |
 | A Space (`SpaceFace`) | The bar grows: its name, eight colors, eight icons, and the whole phone shows at once what is chosen. New Space is in the gear's menu, Edit and Delete in the menu of its tile |
 | New feed folder (`FeedScreen`) | The address of a feed or of a GitHub repository. The page that is open offers its own |
 | Search (`SearchFace`) | The bar grows: the rows of the Mac's Command Bar, the best one right above the field and the keyboard |
+| Marked words (`PageMarks`) | "Highlight" in iOS's own menu over selected words marks them. A tap on marked words opens a card above the bar: four colors, a remark, Remove |
+| The Library (`LibraryScreen`), in the gear's menu | Reading List, Highlights, Notes, Downloads and History, one beside the other. A row is swiped away, with Undo |
+| A note (`NoteScreen`) | The words on the whole sheet, and above the keyboard what they can be: heading, bold, list, things to tick. "Done" is all there is to press; it is saved while it is written |
 | The first run (`BrowserFirstRunView`), and later `JoinScreen` | The Spaces in the person's iCloud, before anything changes, or a color and some sites for who has none ([more](iphone-first-run.md)). `JoinScreen` comes by itself once, when a Mac puts some there later |
 | Settings (`BrowserSettings`) | Sync, System, Light or Dark (also for websites), search engine, suggestions, when old tabs are put away, the small video window, History, ads and cookie banners, what sites keep here, clearing it for a time. A picture on top acts out what was touched last ([more](iphone-look.md#settings)) |
 
@@ -27,7 +30,7 @@ a day. What is new goes into "…" or the Space's menu first, not into the bar.
 **Three kinds of folders, as on the Mac:** in Pinned, which syncs; in Today, which holds tabs that are open and goes with its last one (made by hand, or by Sort Tabs);
 and a feed folder, which fills itself with what a site or a repository has new.
 
-Not there yet: private GitHub repositories and "waits for my review" (they need a token, which only the Mac keeps), Reading List, highlights and notes, sharing a Space, Shortcuts, filter lists of one's own, extensions, an iPad layout.
+Not there yet: private GitHub repositories and "waits for my review" (they need a token, which only the Mac keeps), sharing a Space, Shortcuts, filter lists of one's own, extensions, an iPad layout.
 How it gets onto a real iPhone: [TestFlight](iphone-app.md#testflight).
 Being the iPhone's default browser and using passkeys need Apple's web browser entitlement, which has to be asked for.
 
@@ -47,6 +50,9 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
 - **Reader and Listen to Page are the Mac's** ([how](reading-2026-12-10.md)): the script that finds the article (`ReaderPage`), the plan and the voices (`ListenPlan`, `ListenSpeech`), by link in `phone/Aere Browser/Mac/`.
   Reader (`ReaderScreen`) lies over the page and is offered only where there is an article; Back closes it first. The bar gives way to reading there as on the page. What is read aloud (`PageListener`) goes on in another tab and with the phone locked, with
   iOS's own controls there; its row stands over the address or the Spaces meanwhile. It ends with its tab or when another document is loaded there (a site that only changes its address is still the same one, as on the Mac). A call pauses it, and so do headphones that are taken out. A private tab's title isn't on the locked screen.
+- **The Reading List, highlights and notes are the Mac's** ([how they sync](sync-design.md#what-is-kept-reading-list-highlights-notes-2026-12-26)), in the sidebar's profiles, and written down with it (`PhoneShelf`). A page that is opened from the list counts as read. The phone keeps no copy of a page to read offline.
+  Highlights use the Mac's page script (`HighlightsPageScript`) with an ending of the phone's own (`PhoneMarkScript`): words are found again by what they say and what stands around them. A note is the Mac's document (`NoteDocument`), so what the phone can't make yet
+  (underlined words, links) stays as it is when it is changed here. Nothing of this in a private tab.
 - **Pages are translated in place, on the phone** (`PageTranslation`, [the Mac's rules](translation.md)): the same script, languages and sessions (`TranslationPageScript`, `AppleTranslation`), into the phone's first language. "…" offers it only when the page is in another one.
   iOS asks before it loads a language. "Always Translate French" is in "…" ▸ More, and Settings ▸ Look has the language to translate into (`PageLanguages`): both are this phone's own. A private tab is never translated by itself.
 - **The size of the text is the site's** (`TextSizes`): WebKit's `-webkit-text-size-adjust`, so only the text grows and the page stays as wide as the screen (the Mac zooms the whole page). It counts in Reader too. It is kept by the site's name, so it goes when all of History or the website data is

@@ -317,8 +317,18 @@ enum ReadingList {
         listsDidChange()
     }
 
+    /// (Sync) Deleted on another device: its saved copy goes here too, and an Undo that was still up has nothing to bring back.
+    static func wasRemovedElsewhere(_ id: UUID, profileID: UUID) {
+        workspace?.deletions.cancel(id)
+        archives.delete(profileID: profileID, id: id)
+        for (tabID, watch) in watches where watch.record.id == id {
+            watch.cancel()
+            watches[tabID] = nil
+        }
+    }
+
     /// Open Library drawers read the list again.
-    private static func listsDidChange() {
+    static func listsDidChange() {
         for browser in AereAppController.shared.browserControllers { browser.libraryReadingListDidChange() }
     }
 

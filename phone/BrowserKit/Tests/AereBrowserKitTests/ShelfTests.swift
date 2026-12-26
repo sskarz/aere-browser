@@ -112,6 +112,29 @@ import Testing
         #expect(a.browser.shelf.notes.count == 2)
     }
 
+    /// The Mac reads its notes from its database: another device's text can arrive while one written here is still being read.
+    @Test func aTextThatArrivedButWasNotShownYetIsKept() throws {
+        let now = Date(), id = UUID(), home = UUID(), parts = Set(SyncPart.allCases)
+        func things(_ text: String) -> [SyncEntity] {
+            [SyncEntity(kind: .profile, id: home.uuidString, fields: ["name": "Home"], list: "profile"), ShelfNote(id: id, profile: home, body: note(text), made: now, changed: now).entity]
+        }
+        var here = SyncLedger(mac: "HERE"), there = SyncLedger(mac: "THERE")
+        here.observe(things("Plan"), parts: parts, now: now)
+        for record in here.records.values { there.merge(name: record.name, payload: record.payload, server: nil) }
+        there.didApply(things("Plan"), parts: parts)
+        there.observe(things("Plan from there"), parts: parts, now: now + 10)
+        let name = SyncKind.note.recordName(id.uuidString)
+        here.merge(name: name, payload: there.records[name]?.payload, server: nil)
+        // Nothing changed here: there is nothing to keep.
+        here.observe(things("Plan"), parts: parts, now: now + 20)
+        #expect(here.takeSpared().isEmpty)
+        here.observe(things("Plan from here"), parts: parts, now: now + 20)
+        #expect(here.takeSpared().map(\.title) == ["Plan from there"])
+        #expect(here.records[name].flatMap { record in SyncShelf.body { record.payload[$0] } } == note("Plan from here"))
+        here.observe(things("Plan from here too"), parts: parts, now: now + 30)
+        #expect(here.takeSpared().isEmpty)
+    }
+
     @Test func aLongNoteArrivesWhole() async throws {
         let (a, b) = await two()
         let id = UUID(), long = note(String(repeating: "Zürich \u{1F9ED} ist schön. ", count: 4_000))

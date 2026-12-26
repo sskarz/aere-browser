@@ -4,8 +4,9 @@
 //
 //  (Sync) The sidebar as sync sees it, and a plan for the sidebar carried out. Only what is the person's own and the same on
 //  every Mac: profiles, Spaces, pinned tabs, folders and Favorites. Never the Agent profile, an agent's tabs, Today (the other
-//  devices only get a list of it, `syncOpenTabs`), notes,
-//  Sketchbooks or Live Folders with their rows, and never which website data a profile uses.
+//  devices only get a list of it, `syncOpenTabs`),
+//  Sketchbooks or Live Folders with their rows, and never which website data a profile uses. A note's text syncs (`SyncMacShelf`),
+//  its place in the sidebar doesn't.
 //
 
 import AppKit
@@ -89,9 +90,10 @@ extension Workspace {
         }
     }
 
-    /// What a Space has that no other Mac knows of: it doesn't sync, so whoever deletes the Space elsewhere doesn't see it.
-    func syncOnlyHere(in spaceID: UUID) -> (notes: Int, sketchbooks: Int, liveFolders: Int) {
-        let held = items.values.filter { $0.spaceID == spaceID }
+    /// What a Space has that no other Mac has in it, so whoever deletes the Space elsewhere doesn't see it. (A note is there too,
+    /// but in which Space it is only this Mac knows.) `besides`: notes that were deleted there with it.
+    func syncOnlyHere(in spaceID: UUID, besides goneNotes: Set<String> = []) -> (notes: Int, sketchbooks: Int, liveFolders: Int) {
+        let held = items.values.filter { $0.spaceID == spaceID && !($0.kind == .note && goneNotes.contains($0.id.uuidString)) }
         return (held.count { $0.kind == .note }, held.count { $0.kind == .easel }, held.count { $0.kind == .folder && liveFolders.isLiveFolder($0.id) })
     }
 

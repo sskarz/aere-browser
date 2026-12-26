@@ -55,7 +55,7 @@ extension AereStore {
 
     /// Adds an item or replaces the one with the same id.
     func saveReadingListItem(_ record: ReadingListRecord) {
-        write("saveReadingListItem") { db in
+        write("saveReadingListItem", changesShelf: true) { db in
             try db.run("""
                 INSERT INTO reading_list(id, profile_id, url, title, excerpt, added_at, read_at, archive_path)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -69,7 +69,7 @@ extension AereStore {
 
     /// Marks an item read (a date) or unread (nil).
     func setReadingListReadAt(_ date: Date?, id: UUID) {
-        write("setReadingListReadAt") { db in
+        write("setReadingListReadAt", changesShelf: true) { db in
             try db.run("UPDATE reading_list SET read_at = ? WHERE id = ?", [.optionalDate(date), .uuid(id)])
         }
     }
@@ -87,12 +87,12 @@ extension AereStore {
     }
 
     func deleteReadingListItem(id: UUID) {
-        write("deleteReadingListItem") { db in
+        write("deleteReadingListItem", changesShelf: true) { db in
             try db.run("DELETE FROM reading_list WHERE id = ?", [.uuid(id)])
         }
     }
 
-    private nonisolated static func readingListRecord(_ row: SQLiteRow) -> ReadingListRecord? {
+    nonisolated static func readingListRecord(_ row: SQLiteRow) -> ReadingListRecord? {
         guard let id = row.uuid(0), let profileID = row.uuid(1), let url = row.string(2) else { return nil }
         return ReadingListRecord(id: id, profileID: profileID, url: url, title: row.string(3) ?? "",
                                  excerpt: row.string(4) ?? "", addedAt: row.date(5), readAt: row.optionalDate(6),
@@ -103,10 +103,10 @@ extension AereStore {
 // MARK: - Highlights
 
 extension AereStore {
-    private nonisolated static let highlightColumns =
+    nonisolated static let highlightColumns =
         "id, profile_id, page_key, url, page_title, text, prefix, suffix, color, note, created_at"
 
-    private nonisolated static func highlightRecord(_ row: SQLiteRow) -> HighlightRecord? {
+    nonisolated static func highlightRecord(_ row: SQLiteRow) -> HighlightRecord? {
         guard let id = row.uuid(0), let profileID = row.uuid(1), let key = row.string(2), let url = row.string(3),
               let text = row.string(5) else { return nil }
         return HighlightRecord(id: id, profileID: profileID, pageKey: key, url: url, pageTitle: row.string(4) ?? "",
@@ -133,27 +133,29 @@ extension AereStore {
 
     /// Inserts or replaces one highlight (a new one, a colour or a note change).
     func saveHighlight(_ record: HighlightRecord) {
-        write("saveHighlight") { db in
-            try db.run("""
-                INSERT INTO highlights(\(Self.highlightColumns)) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET page_key = excluded.page_key, url = excluded.url,
-                    page_title = excluded.page_title, text = excluded.text, prefix = excluded.prefix,
-                    suffix = excluded.suffix, color = excluded.color, note = excluded.note
-                """, [.uuid(record.id), .uuid(record.profileID), .text(record.pageKey), .text(record.url),
-                      .text(record.pageTitle), .text(record.text), .text(record.prefix), .text(record.suffix),
-                      .text(record.color.rawValue), .text(record.note), .date(record.createdAt)])
-        }
+        write("saveHighlight", changesShelf: true) { db in try Self.upsertHighlight(record, in: db) }
+    }
+
+    nonisolated static func upsertHighlight(_ record: HighlightRecord, in db: SQLiteConnection) throws {
+        try db.run("""
+            INSERT INTO highlights(\(highlightColumns)) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET profile_id = excluded.profile_id, page_key = excluded.page_key, url = excluded.url,
+                page_title = excluded.page_title, text = excluded.text, prefix = excluded.prefix,
+                suffix = excluded.suffix, color = excluded.color, note = excluded.note
+            """, [.uuid(record.id), .uuid(record.profileID), .text(record.pageKey), .text(record.url),
+                  .text(record.pageTitle), .text(record.text), .text(record.prefix), .text(record.suffix),
+                  .text(record.color.rawValue), .text(record.note), .date(record.createdAt)])
     }
 
     /// A new colour or note, only while it is there.
     func updateHighlight(id: UUID, color: HighlightColor, note: String) {
-        write("updateHighlight") { db in
+        write("updateHighlight", changesShelf: true) { db in
             try db.run("UPDATE highlights SET color = ?, note = ? WHERE id = ?", [.text(color.rawValue), .text(note), .uuid(id)])
         }
     }
 
     func deleteHighlight(id: UUID) {
-        write("deleteHighlight") { db in
+        write("deleteHighlight", changesShelf: true) { db in
             try db.run("DELETE FROM highlights WHERE id = ?", [.uuid(id)])
         }
     }

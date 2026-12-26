@@ -28,6 +28,11 @@ nonisolated final class AereStore: @unchecked Sendable {
     private static let log = Logger(subsystem: "com.sanskarthapa.Aere-Browser", category: "store")
     /// Only touched on `queue`.
     private var db: SQLiteConnection?
+    /// (Sync) How often the Reading List, highlights and notes changed here: `SyncMacShelf` reads them again when it moved on.
+    private let shelfChanges = OSAllocatedUnfairLock(initialState: 0)
+    var shelfRevision: Int { shelfChanges.withLock { $0 } }
+    /// Posted on the main thread when `shelfRevision` went up.
+    static let shelfDidChange = Notification.Name("AereStoreShelfDidChange")
 
     private init(url: URL) {
         self.url = url
@@ -971,7 +976,10 @@ nonisolated final class AereStore: @unchecked Sendable {
     // MARK: Queue helpers
 
     /// Internal (not private) so feature areas can keep their store methods in `AereStore+<Area>.swift` files.
-    func write(_ label: StaticString, _ body: @escaping @Sendable (SQLiteConnection) throws -> Void) {
+    /// `changesShelf`: what was kept in the Reading List, highlights or notes is another now, and sync has to hear of it.
+    func write(_ label: StaticString, changesShelf: Bool = false, _ body: @escaping @Sendable (SQLiteConnection) throws -> Void) {
+        // (After it is in the queue: whoever reads the new number and then asks the database gets the new things.)
+        defer { if changesShelf { shelfChanged() } }
         queue.async { [self] in
             guard let db else { return }
             do {
@@ -980,6 +988,11 @@ nonisolated final class AereStore: @unchecked Sendable {
                 Self.log.error("store write \(label, privacy: .public) failed: \(String(describing: error), privacy: .public)")
             }
         }
+    }
+
+    private func shelfChanged() {
+        shelfChanges.withLock { $0 += 1 }
+        DispatchQueue.main.async { [self] in NotificationCenter.default.post(name: Self.shelfDidChange, object: self) }
     }
 
     func read<T: Sendable>(_ fallback: T, _ body: @escaping @Sendable (SQLiteConnection) throws -> T) async -> T {
@@ -1026,7 +1039,7 @@ nonisolated final class AereStore: @unchecked Sendable {
 
     /// Deletes the profile and (by cascade) its Spaces, sidebar items, history and archive.
     func deleteProfile(_ id: UUID) {
-        write("deleteProfile") { db in
+        write("deleteProfile", changesShelf: true) { db in
             try db.transaction {
                 // An archived Easel may have outlived its Space (`deleteSpace`): no cascade reaches its drawing then.
                 try db.run("DELETE FROM easels WHERE id IN (SELECT id FROM archived_tabs WHERE profile_id = ? AND kind = 'easel')", [.uuid(id)])
@@ -1045,7 +1058,7 @@ nonisolated final class AereStore: @unchecked Sendable {
     }
 
     func deleteSpace(_ id: UUID) {
-        write("deleteSpace") { db in
+        write("deleteSpace", changesShelf: true) { db in
             try db.transaction {
                 // (M14) The space's notes (their sidebar rows go with it by cascade; the text is deleted here).
                 try db.run("DELETE FROM notes WHERE id IN (SELECT id FROM sidebar_items WHERE space_id = ?)", [.uuid(id)])
@@ -1090,13 +1103,17 @@ nonisolated final class AereStore: @unchecked Sendable {
 
     func deleteItems(_ ids: [UUID]) {
         guard !ids.isEmpty else { return }
-        write("deleteItems") { db in
+        write("deleteItems") { [self] db in
+            var hadNotes = false
             try db.transaction {
                 for id in ids {
                     try db.run("DELETE FROM sidebar_items WHERE id = ?", [.uuid(id)])
                     try db.run("DELETE FROM notes WHERE id = ?", [.uuid(id)])  // (M14) a note's text goes with its row
+                    if db.changes > 0 { hadNotes = true }
                 }
             }
+            // (Closing a tab is no reason to read every note again.)
+            if hadNotes { shelfChanged() }
         }
     }
 
@@ -1440,7 +1457,7 @@ nonisolated final class AereStore: @unchecked Sendable {
 
     /// Saves a note's body and its plain text (the Command Bar index follows through triggers).
     func saveNote(_ note: NoteRecord) {
-        write("saveNote") { db in
+        write("saveNote", changesShelf: true) { db in
             try Self.upsertNote(db, id: note.id, profileID: note.profileID, title: note.title, body: note.body,
                                 plainText: note.plainText, createdAt: note.createdAt, updatedAt: note.updatedAt)
         }
@@ -1448,13 +1465,13 @@ nonisolated final class AereStore: @unchecked Sendable {
 
     /// Saves a note from its document: the JSON and the plain text are made here, on the store's queue.
     func saveNote(id: UUID, profileID: UUID, document: NoteDocument, createdAt: Date, updatedAt: Date) {
-        write("saveNote") { db in
+        write("saveNote", changesShelf: true) { db in
             try Self.upsertNote(db, id: id, profileID: profileID, title: document.title, body: document.encoded(),
                                 plainText: document.plainText, createdAt: createdAt, updatedAt: updatedAt)
         }
     }
 
-    private static func upsertNote(_ db: SQLiteConnection, id: UUID, profileID: UUID, title: String, body: Data,
+    static func upsertNote(_ db: SQLiteConnection, id: UUID, profileID: UUID, title: String, body: Data,
                                    plainText: String, createdAt: Date, updatedAt: Date) throws {
         try db.run("""
             INSERT INTO notes(id, profile_id, title, body, plain_text, created_at, updated_at)
@@ -1466,12 +1483,12 @@ nonisolated final class AereStore: @unchecked Sendable {
     }
 
     func deleteNote(_ id: UUID) {
-        write("deleteNote") { db in try db.run("DELETE FROM notes WHERE id = ?", [.uuid(id)]) }
+        write("deleteNote", changesShelf: true) { db in try db.run("DELETE FROM notes WHERE id = ?", [.uuid(id)]) }
     }
 
     /// A note moved to another profile (its sidebar row was rebound).
     func rebindNote(_ id: UUID, profileID: UUID) {
-        write("rebindNote") { db in
+        write("rebindNote", changesShelf: true) { db in
             try db.run("UPDATE notes SET profile_id = ? WHERE id = ?", [.uuid(profileID), .uuid(id)])
         }
     }
@@ -2050,7 +2067,7 @@ nonisolated final class AereStore: @unchecked Sendable {
     /// Ends what is in the archive for good: its archive row, and a note's text or a Sketchbook's drawing. Nothing happens to
     /// one that isn't in the archive (it was brought back meanwhile).
     func deleteArchivedItems(_ ids: [UUID]) {
-        write("deleteArchivedItems") { db in
+        write("deleteArchivedItems", changesShelf: true) { db in
             try db.transaction {
                 for id in ids {
                     try db.run("DELETE FROM notes WHERE id IN (SELECT id FROM archived_tabs WHERE id = ? AND kind = 'note')", [.uuid(id)])
@@ -2063,14 +2080,17 @@ nonisolated final class AereStore: @unchecked Sendable {
 
     /// Deletes every archived row older than `cutoff` and, for archived Easels, their `easels` documents (only rows of
     /// `kind = 'easel'`: an Easel still in the sidebar has no archive row). Returns the expired Easels so the caller
-    /// can remove their picture folders.
+    /// can remove their picture folders. (Sync) A note that sync brought (`space_id` is null) stays, and while sync is on every
+    /// note does: one put away here must not go from the person's other devices because a month went by.
     func expireArchive(before cutoff: Date) async -> [ExpiredEasel] {
         await read([]) { db in
             var easels: [ExpiredEasel] = []
+            let isSyncing = try db.scalarInt("SELECT COUNT(*) FROM sync_state WHERE key = 'on' AND value = ?", [.blob(Data("1".utf8))]) > 0
+            let stays = isSyncing ? "kind = 'note'" : "kind = 'note' AND space_id IS NULL"
             try db.transaction {
                 // (M14) An archived note's text goes with its archive row (the index follows by trigger).
                 try db.run("""
-                    DELETE FROM notes WHERE id IN (SELECT id FROM archived_tabs WHERE kind = 'note' AND archived_at < ?)
+                    DELETE FROM notes WHERE id IN (SELECT id FROM archived_tabs WHERE kind = 'note' AND archived_at < ? AND NOT (\(stays)))
                     """, [.date(cutoff)])
                 easels = try db.rows("SELECT id, profile_id FROM archived_tabs WHERE kind = 'easel' AND archived_at < ?",
                                      [.date(cutoff)]) { row in
@@ -2080,7 +2100,7 @@ nonisolated final class AereStore: @unchecked Sendable {
                 try db.run("""
                     DELETE FROM easels WHERE id IN (SELECT id FROM archived_tabs WHERE kind = 'easel' AND archived_at < ?)
                     """, [.date(cutoff)])
-                try db.run("DELETE FROM archived_tabs WHERE archived_at < ?", [.date(cutoff)])
+                try db.run("DELETE FROM archived_tabs WHERE archived_at < ? AND NOT (\(stays))", [.date(cutoff)])
             }
             return easels
         }

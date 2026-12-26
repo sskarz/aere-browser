@@ -273,12 +273,15 @@ nonisolated struct SyncLedger: Sendable {
             return
         }
         guard parts.contains(where: { $0.key != "changed" && record.applied[$0.key]?.value != $0.value }) else { return }
+        let theirs = record.payload, isTheirsHere = record.applied[SyncShelf.countField]?.stamp == theirs.fields[SyncShelf.countField]?.stamp
         let stamp = clock.stamp(after: record.payload, now: now)
         for field in SyncShelf.partFields where parts[field] == nil && record.payload[field] != nil { record.payload.set(field, nil, stamp) }
         for (field, value) in parts {
             record.payload.set(field, value, stamp)
             record.applied[field] = .init(stamp: stamp, value: value)
         }
+        // Another device's text had come in and wasn't shown here yet when this one was written: it isn't lost.
+        if !isTheirsHere { spare(theirs, unless: record.payload) }
         record.needsUpload = true
     }
 

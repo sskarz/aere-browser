@@ -10,7 +10,8 @@ Spaces, pinned tabs, folders, Favorites and the choices made in Settings, the sa
 |---|---|
 | Profiles (their names), Spaces (name, theme, colour, icon, order), pinned tabs, the names given to them, folders, Favorites | Website sign-ins, passwords, addresses, history, private windows, downloads, what a site may do |
 | Search engine, who "Ask AI" asks (2026-12-26), search keywords, changed shortcuts, Flight Paths. An iPhone has and changes all of them but the shortcuts | Agents: chats, projects, permissions, keys. The Agent profile and its tabs |
-| The names of the person's Macs and when each was last used | Notes, Sketchbooks, Live Folders, Boosts (some may come later) |
+| The Reading List, highlights and notes (2026-12-26, "What is kept" below) | The Reading List's saved copies; where a note stands in the sidebar |
+| The names of the person's Macs and when each was last used | Sketchbooks, Live Folders, Boosts (some may come later) |
 | What is open in Today, as a list for the other devices ("Open tabs" below) | The Today tabs themselves: nothing done on one device opens or closes one on another |
 
 A profile that is deleted on one Mac stays on the others: its sign-ins, history and passwords exist only there.
@@ -21,7 +22,7 @@ A profile that is deleted on one Mac stays on the others: its sign-ins, history 
 - **Two Macs changed the same thing:** the later one stays.
 - **One deleted what the other changed:** the change wins and it comes back. Dragging something else past it is not a change of it.
 - **A pinned tab deleted elsewhere while it is open here** drops to Today instead of closing.
-- **A Space deleted elsewhere** goes, with a card that says so, what else was in it on this Mac (notes, Sketchbooks and Live Folders don't sync), and "Put It Back". Its tabs are in the Library for 30 days, as when it is deleted here. The last Space of a Mac always stays.
+- **A Space deleted elsewhere** goes, with a card that says so, what else was in it on this Mac (Sketchbooks and Live Folders don't sync, and another Mac doesn't know which notes are in it here), and "Put It Back". Its tabs are in the Library for 30 days, as when it is deleted here. The last Space of a Mac always stays.
 - **No connection, iCloud full, signed out:** everything goes on working, the page says what waits, and it goes out later. Another Apple Account signed in: sync stops until the person chooses, and nothing of one account goes to the other.
 - **A restored backup** turns sync off on that Mac. Otherwise iCloud would undo the restore, or the restore would bring back what was deleted since.
 - **The second Mac:** "Keep everything from both" matches Spaces by name, folders by name and place, and tabs by address, and shows each once. For what both have, iCloud's version counts, but a tab's name or a Space's icon that only this Mac has is kept. "Use what's in iCloud" replaces this Mac's. A backup is made first either way, and also when sync is turned on again later; without one, nothing starts. The first one stays for 30 days: later backups of the same day or week don't take its place.
@@ -41,6 +42,19 @@ Under Today of each Space stands a line for every other Mac and iPhone that has 
 - **A Space this device doesn't have:** its tabs stand in the first one.
 - **An older Aere** keeps the fields as they are and shows nothing.
 
+## What is kept: Reading List, highlights, notes (2026-12-26)
+
+They go with the switch "Spaces, tabs, Reading List and notes". On an iPhone they are in its Library ([Aere Browser for iPhone](iphone-browser.md)).
+
+- **One thing, one record** (`SyncShelf`: `ShelfPage`, `ShelfMark`, `ShelfNote`), shared by the Mac and the iPhone, which check what comes in alike.
+- **The same page added on two devices, or the same words marked twice, is one** (`joinTwins`): the one with the smaller id stays, on every device, and a remark on the other one isn't lost.
+- **A note's text is written as a whole.** A field has a limit, so it is cut into up to 20 parts, but they always carry one stamp: two versions are never mixed. Changed on two devices at once, the later one stays the note and the other
+  becomes a note of its own (`spared`). A note of more than about 470,000 characters stays on its device.
+- **A note from another device is in the Library ▸ Notes**, in no Space, until it is opened: then it is in Today like any other. Changes to it are shown in the sidebar and in an editor that is open.
+- **Notes don't expire while sync is on** (`AereStore.expireArchive`). A note that was put away on one Mac would otherwise go from every device after 30 days. Turning sync off keeps those that are there.
+- **They are in the database, not in memory** (`SyncMacShelf`), so they are read when `AereStore.shelfRevision` went up. Until that is done, `SyncLedger.unread` keeps sync from saying anything about them or changing them: what was just written
+  can't be taken for deleted or be written over.
+
 ## How it is made (`Features/Sync/`)
 
 | File | |
@@ -50,6 +64,7 @@ Under Today of each Space stands a line for every other Mac and iPhone that has 
 | `SyncLedger` | What this Mac and iCloud last agreed on. A plain value: `observe` finds what the person changed by comparing (no hooks in the code that changes tabs), `merge` takes in what came, `settle` decides what every Mac must decide alike, `plan` says what has to change here |
 | `SyncJoin` | Matches a Mac's own things with iCloud's when it joins. Matched things keep this Mac's ids, so a profile keeps its sign-ins |
 | `Workspace+Sync`, `SyncChoices` | The sidebar and the settings as records, and a plan carried out through the same functions the person's own actions use |
+| `SyncShelf`, `SyncMacShelf` | The Reading List, highlights and notes as records, and this Mac's in its database |
 | `SyncTransport` | The line between the rules and iCloud. `CloudKitSyncTransport` is the real one (`CKSyncEngine`, the private database), `PracticeSyncTransport` the pretend one |
 | `SyncTurn` | Whose turn it is to join |
 | `SyncOpenTabs` | What is open on each device: the fields, when they are sent, and the others' lists. `Features/Sidebar/DeviceTabsView` shows them |
@@ -72,7 +87,7 @@ The agreed state is in the tables `sync_records` and `sync_state` (schema 33), w
 
 ## Tests
 
-`Aere BrowserUnitTests/Sync/`: `SyncRulesUnitTests` (merging, order, folders put into each other, damaged records) and `SyncMacsUnitTests`, where whole Macs with real databases sync through a pretend iCloud: joining, conflicts, lost connections, relaunches, another account, a restored backup, and random changes on three Macs that must end up the same (`SyncOpenTabsUnitTests`: what is open, as lists). That last one runs 6 sequences; `AERE_SEQUENCES` and `AERE_FIRST_SEED` run more or others.
+`Aere BrowserUnitTests/Sync/`: `SyncRulesUnitTests` (merging, order, folders put into each other, damaged records) and `SyncMacsUnitTests`, where whole Macs with real databases sync through a pretend iCloud: joining, conflicts, lost connections, relaunches, another account, a restored backup, and random changes on three Macs that must end up the same (`SyncOpenTabsUnitTests`: what is open, as lists; `SyncShelfUnitTests`: the Reading List, highlights and notes, whose shared rules are tested in `phone/BrowserKit`, `ShelfTests`). That last one runs 6 sequences; `AERE_SEQUENCES` and `AERE_FIRST_SEED` run more or others.
 
 `Aere BrowserE2ETests/Features/Sync/SyncE2ETests` checks the Sync page and every card in a real window, light and dark, against another Mac that is only a ledger. Its pictures are in `docs/pr-screenshots/sync/`.
 

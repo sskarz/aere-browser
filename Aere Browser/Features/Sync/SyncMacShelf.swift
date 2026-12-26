@@ -1,0 +1,147 @@
+//
+//  SyncMacShelf.swift
+//  Aere Browser
+//
+//  (Sync, docs/features/sync-design.md) The Reading List, highlights and notes of this Mac for `SyncCenter`. They are in the
+//  database, not in memory, so this keeps them as they were read last and reads them again after something changed. In
+//  between nothing is said about them and nothing of them is changed here (`SyncLedger.unread`): what the person just wrote
+//  can neither be taken for deleted nor be written over.
+//
+
+import Foundation
+
+final class SyncMacShelf {
+    private let workspace: Workspace
+    private let store: AereStore
+    private var things: [String: SyncEntity] = [:]
+    /// `AereStore.shelfRevision` as it was read. Nil: never.
+    private var readRevision: Int?
+    private var reading: Task<Void, Never>?
+
+    init(workspace: Workspace, store: AereStore) {
+        self.workspace = workspace
+        self.store = store
+    }
+
+    /// `entities` is how things are.
+    var isCurrent: Bool { readRevision == store.shelfRevision }
+
+    /// Reads until nothing changed meanwhile, or it can't be read.
+    func read() async {
+        if let reading { return await reading.value }
+        guard !isCurrent else { return }
+        let task = Task {
+            while !isCurrent {
+                let revision = store.shelfRevision
+                guard let all = await store.shelf() else { return }
+                things = Dictionary(all.map { ($0.kind.recordName($0.id), $0) }, uniquingKeysWith: { _, b in b })
+                readRevision = revision
+            }
+        }
+        reading = task
+        await task.value
+        reading = nil
+    }
+
+    /// Of the profiles people see: never the Agent profile's.
+    var entities: [SyncEntity] {
+        let profiles = Set(workspace.visibleProfiles.map(\.id.uuidString))
+        return things.values.filter { $0["profile"].map(profiles.contains) == true }
+    }
+
+    // MARK: What came in
+
+    func apply(_ plan: SyncPlan) {
+        guard plan.puts.contains(where: { SyncShelf.kinds.contains($0.kind) }) || plan.removals.contains(where: { SyncShelf.kinds.contains($0.kind) }) else { return }
+        var hasPages = false, marks: [HighlightRecord] = []
+        for removal in plan.removals {
+            guard let id = UUID(uuidString: removal.id) else { continue }
+            switch removal.kind {
+            case .page:
+                store.deleteSyncedPage(id)
+                if let profile = things[removal.kind.recordName(removal.id)]?["profile"].flatMap(UUID.init(uuidString:)) { ReadingList.wasRemovedElsewhere(id, profileID: profile) }
+                hasPages = true
+            case .mark:
+                store.deleteSyncedHighlight(id)
+                HighlightsController.shared.wasRemovedElsewhere(id)
+            case .note:
+                workspace.syncRemoveNote(id)
+                store.deleteSyncedNote(id)
+            default: continue
+            }
+            things[removal.kind.recordName(removal.id)] = nil
+        }
+        for put in plan.puts {
+            var kept: SyncEntity?
+            switch put.kind {
+            case .page:
+                guard let page = ShelfPage(put), hasProfile(page.profile) else { continue }
+                let record = ReadingListRecord(page)
+                store.saveSyncedPage(record)
+                kept = ShelfPage(record)?.entity
+                hasPages = true
+            case .mark:
+                guard let mark = ShelfMark(put), hasProfile(mark.profile), let record = HighlightRecord(mark) else { continue }
+                store.saveSyncedHighlight(record)
+                marks.append(record)
+                kept = ShelfMark(record)?.entity
+            case .note:
+                guard let note = ShelfNote(put), hasProfile(note.profile) else { continue }
+                store.saveSyncedNote(note)
+                workspace.syncPutNote(note)
+                kept = note.entity
+            default: continue
+            }
+            if let kept { things[put.kind.recordName(put.id)] = kept }
+        }
+        if !marks.isEmpty { HighlightsController.shared.cameFromElsewhere(marks) }
+        if hasPages { ReadingList.listsDidChange() }
+        workspace.syncNotesDidChange(plan.puts.contains { $0.kind == .note } || plan.removals.contains { $0.kind == .note })
+    }
+
+    /// The other version of a note that was changed on two devices at once: a note of its own.
+    func keep(_ spared: [ShelfNote]) {
+        for var note in spared {
+            if !hasProfile(note.profile) {
+                guard let profile = workspace.visibleProfiles.first else { continue }
+                note.profile = profile.id
+            }
+            store.saveSyncedNote(note, isNew: true)
+        }
+        workspace.syncNotesDidChange(!spared.isEmpty)
+    }
+
+    private func hasProfile(_ id: UUID) -> Bool { workspace.visibleProfiles.contains { $0.id == id } }
+}
+
+// MARK: - The database's records and the shared ones
+
+nonisolated extension ShelfPage {
+    init?(_ record: ReadingListRecord) {
+        guard let url = record.pageURL else { return nil }
+        self.init(id: record.id, profile: record.profileID, url: url, title: record.title, excerpt: record.excerpt, added: record.addedAt, read: record.readAt)
+    }
+}
+
+nonisolated extension ReadingListRecord {
+    init(_ page: ShelfPage) {
+        self.init(id: page.id, profileID: page.profile, url: page.url.absoluteString, title: page.title, excerpt: page.excerpt, addedAt: page.added, readAt: page.read)
+    }
+}
+
+nonisolated extension ShelfMark {
+    init?(_ record: HighlightRecord) {
+        guard let url = record.pageURL else { return nil }
+        self.init(id: record.id, profile: record.profileID, url: url, title: record.pageTitle, text: record.text, before: record.prefix, after: record.suffix,
+                  color: record.color.rawValue, note: record.note, made: record.createdAt)
+    }
+}
+
+nonisolated extension HighlightRecord {
+    /// Nil: nothing can be marked on such a page.
+    init?(_ mark: ShelfMark) {
+        guard let key = HighlightPageKey.key(for: mark.url) else { return nil }
+        self.init(id: mark.id, profileID: mark.profile, pageKey: key, url: mark.url.absoluteString, pageTitle: mark.title, text: mark.text, prefix: mark.before, suffix: mark.after,
+                  color: HighlightColor.parse(mark.color), note: mark.note, createdAt: mark.made)
+    }
+}
