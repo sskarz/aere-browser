@@ -148,9 +148,9 @@ class AgentAttentionOverlayView: NSView {
     /// view's coordinates (the circle goes around it, the note card above it). `reduceMotion` = same marks, no motion.
     func apply(_ entry: AgentMonitorEntry?, folded: Bool, cardRect: NSRect, reduceMotion: Bool) {}
 
-    /// (2026-12-18) Where the unfolded card's note / failure card sits, from the card's top; nil = the default (just
-    /// inside the page area). The monitor sets it for a card without a page (the note goes over the caption).
-    var noteTop: CGFloat?
+    /// Whether the unfolded card gets the note / failure card (over the top of the page). False for a card without a
+    /// page: it says the same in its own caption line (`AgentMonitorCardView.message(for:)`).
+    var showsNote = true
 
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

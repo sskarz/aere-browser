@@ -109,6 +109,72 @@ final class AgentMonitorUnitTests: AereUnitTestCase {
         XCTAssertEqual(card.frame.height, withPage)
     }
 
+    /// (2026-12-26, Sanskar's picture) "Needs you: allow www.example.com?" lay in a box of its own over the step's line,
+    /// whose first letters stuck out beside it. A card without a page says it in that line instead, with no box over it.
+    func testMonitorCardWithoutATabSaysWhatItNeedsInItsOwnLine() throws {
+        func entry(_ state: AgentAttentionState, tab: UUID? = nil) -> AgentMonitorEntry {
+            AgentMonitorEntry(sessionID: AgentSessionID(rawValue: "s"), agentName: "Antigravity", colorHex: "#2F6FDE", tabID: tab,
+                              caption: "Opening www.example.com", state: state, isPaused: false, startedAt: Date())
+        }
+        let card = AgentMonitorCardView(frame: .zero)
+        func show(_ entry: AgentMonitorEntry) {
+            card.layout(aspect: 0.625, thumbnailCount: 0, hasPage: entry.tabID != nil, message: AgentMonitorCardView.message(for: entry))
+            card.apply(entry)
+        }
+        let need = AgentNeedsYou(kind: .grant, note: "Needs you: allow www.example.com?")
+        show(entry(.working))
+        XCTAssertEqual(card.captionLabel.stringValue, "Opening www.example.com")
+        let working = card.frame.size
+
+        show(entry(.needsYou(need)))
+        XCTAssertEqual(card.captionLabel.stringValue, need.note)
+        XCTAssertEqual(card.frame.size, working, "a short question doesn't move the card")
+
+        // One that needs two lines gets them, inside the card.
+        let long = "Needs you: allow a download from www.averylongname.example.com?"
+        show(entry(.needsYou(AgentNeedsYou(kind: .download, note: long))))
+        XCTAssertEqual(card.captionLabel.stringValue, long)
+        let text = try XCTUnwrap(card.captionLabel.cell).cellSize(forBounds: NSRect(x: 0, y: 0, width: card.captionLabel.frame.width, height: 500))
+        XCTAssertLessThanOrEqual(text.height, card.captionLabel.frame.height)
+        XCTAssertGreaterThan(card.frame.height, working.height)
+        XCTAssertGreaterThan(card.faceRect.maxY, card.captionLabel.frame.maxY)
+
+        show(entry(.failed(reason: "The connection ended mid-task.")))
+        XCTAssertEqual(card.captionLabel.stringValue, "The connection ended mid-task.")
+        show(entry(.working))
+        XCTAssertEqual(card.captionLabel.stringValue, "Opening www.example.com")
+        XCTAssertEqual(card.frame.size, working)
+        // With a page the note card lies over the page, and the line keeps the step.
+        show(entry(.needsYou(need), tab: UUID()))
+        XCTAssertEqual(card.captionLabel.stringValue, "Opening www.example.com")
+
+        let marks = AgentAttentionMarksView(frame: NSRect(x: 0, y: 0, width: 400, height: 120))
+        func isShown(_ name: String) -> Bool {
+            marks.subviews.contains { $0.identifier?.rawValue == "aere.agentAttention.\(name)" && !$0.isHidden }
+        }
+        let box = NSRect(x: 18, y: 18, width: 344, height: 70)
+        for (state, name) in [(AgentAttentionState.needsYou(need), "note"), (.failed(reason: "x"), "reason")] {
+            marks.showsNote = false
+            marks.apply(entry(state), folded: false, cardRect: box, reduceMotion: true)
+            XCTAssertFalse(isShown(name))
+            XCTAssertFalse(isShown("caret"))
+            marks.showsNote = true
+            marks.apply(entry(state), folded: false, cardRect: box, reduceMotion: true)
+            XCTAssertTrue(isShown(name))
+        }
+    }
+
+    /// (2026-12-26, the same picture) The red loop began with a straight stub sticking out left of the card.
+    func testTheRedLoopStaysCloseToTheCard() {
+        for size in [NSSize(width: 356, height: 82), NSSize(width: 356, height: 330), NSSize(width: 246, height: 54)] {
+            let rect = NSRect(origin: NSPoint(x: 40, y: 40), size: size)
+            for seed in 0..<40 {
+                let loop = AgentAttentionStrokeView.scribbledRing(around: rect, seed: seed).boundingRect
+                XCTAssertTrue(rect.insetBy(dx: -7, dy: -7).contains(loop), "\(size), seed \(seed): \(loop)")
+            }
+        }
+    }
+
     /// (2026-12-23, play-test) The first card has no page yet and fits under a window with the Agent pane open; with a page
     /// it grew up over the question in the pane, so its Allow couldn't be pressed.
     func testMonitorStartsBesideAnOpenAgentPaneItWouldGrowOver() {

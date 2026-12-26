@@ -31,8 +31,6 @@ enum AgentMonitorLayout {
     static let headerHeight: CGFloat = 30
     static var viewportWidth: CGFloat { cardWidth - 2 * pad }
     static let captionHeight: CGFloat = 18
-    /// Attention's note / failure card (`AgentAttentionNoteCard.height`).
-    static var noteHeight: CGFloat { 28 + AereTheme.shadowOffset }
     static let buttonHeight: CGFloat = 28
     static let buttonGap: CGFloat = 6
     static let thumbnailSize = NSSize(width: 72, height: 58)
@@ -381,6 +379,8 @@ final class AgentMonitorCardView: FlippedView {
     private(set) var isEnded = false
     /// The shown session has a tab of its own to show in the lens (see `layout`).
     private(set) var hasPage = true
+    /// What the caption line says instead of the step (see `message(for:)`).
+    private var message: String?
     private(set) var thumbnails: [AgentMonitorThumbnailView] = []
     private var colorHex = "#2F6FDE"
 
@@ -415,10 +415,11 @@ final class AgentMonitorCardView: FlippedView {
 
     /// Lays the card out for a viewport of `aspect` (height / width) and `thumbnailCount` thumbnails (none below 2).
     /// `hasPage` false (2026-12-18, owner): the session has no tab of its own (it only looks at the person's tabs or page,
-    /// or hasn't opened one yet): no lens box and no buttons (each needs a tab), just the name and the caption.
+    /// or hasn't opened one yet): no lens box and no buttons (each needs a tab), just the name and the caption, or
+    /// `message` (`message(for:)`) in the caption's place, on two lines when one is too short for it.
     /// Returns true when the buttons moved (the press guard re-arms).
     @discardableResult
-    func layout(aspect: CGFloat, thumbnailCount: Int, ended: Bool = false, hasPage: Bool = true) -> Bool {
+    func layout(aspect: CGFloat, thumbnailCount: Int, ended: Bool = false, hasPage: Bool = true, message: String? = nil) -> Bool {
         let pad = AgentMonitorLayout.pad
         let width = AgentMonitorLayout.cardWidth
         let inner = AgentMonitorLayout.viewportWidth
@@ -432,8 +433,9 @@ final class AgentMonitorCardView: FlippedView {
         ring.frame = viewportRect.insetBy(dx: -4, dy: -4)
         viewport.isHidden = !hasPage
         ring.isHidden = !hasPage
+        setMessage(message)
         captionLabel.frame = NSRect(x: pad + 2, y: hasPage ? viewportRect.maxY + 9 : AgentMonitorLayout.headerHeight + 4,
-                                    width: inner - 4, height: AgentMonitorLayout.captionHeight)
+                                    width: inner - 4, height: captionHeight(width: inner - 4))
         let buttonsY = captionLabel.frame.maxY + 6
         let gap = AgentMonitorLayout.buttonGap
         // (#1642, owner's default) After the session ended only Take over and Expand are left (nothing to pause or stop).
@@ -450,10 +452,7 @@ final class AgentMonitorCardView: FlippedView {
         stopButton.isHidden = ended || !hasPage
         takeOverButton.isHidden = !hasPage
         expandButton.isHidden = !hasPage
-        // Without a page, attention's note / failure card sits right under the header, over the caption (its own text
-        // says what the caption would): the card keeps room for it so it never covers the name or the thumbnails.
-        var bottom = hasPage ? buttonsY + AgentMonitorLayout.buttonHeight
-            : max(captionLabel.frame.maxY, AgentMonitorLayout.headerHeight + AgentMonitorLayout.noteHeight + 2)
+        var bottom = hasPage ? buttonsY + AgentMonitorLayout.buttonHeight : captionLabel.frame.maxY
         let count = thumbnailCount >= 2 ? thumbnailCount : 0
         let changed = count != thumbnails.count
         while thumbnails.count > count { thumbnails.removeLast().removeFromSuperview() }
@@ -482,6 +481,37 @@ final class AgentMonitorCardView: FlippedView {
         setFrameSize(newSize)
         needsDisplay = true
         return moved
+    }
+
+    /// (2026-12-26) What a card without a page says in its caption line while the session needs the person or failed:
+    /// attention's note card has no page to lie on there, and lay over the caption with the caption's ends sticking out.
+    static func message(for entry: AgentMonitorEntry) -> String? {
+        guard entry.tabID == nil else { return nil }
+        switch entry.state {
+        case .needsYou(let need): return displayText(need.note, limit: 300)
+        case .failed(let reason): return displayText(reason, limit: 300)
+        case .working, .done: return nil
+        }
+    }
+
+    private func setMessage(_ message: String?) {
+        guard message != self.message else { return }
+        self.message = message
+        let isMessage = message != nil
+        captionLabel.font = AereTheme.nsBodyFont(size: 12, weight: isMessage ? .semibold : .regular)
+        captionLabel.textColor = (isMessage ? AereTheme.Swatch.ink : .inkSecondary).nsColor
+        captionLabel.cell?.usesSingleLineMode = !isMessage
+        captionLabel.maximumNumberOfLines = isMessage ? 2 : 1
+        captionLabel.lineBreakMode = isMessage ? .byWordWrapping : .byTruncatingTail
+        captionLabel.cell?.truncatesLastVisibleLine = isMessage
+    }
+
+    private func captionHeight(width: CGFloat) -> CGFloat {
+        let oneLine = AgentMonitorLayout.captionHeight
+        guard let message, let font = captionLabel.font else { return oneLine }
+        // A label keeps 2 pt free on each side of its text.
+        let fits = ceil(NSAttributedString(string: message, attributes: [.font: font]).size().width) <= width - 4
+        return fits ? oneLine : oneLine + ceil(font.ascender - font.descender + font.leading)
     }
 
     /// (2026-12-18) The button row's widths, filling `room`. Equal widths when every label fits on one line that way;
@@ -563,7 +593,7 @@ final class AgentMonitorCardView: FlippedView {
             nameLabel.stringValue = name
             nameLabel.setAccessibilityLabel(name)
         }
-        let caption = Self.displayText(entry.caption, limit: 300)
+        let caption = message ?? Self.displayText(entry.caption, limit: 300)
         if captionLabel.stringValue != caption {
             captionLabel.stringValue = caption
             captionLabel.setAccessibilityLabel(caption)
