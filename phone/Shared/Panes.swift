@@ -92,6 +92,8 @@ private struct FindsClockStrip: ViewModifier {
     func body(content: Content) -> some View {
         content.environment(\.clockStrip, edge).environment(\.stripBar, edge == nil ? nil : bar)
             .background { if let edge { FindsStripBar(edge: edge) { bar = $0 }.ignoresSafeArea().accessibilityHidden(true) } }
+            // The next strip is in another posture: its buttons don't come from this place.
+            .onChange(of: edge) { if edge == nil { bar = nil } }
     }
 }
 

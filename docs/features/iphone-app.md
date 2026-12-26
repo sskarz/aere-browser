@@ -54,7 +54,7 @@ Aere Browser the tabs beside the web page when the person asks for them. The rul
   Open and upright there is no strip: the clock has a corner at the top (`clockCorner`).
 - **Beside another app (Split View, only open and on its side, always half and half) the strip is at the outer edge**: on the left for the left app, which has no
   clock. There iOS says `toolbarVerticalEdge == .leading` but the scene's safe area is 0: only a `NavigationStack` keeps 84 pt clear, and only while it is at the edge
-  of the screen (measured on iOS 27.3). `stripRoom` is what is missing. Whatever lies over the pages adds it (`ShellMarks`, `AskStage`, `Lessons`), and every page adds
+  of the screen (measured on iOS 27.3). `stripRoom` is what is missing. Whatever lies over the pages adds it (`AskStage`, `HoldCard`, `Lessons`), and every page adds
   it inside its stack (`KeepsStripFree`), or it would be laid out anew when the sidebar pushes it aside. `toolbarVerticalBehavior(.disabled)` is no way out: it takes
   `toolbarVerticalEdge` away from the whole app.
   In Aere Browser nothing is in that strip, so the pages of Settings use its room and start where their heading does (`StartsAtHeading`).

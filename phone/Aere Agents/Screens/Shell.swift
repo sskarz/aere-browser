@@ -398,7 +398,7 @@ private struct ShellMarks: View {
         .frame(width: space.size.width + safe.leading + safe.trailing, height: space.size.height + safe.top + safe.bottom, alignment: edge == .leading ? .leading : .trailing)
         .offset(x: -safe.leading, y: -safe.top)
         .animation(Feel.panel.moving(isCalm) ?? .fade, value: lead)
-        .animation(Feel.panel.moving(isCalm) ?? .fade, value: bar)
+        .animation(Feel.panel.moving(isCalm), value: bar)
     }
 }
 
