@@ -145,6 +145,17 @@ extension AgentPaneUnitTests {
         XCTAssertTrue(ProjectSkill.text.contains("whatever other skills say to do first"))
         XCTAssertFalse(ProjectSkill.text.contains("or when its steps depend on each other in order"), "no way out of delegating")
         XCTAssertFalse(ProjectSkill.text.contains("start few threads"))
+        // (2026-12-26, review) Agents that are told only what is NOT the person's OK ask again for what the person just said.
+        XCTAssertTrue(ProjectSkill.text.contains("A message with no such line is the person's own"))
+        XCTAssertTrue(ProjectSkill.text.contains("they picked on your `ask_person` card"))
+        XCTAssertTrue(ProjectSkill.text.contains("that you would normally ask about"))
+        // (2026-12-26) Only short read-only lookups may go to the agent's own subagents; websites and anything unsure stay threads.
+        XCTAssertTrue(ProjectSkill.text.contains("Several short read-only lookups"))
+        XCTAssertTrue(ProjectSkill.text.contains("uses Aere's browser"))
+        XCTAssertTrue(ProjectSkill.text.contains("When in doubt, start a thread."))
+        for text in [ProjectMCPTools.coordinatorRole, ProjectMCPTools.definition("start_thread")["description"] as? String ?? ""] {
+            XCTAssertTrue(text.contains("everal short read-only lookups can go to your own subagents."), text)
+        }
         // A plain YAML scalar can't hold ": " (strict parsers such as js-yaml would skip the whole skill).
         let frontmatter = ProjectSkill.text.components(separatedBy: "\n---\n").first ?? ""
         for line in frontmatter.components(separatedBy: "\n").dropFirst() where line.contains(": ") {

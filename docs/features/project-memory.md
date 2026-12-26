@@ -84,7 +84,9 @@ answered without a card (Antigravity asks for every MCP call). Deleting a projec
 Claude Code's dreaming, run by Aere (`ProjectMemoryTidy`, files in `ProjectMemoryTidyStore`):
 
 - **When.** `<storage>/Project Memory/.tidy/<project>/tally.json` counts the chats (coordinator or thread) that ended a
-  turn since the last tidy. A project is due after 24 hours and 5 chats (Claude Code's numbers). Aere checks a minute
+  turn since the last tidy. A project is due after 24 hours and 5 chats (Claude Code's numbers). (2026-12-26) While its
+  memory is still as the last tidy left it (`tidiedFingerprint`), it waits 7 times as long, a week: its notes need no
+  second tidying, only what chats said and nobody saved is left to find. Tidy now always runs. Aere checks a minute
   after launch, when a project chat ends a turn and every 10 minutes; no clock time, so a laptop that sleeps at night
   gets its tidy the next time it is used, and missed days are covered by one tidy. Only when the project has notes,
   nothing of it is working or waiting for the person, a slot is free under "Agents working at once", the Mac isn't in

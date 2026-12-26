@@ -67,6 +67,32 @@ final class ProjectMemoryTidyUnitTests: AereUnitTestCase {
         XCTAssertEqual(tally.overdue(now: start.addingTimeInterval(101 * 3_600)), 3_600, accuracy: 0.001)
     }
 
+    /// (2026-12-26) Nothing saved since the last tidy: it waits a week instead of a day. A save, or a tally from before, doesn't.
+    func testAnUnchangedMemoryWaitsAWeek() throws {
+        let tidied = Date(timeIntervalSince1970: 1_800_000_000)
+        var tally = ProjectMemoryTidyStore.Tally()
+        tally.lastTidyAt = tidied
+        tally.tidiedFingerprint = "as tidied"
+        func isDue(afterDays days: Double, memoryIs fingerprint: String) -> Bool {
+            tally.isDue(now: tidied.addingTimeInterval(days * 86_400), hours: 24, chats: 5, memoryIs: fingerprint)
+        }
+        XCTAssertFalse(isDue(afterDays: 30, memoryIs: "saved to"), "no chats")
+        for chat in ["a", "b", "c", "d", "e"] { tally.count(chat, now: tidied) }
+        XCTAssertFalse(isDue(afterDays: 0.5, memoryIs: "saved to"), "not a day yet")
+        XCTAssertTrue(isDue(afterDays: 1, memoryIs: "saved to"))
+        XCTAssertFalse(isDue(afterDays: 1, memoryIs: "as tidied"))
+        XCTAssertFalse(isDue(afterDays: 6.9, memoryIs: "as tidied"))
+        XCTAssertTrue(isDue(afterDays: 7, memoryIs: "as tidied"))
+        // Written by an Aere from before: no fingerprint, so as it always was.
+        let old = #"{"chats":["a","b","c","d","e"],"lastTidyAt":"2027-01-15T08:00:00Z","needsRule":false}"#
+        try FileManager.default.createDirectory(at: tidyFolder, withIntermediateDirectories: true)
+        try Data(old.utf8).write(to: tidyFolder.appendingPathComponent("tally.json"))
+        tally = ProjectMemoryTidyStore.tally(in: tidyFolder)
+        XCTAssertEqual(tally.chats.count, 5)
+        XCTAssertNil(tally.tidiedFingerprint)
+        XCTAssertTrue(isDue(afterDays: 1, memoryIs: "as tidied"))
+    }
+
     func testTheTallySurvivesOnDisk() {
         let folder = tidyFolder
         ProjectMemoryTidyStore.updateTally(in: folder) { $0.count("x", now: Date()) }
@@ -198,6 +224,7 @@ final class ProjectMemoryTidyUnitTests: AereUnitTestCase {
         XCTAssertNotNil(tally.lastTidyAt)
         XCTAssertEqual(tally.chats, [])
         XCTAssertEqual(tally.last?.updated.sorted(), ["Preferences"])
+        XCTAssertEqual(tally.tidiedFingerprint, ProjectMemoryTidyStore.fingerprint(of: memory), "nothing saved since")
         let status = ProjectMemoryTidy.status(for: project.id, hasNotes: true)
         XCTAssertTrue(status.line.hasPrefix("Tidied "), status.line)
         XCTAssertTrue(status.canUndo)
@@ -208,6 +235,10 @@ final class ProjectMemoryTidyUnitTests: AereUnitTestCase {
         XCTAssertTrue(ProjectMemoryStore.read("prefs.md", in: memory)?.contains("Said yesterday.") == true)
         XCTAssertTrue(ProjectMemoryTidy.status(for: project.id, hasNotes: true).line.contains("put back"))
         XCTAssertEqual(ProjectMemoryTidy.earlierSets(project.id).count, 1, "the tidied set is kept too")
+        let undone = ProjectMemoryTidyStore.fingerprint(of: memory)
+        XCTAssertEqual(ProjectMemoryTidyStore.tally(in: tidyFolder).tidiedFingerprint, undone, "the person's choice, not something new to tidy")
+        try save("late.md", note("Late", "Saved after the tidy"))
+        XCTAssertNotEqual(ProjectMemoryTidyStore.fingerprint(of: memory), undone)
         // (Play-test) Undo sticks: the next tidy's prompt names what was undone.
         XCTAssertTrue(ProjectMemoryTidy.prompt(for: project.id).contains("undid the last tidy, which changed these notes: Preferences"))
         XCTAssertFalse(ProjectMemoryTidy.prompt(for: UUID()).contains("undid"))

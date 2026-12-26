@@ -42,6 +42,8 @@ nonisolated enum ProjectMemoryTidyStore {
         /// The project's agent asks before each memory call and the project has no "Use the project's memory" rule: the
         /// tidy can't save, so it waits until the person allows it.
         var needsRule = false
+        /// (2026-12-26) The memory's fingerprint as the last tidy left it: while it is still that, nothing was saved since.
+        var tidiedFingerprint: String?
 
         /// Counted chats are capped: only "at least 5" matters.
         static let maxChats = 50
@@ -57,6 +59,17 @@ nonisolated enum ProjectMemoryTidyStore {
         func isDue(now: Date, hours: Double, chats needed: Int) -> Bool {
             guard chats.count >= needed, let since = lastTidyAt ?? countingSince else { return false }
             return now.timeIntervalSince(since) >= hours * 3_600
+        }
+
+        /// A memory nobody saved to since its last tidy waits this many times longer (a week): the notes themselves need
+        /// no tidying again, only what chats said and no agent saved is left to find.
+        static let unchangedFactor = 7.0
+
+        /// `isDue`, for a memory that is `fingerprint` now.
+        func isDue(now: Date, hours: Double, chats needed: Int, memoryIs fingerprint: @autoclosure () -> String) -> Bool {
+            guard isDue(now: now, hours: hours, chats: needed) else { return false }
+            guard let tidiedFingerprint, !isDue(now: now, hours: hours * Self.unchangedFactor, chats: needed) else { return true }
+            return fingerprint() != tidiedFingerprint
         }
 
         /// How long it has been due (the most overdue project goes first).

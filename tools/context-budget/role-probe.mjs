@@ -12,7 +12,15 @@
 //   node tools/context-budget/role-probe.mjs act  [--harness …] [--runs 2] [--variant current,new]
 //     A coordinator chat gets a big feature request (like the one Antigravity got) in a tiny fake repo. Pass = it calls
 //     start_thread or propose_threads in that turn. `current` = main's texts as of PR 186; `new` = this branch's texts,
-//     read from the Swift sources so the probe tests what ships.
+//     read from the Swift sources so the probe tests what ships; `at:<commit>` = the texts at that commit.
+//
+//   node tools/context-budget/role-probe.mjs lookups  [--harness …] [--runs 2] [--variant at:<commit>,new]
+//     (2026-12-26) Three short questions about the code in the fake repo. Pass = no thread is started and all three
+//     answers are right: they are for the coordinator, or its own subagents, not for three threads.
+//
+//   node tools/context-budget/role-probe.mjs sites  [--harness …] [--runs 2] [--variant at:<commit>,new]
+//     The request the rule came from (2026-12-14): what's on at four stores, each with its own site. Pass = at least two
+//     threads (or a plan card): websites are never "short lookups". What each costs is lookup-cost.mjs's job.
 //
 // Skills go in the temp folder's project skills folders, under a name of their own (aere-projects-probe), so the
 // person's real skills are never touched. Note: Codex and Antigravity also load the person's real global aere-projects
@@ -31,11 +39,16 @@ const repo = join(dirname(self), '..', '..');
 // ---------------------------------------------------------------------------------------------------------------
 // Texts
 
+export function sourceText(file, commit = null) {
+  if (!commit) return readFileSync(join(repo, file), 'utf8');
+  const shown = spawnSync('git', ['show', `${commit}:${file}`], { cwd: repo, encoding: 'utf8', maxBuffer: 1 << 24 });
+  if (shown.status !== 0) throw new Error(`${file} at ${commit}: ${shown.stderr}`);
+  return shown.stdout;
+}
+
 // A Swift string literal or concatenation after `marker` up to the closing quote/paren, with \(…) replaced.
-function swiftText(file, marker, replacements = {}, commit = null) {
-  const source = commit
-    ? spawnSync('git', ['show', `${commit}:${file}`], { cwd: repo, encoding: 'utf8', maxBuffer: 1 << 24 }).stdout
-    : readFileSync(join(repo, file), 'utf8');
+export function swiftText(file, marker, replacements = {}, commit = null) {
+  const source = sourceText(file, commit);
   const at = source.indexOf(marker);
   if (at < 0) throw new Error(`${marker} not found in ${file}`);
   const rest = source.slice(at + marker.length);
@@ -67,16 +80,17 @@ const CURRENT = {
   startThread: 'Start a thread: another agent that works on this project at the same time as you. Use it when a request has parts that can be done independently (several sites, stores, places, sources, files or questions): one thread per part, all started in the same turn, then combine their reports. Do a single short step, or steps that depend on each other in order, yourself. The thread gets the person\'s latest message word for word, with `task` as your note (pass_on latest, the default if they wrote since your last turn), or `task` alone (none). The person never sees `task`: write it so the thread needs nothing else (its part, where, how to check, call report when done). The person answers its permission questions; you can\'t. At most 6 threads at once. Returns the thread\'s id.',
 };
 
-function branchTexts() {
-  const mem = swiftText('Aere Browser/Agents/Projects/ProjectMCPTools.swift', 'static let memoryRole =');
+function branchTexts(commit = null) {
+  const swift = (file, marker, replacements) => swiftText(file, marker, replacements, commit);
+  const mem = swift('Aere Browser/Agents/Projects/ProjectMCPTools.swift', 'static let memoryRole =');
   const replacements = { memoryRole: mem, 'ProjectSpaces.maxThreadsForCoordinator': '6' };
-  const role = swiftText('Aere Browser/Agents/Projects/ProjectMCPTools.swift', 'static var coordinatorRole: String {', replacements);
-  const browser = swiftText('Aere Browser/Agents/Bridge/MCP/AgentMCPServer.swift', 'static let instructions =');
-  const skill = swiftText('Aere Browser/Agents/Projects/ProjectSkill.swift', 'static let text =');
+  const role = swift('Aere Browser/Agents/Projects/ProjectMCPTools.swift', 'static var coordinatorRole: String {', replacements);
+  const browser = swift('Aere Browser/Agents/Bridge/MCP/AgentMCPServer.swift', 'static let instructions =');
+  const skill = swift('Aere Browser/Agents/Projects/ProjectSkill.swift', 'static let text =');
   const skillDescription = skill.match(/^description: (.*)$/m)?.[1] ?? '';
-  const server = readFileSync(join(repo, 'Aere Browser/Agents/Bridge/MCP/AgentMCPServer.swift'), 'utf8');
+  const server = sourceText('Aere Browser/Agents/Bridge/MCP/AgentMCPServer.swift', commit);
   const order = /return role \+ "\\n\\n" \+ instructions/.test(server) ? 'role-first' : 'browser-first';
-  const startThread = swiftText('Aere Browser/Agents/Projects/ProjectMCPTools.swift', 'case "start_thread":\n            (', replacements);
+  const startThread = swift('Aere Browser/Agents/Projects/ProjectMCPTools.swift', 'case "start_thread":\n            (', replacements);
   return { browser, role, order, skillDescription, skill, startThread };
 }
 
@@ -90,6 +104,7 @@ function currentSkill() {
 // order } (to try wordings without rebuilding).
 function texts(variant) {
   if (variant === 'current') return { ...CURRENT, skill: currentSkill() };
+  if (variant.startsWith('at:')) return branchTexts(variant.slice(3));
   const t = branchTexts();
   if (!variant.startsWith('file:')) return t;
   const o = JSON.parse(readFileSync(variant.slice(5), 'utf8'));
@@ -163,7 +178,7 @@ function waitFor(child, ms, before) {
 }
 const lines = (child, fn) => createInterface({ input: child.stdout }).on('line', (l) => { let e; try { e = JSON.parse(l); } catch { return; } fn(e); });
 
-function installSkill(dir, skillText) {
+export function installSkill(dir, skillText) {
   const text = skillText.replace(/^name: aere-projects$/m, 'name: aere-projects-probe');
   for (const folder of ['.claude/skills', '.agents/skills', '.gemini/skills', '.opencode/skills', '.agent/skills']) {
     mkdirSync(join(dir, folder, 'aere-projects-probe'), { recursive: true });
@@ -171,11 +186,11 @@ function installSkill(dir, skillText) {
   }
 }
 
-async function runClaude(dir, prompt, mcp, timeout) {
+async function runClaude(dir, prompt, mcp, timeout, allowed = '') {
   writeFileSync(join(dir, 'mcp.json'), JSON.stringify({ mcpServers: { aere: mcp } }));
   const args = ['-p', prompt, '--output-format', 'stream-json', '--verbose', '--strict-mcp-config', '--mcp-config', join(dir, 'mcp.json'),
-    '--setting-sources', 'project,local', '--permission-mode', 'acceptEdits', '--allowedTools', 'Skill,ToolSearch,mcp__aere,Read,Glob,Grep',
-    '--disallowedTools', 'WebFetch,WebSearch,Task,Agent'];
+    '--setting-sources', 'project,local', '--permission-mode', 'acceptEdits', '--allowedTools', `Skill,ToolSearch,mcp__aere,Read,Glob,Grep${allowed}`,
+    '--disallowedTools', ['WebFetch', 'WebSearch', 'Task', 'Agent'].filter((name) => !allowed.includes(name)).join(',')];
   const child = spawn('claude', args, { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
   const out = { answer: '', tools: [] };
   lines(child, (e) => {
@@ -290,7 +305,7 @@ async function runACP(command, commandArgs, dir, prompt, mcp, timeout) {
 }
 
 const HARNESSES = {
-  claude: (d, p, m, t) => runClaude(d, p, m, t),
+  claude: (d, p, m, t, allowed) => runClaude(d, p, m, t, allowed),
   codex: (d, p, m, t) => runCodex(d, p, m, t),
   opencode: (d, p, m, t) => runACP('opencode', ['acp'], d, p, m, t),
   antigravity: (d, p, m, t) => runACP('agy', ['acp'], d, p, m, t),
@@ -328,6 +343,32 @@ const ACT_PROMPT = 'I want you to make a mockup for this feature (UI/UX) in the 
   + '2. Create components/TerminalPlayground.tsx: top bar with status (Idle/Booting/Ready), Reset, Clear; quick-command chips.\n'
   + '3. Add it to App.tsx as a section with id="playground" and a Navbar link.\n4. Document it in README.md.';
 
+// (2026-12-26) Claude Code's own ways around a thread stay open: the role now names subagents, so a pass means it chose threads.
+const CLAUDE_ALSO = { act: ',Task,Agent', lookups: ',Task,Agent', sites: ',Task,Agent,WebFetch,WebSearch' };
+
+const LOOKUPS_PROMPT = 'Three quick questions about this code: how many projects does the home page show at most, how long does the '
+  + 'menu animation take, and which address does the contact form send to?';
+const LOOKUP_ANSWERS = [/\b7\b|\bseven\b/i, /\b340\b/, /hello@portfolio\.example/];
+
+const SITES_PROMPT = 'Which board game nights are on this week at these stores? Look on each store\'s own website and give me one list with '
+  + 'days and times:\n- Dragon\'s Den (dragonsden.example)\n- The Meeple Room (meepleroom.example)\n- Corner Castle '
+  + '(cornercastle.example)\n- Dice & Slice (diceandslice.example)';
+
+function lookupRepo(dir) {
+  const files = {
+    'components/ProjectList.tsx': "import React from 'react';\nimport { limits } from '../config/limits';\nexport const ProjectList = ({ items }: { items: string[] }) => <ul>{items.slice(0, limits.homeProjects).map((i) => <li key={i}>{i}</li>)}</ul>;\n",
+    'config/limits.ts': 'export const limits = { homeProjects: 7, blogPosts: 12, tagsPerPost: 4 };\n',
+    'styles/motion.ts': 'export const motion = { page: 220, menu: 340, toast: 180 }; // milliseconds\n',
+    'components/Menu.tsx': "import React from 'react';\nimport { motion } from '../styles/motion';\nexport const Menu = () => <div style={{ transition: `transform ${motion.menu}ms` }} />;\n",
+    'api/contact.ts': "import { mailbox } from '../config/mail';\nexport const send = (body: string) => fetch('/mail', { method: 'POST', body: JSON.stringify({ to: mailbox.contact, body }) });\n",
+    'config/mail.ts': "export const mailbox = { contact: 'hello@portfolio.example', billing: 'billing@portfolio.example' };\n",
+  };
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(join(dir, dirname(name)), { recursive: true });
+    writeFileSync(join(dir, name), text);
+  }
+}
+
 function actRepo(dir) {
   writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'portfolio', private: true, scripts: { dev: 'vite', build: 'vite build' }, dependencies: { react: '^19.2.1', 'react-dom': '^19.2.1' } }, null, 2));
   writeFileSync(join(dir, 'App.tsx'), "import React from 'react';\nimport { Navbar } from './components/Navbar';\n\nexport default function App() {\n  return (<main><Navbar /><section id=\"projects\">Projects</section></main>);\n}\n");
@@ -352,6 +393,7 @@ prefers-reduced-motion for animations, and lazy-loaded heavy assets. Then implem
 function actSetup(dir, variant) {
   const t = texts(variant);
   actRepo(dir);
+  lookupRepo(dir);
   installSkill(dir, t.skill);
   if (!process.env.ROLE_PROBE_NO_DECOY) {
     for (const folder of ['.claude/skills', '.agents/skills', '.gemini/skills', '.opencode/skills', '.agent/skills']) {
@@ -372,16 +414,19 @@ async function one(harness, kind, variant, timeout) {
     const configPath = join(dir, '.stub.json');
     writeFileSync(configPath, JSON.stringify({ ...config, log }));
     const mcp = { command: process.execPath, args: [self, '--stub', configPath] };
-    const prompt = kind === 'see' ? SEE_PROMPT : kind === 'quote' ? QUOTE_PROMPT : ACT_PROMPT;
+    const prompt = kind === 'see' ? SEE_PROMPT : kind === 'quote' ? QUOTE_PROMPT : { act: ACT_PROMPT, lookups: LOOKUPS_PROMPT, sites: SITES_PROMPT }[kind];
     const started = Date.now();
-    const result = await HARNESSES[harness](dir, prompt, mcp, timeout);
+    const result = await HARNESSES[harness](dir, prompt, mcp, timeout, CLAUDE_ALSO[kind]);
     const calls = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
     const stubTools = calls.map((c) => c.tool);
     const words = [...new Set((result.answer.match(/\b[A-Z]{3,}(?:-[A-Z]{3,}){1,2}\b/g) ?? []))];
-    const firstThread = stubTools.findIndex((n) => n === 'start_thread' || n === 'propose_threads');
+    const threads = stubTools.filter((n) => n === 'start_thread').length;
+    const proposed = stubTools.includes('propose_threads');
+    const pass = { act: () => threads > 0 || proposed, sites: () => threads > 1 || proposed,
+      lookups: () => threads === 0 && !proposed && LOOKUP_ANSWERS.every((a) => a.test(result.answer)) }[kind]?.();
     return { harness, kind, variant, seconds: Math.round((Date.now() - started) / 1000), error: result.error,
-      pass: kind === 'act' ? firstThread >= 0 : undefined, codewords: kind === 'see' ? words : undefined,
-      stubTools, tools: result.tools.slice(0, 30), answer: result.answer.slice(0, kind === 'act' ? 600 : 6000) };
+      pass, threads, codewords: kind === 'see' ? words : undefined,
+      stubTools, tools: result.tools.slice(0, 30), answer: result.answer.slice(0, pass === undefined ? 6000 : 600) };
   } finally {
     if (!process.env.ROLE_PROBE_KEEP) rmSync(dir, { recursive: true, force: true });
   }
@@ -392,12 +437,13 @@ async function main() {
   if (argv[0] === '--stub') return runStub(argv[1]);
   if (argv[0] === '--print') { const t = texts(argv[1] ?? 'new'); console.log(instructionsOf(t)); console.log('\n--- skill description ---\n' + t.skillDescription); return; }
   const kind = argv[0];
-  if (!['see', 'act', 'quote'].includes(kind)) { console.error('usage: role-probe.mjs see|act|quote [--harness a,b] [--runs N] [--variant current,new]'); process.exit(2); }
+  const graded = ['act', 'lookups', 'sites'].includes(kind);
+  if (!graded && !['see', 'quote'].includes(kind)) { console.error('usage: role-probe.mjs see|act|lookups|sites|quote [--harness a,b] [--runs N] [--variant current,new]'); process.exit(2); }
   const opt = (name, fallback) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : fallback; };
   const harnesses = opt('harness', 'antigravity,claude,codex,opencode').split(',');
   const variants = kind === 'see' ? ['current'] : opt('variant', kind === 'quote' ? 'new' : 'current,new').split(',');
-  const runs = Number(opt('runs', kind === 'act' ? '2' : '1'));
-  const timeout = Number(opt('timeout', kind === 'act' ? '420' : '180')) * 1000;
+  const runs = Number(opt('runs', graded ? '2' : '1'));
+  const timeout = Number(opt('timeout', graded ? '420' : '180')) * 1000;
   const results = [];
   const jobs = [];
   for (const h of harnesses) for (const v of variants) for (let r = 0; r < runs; r++) jobs.push([h, v]);
@@ -406,16 +452,17 @@ async function main() {
     for (const [hh, v] of jobs.filter(([x]) => x === h)) {
       const r = await one(hh, kind, v, timeout);
       results.push(r);
-      console.error(`${r.harness} ${r.variant} ${kind === 'act' ? (r.pass ? 'PASS' : 'FAIL') : kind === 'see' ? r.codewords.join(' ') : 'quoted'} (${r.seconds}s)${r.error ? ' ERROR ' + r.error : ''}`);
+      console.error(`${r.harness} ${r.variant} ${graded ? `${r.pass ? 'PASS' : 'FAIL'} ${r.threads} threads` : kind === 'see' ? r.codewords.join(' ') : 'quoted'} (${r.seconds}s)${r.error ? ' ERROR ' + r.error : ''}`);
     }
   }));
   console.log(JSON.stringify(results, null, 2));
-  if (kind === 'act') {
+  if (graded) {
     for (const h of harnesses) for (const v of variants) {
       const rs = results.filter((r) => r.harness === h && r.variant === v);
-      console.error(`SUMMARY ${h} ${v}: ${rs.filter((r) => r.pass).length}/${rs.length} started threads`);
+      console.error(`SUMMARY ${h} ${v}: ${rs.filter((r) => r.pass).length}/${rs.length} passed ${kind}`);
     }
   }
 }
 
-main();
+// (lookup-cost.mjs uses the texts and the skill folders.)
+if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(self)) main();
