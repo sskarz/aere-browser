@@ -2318,8 +2318,10 @@ final class AgentPaneChat {
                     if await showCopy() {
                         installRestoredEntries()
                         goOnInNewSession()
-                        appendEntry(.notice(text: "\(choice.displayName) couldn't pick this chat up where it left off (\(Self.reopenReason(error, agent: choice.displayName))), so it carries on in a new session.",
-                                            isProblem: false))
+                        // (Gone is gone: the agent's own words for that are a long number.)
+                        let why = Self.isMissingSession(error) ? "doesn't have this chat any more"
+                            : "couldn't pick this chat up where it left off (\(Self.reopenReason(error, agent: choice.displayName)))"
+                        appendEntry(.notice(text: "\(choice.displayName) \(why), so it carries on in a new session.", isProblem: false))
                     } else if phase != .starting {
                         return
                     } else if showsSavedEntries || summaryIfFresh != nil {
