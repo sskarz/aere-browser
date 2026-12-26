@@ -32,7 +32,7 @@ One stage (`BrowserStage`) has everything on it, and one number says how far the
 - **Favorites are a tray** of one row above the thumb, not a grid.
 - **Two pages, or a page over a pinned tab, are cards** on the Space's color. A page keeps its card for as long as it is seen, so it slides and grows and is never drawn anew.
 - What stands on the Space's color is dark or light with the Space (`SpaceInk`), the page's own boxes with the phone (`phoneScheme`).
-- **iPhone Duo.** The page has the whole screen, without a clock ([the rules](iphone-browser.md)). Open, the tabs stand beside the page until the bar's first button puts them away.
+- **iPhone Duo.** The page has the whole screen, without a clock ([the rules](iphone-browser.md)). Open and on its side, the tabs stand beside the page until the bar's first button puts them away. Open and upright it has one pane, as a closed one: a sidebar there left the page narrower than a phone's (Sanskar, 2026-12-26; `Panes.leastWidth`).
   The page is as wide as its card in every frame of that: WebKit gets the new width once, at the start, a picture of the old page covers it until it is drawn, and both are scaled with the card (`WebRoom.keepPicture`, `AsWideAs`).
 
 ### Settings

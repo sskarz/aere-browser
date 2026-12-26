@@ -107,12 +107,18 @@ nonisolated struct PhoneChoices: Codable, Equatable, Sendable {
 
     /// The Space a link pressed on `page`, in `space`, opens in. Nil: as any other. The Mac's rule (`AirTrafficControl.inAppRoute`).
     func space(for url: URL, from page: URL?, in space: UUID?, isThere: (UUID) -> Bool) -> UUID? {
-        guard pathsInAere, let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme), let site = PhoneSites.site(of: url), site != PhoneSites.site(of: page) else { return nil }
-        let path = paths.first { path in
+        guard pathsInAere, let site = PhoneSites.site(of: url), site != PhoneSites.site(of: page) else { return nil }
+        let there = self.space(for: url, isThere: isThere)
+        return there == space ? nil : there
+    }
+
+    /// The first one that fits. One that leads to a Space that is gone is passed over.
+    func space(for url: URL, isThere: (UUID) -> Bool) -> UUID? {
+        guard ["http", "https"].contains(url.scheme?.lowercased()) else { return nil }
+        return paths.first { path in
             guard path.isOn, path.space.map(isThere) ?? true, let kind = ATCMatchKind(rawValue: path.match), let pattern = try? AirTrafficControl.validated(path.pattern, kind: kind) else { return false }
             return AirTrafficControl.matches(kind, pattern: pattern, url: url)
-        }
-        return path?.space == space ? nil : path?.space
+        }?.space
     }
 }
 
@@ -204,6 +210,9 @@ extension PhoneSidebar {
         choices.paths.removeAll { ids.contains($0.id) }
         choices.paths.insert(contentsOf: moved, at: choices.paths.firstIndex { $0.id == target } ?? choices.paths.count)
     }
+
+    /// The Space a page from another device or app opens in, whatever is chosen for links in pages. Nil: where the person is.
+    public nonisolated func path(for url: URL) -> PhoneSpace? { choices.space(for: url, isThere: { space in keptSpaces.contains { $0.id == space } }).flatMap(space(_:)) }
 
     /// The other Space a link that was pressed on a tab's page opens in. Nil: as any other. Private tabs keep to themselves.
     public nonisolated func path(for url: URL, from item: PhoneItem, on page: URL?) -> PhoneSpace? {

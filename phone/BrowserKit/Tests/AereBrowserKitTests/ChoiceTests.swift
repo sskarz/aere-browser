@@ -99,6 +99,8 @@ import Testing
         #expect(sidebar.keep(one) == nil)
         #expect(sidebar.flightPaths.first?.pattern == "github.com")
         #expect(path("https://docs.github.com/") == nil, "off until the person wants it for links in Aere")
+        #expect(sidebar.path(for: URL(string: "https://docs.github.com/")!)?.id == work, "a page from another device takes it all the same")
+        #expect(sidebar.path(for: URL(string: "ftp://github.com/")!) == nil)
         sidebar.setTakesPathsInAere(true)
         #expect(path("https://docs.github.com/") == work)
         #expect(path("https://notgithub.com/") == nil)

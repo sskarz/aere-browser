@@ -46,12 +46,12 @@ extension BrowserModel {
         return .init(url: url, title: PhoneHandoff.title(sidebar[page.id].map { name(of: $0) } ?? ""))
     }
 
-    /// A page from another device. In a tab of its own, and never among private ones.
+    /// A page from another device. In a tab of its own, where a Flight Path says, and never among private ones.
     func continues(_ activity: NSUserActivity) {
         guard let url = activity.webpageURL, ["http", "https"].contains(url.scheme?.lowercased()), firstRun?.run == nil else { return }
         if sidebar.isPrivate { go(to: sidebar.keptSpace.id) }
         sheet = nil
-        browser.change { _ = $0.open(url) }
+        browser.change { _ = $0.open(url, in: $0.path(for: url)?.id) }
         showSelected()
         screen = .page
     }
