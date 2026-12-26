@@ -12,6 +12,7 @@
 //  words are data blocks, never instructions, and nothing is kept but the phrase on the card.
 //
 
+import AereAgentKit
 import Foundation
 import FoundationModels
 

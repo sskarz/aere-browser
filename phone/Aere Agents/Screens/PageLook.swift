@@ -244,6 +244,29 @@ struct ListPage<Content: View>: View {
     }
 }
 
+/// Over a page's list, while it is searched (`AppModel.searchesPage`).
+struct PageSearch: View {
+    let name: String
+    @Binding var words: String
+    @FocusState private var isSearching: Bool
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        HStack(spacing: 8) {
+            PenMark(.search, side: 18).soft()
+            TextField(name, text: $words, prompt: Text(name).foregroundStyle(Color.inkSoft)).focused($isSearching).accessibilityLabel(name).submitLabel(.search).autocorrectionDisabled()
+        }
+        .padding(.horizontal, 13)
+        .frame(minHeight: 46)
+        .onInk(corner: 16, shadow: 3)
+        .padding(.bottom, 12)
+        .padding(.trailing, 4)
+        // (Not when the person comes back to what they found.)
+        .onAppear { if words.isEmpty { isSearching = true } }
+        .onChange(of: app.searchesPage) { isSearching = app.searchesPage }
+    }
+}
+
 /// The name of a group of rows; a press folds it.
 struct FoldHeading: View {
     let title: String

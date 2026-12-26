@@ -30,10 +30,14 @@ public struct PhoneMac: Codable, Equatable, Identifiable, Sendable {
     var commands: [String: [RemoteAgentCommand]]?
     /// What each agent said last about its limits. Nil: its Aere doesn't say that to a phone yet.
     var usage: [String: RemoteUsage]?
+    /// What its agents made, by project (`RemoteEvent.artifacts`), as it last said. Nil: its Aere doesn't say that to a phone yet.
+    var artifacts: [String: [RemoteArtifactItem]]?
     /// Photos and files can go with a message there, as it last said.
     var takesFiles: Bool?
     var startsThreads: Bool?
     var makesProjects: Bool?
+    /// Only their names and icons. Nil: its Aere doesn't say them to a phone yet.
+    var archived: [RemoteProject]?
     /// When that was last true.
     public var seen: Date?
     /// The name of the key its alerts open with (`RemoteAlertKey.name`). Nil: it sends this phone none.

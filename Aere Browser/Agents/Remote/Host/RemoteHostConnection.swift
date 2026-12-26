@@ -49,6 +49,8 @@ final class RemoteHostConnection {
     private var saidCommands: [String: RemoteHostCommands.Source] = [:]
     /// What it asked about, for each chat it looks at.
     private var artifacts: [UUID: Set<UUID>] = [:]
+    /// What it was told that each project has.
+    private var saidArtifacts: [UUID: [RemoteArtifactItem]] = [:]
     /// Pictures and artifacts it asked for that are on their way.
     private var lookings = 0
     /// A phone asks for up to 14 at once, those pressed aside, and leaves some behind when it goes to another chat.
@@ -62,6 +64,8 @@ final class RemoteHostConnection {
     /// Its page of notes is open there, and what it was told of them.
     private var followsNotes = false
     private var saidNotes: RemoteNotes?
+    /// The project a phone asked last how it is set up, and what was said.
+    private var setup: (project: UUID, said: RemoteProjectSettings)?
     /// To go out with the next list.
     private var addresses: [String]?
     /// The sites of this Mac that are open there.
@@ -143,6 +147,7 @@ final class RemoteHostConnection {
             guard isPhone, id.count <= 100 else { return }
             Task { @MainActor [weak self] in
                 let settings = await RemoteHostProjectSettings.look(at: project)
+                self?.setup = settings.map { (project, $0) }
                 self?.send(.projectSettings(id: id, settings))
             }
         case .media(let id, let key, let ask):
@@ -156,7 +161,7 @@ final class RemoteHostConnection {
             }
         case .artifact(let id, let key, let ask):
             guard isPhone, id.count <= 100 else { return }
-            guard watched.contains(key), lookings < Self.maxLookings else { return send(.artifact(id: id, RemoteArtifact(.later))) }
+            guard watched.contains(key) || RemoteHostArtifacts.isList(key), lookings < Self.maxLookings else { return send(.artifact(id: id, RemoteArtifact(.later))) }
             lookings += 1
             Task { @MainActor [weak self] in
                 let artifact = await RemoteHostArtifacts.answer(ask, in: key) {
@@ -225,7 +230,7 @@ final class RemoteHostConnection {
             guard let device, let host else { return }
             // After what came before it: the chat may only be about to start.
             carryOut(request, id, after: [host.work[device], host.picks[key]]) { host.picks[key] = $0 }
-        case .send, .answer, .card, .move, .register, .project, .newChat, .edit, .queue, .alerts, .tryAlert, .changeNote:
+        case .send, .answer, .card, .move, .register, .project, .newChat, .edit, .queue, .alerts, .tryAlert, .changeNote, .artifactEdit:
             guard let id = request.pressID, let device, let host else { return }
             let pick: Task<Void, Never>? = if case .send(_, _, let chat?, _, _) = request { host.picks[chat] } else { nil }
             carryOut(request, id, after: [host.work[device], pick]) { host.work[device] = $0 }
@@ -332,6 +337,13 @@ final class RemoteHostConnection {
     /// Nil: any of them.
     func artifactChanged(_ id: UUID?) {
         for one in Set(artifacts.values.joined()) where id == nil || one == id { send(.artifactChanged(one)) }
+        sayArtifacts()
+    }
+
+    private func sayArtifacts() {
+        guard isPhone, let now = RemoteHostArtifacts.lists() else { return }
+        for (project, items) in now where saidArtifacts[project] != items { send(.artifacts(project: project, items)) }
+        saidArtifacts = now
     }
 
     func startWatching(_ key: UUID) {
@@ -413,10 +425,22 @@ final class RemoteHostConnection {
         send(.notes(now))
     }
 
+    /// The phone shows it, until it asks about another one or none (`RemoteWire.noProject`).
+    private func saySetup() {
+        guard let setup, device != nil, RemoteHostChats.isOpen(setup.project), let project = AereProjects.project(setup.project) else { return }
+        let now = RemoteHostProjectSettings.settings(of: project)
+        guard now != setup.said else { return }
+        self.setup?.said = now
+        send(.projectSetup(project: setup.project, now))
+    }
+
     func show(_ projects: RemoteProjects) {
-        defer { sayOptionsOfNewChats(); sayLimits(); sayNotes() }
+        defer { sayOptionsOfNewChats(); sayLimits(); sayNotes(); sayArtifacts(); saySetup() }
+        var projects = projects
+        // (Another Mac has no page for them.)
+        if !isPhone { projects.archived = nil }
         guard projects != lastProjects || addresses != nil else { return }
-        let hadChats = lastProjects?.chats, had = lastProjects?.projects.reduce(into: [UUID: String?]()) { $0[$1.id] = $1.icon } ?? [:]
+        let hadChats = lastProjects?.chats, hadArchived = lastProjects?.archived, had = lastProjects?.projects.reduce(into: [UUID: String?]()) { $0[$1.id] = $1.icon } ?? [:]
         lastProjects = projects
         guard isPhone else { return send(.projects(projects)) }
         // The list goes out with every change of a thread: a phone on the road gets each picture once.
@@ -428,6 +452,7 @@ final class RemoteHostConnection {
         // One that comes directly has to find this Mac again, also from elsewhere.
         if !isDirect { light.about = nil }
         for index in light.projects.indices where had[light.projects[index].id] == .some(light.projects[index].icon) { light.projects[index].icon = nil }
+        if light.archived == hadArchived { light.archived = nil }
         send(.projects(light))
     }
 }

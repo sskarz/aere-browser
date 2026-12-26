@@ -3,7 +3,7 @@
 //  Aere Agents
 //
 //  What pressing and holding something offers: a small card that grows out from under the finger. A thread or a chat is renamed, resolved,
-//  closed or deleted with it, a project renamed, muted or put away, a message is copied or shared. Deleting is asked for in the card itself.
+//  closed or deleted with it, a project renamed, muted, put away or deleted, a message is copied or shared. Deleting is asked for in the card itself.
 //
 
 import AereAgentKit
@@ -41,9 +41,9 @@ struct Held {
     let now: () -> [HoldAct]
 }
 
-/// A thread, chat or project whose name is typed over, and where: the same one can be on screen twice.
+/// A thread, chat, project or artifact whose name is typed over, and where: the same one can be on screen twice.
 struct Naming: Equatable {
-    enum Place { case side, projects, threads, top }
+    enum Place { case side, projects, threads, artifacts, top }
     let chat: UUID
     let place: Place
 }
@@ -357,7 +357,7 @@ extension AppModel {
                 HoldAct(name: "Delete", icon: .bin, question: ["working", "needsYou"].contains(now.group) ? "It isn\u{2019}t finished. \(asks)" : asks) { self.edit(id, .delete, on: link) }]
     }
 
-    private func short(_ name: String) -> String { name.count > 40 ? name.prefix(40).trimmingCharacters(in: .whitespaces) + "\u{2026}" : name }
+    func short(_ name: String) -> String { name.count > 40 ? name.prefix(40).trimmingCharacters(in: .whitespaces) + "\u{2026}" : name }
 
     /// Its work into the project's folder, or what it is asked for first.
     private func bring(_ merge: RemoteMerge, of thread: RemoteThread, of project: UUID, on link: PhoneLink, in place: Naming.Place) -> HoldAct {
@@ -418,11 +418,26 @@ extension AppModel {
         return [HoldAct(name: "Rename", icon: .pencil) { self.startNaming(Naming(chat: id, place: place), now.name) },
                 now.isMuted == true ? HoldAct(name: "Unmute", icon: .bell) { change(.mute(false)) } : HoldAct(name: "Mute", icon: .mute) { change(.mute(true)) },
                 HoldAct(name: "Settings", icon: .gear) { self.showSettings(of: id, on: link.id) },
-                // (There is no way back to it from here.)
-                HoldAct(name: "Archive", icon: .stack, question: "Archive \u{201C}\(short(now.name))\u{201D}? You can bring it back on \(link.name).") {
+                HoldAct(name: "Archive", icon: .stack, question: "Archive \u{201C}\(short(now.name))\u{201D}?" + (link.setsUpProjects ? "" : " You can bring it back on \(link.name)."), isMild: link.setsUpProjects) {
                     self.leave(project: id)
                     change(.archive)
-                }]
+                }] + (link.setsUpProjects ? [HoldAct(name: "Delete", icon: .bin, question: deleting(now)) {
+                    self.leave(project: id)
+                    change(.delete)
+                }] : [])
+    }
+
+    /// (Its folders are never touched.)
+    private func deleting(_ project: RemoteProject) -> String {
+        let isWorking = (project.threads + (project.coordinator.map { [$0] } ?? [])).contains { $0.group == "working" }
+        return (isWorking ? "An agent is still working. " : "") + "Delete \u{201C}\(short(project.name))\u{201D}, its chats and what they made for good? Your folders stay."
+    }
+
+    /// Of one that is archived.
+    func acts(forArchived project: RemoteProject, on link: PhoneLink) -> [HoldAct] {
+        guard link.mayChangeArchived, link.archived.contains(where: { $0.id == project.id }) else { return [] }
+        func change(deletes: Bool) { Task { if let problem = await link.change(archived: project.id, deletes: deletes) { editProblem = problem } } }
+        return [HoldAct(name: "Bring Back", icon: .undo) { change(deletes: false) }, HoldAct(name: "Delete", icon: .bin, question: deleting(project)) { change(deletes: true) }]
     }
 
     /// Typed over in place, as a thread's.

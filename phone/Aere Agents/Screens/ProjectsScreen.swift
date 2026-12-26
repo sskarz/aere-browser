@@ -18,17 +18,7 @@ struct ProjectsScreen: View {
                 ForEach(links) { MacTrouble(link: $0, isInUse: links.count == 1) }
                 ForEach(links) { link in
                     // With several Macs each has its name over its projects.
-                    if links.count > 1 {
-                        HStack(spacing: 10) {
-                            MacMark(link: link, side: 24)
-                            Text(link.name).font(.headline).accessibilityAddTraits(.isHeader)
-                            if link.trouble != nil {
-                                Button { app.showMacs() } label: { Text("Away").font(.subheadline).soft().frame(minWidth: 44, minHeight: 44).contentShape(.rect) }
-                                    .buttonStyle(.press).padding(.vertical, -11).accessibilityLabel("\(link.name) is away").transition(.opacity)
-                            }
-                        }
-                        .padding(.leading, 8).padding(.top, 14).padding(.bottom, 6)
-                    }
+                    if links.count > 1 { MacHeading(link: link) }
                     ForEach(link.projects) { project in
                         Group {
                             // (A field in a button would press it.)
@@ -39,11 +29,56 @@ struct ProjectsScreen: View {
                         .holds { app.acts(for: project, on: link, in: .projects) }
                     }
                     .opacity(link.isFresh ? 1 : 0.6)
+                    if !link.archived.isEmpty { ArchivedProjects(link: link) }
                     if link.isFresh, link.projects.isEmpty, !link.makesProjects { Text("Make one in Aere on \(link.name).").font(.subheadline).soft().padding(.horizontal, 8) }
                 }
             }
-            .motion(value: links.map { "\($0.trouble == nil)\($0.projects.count)" })
+            .motion(value: links.map { "\($0.trouble == nil)\($0.projects.count) \($0.archived.count)" })
         }
+    }
+}
+
+/// Those that were put away. A press offers what holding a project does.
+private struct ArchivedProjects: View {
+    let link: PhoneLink
+    @State private var isOpen = false
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        FoldHeading(title: "Archived \u{00B7} \(link.archived.count)", isOpen: $isOpen).padding(.leading, 8).padding(.top, 6)
+        if isOpen {
+            ForEach(link.archived) { project in
+                HStack(spacing: 13) {
+                    ProjectMark(stored: project.icon, side: 30).opacity(0.6)
+                    Text(verbatim: project.name).soft().lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                    Button("Bring Back") { app.acts(forArchived: project, on: link).first?.run() }.buttonStyle(.inkSmall).disabled(!link.mayChangeArchived)
+                }
+                .padding(.leading, 8)
+                .padding(.trailing, 12)
+                .frame(minHeight: 54)
+                .contentShape(.rect)
+                .holds { app.acts(forArchived: project, on: link) }
+                .transition(.opacity)
+            }
+        }
+    }
+}
+
+/// The name of a Mac over what it has.
+struct MacHeading: View {
+    let link: PhoneLink
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        HStack(spacing: 10) {
+            MacMark(link: link, side: 24)
+            Text(link.name).font(.headline).accessibilityAddTraits(.isHeader)
+            if link.trouble != nil {
+                Button { app.showMacs() } label: { Text("Away").font(.subheadline).soft().frame(minWidth: 44, minHeight: 44).contentShape(.rect) }
+                    .buttonStyle(.press).padding(.vertical, -11).accessibilityLabel("\(link.name) is away").transition(.opacity)
+            }
+        }
+        .padding(.leading, 8).padding(.top, 14).padding(.bottom, 6)
     }
 }
 

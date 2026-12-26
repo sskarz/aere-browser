@@ -3,7 +3,7 @@
 //  Aere Agents
 //
 //  The sidebar, the page and the threads beside it, and the buttons that lie over them (docs/features/iphone-look.md, "Aere Agents"). On an
-//  iPhone the page is pushed aside by the sidebar. On an open iPhone Duo two of the three are beside each other. With iOS's strip at the
+//  iPhone the page is pushed aside by the sidebar. On an open iPhone Duo on its side two of the three are beside each other. With iOS's strip at the
 //  side the buttons are in there, below the clock.
 //
 
@@ -17,8 +17,6 @@ private struct ShellPlan: Equatable {
     var side: CGFloat
     var page: (x: CGFloat, width: CGFloat)
     var panel: (x: CGFloat, width: CGFloat)
-    /// The tabs are in its middle.
-    var tabs: CGFloat
 
     init(width all: CGFloat, bend: CGRect?, isWide: Bool, hasSide: Bool, hasPanel: Bool, isLarge: Bool) {
         // Half open like a book: one on each half, and nothing in the bend.
@@ -28,10 +26,9 @@ private struct ShellPlan: Equatable {
         side = across
         page = (start, (hasPanel ? middle : all) - start)
         panel = (after, all - after)
-        tabs = hasSide || hasPanel ? page.width : bend?.minX ?? all
     }
 
-    static func == (a: ShellPlan, b: ShellPlan) -> Bool { a.side == b.side && a.page == b.page && a.panel == b.panel && a.tabs == b.tabs }
+    static func == (a: ShellPlan, b: ShellPlan) -> Bool { a.side == b.side && a.page == b.page && a.panel == b.panel }
 }
 
 struct Shell: View {
@@ -69,7 +66,7 @@ struct Shell: View {
                 TabPages(tab: app.tab)
                     .environment(\.rowButtons, buttons(ofPanel: false, on: plan.page.width, lead, acts))
                     .environment(\.barLift, hasTabs ? TabMarks.room : 0)
-                    .environment(\.barWidest, isWide ? 560 : Floating.widest)
+                    .environment(\.barWidest, width == .regular ? 560 : Floating.widest)
                     // To the edge of the screen, below iOS's strip too: pushed aside, away from that edge, iOS would take the strip's width off it a second time,
                     // and all of it be laid out anew on the way.
                     .frame(width: plan.page.width + (isWide ? 0 : space.safeAreaInsets.trailing))
@@ -113,29 +110,31 @@ struct Shell: View {
             .animation(Feel.page.moving(isCalm) ?? .fade, value: panel == nil)
             // Folded or opened.
             .animation(Feel.page.moving(isCalm), value: isWide)
+            .onChange(of: width == .regular && space.size.width >= Panes.leastWidth && !app.shown.links.isEmpty, initial: true) { _, isWide in
+                // The threads go to the other side, or over the page: made anew there. (Their search doesn't go along.)
+                let moves = app.isWide != isWide && app.path.contains(where: \.isThreads)
+                if moves {
+                    Keyboard.putAway()
+                    app.searchesPage = false
+                }
+                // Behind the page nobody sees what is written.
+                if !isWide, app.naming?.place == .side { Keyboard.putAway() }
+                // And at once: iOS's own way of bringing a page in stops half way when the screen changes its size in it.
+                var now = Transaction()
+                now.disablesAnimations = moves
+                withTransaction(now) { app.isWide = isWide }
+                app.isSideOut = false
+            }
         }
         // Seen in the bend of a half open phone.
         .background(Color.paper.ignoresSafeArea())
-        .onChange(of: width == .regular && !app.shown.links.isEmpty, initial: true) { _, isWide in
-            // The threads go to the other side, or over the page: made anew there. (Their search doesn't go along.)
-            let moves = app.isWide != isWide && app.path.contains(where: \.isThreads)
-            if moves {
-                Keyboard.putAway()
-                app.searchesThreads = false
-            }
-            // And at once: iOS's own way of bringing a page in stops half way when the screen changes its size in it.
-            var now = Transaction()
-            now.disablesAnimations = moves
-            withTransaction(now) { app.isWide = isWide }
-            app.isSideOut = false
-        }
         .onChange(of: app.shown.needs, initial: true) { app.deck.look(at: app.shown.needs) }
     }
 
     private var edge: some View { Color.ink.frame(width: Ink.line).ignoresSafeArea().accessibilityHidden(true) }
 
-    /// In a row below the page. With iOS's strip on a phone that isn't wide they are in there, and beside the sidebar it has the same.
-    private var hasTabs: Bool { app.isWide ? !app.hasSide : strip == nil }
+    /// In a row below the page. With iOS's strip they are always in there, in the same place closed and open, and on a wide phone without it the sidebar has the same.
+    private var hasTabs: Bool { strip == nil && !app.hasSide }
 
     /// What `ShellMarks` puts over each of them, and the clock.
     private func buttons(ofPanel: Bool, on width: CGFloat, _ lead: ShellAct?, _ acts: [ShellAct]) -> RowButtons {
@@ -248,6 +247,7 @@ private struct PageView: View {
             case .newThread(_, let project): NewThreadScreen(link: link, project: project)
             case .chat(_, let project, let chat): ThreadScreen(link: link, project: project, chat: chat)
             case .usage(let mac): UsageScreen(mac: mac)
+            case .artifacts: ArtifactsScreen()
             case .newProject: NewProjectScreen()
             case .projectSettings(_, let project): ProjectSettingsScreen(link: link, project: project)
             case .artifact(_, let project, let chat, let artifact): ArtifactScreen(link: link, project: project, chat: chat, artifact: artifact)
@@ -259,7 +259,7 @@ private struct PageView: View {
 // MARK: - The buttons over them
 
 struct ShellAct: Identifiable, Equatable {
-    enum Kind { case side, back, macs, search, new, threads, newThread, newProject, find, pulls, share }
+    enum Kind { case side, back, macs, search, new, threads, newThread, newProject, find, pulls, share, versions }
     let id: Kind
     let icon: PenIcon
     let name: String
@@ -290,14 +290,15 @@ extension AppModel {
         case .project(let mac, let id):
             guard let threads = shown[mac]?.project(id)?.threads else { return [] }
             // The first one.
-            if threads.isEmpty { return thread(on: mac) }
+            if threads.isEmpty, shown[mac]?.artifacts(of: id).isEmpty != false { return thread(on: mac) }
             return [ShellAct(id: .threads, icon: .threads, name: "Threads", hasDot: threads.contains { $0.group == "needsYou" || $0.isUnseen == true })]
         case .usage, .newThread, .newProject, .projectSettings: return beside
-        case .artifact: return beside + (shares[page]?.isEmpty == false ? [ShellAct(id: .share, icon: .share, name: "Share")] : [])
+        case .artifacts: return [ShellAct(id: .find, icon: .search, name: "Search")]
+        case .artifact: return beside + (versions[page] == nil ? [] : [ShellAct(id: .versions, icon: .clock, name: "Versions")]) + (shares[page]?.isEmpty == false ? [ShellAct(id: .share, icon: .share, name: "Share")] : [])
         case .threads(let mac, _): return beside + [ShellAct(id: .find, icon: .search, name: "Search")] + thread(on: mac)
         case .chat(_, RemoteWire.noProject, _): return [new]
         case .chat(let mac, _, let chat):
-            let pulls = (shown[mac]?.thread(chat)?.pulls ?? []).compactMap(URL.init(string:)).filter { PhoneText.mayOpen($0) }
+            let pulls = (shown[mac]?.thread(chat)?.requests ?? []).map(\.url)
             return beside + (pulls.isEmpty ? [] : [ShellAct(id: .pulls, icon: .twig, name: "Pull Requests", links: pulls)])
         }
     }
@@ -312,8 +313,8 @@ extension AppModel {
         case .threads: if panel == nil { openThreads() } else { closePanel() }
         case .newThread: newThread()
         case .newProject: newProject()
-        case .find: searchesThreads.toggle()
-        case .pulls: break
+        case .find: searchesPage.toggle()
+        case .pulls, .versions: break
         case .share: path.last.flatMap { shares[$0]?.first }?.run()
         }
     }
@@ -360,7 +361,7 @@ private struct ShellMarks: View {
                     .offset(x: shift)
                 }
                 TabMarks(isUpright: false)
-                    .frame(width: plan.tabs)
+                    .frame(width: plan.page.width)
                     .offset(x: plan.page.x + shift, y: space.size.height + safe.bottom - Floating.belowBar(safe.bottom) - TabMarks.height + (hasTabs || isCalm ? 0 : 70))
                     .opacity(hasTabs ? 1 : 0)
                     .allowsHitTesting(hasTabs)
@@ -388,7 +389,7 @@ private struct ShellMarks: View {
             Pill(acts: lead.map { [$0] } ?? [], isUpright: true, isGoneWhenEmpty: true)
             Pill(acts: acts, isUpright: true)
             Spacer(minLength: 0)
-            if !app.isWide { TabMarks(isUpright: true) }
+            TabMarks(isUpright: true)
         }
         .dynamicTypeSize(.large)
         .frame(width: StripBar.width)
@@ -444,6 +445,8 @@ private struct PillButton: View {
         Group {
             if act.id == .pulls {
                 Menu { ForEach(act.links, id: \.self) { url in Link("#\(url.lastPathComponent)", destination: url) } } label: { mark }
+            } else if act.id == .versions {
+                Menu { app.path.last.flatMap { app.versions[$0] } } label: { mark }
             } else if act.id == .share, let ways = app.path.last.flatMap({ app.shares[$0] }), ways.count > 1 {
                 Menu { ForEach(ways) { way in Button(way.name) { way.run() } } } label: { mark }
             } else { Button { app.press(act.id) } label: { mark } }

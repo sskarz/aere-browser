@@ -17,7 +17,13 @@ enum RemoteHostProjectSettings {
         // (Which agents are ready here is looked up when a device connects, and that may still be under way.)
         if RemoteHostProjects.agents == nil { await RemoteHostProjects.lookForAgents() }
         guard RemoteHostChats.isOpen(id), let project = AereProjects.project(id) else { return nil }
-        return RemoteProjectSettings(instructions: ProjectInstructions.text(in: id), most: ProjectInstructions.maxLength, models: models(of: project))
+        return settings(of: project)
+    }
+
+    static func settings(of project: AereProject) -> RemoteProjectSettings {
+        RemoteProjectSettings(instructions: ProjectInstructions.text(in: project.id), most: ProjectInstructions.maxLength, models: models(of: project),
+                              folders: project.folders.map(folder), parts: parts(of: project.id),
+                              allowed: ProjectCoordinator.allowedKinds(in: project.id).map { .init(id: $0, name: ProjectCoordinator.kindName($0).replacing("`", with: "")) })
     }
 
     static func change(_ change: RemoteProjectChange) async -> String? {
@@ -25,6 +31,32 @@ enum RemoteHostProjectSettings {
         case .mute(let id, let muted):
             guard RemoteHostChats.isOpen(id) else { return gone }
             if ProjectSpaces.isMuted(id) != muted { ProjectSpaces.setMuted(id, muted) }
+        case .unarchive(let id):
+            guard let project = AereProjects.project(id) else { return gone }
+            guard project.isArchived else { return nil }
+            AereProjects.edit(id) { $0.isArchived = false }
+            showAnew()
+        case .icon(let id, let stored):
+            guard RemoteHostChats.isOpen(id) else { return gone }
+            // (One of Aere's stamps. A picture is dropped in here.)
+            let icon = ProjectIcon(stored: stored, picture: nil)
+            guard icon.stored.icon == stored else { return "Pick that icon on the Mac itself." }
+            AereProjects.edit(id) { $0.icon = icon }
+        case .newCoordinator(let id, let chat):
+            await ProjectChatStore.waitUntilLoaded()
+            guard RemoteHostChats.isOpen(id) else { return gone }
+            // (Gone already, or another one by now.)
+            guard ProjectDeletion.coordinatorKey(in: id) == chat, !ProjectDeletion.isHidden(thread: chat) else { return nil }
+            ProjectDeletion.beginThread(chat, in: nil)
+        case .folder(let id, let path, let change):
+            guard RemoteHostChats.isOpen(id) else { return gone }
+            return await make(change, of: path, in: id)
+        case .part(let id, let part, let change):
+            guard RemoteHostChats.isOpen(id) else { return gone }
+            return await make(change, of: part, in: id)
+        case .disallow(let id, let rule):
+            guard RemoteHostChats.isOpen(id) else { return gone }
+            if ProjectCoordinator.allowedKinds(in: id).contains(rule) { ProjectCoordinator.revoke(rule, in: id) }
         case .archive(let id):
             // (Asked once more after a line that broke, or archived here meanwhile.)
             guard RemoteHostChats.isOpen(id) else { return nil }
@@ -37,8 +69,7 @@ enum RemoteHostProjectSettings {
             guard now == (before.allSatisfy(\.isWhitespace) ? "" : before) else { return "The instructions were changed on that Mac meanwhile. Save again to replace them." }
             if let problem = ProjectInstructions.problem(text) { return problem }
             guard ProjectInstructions.save(text, in: id) else { return ProjectKit.saveFailure }
-            // One that shows a new chat of it starts that one again, with them.
-            for browser in AereAppController.shared.browserControllers where !browser.isIncognito && browser.hasAgentPaneController { browser.projectKitChanged(in: id, says: false) }
+            startNewChatsAgain(in: id)
         case .model(let id, let option, let value):
             guard RemoteHostChats.isOpen(id), let project = AereProjects.project(id) else { return gone }
             guard let (role, kind) = part(option), let offered = models(of: project).first(where: { $0.id == option }), offered.takes(value) else {
@@ -60,6 +91,110 @@ enum RemoteHostProjectSettings {
             if browser.hasAgentPaneController { browser.agentPaneController.projectContextChanged() }
             browser.refreshProjectDesk()
         }
+    }
+
+    /// Windows here that show it, or the list it is in.
+    private static func showAnew() {
+        for browser in AereAppController.shared.browserControllers where !browser.isIncognito {
+            if browser.hasAgentPaneController { browser.agentPaneController.projectContextChanged() }
+            browser.refreshProjectDesk()
+        }
+    }
+
+    /// Agents read what a project gives them when they start: one that waits in a new chat's box here starts again.
+    private static func startNewChatsAgain(in id: UUID) {
+        for browser in AereAppController.shared.browserControllers where !browser.isIncognito && browser.hasAgentPaneController { browser.projectKitChanged(in: id, says: false) }
+    }
+
+    // MARK: Folders
+
+    private static func folder(_ folder: AereProject.Folder) -> RemoteProjectSettings.Folder {
+        .init(path: folder.path, name: folder.name, line: ProjectSpaces.shortPath(folder.url.deletingLastPathComponent()), ownCopy: folder.isGit ? folder.mode == .ownCopy : nil,
+              isMissing: ProjectFolderPresence.isMissing(folder.path) ? true : nil)
+    }
+
+    /// (Which folders a phone may add is `RemoteHostProjects.changeFromPhone`'s to say.)
+    private static func make(_ change: RemoteFolderChange, of path: String, in id: UUID) async -> String? {
+        switch change {
+        case .add:
+            let home = RemoteHostProjects.home, path = URL(fileURLWithPath: RemoteFolderLook.whole(path, home: home), isDirectory: true).standardizedFileURL.path
+            guard path != "/" else { return "A whole disk can\u{2019}t be in a project." }
+            guard await RemoteHostProjects.offMain({ AgentWorkplaceMemory.isFolder(path) }) else { return "There is no folder \(RemoteFolderLook.short(path, home: home)) there." }
+            var isGit = false
+            if case .project = await AgentWorktrees.kind(of: URL(fileURLWithPath: path, isDirectory: true)) { isGit = true }
+            guard RemoteHostChats.isOpen(id) else { return gone }
+            AereProjects.edit(id) { project in
+                guard !project.folders.contains(where: { $0.path == path }) else { return }
+                project.folders.append(.init(path: path, mode: isGit ? .ownCopy : .inPlace, isGit: isGit))
+            }
+        case .remove: AereProjects.edit(id) { $0.folders.removeAll { $0.path == path } }
+        case .ownCopy(let isOwn):
+            guard let folder = AereProjects.project(id)?.folders.first(where: { $0.path == path }) else { return "That folder isn\u{2019}t in the project any more." }
+            guard folder.isGit || !isOwn else { return "Only a git project can have a copy for each thread." }
+            AereProjects.edit(id) { project in
+                if let index = project.folders.firstIndex(where: { $0.path == path }) { project.folders[index].mode = isOwn ? .ownCopy : .inPlace }
+            }
+        }
+        return nil
+    }
+
+    // MARK: Plugins, tools and skills
+
+    private static let plugin = "plugin.", tool = "tool.", skill = "skill."
+
+    /// In the Context tab's order and words.
+    private static func parts(of id: UUID) -> [RemoteProjectSettings.Part] {
+        func line(_ words: String) -> String { AgentAttentionCaption.singleLine(words, limit: 160) }
+        let plugins = ProjectPlugins.plugins(in: id).map { ProjectContextView.PluginItem($0, in: id) }.map {
+            RemoteProjectSettings.Part(id: plugin + $0.id, kind: "plugin", name: $0.name, line: line($0.line), isOn: $0.isOn, isProblem: $0.hasProblem ? true : nil)
+        }
+        // (A plugin's tools are in its row.)
+        let tools = ProjectKit.tools(in: id).filter { $0.plugin == nil }.map { ProjectContextView.ToolItem($0) }.map {
+            RemoteProjectSettings.Part(id: tool + $0.id.uuidString, kind: "tool", name: $0.name, line: line($0.line), isOn: $0.isOn, isProblem: $0.hasProblem ? true : nil)
+        }
+        let skills = ProjectSkills.skills(in: id).map {
+            RemoteProjectSettings.Part(id: skill + $0.id, kind: "skill", name: $0.name, line: line($0.problem ?? $0.summary), isOn: $0.isOn, isProblem: $0.isOn && $0.problem != nil ? true : nil)
+        }
+        return plugins + tools + skills
+    }
+
+    /// As its switch and Remove here, without Undo: the phone asks first. A tool's keys go, and a skill goes to the Trash.
+    private static func make(_ change: RemotePartChange, of part: String, in id: UUID) async -> String? {
+        // (Removed already is what was asked.)
+        let missing = change == .remove ? nil : "The project doesn\u{2019}t have that any more."
+        if part.hasPrefix(plugin) {
+            let name = String(part.dropFirst(plugin.count))
+            guard let there = ProjectPlugins.plugin(name, in: id) else { return missing }
+            switch change {
+            case .turn(let isOn):
+                ProjectPlugins.setOn(isOn, name, in: id)
+                guard ProjectPlugins.plugin(name, in: id)?.isOn == isOn else { return ProjectKit.saveFailure }
+            case .remove:
+                guard let removed = ProjectPlugins.remove(there.id, in: id) else { return ProjectKit.saveFailure }
+                for tool in removed.tools where !tool.keyNames.isEmpty || tool.signIn != nil { _ = await ProjectKit.takeKeys(of: tool.id, in: id) }
+                ProjectPlugins.finish(removed, in: id)
+            }
+        } else if part.hasPrefix(tool) {
+            // (One of a plugin goes with that.)
+            guard let key = UUID(uuidString: String(part.dropFirst(tool.count))), ProjectKit.tool(key, in: id)?.plugin == nil, ProjectKit.tool(key, in: id) != nil else { return missing }
+            switch change {
+            case .turn(let isOn):
+                ProjectKit.setOn(isOn, key, in: id)
+                guard ProjectKit.tool(key, in: id)?.isOn == isOn else { return ProjectKit.saveFailure }
+            case .remove:
+                guard ProjectKit.remove(key, in: id) != nil else { return ProjectKit.saveFailure }
+                _ = await ProjectKit.takeKeys(of: key, in: id)
+            }
+        } else if part.hasPrefix(skill) {
+            let name = String(part.dropFirst(skill.count))
+            guard ProjectSkills.skills(in: id).contains(where: { $0.id == name }) else { return missing }
+            switch change {
+            case .turn(let isOn): guard ProjectSkills.setOn(isOn, name, in: id) else { return ProjectKit.saveFailure }
+            case .remove: guard ProjectSkills.remove(name, in: id) != nil else { return "Aere couldn\u{2019}t move that skill to the Trash." }
+            }
+        } else { return missing }
+        startNewChatsAgain(in: id)
+        return nil
     }
 
     // MARK: Models
