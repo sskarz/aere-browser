@@ -134,6 +134,7 @@ Every significant bug, SDK quirk, build failure, or architectural pitfall encoun
 - **Verification:** Logo test finds ≥ 1 % `#C92A2A`-range pixels; bezel test reads the blue Space ring as blue.
 
 ### 11. Debug Builds Ship a Thinned `AppIcon.icns` (256 px Max)
+- **History (2026-12-26):** The icon is an `.icon` file now, not a set of ten PNGs. Its `.icns` still stops at 256 px, in Release too, and `Assets.car` still has the 1024 px one, which is what the test looks for.
 - **Area:** Asset Catalog / Packaging
 - **Symptom:** A test loading `Contents/Resources/AppIcon.icns` found only 16–256 px images even though all 10 PNG slots (up to 1024 px) were in the asset catalog.
 - **Root Cause:** In Debug, `actool` writes a reduced standalone `.icns`; the complete set lives in `Assets.car` (confirmed with `xcrun assetutil --info …/Assets.car`, which lists `icon_512x512@2x.png` at 1024 px).
@@ -1565,6 +1566,7 @@ Every significant bug, SDK quirk, build failure, or architectural pitfall encoun
 - A run whose build failed still writes an `.xcresult`, with `totalTestCount` 0 and result "unknown". The summary says "no tests ran" rather than "0 failed".
 
 ### 184. Only the Build's Own App-Icon Set Is Compiled at Every Size
+- **History (2026-12-26):** The icon sets are gone (`AppIcon.icon`, `AppIconDev.icon`). The test still asks the bundle for the icon's name, but no longer lists the sizes: actool picks them.
 - **Area:** `DesignSystemSmokeE2ETests.testAppIconIsBundledAtFullResolutionWithInkAndCursorRed`, `ASSETCATALOG_COMPILER_APPICON_NAME`
 - **Symptom:** in the first full run under the Dev identity, `NSImage(named: "AppIcon")` in the Dev test host had only the 16, 32, 128 and 256 px representations. The test wants 16–1024 px, so it failed with "Missing icon slots: [16, 32, 128, 256]".
 - **Root cause:** actool compiles the set named by `ASSETCATALOG_COMPILER_APPICON_NAME` (now `AppIconDev` in Debug) as the app icon, with every slot. Another `.appiconset` in the same catalog is only carried as a thinned image.

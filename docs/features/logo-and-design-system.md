@@ -174,7 +174,7 @@ xcodebuild test -project "Aere Browser.xcodeproj" -scheme "Aere Browser" -destin
 
 | Test | Verifies |
 |---|---|
-| `testAppIconIsBundledAtFullResolutionWithInkAndCursorRed` | `NSImage(named: "AppIcon")` has 16…1024 px reps; rendered 1024 px icon has ink, red and paper pixels. |
+| `testAppIconIsBundledAtFullResolutionWithInkAndCursorRed` | The build's own icon (`CFBundleIconName`) is in the bundle at 1024 px and has ink, red and paper pixels; its dark layer is there too, with chalk and the lighter red. |
 | `testLogoMarkAndChromeIdentifiersRenderInTheMainWindow` | All `aere.*` M2 identifiers exist; the logo's bitmap has ink + red; it doesn't overlap the traffic lights. |
 | `testLightAndDarkAppearanceSwitchPaperColors` | `-AppleInterfaceStyle Light/Dark`: window luminance > 0.75 vs < 0.25; dark mark uses the lighter red. |
 | `testChoosingASpaceRetintsTheBezel` | Pressing `aere.spaceButton.blue` sets the bezel's value to `blue` and its ring pixels turn blue. |
