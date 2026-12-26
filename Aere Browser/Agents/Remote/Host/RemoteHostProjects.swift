@@ -192,6 +192,8 @@ enum RemoteHostProjects {
     private static func opened(_ key: UUID) async -> (AgentPaneChat?, String?) {
         needed.insert(key)
         defer { needed.remove(key) }
+        // Why a look at it couldn't open it a moment ago: a message tries again.
+        if case .failed? = openings[key] { openings[key] = nil }
         let end = Date().addingTimeInterval(30)
         repeat {
             switch RemoteHostChats.find(key) {
@@ -275,7 +277,7 @@ enum RemoteHostProjects {
         // As `startChat` finds it.
         let profile = saved.profileID ?? AgentChatProfiles.profile(of: saved.sessionID, kind: saved.kind) ?? pane.browser?.currentSpace.profileID
         // A look must not put macOS' Touch ID question on this Mac's screen. A message may: then somebody waits for the answer.
-        if saved.kind == .opencode, let profile, await AgentPaneLauncher.readsSavedKeys(profileID: profile) {
+        if saved.kind == .opencode, let profile, await AgentPaneLauncher.readsSavedKeys(profileID: profile), !needed.contains(key) {
             return "\(RemoteMac.name) asks for Touch ID to open this chat, because a key for it is saved in Aere there. Write a message to open it, and confirm it on that Mac."
         }
         guard isWanted() else { return nil }
