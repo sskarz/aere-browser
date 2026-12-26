@@ -33,10 +33,10 @@ public nonisolated struct PhoneFinding: Codable, Equatable, Identifiable, Sendab
         let sidebar = sidebar.kept
         let tabs = sidebar.items.compactMap { item -> PhoneFinding? in
             // (What a feed brought is news, nothing the person put there.)
-            guard item.kind == .tab, item.section != .today, !sidebar.isOfFeed(item), let profile = sidebar.profile(of: item), let url = item.url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+            guard item.kind == .tab, item.section != .today, !sidebar.isOfFeed(item), let profile = sidebar.profile(of: item), let url = item.url.map(URLDisplay.withoutCredentials), ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
                   let host = url.host(), !host.isEmpty else { return nil }
             let place = item.section == .favorite ? "Favorite" : item.space.flatMap(sidebar.space(_:))?.name ?? profile.name
-            return PhoneFinding(item.section == .favorite ? .favorite : .pinned, item.id, profile: profile.id, title: item.name ?? (item.title.isEmpty ? URLDisplay.host(of: url) : item.title), detail: "\(URLDisplay.host(of: url)) \u{00B7} \(place)", url: url)
+            return PhoneFinding(item.section == .favorite ? .favorite : .pinned, item.id, profile: profile.id, title: item.pinnedTitle, detail: "\(URLDisplay.host(of: url)) \u{00B7} \(place)", url: url)
         }
         return tabs + shelf.notes.compactMap { note in sidebar.profile(note.profile).map { PhoneFinding(.note, note.id, profile: $0.id, title: note.title, detail: "Note", url: nil) } }
     }

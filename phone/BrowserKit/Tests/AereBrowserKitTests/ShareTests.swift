@@ -142,4 +142,14 @@ import Testing
         #expect(outline(other.browser.sidebar, .pinned, in: there.id) == outline(bar, .pinned, in: bar.current))
         #expect(outline(other.browser.sidebar, .today, in: there.id).isEmpty)
     }
+
+    @Test func aPinnedTabIsSharedAsItWasPinned() throws {
+        var bar = PhoneSidebar()
+        let pin = bar.open(URL(string: "https://mail.example.com/"), title: "Mail")
+        bar.pin(pin)
+        bar.moved(pin, to: URL(string: "https://mail.example.com/inbox/secret-thread?token=1")!, title: "Your test results")
+        let share = try #require(bar.share(space: bar.current))
+        #expect(share.links == "https://mail.example.com/", "\(share.links)")
+        #expect(!share.markdown.contains("test results"), "\(share.markdown)")
+    }
 }

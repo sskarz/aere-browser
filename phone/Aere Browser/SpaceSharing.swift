@@ -62,24 +62,44 @@ extension BrowserModel {
             let read = await Self.read(file)
             if isOurs { file.stopAccessingSecurityScopedResource() }
             if file.deletingLastPathComponent().lastPathComponent == "Inbox" { try? FileManager.default.removeItem(at: file) }
-            guard firstRun?.run == nil else { return }
             switch read {
             case .success(let share): offer(share)
-            case .failure(let why): say(why.words)
+            case .failure(let why): if firstRun?.run == nil { say(why.words) }
             }
         }
     }
 
     static func read(_ file: URL) async -> Result<PhoneShare, PhoneShare.Refusal> { await Task.detached { PhoneShare.read(file) }.value }
 
-    /// Asks, once nothing else is in front.
     func offer(_ share: PhoneShare) {
+        arrived = share
+        // (Who got Aere for this file is asked after the first run.)
+        if firstRun?.run == nil { clearFront { [self] in askToAdd() } }
+    }
+
+    /// Asks, once nothing else is in front: a box that can't come up would keep everything else away too.
+    func askToAdd() {
+        guard arrived != nil, !isWaitingToAdd else { return }
+        isWaitingToAdd = true
+        Task {
+            while let share = arrived, isFree {
+                if !Self.isPresenting { (arrived, adding) = (nil, share) } else { try? await Task.sleep(for: .milliseconds(300)) }
+            }
+            isWaitingToAdd = false
+        }
+    }
+
+    /// Something from outside the app is about to be shown: what is open goes first.
+    func clearFront(then: @escaping () -> Void) {
         closePrivateThings { [self] in
-            sheet = nil
+            let isBare = sheet == nil && file == nil && renaming == nil && deleting == nil && deletingSpace == nil && adding == nil
+            (sheet, renaming, deleting, deletingSpace, adding) = (nil, nil, nil, nil, nil)
+            closeFile()
             if screen == .search || screen == .menu || screen == .space { leaveSearch() }
+            guard !isBare else { return then() }
             Task {
-                for _ in 0..<20 where Self.isPresenting { try? await Task.sleep(for: .milliseconds(100)) }
-                adding = share
+                for _ in 0..<15 where Self.isPresenting { try? await Task.sleep(for: .milliseconds(100)) }
+                then()
             }
         }
     }

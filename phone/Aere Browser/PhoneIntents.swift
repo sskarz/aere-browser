@@ -73,7 +73,7 @@ enum SystemAsks {
     static func tabs(where isOne: (PhoneItem) -> Bool) -> [TabEntity] {
         let sidebar = model.sidebar
         return sidebar.items.filter { $0.kind == .tab && !sidebar.isPrivate($0) && $0.address != nil && isOne($0) }.sorted { $0.used > $1.used }.prefix(most).map { item in
-            TabEntity(id: item.id, title: item.shownTitle, address: item.address?.absoluteString ?? "", space: item.space.flatMap(sidebar.space(_:))?.name ?? "Favorites")
+            TabEntity(id: item.id, title: item.shownTitle, address: item.plainAddress?.absoluteString ?? "", space: item.space.flatMap(sidebar.space(_:))?.name ?? "Favorites")
         }
     }
     static func tabs(matching words: String) -> [TabEntity] {
@@ -85,9 +85,7 @@ enum SystemAsks {
         let model = Self.model
         guard model.firstRun?.run == nil else { throw SystemAskProblem.notReady }
         if let space, !model.sidebar.keptSpaces.contains(where: { $0.id == space }) { throw SystemAskProblem.noSpace }
-        model.closePrivateThings {
-            model.sheet = nil
-            if model.screen == .search || model.screen == .menu || model.screen == .space { model.leaveSearch() }
+        model.clearFront {
             let space = space ?? model.sidebar.keptSpace.id
             if model.sidebar.current != space { model.go(to: space) }
             work(model)
@@ -113,9 +111,12 @@ enum SystemAsks {
         }
     }
 
-    static func summarise() throws {
+    static func summarise() async throws {
         // (Never a private one, and not the page behind it either.)
-        guard !model.sidebar.isPrivate, let page = model.page, page.url != nil else { throw SystemAskProblem.noPage }
+        guard !model.sidebar.isPrivate, let page = model.page else { throw SystemAskProblem.noPage }
+        // The app may have been started for this: the page is on its way.
+        for _ in 0..<80 where page.url == nil || page.web.isLoading { try await Task.sleep(for: .milliseconds(100)) }
+        guard page === model.page else { throw SystemAskProblem.noPage }
         guard PhoneAsker.isOffered else { throw SystemAskProblem.noModel }
         guard page.canBeAsked else { throw SystemAskProblem.noPage }
         try start { model in
@@ -126,8 +127,9 @@ enum SystemAsks {
 }
 
 // MARK: - The actions
+// (Not marked `nonisolated`, though they are: with it Swift 6 refuses `@Parameter`.)
 
-nonisolated struct OpenSpaceIntent: AppIntent {
+struct OpenSpaceIntent: AppIntent {
     static let title: LocalizedStringResource = "Open Space"
     static let description = IntentDescription("Shows a Space in Aere Browser.")
     static let supportedModes: IntentModes = .foreground(.immediate)
@@ -142,7 +144,7 @@ nonisolated struct OpenSpaceIntent: AppIntent {
     }
 }
 
-nonisolated struct OpenURLInSpaceIntent: AppIntent {
+struct OpenURLInSpaceIntent: AppIntent {
     static let title: LocalizedStringResource = "Open URL in Space"
     static let description = IntentDescription("Opens a web address in a new tab, in a Space you choose.")
     static let supportedModes: IntentModes = .foreground(.immediate)
@@ -158,7 +160,7 @@ nonisolated struct OpenURLInSpaceIntent: AppIntent {
     }
 }
 
-nonisolated struct NewTabIntent: AppIntent {
+struct NewTabIntent: AppIntent {
     static let title: LocalizedStringResource = "New Tab"
     static let description = IntentDescription("Opens a new tab in Aere Browser.")
     static let supportedModes: IntentModes = .foreground(.immediate)
@@ -173,7 +175,7 @@ nonisolated struct NewTabIntent: AppIntent {
     }
 }
 
-nonisolated struct SearchTabsIntent: AppIntent {
+struct SearchTabsIntent: AppIntent {
     static let title: LocalizedStringResource = "Search Tabs"
     static let description = IntentDescription("Finds open tabs by title or address.")
     static var parameterSummary: some ParameterSummary { Summary("Search tabs for \(\.$query)") }
@@ -186,18 +188,18 @@ nonisolated struct SearchTabsIntent: AppIntent {
     }
 }
 
-nonisolated struct SummariseCurrentPageIntent: AppIntent {
+struct SummariseCurrentPageIntent: AppIntent {
     static let title: LocalizedStringResource = "Summarise Current Page"
     static let description = IntentDescription("Tells what the page in Aere Browser says, on this device.")
     static let supportedModes: IntentModes = .foreground(.immediate)
 
     func perform() async throws -> some IntentResult {
-        try await MainActor.run { try SystemAsks.summarise() }
+        try await SystemAsks.summarise()
         return .result()
     }
 }
 
-nonisolated struct CreateNoteIntent: AppIntent {
+struct CreateNoteIntent: AppIntent {
     static let title: LocalizedStringResource = "Create Note"
     static let description = IntentDescription("Makes a new note in Aere Browser.")
     static let supportedModes: IntentModes = .foreground(.immediate)
@@ -226,7 +228,7 @@ nonisolated struct AereShortcuts: AppShortcutsProvider {
 // MARK: - A Focus
 
 /// iOS runs it when a Focus with it begins, and once more with nothing in it when that ends. The app may not be on screen, or not running before.
-nonisolated struct AereFocusFilter: SetFocusFilterIntent {
+struct AereFocusFilter: SetFocusFilterIntent {
     static let title: LocalizedStringResource = "Show a Space"
     static let description = IntentDescription("Shows a Space in Aere Browser while this Focus is on.")
 
@@ -257,5 +259,7 @@ extension BrowserModel {
         // (The name that is being written belongs to the Space that goes.)
         if screen == .space { leaveSearch() }
         if new.current != sidebar.current { go(to: new.current) } else { browser.change { _ = $0.follow(focus: space, after: last) } }
+        // (iOS may have started the app for nothing else, and stop it right after.)
+        browser.saveAtOnce()
     }
 }

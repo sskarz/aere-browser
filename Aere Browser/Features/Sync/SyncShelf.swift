@@ -163,12 +163,14 @@ nonisolated enum SyncShelf {
 
     static func text(_ date: Date) -> String { String(Int64((min(max(date.timeIntervalSince1970, 0), 1e11) * 1000).rounded())) }
     static func date(_ text: String?) -> Date? { text.flatMap(Int64.init).map { Date(timeIntervalSince1970: Double(min(max($0, 0), 100_000_000_000_000)) / 1000) } }
-    static func cut(_ text: String, _ limit: Int) -> String { String(text.prefix(limit)) }
+    static func cut(_ text: String, _ limit: Int) -> String { SharedSpaceText.cut(text, limit, bytes: min(limit * SharedSpaceText.mostBytes, SyncPayload.maxValueLength)) }
     /// A remark: lines stay, what can't be seen goes.
     static func cleaned(_ note: String) -> String {
         let seen = note.unicodeScalars.filter { $0 == "\n" || ![.control, .format].contains($0.properties.generalCategory) || $0.value == 0x200D }
         return cut(String(String.UnicodeScalarView(seen)).trimmingCharacters(in: .whitespacesAndNewlines), 2_000)
     }
+    /// iCloud's remark and this device's. Every device that puts the same two together gets the same.
+    static func together(_ one: String, _ other: String) -> String { one.contains(other) ? one : other.contains(one) ? other : cleaned(one + "\n" + other) }
     static func folded(_ text: String) -> String { text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
 
     /// Web addresses only, without a name and password.

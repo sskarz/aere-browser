@@ -75,6 +75,9 @@ final class BrowserModel {
     var deletingSpace: PhoneSpace?
     /// A Space or folder from somebody else (`SpaceSharing.swift`).
     var adding: PhoneShare?
+    /// One that waits until nothing else is in front.
+    @ObservationIgnored var arrived: PhoneShare?
+    @ObservationIgnored var isWaitingToAdd = false
     /// The note the Library opens with.
     var wantedNote: UUID?
     /// The Space that gets another name, color or icon. Its name is written down when the person is done.

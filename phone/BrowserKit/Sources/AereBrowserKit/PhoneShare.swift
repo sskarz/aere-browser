@@ -66,12 +66,13 @@ extension PhoneSidebar {
     /// Of folders that are nested deeper than a file may have them, only what is in them.
     private nonisolated func nodes(_ section: PhoneItem.Section, in space: UUID, folder: UUID? = nil, depth: Int = 0) -> [SharedSpaceNode] {
         items.filter { $0.section == section && $0.space == space && $0.parent == folder && !isOfFeed($0) }.flatMap { item -> [SharedSpaceNode] in
-            let title = SharedSpaceText.line(item.shownTitle)
+            // (A pinned tab as it was pinned: where the person went from there, an open letter, is nobody else's business.)
+            let title = SharedSpaceText.line(section == .pinned && item.kind == .tab ? item.pinnedTitle : item.shownTitle)
             if item.kind == .folder {
                 let inner = nodes(section, in: space, folder: item.id, depth: depth + 1)
                 return depth + 1 > SharedSpaceLimits.maxFolderDepth ? inner : [.folder(title.isEmpty ? "Folder" : title, inner)]
             }
-            guard let url = item.address.flatMap({ SharedSpaceText.address($0.absoluteString) }) else { return [] }
+            guard let url = (section == .pinned ? item.url : item.address).flatMap({ SharedSpaceText.address($0.absoluteString) }) else { return [] }
             return [.tab(title.isEmpty ? url.host() ?? "Untitled" : title, url)]
         }
     }

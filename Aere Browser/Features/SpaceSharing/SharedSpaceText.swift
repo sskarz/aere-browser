@@ -25,7 +25,22 @@ nonisolated enum SharedSpaceText {
     /// One line without control characters and invisible direction marks (a right-to-left override in a title would
     /// reorder the text around it), at most `limit` characters.
     static func line(_ text: String, limit: Int = SharedSpaceLimits.maxTitle) -> String {
-        String(cleaned(text).prefix(limit))
+        cut(cleaned(text), limit, bytes: limit * mostBytes)
+    }
+
+    /// What a letter takes at most, on average: a family of four as an emoji is one letter and takes 25.
+    static let mostBytes = 30
+    /// Hundreds of accents on one letter are still one letter: counting letters alone, a name could be of any size.
+    static func cut(_ text: String, _ limit: Int = .max, bytes: Int) -> String {
+        if text.utf8.count <= bytes { return limit == .max ? text : String(text.prefix(limit)) }
+        var end = text.startIndex, letters = 0, size = 0
+        while end < text.endIndex, letters < limit {
+            let next = text.index(after: end)
+            size += text.utf8.distance(from: end, to: next)
+            if size > bytes { break }
+            (end, letters) = (next, letters + 1)
+        }
+        return String(text[..<end])
     }
 
     /// An address a shared document may hold: http / https with a host, at most 4096 characters, no control characters

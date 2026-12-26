@@ -177,6 +177,12 @@ public final class PhoneBrowser {
         }
     }
 
+    /// Written down before iOS may stop the app: it was started only for this.
+    public func saveAtOnce() {
+        saveNow()
+        store.finish()
+    }
+
     private func saveNow() {
         saving?.cancel()
         saving = nil

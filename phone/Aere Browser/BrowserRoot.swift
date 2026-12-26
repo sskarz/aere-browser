@@ -32,7 +32,7 @@ struct BrowserRoot: View {
             .onChange(of: model.browser.shelf.marks) { model.writeMarks() }
             .onChange(of: model.browser.look) { model.followLook() }
             .onChange(of: model.browser.websitesMatch) { model.followLook() }
-            .onChange(of: model.isFree, initial: true) { model.showWaitingFile(); model.offerDeletedSpace() }
+            .onChange(of: model.isFree, initial: true) { model.askToAdd(); model.showWaitingFile(); model.offerDeletedSpace() }
             .onChange(of: model.browser.sync.deletedSpaces) { model.offerDeletedSpace() }
             .onChange(of: model.note == nil) { model.offerDeletedSpace() }
             .onChange(of: model.offered, initial: true) { model.handoff.offer(model.offered) }
@@ -40,6 +40,8 @@ struct BrowserRoot: View {
             .onOpenURL { model.opens($0) }
             .onChange(of: model.browser.shelf.notes, initial: true) { model.tellSystemSearch() }
             .onChange(of: model.sidebar) { model.tellSystemSearch() }
+            // Siri knows the Spaces by name.
+            .onChange(of: model.sidebar.keptSpaces.map { [$0.id.uuidString, $0.name] }, initial: true) { if !model.isDemo { AereShortcuts.updateAppShortcutParameters() } }
             .onContinueUserActivity(PageHandoff.type) { model.continues($0) }
             .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { model.continues($0) }
             .onChange(of: phase, initial: true) { _, phase in

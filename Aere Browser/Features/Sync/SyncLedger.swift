@@ -262,7 +262,8 @@ nonisolated struct SyncLedger: Sendable {
                 continue
             }
             let stamp = clock.stamp(after: record.payload, now: now)
-            let shared = value.map { value in entity.kind.references[field].map { syncID($0, value) } ?? value }
+            // (One that is too long would make the whole record unreadable for every device, this one too.)
+            let shared = value.map { value in entity.kind.references[field].map { syncID($0, value) } ?? SharedSpaceText.cut(value, bytes: SyncPayload.maxValueLength) }
             record.payload.set(field, shared, stamp)
             record.applied[field] = .init(stamp: stamp, value: value)
             record.needsUpload = true
@@ -332,10 +333,7 @@ nonisolated struct SyncLedger: Sendable {
             var stays = sorted[0]
             for var goes in sorted.dropFirst() {
                 let localID = goes.localID, isHere = goes.isHere, applied = goes.applied
-                if (stays.payload["note"] ?? "").isEmpty, let note = goes.payload["note"], !note.isEmpty {
-                    stays.payload.set("note", note, clock.stamp(after: stays.payload, now: now))
-                    stays.needsUpload = true
-                }
+                keepRemark(goes.payload["note"], in: &stays, now: now)
                 goes.payload.delete(clock.stamp(after: goes.payload, now: now))
                 goes.needsUpload = true
                 if isHere, !stays.isHere {
@@ -352,6 +350,15 @@ nonisolated struct SyncLedger: Sendable {
         }
     }
 
+    /// Two remarks on the same words: neither is lost.
+    private mutating func keepRemark(_ own: String?, in record: inout SyncRecord, now: Date) {
+        guard record.kind == .mark, !record.payload.needsNewerAere, let own, !own.isEmpty else { return }
+        let old = record.payload["note"] ?? "", both = SyncShelf.together(old, own)
+        guard both != old else { return }
+        record.payload.set("note", both, clock.stamp(after: record.payload, now: now))
+        record.needsUpload = true
+    }
+
     // MARK: Two versions of a note
 
     /// The version of the text iCloud is known to have.
@@ -362,6 +369,13 @@ nonisolated struct SyncLedger: Sendable {
         guard record.kind == .note, let theirs = incoming.fields[SyncShelf.countField]?.stamp else { return }
         let seen = record.applied[Self.seenField]?.stamp, mine = record.payload.fields[SyncShelf.countField]?.stamp
         record.applied[Self.seenField] = .init(stamp: theirs, value: nil)
+        if record.payload.merged(with: incoming).isDeleted {
+            // Who deletes a note takes the text they saw. What this device wrote and never sent isn't that one, and neither is what another one had
+            // sent before this device's deleting got there.
+            if let mine, let seen, record.isHere, mine != seen, mine != theirs { spare(record.payload, unless: SyncPayload()) }
+            if !incoming.isDeleted, record.payload.isDeleted, theirs != seen, theirs.mac != clock.mac { spare(incoming, unless: SyncPayload()) }
+            return
+        }
         // (This device's own, on its way when the connection was lost: it isn't another version.)
         guard theirs.mac != clock.mac else { return }
         guard let mine, let seen, mine != seen, theirs != seen, mine != theirs, record.isHere, !incoming.isDeleted else { return }
@@ -769,6 +783,8 @@ nonisolated struct SyncLedger: Sendable {
             }
             record.applied[Self.seenField] = .init(stamp: text.stamp, value: nil)
         }
+        // (Its remark may have been written while sync was off.)
+        keepRemark(entity["note"], in: &record, now: now ?? Date())
         for field in entity.kind.given where !record.payload.needsNewerAere {
             guard let now, record.payload[field] == nil, let own = entity[field] else { continue }
             record.payload.set(field, own, clock.stamp(after: record.payload, now: now))

@@ -47,7 +47,7 @@ Under Today of each Space stands a line for every other Mac and iPhone that has 
 They go with the switch "Spaces, tabs, Reading List and notes". On an iPhone they are in its Library ([Aere Browser for iPhone](iphone-browser.md)).
 
 - **One thing, one record** (`SyncShelf`: `ShelfPage`, `ShelfMark`, `ShelfNote`), shared by the Mac and the iPhone, which check what comes in alike.
-- **The same page added on two devices, or the same words marked twice, is one** (`joinTwins`): the one with the smaller id stays, on every device, and a remark on the other one isn't lost.
+- **The same page added on two devices, or the same words marked twice, is one** (`joinTwins`): the one with the smaller id stays, on every device, and a remark on the other one isn't lost: two different remarks become one, below each other. The same when a remark was written while sync was off.
 - **A note's text is written as a whole.** A field has a limit, so it is cut into up to 20 parts, but they always carry one stamp: two versions are never mixed. Changed on two devices at once, the later one stays the note and the other
   becomes a note of its own (`spared`). A note of more than 480,000 bytes as it is stored (about as many
   letters, less with much formatting or other scripts) stays on its device, and so does a highlight whose words or remark don't fit into a field. If the others know a shorter version of such a note and change or delete it, the long one stays as a note of its own.
