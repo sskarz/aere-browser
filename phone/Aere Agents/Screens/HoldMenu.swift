@@ -142,7 +142,7 @@ struct HoldCard: View {
             let isBelow = opensBelow ?? true
             let y = isBelow ? min(bottom + 10, space.size.height - 8 - size.height) : max(8, top - 10 - size.height), x = place(finger.x, in: space)
             ZStack(alignment: .topLeading) {
-                Color.black.opacity(isOpen ? 0.18 : 0).ignoresSafeArea().contentShape(.rect).onTapGesture { close() }.accessibilityHidden(true)
+                Color.black.opacity(isOpen ? 0.18 : 0).contentShape(.rect.inset(by: -200)).ignoresSafeArea().onTapGesture { close() }.accessibilityHidden(true)
                 card
                     .onGeometryChange(for: CGSize.self) { $0.size } action: { new in
                         // It opens once it is known where it goes.
@@ -161,6 +161,9 @@ struct HoldCard: View {
         .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape) { close() }
         .onChange(of: isPast) { if isPast { close() } }
+        // An alert that was tapped opens its thread.
+        .onChange(of: app.path) { close() }
+        .onChange(of: app.tab) { close() }
     }
 
     /// Under the finger, inside the screen, and on one side of the bend of a half open phone.
