@@ -59,6 +59,8 @@ struct ChatView: View {
         var isUnderFinger: Bool { scroll.map { $0.isTracking || $0.isDecelerating } == true }
         /// The first message there was when the page last changed its size.
         var first: Int?
+        /// The newest one, how many were on their way, and when either last changed.
+        var last: RemoteEntry?, going = 0, came = Date.distantPast
     }
 
     var body: some View {
@@ -114,6 +116,9 @@ struct ChatView: View {
                     seen.isAtEnd = before.contentSize.height - before.contentOffset.y - before.contentInsets.top - before.containerSize.height < 1
                     seen.gap = now.contentSize.height - now.contentOffset.y - now.contentInsets.top - now.containerSize.height
                     seen.isFar = seen.gap > 260
+                    if was.contentSize.height != now.contentSize.height, seen.last != entries.last || seen.going != outgoing.count {
+                        (seen.last, seen.going, seen.came) = (entries.last, outgoing.count, .now)
+                    }
                     if seen.isUnderFinger { seen.follows = .distantPast } else if was.contentSize.height > 1, was.containerSize.width > 1 {
                         if was.containerSize.width != now.containerSize.width {
                             // The phone was turned at the end: there it stays, also once all is laid out.
@@ -125,8 +130,8 @@ struct ChatView: View {
                                 }
                             }
                         } else if was.contentSize.height <= was.containerSize.height + 1, now.contentSize.height > was.contentSize.height, now.contentSize.height > now.containerSize.height + 1 {
-                            // iOS keeps the end of a chat that is longer than the page. This one only now got longer.
-                            Task { rises += 1 }
+                            // iOS keeps the end of a chat that is longer than the page. This one only now got longer. (Not by steps that were opened.)
+                            if seen.came.timeIntervalSinceNow > -1 { Task { rises += 1 } }
                         }
                     }
                     // Once iOS is done: a chat that opens is at its top for a moment, and the button stayed.

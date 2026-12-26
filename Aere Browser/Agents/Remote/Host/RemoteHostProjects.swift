@@ -294,6 +294,11 @@ enum RemoteHostProjects {
     /// What Aere's own copy says of the ones whose agent couldn't open them, with why (`ChatCopies`): of the last few looked at.
     private static var shown: [UUID: [RemoteEntry]] = [:]
     static func copy(of key: UUID) -> [RemoteEntry]? { shown[key] }
+    /// The chat goes on: asleep again later, the old copy would take what was said since from a phone that looks at it.
+    static func isLive(_ key: UUID) {
+        shown[key] = nil
+        if case .failed? = openings[key] { openings[key] = nil }
+    }
     /// Another agent waits to go on from them.
     private static var needed: Set<UUID> = []
     static func isOpening(_ key: UUID) -> Bool { if case .underWay? = openings[key] { true } else { false } }

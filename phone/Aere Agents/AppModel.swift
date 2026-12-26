@@ -882,15 +882,17 @@ final class AppModel {
 
     /// The same from one of its chats.
     func newThread(of project: UUID, on mac: UUID) {
-        showThreads(of: project, on: mac)
-        path.append(.newThread(mac: mac, project))
+        path = threads(of: project, on: mac) + [.newThread(mac: mac, project)]
     }
 
     /// Beside its project's chat, or over it. (From a chat that was opened by itself there is no such page below.)
-    func showThreads(of project: UUID, on mac: UUID) {
+    func showThreads(of project: UUID, on mac: UUID) { path = threads(of: project, on: mac) }
+
+    /// (In one go: see `pagesChanged`.)
+    private func threads(of project: UUID, on mac: UUID) -> [Page] {
         let threads = Page.threads(mac: mac, project)
-        path = (path.firstIndex(of: threads) ?? path.firstIndex(of: .project(mac: mac, project)).map { $0 + 1 }).map { Array(path[..<$0]) } ?? []
-        path += path.isEmpty ? [.project(mac: mac, project), threads] : [threads]
+        let before = (path.firstIndex(of: threads) ?? path.firstIndex(of: .project(mac: mac, project)).map { $0 + 1 }).map { Array(path[..<$0]) } ?? []
+        return before.isEmpty ? [.project(mac: mac, project), threads] : before + [threads]
     }
 
     /// A tap on an alert. The question asks the Mac itself and says so if it is over; its chat is behind it.

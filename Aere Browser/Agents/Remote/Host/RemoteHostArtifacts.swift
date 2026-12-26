@@ -54,7 +54,9 @@ enum RemoteHostArtifacts {
         switch RemoteHostChats.find(chat) {
         case .live(let chat): return chat.entries.contains { if case .card(let card) = $0.kind { names(card) } else { false } }
         case .saved(let record): return ProjectChatStore.kinds(record.entries).contains { if case .card(let card) = $0.kind { names(card) } else { false } }
-        case .asleep, nil: return false
+        // (What Aere's own copy shows of it, when its agent can't open it.)
+        case .asleep: return (RemoteHostProjects.copy(of: chat) ?? []).contains { RemoteIn.card($0).map(names) ?? false }
+        case nil: return false
         }
     }
 

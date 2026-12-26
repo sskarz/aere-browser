@@ -140,6 +140,7 @@ enum RemoteHostChats {
         case .live(let chat):
             // While its agent brings back what was said, only that it is being opened: all of it follows at once (`RemoteHost.refresh`).
             let isComingBack = chat.projectSpaceID == nil && chat.resume != nil && !chat.hasBeenReady && chat.phase == .starting
+            if chat.hasBeenReady { RemoteHostProjects.isLive(key) }
             return RemoteChat(id: key, project: chat.projectSpaceID ?? RemoteWire.noProject, revision: 1, state: state(of: chat), entries: isComingBack ? [] : chat.entries.map { RemoteOut.entry(said($0, in: chat)) },
                               isCut: chat.droppedEntries > 0).fitted()
         case .saved(let record):
