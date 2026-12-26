@@ -201,6 +201,8 @@ final class SyncCenter {
         }
         end()
         noticePresenter = nil
+        // Only here, not written down. Whatever was under way (a read of the database) finds nothing to go on with.
+        isOn = false
     }
 
     private func begin() {
@@ -414,7 +416,7 @@ final class SyncCenter {
         }
         workspace.windows.forEach { $0.saveNotesNow(of: workspace) }
         // Something was written here a moment ago: the rest doesn't wait for it.
-        if !shelf.isCurrent { Task { await readShelf() } }
+        if !shelf.isCurrent { Task { [weak self] in await self?.readShelf() } }
         noteChanges()
         if arrival == .waiting {
             guard mayComeIn, hasTurn else { return }

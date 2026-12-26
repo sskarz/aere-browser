@@ -8,6 +8,7 @@
 //
 
 import Foundation
+import os
 
 extension AereStore {
     /// Writes changed records and, in the same step, state (nil: forget it).

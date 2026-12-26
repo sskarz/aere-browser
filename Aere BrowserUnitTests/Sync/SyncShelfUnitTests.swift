@@ -218,12 +218,31 @@ final class SyncShelfUnitTests: SyncMacsTestCase {
         }
     }
 
+    /// Bug class: a read of the database that was under way when Aere quit went on with a sync that was closed.
+    func testNothingGoesOnAfterQuitting() async throws {
+        let (a, _) = try await pair()
+        await allRounds()
+        try write("Seeds", on: a)
+        let closed = try XCTUnwrap(a.center), reading = Task { await closed.readShelf() }
+        await Task.yield()
+        try await a.relaunch()
+        await reading.value
+        XCTAssertFalse(closed.isOn)
+        XCTAssertTrue(a.center.isOn)
+        await allRounds()
+        for mac in macs {
+            let titles = await notes(mac)
+            XCTAssertEqual(titles, ["Seeds"], mac.name)
+        }
+    }
+
     /// Bug class: a note that got too long to sync was written over by what another Mac did to the short version it knows.
     func testANoteThatGotTooLongIsNotLostToAShorterOne() async throws {
         let (a, b) = try await pair()
         let id = try write("Diary", on: a), long = "Diary " + String(repeating: "word ", count: 200_000)
         await allRounds()
-        a.workspace.updateNote(id, document: note(long))
+        // (Without the limit for pasted text.)
+        a.workspace.updateNote(id, document: NoteDocument.fromPlainText(long, limit: .max))
         await allRounds()
         _ = await b.workspace.restoreArchived(id, into: b.home)
         b.workspace.updateNote(id, document: note("Diary of B"))

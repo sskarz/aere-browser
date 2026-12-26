@@ -9,6 +9,7 @@
 //
 
 import Foundation
+import os
 
 final class SyncMacShelf {
     private let workspace: Workspace
@@ -28,9 +29,14 @@ final class SyncMacShelf {
 
     /// Reads until nothing changed meanwhile, or it can't be read.
     func read() async {
-        if let reading { return await reading.value }
+        while let reading {
+            await reading.value
+            if isCurrent { return }
+        }
         guard !isCurrent else { return }
         let task = Task {
+            // (Here, not below: whoever waited for it and comes back first would wait for one that is over.)
+            defer { reading = nil }
             var isAgain = false
             while !isCurrent {
                 // (Something is being saved again and again: not as fast as the database can be read.)
@@ -44,7 +50,6 @@ final class SyncMacShelf {
         }
         reading = task
         await task.value
-        reading = nil
     }
 
     /// Of the profiles people see: never the Agent profile's.
