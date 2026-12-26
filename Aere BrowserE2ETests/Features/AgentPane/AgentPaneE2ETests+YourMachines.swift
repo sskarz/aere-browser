@@ -1745,6 +1745,57 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(EarlierChats.has(new))
     }
 
+    /// (iPhone, 2026-12-25) The agent of a chat that sleeps is signed out: the phone reads Aere's copy, and another agent goes on from it.
+    func testThePhoneReadsAeresCopyOfAChatItsAgentCannotOpen() async throws {
+        let records = FileManager.default.temporaryDirectory.appendingPathComponent("copy-phone-\(UUID().uuidString)", isDirectory: true)
+        EarlierChats.resetForTests()
+        EarlierChats.folderOverride = records.appendingPathComponent("Earlier Chats", isDirectory: true)
+        ChatCopies.resetForTests()
+        ChatCopies.folderOverride = records.appendingPathComponent("Chat Copies", isDirectory: true)
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                EarlierChats.resetForTests()
+                EarlierChats.folderOverride = nil
+                ChatCopies.resetForTests()
+                ChatCopies.folderOverride = nil
+            }
+            try? FileManager.default.removeItem(at: records)
+        }
+        let (rig, controller, _, _, _, _) = try await machinesRig(hasCodex: true)
+        var trip = AgentPaneLastChat(kind: .claude, sessionID: "old-trip", cwd: nil, title: "A weekend in Porto")
+        trip.profileID = controller.currentSpace.profileID
+        trip.savedAt = Date(timeIntervalSinceNow: -86_400)
+        AgentPaneRecentChats.record(trip)
+        ChatCopies.save(ChatCopy(entries: [.init(type: "user", text: "Two days in Porto"), .init(type: "agent", text: "Start in Ribeira.")]),
+                        of: trip.wireKey, profile: controller.currentSpace.profileID)
+        rig.launcher.startErrorsByKind[.claude] = .notSignedIn("Please run /login")
+        let phone = try await allowedPhone()
+        func now(_ id: UUID) -> RemoteChat? {
+            phone.events.reduce(nil) { chat, event in
+                if case .chat(let new) = event, new.id == id { return new }
+                guard case .changed(let change) = event, change.chat == id, var next = chat else { return chat }
+                next.apply(change)
+                return next
+            }
+        }
+        func live(_ id: UUID) -> AgentPaneChat? { ProjectSpaces.allChats.first { $0.projectKey == id } }
+        phone.ask(.watch(chat: trip.wireKey, have: nil, most: 40))
+        _ = await waitUntil(timeout: 8) { now(trip.wireKey)?.entries.contains { $0.text == "Start in Ribeira." } == true }
+        XCTAssertEqual(now(trip.wireKey)?.entries.map(\.kind), ["user", "agent", "notice"])
+        XCTAssertTrue(now(trip.wireKey)?.entries.last?.text.contains("isn't signed in") == true)
+        XCTAssertNil(live(trip.wireKey), "nothing stays open here for it")
+
+        let new = UUID()
+        phone.ask(.newChat(id: "n1", chat: new, folder: nil, agent: "codex", text: "And with rain?", setup: RemoteChatSetup(goesOnFrom: trip.wireKey)))
+        _ = await waitUntil(timeout: 12) { phone.answer(to: "n1") != nil }
+        XCTAssertEqual(phone.answer(to: "n1"), .some(nil))
+        _ = await waitUntil(timeout: 8) { (live(new)?.entries.count ?? 0) >= 2 }
+        let note = live(new)?.entries.first.flatMap { entry -> String? in if case .user(let text, _) = entry.kind { text } else { nil } } ?? ""
+        XCTAssertTrue(note.contains("Two days in Porto"), note)
+        XCTAssertTrue(EarlierChats.hasWords(new))
+        XCTAssertNil(live(trip.wireKey), "it sleeps again")
+    }
+
     /// (iPhone, 2026-12-25) The notes chats outside projects share, read and changed from the phone. Never anything beside them.
     func testThePhoneReadsAndChangesTheNotes() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("notes-phone-\(UUID().uuidString)", isDirectory: true)

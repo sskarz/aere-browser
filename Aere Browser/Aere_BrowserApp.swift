@@ -658,6 +658,7 @@ final class AereAppController {
         RemoteMachines.shared.endAll()
         RemoteDirectCenter.shared.closeAll()
         KeepWorking.shared.takeQuestionsBack()
+        ProjectCoordinator.saveCopiesAtQuit()
         endAgentsForTermination()
         AgentChatRemoval.removeFoldersAtQuit()
         // (Agent experience PR B) Deletes still in their 8 s Undo become final before the store closes: after the agents
@@ -666,6 +667,7 @@ final class AereAppController {
         ProjectChatStore.flushNow()
         ProjectInbox.flushNow()
         EarlierChats.flushNow()
+        ChatCopies.flushNow()
         AgentPaneMediaDesk.removeDeletedAtQuit()
         engine.downloads.prepareForTermination()
         // (M14) Notes typed in the last half second are saved before the store closes.

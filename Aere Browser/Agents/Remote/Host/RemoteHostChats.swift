@@ -105,7 +105,7 @@ enum RemoteHostChats {
     enum Found {
         case live(AgentPaneChat)
         case saved(ProjectChatRecord)
-        /// Outside projects, and not open here now. Its messages are with its agent, which brings them back.
+        /// Outside projects, and not open here now. Its agent brings its messages back, or else Aere's copy does.
         case asleep(AgentPaneLastChat)
     }
 
@@ -152,7 +152,7 @@ enum RemoteHostChats {
             let state = RemoteChatState(title: ProjectSpaces.recentTitle(saved), agent: saved.kind.rawValue, agentName: agentName,
                                         status: RemoteOut.status(isOpening ? .starting : .resting), line: isOpening ? "Opening\u{2026}" : "Asleep \u{00B7} a message wakes it")
             return RemoteChat(id: key, project: RemoteWire.noProject, revision: 1, state: state,
-                              entries: isOpening ? [] : [RemoteEntry(id: 0, kind: "notice", text: notice)])
+                              entries: isOpening ? [] : RemoteHostProjects.copy(of: key) ?? [RemoteEntry(id: 0, kind: "notice", text: notice)]).fitted()
         case nil: return nil
         }
     }
