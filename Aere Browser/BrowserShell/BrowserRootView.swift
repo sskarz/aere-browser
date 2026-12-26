@@ -1300,17 +1300,21 @@ final class BrowserRootView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        paintBackdrop(ctx, rect: dirtyRect, canvas: bounds)
+    }
+
+    func paintBackdrop(_ ctx: CGContext, rect: NSRect, canvas: NSRect) {
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         let scale = window?.backingScaleFactor ?? 2
         if let spaceColor {
-            SpaceBackdrop.fill(ctx, rect: dirtyRect, canvas: bounds, color: spaceColor,
+            SpaceBackdrop.fill(ctx, rect: rect, canvas: canvas, color: spaceColor,
                                dark: spaceColor.isDark(systemDark: dark), scale: scale)
         } else {
-            ScribbleTexture.fillPaper(ctx, rect: dirtyRect, dark: dark, scale: scale)
+            ScribbleTexture.fillPaper(ctx, rect: rect, dark: dark, scale: scale)
         }
         if let old = colorTransition.from, colorTransition.alpha > 0 {
             SpaceBackdrop.fade(ctx, alpha: colorTransition.alpha) {
-                SpaceBackdrop.paint(ctx, look: old, rect: dirtyRect, canvas: bounds, systemDark: dark, scale: scale)
+                SpaceBackdrop.paint(ctx, look: old, rect: rect, canvas: canvas, systemDark: dark, scale: scale)
             }
         }
     }

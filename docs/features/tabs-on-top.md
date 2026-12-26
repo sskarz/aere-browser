@@ -23,7 +23,7 @@ Keys: `aere.layout.tabsOnTop`, beside `aere.layout.sidebarOnRight`, which keeps 
 - **Closing tabs one after the other:** nothing gets wider until the pointer leaves the line, so the next × comes to the pointer. With the pointer there the tab to the right comes to the front.
 - **Agents** opens the projects and chats in a column beside the page.
 - **Hidden (⌘S):** the page has the window, and its top edge brings both lines over the page.
-- **Full screen:** the pointer at the screen's top edge brings the menu bar and the window's empty title bar, 62 pt over the window, which take the clicks there. The whole window goes down with them and comes up again (`FullScreenBars`), so the address and the tabs are always in reach. Hidden tabs come and go with the menu bar.
+- **Full screen:** the pointer at the screen's top edge brings the menu bar and the window's empty title bar, 62 pt over the window, which take the clicks there. The whole window goes down with them and comes up again once the pointer leaves the tabs (`FullScreenBars`), so the address and the tabs are always in reach. Hidden tabs come and go with the menu bar.
 - **Narrow windows** (under 900 pt) keep the Space they are in, back, the address, the agent and the menu.
 
 ## How it is built

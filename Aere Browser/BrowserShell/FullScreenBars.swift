@@ -6,6 +6,7 @@
 //  it, the window's empty title bar. macOS draws both over the window, 62 pt of it, and takes the clicks there: that is where the
 //  address and the tabs are. So the window's content goes down with them and comes up again when they go.
 //  Measured on macOS 27.3 (2026-12-26): nothing says how far they are, so their place is read while they can be moving.
+//  Once the pointer is on the tabs it stays down as long as it is there: nothing slips away under a click.
 //  With the tabs at the side nothing here runs: only the window's own buttons are up there.
 //
 
@@ -18,13 +19,18 @@ final class FullScreenBars: NSResponder {
     private var area: NSTrackingArea?
     /// When they were last out, or the pointer at the edge.
     private var lastSeen: CFTimeInterval = 0
-    /// How far down they are over the window.
+    private var lastReach: CGFloat = 0
+    /// What shows above the content while it is down and the bars have gone again: the Space's colour goes on.
+    private lazy var gap = GapView(root: root)
+    /// How far the content is down.
     private(set) var room: CGFloat = 0
     /// They are out, or may be coming.
     var isWatching: Bool { link != nil }
 
     /// They come from the edge itself.
     private static let edge: CGFloat = 6
+    /// Points a second, on the way up.
+    private static let speed: CGFloat = 480
     /// They start a moment after the pointer has reached it.
     private static let patience: TimeInterval = 0.8
 
@@ -70,9 +76,34 @@ final class FullScreenBars: NSResponder {
     @objc private func tick(_ link: CADisplayLink) {
         guard isNeeded else { return stop() }
         let now = CACurrentMediaTime()
-        give(reach)
+        let reach = reach
+        if reach >= room {
+            // They slide in fast, and what is set now shows a frame later: a little ahead of them.
+            give(min(max(reach, limit), reach + max(0, reach - lastReach) * 1.5))
+        } else if !isInUse {
+            // Up again with them, or by itself if they have gone before.
+            give(AereTheme.reduceMotion ? reach : max(reach, room - CGFloat(link.targetTimestamp - link.timestamp) * Self.speed))
+        }
+        lastReach = reach
+        // Only the pointer's place is of interest while nothing moves.
+        let rests = room > 0 && reach == 0 && isInUse
+        link.preferredFrameRateRange = rests ? CAFrameRateRange(minimum: 8, maximum: 30, preferred: 15) : .default
         if room > 0 { lastSeen = now }
         if now - lastSeen > Self.patience { stop() }
+    }
+
+    /// The pointer is on the tabs or above them, or a card of theirs is open.
+    private var isInUse: Bool {
+        guard let root, let window = root.window else { return false }
+        if root.overlay != nil { return true }
+        let point = root.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        let foot = root.floatsSidebar ? root.isSidebarRevealed ? root.floatingSidebarFrame.maxY : 0 : root.sidebar.frame.maxY
+        return point.x >= 0 && point.x <= root.bounds.width && point.y >= -room && point.y <= foot + 6
+    }
+
+    /// As far as they come: the menu bar and the title bar under it.
+    private var limit: CGFloat {
+        (NSApp.mainMenu?.menuBarHeight ?? 0) + (root?.window?.standardWindowButton(.closeButton)?.superview?.bounds.height ?? 0)
     }
 
     /// How far over the window the title bar's lower edge is. In full screen it stands in a window of its own, which macOS slides in.
@@ -83,7 +114,9 @@ final class FullScreenBars: NSResponder {
     }
 
     private func give(_ room: CGFloat) {
+        let room = room.rounded()
         self.room = room
+        gap.show(room > 0)
         // (The window's coordinates go upwards.) Nothing is laid out anew: the page goes down as it is.
         guard let root, root.frame.origin.y != -room else { return }
         root.setFrameOrigin(NSPoint(x: root.frame.origin.x, y: -room))
@@ -94,8 +127,39 @@ final class FullScreenBars: NSResponder {
         guard link != nil || room > 0 else { return }
         link?.invalidate()
         link = nil
+        lastReach = 0
         give(0)
         // Hidden tabs that came with them go, if the pointer is elsewhere by now.
         if let root, let window = root.window { root.floating.pointerMoved(to: root.convert(window.mouseLocationOutsideOfEventStream, from: nil)) }
+    }
+}
+
+/// Above the content's top edge, outside its bounds.
+private final class GapView: NSView {
+    private weak var root: BrowserRootView?
+    private static let height: CGFloat = 120
+
+    init(root: BrowserRootView?) {
+        self.root = root
+        super.init(frame: .zero)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func show(_ isShown: Bool) {
+        guard isShown != (superview != nil), let root else { return }
+        guard isShown else { return removeFromSuperview() }
+        frame = NSRect(x: 0, y: -Self.height, width: root.bounds.width, height: Self.height)
+        autoresizingMask = [.width]
+        root.addSubview(self)
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let root, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        root.paintBackdrop(ctx, rect: bounds, canvas: NSRect(origin: .zero, size: root.bounds.size))
     }
 }
