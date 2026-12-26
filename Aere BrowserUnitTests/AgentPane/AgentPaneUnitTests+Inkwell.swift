@@ -377,6 +377,21 @@ extension AgentPaneUnitTests {
         }
     }
 
+    /// (2026-12-25) A small window squeezes the pane under its own smallest width: the ring and the name lay on the logo.
+    func testNothingInTheHeaderLiesOnTheLogoInASqueezedPane() {
+        for (width, showsRing, showsName) in [(CGFloat(280), true, true), (230, false, true), (183, false, false)] {
+            let pane = headerPane(width: width, inTab: false, name: "Fix the export button", status: "")
+            pane.headerLogo.logo = AgentBrandLogo.forAgent("claude")
+            pane.needsLayout = true
+            pane.layoutSubtreeIfNeeded()
+            XCTAssertEqual(pane.usageButton.isHidden, !showsRing, "\(width)")
+            XCTAssertEqual(pane.nameView.isHidden, !showsName, "\(width)")
+            XCTAssertFalse(pane.headerLogo.isHidden)
+            let row = ([pane.headerLogo, pane.nameView, pane.usageButton, pane.historyButton] as [NSView]).filter { !$0.isHidden }.map(\.frame)
+            for (a, b) in zip(row, row.dropFirst()) { XCTAssertLessThanOrEqual(a.maxX, b.minX, "\(width): \(a) then \(b)") }
+        }
+    }
+
     /// The folder is under the message box: its name first, how the agent works there after it, never over the edge.
     func testTheFolderLineIsUnderTheMessageBox() {
         for (inTab, width) in [(true, CGFloat(1_300)), (false, 440), (false, 340)] {
