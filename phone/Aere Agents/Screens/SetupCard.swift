@@ -861,7 +861,11 @@ private struct WithSetupCard: ViewModifier {
     /// Not even one row fits between them and the box, as on a phone on its side with the keyboard up: then the card lies over the box. Higher up
     /// its Back would be under the buttons' row, where a press closes the card.
     private var isOver: Bool { !isTyped && box.minY - 11 - edge < 96 }
-    private var room: CGFloat { min(SetupCard.most, max(96, isOver ? box.maxY - edge : box.minY - 11 - edge - (isTyped ? 44 : 0))) }
+    private var room: CGFloat {
+        let free = box.minY - 11 - edge
+        // (On its side, over the keyboard, there may be room for one row of what is looked for: writing on makes the list shorter.)
+        return min(SetupCard.most, isTyped ? free > 200 ? free - 44 : max(58, free) : max(96, isOver ? box.maxY - edge : free))
+    }
 
     func body(content: Content) -> some View {
         content

@@ -2018,7 +2018,7 @@ extension AgentPaneE2ETests {
 
     /// (iPhone, 2026-12-25) A project's menu and its settings, from a phone.
     func testThePhoneChangesAProject() async throws {
-        let (rig, controller, coordinator, space, _, _) = try await machinesRig()
+        let (rig, controller, _, space, coordinator, _) = try await machinesRig()
         let phone = try await allowedPhone(), old = try XCTUnwrap(AereProjects.project(space))
         addTeardownBlock { @MainActor in
             _ = ProjectInstructions.save("", in: space)
