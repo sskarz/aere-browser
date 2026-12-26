@@ -108,6 +108,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
             return self.cue.convert(AgentPaneWorkingView.penPoint, from: self.transcript.working)
         }
         cue.caret = { [weak self] in self.flatMap { $0.composerCard.textView.caret(in: $0.cue) } }
+        cue.standsOver(transcript)
         [transcript, cue, emptyLabel, waitingLabel, composerCard].forEach(addSubview)
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: RemoteMachineLink.chatDidChange, object: nil, queue: .main) { [weak self] note in
@@ -543,7 +544,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
     static let maxColumn: CGFloat = 880
 
     /// Everything under the transcript: the box, a card, what waits.
-    var controlsRect: NSRect { NSRect(x: 0, y: transcript.frame.maxY, width: bounds.width, height: max(0, bounds.height - transcript.frame.maxY)) }
+    var controlsRect: NSRect { NSRect(x: 0, y: transcript.restingEnd, width: bounds.width, height: max(0, bounds.height - transcript.restingEnd)) }
 
     /// Cue looks over the card, else over the box.
     private func placeCue(x: CGFloat, bottom: inout CGFloat) {
@@ -587,9 +588,14 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
             card.frame = card.frame(over: NSRect(x: x, y: 0, width: width, height: bottom))
             bottom = card.frame.minY
         }
+        // The chat goes on behind Cue, down to what he looks over. (What waits has no paper of its own: it ends above that.)
+        let edge = card.map { $0.frame.minY + $0.sheetRect.minY } ?? (composerCard.isHidden || !waitingLabel.isHidden ? nil : composerCard.frame.minY)
+        // (The box of a closed chat is see-through.)
+        let behind = edge == nil || (card == nil && composerCard.isArchivedOff) ? 0 : AgentPaneTranscriptView.behind
+        let end = (edge ?? bottom) + behind
         placeCue(x: x + 54, bottom: &bottom)
         transcript.column = .init(x: x, width: width)
-        transcript.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(0, bottom))
+        transcript.place(NSRect(x: 0, y: 0, width: bounds.width, height: max(0, end)), foot: max(0, end - bottom), behind: behind)
         let lines = AgentPaneRowView.textHeight(emptyLabel, width: min(width, 380))
         emptyLabel.frame = NSRect(x: floor((bounds.width - min(width, 380)) / 2), y: max(12, bottom * 0.4), width: min(width, 380), height: lines)
     }

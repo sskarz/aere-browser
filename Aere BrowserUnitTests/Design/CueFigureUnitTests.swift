@@ -185,6 +185,42 @@ final class CueFigureUnitTests: AereUnitTestCase {
         XCTAssertTrue(isUp, "then he comes up behind it, at once")
     }
 
+    /// (2026-12-25) The pointer on him, and words of the chat behind him: he goes down, and comes back when it has left.
+    func testHeMakesWayForTheWordsBehindHim() async throws {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 600), styleMask: .borderless, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        let cue = CuePerchView()
+        cue.frame = NSRect(x: 0, y: 0, width: 600, height: 600)
+        window.contentView?.addSubview(cue)
+        cue.show(.ready, finish: nil, chat: chat)
+        cue.stand(on: .init(point: CGPoint(x: 100, y: 400)), feel: nil, isResized: false)
+        func point(_ x: CGFloat, _ y: CGFloat) throws {
+            cue.mouseMoved(with: try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: cue.convert(CGPoint(x: x, y: y), to: nil), modifierFlags: [],
+                                                                  timestamp: 0, windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                                                                  clickCount: 0, pressure: 0)))
+        }
+        try point(100, 385)
+        XCTAssertEqual(cue.figure.up, 36, "nothing is behind him")
+        cue.hasWords = { _ in true }
+        try point(200, 385)
+        XCTAssertEqual(cue.figure.up, 36, "beside him")
+        try point(101, 385)
+        XCTAssertTrue(cue.isAside)
+        XCTAssertLessThan(cue.figure.up, 0)
+        cue.show(.needsYou, finish: nil, chat: chat)
+        XCTAssertLessThan(cue.figure.up, 0, "not into the pointer's way")
+        try point(200, 385)
+        let isBack = await waitUntil(timeout: CuePerchView.backAfter + 2) { cue.figure.up == 52 }
+        XCTAssertTrue(isBack)
+        // Down, and a new chat comes with the pointer where it was.
+        try point(100, 385)
+        XCTAssertTrue(cue.isAside)
+        let new = CuePerchView.Ledge(point: CGPoint(x: 300, y: 300), isNew: true)
+        cue.stand(on: new, feel: nil, isResized: false)
+        XCTAssertFalse(cue.isAside)
+        XCTAssertEqual(cue.figure.up, new.up)
+    }
+
     /// A box that grows line by line in a short window: the gap closes by as much as the box takes, never in one jump.
     func testANewChatsGapGivesWayPointByPoint() {
         for isLarge in [false, true] {

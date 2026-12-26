@@ -371,6 +371,15 @@ final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
 
+    override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
+        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+        guard stillSelecting else { return }
+        // (While the pointer selects, nobody else hears that it moves. Code is in a scroll view of its own.)
+        var view = superview
+        while let now = view, !(now is AgentPaneTranscriptView) { view = now.superview }
+        (view as? AgentPaneTranscriptView)?.onSelecting?()
+    }
+
     func show(_ text: NSAttributedString) {
         shownBlocks = nil
         blockTexts = []

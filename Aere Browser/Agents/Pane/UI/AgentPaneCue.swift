@@ -12,6 +12,7 @@
 //    done        happy eyes and a red check, for a moment
 //    stopped     a red "?"
 //    another chat  goes down and comes up again
+//    in the way  the pointer is on him and words of the chat are behind him: he goes down until it leaves
 //
 //  His view covers the pane under its boxes and takes no clicks. Nothing of him moves by itself: what he does later (sleep,
 //  blink, stop being happy) is one work item each.
@@ -49,6 +50,8 @@ final class CuePerchView: CueStageView {
     static let happyLength: TimeInterval = 2.4
     static let sleepsAfter: TimeInterval = 8
     private static let duckLength: TimeInterval = 0.15
+    /// How long the pointer is gone before he comes back.
+    static let backAfter: TimeInterval = 0.35
     /// How long he waits for a new chat's box: longer than it takes in the first pane after a launch.
     private static let boxWait: TimeInterval = 1.5
     private static let blinkEvery: TimeInterval = 4.2
@@ -61,6 +64,8 @@ final class CuePerchView: CueStageView {
     private var agentMood = Mood.rest
     private var isHappy = false
     private var isDucked = false
+    /// The pointer wants the words behind him.
+    private(set) var isAside = false
     private var waitsForBox = false
     private var chat: AnyHashable?
     private var stoodFor: AnyHashable?
@@ -69,10 +74,12 @@ final class CuePerchView: CueStageView {
     /// Where the pen of the working line is, and the caret in a box with words in it (in this view).
     var pen: () -> CGPoint? = { nil }
     var caret: () -> CGPoint? = { nil }
+    /// Whether words of the chat are in a part of this view.
+    var hasWords: (NSRect) -> Bool = { _ in false }
     private var pointer: CGPoint?
     private var pointerArea: NSTrackingArea?
 
-    private enum Later: Hashable { case calm, sleep, blink, comeUp }
+    private enum Later: Hashable { case calm, sleep, blink, comeUp, comeBack }
     private var later: [Later: DispatchWorkItem] = [:]
     private var lastStir = Date.distantPast
 
@@ -127,8 +134,16 @@ final class CuePerchView: CueStageView {
         stoodFor = chat
         ledge = new
         guard let new else {
+            isAside = false
+            cancel(.comeBack)
             if old != nil { pose() }
             return cancel(.blink)
+        }
+        // (What is behind him there, the chat says once it is laid out.)
+        let isBack = isAside && (isOther || new.isNew)
+        if isBack {
+            isAside = false
+            cancel(.comeBack)
         }
         // Another chat: he goes down and comes up in it. (Where he can't move, he is just there.)
         let swaps = isOther && old != nil && feel == nil && !isResized && figure.canMove
@@ -160,7 +175,7 @@ final class CuePerchView: CueStageView {
                 }
             }
         }
-        guard old != new || swaps else { return watch() }
+        guard old != new || swaps || isBack else { return watch() }
         pose()
         if swaps, isMoved { figure.blink() }
     }
@@ -181,15 +196,8 @@ final class CuePerchView: CueStageView {
     private func pose() {
         figure.fadeIfReduced()
         let mood = mood
-        guard let ledge, !isDucked else { return figure.rise(to: Self.under, feel: .quiet) }
+        guard let ledge, !isDucked, !isAside else { return figure.rise(to: Self.under, feel: .quiet) }
         let sleeps = isAsleep && mood == .rest && !ledge.isNew
-        let up: CGFloat = switch mood {
-        case .rest: sleeps ? 33 : 36
-        case .work: 41
-        case .ask: 52
-        case .done: 50
-        case .stuck: 44
-        }
         figure.rise(to: ledge.isNew ? ledge.up : up)
         let tilt: CGFloat = switch mood {
         case .rest: sleeps ? -9 : -6
@@ -204,9 +212,20 @@ final class CuePerchView: CueStageView {
         watch()
     }
 
+    /// How much of him shows over a box in a chat.
+    private var up: CGFloat {
+        switch mood {
+        case .rest: isAsleep ? 33 : 36
+        case .work: 41
+        case .ask: 52
+        case .done: 50
+        case .stuck: 44
+        }
+    }
+
     /// Where he looks.
     private func watch() {
-        guard let ledge, !isDucked else { return }
+        guard let ledge, !isDucked, !isAside else { return }
         switch mood {
         case .work:
             if let pen = pen() { return figure.look(at: pen) }
@@ -225,6 +244,39 @@ final class CuePerchView: CueStageView {
     private func isNear(_ point: CGPoint) -> Bool {
         guard let ledge else { return false }
         return hypot(point.x - ledge.point.x, point.y - ledge.point.y) < (ledge.isNew ? 900 : 190)
+    }
+
+    // MARK: Out of the way
+
+    /// He stands over `transcript`, which goes on behind him.
+    func standsOver(_ transcript: AgentPaneTranscriptView) {
+        hasWords = { [weak self, weak transcript] rect in self.flatMap { transcript?.hasWords(in: rect, of: $0) } ?? false }
+        transcript.onWordsMoved = { [weak self] in self?.makeWay() }
+        transcript.onSelecting = { [weak self] in
+            guard let self, let event = NSApp.currentEvent, event.window === self.window, event.type == .leftMouseDragged else { return }
+            pointer = convert(event.locationInWindow, from: nil)
+            makeWay()
+        }
+    }
+
+    /// Down while the pointer is on him and words are behind him, so that they can be read and selected. At the end of a chat
+    /// there are none, and he stays.
+    private func makeWay() {
+        guard let ledge, pointer != nil || isAside else { return }
+        let width = CueArt.size.width * ledge.scale + 12
+        let spot = NSRect(x: ledge.point.x - width / 2, y: ledge.point.y - up - 4, width: width, height: up + 4)
+        if let pointer, !ledge.isNew, spot.contains(pointer), hasWords(spot) {
+            cancel(.comeBack)
+            guard !isAside else { return }
+            isAside = true
+            pose()
+        } else if isAside, later[.comeBack] == nil {
+            plan(.comeBack, in: Self.backAfter) { cue in
+                cue.isAside = false
+                cue.pose()
+                cue.figure.blink()
+            }
+        }
     }
 
     // MARK: Awake and asleep
@@ -308,6 +360,7 @@ final class CuePerchView: CueStageView {
     override func mouseMoved(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         pointer = point
+        makeWay()
         guard figure.canMove else { return }
         if isNear(point) { stir() }
         watch()
@@ -315,6 +368,7 @@ final class CuePerchView: CueStageView {
 
     override func mouseExited(with event: NSEvent) {
         pointer = nil
+        makeWay()
         watch()
     }
 }

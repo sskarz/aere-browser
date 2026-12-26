@@ -437,7 +437,7 @@ final class AgentPaneView: ScribbleDrawnView {
     /// Everything under the transcript (the box, a card, the plan, what waits); in a new chat only the box.
     var controlsRect: NSRect {
         guard transcript.isHidden else {
-            return NSRect(x: transcript.frame.minX, y: transcript.frame.maxY, width: transcript.frame.width, height: max(0, bounds.height - transcript.frame.maxY))
+            return NSRect(x: transcript.frame.minX, y: transcript.restingEnd, width: transcript.frame.width, height: max(0, bounds.height - transcript.restingEnd))
         }
         return composerCard.isHidden ? .zero : composerCard.frame
     }
@@ -553,6 +553,7 @@ final class AgentPaneView: ScribbleDrawnView {
             return self.cue.convert(AgentPaneWorkingView.penPoint, from: self.transcript.working)
         }
         cue.caret = { [weak self] in self.flatMap { $0.composer.caret(in: $0.cue) } }
+        cue.standsOver(transcript)
         refreshStyle()
     }
 
@@ -855,11 +856,14 @@ final class AgentPaneView: ScribbleDrawnView {
             plan.frame = NSRect(x: composerX, y: bottom - h, width: fieldWidth, height: h)
             bottom -= h + 8
         }
-        // Cue looks over the topmost of them, while that leaves enough of the chat.
-        if hasCue, !isBox, showsComposer {
+        // Cue looks over the topmost of them, while that leaves enough of the chat, and the chat goes on behind him, down to
+        // that edge.
+        var edge: CGFloat?
+        if !isBox, showsComposer {
             let top = !plan.isHidden ? plan.frame.minY : permissionCard.map { $0.frame.minY + $0.sheetRect.minY }
                 ?? (queueHeight > 0 ? queueView.frame.minY : composerCard.frame.minY)
-            if bottom - CuePerchView.room - y > 90 {
+            edge = top
+            if hasCue, bottom - CuePerchView.room - y > 90 {
                 cueLedge = .init(point: CGPoint(x: composerX + 54, y: top))
                 bottom -= CuePerchView.room
             }
@@ -880,7 +884,11 @@ final class AgentPaneView: ScribbleDrawnView {
             let top = externalRows.isEmpty ? chatTop : y
             transcript.staysStill = onlyTypes
             defer { transcript.staysStill = false }
-            transcript.frame = NSRect(x: isInTab ? 0 : left, y: top, width: isInTab ? bounds.width : cardRect.width, height: max(0, bottom - top))
+            // (An archived project's box is see-through.)
+            let behind = edge == nil || page?.isArchived == true ? 0 : AgentPaneTranscriptView.behind
+            let end = max(bottom, (edge ?? bottom) + behind)
+            transcript.place(NSRect(x: isInTab ? 0 : left, y: top, width: isInTab ? bounds.width : cardRect.width, height: max(0, end - top)),
+                             foot: end - bottom, behind: behind)
         }
         if !unavailableLabel.isHidden {
             unavailableLabel.frame = NSRect(x: left + pad, y: y + 12, width: inner, height: AgentPaneRowView.textHeight(unavailableLabel, width: inner))
