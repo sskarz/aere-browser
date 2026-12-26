@@ -755,7 +755,9 @@ struct ModeLine: View {
 
 extension View {
     /// The card over a message box. It grows out of where it was pressed.
-    func setupCard(_ setup: Binding<Setup?>, link: PhoneLink?, chat: UUID? = nil) -> some View { modifier(WithSetupCard(setup: setup, link: link, chat: chat)) }
+    func setupCard(_ setup: Binding<Setup?>, link: PhoneLink?, chat: UUID? = nil, isBelowTitle: Bool = false) -> some View {
+        modifier(WithSetupCard(setup: setup, link: link, chat: chat, isBelowTitle: isBelowTitle))
+    }
 }
 
 extension EnvironmentValues {
@@ -767,14 +769,16 @@ private struct WithSetupCard: ViewModifier {
     @Binding var setup: Setup?
     let link: PhoneLink?
     let chat: UUID?
+    /// The page has its name at the top, also where the buttons are in the strip.
+    let isBelowTitle: Bool
     /// Where the box is on the screen: only up and down, so that a sidebar that moves it says nothing.
     @State private var box = CGRect.zero
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.clockStrip) private var strip
     @Environment(\.clockRoom) private var clock
 
-    /// The clock and the buttons at the top end here, where they are not in the strip at the side.
-    private var edge: CGFloat { strip == nil ? clock + 52 : 12 }
+    /// The clock and the buttons at the top end here, or the page's name where those are in the strip at the side.
+    private var edge: CGFloat { strip == nil ? clock + AtTop.height : isBelowTitle ? AtTop.height + 10 : 12 }
     /// Not even one row fits between them and the box, as on a phone on its side with the keyboard up: then the card lies over the box. Higher up
     /// its Back would be under the buttons' row, where a press closes the card.
     private var isOver: Bool { box.minY - 11 - edge < 96 }
