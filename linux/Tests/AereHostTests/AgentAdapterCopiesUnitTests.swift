@@ -1,0 +1,1 @@
+../../../Aere BrowserUnitTests/AgentPane/AgentAdapterCopiesUnitTests.swift

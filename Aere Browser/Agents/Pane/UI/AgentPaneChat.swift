@@ -4855,6 +4855,7 @@ final class AgentPaneChat {
 
     private func fail(_ reason: String) {
         guard phase != .closed else { return }
+        if phase == .starting, choice.kind == .claude { AgentPaneLauncher.shared.forgetOwnClaudeCode() }
         turnStartedAt = nil
         if showsSavedEntries { settleRestoredArtifacts() }
         settleArtifactCards()
