@@ -358,7 +358,7 @@ enum ProjectChatStore {
     }
 
     /// What the line of a saved tool trail starts with.
-    static let savedStepsPrefix = "Earlier: "
+    nonisolated static let savedStepsPrefix = "Earlier: "
 
     /// Saved entries as transcript rows (a tool trail comes back as its one-line summary).
     static func kinds(_ stored: [ProjectChatRecord.Entry]) -> [(kind: AgentPaneEntry.Kind, from: String?, note: String?, typed: String?)] {
@@ -809,10 +809,10 @@ enum ProjectCoordinator {
 
     private static var pendingSaves: Set<ObjectIdentifier> = []
 
-    /// Saves `chat`'s session and transcript (soon, once per burst). Only a project's coordinator or thread that was
-    /// talked in (a new chat box isn't kept).
+    /// Saves `chat`'s session and transcript (soon, once per burst), of one outside projects a copy (`ChatCopies`). Only one
+    /// that was talked in (a new chat box isn't kept).
     static func persist(_ chat: AgentPaneChat) {
-        guard chat.projectSpaceID != nil, chat.hasBeenTalkedIn, chat.phase != .closed else { return }
+        guard chat.hasBeenTalkedIn, chat.phase != .closed else { return }
         let id = ObjectIdentifier(chat)
         guard !pendingSaves.contains(id) else { return }
         pendingSaves.insert(id)
@@ -824,8 +824,14 @@ enum ProjectCoordinator {
         }
     }
 
+    /// Aere quits: what was said in the chats outside projects since their copies were written.
+    static func saveCopiesAtQuit() {
+        for chat in ProjectSpaces.allChats where chat.projectSpaceID == nil && (chat.isBusy || pendingSaves.contains(ObjectIdentifier(chat))) { saveNow(chat) }
+    }
+
     static func saveNow(_ chat: AgentPaneChat) {
-        guard let project = chat.projectSpaceID, chat.hasBeenTalkedIn else { return }
+        guard chat.hasBeenTalkedIn else { return }
+        guard let project = chat.projectSpaceID else { return ChatCopies.save(chat) }
         if chat.hasOnlyFailedToStart, ProjectChatStore.record(chat.projectKey) != nil { return }
         let old = ProjectChatStore.record(chat.projectKey)
         var record = ProjectChatRecord(key: chat.projectKey, projectID: project, role: chat.isCoordinator ? .coordinator : .thread,

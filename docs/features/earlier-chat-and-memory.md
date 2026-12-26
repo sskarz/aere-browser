@@ -8,6 +8,7 @@ history and its own memories in a folder of its own, where no other harness look
 | Artifacts | Aere ([artifacts.md](artifacts.md)) | every agent of the project; outside projects the chat, and one that carries on from it |
 | A project's instructions, memory, files, skills | Aere ([project-memory.md](project-memory.md), [project-instructions.md](project-instructions.md)) | every agent of the project |
 | The chat before a switch of agent | Aere, this page | the chat that carries on from it |
+| What was said in a chat outside projects | its agent, and a copy with Aere, this page | the person, when the agent can't bring it back |
 | Memory of chats outside projects | Aere, this page | every agent of that profile's chats outside projects |
 | Files in the folder, `AGENTS.md`, `CLAUDE.md` | the folder | whoever works there |
 | A harness's own memory, plans and settings | the harness | only that harness; Aere never reads or changes them |
@@ -30,8 +31,8 @@ couldn't be opened again, begins with Aere's short summary. The rest is in the `
 - Only a chat that carries on is offered it, from its first connection on. The summary and one line of the server's instructions
   name it. Every other chat's tool list stays the same bytes.
 - A chat that couldn't be opened again and says "This is a new one" gets no record: the earlier chat keeps it.
-- A chat outside projects is only with its agent. If that one can't open it any more (signed out, removed), there is nothing to
-  pass on (`AgentPaneChat.isUnread`): the sheet and the note say so, and the new chat isn't offered the tool, unless the unread
+- A chat outside projects whose agent can't open it is passed on from Aere's copy (below). Without a copy (one that Aere hasn't opened since
+  2026-12-25) there is nothing to pass on (`AgentPaneChat.isUnread`): the sheet and the note say so, and the new chat isn't offered the tool, unless the unread
   chat had itself gone on from another (`EarlierChats.hasWords`). Its key is kept, so its artifacts stay in reach. The phone is refused. While a chat is still being opened, the switch waits for it.
 - The first time, the sheet says that the note goes to the new agent's provider, and so does whatever it looks up.
 - Artifacts of the earlier chats stay in reach of a chat outside projects (`ArtifactMaker.owns`).
@@ -40,6 +41,34 @@ couldn't be opened again, begins with Aere's short summary. The rest is in the `
 
 The summary (`BrowserWindowController.handOffNote`) says what was asked first and last and where it got to. A chat that itself
 began with a summary passes on the first request, not Aere's words about it.
+
+## Aere's own copy of chats outside projects
+
+(2026-12-25, Sanskar's yes to "Should Aere keep its own copy?") A project's chats always had one (`ProjectChatStore`). The others were only with
+their agent, and went with it: signed out, taken off this Mac, or its session cleaned up.
+
+- `ChatCopies` keeps `<storage>/Chat Copies/<profile>/<the chat's key>.json` (folder 0700, file 0600): the rows on screen, without pictures and
+  files. Written after each turn and when an old chat is opened (`ProjectCoordinator.persist`), off the main thread. Nothing in the UI is about it.
+- **The agent's own stays what shows.** The copy stands in only when the agent can't bring the chat back (`AgentPaneChat.showCopy`), with the
+  same line as before that says why. From there everything works as in any chat: reading, Switch agent, the phone.
+- **The agent runs, but can't open the session.** The same chat goes on in a new one, under its key and name. Nothing is sent by opening
+  it: Aere's note goes with the person's next message (`openingNote`), and the agent looks up the rest with `earlier_chat`. Until the agent really gets
+  that message, the lists know the chat by its old session (`listedSessionID`), so looking, or a stopped message, changes nothing. The old session
+  is deleted with the chat (`AgentPaneLastChat.earlierSessions`), unless it was opened from the agent's History since: there it is a chat of its own
+  (`AgentPaneRecentChats.freeKey`).
+- **The agent opens it, but tells only a part** (nothing at all, only what came after a new session or its own summing up, or it stopped half way).
+  `ChatCopy.join` puts the copy and what was told together, so the copy never gets shorter: at the note a new session begins with, or at the last
+  message of the person's that both have. An agent that tells the first message told everything (files, spacing and marks that don't show aside),
+  but for what it doesn't keep: Codex has nothing of an answer that Stop or Aere's end cut off. Only that comes from the copy, in its place
+  (`ChatCopy.filled`; a dropped message is missed where the chat has the same words more than once); everything else stays as the agent tells it. Not in a chat with more rows than one shows (500).
+  What the copy shows counts as told again: pasted words aren't the person's own for a memory rule.
+- **A chat that failed, with what was said in it on screen,** takes the next message: it is opened again for it (`takesMessageAgain`).
+- **It goes with its chat** (once Undo is over) **and with its profile,** as do their pictures and what they kept of earlier ones. A profile reads only its
+  own folder. Private windows have no agents.
+- **Limits:** the 400 to 500 rows a chat shows and 2 million characters each; chats that Aere doesn't list any more, 90 days; all together 200 MB, the
+  oldest go first (looked at once a launch).
+- **The phone** gets the copy, with why, for a chat that sleeps and can't be opened (`RemoteHostProjects.copy(of:)`), and another agent can go on
+  from it there too. Nothing changed in Aere Agents or on the wire.
 
 ## Memory across chats outside projects
 
@@ -88,14 +117,14 @@ message goes to it (`AppModel.goOn`).
   note in one turn with the message (`AgentPaneChat.openingNote`). On the Mac's own Switch Agent the note goes by itself, because there is no message yet.
 - The new chat takes the old one's place on the phone. "From your chat with Claude Code" at its top leads there (`RemoteChatState.earlier`). Once that chat is
   deleted it unfolds what the agent was told.
-- An earlier chat that isn't open on the Mac is opened there first, out of sight. Refused while it works or asks something, and when it can't be opened.
+- An earlier chat that isn't open on the Mac is opened there first, out of sight. Refused while it works or asks something, and when it can't be opened and Aere has no copy.
 - The first time, the phone says that what was said goes to the new agent's provider too.
 
 A Mac with an older Aere says neither (`RemoteProjects.keepsNotes`, `switchesAgents`), and the phone shows neither.
 
 ## Tests
 
-- Unit: `EarlierChatUnitTests`, `ChatMemoryUnitTests`, `ContextBudgetUnitTests` (budgets, the plain chat's fixture),
+- Unit: `EarlierChatUnitTests`, `ChatCopiesUnitTests`, `ChatMemoryUnitTests`, `ContextBudgetUnitTests` (budgets, the plain chat's fixture),
   `AgentDisconnectUnitTests` (the skill's hash; Disconnect takes it out).
 - E2E: `AgentPaneE2ETests+EarlierChat`, `AgentSettingsE2ETests+Memory`.
 - iPhone: `PhoneLinkTests`, `PhoneDemoTests` (the app's side, also on Linux), `RemoteKitUnitTests`, `RemoteHostUnitTests`, `AgentPaneE2ETests+YourMachines` (the Mac's).

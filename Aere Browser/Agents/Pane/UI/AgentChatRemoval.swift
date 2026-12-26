@@ -141,7 +141,7 @@ enum AgentChatRemoval {
     /// bring it back with ⇧⌘T. `ask`: whether the person is there to say what becomes of uncommitted changes (else they are kept).
     static func close(_ chat: AgentPaneChat, in controller: AgentPaneController, from window: BrowserWindowController?, ask: Bool = true) {
         // (One that couldn't be reopened has no session, only the one it was to reopen.)
-        if let id = chat.agentSessionID ?? chat.resume?.id {
+        if let id = chat.listedSessionID {
             AgentPaneClosedChats.add(id)
             if let saved = AgentPaneRecentChats.load().first(where: { $0.sessionID == id && $0.kind == chat.choice.kind }) {
                 window?.noteClosedAgentChat(saved)
@@ -162,7 +162,7 @@ enum AgentChatRemoval {
     static func chats(holding sessionID: String, kind: AgentPaneAgentKind, in controller: AgentPaneController) -> [AgentPaneChat] {
         controller.chats.filter { chat in
             chat.choice.kind == kind && chat.phase != .closed
-                && (chat.agentSessionID == sessionID || (chat.agentSessionID == nil && chat.resume?.id == sessionID))
+                && chat.listedSessionID == sessionID
         }
     }
 
@@ -201,7 +201,7 @@ enum AgentChatRemoval {
 
         /// The agent's ids of the chat now: one set aside while it was starting has its own only later.
         var sessionIDs: Set<String> {
-            Set([sessionID].compactMap { $0 } + aside.compactMap { $0.chat.agentSessionID ?? $0.chat.resume?.id })
+            Set([sessionID].compactMap { $0 } + aside.compactMap(\.chat.listedSessionID))
         }
     }
 
@@ -274,6 +274,8 @@ enum AgentChatRemoval {
         guard let entry = pending.removeValue(forKey: key) else { return }
         entry.timer?.cancel()
         let ids = entry.sessionIDs
+        // What it went on from goes with it, but not a chat that was opened from there since (`forget` looks).
+        let earlier = Set(entry.saved?.earlierSessions ?? []).union(entry.aside.flatMap(\.chat.sessionsBefore)).subtracting(ids)
         let closing = entry.aside.map(\.chat)
         let folders = Set([entry.saved?.cwd].compactMap { $0 } + closing.compactMap { $0.sessionWorkingFolder ?? $0.resume?.cwd })
         // (2026-12-25) Its folder of its own goes with it, once nothing writes there any more.
@@ -290,7 +292,8 @@ enum AgentChatRemoval {
             }
         }
         for (chat, controller) in entry.aside {
-            chat.leavesSessionToDelete = true  // (`forget`, below)
+            // (`forget`, below. A new one that nothing was written in goes as it ends.)
+            chat.leavesSessionToDelete = chat.agentSessionID.map(ids.contains) ?? true
             controller.endSetAside(chat)
         }
         guard !ids.isEmpty else { return ProjectSpaces.changed() }
@@ -305,7 +308,7 @@ enum AgentChatRemoval {
         // (Review) A project's thread that holds the same session keeps it: only Aere's plain-chat records go.
         let kept = ids.filter { belongsToProject($0, kind: entry.kind) }
         kept.forEach(AgentPaneClosedChats.remove)
-        forget(ids.subtracting(kept).map { Session(kind: entry.kind, id: $0) }, profileID: entry.profileID, askAgents: askAgent,
+        forget(ids.union(earlier).subtracting(kept).map { Session(kind: entry.kind, id: $0) }, profileID: entry.profileID, askAgents: askAgent,
                told: entry.saidItKeeps ? [entry.kind] : [], after: entry.aside.map(\.chat), saved: entry.saved, window: entry.window)
     }
 
@@ -342,8 +345,12 @@ enum AgentChatRemoval {
         let keys = gone.map { ArtifactCards.chatKey($0.kind, sessionID: $0.id) } + chats.filter { chat in
             chat.projectSpaceID == nil && chat.agentSessionID.map { gone.contains(Session(kind: chat.choice.kind, id: $0)) } ?? false
         }.map(\.projectKey) + [saved].compactMap { $0 }.filter { gone.contains(Session(kind: $0.kind, id: $0.sessionID)) }.map(\.wireKey)
-        AgentPaneMediaDesk.forget(keys)
-        EarlierChats.forget(keys)
+        // The chat that went on from one of them has its key now.
+        let others = Set(AgentPaneRecentChats.load().map(\.wireKey))
+        let unused = keys.filter { !others.contains($0) }
+        AgentPaneMediaDesk.forget(unused)
+        EarlierChats.forget(unused)
+        ChatCopies.forget(unused)
         // An agent that said since launch that it can't isn't started for nothing.
         let requests = gone.filter { !(heardFrom.contains($0.kind) && deletesSessions($0.kind) == false) }
             .map { AgentDeleteQueue.Request(kind: $0.kind, sessionID: $0.id, profileID: profileID) }

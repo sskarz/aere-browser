@@ -730,12 +730,18 @@ final class AgentPaneView: ScribbleDrawnView {
         setTitleSize(isInTab ? 19 : 16.5)
         if !usageButton.isHidden {
             // (In a narrow pane the ring goes without its number before the name is cut much.)
-            usageButton.isCompact = end - 10 - usageButton.preferredWidth - 16 - titleX < min(nameView.naturalWidth, 170)
+            usageButton.isCompact = end - 10 - usageButton.preferredWidth - 16 - titleX < max(20, min(nameView.naturalWidth, 170))
             let width = usageButton.isCompact ? AgentInkwellButton.compactWidth : usageButton.preferredWidth
-            usageButton.frame = NSRect(x: end - (isInTab ? 10 : 4) - width, y: middle - 12, width: width, height: 24)
-            end = usageButton.frame.minX
+            let x = end - (isInTab ? 10 : 4) - width
+            // (2026-12-25) In a pane that a small window squeezes, first the ring and then the name leave: they lay on the logo.
+            usageButton.isHidden = x - 10 - titleX < 20
+            if !usageButton.isHidden {
+                usageButton.frame = NSRect(x: x, y: middle - 12, width: width, height: 24)
+                end = x
+            }
         }
         let words: CGFloat = isInTab ? 26 : 23
+        if end - 10 - titleX < 20 { nameView.isHidden = true }
         nameView.frame = NSRect(x: titleX, y: middle - words / 2, width: max(20, min(end - 10 - titleX, nameView.naturalWidth)),
                                 height: words + AgentPaneNameView.foot)
         headerRule.frame = NSRect(x: isInTab ? 0 : cardRect.minX + 2, y: height - 1, width: isInTab ? bounds.width : cardRect.width - 4, height: 1)

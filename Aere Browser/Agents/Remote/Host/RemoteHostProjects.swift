@@ -147,6 +147,15 @@ enum RemoteHostProjects {
         case .saved?: return nil
         }
         var source: AgentPaneChat?
+        if let earlier = setup?.goesOnFrom { needed.insert(earlier) }
+        defer {
+            if let earlier = setup?.goesOnFrom { needed.remove(earlier) }
+            // Opened only for this, and its agent couldn't: it sleeps again. (Not one whose copy of the project the next one may need,
+            // nor one that still holds a message.)
+            if let source, source.hasFailed, source.isOnlyRead, !source.hasMessageWaiting, source.unsentFromAfar.isEmpty, [.none, .sameFolder].contains(source.workplace.mode), let its = ProjectSpaces.controller(of: source), its.chat !== source {
+                its.closeChat(source, ask: false, reselect: false)
+            }
+        }
         if let earlier = setup?.goesOnFrom {
             let (chat, problem) = await opened(earlier)
             guard let chat else { return problem }
@@ -190,8 +199,8 @@ enum RemoteHostProjects {
 
     /// The chat outside projects that another agent goes on from, with what was said in it: one that isn't open here is opened first. Else why not.
     private static func opened(_ key: UUID) async -> (AgentPaneChat?, String?) {
-        needed.insert(key)
-        defer { needed.remove(key) }
+        // Why a look at it couldn't open it a moment ago: a message tries again. (`needed` since `newChat`.)
+        if case .failed? = openings[key] { openings[key] = nil }
         let end = Date().addingTimeInterval(30)
         repeat {
             switch RemoteHostChats.find(key) {
@@ -234,6 +243,9 @@ enum RemoteHostProjects {
     private enum Opening { case underWay, failed(String, at: Date) }
     private static var openings: [UUID: Opening] = [:]
     private static var opening = 0
+    /// What Aere's own copy says of the ones whose agent couldn't open them, with why (`ChatCopies`): of the last few looked at.
+    private static var shown: [UUID: [RemoteEntry]] = [:]
+    static func copy(of key: UUID) -> [RemoteEntry]? { shown[key] }
     /// Another agent waits to go on from them.
     private static var needed: Set<UUID> = []
     static func isOpening(_ key: UUID) -> Bool { if case .underWay? = openings[key] { true } else { false } }
@@ -271,14 +283,32 @@ enum RemoteHostProjects {
         guard let pane = RemoteHostActions.pane(for: nil, opensWindow: false) else { return RemoteHostActions.noWindow }
         guard await pane.findAgents(within: 15) else { return "That Mac is still looking for its agents. Try again in a moment." }
         guard isWanted() else { return nil }
-        guard let choice = pane.readyChoices.first(where: { $0.kind == saved.kind }) else { return "\(AereAgent(kind: saved.kind).displayName) isn\u{2019}t set up on that Mac any more." }
-        guard let chat = pane.startChat(choice, resume: saved.resume, shows: false, profileID: saved.profileID) else { return RemoteHostActions.couldNotStart }
+        // One that isn't signed in, or isn't there any more, still has Aere's copy.
+        let copied = ChatCopies.has(key, profile: saved.profileID) ? pane.knownChoices.first { $0.kind == saved.kind } : nil
+        guard let choice = pane.readyChoices.first(where: { $0.kind == saved.kind }) ?? copied else { return "\(AereAgent(kind: saved.kind).displayName) isn\u{2019}t set up on that Mac any more." }
+        // As `startChat` finds it.
+        let profile = saved.profileID ?? AgentChatProfiles.profile(of: saved.sessionID, kind: saved.kind) ?? pane.browser?.currentSpace.profileID
+        // A look must not put macOS' Touch ID question on this Mac's screen. A message may: then somebody waits for the answer.
+        // (An agent that isn't there reads no key.)
+        if saved.kind == .opencode, choice.isAvailable, let profile, await AgentPaneLauncher.readsSavedKeys(profileID: profile), !needed.contains(key) {
+            shown[key] = nil
+            return "\(RemoteMac.name) asks for Touch ID to open this chat, because a key for it is saved in Aere there. Write a message to open it, and confirm it on that Mac."
+        }
+        guard isWanted() else { return nil }
+        guard let chat = pane.startChat(choice, resume: saved.resume, shows: false, profileID: profile) else { return RemoteHostActions.couldNotStart }
         // It starts with the next turn of the main loop.
         chat.isOnlyRead = true
         let end = Date().addingTimeInterval(60)
         while [.idle, .starting].contains(chat.phase), Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
+        shown[key] = nil
         // Written in, or on this Mac's screen by now: it says itself what went wrong.
         guard case .failed(let why) = chat.phase, chat.isOnlyRead, !chat.hasMessageWaiting, chat.unsentFromAfar.isEmpty, pane.chat !== chat else { return nil }
+        if !chat.isUnread {
+            // Another agent goes on from it: `newChat` closes it.
+            if needed.contains(key) { return nil }
+            if shown.count >= 8 { shown = [:] }
+            shown[key] = chat.entries.map(RemoteOut.entry)
+        }
         openings[key] = .failed(why, at: Date())
         pane.closeChat(chat, ask: false, reselect: false)
         return why
@@ -288,6 +318,7 @@ enum RemoteHostProjects {
         agents = nil
         ready = []
         openings = [:]
+        shown = [:]
         opening = 0
         homeOverride = nil
     }

@@ -418,7 +418,7 @@ enum ProjectSpaces {
     /// closed (as a closed tab isn't listed) or deleted, nor a project's chat (those are listed in their project only).
     static func savedChats() -> [AgentPaneLastChat] {
         // (2026-12-24) Also one that is only starting on its session: it was listed twice until its agent had it.
-        let open = Set(allChats.compactMap { $0.agentSessionID ?? $0.resume?.id }), closed = Set(AgentPaneClosedChats.load())
+        let open = Set(allChats.compactMap(\.listedSessionID)), closed = Set(AgentPaneClosedChats.load())
         let ofProjects = Set(ProjectChatStore.records.values.flatMap { $0.allSessions.map { AgentChatRemoval.Session(kind: $0.kind, id: $0.id) } })
         let hidden = AgentChatRemoval.gone.union(ofProjects)
         return AgentPaneRecentChats.load().filter {
@@ -790,7 +790,7 @@ struct ProjectSectionModel: Equatable {
             case .recent(let saved): return "\(saved.kind.rawValue)|\(saved.sessionID)"
             case .open(let key):
                 let chat = ProjectSpaces.chat(key)
-                return (chat?.agentSessionID ?? chat?.resume?.id).map { "\(kind.rawValue)|\($0)" } ?? "open|\(key.hashValue)"
+                return (chat?.listedSessionID).map { "\(kind.rawValue)|\($0)" } ?? "open|\(key.hashValue)"
             }
         }
     }

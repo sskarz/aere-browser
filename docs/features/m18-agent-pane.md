@@ -675,7 +675,8 @@ Tests: `AgentToolsUnitTests` (each agent's real list output, the commands, OpenC
 
 Owner: "an interface for people's agents" with session history that isn't Aere-specific, and "if I just used Claude
 Code in a session and I close the agent tab, it should reopen me to that same session where I left off". So the pane
-lists the harness's OWN sessions and reopens one through the harness's own protocol; Aere keeps no transcript store.
+lists the harness's OWN sessions and reopens one through the harness's own protocol. (Since 2026-12-25 Aere keeps a copy for when the harness can't:
+[earlier-chat-and-memory.md](earlier-chat-and-memory.md).)
 
 - **What's listed**: every session the agent itself keeps, including ones started in a terminal or another app.
   ACP: `session/list` {cursor?} with **no `cwd` filter**, each `{sessionId, cwd, title?, updatedAt? (ISO 8601)}`, paged
@@ -716,8 +717,8 @@ lists the harness's OWN sessions and reopens one through the harness's own proto
   under `aere.agentPane.lastChat`, `load()` / `save(_:)` / `clear()`): saved for a reopened session as soon as it loads,
   and for a NEW session only when its first message is sent (Claude Code and Codex write a session to disk only with its
   first prompt; remembering an empty one made the next opening fail with "Resource not found"). It keeps the folder the
-  client sent (`AgentChatClient.sessionWorkingDirectory()`); the first message sent becomes its title when it has none. Only ids, a path and a one-line title: the transcript stays
-  with the agent. `AgentPaneServices.resetForTests()` clears it so no test reopens another's chat. Reopening it when the
+  client sent (`AgentChatClient.sessionWorkingDirectory()`); the first message sent becomes its title when it has none. Only ids, a path and a one-line title: the transcript is
+  the agent's (and `ChatCopies`'). `AgentPaneServices.resetForTests()` clears it so no test reopens another's chat. Reopening it when the
   pane opens again is the pane controller's job (`AgentPaneLastChat.load()?.resume`).
 - **No steering**: listing and loading send only the fields above; no prompt, instruction or policy is added.
 

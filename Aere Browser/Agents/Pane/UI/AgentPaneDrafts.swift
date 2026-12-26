@@ -106,7 +106,7 @@ final class AgentPaneDrafts {
 
     /// `chat` was closed: its words wait until it is opened again, in any window.
     static func chatClosed(_ chat: AgentPaneChat) {
-        guard let draft = chat.unsentDraft, let id = chat.agentSessionID ?? chat.resume?.id else { return }
+        guard let draft = chat.unsentDraft, let id = chat.listedSessionID else { return }
         chat.unsentDraft = nil
         closed[key(chat.choice.kind, id)] = draft
     }

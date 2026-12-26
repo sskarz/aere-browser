@@ -113,7 +113,7 @@ final class LearnE2ETests: AereE2ETestCase {
         XCTAssertFalse(browser.cueCards.isShowing)
     }
 
-    /// Its mark draws itself all the time it can be seen, and under Learn Aere it can't.
+    /// Its mark draws itself when it can be seen, and under Learn Aere it can't.
     func testTheStartPageRestsUnderLearnAere() async throws {
         let browser = try browser, window = try mainWindow(of: browser)
         func ticking(_ view: NSView) -> Int {

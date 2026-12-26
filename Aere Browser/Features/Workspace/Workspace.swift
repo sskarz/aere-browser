@@ -2410,6 +2410,7 @@ final class Workspace {
         if !isIncognito { ReadingList.profileWasDeleted(id) }  // (#1402) its Reading List saved copies, even when unused this launch
         if !isIncognito { AereArtifacts.profileWasDeleted(id) }  // (Agent experience PR C) its artifacts, files included
         if !isIncognito { ChatMemory.profileWasDeleted(id) }  // what its chats outside projects remember
+        if !isIncognito { ChatCopies.profileWasDeleted(id) }  // what was said in them
         engine.downloads.profileWasDeleted(id)  // (Separate profiles) its entries leave the Downloads list
         // (M12e) Its site settings (notification permissions included) go from memory as the store cascades them,
         // and its delivered notifications are removed from Notification Center.

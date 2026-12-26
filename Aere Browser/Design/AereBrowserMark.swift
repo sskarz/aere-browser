@@ -10,16 +10,16 @@
 //    .still    the icon pose (About, sidebar footer). Never animates.
 //    .working  loading indicator (24 fps): the three traffic-light loops blink smaller in turn like a typing
 //              indicator, and the cursor glides across the blank page and back.
-//    .hero     start page loop (8.4 s): the pen draws the traffic lights, then the window; the cursor appears,
-//              the line boils for a beat, the cursor "types" across the page, the lights ripple once, it
-//              holds, fades, and starts again.
+//    .hero     start page, two rounds of 8.4 s, then it rests on the finished drawing: the pen draws the traffic
+//              lights, then the window; the cursor appears, the line boils for a beat, the cursor "types" across
+//              the page, the lights ripple once, it holds and fades.
 //  Below 40 pt it switches to the small cut (no shadow, heavier line). Under Reduce Motion (system setting or
 //  `--reduce-motion`) every mode draws the still pose.
 //
 //  Animation is driven by an NSView display link capped at the mode's frame rate, and only runs while the
-//  view is shown (not hidden, nor inside a hidden view) in a window that is on screen (occlusion-aware). Each
-//  frame's time is read in draw(_:), so
-//  cacheDisplay(in:to:) at two moments captures two different frames.
+//  view is shown (not hidden, nor inside a hidden view) in a window that is on screen (occlusion-aware). Behind another
+//  app the hero rests at its next finished drawing already, and goes on from there when Aere is in front.
+//  Each frame's time is read in draw(_:), so cacheDisplay(in:to:) at two moments captures two different frames.
 //
 
 import AppKit
@@ -35,6 +35,7 @@ final class AereBrowserMarkView: ScribbleDrawnView {
         didSet {
             guard mode != oldValue else { return }
             startTime = CACurrentMediaTime()
+            restTime = nil
             updateAnimationState()
             needsDisplay = true
         }
@@ -51,12 +52,24 @@ final class AereBrowserMarkView: ScribbleDrawnView {
         }
     }
 
-    private var startTime = CACurrentMediaTime()
+    /// When the mode started. Tests move it.
+    var startTime = CACurrentMediaTime()
     private var displayLink: CADisplayLink?
-    private var occlusionObserver: NSObjectProtocol?
+    private var observers: [NSObjectProtocol] = []
+    /// The hero's moment to stop, in seconds since `startTime`: after its rounds, or sooner behind another app.
+    private var restTime: Double?
+    /// When the mark was hidden or taken out of its window.
+    private var awaySince: Double?
+
+    /// Whether Aere is the app in front. Tests replace it; their host is always behind the person's apps.
+    static var isAppActive: () -> Bool = AereLaunchOptions.current.isXCTestHost ? { true } : { NSApp.isActive }
 
     /// Whether frames are currently changing over time.
     var isAnimating: Bool { mode != .still && !reduceMotion }
+    /// Whether the hero stands still on its finished drawing.
+    var isResting: Bool { restTime.map { elapsed >= $0 } ?? false }
+    /// Seconds since the mode started.
+    private var elapsed: Double { CACurrentMediaTime() - startTime }
     /// Whether a display link is currently scheduled (M7: tests check nothing ticks while idle).
     var hasDisplayLink: Bool { displayLink != nil }
 
@@ -83,7 +96,7 @@ final class AereBrowserMarkView: ScribbleDrawnView {
     deinit {
         MainActor.assumeIsolated {
             displayLink?.invalidate()
-            if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
+            observers.forEach { NotificationCenter.default.removeObserver($0) }
         }
     }
 
@@ -93,16 +106,21 @@ final class AereBrowserMarkView: ScribbleDrawnView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if let occlusionObserver {
-            NotificationCenter.default.removeObserver(occlusionObserver)
-            self.occlusionObserver = nil
-        }
+        observers.forEach { NotificationCenter.default.removeObserver($0) }
+        observers = []
         if let window {
-            occlusionObserver = NotificationCenter.default.addObserver(
-                forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.updateAnimationState() }
+            let changes: [(Notification.Name, AnyObject?)] = [
+                (NSWindow.didChangeOcclusionStateNotification, window),
+                (NSApplication.didBecomeActiveNotification, nil), (NSApplication.didResignActiveNotification, nil),
+            ]
+            observers = changes.map { name, object in
+                NotificationCenter.default.addObserver(forName: name, object: object, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.updateAnimationState() }
+                }
             }
+            cameBack()
+        } else {
+            wentAway()
         }
         updateAnimationState()
     }
@@ -112,17 +130,51 @@ final class AereBrowserMarkView: ScribbleDrawnView {
     // ancestor's change too.
     override func viewDidHide() {
         super.viewDidHide()
+        wentAway()
         updateAnimationState()
     }
 
     override func viewDidUnhide() {
         super.viewDidUnhide()
+        cameBack()
         updateAnimationState()
     }
 
+    private func wentAway() {
+        if awaySince == nil { awaySince = CACurrentMediaTime() }
+    }
+
+    /// The start page is one view per window, taken out or hidden while a tab shows: each time it comes back, it draws again.
+    /// A Space slide that lands only moves it to another place, within a moment: that goes on.
+    private func cameBack() {
+        let away = awaySince.map { CACurrentMediaTime() - $0 } ?? 0
+        awaySince = nil
+        guard isResting || away > 0.25 else { return }
+        startTime = CACurrentMediaTime()
+        restTime = nil
+    }
+
+    /// Decides when the hero rests, always on a finished drawing: after its rounds, or at the next one behind another app.
+    private func updateRest() {
+        guard mode == .hero, isAnimating else {
+            restTime = nil
+            return
+        }
+        guard Self.isAppActive() else {
+            restTime = min(restTime ?? Self.heroEnd, Self.heroRest(after: elapsed))
+            return
+        }
+        // In front again: the rounds that are left, from the drawing it rested on.
+        if let restTime, restTime < Self.heroEnd, isResting {
+            startTime = CACurrentMediaTime() - (restTime / Self.heroCycle).rounded() * Self.heroCycle
+        }
+        restTime = Self.heroEnd
+    }
+
     private func updateAnimationState() {
+        updateRest()
         let onScreen = window.map { $0.occlusionState.contains(.visible) || !$0.isVisible || isTestHost } ?? false
-        let shouldRun = isAnimating && window != nil && onScreen && !isHiddenOrHasHiddenAncestor
+        let shouldRun = isAnimating && !isResting && window != nil && onScreen && !isHiddenOrHasHiddenAncestor
         if shouldRun {
             if displayLink == nil {
                 let link = displayLink(target: self, selector: #selector(tick))
@@ -136,6 +188,8 @@ final class AereBrowserMarkView: ScribbleDrawnView {
             displayLink?.invalidate()
             displayLink = nil
         }
+        // A window covered halfway through the drawing comes back on the finished one.
+        if mode == .hero, !shouldRun { needsDisplay = true }
         setAccessibilityLabel(mode == .working ? "Loading" : "Aere Browser")
     }
 
@@ -145,6 +199,7 @@ final class AereBrowserMarkView: ScribbleDrawnView {
 
     @objc private func tick(_ link: CADisplayLink) {
         needsDisplay = true
+        if isResting { updateAnimationState() }
     }
 
     // MARK: Drawing
@@ -167,6 +222,20 @@ final class AereBrowserMarkView: ScribbleDrawnView {
         (0..<3).map { i in CGFloat(1 - amount * max(0, sin(p - Double(i) * 0.9))) }
     }
 
+    /// The hero's round in seconds. It starts at `heroFinished`: a new window opens on the finished mark (cursor home,
+    /// blinking), which fades and redraws a moment later, instead of an empty card waiting for the pen.
+    static let heroCycle = 8.4
+    private static let heroFinished = 6.5, heroFade = 7.1
+    /// Two rounds, then it rests (Sanskar's choice, 2026-12-25).
+    static let heroEnd = 2 * heroCycle
+
+    /// The first moment from `t` (seconds since the hero started) on which the drawing stands finished.
+    static func heroRest(after t: Double) -> Double {
+        let local = (t + heroFinished).truncatingRemainder(dividingBy: heroCycle)
+        guard local < heroFinished || local >= heroFade else { return t }
+        return t + (heroFinished - local + heroCycle).truncatingRemainder(dividingBy: heroCycle)
+    }
+
     /// The frame to draw at `time` seconds since the mode started.
     static func frame(mode: Mode, time t: Double, reduceMotion: Bool) -> Frame {
         var f = Frame()
@@ -178,10 +247,7 @@ final class AereBrowserMarkView: ScribbleDrawnView {
             f.loopScale = ripple(t * 2 * .pi / 1.1, amount: 0.45)
             f.cursorTravel = CGFloat(0.5 - 0.5 * cos(t * 2 * .pi / 2.2))
         case .hero:
-            // Start 6.5 s into the loop: a new window opens on the finished mark (cursor home, blinking),
-            // which fades and redraws a moment later, instead of an empty card waiting for the pen.
-            let cycle = 8.4
-            let local = (t + 6.5).truncatingRemainder(dividingBy: cycle)
+            let local = (t + heroFinished).truncatingRemainder(dividingBy: heroCycle)
             f.drawn = CGFloat(ScribbleEase.easeOut(ScribbleEase.linear(local, 0.3, 1.9)))
             if local > 2.3 && local < 2.9 { f.boil = Int(local * 8) % 3 }
             // Types across the page, then returns home.
@@ -191,17 +257,19 @@ final class AereBrowserMarkView: ScribbleDrawnView {
             if local > 4.6 && local < 5.8 {
                 f.loopScale = ripple((local - 4.6) / 1.2 * 2 * .pi, amount: 0.4)
             }
-            f.opacity = CGFloat(1 - ScribbleEase.segment(local, 7.1, 0.6))
+            f.opacity = CGFloat(1 - ScribbleEase.segment(local, heroFade, 0.6))
             let typing = local > 2.2 && local < 4.6
-            f.cursorOn = local > 2.2 && (typing || Int(t / 0.53) % 2 == 0)
+            f.cursorOn = local > 2.2 && (typing || Int(local / 0.53) % 2 == 0)
         }
         return f
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let time = CACurrentMediaTime() - startTime
-        let frame = Self.frame(mode: mode, time: time, reduceMotion: reduceMotion)
+        let resting = isResting
+        var frame = Self.frame(mode: mode, time: resting ? restTime ?? elapsed : elapsed, reduceMotion: reduceMotion)
+        // The cursor may be between two blinks where the hero stops.
+        if resting { frame.cursorOn = true }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         Self.draw(frame: frame, in: ctx, rect: bounds, dark: dark, showsShadow: showsShadow)
     }

@@ -1745,6 +1745,73 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(EarlierChats.has(new))
     }
 
+    /// (iPhone, 2026-12-25) The agent of a chat that sleeps is signed out: the phone reads Aere's copy, and another agent goes on from it.
+    func testThePhoneReadsAeresCopyOfAChatItsAgentCannotOpen() async throws {
+        let records = FileManager.default.temporaryDirectory.appendingPathComponent("copy-phone-\(UUID().uuidString)", isDirectory: true)
+        EarlierChats.resetForTests()
+        EarlierChats.folderOverride = records.appendingPathComponent("Earlier Chats", isDirectory: true)
+        ChatCopies.resetForTests()
+        ChatCopies.folderOverride = records.appendingPathComponent("Chat Copies", isDirectory: true)
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                EarlierChats.resetForTests()
+                EarlierChats.folderOverride = nil
+                ChatCopies.resetForTests()
+                ChatCopies.folderOverride = nil
+            }
+            try? FileManager.default.removeItem(at: records)
+        }
+        let (rig, controller, _, _, _, _) = try await machinesRig(hasCodex: true)
+        var trip = AgentPaneLastChat(kind: .claude, sessionID: "old-trip", cwd: nil, title: "A weekend in Porto")
+        trip.profileID = controller.currentSpace.profileID
+        trip.savedAt = Date(timeIntervalSinceNow: -86_400)
+        AgentPaneRecentChats.record(trip)
+        ChatCopies.save(ChatCopy(entries: [.init(type: "user", text: "Two days in Porto"), .init(type: "agent", text: "Start in Ribeira."),
+                                           .init(type: "agent", text: "![The river](aere-media:river.png)")]),
+                        of: trip.wireKey, profile: controller.currentSpace.profileID)
+        let kept = AgentPaneMediaDesk.folder(of: trip.wireKey)
+        try FileManager.default.createDirectory(at: kept, withIntermediateDirectories: true)
+        for name in ["river.png", "other.png"] { try FakePaneChatClient.samplePicture.write(to: kept.appendingPathComponent(name)) }
+        addTeardownBlock { try? FileManager.default.removeItem(at: kept) }
+        rig.launcher.startErrorsByKind[.claude] = .notSignedIn("Please run /login")
+        let phone = try await allowedPhone()
+        func now(_ id: UUID) -> RemoteChat? {
+            phone.events.reduce(nil) { chat, event in
+                if case .chat(let new) = event, new.id == id { return new }
+                guard case .changed(let change) = event, change.chat == id, var next = chat else { return chat }
+                next.apply(change)
+                return next
+            }
+        }
+        func live(_ id: UUID) -> AgentPaneChat? { ProjectSpaces.allChats.first { $0.projectKey == id } }
+        phone.ask(.watch(chat: trip.wireKey, have: nil, most: 40))
+        _ = await waitUntil(timeout: 8) { now(trip.wireKey)?.entries.contains { $0.text == "Start in Ribeira." } == true }
+        XCTAssertEqual(now(trip.wireKey)?.entries.map(\.kind), ["user", "agent", "agent", "notice"])
+        XCTAssertTrue(now(trip.wireKey)?.entries.last?.text.contains("isn't signed in") == true)
+        XCTAssertNil(live(trip.wireKey), "nothing stays open here for it")
+        // Its answers' pictures are there too, and nothing else is.
+        func media(_ name: String) async -> RemoteMedia? {
+            phone.ask(.media(id: name, chat: trip.wireKey, RemoteMediaAsk("aere-media:\(name)", press: nil, part: .init(of: .small))))
+            func answer() -> RemoteMedia? { phone.events.lazy.compactMap { if case .media(name, let media) = $0 { media } else { nil } }.first }
+            _ = await waitUntil(timeout: 10, pollIntervalMilliseconds: 20) { answer() != nil }
+            return answer()
+        }
+        let river = await media("river.png"), other = await media("other.png")
+        XCTAssertEqual(river?.state, .here)
+        XCTAssertNotNil(river?.part.flatMap { NSImage(data: $0.data) })
+        XCTAssertEqual(other?.state, .missing)
+
+        let new = UUID()
+        phone.ask(.newChat(id: "n1", chat: new, folder: nil, agent: "codex", text: "And with rain?", setup: RemoteChatSetup(goesOnFrom: trip.wireKey)))
+        _ = await waitUntil(timeout: 12) { phone.answer(to: "n1") != nil }
+        XCTAssertEqual(phone.answer(to: "n1"), .some(nil))
+        _ = await waitUntil(timeout: 8) { (live(new)?.entries.count ?? 0) >= 2 }
+        let note = live(new)?.entries.first.flatMap { entry -> String? in if case .user(let text, _) = entry.kind { text } else { nil } } ?? ""
+        XCTAssertTrue(note.contains("Two days in Porto"), note)
+        XCTAssertTrue(EarlierChats.hasWords(new))
+        XCTAssertNil(live(trip.wireKey), "it sleeps again")
+    }
+
     /// (iPhone, 2026-12-25) The notes chats outside projects share, read and changed from the phone. Never anything beside them.
     func testThePhoneReadsAndChangesTheNotes() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("notes-phone-\(UUID().uuidString)", isDirectory: true)
@@ -1874,6 +1941,69 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(panes.chats.count, before)
         XCTAssertTrue(AgentPaneRecentChats.load().contains { $0.sessionID == "old-broken" }, "it isn't forgotten")
         XCTAssertEqual(AgentPaneLastAgent.load(), .claude)
+    }
+
+    /// (iPhone, 2026-12-25) OpenCode starts with the keys saved in Aere, and reading one asks for Touch ID on this Mac. A look from a phone
+    /// doesn't start it then; a message does.
+    func testALookFromThePhoneNeverAsksForTouchID() async throws {
+        let records = FileManager.default.temporaryDirectory.appendingPathComponent("earlier-key-\(UUID().uuidString)", isDirectory: true)
+        EarlierChats.resetForTests()
+        EarlierChats.folderOverride = records
+        addTeardownBlock {
+            MainActor.assumeIsolated { EarlierChats.resetForTests(); EarlierChats.folderOverride = nil }
+            try? FileManager.default.removeItem(at: records)
+        }
+        let (rig, controller, _, _, _, _) = try await machinesRig()
+        let panes = controller.agentPaneController, profile = controller.currentSpace.profileID
+        rig.launcher.historyByKind[.opencode] = ["old", "older", "oldest"].map { AgentChatSessionSummary(id: $0, title: "", cwd: nil, updatedAt: nil) }
+        rig.launcher.replay["old"] = [("Water the ferns", "Done")]
+        rig.launcher.replay["older"] = [("Feed the cat", "Fed")]
+        rig.launcher.replay["oldest"] = [("Two days in Porto", "Start in Ribeira.")]
+        rig.launcher.choiceList = rig.launcher.choiceList.filter { $0.kind != .opencode }
+            + [AgentPaneAgentChoice(kind: .opencode, displayName: "OpenCode", isAvailable: true, unavailableReason: nil, models: [])]
+        panes.forgetChoicesForTests()
+        _ = await panes.findAgents(within: 5)
+        AgentCredentials.shared.resetForTests()
+        addTeardownBlock { @MainActor in AgentCredentials.shared.resetForTests() }
+        func save(_ secret: String, expires: Date?) async {
+            let isSaved = await AgentCredentials.shared.store.save(AgentCredential(secret: secret, expiresAt: expires), provider: .openrouter, account: AgentAccountCatalog.keyAccounts(for: .openrouter)[0], profileID: profile)
+            XCTAssertTrue(isSaved)
+        }
+        func chat(_ session: String) -> UUID {
+            var old = AgentPaneLastChat(kind: .opencode, sessionID: session, cwd: nil, title: session)
+            old.profileID = profile
+            old.savedAt = Date(timeIntervalSinceNow: -86_400)
+            AgentPaneRecentChats.record(old)
+            return old.wireKey
+        }
+        let key = chat("old"), older = chat("older"), oldest = chat("oldest"), phone = try await allowedPhone()
+
+        // A key that has expired isn't read.
+        await save("sk-test-0000", expires: Date(timeIntervalSinceNow: -60))
+        phone.ask(.watch(chat: older, have: nil, most: 10))
+        _ = await waitUntil(timeout: 8) { phone.chatNow?.entries.contains { $0.text.contains("Fed") } == true }
+        XCTAssertEqual(phone.chatNow?.entries.contains { $0.text.contains("Fed") }, true, "a look opens it")
+        phone.ask(.unwatch(chat: older))
+
+        await save("sk-test-1234", expires: nil)
+        let before = rig.launcher.clients.count
+        phone.ask(.watch(chat: key, have: nil, most: 10))
+        _ = await waitUntil(timeout: 8) { phone.chatNow?.entries.first?.text.contains("Touch ID") == true }
+        XCTAssertEqual(phone.chatNow?.entries.first?.text.contains("Touch ID"), true, phone.chatNow?.entries.first?.text ?? "nothing")
+        XCTAssertEqual(rig.launcher.clients.count, before, "its agent wasn't started")
+
+        phone.ask(.send(id: "go", project: RemoteWire.noProject, chat: key, text: "And the roses"))
+        _ = await waitUntil(timeout: 8) { phone.chatNow?.entries.contains { $0.text.contains("You said: And the roses") } == true }
+        XCTAssertEqual(phone.answer(to: "go"), .some(nil))
+        XCTAssertEqual(rig.launcher.clients.count, before + 1)
+        XCTAssertEqual(rig.launcher.profiles.last, profile)
+
+        // So does one that goes on from it with another agent, also right after a look.
+        phone.ask(.watch(chat: oldest, have: nil, most: 10))
+        _ = await waitUntil(timeout: 8) { phone.chatNow?.id == oldest && phone.chatNow?.entries.first?.text.contains("Touch ID") == true }
+        phone.ask(.newChat(id: "on", chat: UUID(), folder: nil, agent: "claude", text: "And with rain?", setup: RemoteChatSetup(goesOnFrom: oldest)))
+        _ = await waitUntil(timeout: 12) { phone.answer(to: "on") != nil }
+        XCTAssertEqual(phone.answer(to: "on"), .some(nil))
     }
 
     /// (iPhone, 2026-12-25) Model, mode, thinking and folder are picked on the phone: the agent's own lists, and never the mode that asks nobody.
