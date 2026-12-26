@@ -457,8 +457,7 @@ extension AppModel {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             try data.write(to: file)
         } catch { return false }
-        share([file]) { try? FileManager.default.removeItem(at: folder) }
-        return true
+        return share([file]) { try? FileManager.default.removeItem(at: folder) }
     }
 
     /// The app was ended while one was shared, or iOS never said that the sheet was gone.
@@ -467,11 +466,14 @@ extension AppModel {
         for folder in all where folder.lastPathComponent.hasPrefix("shared-") { try? files.removeItem(at: folder) }
     }
 
-    private func share(_ items: [Any], done: @escaping () -> Void = {}) {
+    @discardableResult
+    private func share(_ items: [Any], done: @escaping () -> Void = {}) -> Bool {
         let window = UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
-        guard let root = window?.rootViewController else { return done() }
         // (Over an alert or another sheet it would never come.)
-        guard root.presentedViewController?.isBeingDismissed != false else { return done() }
+        guard let root = window?.rootViewController, root.presentedViewController == nil else {
+            done()
+            return false
+        }
         let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
         sheet.completionWithItemsHandler = { _, _, _, _ in done() }
         sheet.popoverPresentationController?.sourceView = root.view
@@ -479,5 +481,6 @@ extension AppModel {
         let from = held?.finger ?? CGPoint(x: root.view.bounds.midX, y: root.view.bounds.midY)
         sheet.popoverPresentationController?.sourceRect = CGRect(origin: from, size: CGSize(width: 1, height: 1))
         root.present(sheet, animated: true)
+        return true
     }
 }

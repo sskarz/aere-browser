@@ -435,7 +435,7 @@ private struct WriteBox: View {
             guard isWriting else { return }
             // From the box beside it: the keyboard stays, and they have a motion of their own.
             let stays = setup == .commands ? setup : nil
-            if app.setup == .commands { app.setup = nil }
+            app.leaveCommands()
             if keyboard > 0, app.writer != nil, !isMine { withAnimation(Feel.quiet.moving(isCalm)) { (app.writer, setup) = (own, stays) } } else { (app.writer, setup) = (own, stays) }
         }
         // (It is gone for a moment while the phone is turned.)

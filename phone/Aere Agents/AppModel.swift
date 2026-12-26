@@ -9,6 +9,7 @@ import AerePhoneKit
 import Foundation
 import Network
 import Observation
+import SwiftUI
 import UIKit
 
 /// What is always one press away (`TabMarks`). Each keeps the pages that were opened from it.
@@ -524,6 +525,9 @@ final class AppModel {
         if setup != .commands { setup = nil }
         if box == .new { coach.did("write") }
     }
+
+    /// The keyboard went to a box beside the one that a "/" was typed in: it stays up.
+    func leaveCommands() { if setup == .commands { setupNow = nil } }
 
     /// How many show each box: for a moment two, when the phone is unfolded.
     @ObservationIgnored private var boxes: [MessageBox: Int] = [:]

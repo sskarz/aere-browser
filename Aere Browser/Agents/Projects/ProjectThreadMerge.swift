@@ -111,14 +111,16 @@ enum ProjectThreadMerge {
         let limit = 8 * 1_024 * 1_024
         guard let merged = await gitStatus(["merge-tree", "--write-tree", "--no-messages", ours, theirs], in: root), merged.status == 0,
               let tree = merged.output.split(separator: "\n").first,
-              let changes = await gitStatus(["diff", "--name-status", "--no-renames", "--diff-filter=AD", "-z", ours, String(tree)], in: root, limit: limit),
+              let changes = await gitStatus(["diff", "--name-status", "--no-renames", "--diff-filter=ADT", "-z", ours, String(tree), "--"], in: root, limit: limit),
               changes.status == 0, changes.output.utf8.count < limit else { return nil }
-        // "A", its path, "D", its path. (The disk takes "Readme" and "README" for one.)
+        // "A", its path, "D", its path. (Most disks take "Readme" and "README" for one.)
+        let hasCases = (try? root.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]))?.volumeSupportsCaseSensitiveNames == true
         let parts = changes.output.split(separator: "\0").map(String.init), pairs = stride(from: 0, to: parts.count - 1, by: 2).map { (parts[$0], parts[$0 + 1]) }
-        @Sendable func plain(_ path: String) -> String { path.precomposedStringWithCanonicalMapping.lowercased() }
+        @Sendable func plain(_ path: String) -> String { hasCases ? path : path.precomposedStringWithCanonicalMapping.lowercased() }
         let goes = Set(pairs.filter { $0.0 == "D" }.map { plain($0.1) })
         return await Task.detached(priority: .userInitiated) {
-            for (_, path) in pairs.filter({ $0.0 == "A" }) {
+            // "T": a file that becomes a link, which is git's own, or another project in a folder that becomes a file.
+            for (kind, path) in pairs where kind != "D" {
                 // The file itself, or one where a folder of it has to be.
                 var at = ""
                 let steps = path.split(separator: "/")
@@ -128,7 +130,7 @@ enum ProjectThreadMerge {
                     guard lstat(root.path + "/" + at, &info) == 0 else { break }
                     let isFolder = info.st_mode & S_IFMT == S_IFDIR
                     if !isFolder {
-                        if !goes.contains(plain(at)) { return at }
+                        if kind == "A", !goes.contains(plain(at)) { return at }
                         break
                     }
                     guard index == steps.count - 1 else { continue }
