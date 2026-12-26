@@ -51,7 +51,10 @@ struct ReaderScreen: View {
                 .padding(clear)
                 .frame(maxWidth: .infinity)
             }
-            .onScrollPhaseChange { _, phase in isTouched = phase == .interacting || phase == .decelerating }
+            .onScrollPhaseChange { _, phase in
+                isTouched = phase == .interacting || phase == .decelerating
+                if phase == .interacting { model.touched(page) }
+            }
             .onScrollGeometryChange(for: Way.self) { Way(offset: $0.contentOffset.y + $0.contentInsets.top, end: $0.contentSize.height + $0.contentInsets.top + $0.contentInsets.bottom - $0.containerSize.height) } action: { _, way in
                 page.readerMoved(to: way.offset, end: way.end, isTouched: isTouched)
             }
