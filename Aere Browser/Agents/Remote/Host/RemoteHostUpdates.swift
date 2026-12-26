@@ -35,14 +35,25 @@ final class RemoteHostUpdates {
     static let notThatOne = "That update isn\u{2019}t the newest any more."
     static let isUpdating = "Aere is updating there."
     static let hasASheet = "Something open on that Mac has to be closed there first."
+    static let calledOff = "The update was called off there."
     static let didNotQuit = "Aere stayed open there. Something on that Mac may be waiting for an answer."
 
     private var wish: Wish?
     private var problem: String?
     /// A page wouldn't come back as it is. Known only once one was asked.
     private var pageHolds = false
-    /// The phone's press was answered, and Aere restarts in a moment. `isRestarting`: Sparkle has been told.
-    private var isLeaving = false, isRestarting = false
+    private enum Leaving {
+        case no
+        /// The phone's press was answered, and Aere restarts in a moment.
+        case soon
+        /// Sparkle has been told to restart.
+        case now
+    }
+
+    private var leaving = Leaving.no
+    var isLeaving: Bool { leaving != .no }
+    /// "Now" asks the pages: when they last had nothing to lose, and whether they are being asked again.
+    private var pagesAskedAt: TimeInterval?, isAskingPages = false
     private var held: [(connection: RemoteHostConnection, request: RemoteRequest)] = []
     private var timer: Timer?
     private var sayPending = false
@@ -79,7 +90,7 @@ final class RemoteHostUpdates {
         case .downloading(let done): 0.05 + 0.6 * (done ?? 0)
         case .preparing(let done): 0.65 + 0.15 * (done ?? 0)
         case .installing: 0.85
-        default: isLeaving ? 0.8 : nil
+        default: leaving == .no ? nil : 0.8
         }
     }
 
@@ -100,12 +111,18 @@ final class RemoteHostUpdates {
 
     /// Something about the update, or what stands in its way, changed.
     func changed() {
-        if wish != nil, center.newer == nil { drop() }
-        if isRestarting, center.phase == .hidden || center.phase == .ready {
-            // Called off at the Mac.
-            if case .now = wish { drop() }
-            stays()
+        // The restart ended without a word: called off at the Mac, or something failed there.
+        let cameToNothing = leaving == .now && center.phase != .installing
+        if center.newer == nil || cameToNothing {
+            switch wish {
+            case .now:
+                drop()
+                problem = Self.calledOff
+            case .whenDone where center.newer == nil: drop()
+            default: break
+            }
         }
+        if cameToNothing { stays() }
         guard !sayPending, wish != nil || RemoteHost.shared.connections.contains(where: \.isPhone) else { return }
         sayPending = true
         // (The card passes through several states at once.)
@@ -165,6 +182,7 @@ final class RemoteHostUpdates {
                 if let problem = self.problem(with: build) { return problem.words }
                 if let problem = whatCame(besides: stopping, others) { return problem }
             }
+            pagesAskedAt = ProcessInfo.processInfo.systemUptime
             wish = .now(build: build, stopping: stopping, others: others)
             return nil
         }
@@ -172,7 +190,7 @@ final class RemoteHostUpdates {
 
     /// `words` nil: nothing is left to do. Itself nil: it is the one that is offered.
     private func problem(with build: String) -> (words: String?, Void)? {
-        if build == Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String || progress != nil { return (nil, ()) }
+        if build == Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String || center.phase == .installing || leaving != .no { return (nil, ()) }
         return center.newer?.build == build ? nil : (Self.notThatOne, ())
     }
 
@@ -196,7 +214,7 @@ final class RemoteHostUpdates {
                 continuation.resume(returning: mayGo)
             }
             // A page that hangs never answers. The phone waits for this one's.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { MainActor.assumeIsolated { end(false) } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + QuietUpdate.answerTime(of: tabs)) { MainActor.assumeIsolated { end(false) } }
             QuietUpdate.pagesMayGo(tabs) { end($0) }
         }
     }
@@ -219,43 +237,70 @@ final class RemoteHostUpdates {
     }
 
     private func step() {
-        guard let wish, !isLeaving else { return }
+        guard let wish, leaving == .no, !isAskingPages else { return }
         // Another came out while this one waited: that one the person hasn't seen.
         guard center.newer?.build == wish.build else { return drop() }
         if center.phase == .available { return center.downloadOffered() }
         guard center.canInstallWaiting else { return }
         switch wish {
-        case .whenDone: QuietUpdate.shared.attempt(asked: true)
+        case .whenDone(let build):
+            QuietUpdate.shared.attempt(asked: true) {
+                if case .whenDone(build: build) = self.wish { true } else { false }
+            }
         case .now(let build, let stopping, let others):
             // It had to be downloaded first, and more has begun: then it waits for that.
             guard whatCame(besides: stopping, others) == nil else {
                 self.wish = .whenDone(build: build)
                 return follow()
             }
-            isLeaving = true
+            let leavesPages = others.contains(RemoteUpdate.Other.page.rawValue)
+            // Somebody may have typed in one while it was downloaded.
+            if !leavesPages, pagesAskedAt.map({ ProcessInfo.processInfo.systemUptime - $0 > 5 }) ?? true { return askPagesAgain(for: build) }
+            pageHolds = false
+            leaving = .soon
             // The answer to the press goes out first.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                 MainActor.assumeIsolated {
-                    guard self.isLeaving else { return }
+                    // (Pressed at the Mac meanwhile.)
+                    guard self.leaving == .soon else { return }
                     guard self.center.canInstallWaiting else {
                         self.drop()
                         return self.stays()
                     }
-                    QuietUpdate.shared.install(leavesPages: others.contains(RemoteUpdate.Other.page.rawValue))
+                    QuietUpdate.shared.install(pagesGet: leavesPages ? .leave : .stay)
+                    // A downloaded one that Sparkle has to open first: Aere works on until then.
+                    if self.leaving == .soon { self.stays() }
                 }
             }
         }
     }
 
+    private func askPagesAgain(for build: String) {
+        isAskingPages = true
+        Task {
+            let mayGo = await pagesMayGo()
+            isAskingPages = false
+            guard case .now(build: build, stopping: _, others: _) = wish else { return changed() }
+            if mayGo { pagesAskedAt = ProcessInfo.processInfo.systemUptime } else {
+                wish = .whenDone(build: build)
+                pageHolds = true
+                follow()
+            }
+            changed()
+        }
+    }
+
     /// Sparkle was told, whoever pressed.
-    func restarts() { (isLeaving, isRestarting) = (true, true) }
+    func restarts() { leaving = .now }
 
     /// Sparkle or a page kept Aere open.
     func didntRestart() {
         // One that waits goes on waiting.
         if case .now = wish {
+            let page = pageHolds
             drop()
-            problem = Self.didNotQuit
+            pageHolds = page
+            problem = page ? Self.changedMeanwhile : Self.didNotQuit
         }
         stays()
     }
@@ -270,22 +315,26 @@ final class RemoteHostUpdates {
 
     /// `QuietUpdate`: a page has something that wouldn't come back.
     func wasHeldUp() {
-        guard case .whenDone = wish else { return }
+        guard wish != nil else { return }
         pageHolds = true
         changed()
     }
 
-    private func stays() {
-        (isLeaving, isRestarting) = (false, false)
+    /// Aere doesn't restart, or nobody knows when: a page asks somebody at the Mac.
+    func stays() {
+        leaving = .no
         let held = held
         self.held = []
-        for one in held { one.connection.take(one.request) }
+        for one in held {
+            guard let device = one.connection.device, RemoteHost.shared.isStillAllowed(device) else { continue }
+            one.connection.take(one.request)
+        }
         changed()
     }
 
     /// True: kept until it is certain that Aere stays. If it doesn't, whoever sent it sends it again to the next one.
     func holds(_ request: RemoteRequest, from connection: RemoteHostConnection) -> Bool {
-        guard isLeaving, request.pressID != nil else { return false }
+        guard leaving != .no, request.pressID != nil else { return false }
         if case .update = request { return false }
         held.append((connection, request))
         return true
@@ -293,6 +342,6 @@ final class RemoteHostUpdates {
 
     func resetForTests() {
         drop()
-        (problem, isLeaving, isRestarting, held, speaksInTests) = (nil, false, false, [], false)
+        (problem, leaving, held, speaksInTests, pagesAskedAt, isAskingPages) = (nil, .no, [], false, nil, false)
     }
 }

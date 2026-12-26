@@ -18,8 +18,8 @@ final class RemoteHostUpdatesUnitTests: AereUnitTestCase {
 
     private func updates(_ world: World) -> RemoteHostAgentUpdates {
         let wasOn = AereSettings.shared.agentsEnabled
-        AereSettings.shared.agentsEnabled = true
-        addTeardownBlock { @MainActor in AereSettings.shared.agentsEnabled = wasOn }
+        AereSettings.shared.setAgentsEnabled(true)
+        addTeardownBlock { @MainActor in AereSettings.shared.setAgentsEnabled(wasOn) }
         let updates = RemoteHostAgentUpdates { world.changes += 1 }
         updates.installed = { world.installed[$0] }
         updates.newest = { world.asked += 1; return world.newest[$0] }
@@ -73,6 +73,71 @@ final class RemoteHostUpdatesUnitTests: AereUnitTestCase {
         XCTAssertEqual(RemoteHostAgentUpdates.newest(in: Data(#"{"tag_name":"v2.6.4","draft":false}"#.utf8)), "2.6.4")
         XCTAssertNil(RemoteHostAgentUpdates.newest(in: Data(#"{"message":"rate limit"}"#.utf8)))
         XCTAssertNil(RemoteHostAgentUpdates.newest(in: Data("<html>".utf8)))
+    }
+
+    private func rig() -> (AereUpdateCenter, RemoteHostUpdates, AereUpdateCenter.Offer) {
+        let center = AereUpdateCenter.shared, updates = RemoteHostUpdates.shared
+        center.resetForTests()
+        updates.resetForTests()
+        updates.speaksInTests = true
+        addTeardownBlock { @MainActor in
+            QuietUpdate.shared.wasRefused()
+            center.resetForTests()
+            updates.resetForTests()
+            [AereUpdateCenter.lastOfferKey, QuietUpdate.lastKey].forEach { AereSettings.shared.defaults.removeObject(forKey: $0) }
+        }
+        return (center, updates, .preview)
+    }
+
+    /// Bug class: messages from every phone held for good, because a restart that never came was never called off.
+    func testARestartThatComesToNothingLetsGoOfWhatWasHeld() async {
+        let (center, updates, offer) = rig()
+        // One that Sparkle has to open first: somebody has to type a password at the Mac, and closes that.
+        var choices: [AereUpdateCenter.Choice] = []
+        center.showFound(offer, downloaded: true, userInitiated: false, informationOnly: false) { choices.append($0) }
+        let answer = await updates.take(.now(build: offer.build, stopping: [], others: []))
+        XCTAssertNil(answer)
+        _ = await waitUntil(timeout: 5) { !choices.isEmpty }
+        XCTAssertEqual(choices, [.install])
+        XCTAssertFalse(updates.isLeaving, "Aere works on until it is opened")
+        XCTAssertNotNil(updates.now()?.progress)
+        center.dismissInstallation()
+        _ = await waitUntil(timeout: 5) { updates.now()?.problem != nil }
+        XCTAssertEqual(updates.now()?.problem, RemoteHostUpdates.calledOff)
+        XCTAssertNil(updates.now()?.progress)
+
+        // Pressed at the Mac, and it fails: the card with the reason stays there, unread.
+        center.resetForTests()
+        center.showReadyOnQuit(offer) {}
+        center.primary()
+        XCTAssertTrue(updates.isLeaving)
+        center.showFailure(NSError(domain: "SUSparkleErrorDomain", code: 4005)) {}
+        XCTAssertFalse(updates.isLeaving)
+
+        // From a phone, and it fails: the phone hears why.
+        center.resetForTests()
+        var restarts = 0
+        center.showReadyOnQuit(offer) { restarts += 1 }
+        _ = await updates.take(.now(build: offer.build, stopping: [], others: []))
+        _ = await waitUntil(timeout: 5) { restarts == 1 }
+        XCTAssertTrue(updates.isLeaving)
+        center.showFailure(NSError(domain: "SUSparkleErrorDomain", code: 4005, userInfo: [NSLocalizedDescriptionKey: "No room"])) {}
+        XCTAssertFalse(updates.isLeaving)
+        XCTAssertEqual(updates.now()?.problem, "No room")
+    }
+
+    func testNowDownloadsItFirstAndThenRestartsOnce() async {
+        let (center, updates, offer) = rig()
+        var choices: [AereUpdateCenter.Choice] = [], restarts = 0
+        center.showFound(offer, downloaded: false, userInitiated: false, informationOnly: false) { choices.append($0) }
+        _ = await updates.take(.now(build: offer.build, stopping: [], others: []))
+        _ = await waitUntil(timeout: 5) { !choices.isEmpty }
+        XCTAssertEqual(choices, [.install])
+        XCTAssertFalse(updates.isLeaving, "it only downloads")
+        center.showReadyOnQuit(offer) { restarts += 1 }
+        _ = await waitUntil(timeout: 5) { restarts > 0 }
+        XCTAssertEqual(restarts, 1)
+        XCTAssertTrue(updates.isLeaving)
     }
 
     /// The update center knows what the version it became was called; a build itself doesn't.

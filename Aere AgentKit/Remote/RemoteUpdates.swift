@@ -49,7 +49,7 @@ nonisolated public struct RemoteUpdate: Codable, Equatable, Sendable {
         public var id: String
         public var name: String
         public var version: String
-        /// Nil: it is the newest now.
+        /// Nil: it was updated, or nothing more can be done from here.
         public var newer: String?
         public var isUpdating: Bool?
         public var problem: String?

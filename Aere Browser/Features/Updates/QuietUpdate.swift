@@ -94,6 +94,8 @@ final class QuietUpdate {
     private var isAsking = false
     /// Counts the times the pages were asked: a late answer changes nothing.
     private var asked = 0
+    /// Counts the restarts begun here.
+    private var installs = 0
     private var app: AereAppController { .shared }
     private var defaults: UserDefaults { AereSettings.shared.defaults }
 
@@ -141,28 +143,31 @@ final class QuietUpdate {
         attempt(asked: false)
     }
 
-    /// Restarts if nothing is in the way.
-    func attempt(asked isWanted: Bool) {
-        guard isReady, !isAsking, Self.obstacle(look(), asked: isWanted) == nil else { return }
+    /// How long the pages may take to answer.
+    static func answerTime(of tabs: [WebKitTab]) -> TimeInterval { 10 + Double(tabs.count) / 2 }
+
+    /// Restarts if nothing is in the way. `asked`: a phone did, and still does (`isWanted`).
+    func attempt(asked byPhone: Bool, while isWanted: @escaping @MainActor () -> Bool = { true }) {
+        guard isReady, !isAsking, Self.obstacle(look(), asked: byPhone) == nil else { return }
         isAsking = true
         asked += 1
         let ask = asked, tabs = LeavePageGate.tabsThatMayAsk(app.engine.openTabs)
         // A page that hangs never answers.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 10 + Double(tabs.count) / 2) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.answerTime(of: tabs)) {
             MainActor.assumeIsolated {
                 guard self.isAsking, self.asked == ask else { return }
                 self.asked += 1
                 self.isAsking = false
-                self.wasRefused()
+                self.pageHeldItUp()
             }
         }
         Self.pagesMayGo(tabs) { [weak self] mayGo in
             guard let self, self.asked == ask else { return }
             self.isAsking = false
             // The pages took a moment: somebody may be back.
-            guard self.isReady, Self.obstacle(self.look(), asked: isWanted) == nil else { return }
-            guard mayGo else { return self.wasRefused() }
-            self.install()
+            guard isWanted(), self.isReady, Self.obstacle(self.look(), asked: byPhone) == nil else { return }
+            guard mayGo else { return self.pageHeldItUp() }
+            self.install(pagesGet: byPhone ? .stay : nil)
         }
     }
 
@@ -181,7 +186,7 @@ final class QuietUpdate {
         return Look(nobodyIsHere: nobodyIsHere, isTouched: !KeepWorking.shared.isAway && !Self.isUntouched(for: Self.askedUntouched),
                     passingWindows: windows.contains(where: \.isIncognito) || !app.littleArcControllers.isEmpty || !WebAppCenter.shared.windows.isEmpty
                         || !AppSignInCenter.shared.slips.isEmpty,
-                    sheets: NSApp.modalWindow != nil || app.onboarding != nil || windows.contains { $0.rootView.overlay != nil }
+                    sheets: NSApp.modalWindow != nil || app.isAskingPagesBeforeQuitting || app.onboarding != nil || windows.contains { $0.rootView.overlay != nil }
                         || NSApp.windows.contains { $0.attachedSheet != nil || Self.isTypedIn($0) },
                     listening: ListenToPage.shared.speakingTabID != nil && ListenToPage.shared.status != .paused,
                     // (An agent that is being updated would be left half there.)
@@ -228,22 +233,33 @@ final class QuietUpdate {
 
     // MARK: Installing
 
-    /// `leavesPages`: the person was told on the phone that what is typed in a page goes.
-    func install(leavesPages: Bool = false) {
+    /// `pagesGet`: from a phone, what a page gets that would ask. Leave: the person was told there that what is typed in it goes.
+    func install(pagesGet answer: LeaveAnswer? = nil) {
         quietLog.notice("installing an update while nobody is here")
         defaults.set(Date(), forKey: Self.lastKey)
-        LeavePageGate.answersForPerson = { leavesPages ? .leave : QuietUpdate.shared.nobodyIsHere ? .stay : nil }
+        LeavePageGate.answersForPerson = {
+            guard let answer else { return QuietUpdate.shared.nobodyIsHere ? .stay : nil }
+            if !answer.mayGo { RemoteHostUpdates.shared.wasHeldUp() }
+            return answer
+        }
+        installs += 1
+        let install = installs
         AereUpdateCenter.shared.installWaiting()
         // Still here, whatever became of it: from now on a page asks the person again.
         DispatchQueue.main.asyncAfter(deadline: .now() + AereUpdateCenter.quitSeconds + 5) {
-            MainActor.assumeIsolated { if LeavePageGate.answersForPerson != nil { self.wasRefused() } }
+            MainActor.assumeIsolated { if self.installs == install, LeavePageGate.answersForPerson != nil { self.wasRefused() } }
         }
     }
 
-    /// The restart didn't happen (`AereUpdateCenter.quitWasRefused`), or a page wouldn't come back as it is.
+    /// A page wouldn't come back as it is.
+    private func pageHeldItUp() {
+        RemoteHostUpdates.shared.wasHeldUp()
+        wasRefused()
+    }
+
+    /// The restart didn't happen (`AereUpdateCenter.quitWasRefused`), or isn't tried.
     func wasRefused() {
         refusedAt = ProcessInfo.processInfo.systemUptime
-        RemoteHostUpdates.shared.wasHeldUp()
         guard LeavePageGate.answersForPerson != nil else { return }
         LeavePageGate.answersForPerson = nil
         defaults.removeObject(forKey: Self.lastKey)

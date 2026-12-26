@@ -40,7 +40,12 @@ final class RemoteHostAgentUpdates {
         lookedAt = now
         Task {
             for kind in Self.kinds {
-                guard let version = await installed(kind), let newest = await newest(kind) else { continue }
+                guard let version = await installed(kind) else { continue }
+                guard let newest = await newest(kind) else {
+                    // No line, say: again in five minutes.
+                    lookedAt = now - 3300
+                    continue
+                }
                 let id = kind.rawValue
                 guard outOfReach[id] != newest, !all.contains(where: { $0.id == id && $0.isUpdating == true }) else { continue }
                 all.removeAll { $0.id == id }
@@ -114,7 +119,7 @@ final class RemoteHostAgentUpdates {
 
     /// "codex-cli 0.180.0", "v2.6.4": the numbers. One that is only a try-out ("0.181.0-alpha.2") doesn't count.
     nonisolated static func version(in text: String) -> String? {
-        guard let match = text.firstMatch(of: /(?:^|[\sv])(\d{1,6}\.\d{1,6}\.\d{1,6})(?![\w.\-])/) else { return nil }
+        guard let match = text.firstMatch(of: /(?:^|\s)v?(\d{1,6}\.\d{1,6}\.\d{1,6})(?![\w.\-])/) else { return nil }
         return String(match.1)
     }
 }

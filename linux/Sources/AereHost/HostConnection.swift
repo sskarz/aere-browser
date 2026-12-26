@@ -140,7 +140,7 @@ final class HostConnection {
         // The person's own SSH let them in: there is no key to write down.
         case .register: return .init("A setup link can't be used for a Linux machine.")
         case .edit, .queue, .alerts, .tryAlert: return .init("That machine can't do that.")
-        case .watch, .unwatch, .seen, .stop, .folders, .projectSettings, .media, .artifact, .file, .usage, .notes, .note, .changeNote, .newChat, .option, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: return nil
+        case .watch, .unwatch, .seen, .stop, .folders, .projectSettings, .media, .artifact, .file, .usage, .notes, .note, .changeNote, .newChat, .option, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping, .update: return nil
         }
     }
 

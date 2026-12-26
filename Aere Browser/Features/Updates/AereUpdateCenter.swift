@@ -375,10 +375,10 @@ final class AereUpdateCenter {
         }
         // Sparkle looks for nothing until it is acknowledged.
         if beganByItself {
+            RemoteHostUpdates.shared.failed(Self.message(for: error))
             forgetWaiting()
             set(.hidden)
             QuietUpdate.shared.wasRefused()
-            RemoteHostUpdates.shared.failed(Self.message(for: error))
             return acknowledgement()
         }
         // (#2411) The network or the server can fail for a moment: a check somebody asked for tries once more by itself,
@@ -564,10 +564,18 @@ final class AereUpdateCenter {
     /// A window with a sheet refuses to quit without a word.
     private func watchRestart() {
         restarts += 1
-        let restart = restarts
+        watch(restarts)
+    }
+
+    private func watch(_ restart: Int) {
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.quitSeconds) { [weak self] in
             MainActor.assumeIsolated {
-                guard let self, self.restarts == restart, !AereAppController.shared.isAskingPagesBeforeQuitting else { return }
+                guard let self, self.restarts == restart, self.phase == .installing else { return }
+                // A page asks somebody at the Mac, for as long as that takes.
+                guard !AereAppController.shared.isAskingPagesBeforeQuitting else {
+                    RemoteHostUpdates.shared.stays()
+                    return self.watch(restart)
+                }
                 self.quitWasRefused()
             }
         }

@@ -147,6 +147,12 @@ extension WebKitTab {
     /// screen. `.leave`: the page may go (Leave, or a hung page timed out). False
     /// (and `completion` never called) when the tab isn't asking.
     func joinPendingLeaveQuestion(reveal: @escaping () -> Void, completion: @escaping @MainActor (LeaveAnswer) -> Void) -> Bool {
+        // (Update from the phone) The question stands there already, and nobody comes to answer it.
+        let isShown = pendingCloseRequest?.askedPerson ?? (!isClosed && state.pendingPrompt?.kind == .beforeUnload)
+        if isShown, AereAppController.shared.isAskingPagesBeforeQuitting, let answer = LeavePageGate.answersForPerson?() {
+            completion(answer)
+            return true
+        }
         if let request = pendingCloseRequest {
             request.join(reveal: reveal, completion: completion)
             return true
