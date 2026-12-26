@@ -1,7 +1,7 @@
 # M2 — Aere Browser Logo & Scribble Design System
 
 This milestone gives the browser its identity: a custom logo derived from Aere's "Untangle" mark, a full
-macOS app icon set, and a native macOS port of Aere's hand-drawn **Scribble** design language that the rest
+app icon, and a native macOS port of Aere's hand-drawn **Scribble** design language that the rest
 of the browser chrome (M3+) is built from.
 
 Source of truth for the brand: `~/Documents/GitHub/aere/brand/README.md`, `aere/tools/make-icon.swift`,
@@ -29,9 +29,9 @@ The page is blank except for the red text cursor, the place where you start.
 Brand rules kept (from Aere's brand README):
 - One continuous ink line.
 - **Only the cursor is red.**
-- No gradients, and no soft shadows. The only shadow is hard, offset down-right and filled with a 50% checkerboard. (M11) The one exception: a Space's custom colour, chosen by the user in the colour picker, may blend 2–3 colours across the frame and sidebar; ink, checker shadows and the dot grid still draw on top. The picker itself takes Zen's layout but is drawn in Scribble (`docs/features/space-colour.md`).
+- No gradients, and no soft shadows. The only shadow is hard, offset down-right and filled with a 50% checkerboard. (M11) The one exception: a Space's custom colour, chosen by the user in the colour picker, may blend 2–3 colours across the frame and sidebar; ink, checker shadows and the dot grid still draw on top. The dark app icon's paper is the systems' own dark, a soft gradient (§1.2). The picker itself takes Zen's layout but is drawn in Scribble (`docs/features/space-colour.md`).
 - Warm paper with a faint dot grid.
-- A heavier, shadowless **small cut** below ~48 px.
+- A heavier, shadowless **small cut** below ~48 px (the app icon has none, §1.2).
 
 ### 1.1 Geometry (`Aere Browser/Design/AereBrowserMarkGeometry.swift`)
 
@@ -87,8 +87,7 @@ On an iPhone the icon follows the Home Screen's look. On a Mac it follows System
 style: Dark with Auto goes with light and dark mode, and Default always shows the light one.
 
 The renderer (PNG via CoreGraphics + ImageIO, SVG by walking `CGPath` elements) is adapted from Aere's
-`make-icon.swift`. Checkerboard cells smaller than 2.5 device pixels are painted as their 50 % average,
-which avoids moiré at small sizes.
+`make-icon.swift`.
 
 ---
 

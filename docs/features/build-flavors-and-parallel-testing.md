@@ -14,7 +14,7 @@ Approved by the owner on 2026-12-03. Two infrastructure changes, no new browser 
 | App name (`CFBundleName`, `CFBundleDisplayName`, file name) | `Aere Browser` / `Aere Browser.app` | `Aere Browser Dev` / `Aere Browser Dev.app` |
 | Executable | `Contents/MacOS/Aere Browser` | `Contents/MacOS/Aere Browser Dev` |
 | Bundle id | `com.sanskarthapa.Aere-Browser` (unchanged) | `com.sanskarthapa.Aere-Browser.dev` (+ `.slotN` for a test slot) |
-| Icon set | `AppIcon` | `AppIconDev` (the same icon with a "DEV" sash) |
+| Icon | `AppIcon` | `AppIconDev` (the same icon with a "DEV" sash) |
 | Built by | `tools/make-aere-browser-dmg.sh` (Release configuration) | the Debug configuration (Xcode runs, the E2E test host, `tools/e2e.sh`) and `tools/install-dev.sh` (an optimized Release-configuration build with the Dev identity) |
 | Swift module | `Aere_Browser` | `Aere_Browser` (pinned with `PRODUCT_MODULE_NAME`, so `@testable import Aere_Browser` is unchanged) |
 

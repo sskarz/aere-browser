@@ -6,6 +6,7 @@
 // generator and the app, so the PNGs, SVGs and the live in-app mark (AereBrowserMark) always match.
 // Rendering follows Aere's tools/make-icon.swift: ink on warm paper with a faint dot grid, round-capped heavy
 // strokes, and a hard offset shadow filled with a 50% checkerboard. No gradients, no soft shadows, one red.
+// (The dark app icon's paper is the exception: the systems' own dark, a soft gradient.)
 //
 // Outputs (overwritten on every run):
 //   Aere Browser/AppIcon.icon      the Mac's icon: light, dark and tinted (Icon Composer's format, Release build)
@@ -43,7 +44,6 @@ struct Palette {
     var background: RGBA?
     var ink: RGBA
     var accent: RGBA
-    var dots: Bool
 
     func color(_ role: Role) -> RGBA? {
         switch role {
@@ -54,13 +54,13 @@ struct Palette {
         }
     }
 
-    static let light = Palette(background: RGBA(0xFBFBF9), ink: RGBA(0x111111), accent: RGBA(0xC92A2A), dots: true)
-    static let markColor = Palette(background: nil, ink: RGBA(0x111111), accent: RGBA(0xC92A2A), dots: false)
-    static let markDark = Palette(background: nil, ink: RGBA(0xF2F2EE), accent: RGBA(0xFF6B6B), dots: false)
+    static let light = Palette(background: RGBA(0xFBFBF9), ink: RGBA(0x111111), accent: RGBA(0xC92A2A))
+    static let markColor = Palette(background: nil, ink: RGBA(0x111111), accent: RGBA(0xC92A2A))
+    static let markDark = Palette(background: nil, ink: RGBA(0xF2F2EE), accent: RGBA(0xFF6B6B))
     // The app icons' dark and tinted looks. `background` only draws the Dev sash's letters: the paper behind the
     // mark stays clear, because the system (iPhone) or icon.json (Mac) paints it.
-    static let iconDark = Palette(background: RGBA(0x1C1C1B), ink: RGBA(0xF2F2EE), accent: RGBA(0xFF6B6B), dots: false)
-    static let iconTinted = Palette(background: RGBA(0x1C1C1B), ink: RGBA(0xC4C4C4), accent: RGBA(0xFFFFFF), dots: false)
+    static let iconDark = Palette(background: RGBA(0x1C1C1B), ink: RGBA(0xF2F2EE), accent: RGBA(0xFF6B6B))
+    static let iconTinted = Palette(background: RGBA(0x1C1C1B), ink: RGBA(0xC4C4C4), accent: RGBA(0xFFFFFF))
 }
 
 // MARK: - Scene
@@ -228,35 +228,29 @@ func markArtwork(small: Bool) -> Artwork {
 
 // MARK: - PNG rendering
 
-func fillPattern(_ ctx: CGContext, _ area: CGPath, _ pattern: Pattern, _ color: RGBA, scale: CGFloat) {
+func fillPattern(_ ctx: CGContext, _ area: CGPath, _ pattern: Pattern, _ color: RGBA) {
     ctx.saveGState()
     ctx.addPath(area); ctx.clip()
-    if pattern.cell * scale < 2.5 {
-        // Too small to resolve: paint the pattern's average (50%) instead of a moiré.
-        var c = color; c.a *= 0.5
-        ctx.setFillColor(c.cg)
-        ctx.fill(area.boundingBox)
-    } else {
-        ctx.setFillColor(color.cg)
-        let b = area.boundingBox
-        let t = 2 * pattern.cell
-        var ty = (b.minY / t).rounded(.down) * t
-        while ty < b.maxY {
-            var tx = (b.minX / t).rounded(.down) * t
-            while tx < b.maxX {
-                ctx.addRect(CGRect(x: tx, y: ty, width: pattern.cell, height: pattern.cell))
-                ctx.addRect(CGRect(x: tx + pattern.cell, y: ty + pattern.cell, width: pattern.cell, height: pattern.cell))
-                tx += t
-            }
-            ty += t
+    ctx.setFillColor(color.cg)
+    let b = area.boundingBox
+    let t = 2 * pattern.cell
+    var ty = (b.minY / t).rounded(.down) * t
+    while ty < b.maxY {
+        var tx = (b.minX / t).rounded(.down) * t
+        while tx < b.maxX {
+            ctx.addRect(CGRect(x: tx, y: ty, width: pattern.cell, height: pattern.cell))
+            ctx.addRect(CGRect(x: tx + pattern.cell, y: ty + pattern.cell, width: pattern.cell, height: pattern.cell))
+            tx += t
         }
-        ctx.fillPath()
+        ty += t
     }
+    ctx.fillPath()
     ctx.restoreGState()
 }
 
-/// `opaque`: a PNG without an alpha channel, which the App Store wants of the iPhone's light icon.
-func render(_ art: Artwork, palette: Palette, pixelWidth: Int, opaque: Bool = false, to url: URL) {
+/// A PNG 1024 pixels wide. `opaque`: without an alpha channel, which the App Store wants of the iPhone's light icon.
+func render(_ art: Artwork, palette: Palette, opaque: Bool = false, to url: URL) {
+    let pixelWidth = 1024
     let scale = CGFloat(pixelWidth) / art.viewBox.width
     let pixelHeight = Int((art.viewBox.height * scale).rounded())
     let space = CGColorSpace(name: CGColorSpace.sRGB)!
@@ -272,7 +266,7 @@ func render(_ art: Artwork, palette: Palette, pixelWidth: Int, opaque: Bool = fa
         if let clip = shape.clip { ctx.addPath(clip); ctx.clip() }
         if let fill = shape.fill, let resolved = palette.color(fill.role) {
             if let pattern = fill.pattern {
-                fillPattern(ctx, shape.path, pattern, resolved, scale: scale)
+                fillPattern(ctx, shape.path, pattern, resolved)
             } else {
                 ctx.setFillColor(resolved.cg)
                 ctx.addPath(shape.path)
@@ -281,7 +275,7 @@ func render(_ art: Artwork, palette: Palette, pixelWidth: Int, opaque: Bool = fa
         }
         if let stroke = shape.stroke, let color = palette.color(stroke.role) {
             if let pattern = stroke.pattern {
-                fillPattern(ctx, shape.outline, pattern, color, scale: scale)
+                fillPattern(ctx, shape.outline, pattern, color)
             } else {
                 ctx.setStrokeColor(color.cg)
                 ctx.setLineWidth(shape.strokeWidth)
@@ -413,10 +407,10 @@ func writeMacIcon(to url: URL, dev: Bool) {
     let mark = Artwork(shapes: markInTile() + (dev ? devSash(tile: nil) : []), viewBox: macIconBox)
     let dots = Artwork(shapes: [Shape(path: dotGrid(), fill: Paint(role: .dot))], viewBox: macIconBox)
     let assets = url.appendingPathComponent("Assets")
-    render(mark, palette: .light, pixelWidth: 1024, to: assets.appendingPathComponent("mark.png"))
-    render(mark, palette: .iconDark, pixelWidth: 1024, to: assets.appendingPathComponent("mark-dark.png"))
-    render(mark, palette: .iconTinted, pixelWidth: 1024, to: assets.appendingPathComponent("mark-tinted.png"))
-    render(dots, palette: .light, pixelWidth: 1024, to: assets.appendingPathComponent("dots.png"))
+    render(mark, palette: .light, to: assets.appendingPathComponent("mark.png"))
+    render(mark, palette: .iconDark, to: assets.appendingPathComponent("mark-dark.png"))
+    render(mark, palette: .iconTinted, to: assets.appendingPathComponent("mark-tinted.png"))
+    render(dots, palette: .light, to: assets.appendingPathComponent("dots.png"))
     // The dark paper is the one iOS puts behind a dark icon, so the Mac's and the iPhone's look the same.
     write("""
     {
@@ -467,10 +461,10 @@ func writePhoneIcon(to url: URL) {
     let paper = [Shape(path: CGPath(rect: CGRect(x: 0, y: 0, width: 1024, height: 1024), transform: nil), fill: Paint(role: .bg)),
                  Shape(path: dotGrid(), fill: Paint(role: .dot))]
     let mark = Artwork(shapes: markInTile(), viewBox: phoneIconBox)
-    render(Artwork(shapes: paper + mark.shapes, viewBox: phoneIconBox), palette: .light, pixelWidth: 1024, opaque: true,
+    render(Artwork(shapes: paper + mark.shapes, viewBox: phoneIconBox), palette: .light, opaque: true,
            to: url.appendingPathComponent("AppIcon.png"))
-    render(mark, palette: .iconDark, pixelWidth: 1024, to: url.appendingPathComponent("AppIcon-Dark.png"))
-    render(mark, palette: .iconTinted, pixelWidth: 1024, to: url.appendingPathComponent("AppIcon-Tinted.png"))
+    render(mark, palette: .iconDark, to: url.appendingPathComponent("AppIcon-Dark.png"))
+    render(mark, palette: .iconTinted, to: url.appendingPathComponent("AppIcon-Tinted.png"))
 }
 
 // MARK: - Main
@@ -492,13 +486,13 @@ struct MakeAereBrowserIcon {
         writePhoneIcon(to: root.appendingPathComponent("phone/Aere Browser/Assets.xcassets/AppIcon.appiconset"))
 
         // Brand masters.
-        render(logoArtwork(), palette: .light, pixelWidth: 1024, to: brand.appendingPathComponent("logo-1024.png"))
-        render(logoArtwork(dev: true), palette: .light, pixelWidth: 1024,
+        render(logoArtwork(), palette: .light, to: brand.appendingPathComponent("logo-1024.png"))
+        render(logoArtwork(dev: true), palette: .light,
                to: brand.appendingPathComponent("logo-dev-1024.png"))
         write(svg(logoArtwork(), palette: .light, adaptiveDark: nil, title: "Aere Browser"),
               to: brand.appendingPathComponent("logo.svg"))
-        render(markArtwork(small: false), palette: .markColor, pixelWidth: 1024, to: brand.appendingPathComponent("logo-mark.png"))
-        render(markArtwork(small: false), palette: .markDark, pixelWidth: 1024, to: brand.appendingPathComponent("logo-mark-dark.png"))
+        render(markArtwork(small: false), palette: .markColor, to: brand.appendingPathComponent("logo-mark.png"))
+        render(markArtwork(small: false), palette: .markDark, to: brand.appendingPathComponent("logo-mark-dark.png"))
         write(svg(markArtwork(small: false), palette: .markColor, adaptiveDark: nil, title: "Aere Browser"),
               to: brand.appendingPathComponent("logo-mark.svg"))
         write(svg(markArtwork(small: true), palette: .markColor, adaptiveDark: .markDark, title: "Aere Browser"),
