@@ -183,7 +183,7 @@ public final class PhoneLink: Identifiable {
     private var pickProblems: [UUID: String] = [:]
     @ObservationIgnored private var picks = 0
     @ObservationIgnored private var lookings: [String: CheckedContinuation<RemoteFolders?, Never>] = [:]
-    @ObservationIgnored private var settingsAsks: [String: CheckedContinuation<RemoteProjectSettings?, Never>] = [:]
+    @ObservationIgnored private var settingsAsks: [String: (project: UUID, answer: CheckedContinuation<RemoteProjectSettings?, Never>)] = [:]
 
     /// That Mac gives the pictures, videos and sounds of its chats.
     public private(set) var showsMedia = false
@@ -764,7 +764,7 @@ public final class PhoneLink: Identifiable {
         switch event {
         case .projects(let new):
             var projects = new.projects
-            for index in projects.indices where projects[index].icon == nil { projects[index].icon = project(projects[index].id)?.icon }
+            for index in projects.indices where projects[index].icon == nil { projects[index].icon = mac.projects.first { $0.id == projects[index].id }?.icon }
             mac.projects = projects
             // The first list of a connection is whole: an older Aere there says none.
             mac.chats = new.chats(after: isFresh ? mac.chats : nil)
@@ -785,7 +785,9 @@ public final class PhoneLink: Identifiable {
             looksForAgents = new.looksForAgents ?? false
             if showsMedia != (new.showsMedia == true) { showsMedia = new.showsMedia == true }
             if showsArtifacts != (new.showsArtifacts == true) { showsArtifacts = new.showsArtifacts == true }
-            mac.artifacts = new.listsArtifacts == true ? (mac.artifacts ?? [:]).filter { UUID(uuidString: $0.key).map(isList) ?? false } : nil
+            // (Those there are, also one that is being archived or deleted from here: that Mac may refuse.)
+            let lists = Set((projects.map(\.id) + [RemoteWire.noProject]).map(\.uuidString))
+            mac.artifacts = new.listsArtifacts == true ? (mac.artifacts ?? [:]).filter { lists.contains($0.key) } : nil
             mac.options = new.takesPicks == true ? mac.options ?? [:] : nil
             mac.usage = new.saysUsage == true ? mac.usage ?? [:] : nil
             // The page was opened before that Mac said that it can.
@@ -849,7 +851,11 @@ public final class PhoneLink: Identifiable {
         case .note(let id, let text): readings.removeValue(forKey: id)?.resume(returning: text.map(PhoneNoteText.text) ?? .gone)
         case .folders(let id, let folders): lookings.removeValue(forKey: id)?.resume(returning: folders)
         case .projectSetup(let project, let settings): setups[project] = settings
-        case .projectSettings(let id, let settings): settingsAsks.removeValue(forKey: id)?.resume(returning: settings)
+        case .projectSettings(let id, let settings):
+            guard let ask = settingsAsks.removeValue(forKey: id) else { return }
+            // It says only what is another than this.
+            if let settings, followedSetup == ask.project, setsUpProjects { setups[ask.project] = settings }
+            ask.answer.resume(returning: settings)
         case .media(let id, let one): mediaAsks.removeValue(forKey: id)?.answer.resume(returning: one)
         case .file(let id, let state): fileAsks.removeValue(forKey: id)?.resume(returning: state)
         case .mediaChanged(let chat): media.changed(chat)
@@ -1003,7 +1009,7 @@ public final class PhoneLink: Identifiable {
         let waiting = lookings.values, settings = settingsAsks.values, media = mediaAsks.values, files = fileAsks.values, made = artifactAsks.values
         (lookings, settingsAsks, mediaAsks, fileAsks, artifactAsks) = ([:], [:], [:], [:], [:])
         waiting.forEach { $0.resume(returning: nil) }
-        settings.forEach { $0.resume(returning: nil) }
+        settings.forEach { $0.answer.resume(returning: nil) }
         media.forEach { $0.answer.resume(returning: nil) }
         files.forEach { $0.resume(returning: nil) }
         made.forEach { $0.answer.resume(returning: nil) }
@@ -1241,15 +1247,24 @@ public final class PhoneLink: Identifiable {
     public func settings(of project: UUID) async -> RemoteProjectSettings? {
         guard isOn, mayChange(project: project) else { return nil }
         let id = UUID().uuidString, seconds = 10 * world.second
+        followedSetup = project
         return await withCheckedContinuation { continuation in
-            settingsAsks[id] = continuation
+            settingsAsks[id] = (project, continuation)
             ask(.projectSettings(id: id, project: project))
             Task { [weak self] in
                 try? await Task.sleep(for: .seconds(seconds))
-                self?.settingsAsks.removeValue(forKey: id)?.resume(returning: nil)
+                self?.settingsAsks.removeValue(forKey: id)?.answer.resume(returning: nil)
             }
         }
     }
+    /// Its page is gone: that Mac needn't say its changes any more.
+    public func endSettings(of project: UUID) {
+        guard followedSetup == project else { return }
+        followedSetup = nil
+        setups[project] = nil
+        if isOn, setsUpProjects { ask(.projectSettings(id: "", project: RemoteWire.noProject)) }
+    }
+    private var followedSetup: UUID?
 
     /// `before`: what was there when it was opened here.
     public func instruct(_ project: UUID, _ text: String, before: String) async -> String? {

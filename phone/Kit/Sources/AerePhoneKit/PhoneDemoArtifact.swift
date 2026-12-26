@@ -15,9 +15,9 @@ enum PhoneDemoArtifact {
         let picture: Data?
         let page: String
 
-        func copy(number: Int) -> One {
+        func copy(_ id: UUID, number: Int) -> One {
             var new = self
-            new.item = RemoteArtifactItem(id: UUID(), number: number, title: item.title + " copy", kind: item.kind, by: "you", chat: item.chat, changed: Date(), picture: item.picture)
+            new.item = RemoteArtifactItem(id: id, number: number, title: item.title + " copy", kind: item.kind, by: "you", chat: item.chat, changed: Date(), picture: item.picture)
             return new
         }
     }

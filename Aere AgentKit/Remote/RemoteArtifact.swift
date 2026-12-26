@@ -107,8 +107,8 @@ nonisolated public enum RemoteArtifactEdit: Codable, Equatable, Sendable {
     case delete
     /// Copied forward as a new version.
     case makeLatest(version: Int)
-    /// Another one with its newest version. Only where `RemoteProjects.setsUpProjects` is said.
-    case duplicate
+    /// Another one with its newest version, known by this id: asked twice, there is still one. Only where `RemoteProjects.setsUpProjects` is said.
+    case duplicate(as: UUID)
 }
 
 /// One of a list (`RemoteEvent.artifacts`).

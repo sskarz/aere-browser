@@ -425,7 +425,7 @@ final class RemoteHostConnection {
         send(.notes(now))
     }
 
-    /// The phone may still show it.
+    /// The phone shows it, until it asks about another one or none (`RemoteWire.noProject`).
     private func saySetup() {
         guard let setup, device != nil, RemoteHostChats.isOpen(setup.project), let project = AereProjects.project(setup.project) else { return }
         let now = RemoteHostProjectSettings.settings(of: project)
@@ -436,6 +436,9 @@ final class RemoteHostConnection {
 
     func show(_ projects: RemoteProjects) {
         defer { sayOptionsOfNewChats(); sayLimits(); sayNotes(); sayArtifacts(); saySetup() }
+        var projects = projects
+        // (Another Mac has no page for them.)
+        if !isPhone { projects.archived = nil }
         guard projects != lastProjects || addresses != nil else { return }
         let hadChats = lastProjects?.chats, hadArchived = lastProjects?.archived, had = lastProjects?.projects.reduce(into: [UUID: String?]()) { $0[$1.id] = $1.icon } ?? [:]
         lastProjects = projects

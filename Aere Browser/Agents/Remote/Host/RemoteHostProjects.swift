@@ -87,12 +87,14 @@ enum RemoteHostProjects {
     static func changeFromPhone(_ change: RemoteProjectChange) async -> String? {
         let folder: String
         switch change {
+        // (Without a folder.)
+        case .add(let path, _, _, _, _) where path.allSatisfy(\.isWhitespace): return await self.change(change)
         case .add(let path, _, _, _, _), .folder(_, let path, .add): folder = path
         case .rename, .remove, .mute, .archive, .unarchive, .icon, .newCoordinator, .folder, .part, .disallow, .instruct, .model: return await self.change(change)
         case .makeFolder, .lookForAgents: return RemotePhoneLimits.onlyOnTheMac
         }
         let typed = folder.trimmingCharacters(in: .whitespacesAndNewlines), home = home, recent = recentFolders()
-        let isOffered = await offMain { typed.isEmpty || RemoteFolderLook.isOffered(typed, home: home, recent: recent) }
+        let isOffered = await offMain { !typed.isEmpty && RemoteFolderLook.isOffered(typed, home: home, recent: recent) }
         guard isOffered else { return "Pick that folder on the Mac itself." }
         return await self.change(change)
     }

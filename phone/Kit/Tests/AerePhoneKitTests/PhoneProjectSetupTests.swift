@@ -25,6 +25,7 @@ final class PhoneProjectSetupTests: XCTestCase {
         let first = try await now(), folder = try XCTUnwrap(first.folders?.first)
         XCTAssertEqual(first.folders?.map(\.line), ["~/code"])
         XCTAssertEqual(folder.ownCopy, true)
+        XCTAssertEqual(link.setups[project.id], first, "what it answers counts as said")
 
         var problems = [await link.change(folder: "/Users/you/Documents/Letters", of: project.id, .add), await link.change(folder: folder.path, of: project.id, .ownCopy(false)),
                         await link.change(part: "tool.map", of: project.id, .remove), await link.change(part: "skill.release-notes", of: project.id, .turn(on: true)), await link.disallow("edit", in: project.id)]
@@ -40,6 +41,8 @@ final class PhoneProjectSetupTests: XCTestCase {
                      await link.change(project: project.id, .newCoordinator(chat: try XCTUnwrap(project.coordinator).id))]
         let third = try await now()
         XCTAssertEqual(third.folders?.map(\.name), ["Letters"])
+        link.endSettings(of: project.id)
+        XCTAssertNil(link.setups[project.id])
         macs.sleep()
         macs.wake()
         await wait("again") { link.isFresh }
@@ -131,7 +134,7 @@ final class PhoneProjectSetupTests: XCTestCase {
         macs.wake()
         await wait("on") { link.isFresh && link.projects.contains { !link.artifacts(of: $0.id).isEmpty } }
         let project = try XCTUnwrap(link.projects.first { $0.name == "Field Notes" }).id, first = try XCTUnwrap(link.artifacts(of: project).first)
-        let problem = await link.edit(artifact: first.id, of: project, .duplicate)
+        let problem = await link.edit(artifact: first.id, of: project, .duplicate(as: UUID()))
         XCTAssertNil(problem)
         await wait("two") { link.artifacts(of: project).contains { $0.title == first.title + " copy" && $0.by == "you" } }
         XCTAssertEqual(link.artifacts(of: project).count, 3)

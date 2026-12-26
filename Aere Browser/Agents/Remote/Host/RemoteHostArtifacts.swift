@@ -125,6 +125,8 @@ enum RemoteHostArtifacts {
     static func make(_ edit: RemoteArtifactEdit, of id: UUID, in project: UUID) async -> String? {
         await AereArtifacts.waitUntilLoaded()
         guard isList(project) else { return RemoteHostActions.noProject }
+        // (Asked once more after Aere here was started again.)
+        if case .duplicate(let new) = edit, AereArtifacts.artifact(new) != nil { return nil }
         guard let artifact = AereArtifacts.artifact(id), isListed(artifact, in: project) else {
             return edit == .delete && AereArtifacts.isGone(id) ? nil : "That artifact was deleted."
         }
@@ -138,9 +140,9 @@ enum RemoteHostArtifacts {
             guard version != artifact.latestVersion else { return nil }
             do { _ = try await AereArtifacts.makeLatest(id, version: version, by: .person(for: artifact)) }
             catch { return (error as? ArtifactRefusal)?.text ?? error.localizedDescription }
-        case .duplicate:
+        case .duplicate(let new):
             guard let newest = AereArtifacts.version(artifact.latestVersion, of: id) else { return "Its files are missing on that Mac." }
-            do { _ = try await AereArtifacts.duplicate(artifact, newest) }
+            do { _ = try await AereArtifacts.duplicate(artifact, newest, as: new) }
             catch { return (error as? ArtifactRefusal)?.text ?? error.localizedDescription }
         }
         return nil

@@ -2297,6 +2297,10 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(setup()?.allowed?.map(\.id), ["edit"])
 
         // Folders: only one that a phone is shown, and nothing of the folder itself is touched.
+        for path in ["", " ", "~", "/", home.path] {
+            let whole = await change("f0" + path, .folder(project: space, path: path, .add))
+            XCTAssertNotNil(whole, path)
+        }
         let hidden = await change("f1", .folder(project: space, path: "~/.keys", .add)), added = await change("f2", .folder(project: space, path: "~/site", .add))
         XCTAssertNotNil(hidden)
         XCTAssertNil(added)
@@ -2718,8 +2722,10 @@ extension AgentPaneE2ETests {
         XCTAssertNil(older)
         XCTAssertEqual(AereArtifacts.artifact(plan.id)?.title, "Beds and paths")
         XCTAssertEqual(AereArtifacts.artifact(plan.id)?.latestVersion, 3)
-        let copied = await change("e5", plan.id, .duplicate, in: space)
+        let new = UUID(), copied = await change("e5", plan.id, .duplicate(as: new), in: space), twice = await change("e5b", plan.id, .duplicate(as: new), in: space)
         XCTAssertNil(copied)
+        XCTAssertNil(twice)
+        XCTAssertEqual(AereArtifacts.artifact(new)?.projectID, space)
         _ = await waitUntil(timeout: 5) { list(space)?.count == 3 }
         XCTAssertEqual(list(space)?.first.map { [$0.title, $0.by] }, ["Beds and paths copy", "you"])
         let gone = await change("e6", plan.id, .delete, in: space), again = await change("e7", plan.id, .delete, in: space)

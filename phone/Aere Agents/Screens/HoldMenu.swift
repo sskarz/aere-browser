@@ -428,7 +428,10 @@ extension AppModel {
     }
 
     /// (Its folders are never touched.)
-    private func deleting(_ project: RemoteProject) -> String { "Delete \u{201C}\(short(project.name))\u{201D}, its chats and what they made for good? Your folders stay." }
+    private func deleting(_ project: RemoteProject) -> String {
+        let isWorking = (project.threads + (project.coordinator.map { [$0] } ?? [])).contains { $0.group == "working" }
+        return (isWorking ? "An agent is still working. " : "") + "Delete \u{201C}\(short(project.name))\u{201D}, its chats and what they made for good? Your folders stay."
+    }
 
     /// Of one that is archived.
     func acts(forArchived project: RemoteProject, on link: PhoneLink) -> [HoldAct] {

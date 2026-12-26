@@ -23,6 +23,8 @@ struct ProjectSettingsScreen: View {
     /// How many changes are on their way: what that Mac says meanwhile is from before them.
     @State private var going = 0
     @State private var asksForNewChat = false
+    /// The folder whose × was pressed.
+    @State private var removes: RemoteProjectSettings.Folder?
     @FocusState private var isWriting: Bool
     @Environment(AppModel.self) private var app
     @Environment(\.verticalSizeClass) private var height
@@ -57,6 +59,14 @@ struct ProjectSettingsScreen: View {
             .task(id: "\(isThere) \(isSaving) \(link.agents?.count { link.options(for: $0.kind) != nil } ?? 0) \(found.threadModels?.sorted { $0.key < $1.key }.description ?? "")") { if isThere { await look() } }
             // Changed on that Mac, or from another phone, while this is open.
             .onChange(of: link.setups[project]) { if going == 0, let new = link.setups[project] { take(new) } }
+            .onDisappear { link.endSettings(of: project) }
+            .background {
+                Color.clear.alert("Remove \u{201C}\(app.short(removes?.name ?? ""))\u{201D} from this project?", isPresented: Binding { removes != nil } set: { if !$0 { removes = nil } }, presenting: removes) { folder in
+                    Button("Remove") { change { $0.folders?.removeAll { $0.path == folder.path } } _: { await link.change(folder: folder.path, of: project, .remove) } }
+                    Button("Cancel", role: .cancel) {}
+                } message: { _ in Text("The folder itself stays.") }
+                    .inkQuestion()
+            }
             .background {
                 Color.clear.alert("Start a new coordinator chat?", isPresented: $asksForNewChat, presenting: found.coordinator?.id) { chat in
                     Button("Start New Chat") { change(.newCoordinator(chat: chat)) }
@@ -125,7 +135,8 @@ struct ProjectSettingsScreen: View {
             if let problem { app.editProblem = problem }
             let there = going == 1 ? await link.settings(of: project) : nil
             going -= 1
-            if going == 0, let there { take(there) }
+            // (What it said meanwhile, where it didn't answer.)
+            if going == 0, let now = there ?? link.setups[project] { take(now) }
         }
     }
 
@@ -189,7 +200,7 @@ struct ProjectSettingsScreen: View {
                 HStack(spacing: 12) {
                     PenMark(.folder, side: 21)
                     words(folder.name, folder.isMissing == true ? "Can\u{2019}t find this folder" : folder.line, isProblem: folder.isMissing == true)
-                    cross("Remove \(folder.name)") { change { $0.folders?.removeAll { $0.path == folder.path } } _: { await link.change(folder: folder.path, of: project, .remove) } }
+                    cross("Remove \(folder.name)") { removes = folder }
                 }
                 if let isOwn = folder.ownCopy {
                     Toggle(isOn: Binding { isOwn } set: { on in
@@ -213,7 +224,7 @@ struct ProjectSettingsScreen: View {
             .contentShape(.rect)
             .holds {
                 guard isThere else { return [] }
-                return [HoldAct(name: "Remove", icon: .bin, question: "Remove \u{201C}\(app.short(part.name))\u{201D} from this project?") {
+                return [HoldAct(name: "Remove", icon: .bin, question: "Remove \u{201C}\(app.short(part.name))\u{201D} from this project?" + (part.kind == "skill" ? "" : " Its keys and sign-in go too.")) {
                     change { $0.parts?.removeAll { $0.id == part.id } } _: { await link.change(part: part.id, of: project, .remove) }
                 }]
             }

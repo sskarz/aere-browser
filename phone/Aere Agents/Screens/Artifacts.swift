@@ -170,7 +170,7 @@ extension AppModel {
         return (isChatThere ? [HoldAct(name: "Open Its Chat", icon: .chats) {
             if isCoordinators { self.show([.project(mac: link.id, project)]) } else if project == RemoteWire.noProject { self.show([.chat(mac: link.id, project: project, now.chat)]) } else { self.openThread(now.chat, of: project, on: link.id) }
         }] : []) + [HoldAct(name: "Rename", icon: .pencil) { self.startNaming(Naming(chat: item.id, place: place), now.title) }]
-            + (link.setsUpProjects ? [HoldAct(name: "Duplicate", icon: .copy, ticks: true) { self.edit(artifact: item.id, of: project, .duplicate, on: link) }] : []) + [
+            + (link.setsUpProjects ? [HoldAct(name: "Duplicate", icon: .copy, ticks: true) { self.edit(artifact: item.id, of: project, .duplicate(as: UUID()), on: link) }] : []) + [
                 HoldAct(name: "Delete", icon: .bin, question: "Delete \u{201C}\(short(now.title))\u{201D} for good?") {
                     self.leave(artifact: item.id)
                     self.edit(artifact: item.id, of: project, .delete, on: link)

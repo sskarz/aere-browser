@@ -164,13 +164,13 @@ extension ArtifactViewerView {
 
 extension AereArtifacts {
     /// A new artifact with that version as its v1.
-    static func duplicate(_ artifact: AereArtifact, _ version: AereArtifactVersion) async throws -> AereArtifact {
+    static func duplicate(_ artifact: AereArtifact, _ version: AereArtifactVersion, as id: UUID = UUID()) async throws -> AereArtifact {
         let storage = storage
         let payload = try await Task.detached {
             try ArtifactFiles.payload(of: artifact.id, version: version.version, entry: version.entry, storage: storage)
         }.value
         let suffix = " copy", title = String(artifact.title.prefix(ArtifactLimits.titleCharacters - suffix.count)) + suffix
-        return try await create(title: title, kind: artifact.kind, summary: artifact.summary, payload: payload, by: .person(for: artifact))
+        return try await create(title: title, kind: artifact.kind, summary: artifact.summary, payload: payload, by: .person(for: artifact), id: id)
     }
 }
 
