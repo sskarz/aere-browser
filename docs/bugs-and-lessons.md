@@ -6886,7 +6886,16 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `testAMacConnectedOnAnotherPageEndsTheFirstRun`, `testTheFirstRunsOwnMacDoesntEndIt`. `AgentsFirstRun.look` itself has no test.
 - **Lesson:** A page that starts by itself can start under another one. End it by what is true (a Mac is there), not by the page it happens to show.
 
-### 2455. The Macs used from elsewhere never got an update (2026-12-26)
+### 2455. The start page's logo popped in between two empty Spaces (2026-12-26)
+- **Area:** Space slide, start page
+- **Symptom:** From one empty Space to another a blank card came in, and the logo popped up after landing. The same for any first slide to an empty Space made before the neighbours were warmed. A swipe held for two seconds brought the start page in without its logo.
+- **Root Cause:** A window has one start page, and the leaving side was showing it. The claim never built a missing one, though landing then did. The logo's round ran on during a held swipe, into the empty moment before it draws itself again.
+- **Files / Symbols:** `WebViewHostContainerView.startPageForPush`, `spareStartPage`, `coverCardForLanding`; `AereBrowserMarkView.isSlidingIn`.
+- **Fix / Mitigation:** A spare start page comes in and stays; the one that left is the next spare. It is built in the claim when warming hasn't yet. The logo stands finished until the slide lands.
+- **Verification:** `NoPopIn.emptySpaces` in `SpaceSwitchE2ETests`.
+- **Lesson:** Anything that comes in with a gesture has to look right for as long as fingers hold it, not only for the length of the animation.
+
+### 2456. The Macs used from elsewhere never got an update (2026-12-26)
 - **Area:** Updates, Stay reachable
 - **Symptom:** None reported; found while working out updates from the phone. On a Mac with Stay reachable on and a device allowed, a downloaded update waited for good. After Later nothing could start it but a real quit, and after a page's Stay the card said "Updating Aere…" for the rest of the session.
 - **Root Cause:** Sparkle installs at a quit, and ⌘Q there only puts Aere away. `later()` threw away the only way to install, `retryTerminatingApplication` was ignored, and `willInstallUpdateOnQuit` returning true stops Sparkle from looking for anything newer.

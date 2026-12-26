@@ -58,8 +58,8 @@ final class AereBrowserMarkView: ScribbleDrawnView {
     private var observers: [NSObjectProtocol] = []
     /// The hero's moment to stop, in seconds since `startTime`: after its rounds, or sooner behind another app.
     private var restTime: Double?
-    /// When the mark was hidden or taken out of its window.
-    private var awaySince: Double?
+    /// When the mark was hidden or taken out of its window, or made (a start page made ahead waits outside one).
+    private var awaySince: Double? = CACurrentMediaTime()
 
     /// Whether Aere is the app in front. Tests replace it; their host is always behind the person's apps.
     static var isAppActive: () -> Bool = AereLaunchOptions.current.isXCTestHost ? { true } : { NSApp.isActive }
@@ -68,8 +68,8 @@ final class AereBrowserMarkView: ScribbleDrawnView {
     var isAnimating: Bool { mode != .still && !reduceMotion }
     /// Whether the hero stands still on its finished drawing.
     var isResting: Bool { restTime.map { elapsed >= $0 } ?? false }
-    /// Seconds since the mode started.
-    private var elapsed: Double { CACurrentMediaTime() - startTime }
+    /// Seconds since the mode started (tests read it).
+    var elapsed: Double { CACurrentMediaTime() - startTime }
     /// Whether a display link is currently scheduled (M7: tests check nothing ticks while idle).
     var hasDisplayLink: Bool { displayLink != nil }
 
@@ -144,14 +144,22 @@ final class AereBrowserMarkView: ScribbleDrawnView {
         if awaySince == nil { awaySince = CACurrentMediaTime() }
     }
 
-    /// The start page is one view per window, taken out or hidden while a tab shows: each time it comes back, it draws again.
+    /// A window keeps its start page, taken out or hidden while a tab shows: each time it comes back, it draws again.
     /// A Space slide that lands only moves it to another place, within a moment: that goes on.
     private func cameBack() {
         let away = awaySince.map { CACurrentMediaTime() - $0 } ?? 0
         awaySince = nil
-        guard isResting || away > 0.25 else { return }
+        guard isResting || away > 0.25 || isSlidingIn else { return }
         startTime = CACurrentMediaTime()
         restTime = nil
+        needsDisplay = true
+    }
+
+    /// Whether a Space slide is bringing this start page in. Its drawing waits, finished, until the slide lands: fingers can
+    /// hold a slide for as long as they like, and the empty moment before a redraw must not come in with it.
+    private var isSlidingIn: Bool {
+        guard mode == .hero else { return false }
+        return sequence(first: superview, next: { $0?.superview }).contains { ($0 as? TabPaneView)?.isPassive == true }
     }
 
     /// Decides when the hero rests, always on a finished drawing: after its rounds, or at the next one behind another app.
@@ -198,6 +206,7 @@ final class AereBrowserMarkView: ScribbleDrawnView {
     private var isTestHost: Bool { AereLaunchOptions.current.isXCTestHost }
 
     @objc private func tick(_ link: CADisplayLink) {
+        if isSlidingIn { startTime = CACurrentMediaTime() }
         needsDisplay = true
         if isResting { updateAnimationState() }
     }
