@@ -133,15 +133,33 @@ enum EarlierChats {
         carryingOn.insert(to)
         before[to] = key == to ? before[key] : key
         let part = EarlierChatRecord.Part(key: key, agent: agent, title: title, until: Date(), rows: rows)
-        let old = file(of: key), new = file(of: to), folder = folder
+        let old = file(of: key), new = file(of: to), folder = folder, turn = nextTurn(of: to)
         queue.async {
             let gone = deleted.withLock { $0 }
-            guard !gone.contains(to) else { return }
+            guard !gone.contains(to) else { return hasNone(to, turn: turn) }
             var parts = read(old)?.parts ?? []
             // The agent didn't start the last time, and this is the same chat again.
             if let last = parts.last, last.key == key, isAgain(part.rows, last.rows) { parts.removeLast() }
             if !part.rows.isEmpty || isUnread { parts.append(part) }
-            write(EarlierChatRecord(parts: parts.filter { !gone.contains($0.key) }).trimmed(), to: new, in: folder)
+            parts.removeAll { gone.contains($0.key) }
+            write(EarlierChatRecord(parts: parts).trimmed(), to: new, in: folder)
+            if parts.isEmpty { hasNone(to, turn: turn) }
+        }
+    }
+
+    /// The last write asked for each chat's record.
+    private static var turns: [UUID: Int] = [:]
+    private static func nextTurn(of key: UUID) -> Int {
+        turns[key, default: 0] += 1
+        return turns[key, default: 0]
+    }
+
+    /// The chat before `key` was deleted before its words were written: `key` carries on from nothing, unless it does again by now.
+    private nonisolated static func hasNone(_ key: UUID, turn: Int) {
+        Task { @MainActor in
+            guard turns[key] == turn else { return }
+            carryingOn.remove(key)
+            words[key] = nil
         }
     }
 
@@ -189,10 +207,11 @@ enum EarlierChats {
         carryingOn.insert(new)
         before[new] = before.removeValue(forKey: old)
         words[new] = words.removeValue(forKey: old)
-        let from = file(of: old), to = file(of: new)
+        let from = file(of: old), to = file(of: new), turn = nextTurn(of: new)
         queue.async {
             try? FileManager.default.removeItem(at: to)
             try? FileManager.default.moveItem(at: from, to: to)
+            if !FileManager.default.fileExists(atPath: to.path) { hasNone(new, turn: turn) }
         }
     }
 
@@ -275,6 +294,7 @@ enum EarlierChats {
         found = nil
         before = [:]
         words = [:]
+        turns = [:]
         deleted.withLock { $0 = [] }
     }
 
