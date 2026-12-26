@@ -1498,6 +1498,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         updateMediaControls()
         scheduleNeighbourWarming()
         libraryWorkspaceDidChange()  // (M14 QA) an open Library follows items created, renamed, archived or deleted elsewhere
+        if hasAgentPaneController { agentPaneController.followProfile() }
     }
 
     func workspace(_ workspace: Workspace, shouldSelect itemID: UUID) {

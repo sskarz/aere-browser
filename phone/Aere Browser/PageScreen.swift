@@ -17,31 +17,53 @@ struct PageScreen: View {
     let layout: StageLayout
     /// The camera's, on a closed iPhone Duo.
     let corner: ClockCorner?
-    @Environment(BrowserModel.self) private var model
+    let page: TabPage?
     @Environment(\.phoneScheme) private var phone
 
     var body: some View {
-        let isBeside = layout.side > 0
-        let safe = EdgeInsets(top: layout.safe.top, leading: isBeside ? 0 : layout.safe.leading, bottom: 0, trailing: layout.safe.trailing)
+        let room = PageRoom(layout, corner: corner)
         ZStack {
-            if let page = model.page {
-                OpenPage(page: page, room: PageRoom(safe: safe, row: corner.map { TopRow(corner: $0, isInPane: true) }, low: layout.low, bar: StageLayout.bar)).id(page.id).transition(.opacity)
-            } else { StartPage(top: safe.top).transition(.opacity) }
+            if let page { OpenPage(page: page, room: room).id(page.id).transition(.opacity) } else { StartPage(top: room.safe.top).transition(.opacity) }
         }
         // Another tab fades over the one before.
-        .animation(.easeOut(duration: 0.15), value: model.page?.id)
+        .animation(.easeOut(duration: 0.15), value: page?.id)
         // What the app itself writes there is as light or dark as the phone, whatever the Space is.
         .environment(\.colorScheme, phone)
     }
 }
 
+/// The page that lies over a pinned tab. It is as large as the whole one and only stands lower, so nothing in it moves when it becomes a tab.
+struct FoldScreen: View {
+    let layout: StageLayout
+    let corner: ClockCorner?
+    let page: TabPage
+    /// How far down it stands. 0: it is as the tab will be.
+    let top: CGFloat
+    @Environment(\.phoneScheme) private var phone
+
+    var body: some View {
+        var room = PageRoom(layout, corner: top > 0 ? nil : corner)
+        if top > 0 {
+            room.safe.top = 0
+            room.low += top
+        }
+        return OpenPage(page: page, room: room, isOver: true).environment(\.colorScheme, phone)
+    }
+}
+
 /// What of the page is under something else: the clock, a camera, the bar. It runs on behind them, and stops scrolling clear of them.
 private struct PageRoom {
-    let safe: EdgeInsets
+    var safe: EdgeInsets
     let row: TopRow?
     /// Where the bar is, from the bottom, and how high.
-    let low: CGFloat
+    var low: CGFloat
     let bar: CGFloat
+
+    init(_ layout: StageLayout, corner: ClockCorner?) {
+        safe = EdgeInsets(top: layout.safe.top, leading: layout.side > 0 ? 0 : layout.safe.leading, bottom: 0, trailing: layout.safe.trailing)
+        row = corner.map { TopRow(corner: $0, isInPane: true) }
+        (low, bar) = (layout.low, layout.address)
+    }
 
     /// `isCornerFree`: the page starts at the top of the screen, and what its header had at the camera is beside it. If it can't be, the page starts below it: that stays the same whether the clock is there or not.
     func insets(isReading: Bool, isCornerFree: Bool, isMirrored: Bool) -> UIEdgeInsets {
@@ -60,7 +82,7 @@ private struct StartPage: View {
         VStack(spacing: 12) {
             PenDrawing(data: "M14 96C46 20 92 24 84 74C76 124 30 118 52 66C74 14 142 12 150 66C158 120 104 122 118 70C132 18 206 14 214 66C222 118 170 122 184 74C198 26 262 26 306 60", box: CGSize(width: 320, height: 150))
                 .trim(from: 0, to: drawn).stroke(Color.ink, style: .init(lineWidth: 4.5, lineCap: .round, lineJoin: .round)).frame(maxWidth: 280).frame(height: 130).accessibilityHidden(true)
-            Text("Where to first?").font(.display).fontDesign(.serif).multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
+            Text(model.sidebar.isPrivate ? "Nothing here is kept." : "Where to first?").font(.display).fontDesign(.serif).multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
         }
         .padding(.horizontal, 24)
         // Under the card that shows a move.
@@ -75,7 +97,10 @@ private struct StartPage: View {
 private struct OpenPage: View {
     let page: TabPage
     let room: PageRoom
+    /// It lies over a pinned tab.
+    var isOver = false
     @Environment(BrowserModel.self) private var model
+    @Environment(BrowserStage.self) private var stage
     @Environment(\.layoutDirection) private var direction
 
     /// Nil: there is no clock over the page, or beside it.
@@ -84,19 +109,34 @@ private struct OpenPage: View {
         return row.taken > 0 ? PageCorner(width: row.taken, height: row.height, isLeft: row.isLeading != isMirrored) : nil
     }
 
+    /// Of two pages the person is in this one now. (On the site itself the page notices that.)
+    private var touch: some Gesture { TapGesture().onEnded { model.touched(page) } }
+
     var body: some View {
         let isMirrored = direction == .rightToLeft
+        // What the questions take more than the bar: the end of the page isn't to stay behind them.
+        let card = page.asking == nil ? 0 : max(0, stage.askHeight - room.bar)
         let insets = { room.insets(isReading: $0, isCornerFree: page.isCornerFree, isMirrored: isMirrored) }
-        WebHolder(page: page, hasTabsBeside: model.isWide, insets: insets(page.isReading), least: insets(true), most: insets(false),
-                  corner: corner(isMirrored: isMirrored))
+        WebHolder(page: page, isIts: isOver == (model.folds[page.id] != nil), hasTabsBeside: model.isWide, insets: insets(page.isReading), least: insets(true), most: insets(false),
+                  card: card, corner: corner(isMirrored: isMirrored))
             .background(page.ground.color)
             .opacity(page.problem == nil ? 1 : 0)
-            .accessibilityHidden(page.problem != nil)
-            .overlay { if let problem = page.problem { ProblemView(problem: problem, top: room.safe.top, again: { page.reload() }, back: model.canGoBack ? { model.back() } : nil).transition(.opacity) } }
+            .accessibilityHidden(page.problem != nil || page.reader != nil)
+            .overlay {
+                if page.problem == nil, let reader = page.reader {
+                    ReaderScreen(page: page, content: reader, clear: EdgeInsets(top: max(room.safe.top, room.row?.height ?? 0), leading: room.safe.leading, bottom: room.low + room.bar + card, trailing: room.safe.trailing)).simultaneousGesture(touch).transition(.opacity)
+                }
+            }
+            .animation(.easeInOut(duration: 0.24), value: page.reader == nil)
+            .overlay { if let problem = page.problem { ProblemView(problem: problem, top: room.safe.top, again: { page.reload() }, back: model.canGoBack(page) ? {
+                model.touched(page)
+                model.back()
+            } : nil).simultaneousGesture(touch).transition(.opacity) } }
             .animation(.fade, value: page.problem == nil)
             .overlay(alignment: .top) {
                 if page.problem == nil, room.safe.top > 0, room.row == nil { TopFade(color: page.clockGround(inCorner: false).color, height: room.safe.top) }
             }
+            .modifier(PageTranslation.Download(translation: page.translation))
             .modifier(Questions(page: page))
     }
 }
@@ -113,31 +153,35 @@ private struct TopFade: View {
 /// WebKit's view. The model keeps it, this only shows it.
 private struct WebHolder: UIViewRepresentable {
     let page: TabPage
+    /// What lies over a pinned tab gets another holder when it becomes a tab. The old one, on its way out, mustn't take the page back.
+    let isIts: Bool
     /// The tabs come beside it and go.
     let hasTabsBeside: Bool
     let insets: UIEdgeInsets
     let least: UIEdgeInsets
     let most: UIEdgeInsets
+    let card: CGFloat
     let corner: PageCorner?
 
     func makeUIView(context: Context) -> WebRoom { WebRoom() }
 
     func updateUIView(_ room: WebRoom, context: Context) {
         let web = page.web
+        guard isIts else { return }
         if web.superview !== room {
             room.subviews.forEach { $0.removeFromSuperview() }
             room.isNew = true
             room.addSubview(web)
         }
         let isCalm = context.environment.accessibilityReduceMotion
-        room.arrange = { [page, hasTabsBeside, insets, least, most, corner] room in
+        room.arrange = { [page, hasTabsBeside, insets, least, most, card, corner] room in
             guard page.web.superview === room else { return }
-            // Only for the tabs' coming and going. (Folded, or under what says that a page can't be shown, it gets a new width for every frame:
-            // a picture of one of them would be blown up.)
+            // Only for the tabs' coming and going. (Folded, iOS has its own way from one to the other. And under what says that a page can't be
+            // shown, it gets a new width for every frame: a picture of one of them would be blown up.)
             let keeps = hasTabsBeside && page.problem == nil, turn = keeps ? room.keepPicture(of: page.web, isCalm: isCalm) : nil
             if !keeps { room.forgetPicture() }
             page.web.frame = room.bounds
-            page.keepClear(room.withoutFreeEnd(insets), least: room.withoutFreeEnd(least), most: room.withoutFreeEnd(most))
+            page.keepClear(room.withoutFreeEnd(insets), least: room.withoutFreeEnd(least), most: room.withoutFreeEnd(most), card: card)
             page.makeRoom(for: corner)
             if let turn { page.whenLaidOut { [weak room] in room?.showPage(turn, isCalm: isCalm) } }
         }
@@ -311,25 +355,6 @@ extension View {
     /// What a box says below its title is iOS's own grey, whatever color it is given: what matters goes into the title.
     /// Always an alert, in the middle: a confirmation dialog points at what it hangs on, which here is the whole screen.
     func inkButtons() -> some View { tint(.ink) }
-}
-
-struct FileSheet: View {
-    let file: URL
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(PhonePageRules.title(file.lastPathComponent)).font(.headline2).fontDesign(.serif)
-            Text("Keep it in Files, or send it on. Aere doesn\u{2019}t keep it.").soft()
-            ShareLink(item: file) { Text("Save or Share") }.buttonStyle(.inkPrimary)
-            Button("Done") { dismiss() }.buttonStyle(.ink)
-        }
-        .padding(24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .presentationDetents([.medium])
-        .onPaper()
-        .onDisappear { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
-    }
 }
 
 struct NoteView: View {

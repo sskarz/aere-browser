@@ -64,6 +64,9 @@ struct Sidebar: View {
                 } else {
                     place(.projects)
                     place(.needs)
+                    if let link = links.first(where: \.saysUsage) {
+                        SideRow(title: "Usage", isShown: app.isWide && showsUsage) { PenMark(.meter, side: 21) } end: {} action: { app.show([.usage(mac: link.id)]) }
+                    }
                     if !projects.isEmpty {
                         FoldHeading(title: "Projects", isOpen: $showsProjects).padding(.leading, 10).padding(.top, 8)
                         if showsProjects { ForEach(projects) { row($0) } }
@@ -80,6 +83,8 @@ struct Sidebar: View {
             .padding(.horizontal, 10)
             .padding(.bottom, 14)
             .motion(value: isLooking)
+            // What was closed or deleted leaves room for the others.
+            .motion(value: chats.count)
         }
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .top, spacing: 0) { top }
@@ -139,6 +144,9 @@ struct Sidebar: View {
         .accessibilityLabel(name)
     }
 
+    /// Over a chat too: only its own row is marked then.
+    private var showsUsage: Bool { if case .usage? = app.path.last { true } else { false } }
+
     /// A tab, which has no other name here.
     private func place(_ tab: Tab) -> some View {
         SideRow(title: tab.name, isShown: app.isWide && app.tab == tab && app.path.isEmpty) { PenMark(tab.icon, side: 21) } end: { if tab == .needs, app.needsSomething { NeedDot() } } action: { app.show(tab) }
@@ -146,7 +154,10 @@ struct Sidebar: View {
 
     private func row(_ row: Row) -> some View {
         let isAlone = links.count == 1, group = row.thread?.group ?? row.project.map { project in project.chats.contains { $0.group == "needsYou" } ? "needsYou" : project.isWorking ? "working" : "" } ?? ""
-        return SideRow(title: row.title, isShown: app.isWide && app.path.contains(row.page)) {
+        let isNamed = row.thread.map { app.naming == Naming(chat: $0.id, place: .side) } ?? false
+        return SideRow(title: row.title, isShown: app.isWide && !showsUsage && app.path.contains(row.page), rename: isNamed ? { name in
+            if let chat = row.thread?.id { app.rename(chat, name, on: row.link) }
+        } : nil) {
             if let project = row.project { ProjectMark(stored: project.icon, side: 26) } else { AgentMark(kind: row.thread?.agent ?? "") }
         } end: {
             RowState(group: row.link.isFresh && (isSeen || group != "working") ? group : "", isUnseen: row.thread?.isUnseen == true)
@@ -156,6 +167,7 @@ struct Sidebar: View {
             let isThread = row.project != nil && row.thread != nil
             app.show(isThread ? [.project(mac: row.page.mac, row.page.project), row.page] : [row.page])
         }
+        .holds { row.thread.map { app.acts(for: $0, of: row.page.project, on: row.link, in: .side) } ?? [] }
         .accessibilityValue([group == "needsYou" ? "Needs you" : group == "working" ? "Working" : nil, isAlone ? nil : row.link.name].compactMap { $0 }.joined(separator: ", "))
     }
 }
@@ -163,24 +175,31 @@ struct Sidebar: View {
 private struct SideRow<Mark: View, End: View>: View {
     let title: String
     let isShown: Bool
+    /// Its name is typed over.
+    var rename: ((String) -> Void)?
     @ViewBuilder var mark: Mark
     @ViewBuilder var end: End
     let action: () -> Void
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                mark.frame(minWidth: 28)
-                Text(verbatim: title).bold().lineLimit(textSize.isAccessibilitySize ? 2 : 1).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-                HStack(spacing: 9) { end }
-            }
-            .padding(.horizontal, 10)
-            .frame(minHeight: 48)
-            .background { if isShown { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.ink.opacity(0.08)) } }
-            .contentShape(.rect)
+        // (A field in a button would press it.)
+        if let rename { row { NameField(name: title, done: rename) } } else {
+            Button(action: action) { row { Text(verbatim: title).lineLimit(textSize.isAccessibilitySize ? 2 : 1).multilineTextAlignment(.leading) } }
+                .buttonStyle(.pressRow)
+                .accessibilityAddTraits(isShown ? .isSelected : [])
         }
-        .buttonStyle(.pressRow)
-        .accessibilityAddTraits(isShown ? .isSelected : [])
+    }
+
+    private func row(@ViewBuilder name: () -> some View) -> some View {
+        HStack(spacing: 12) {
+            mark.frame(minWidth: 28)
+            name().bold().frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 9) { end }
+        }
+        .padding(.horizontal, 10)
+        .frame(minHeight: 48)
+        .background { if isShown { RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Color.ink.opacity(0.08)) } }
+        .contentShape(.rect)
     }
 }

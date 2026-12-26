@@ -27,11 +27,18 @@
 //  Tests (XCTest host only): `CookieBannerManager.setTestTimeScale` swaps in `testSource(timeScale:)`, the same
 //  script with the schedule's times scaled and a {kind: "testSchedule"} message when a frame's run loop starts and
 //  ends. `source` itself never changes (docs/features/test-sleeps.md).
+//  The iPhone app uses this file too (docs/features/iphone-browser.md): only Foundation in here.
 //
 
 import Foundation
 
 nonisolated enum CookieBannerScript {
+    /// The platforms the script has handlers for (the names it reports).
+    static let platforms: Set<String> = [
+        "OneTrust", "Cookiebot", "Didomi", "Quantcast", "TrustArc", "Sourcepoint", "Usercentrics",
+        "Funding Choices", "Osano", "Complianz", "CookieYes", "Iubenda", "Ketch", "IKEA",
+    ]
+
     static let source = AerePageScript.compact(#"""
     (() => {
       if (window.__aereCookieBanners) { return; }
@@ -133,23 +140,25 @@ nonisolated enum CookieBannerScript {
         el.click();
         return true;
       };
-      const pressFirst = (areas, sels) => {
+      const says = (el, re) => textsOf(el).some((t) => re.test(t));
+      const pressFirst = (areas, sels, not) => {
         for (const sel of sels) {
           for (const area of areas) {
-            for (const el of all(area, sel)) { if (press(el)) { return true; } }
+            for (const el of all(area, sel)) { if (!(not && says(el, not)) && press(el)) { return true; } }
           }
         }
         return false;
       };
       const CLICKABLE = 'button,[role="button"],a,input[type="button"],input[type="submit"]';
-      const pressByLabel = (areas, re) => {
+      const pressByLabel = (areas, re, not) => {
         for (const area of areas) {
           for (const el of all(area, CLICKABLE)) {
-            if (shown(el) && textsOf(el).some((t) => re.test(t)) && press(el)) { return true; }
+            if (shown(el) && says(el, re) && !(not && says(el, not)) && press(el)) { return true; }
           }
         }
         return false;
       };
+      const SWITCH = 'input[type="checkbox"],[role="switch"],[role="checkbox"],button[aria-checked]';
       const untick = (areas) => {
         let n = 0;
         for (const area of areas) {
@@ -201,10 +210,11 @@ nonisolated enum CookieBannerScript {
           open: ['button.sp_choice_type_12', 'button[title*="options" i]', 'button[title*="settings" i]', 'button[title*="manage" i]'],
           save: ['button.sp_choice_type_SAVE_AND_EXIT', '.sp_choice_type_SAVE_AND_EXIT'],
           hide: ['[id^="sp_message_container"]'] },
-        { id: 'Usercentrics', scope: () => { const h = document.querySelector('#usercentrics-root'); return h && h.shadowRoot; },
-          box: ['[data-testid="uc-deny-all-button"]', '[data-testid="uc-accept-all-button"]', '[data-testid="uc-banner-content"]', '#uc-center-container'],
-          reject: ['[data-testid="uc-deny-all-button"]'], open: ['[data-testid="uc-more-button"]'],
-          save: ['[data-testid="uc-save-button"]'], hide: ['#usercentrics-root'] },
+        // (`usercentrics-cmp-ui`: its third version.)
+        { id: 'Usercentrics', scope: () => { const h = document.querySelector('#usercentrics-root,#usercentrics-cmp-ui'); return h && h.shadowRoot; },
+          box: ['[data-testid="uc-deny-all-button"]', '[data-testid="uc-accept-all-button"]', '[data-testid="uc-banner-content"]', '#uc-center-container', 'button[data-action-type="accept"]', 'button[data-action-type="deny"]'],
+          reject: ['[data-testid="uc-deny-all-button"]', 'button[data-action-type="deny"]'], open: ['[data-testid="uc-more-button"]', 'button[data-action-type="more"]'],
+          save: ['[data-testid="uc-save-button"]', 'button[data-action-type="save"]'], hide: ['#usercentrics-root', '#usercentrics-cmp-ui'] },
         { id: 'Funding Choices', box: ['.fc-consent-root'], area: ['.fc-consent-root'],
           reject: ['.fc-cta-do-not-consent'], open: ['.fc-cta-manage-options'], save: ['.fc-confirm-choices'],
           hide: ['.fc-consent-root'] },
@@ -219,8 +229,14 @@ nonisolated enum CookieBannerScript {
           hide: ['.cky-consent-container', '.cky-modal', '.cky-overlay'] },
         { id: 'Iubenda', box: ['#iubenda-cs-banner'], area: ['#iubenda-cs-banner'],
           reject: ['.iubenda-cs-reject-btn'], open: ['.iubenda-cs-customize-btn'], save: [], hide: ['#iubenda-cs-banner'] },
+        // (Its buttons' ids say only first, second and third, so their words decide. Its settings take the banner's place:
+        // without a reject they aren't opened, and the banner is hidden.)
+        { id: 'Ketch', box: ['#ketch-consent-banner'], area: ['#ketch-consent-banner'], reject: [], keepShut: true, open: [], save: [], hide: ['#lanyard_root'] },
+        // IKEA's own, in all its shops.
+        { id: 'IKEA', scope: () => { const h = document.querySelector('ikea-cookie-consent'); return h && h.shadowRoot; },
+          box: ['#consent-banner'], reject: ['#consent-banner-reject-optional'], open: [], save: [], hide: ['ikea-cookie-consent'] },
       ];
-      const QUICK = CMPS.filter((c) => !c.scope).flatMap((c) => c.box.concat(c.frameBox || [])).join(',') + ',#usercentrics-root';
+      const QUICK = CMPS.filter((c) => !c.scope).flatMap((c) => c.box.concat(c.frameBox || [])).join(',') + ',#usercentrics-root,#usercentrics-cmp-ui,ikea-cookie-consent';
 
       const areasOf = (c, scope) => {
         const found = (c.area || []).flatMap((sel) => all(scope, sel));
@@ -230,19 +246,54 @@ nonisolated enum CookieBannerScript {
         return c.box.flatMap((sel) => all(scope, sel));
       };
 
+      // Settings with a "Reject" for every purpose (Sourcepoint's have a frame of their own): one of them answers nothing.
+      // All of them, what is switched on beside them, then save; if one can't be pressed, nothing is saved.
+      // Undefined: these are no such settings.
+      const refuseEach = async (areas, c, st) => {
+        const button = () => areas.flatMap((a) => c.save.flatMap((sel) => all(a, sel))).find((el) => shown(el) && says(el, SAVE) && safe(el));
+        if (!st.refused) {
+          if (!areas.some((a) => c.save.some((sel) => all(a, sel).some(shown)))) { return undefined; }
+          const alike = {};
+          for (const el of areas.flatMap((a) => all(a, 'button,[role="button"]'))) {
+            if (shown(el) && says(el, REJECT)) { const name = textsOf(el)[0]; (alike[name] || (alike[name] = [])).push(el); }
+          }
+          const each = Object.values(alike).find((els) => els.length > 1);
+          if (!each) { return undefined; }
+          // (zeit.de's says "Agree to the selected", which is never pressed: then no answer counts.)
+          if (!button()) { return null; }
+          // (One that went away with the press before it was a second "Reject all" of a banner that is gone now.)
+          st.refused = each.every((el) => press(el) || !shown(el)) ? 'all' : 'some';
+          await sleep(120);
+          if (st.refused === 'all') { untick(areas); await sleep(120); }
+        }
+        if (st.refused === 'some') { return null; }
+        const save = button();
+        return save ? (press(save) ? 'rejected' : null) : (areas.some((a) => all(a, 'button,[role="button"]').some(shown)) ? null : 'rejected');
+      };
+
       // reject path: direct buttons, the platform's own words, then settings → untick → save
       const attempt = async (c, scope, st) => {
         const areas = areasOf(c, scope);
+        const refused = await refuseEach(areas, c, st);
+        if (refused !== undefined) { return refused; }
         if (pressFirst(areas, c.reject)) { return 'rejected'; }
         if (pressByLabel(areas, REJECT)) { return 'rejected'; }
-        if (!st.opened && (pressFirst(areas, c.open) || pressByLabel(areas, OPEN))) {
-          st.opened = true;
-          await waitFor(() => first(scope, c.reject.concat(c.save).join(',') || 'x-none') || null, 1800);
-          await sleep(120);
-          if (!(await permitted(c.id))) { return 'denied'; }
+        if (!st.opened && !c.keepShut) {
+          if (pressFirst(areas, c.open, SAVE) || pressByLabel(areas, OPEN, SAVE)) {
+            st.opened = true;
+            await waitFor(() => first(scope, c.reject.concat(c.save).join(',') || 'x-none') || null, 1800);
+            await sleep(120);
+            if (!(await permitted(c.id))) { return 'denied'; }
+          } else if (areas.some((a) => all(a, CLICKABLE).some((el) => shown(el) && says(el, OPEN) && says(el, SAVE)) && all(a, SWITCH).length > 0)) {
+            // "Apply settings": these are the settings already, in a frame of their own. That button can be there before
+            // what it saves (spiegel.de), and saving nothing is no "no": wait for the switches.
+            st.opened = true;
+          }
         }
         if (st.opened) {
           const panel = areasOf(c, scope);
+          const each = await refuseEach(panel, c, st);
+          if (each !== undefined) { return each; }
           if (pressFirst(panel, c.reject) || pressByLabel(panel, REJECT)) { return 'rejected'; }
           untick(panel);
           await sleep(120);
@@ -253,12 +304,18 @@ nonisolated enum CookieBannerScript {
 
       const OVERFLOW_CLASS = /cookie|consent|cmp|didomi|onetrust|ot-sdk|sp-message|sp_message|qc-cmp|truste|usercentrics|cky|osano|cmplz|iubenda|fc-/i;
       const unlock = () => {
+        // (The class can be on one and the lock on the other: zeit.de's `html.sp-message-open body`.)
+        const held = [document.documentElement, document.body].some((el) => el && OVERFLOW_CLASS.test(String(el.className)));
         for (const el of [document.documentElement, document.body]) {
           if (!el) { continue; }
           const inline = (el.style.overflow + ' ' + el.style.overflowY);
           if (/hidden|clip/.test(inline)) { el.style.removeProperty('overflow'); el.style.removeProperty('overflow-y'); }
-          if (OVERFLOW_CLASS.test(String(el.className)) && /hidden|clip/.test(getComputedStyle(el).overflow)) {
+          if (held && /hidden|clip/.test(getComputedStyle(el).overflow)) {
             el.style.setProperty('overflow', 'visible', 'important');
+          }
+          // On an iPhone some hold the page with this instead (Didomi's `didomi-popup-open-ios`).
+          if (held && getComputedStyle(el).position === 'fixed') {
+            el.style.setProperty('position', 'static', 'important');
           }
         }
       };

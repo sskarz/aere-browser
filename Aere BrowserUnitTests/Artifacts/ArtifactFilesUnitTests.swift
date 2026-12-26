@@ -255,8 +255,8 @@ final class ArtifactFilesUnitTests: AereUnitTestCase {
 
     func testSkillTextSaysWhatTheToolsDo() {
         XCTAssertTrue(ArtifactSkill.text.hasPrefix("---\nname: aere-artifacts\n"))
-        XCTAssertEqual(ArtifactSkill.relativeFolder(for: .claude), ".claude/skills/aere-artifacts")
-        XCTAssertEqual(ArtifactSkill.relativeFolder(for: .opencode), ".config/opencode/skills/aere-artifacts")
+        XCTAssertEqual(ArtifactSkill.file.relativeFolder(for: .claude), ".claude/skills/aere-artifacts")
+        XCTAssertEqual(ArtifactSkill.file.relativeFolder(for: .opencode), ".config/opencode/skills/aere-artifacts")
         for tool in ["create_artifact", "update_artifact", "edit_artifact", "list_artifacts", "read_artifact", "update_status"] {
             XCTAssertTrue(ArtifactSkill.text.contains(tool), tool)
         }

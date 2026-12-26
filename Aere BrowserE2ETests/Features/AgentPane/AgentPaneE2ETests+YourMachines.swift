@@ -54,8 +54,9 @@ extension AgentPaneE2ETests {
     final class Pipes { var all: [PairedPipe] = [] }
 
     /// A project with its coordinator on "the other Mac", sharing switched on.
-    func machinesRig() async throws -> (PaneRig, BrowserWindowController, NSWindow, UUID, AgentPaneChat, Pipes) {
+    func machinesRig(hasCodex: Bool = false) async throws -> (PaneRig, BrowserWindowController, NSWindow, UUID, AgentPaneChat, Pipes) {
         let rig = paneRig()
+        if hasCodex { rig.launcher.choiceList[1] = AgentPaneAgentChoice(kind: .codex, displayName: "Codex", isAvailable: true, unavailableReason: nil, models: []) }
         rig.launcher.claudeKeepsSessions()
         paneUseProjectChatFolder()
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("aere-machines-\(UUID().uuidString)", isDirectory: true)
@@ -1662,6 +1663,165 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(hears("set up on that Mac any more", in: gone.wireKey))
     }
 
+    /// (iPhone, 2026-12-25) Another agent takes over a chat from the phone: in the same place, with the note and the message in one turn, and it can look up the whole chat.
+    func testAChatGoesOnWithAnotherAgentFromThePhone() async throws {
+        let records = FileManager.default.temporaryDirectory.appendingPathComponent("earlier-phone-\(UUID().uuidString)", isDirectory: true)
+        EarlierChats.resetForTests()
+        EarlierChats.folderOverride = records
+        addTeardownBlock {
+            MainActor.assumeIsolated { EarlierChats.resetForTests(); EarlierChats.folderOverride = nil }
+            try? FileManager.default.removeItem(at: records)
+        }
+        let (_, _, _, _, coordinator, _) = try await machinesRig(hasCodex: true)
+        let phone = try await allowedPhone()
+        func now(_ id: UUID) -> RemoteChat? {
+            phone.events.reduce(nil) { chat, event in
+                if case .chat(let new) = event, new.id == id { return new }
+                guard case .changed(let change) = event, change.chat == id, var next = chat else { return chat }
+                next.apply(change)
+                return next
+            }
+        }
+        func hears(_ text: String, in id: UUID) -> Bool { now(id)?.entries.contains { $0.text.contains(text) } == true }
+        func live(_ id: UUID) -> AgentPaneChat? { ProjectSpaces.allChats.first { $0.projectKey == id } }
+        XCTAssertTrue(phone.projects.contains { $0.switchesAgents == true })
+
+        let first = UUID(), second = UUID(), third = UUID()
+        phone.ask(.watch(chat: first, have: nil, most: 40))
+        phone.ask(.newChat(id: "n1", chat: first, folder: nil, agent: "claude", text: "Water the ferns"))
+        _ = await waitUntil(timeout: 8) { phone.answer(to: "n1") != nil && hears("You said: Water the ferns", in: first) && live(first)?.isBusy == false }
+        XCTAssertNil(now(first)?.state.earlier)
+
+        phone.ask(.watch(chat: second, have: nil, most: 40))
+        phone.ask(.newChat(id: "n2", chat: second, folder: nil, agent: "codex", text: "And the moss?", setup: RemoteChatSetup(goesOnFrom: first)))
+        _ = await waitUntil(timeout: 8) { phone.answer(to: "n2") != nil && hears("And the moss?", in: second) && live(second)?.isBusy == false }
+        XCTAssertEqual(phone.answer(to: "n2"), .some(nil))
+        let state = try XCTUnwrap(now(second)?.state), entries = now(second)?.entries ?? []
+        XCTAssertEqual(state.agent, "codex")
+        XCTAssertEqual(state.earlier, first, "the way back")
+        let said = entries.filter { $0.kind == "user" }
+        XCTAssertEqual(said.count, 2, "\(said.map(\.text))")
+        XCTAssertEqual(said.first?.from, "your chat with Claude Code")
+        XCTAssertTrue(said.first?.text.contains("Water the ferns") == true, "the note says what was asked")
+        XCTAssertNil(said.last?.from)
+        XCTAssertEqual(said.last?.text, "And the moss?")
+        XCTAssertEqual(entries.filter { $0.kind == "agent" }.count, 1, "one turn, not one for the note and one for the message")
+        XCTAssertNotNil(live(first), "the earlier chat stays")
+        XCTAssertTrue(EarlierChats.has(second))
+
+        // Not one that is there no more, nor a project's.
+        for (id, from) in [("n3", UUID()), ("n4", coordinator.projectKey)] {
+            phone.ask(.newChat(id: id, chat: third, folder: nil, agent: "claude", text: "Hello", setup: RemoteChatSetup(goesOnFrom: from)))
+            _ = await waitUntil(timeout: 5) { phone.answer(to: id) != nil }
+            XCTAssertEqual(phone.answer(to: id), .some(RemoteHostActions.gone))
+            XCTAssertNil(live(third))
+        }
+    }
+
+    /// (iPhone, 2026-12-25) The earlier chat isn't open on the Mac any more: it is opened first, so nothing said in it is missing.
+    func testAnotherAgentGoesOnFromAChatThatSleeps() async throws {
+        let records = FileManager.default.temporaryDirectory.appendingPathComponent("earlier-asleep-\(UUID().uuidString)", isDirectory: true)
+        EarlierChats.resetForTests()
+        EarlierChats.folderOverride = records
+        addTeardownBlock {
+            MainActor.assumeIsolated { EarlierChats.resetForTests(); EarlierChats.folderOverride = nil }
+            try? FileManager.default.removeItem(at: records)
+        }
+        let (rig, controller, _, _, _, _) = try await machinesRig(hasCodex: true)
+        rig.launcher.historyByKind[.claude] = [AgentChatSessionSummary(id: "old-trip", title: "", cwd: nil, updatedAt: nil)]
+        rig.launcher.replay["old-trip"] = [("Two days in Porto", "Start in Ribeira.")]
+        var trip = AgentPaneLastChat(kind: .claude, sessionID: "old-trip", cwd: nil, title: "A weekend in Porto")
+        trip.profileID = controller.currentSpace.profileID
+        trip.savedAt = Date(timeIntervalSinceNow: -86_400)
+        AgentPaneRecentChats.record(trip)
+        let phone = try await allowedPhone(), new = UUID()
+        phone.ask(.newChat(id: "n1", chat: new, folder: nil, agent: "codex", text: "And with rain?", setup: RemoteChatSetup(goesOnFrom: trip.wireKey)))
+        _ = await waitUntil(timeout: 12) { phone.answer(to: "n1") != nil }
+        XCTAssertEqual(phone.answer(to: "n1"), .some(nil))
+        let chat = try XCTUnwrap(ProjectSpaces.allChats.first { $0.projectKey == new })
+        _ = await waitUntil(timeout: 8) { chat.entries.count >= 2 }
+        let note = try XCTUnwrap(chat.entries.first.flatMap { entry -> String? in if case .user(let text, _) = entry.kind { text } else { nil } })
+        XCTAssertTrue(note.contains("Two days in Porto"), note)
+        XCTAssertTrue(EarlierChats.has(new))
+    }
+
+    /// (iPhone, 2026-12-25) The notes chats outside projects share, read and changed from the phone. Never anything beside them.
+    func testThePhoneReadsAndChangesTheNotes() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("notes-phone-\(UUID().uuidString)", isDirectory: true)
+        ProjectMemoryTool.resetForTests()
+        ProjectMemoryTool.folderOverride = folder
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                AereSettings.shared.setAgentsRemember(true)
+                ProjectMemoryTool.folderOverride = nil
+                ProjectMemoryTool.resetForTests()
+            }
+            try? FileManager.default.removeItem(at: folder)
+        }
+        _ = try await machinesRig()
+        let phone = try await allowedPhone()
+        func notes() -> RemoteNotes? { phone.events.lazy.compactMap { if case .notes(let notes) = $0 { notes } else { nil } }.last }
+        func text(_ id: String) -> String?? { phone.events.lazy.compactMap { if case .note(id, let text) = $0 { text as String?? } else { nil } }.first }
+        func change(_ id: String, _ change: RemoteNoteChange) async -> String?? {
+            phone.ask(.changeNote(id: id, change))
+            _ = await waitUntil(timeout: 5) { phone.answer(to: id) != nil }
+            return phone.answer(to: id)
+        }
+        XCTAssertNil(notes(), "only when it asks")
+        phone.ask(.notes(true))
+        _ = await waitUntil(timeout: 5) { notes() != nil }
+        XCTAssertEqual(notes()?.isOn, true)
+        XCTAssertEqual(notes()?.count, 0)
+        let owner = try XCTUnwrap(notes()?.groups.first?.id)
+
+        let saved = await change("c1", .save(owner: owner, file: nil, name: "", text: "# Metric units\nNever inches."))
+        XCTAssertEqual(saved, .some(nil))
+        _ = await waitUntil(timeout: 5) { notes()?.count == 1 }
+        let note = try XCTUnwrap(notes()?.groups.first?.notes.first)
+        XCTAssertEqual(note.name, "Metric units", "named by its first line")
+        phone.ask(.note(id: "r1", owner: owner, file: note.file))
+        _ = await waitUntil(timeout: 5) { text("r1") != nil }
+        XCTAssertEqual(text("r1"), .some("# Metric units\nNever inches."))
+
+        // Sent again after a broken line: it is there. Another one on the same subject: in words for a person.
+        let again = await change("c1b", .save(owner: owner, file: nil, name: "", text: "# Metric units\nNever inches."))
+        XCTAssertEqual(again, .some(nil))
+        let other = await change("c1c", .save(owner: owner, file: nil, name: "Metric units", text: "Always feet."))
+        XCTAssertEqual(other, .some("There is a note on this already: \u{201C}Metric units\u{201D}. Add it there."))
+        XCTAssertEqual(notes()?.count, 1)
+
+        // An agent changed it since the phone read it: said once, then the person's goes there.
+        let old = "# Metric units\nNever inches.", mine = RemoteNoteChange.save(owner: owner, file: note.file, name: "Metric units", text: "Metric, always.", was: "Older")
+        let held = await change("c1d", mine)
+        XCTAssertEqual(held, .some(RemoteNoteChange.changedMeanwhile))
+        phone.ask(.note(id: "r1b", owner: owner, file: note.file))
+        _ = await waitUntil(timeout: 5) { text("r1b") != nil }
+        XCTAssertEqual(text("r1b"), .some(old), "nothing was lost")
+        let sure = await change("c1e", .save(owner: owner, file: note.file, name: "Metric units", text: "Metric, always."))
+        XCTAssertEqual(sure, .some(nil))
+
+        // Nothing but notes, and only a profile's.
+        for (id, whose, file) in [("r2", UUID(), note.file), ("r3", owner, "../../secret.md"), ("r4", owner, "MEMORY.md")] {
+            phone.ask(.note(id: id, owner: whose, file: file))
+            _ = await waitUntil(timeout: 5) { text(id) != nil }
+            XCTAssertEqual(text(id), .some(nil), file)
+        }
+
+        let deleted = await change("c2", .delete(owner: owner, file: note.file))
+        XCTAssertEqual(deleted, .some(nil))
+        XCTAssertEqual(notes()?.count, 0, "the list came before the answer")
+        let back = await change("c3", .putBack(owner: owner, file: note.file))
+        XCTAssertEqual(back, .some(nil))
+        _ = await waitUntil(timeout: 5) { notes()?.count == 1 }
+        XCTAssertEqual(notes()?.groups.first?.notes.first?.name, "Metric units")
+
+        let off = await change("c4", .remember(false))
+        XCTAssertEqual(off, .some(nil))
+        _ = await waitUntil(timeout: 5) { notes()?.isOn == false }
+        XCTAssertFalse(AereSettings.shared.agentsRemember)
+        XCTAssertEqual(notes()?.count, 1, "the notes stay")
+    }
+
     /// (iPhone, 2026-12-25) A look from afar isn't a use: it leaves nothing behind that can't be opened, and changes no choice made here.
     func testALookFromThePhoneChangesNothingHere() async throws {
         let (rig, controller, _, _, _, _) = try await machinesRig()
@@ -1776,6 +1936,144 @@ extension AgentPaneE2ETests {
         XCTAssertNotNil(phone.answer(to: "o3") ?? nil)
         XCTAssertEqual(value("model", of: new), models.value, "said before the answer")
         XCTAssertEqual(chat.permissionOption?.currentValue, other)
+    }
+
+    /// (iPhone, 2026-12-25) On a Mac where nobody had chatted yet the phone had no model and no mode to pick, whatever the agent. Now each is
+    /// asked once, out of sight. One that is signed out stays in the lists and is asked again once it is signed in.
+    func testAPhoneHasWhatAnAgentOffersBeforeItsFirstChatHere() async throws {
+        let (rig, controller, _, _, _, _) = try await machinesRig()
+        let panes = controller.agentPaneController, chats = panes.chats.count
+        rig.launcher.choiceList = [.claude, .codex].map { kind in
+            AgentPaneAgentChoice(kind: kind, displayName: kind == .claude ? "Claude Code" : "Codex", isAvailable: true, unavailableReason: nil, models: [])
+        }
+        rig.launcher.optionsByKind[.claude] = FakePaneChatClient.sampleOptions
+        rig.launcher.signedOut = [.codex]
+        rig.launcher.claudeKeepsSessions()
+        rig.launcher.holdsStart = true
+        AgentPaneOptionsMemory.clear()
+        AgentPaneLastAgent.save(.codex)
+        RemoteHostOptions.asksInTests = true
+        addTeardownBlock { @MainActor in
+            AgentPaneOptionsMemory.clear()
+            AgentPaneSignInMemory.set(.codex, needsSignIn: false)
+        }
+        let before = rig.launcher.clients.count, phone = try await allowedPhone()
+        func said(_ agent: String) -> RemoteOptions? {
+            phone.events.reversed().lazy.compactMap { if case .options(let said) = $0, said.agent == agent, said.chat == nil { said } else { nil } }.first
+        }
+        _ = await waitUntil(timeout: 5) { said("claude")?.isComing == true && rig.launcher.clients.count > before }
+        XCTAssertEqual(said("claude")?.isComing, true, "the phone can say that it is coming")
+        rig.launcher.holdsStart = false
+        rig.launcher.clients.forEach { $0.releaseStart() }
+        _ = await waitUntil(timeout: 8) { said("claude")?.options.isEmpty == false && said("codex")?.isComing == nil && phone.projects.compactMap(\.agents).last?.last?.isSignedOut == true }
+        XCTAssertEqual(said("claude")?.options.contains { $0.kind == "model" }, true)
+        XCTAssertNil(said("claude")?.isComing)
+        XCTAssertNil(said("codex")?.isComing)
+        XCTAssertEqual(said("codex")?.options, [])
+        XCTAssertEqual(phone.projects.compactMap(\.agents).last?.map(\.kind), ["claude", "codex"], "Codex stays")
+        XCTAssertEqual(phone.projects.compactMap(\.agents).last?.map(\.isSignedOut), [nil, true], "and the phone can say why")
+        XCTAssertEqual(AgentPaneSignInMemory.load(), [], "nor does it leave this Mac's own menu")
+        XCTAssertEqual(rig.launcher.clients.count, before + 2)
+
+        // Nothing of it stays here.
+        XCTAssertEqual(panes.chats.count, chats)
+        XCTAssertEqual(phone.projects.reduce(nil) { $1.chats(after: $0) } ?? [], [])
+        XCTAssertEqual(AgentPaneLastAgent.load(), .codex, "nobody used Claude Code")
+        // Known from now on.
+        phone.connect()
+        _ = await waitUntil(timeout: 5) { said("claude")?.options.isEmpty == false }
+
+        // Signed in at the Mac, with the phone still there. Claude Code isn't asked again.
+        rig.launcher.signedOut = []
+        rig.launcher.optionsByKind[.codex] = FakePaneChatClient.sampleOptions
+        AgentPaneSignInMemory.set(.codex, needsSignIn: false)
+        _ = await waitUntil(timeout: 8) { said("codex")?.options.isEmpty == false && phone.projects.compactMap(\.agents).last?.last?.isSignedOut == nil }
+        XCTAssertEqual(phone.projects.compactMap(\.agents).last?.map(\.isSignedOut), [nil, nil])
+        XCTAssertEqual(said("codex")?.options.contains { $0.kind == "model" }, true)
+        XCTAssertEqual(rig.launcher.clients.count, before + 3)
+
+        // Never another agent than the one that was picked.
+        let held = panes.chats.count
+        phone.ask(.newChat(id: "n1", chat: UUID(), folder: nil, agent: "opencode", text: "Water the ferns"))
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "n1") != nil }
+        XCTAssertEqual(phone.answer(to: "n1"), "OpenCode isn\u{2019}t set up on that Mac any more.")
+        XCTAssertEqual(panes.chats.count, held)
+    }
+
+    /// (iPhone, 2026-12-25) The phone's Usage page: agents nobody used are asked out of sight, once, and what a chat's agent says later goes there
+    /// by itself. Never the account.
+    func testThePhoneHearsEachAgentsUsage() async throws {
+        let (rig, controller, _, _, _, _) = try await machinesRig()
+        let panes = controller.agentPaneController, chats = panes.chats.count
+        rig.launcher.choiceList = [.claude, .codex, .opencode].map { AgentPaneAgentChoice(kind: $0, displayName: $0.rawValue, isAvailable: true, unavailableReason: nil, models: []) }
+        func usage(_ percent: Double, account: String? = nil) -> AgentChatUsage {
+            var usage = AgentChatUsage()
+            usage.accountLabel = account
+            usage.isSubscription = true
+            usage.pools = [.init(id: "plan", label: "Plan usage", meters: [.init(id: "week", label: "Weekly limit", usedPercent: percent)]), .init(id: "extra", label: "Extra usage", description: "Not set up")]
+            return usage
+        }
+        rig.launcher.usageOnStartByKind = [.claude: usage(31, account: "Claude Max")]
+        rig.launcher.signedOut = [.codex]
+        rig.launcher.claudeKeepsSessions()
+        RemoteHostUsage.asksInTests = true
+        AgentPaneLastAgent.save(.codex)
+        addTeardownBlock { @MainActor in AgentPaneSignInMemory.set(.codex, needsSignIn: false) }
+        let phone = try await allowedPhone(), before = rig.launcher.clients.count
+        func said(_ agent: String, in chat: UUID? = nil) -> RemoteUsage? {
+            phone.events.reversed().lazy.compactMap { if case .usage(let said) = $0, said.agent == agent, said.chat == chat { said } else { nil } }.first
+        }
+        XCTAssertEqual(phone.projects.last?.saysUsage, true)
+        XCTAssertNil(said("claude"), "nobody looks at it, so nobody is asked")
+        phone.ask(.usage)
+        _ = await waitUntil(timeout: 5) { said("claude")?.isComing == true }
+        _ = await waitUntil(timeout: 8) { ["claude", "codex", "opencode"].allSatisfy { said($0) != nil && said($0)?.isComing == nil } }
+        XCTAssertEqual(said("claude"), RemoteUsage(agent: "claude", plan: "Claude Max", limits: [.init(id: "plan", name: "Plan usage", meters: [.init(id: "week", name: "Weekly limit", used: 0.31)])]))
+        XCTAssertEqual(said("codex"), RemoteUsage(agent: "codex", needsSignIn: true))
+        XCTAssertEqual(said("opencode"), RemoteUsage(agent: "opencode"))
+        XCTAssertEqual(rig.launcher.clients.dropFirst(before).map(\.kind.rawValue).sorted(), ["claude", "codex"], "OpenCode has none to say, and its key would ask for Touch ID here")
+        XCTAssertTrue(rig.launcher.clients.dropFirst(before).allSatisfy { $0.closed && $0.prompts.isEmpty })
+        XCTAssertEqual(panes.chats.count, chats)
+        XCTAssertEqual(AgentPaneLastAgent.load(), .codex, "nobody used Claude Code")
+        XCTAssertEqual(rig.launcher.folders.suffix(2).map { $0?.path }, [AgentChatFolders.unseen.path, AgentChatFolders.unseen.path])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: AgentChatFolders.unseen.path), "both have closed, and it stays")
+        // Looked at again at once: what is known is enough.
+        phone.ask(.usage)
+        phone.ask(.folders(id: "after", path: nil))
+        _ = await waitUntil(timeout: 5) { phone.events.contains { if case .folders("after", _) = $0 { true } else { false } } }
+        XCTAssertEqual(rig.launcher.clients.count, before + 2)
+
+        // A chat goes on: how full it is, and the plan, by themselves. An address isn't a plan's name.
+        let key = UUID()
+        phone.ask(.newChat(id: "n1", chat: key, folder: nil, agent: "claude", text: "Water the ferns"))
+        phone.ask(.watch(chat: key, have: nil, most: 40))
+        _ = await waitUntil(timeout: 8) { panes.chats.first { $0.projectKey == key }?.phase == .ready }
+        let client = try XCTUnwrap(rig.launcher.clients.last)
+        XCTAssertEqual(rig.launcher.folders.last??.path.hasPrefix(AgentChatFolders.root.path), true)
+        XCTAssertNotEqual(rig.launcher.folders.last??.path, AgentChatFolders.unseen.path, "a chat somebody talks in has a folder of its own")
+        var now = usage(82, account: "sam@example.com")
+        (now.contextUsed, now.contextSize) = (84_200, 200_000)
+        client.emitForTests(.usage(now))
+        _ = await waitUntil(timeout: 5) { said("claude", in: key)?.full != nil && said("claude")?.limits.first?.meters.first?.used == 0.82 }
+        XCTAssertEqual(said("claude", in: key)?.full, 0.42)
+        XCTAssertEqual(said("claude")?.limits.first?.meters.first?.used, 0.82)
+        XCTAssertNil(said("claude")?.plan)
+        // The same limits again with a fuller chat: what another chat heard meanwhile isn't undone.
+        RemoteHostUsage.heard(usage(90), before: AgentChatUsage(), from: .claude)
+        now.contextUsed = 100_000
+        client.emitForTests(.usage(now))
+        _ = await waitUntil(timeout: 5) { said("claude", in: key)?.full == 0.5 }
+        XCTAssertEqual(said("claude", in: key)?.full, 0.5)
+        XCTAssertEqual(said("claude")?.limits.first?.meters.first?.used, 0.9)
+        // An agent may list the chats it was only asked in: nobody can go on in one, for they share a folder.
+        client.history = [.init(id: "asked", title: "", cwd: AgentChatFolders.unseen.path, updatedAt: nil), .init(id: "ferns", title: "Ferns", cwd: "/tmp", updatedAt: nil)]
+        let listed = try await panes.chats.first { $0.projectKey == key }?.listSessions(cursor: nil).sessions.map(\.id)
+        XCTAssertEqual(listed, ["ferns"])
+        // Signed out during the chat: the phone's numbers go too, though it isn't one of the ready agents now.
+        AgentPaneSignInMemory.messageNeedsSignIn(.claude)
+        addTeardownBlock { @MainActor in AgentPaneSignInMemory.set(.claude, needsSignIn: false) }
+        _ = await waitUntil(timeout: 5) { said("claude")?.needsSignIn == true }
+        XCTAssertEqual(said("claude"), RemoteUsage(agent: "claude", needsSignIn: true))
     }
 
     /// (iPhone, 2026-12-25) Its agent failed before the first message went: the chat was gone for the phone, with that message, and the next one

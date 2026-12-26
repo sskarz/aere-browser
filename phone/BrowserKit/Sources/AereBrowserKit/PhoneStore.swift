@@ -193,6 +193,20 @@ public nonisolated final class PhoneStore: @unchecked Sendable {
         }
     }
 
+    // MARK: Other things kept
+
+    /// (Not one of the sidebar's or sync's.)
+    func value(_ key: String) -> Data? {
+        queue.sync { database.flatMap { try? $0.rows("SELECT value FROM kept WHERE key = ?", [.text(key)]) { $0.data(0) }.first } }
+    }
+
+    /// Nil forgets it.
+    func keepValue(_ key: String, _ value: Data?) {
+        write { db in
+            if let value { try db.run("INSERT OR REPLACE INTO kept(key, value) VALUES (?, ?)", [.text(key), .blob(value)]) } else { try db.run("DELETE FROM kept WHERE key = ?", [.text(key)]) }
+        }
+    }
+
     // MARK: Where pages were
 
     private struct Place: Codable {
@@ -240,7 +254,7 @@ public nonisolated final class PhoneStore: @unchecked Sendable {
     // MARK: History
 
     /// As it reads after a round through the file, so that what is shown can be deleted.
-    private static func key(_ url: URL) -> String {
+    static func key(_ url: URL) -> String {
         let text = URLDisplay.withoutCredentials(url).absoluteString
         return URL(string: text)?.absoluteString ?? text
     }
@@ -294,6 +308,13 @@ public nonisolated final class PhoneStore: @unchecked Sendable {
             return try db.rows("SELECT \(Self.columns) FROM history h WHERE h.profile_id = ? ORDER BY h.last_visit_at DESC LIMIT ?", [.uuid(profile), .int(limit)], Self.hit)
         }
         return hits.map(PhoneVisit.init)
+    }
+
+    /// The pages last seen since then.
+    public func pages(since date: Date, profile: UUID) async -> [URL] {
+        await read([]) { db in
+            try db.rows("SELECT url FROM history WHERE profile_id = ? AND last_visit_at >= ?", [.uuid(profile), .date(date)]) { $0.string(0).flatMap(URL.init(string:)) }
+        }
     }
 
     /// `urls`: nil is all of it.

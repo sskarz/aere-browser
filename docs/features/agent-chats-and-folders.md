@@ -38,8 +38,9 @@ names in code; plain-language settings; anything missing is set up for the perso
 - **The folder line** *(2026-12-25; it was under the chat's name)* is under the message box (`AgentPaneFolderLine`). A new chat says
   "Add folder"; Aere never picks one by itself, and the last one isn't used again unless it is picked (one picked
   for words that aren't sent yet comes back with them). Its menu has "No folder", the
-  recent folders, "Open a Folder…" and a search of the folders on this Mac (Spotlight, `AgentFolderFinder`; in the play-test it
-  found nothing in Documents, most likely because macOS hadn't let that copy of Aere see it: "Open a Folder…" always works). For a git project a
+  recent folders, "Open a Folder…" and a search of the folders on this Mac (Spotlight, `AgentFolderFinder`; in the play-tests it
+  found nothing in Documents, most likely because macOS hadn't let that copy of Aere see it, so the folders of the profile's projects and
+  earlier chats, and the folders those are in, are matched by name too; with nothing found, Return is "Open a Folder…"). For a git project a
   second choice stands beside it: **Own copy** ("You merge it", the default) or **Your files** ("Changes them"); without Apple's
   developer tools it offers them. Only how the agent works there is remembered.
 - **Once a chat has started its folder stays**: agents keep a session by the folder it ran in, so it can't be moved. The line then has
@@ -47,6 +48,8 @@ names in code; plain-language settings; anything missing is set up for the perso
 - **A chat without a folder** works in an empty one of its own (`AgentChatFolders`, `~/.aere/chats/aere-agent-chat-<uuid>`), never among
   the person's files. What its agent makes there stays until the chat is deleted (it was gone with every close before); an empty
   folder goes when the chat closes. Its right-click menu in the sidebar has "Show Files in Finder" once there are some.
+  Chats that Aere starts out of sight to ask an agent something (`RemoteHostOptions.startUnseen`) share one that stays
+  (`AgentChatFolders.unseen`): Claude Code keeps a folder for every folder it was started in. The list of an agent's earlier chats leaves them out.
 - **The pane's ×, ⇧⌘A and the chat tab's ×** put the pane away: chats that were talked in go on (and rest when idle);
   empty ones end. A new chat with something written and not sent is what opens again, else the chat used last. Closing the window, switching Agents off, or `close(animated:)` ends every chat.
 - **Settings ▸ AI Agents ▸ Agent chat pane ▸ "Agents working at once"**: Automatic (by this Mac's memory) or 1–8.

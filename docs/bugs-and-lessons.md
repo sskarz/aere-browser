@@ -6710,8 +6710,8 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Symptom:** With no project open, switching to a Space on its Agents side showed its web page beside the list of chats, and no chat was lit.
 - **Root Cause:** Only a Space with a project open brought its page up on arrival (`showProjectPageSoon`, 2026-12-16). Plain chats were left out, and nothing remembered which chat a Space had shown.
 - **Files / Symbols:** `BrowserWindowController.showAgentsPageSoon`, `showsAgentsPage`; `AgentPaneController.openAsDesk(for:)`, `deskChat(in:)`.
-- **Fix / Mitigation:** Each window remembers the plain chat every Space had on its Agents side and shows it on arrival, else a new chat. A chat that was beside a page comes back there afterwards. An agent's own window is left alone. Found by hand in beta 51: ⌘J with the pane closed still showed the chat of the Space before (`opensOwnChat(in:)`), a link from another app left the sidebar on Agents, a slide without a picture let the chat pop in (`fadeInContent`), ⌘W brought up another Space's chat (`nextChat`), a chat that came along beside a page took the place of the Space's own, and × left the sidebar on Agents. A chat now knows the Space it was last used in (`AgentPaneChat.usedInSpace`).
-- **Verification:** `testASpaceOnItsAgentsSideShowsItsLastChat`, `testASpaceNewToItsAgentsSideShowsANewChat`, `testAChatBesideAPageComesBackAfterAnotherSpacesAgentsSide`, `testCommandJShowsTheSpacesOwnChat`, `testClosingAChatNeverBringsAnotherSpacesChat`, `testAChatThatComesUpByItselfStaysItsOwnSpaces`, `testCommandJLeavesAChatThatCameAlongBesideThePage`, `testClosingTheChatThatFillsTheWindowShowsTheTabsSide`, `testALinkOpenedInASpaceOnItsAgentsSideShowsThePage`, `testALinkFromAnotherAppOpenedInASpaceOnItsAgentsSideShowsThePage`.
+- **Fix / Mitigation:** Each window remembers the plain chat every Space had on its Agents side and shows it on arrival, else a new chat. A chat that was beside a page comes back there afterwards. An agent's own window is left alone. Found by hand in beta 51: ⌘J with the pane closed still showed the chat of the Space before (`opensOwnChat(in:)`), a link from another app left the sidebar on Agents, a slide without a picture let the chat pop in (`fadeInContent`), ⌘W brought up another Space's chat (`nextChat`), a chat that came along beside a page took the place of the Space's own, and × left the sidebar on Agents. A chat now knows the Space it was last used in (`AgentPaneChat.usedInSpace`). After beta 51: a chat beside a page also counts as its Space's last one when the Space is switched with the pane open (`noteOwnChat`), not only when the pane is closed.
+- **Verification:** `testASpaceOnItsAgentsSideShowsItsLastChat`, `testASpaceNewToItsAgentsSideShowsANewChat`, `testAChatBesideAPageComesBackAfterAnotherSpacesAgentsSide`, `testCommandJShowsTheSpacesOwnChat`, `testClosingAChatNeverBringsAnotherSpacesChat`, `testAChatThatComesUpByItselfStaysItsOwnSpaces`, `testAChatBesideAPageIsItsSpacesLastOneWhenTheSpaceIsLeft`, `testCommandJLeavesAChatThatCameAlongBesideThePage`, `testClosingTheChatThatFillsTheWindowShowsTheTabsSide`, `testALinkOpenedInASpaceOnItsAgentsSideShowsThePage`, `testALinkFromAnotherAppOpenedInASpaceOnItsAgentsSideShowsThePage`.
 - **Lesson:** When a page comes up by itself for projects, ask what the same place shows without one.
 
 ### 2428. Back to a dark site showed it white (2026-12-24)
@@ -6821,3 +6821,39 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** On a page the person used, Aere sends it an empty script first. The page takes that up after its handlers, so when it answers it has asked or never will. A hung page still goes after 3 s.
 - **Verification:** `testDeleteAsksEachPageOnce` (its first four scenarios).
 - **Lesson:** A callback that says "yes" may also mean "no answer". Look up what the engine does when its own time runs out.
+
+### 2447. No model or mode to pick on the iPhone, for any agent (2026-12-25)
+- **Area:** Aere Agents, picking what a new chat starts with
+- **Symptom:** On a Mac that was just set up, the phone listed all four agents and nothing to pick for any of them.
+- **Root Cause:** Aere knows an agent's models and modes only from the last chat with it (`AgentPaneOptionsMemory`). At the Mac nobody notices, because a new chat there starts its agent at once. A phone starts it with the first message, so it got empty lists.
+- **Files / Symbols:** `RemoteHostOptions.askAgents`, `RemoteOptions.isComing`, `PhoneLink.looksForOptions`.
+- **Fix / Mitigation:** When a phone connects, the Mac starts each agent it has no list of models of, out of sight, and closes it again. The review added: a phone waits for a look at the agents that runs already, no window is needed, an agent found signed out stays in the lists, and nothing is started that would ask for Touch ID.
+- **Verification:** `testAPhoneHasWhatAnAgentOffersBeforeItsFirstChatHere`, `testWhatAnAgentOffersMayStillBeComing`.
+- **Lesson:** Try a feature on a Mac where nobody has used it yet. Every Mac it was tried on before had a chat behind it.
+
+### 2449. A git project counted as a plain folder while macOS asked about Documents (2026-12-25)
+- **Area:** Agent chats, "Own copy" of a git project
+- **Symptom:** With macOS's question about the Documents folder open, a project picked for a chat lost its choice "Own copy" / "Your files". A chat started then would have worked in the project itself.
+- **Root Cause:** `AgentWorktrees.kind(of:)` took every failure of `git rev-parse` for "no git project", also a git that had to wait 10 s or wasn't let in.
+- **Files / Symbols:** `AgentWorktrees.kind(of:)`, `projectTop(of:)`.
+- **Fix / Mitigation:** When git fails, a folder with a `.git` in it or above it stays a project. Making its own copy then fails where the person sees it.
+- **Verification:** `testAProjectGitCantReadIsNoPlainFolder`.
+- **Lesson:** "It failed" isn't "no". Where the wrong answer lets an agent into the real files, a failure takes the careful side. And a hand test never searches for or picks folders that may be the person's: this one picked theirs and froze the Mac with the question.
+
+### 2450. After a switch the new agent knew only a short summary (2026-12-25)
+- **Area:** Agent chats, Switch agent, Hand to, a coordinator's new agent
+- **Symptom:** The new agent knew the first request and the last answer. It asked again for what had been said in between, and what one agent had saved about the person, the next one didn't know.
+- **Root Cause:** A session's history and a harness's memories stay in that harness's own folder. Aere kept the transcript but gave the new agent only a note cut from it, and a chat outside projects had no memory of Aere's at all.
+- **Files / Symbols:** `EarlierChats`, `EarlierChatTool`, `ChatMemory`, `BrowserWindowController.handOffNote`.
+- **Fix / Mitigation:** Aere keeps the earlier chats for the one that carries on, which looks things up in them with a tool. Chats outside projects share a memory, one for each profile (`docs/features/earlier-chat-and-memory.md`).
+- **Verification:** `EarlierChatUnitTests`, `ChatMemoryUnitTests`, `AgentPaneE2ETests+EarlierChat`.
+- **Lesson:** What belongs to the person is kept by Aere, never only by a harness. For anything new, ask what is left of it when the next chat runs another agent.
+
+### 2452. A newer Claude Code never reached a Mac that already had one (2026-12-25)
+- **Area:** Agent chats, Claude Code, models
+- **Symptom:** Opus 5.6 wasn't in the model list days after it came out, on the Mac and in Aere Agents. The docs said that Aere's copy "moves with Aere's own updates".
+- **Root Cause:** The models come from the Claude Code inside Aere's own copy of `claude-agent-acp`. Aere's updates only changed the version a *new* install would get: the installer ran when there was no copy, or on a press of Update. So every Mac kept the version it had on its first day.
+- **Files / Symbols:** `AgentAdapterCopies`, `AgentAdapterInstaller.installClaude`, `AgentPaneLauncher.keepClaudeCodeCurrent`, `HostAgents.keepAdapterCurrent`.
+- **Fix / Mitigation:** 0.119.2 (Claude Code 2.1.355). Each version has its own folder; a newer one is downloaded beside the one in use, has to start once, and is taken by the next chat. A running chat keeps its files.
+- **Verification:** `AgentAdapterCopiesUnitTests`, `testAnOlderClaudeCopyMovesOnByItself`, `testABrokenClaudeCodeLeavesTheOldOneInPlace`.
+- **Lesson:** Changing a pinned version updates nobody by itself. For anything Aere downloads, test the Mac that already has the old one, not only the empty one.

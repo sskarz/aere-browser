@@ -65,6 +65,8 @@ final class AIService {
     var availability: AIAvailability { engine.availability }
     var contextSize: Int { engine.contextSize }
     func tokenCount(_ text: String) async -> Int { await engine.tokenCount(of: text) }
+    func supports(language: String) -> Bool { engine.supports(language: language) }
+    func stream(_ request: AIRequest) -> AsyncThrowingStream<String, Error> { engine.stream(request) }
     func generate(_ request: AIRequest, schema: GenerationSchema) async throws -> GeneratedContent {
         if let deadline = request.deadline, deadline < Date() { throw AIFailure.timedOut }
         return try await engine.generate(request, schema: schema)

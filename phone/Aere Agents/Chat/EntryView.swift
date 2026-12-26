@@ -15,19 +15,20 @@ struct EntryView: View {
     let link: PhoneLink
     let project: UUID
     let chat: UUID
+    @Environment(AppModel.self) private var app
 
     var body: some View {
         switch entry.kind {
         case "user":
-            if let from = entry.from {
+            if let agent = PhoneText.agentBefore(entry) { FromEarlier(agent: agent, text: entry.text, link: link, chat: chat) } else if let from = entry.from {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("From \(from)").font(.small).soft()
-                    BlocksView(text: entry.text)
+                    BlocksView(text: entry.text) { app.acts(for: entry.text) }
                 }
             } else {
                 Bubble(text: entry.text, note: ([entry.context].compactMap { $0 } + (entry.files ?? [])).joined(separator: ", "))
             }
-        case "agent": BlocksView(text: entry.text, isStreaming: entry.isStreaming ?? false)
+        case "agent": BlocksView(text: entry.text, isStreaming: entry.isStreaming ?? false) { app.acts(for: entry.text) }
         case "activity": ActivityView(entry: entry)
         case "card":
             if let card = RemoteCard(entry) { CardView(card: card, words: entry.text, link: link, project: project, chat: chat) } else { NoticeView(text: entry.text) }
@@ -37,20 +38,55 @@ struct EntryView: View {
     }
 }
 
+/// The chat went on from one with another agent: the way there. Where that one is gone, what the agent was told about it.
+struct FromEarlier: View {
+    let agent: String
+    let text: String
+    let link: PhoneLink
+    let chat: UUID
+    @State private var isOpen = false
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        let earlier = link.chats[chat]?.state.earlier ?? link.earlier(of: chat)?.chat
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                if let earlier { app.path.append(.chat(mac: link.id, project: RemoteWire.noProject, earlier)) } else { withAnimation(.snappy) { isOpen.toggle() } }
+            } label: {
+                HStack(spacing: 8) {
+                    if let kind = link.agents?.first(where: { $0.name == agent })?.kind { AgentMark(kind: kind, side: 17) }
+                    Text("From your chat with \(agent)").multilineTextAlignment(.leading)
+                    PenMark(.next, side: 12, weight: 2.8).rotationEffect(.degrees(isOpen ? 90 : 0))
+                }
+                .frame(minHeight: 44)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.press)
+            .accessibilityHint(earlier != nil ? "Opens it" : isOpen ? "Hides what the agent was told" : "Shows what the agent was told")
+            .frame(maxWidth: .infinity)
+            if isOpen, earlier == nil { BlocksView(text: text) }
+        }
+        .font(.subheadline)
+        .soft()
+    }
+}
+
 /// What the person wrote.
 struct Bubble: View {
     let text: String
     var note = ""
+    @Environment(AppModel.self) private var app
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 5) {
-            Text(verbatim: text).textSelection(.enabled)
+            Text(verbatim: text)
             if !note.isEmpty { Label(note, systemImage: "paperclip").font(.small).opacity(0.75).lineLimit(2) }
         }
         .padding(.horizontal, 15)
         .padding(.vertical, 11)
         .foregroundStyle(Color.card)
         .background(Color.ink, in: shape)
+        .holds { app.acts(for: text) }
         .padding(.leading, 50)
         .frame(maxWidth: .infinity, alignment: .trailing)
     }

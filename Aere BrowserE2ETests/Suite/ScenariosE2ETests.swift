@@ -546,7 +546,7 @@ final class ScenariosE2ETests: AereE2ETestCase {
         let prompted = await waitUntil { self.driver.findView(identifier: "aere.permissionPrompt", in: privateWindow) != nil }
         XCTAssertTrue(prompted)
         // (EN-2) A permission card ignores presses in its first moment.
-        try await Task.sleep(for: .seconds(TabNoticeView.answerDelay + 0.1))
+        await waitUntilTakesAnswers("aere.permissionDenyButton", in: privateWindow)
         XCTAssertTrue(driver.pressElement(identifier: "aere.permissionDenyButton", in: privateWindow))
         XCTAssertEqual(answers, [false], "Denied")
         let stored = await app.store?.storedSiteSettings() ?? []

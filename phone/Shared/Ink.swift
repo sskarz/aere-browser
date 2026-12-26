@@ -142,7 +142,13 @@ struct PaperDots: View {
 /// A word with the red pen under it.
 struct PenHeading: View {
     let text: String
-    @ScaledMetric(relativeTo: .headline) private var size = 19.0
+    @ScaledMetric private var size: CGFloat
+
+    init(text: String, size: CGFloat = 19) {
+        self.text = text
+        _size = ScaledMetric(wrappedValue: size, relativeTo: .headline)
+    }
+
     var body: some View {
         Text(text).font(.system(size: size, weight: .bold, design: .serif).italic()).fontDesign(.serif).lineLimit(1)
             .overlay(alignment: .bottom) {
@@ -169,6 +175,13 @@ nonisolated enum PenIcon: String, CaseIterable {
     case send = "M12 19.5V5M6 10.5C8.3 9 10.3 7.1 12 4.6 13.7 7.1 15.7 9 18 10.5"
     case broom = "M19.5 4L12.5 11.5M10 10L14.5 14.5C13 18 10 20 5 20 6.5 18.5 5.5 17 4 16.5 6 13 7.5 11 10 10Z"
     case check = "M5 12.5C7 14.3 8.6 16.2 10 18.5 12.5 12.8 15.5 8.6 19.5 5.5"
+    case play = "M8 5.2C12 7.4 15.4 9.6 18.5 12 15.2 14.4 12 16.7 8 18.8Z"
+    case pause = "M8.5 5.5V18.5M15.5 5.5V18.5"
+    case before = "M17.5 6L10.5 12 17.5 18M6.5 6.5V17.5"
+    case after = "M6.5 6L13.5 12 6.5 18M17.5 6.5V17.5"
+    case speaker = "M4 9.5V14.5H7.5L12.5 18.8V5.2L7.5 9.5ZM16 9C17.6 10.8 17.6 13.2 16 15M18.7 6.6C21.6 9.8 21.6 14.2 18.7 17.4"
+    case reader = "M5.5 4H18.5V20H5.5ZM8.8 8.3H15.2M8.8 12H15.2M8.8 15.7H12.8"
+    case translate = "M3.5 6H13M8.2 3.8V6M11 6C10.2 10 7.5 13 4 14.5M5.8 8.5C7 11 9 13 11.5 14M12.5 20L16.5 10.5 20.5 20M14 17H19"
     case next = "M8 5L15.5 12 8 19"
     case down = "M5 9L12 16 19 9"
     case clock = "M12 3.5A8.5 8.5 0 1 0 12.1 20.5 8.5 8.5 0 0 0 12 3.5M12 7.5V12.5L15.5 14.5"
@@ -192,6 +205,21 @@ nonisolated enum PenIcon: String, CaseIterable {
     case twig = "M6 3.5V20.5M6 14C6 10.5 9 11.5 13 10.5 15.5 9.8 16.5 8 16.5 6"
     case copy = "M8.5 8V4.5H19.5V15.5H16M4.5 8.5H15.5V19.5H4.5Z"
     case here = "M3.5 18.5V6.5C3.5 5.4 4.2 5 5 5H9.3L11.5 7.5H19C20 7.5 20.5 8 20.5 9V18C20.5 19 20 19.5 19 19.5H4.6C3.9 19.5 3.5 19.1 3.5 18.5ZM9 13.5L11 15.5 15 11.5"
+    case meter = "M12 4.2A7.8 7.8 0 1 0 12.1 4.2M12 4.2V12L17 15.5"
+    case shield = "M12 3L19.5 5.8C19.7 12.5 17.5 18 12 21 6.5 18 4.3 12.5 4.5 5.8ZM8.8 12L11.2 14.5 15.5 9.3"
+    case cookie = "M12 2.5C6.5 2.5 2.5 6.8 2.5 12 2.5 17.2 6.8 21.5 12 21.5 17.2 21.5 21.5 17.2 21.5 12.6 19.6 13.3 18 12.4 17.7 10.7 15.6 11.2 13.9 9.6 14.2 7.6 12.4 7 11.6 4.8 12 2.5ZM8 9.5V9.6M8.5 15.5V15.6M14 15.5V15.6M12 12V12.1"
+    case drawer = "M4 13V19.5H20V13L17 5H7ZM4 13H9C9.5 16 14.5 16 15 13H20"
+    case small = "M20.5 10V5H3.5V17.5H9.5M12.5 13H20.5V19H12.5Z"
+    case tabs = "M7 7H20.5V19.5H7ZM3.5 15.5V4H16"
+    case power = "M12 3.5V11.5M7.5 6.5A7.5 7.5 0 1 0 16.5 6.5"
+    case pencil = "M5 19L6 15 16 5 19 8 9 18ZM14 7L17 10"
+    case letters = "M4 8V5H20V8M12 5V19M9 19H15"
+    case note = "M6 3.5H18V20.5H6ZM9 8H15M9 12H15M9 16H12.5"
+    case bin = "M4.5 7H19.5M9.5 7V4.5H14.5V7M6.5 7L7.5 20H16.5L17.5 7M10.3 10.5V16.5M13.7 10.5V16.5"
+    case out = "M9 6H5V19H18V15M12.5 4.5H19.5V11.5M19 5L11.5 12.5"
+    case undo = "M8 5L4 9.5 8.5 13.5M4.5 9.5H14C18 9.5 20 12 20 14.8 20 17.6 17.5 20 14 20H9"
+    case ask = "M4.5 5H19.5V16H12L7.5 20V16H4.5ZM8.5 9H15.5M8.5 12.3H13"
+    case one = "M3.5 5H20.5V19H3.5Z"
     case none = "M12 4A8 8 0 1 0 12.1 4M6.5 17.5L17.5 6.5"
 }
 

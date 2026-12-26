@@ -95,6 +95,10 @@ public final class PhoneSync {
     public private(set) var own = Own()
     /// What is open on the person's other devices.
     private(set) var others: [SyncTabDevice] = []
+    /// The words that search a site.
+    var searches: [SiteSearchEngine] { SiteSearchEngine.synced(ledger.records.values) ?? keptSearches ?? SiteSearchEngine.defaults }
+    /// Those of the Macs, from when sync was on.
+    private var keptSearches: [SiteSearchEngine]?
     /// Whether what is open here is shown on the others, and theirs here.
     public private(set) var sharesTabs = true
     /// What still has to go out.
@@ -129,7 +133,7 @@ public final class PhoneSync {
     @ObservationIgnored var changeDelay: Duration = .seconds(2)
 
     private static let parts: Set<SyncPart> = [.sidebar]
-    private enum Key { static let isOn = "on", id = "id", account = "account", engine = "engine", machine = "machine", stopped = "stopped", names = "names", noTabs = "noTabs" }
+    private enum Key { static let isOn = "on", id = "id", account = "account", engine = "engine", machine = "machine", stopped = "stopped", names = "names", noTabs = "noTabs", searches = "searches" }
 
     init(transport: any SyncTransport, store: PhoneStore, phoneName: String, machine: @escaping () -> String, now: @escaping () -> Date = Date.init) {
         self.transport = transport
@@ -149,6 +153,7 @@ public final class PhoneSync {
         stopped = text(Key.stopped).flatMap(Stopped.init(rawValue:))
         names = state[Key.names].flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
         sharesTabs = state[Key.noTabs] == nil
+        keptSearches = state[Key.searches].flatMap { try? JSONDecoder().decode([SiteSearchEngine].self, from: $0) }
         guard text(Key.isOn) == "1", let id = text(Key.id), !id.isEmpty else { return }
         joinedOn = text(Key.machine) ?? ""
         ledger = SyncLedger(mac: id, records: kept?.records ?? [])
@@ -285,7 +290,7 @@ public final class PhoneSync {
         self.own = Own()
         setSidebar(sidebar)
         store.keep(sidebar, records: ledger.takeUnsaved(), state: [Key.isOn: Data("1".utf8), Key.id: Data(id.utf8), Key.account: Data(found.account.utf8), Key.machine: Data(machine.utf8),
-                                                                   Key.noTabs: sharesTabs ? nil : Data("1".utf8)], startsOver: true)
+                                                                   Key.noTabs: sharesTabs ? nil : Data("1".utf8), Key.searches: keptSearches.flatMap { try? JSONEncoder().encode($0) }], startsOver: true)
         noteChanges()
         connect()
         return true
@@ -320,6 +325,7 @@ public final class PhoneSync {
         retry?.cancel()
         tabsLater?.cancel()
         for record in ledger.records.values where record.isHere && record.localID != record.syncID { names[record.localID] = record.name }
+        keptSearches = SiteSearchEngine.synced(ledger.records.values) ?? keptSearches
         isOn = false
         isUpToDate = false
         trouble = nil
@@ -331,6 +337,7 @@ public final class PhoneSync {
         others = []
         var state: [String: Data?] = [:]
         if !sharesTabs { state[Key.noTabs] = Data("1".utf8) }
+        if let keptSearches { state[Key.searches] = try? JSONEncoder().encode(keptSearches) }
         if let why { state[Key.stopped] = Data(why.rawValue.utf8) }
         if !names.isEmpty, let data = try? JSONEncoder().encode(names) { state[Key.names] = data }
         store.keep(nil, state: state, startsOver: true)

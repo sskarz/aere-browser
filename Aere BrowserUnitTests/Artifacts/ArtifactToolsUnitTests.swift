@@ -268,7 +268,7 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         defer { fresh.close() }
         AereArtifacts.load(from: fresh)
         await AereArtifacts.waitUntilLoaded()
-        for _ in 0..<200 where AereSettings.shared.defaults.stringArray(forKey: "aere.artifacts.toRemove") != nil { try await Task.sleep(for: .milliseconds(10)) }
+        _ = await waitUntil { AereSettings.shared.defaults.stringArray(forKey: "aere.artifacts.toRemove") == nil }
         XCTAssertEqual([kept, left, unknown].map { ArtifactFiles.text($0, version: 1, file: "doc.md", storage: scratch) }, ["k", nil, "x"])
     }
 
@@ -311,7 +311,7 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         XCTAssertNotNil(AereArtifacts.artifact(id), "another profile's stay")
         AereArtifacts.profileWasDeleted(profile)
         XCTAssertNil(AereArtifacts.artifact(id))
-        for _ in 0..<200 where ArtifactFiles.text(id, version: 1, file: "doc.md", storage: scratch) != nil { try await Task.sleep(for: .milliseconds(10)) }
+        _ = await waitUntil { ArtifactFiles.text(id, version: 1, file: "doc.md", storage: self.scratch) == nil }
         XCTAssertNil(ArtifactFiles.text(id, version: 1, file: "doc.md", storage: scratch))
         let late = await run("create_artifact", chat, "chat", ["title": "Late", "kind": "doc", "content": "x"])
         XCTAssertTrue(late.isError, "nothing is saved for a profile that is gone")
@@ -344,7 +344,7 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         ProjectDeletion.finish(project.id)
         XCTAssertNil(AereArtifacts.all[id])
         XCTAssertNil(ArtifactMCPTools.pageErrors[id], "what its page logged goes too")
-        for _ in 0..<200 where ArtifactFiles.text(id, version: 1, file: "doc.md", storage: scratch) != nil { try await Task.sleep(for: .milliseconds(10)) }
+        _ = await waitUntil { ArtifactFiles.text(id, version: 1, file: "doc.md", storage: self.scratch) == nil }
         XCTAssertNil(ArtifactFiles.text(id, version: 1, file: "doc.md", storage: scratch))
     }
 
@@ -647,16 +647,16 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         let saved = ProjectSkill.homeOverride
         defer { ProjectSkill.homeOverride = saved }
         ProjectSkill.homeOverride = nil
-        XCTAssertNil(ArtifactSkill.install(for: .codex), "the test host never writes the real home")
+        XCTAssertNil(ArtifactSkill.file.install(for: .codex), "the test host never writes the real home")
         let file = scratch.appendingPathComponent(".agents/skills/aere-artifacts/SKILL.md")
-        XCTAssertNotNil(ArtifactSkill.install(for: .codex, home: scratch))
+        XCTAssertNotNil(ArtifactSkill.file.install(for: .codex, home: scratch))
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), ArtifactSkill.text)
         // An earlier Aere's copy is brought up to date; a file of someone else's is left alone.
         try Data("---\nname: aere-artifacts\nold".utf8).write(to: file)
-        ArtifactSkill.migrateInstalled(home: scratch)
+        ArtifactSkill.file.migrateInstalled(home: scratch)
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), ArtifactSkill.text)
         try Data("mine".utf8).write(to: file)
-        ArtifactSkill.migrateInstalled(home: scratch)
+        ArtifactSkill.file.migrateInstalled(home: scratch)
         XCTAssertEqual(try String(contentsOf: file, encoding: .utf8), "mine")
     }
 }

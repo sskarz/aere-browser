@@ -138,8 +138,8 @@ enum AgentChatRemoval {
     // MARK: Closing
 
     /// Ends `chat` (the person closed it): it leaves the sidebar's Chats, and `window` (where the person closed it) can
-    /// bring it back with ⇧⌘T.
-    static func close(_ chat: AgentPaneChat, in controller: AgentPaneController, from window: BrowserWindowController?) {
+    /// bring it back with ⇧⌘T. `ask`: whether the person is there to say what becomes of uncommitted changes (else they are kept).
+    static func close(_ chat: AgentPaneChat, in controller: AgentPaneController, from window: BrowserWindowController?, ask: Bool = true) {
         // (One that couldn't be reopened has no session, only the one it was to reopen.)
         if let id = chat.agentSessionID ?? chat.resume?.id {
             AgentPaneClosedChats.add(id)
@@ -147,7 +147,15 @@ enum AgentChatRemoval {
                 window?.noteClosedAgentChat(saved)
             }
         }
-        controller.closeChat(chat, ask: true)
+        controller.closeChat(chat, ask: ask)
+    }
+
+    /// The same for one that isn't open: it leaves the list.
+    static func close(_ saved: AgentPaneLastChat, from window: BrowserWindowController?) {
+        AgentPaneClosedChats.add(saved.sessionID)
+        AgentPaneController.all.forEach { $0.forgetChatOnItsWay(saved.sessionID) }
+        window?.noteClosedAgentChat(saved)
+        ProjectSpaces.changed()
     }
 
     /// The chats of `kind` that hold `sessionID`: live on it, or still starting on it (reopening it).
@@ -331,9 +339,11 @@ enum AgentChatRemoval {
             AgentPaneDrafts.forgetClosed(session.id, kind: session.kind)
         }
         // (One that another machine started has the key it got there.)
-        AgentPaneMediaDesk.forget(gone.map { ArtifactCards.chatKey($0.kind, sessionID: $0.id) } + chats.filter { chat in
+        let keys = gone.map { ArtifactCards.chatKey($0.kind, sessionID: $0.id) } + chats.filter { chat in
             chat.projectSpaceID == nil && chat.agentSessionID.map { gone.contains(Session(kind: chat.choice.kind, id: $0)) } ?? false
-        }.map(\.projectKey) + [saved].compactMap { $0 }.filter { gone.contains(Session(kind: $0.kind, id: $0.sessionID)) }.map(\.wireKey))
+        }.map(\.projectKey) + [saved].compactMap { $0 }.filter { gone.contains(Session(kind: $0.kind, id: $0.sessionID)) }.map(\.wireKey)
+        AgentPaneMediaDesk.forget(keys)
+        EarlierChats.forget(keys)
         // An agent that said since launch that it can't isn't started for nothing.
         let requests = gone.filter { !(heardFrom.contains($0.kind) && deletesSessions($0.kind) == false) }
             .map { AgentDeleteQueue.Request(kind: $0.kind, sessionID: $0.id, profileID: profileID) }

@@ -37,6 +37,8 @@
 
 import AereAgentKit
 import Foundation
+import Network
+import OSLog
 
 @MainActor
 final class AgentPaneLauncher: AgentPaneLaunching {
@@ -102,6 +104,8 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         loginEnvironment = nil
         AgentWorktrees.loginEnvironment = nil
         detectionRuns = 0
+        didClearClaudeCopies = false
+        nextClaudeLook = .distantPast
     }
 
     // MARK: Choices
@@ -114,6 +118,7 @@ final class AgentPaneLauncher: AgentPaneLaunching {
     func choices() async -> [AgentPaneAgentChoice] {
         if let override = AgentPaneServices.testChoicesOverride { return override }
         let found = await cachedDetection()
+        Task { await ownClaudeCode() }
         return AgentPaneAgentKind.allCases.map { kind in
             let name = Self.displayNames[kind] ?? kind.rawValue
             switch kind {
@@ -169,6 +174,12 @@ final class AgentPaneLauncher: AgentPaneLaunching {
     }
 
     func setUp(_ kind: AgentPaneAgentKind, progress: @escaping @MainActor (String) -> Void) async throws {
+        try await setUp(kind, isMove: false, progress: progress)
+    }
+
+    /// `isMove`: Aere's copy moves to another version by itself. Nobody waits, so it may take an hour, and what was detected stays: Aere's
+    /// own programs aren't part of it, and a chat can't start while it is read again.
+    private func setUp(_ kind: AgentPaneAgentKind, isMove: Bool, progress: @escaping @MainActor (String) -> Void) async throws {
         let watcher = UUID()
         progressWatchers[kind, default: [:]][watcher] = progress
         if let line = setUpProgress[kind] { progress(line) }
@@ -190,9 +201,10 @@ final class AgentPaneLauncher: AgentPaneLaunching {
                 try await override(kind)
             } else {
                 let loginPath = await self?.cachedDetection().loginPath
-                _ = try await AgentAdapterInstaller.install(kind, loginPath: loginPath, progress: report)
+                await self?.clearing?.value
+                _ = try await AgentAdapterInstaller.install(kind, loginPath: loginPath, timeout: isMove ? 3600 : 600, progress: report)
             }
-            self?.detection = nil   // Read again: the next `choices()` sees the new program.
+            if !isMove { self?.detection = nil }   // Read again: the next `choices()` sees the new program.
         }
         setUpTasks[kind] = task
         try await task.value
@@ -271,7 +283,10 @@ final class AgentPaneLauncher: AgentPaneLaunching {
     }
 
     private func cachedDetection() async -> AgentDetection {
-        if let detection { return detection }
+        if let detection {
+            keepClaudeCodeCurrent(detection)
+            return detection
+        }
         detectionRuns += 1
         let environment = AgentSettingsHooks.resolvedDetectorEnvironment
         // Both read the login shell; they run side by side, once per pane life (and again after a setup).
@@ -279,9 +294,99 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         let result = await AgentDetector.detect(environment)
         loginEnvironment = await login
         AgentWorktrees.loginEnvironment = loginEnvironment
+        clearOldClaudeCopies()
         detection = result
+        keepClaudeCodeCurrent(result)
         return result
     }
+
+    // MARK: Aere's own copy of Claude Code
+
+    /// (Tests) Off there, so that no test downloads anything it didn't ask for.
+    static var movesClaudeCodeInTests = false
+    private static var movesClaudeCode: Bool { movesClaudeCodeInTests || !AereBuildIdentity.isTestProcess }
+    private var didClearClaudeCopies = false
+    /// npm installs into the folder it clears, so an install waits for it.
+    private var clearing: Task<Void, Never>?
+    private var nextClaudeLook = Date.distantPast
+
+    /// A little after Aere started, so that an update of Aere brings the new models without an agent being opened first.
+    func moveClaudeCodeOn() async {
+        guard AereSettings.shared.agentsEnabled, AgentAdapterInstaller.claudeCopies.isBehind else { return }
+        _ = await cachedDetection()
+    }
+
+    private let ownClaude = AgentOwnClaudeCode { AgentAdapterInstaller.claudeCopies }
+
+    /// The person's own Claude Code when Aere's adapter is to run it: newer than Aere's copy, and it has opened a chat. A new version of it
+    /// opens its first one here.
+    @discardableResult
+    func ownClaudeCode() async -> String? {
+        guard Self.movesClaudeCode else { return nil }
+        let found = await cachedDetection(), environment = Self.agentEnvironment(login: loginEnvironment, loginPath: found.loginPath)
+        // Their own adapter, or another Claude Code they chose for it, stays as it is.
+        guard found.program(AgentAdapterInstaller.claudeProgram)?.path == nil, environment[AgentOwnClaudeCode.variable] == nil,
+              let program = found.program("claude")?.path else { return nil }
+        let options = await ownClaude.look(at: program) { program in
+            await AgentDetector.run(program, ["--version"], environment: environment, timeout: 10).output
+        } launch: { [weak self] program, folder in
+            guard var plan = self?.programPlan(for: .claude, found) else { return nil }
+            plan.environment = environment.merging([AgentOwnClaudeCode.variable: program]) { _, own in own }
+            return try? Self.launch(plan: plan, credential: nil, workingDirectory: folder)
+        }
+        if let options {
+            AgentPaneOptionsMemory.remember(options, for: .claude, asDefaults: false)
+            RemoteHost.shared.projectsChanged()
+        }
+        return ownClaude.used(program)
+    }
+
+    /// A chat with it didn't start, or it was updated.
+    func forgetOwnClaudeCode() { if Self.movesClaudeCode { ownClaude.forget() } }
+
+    /// The person has a program of their own for `kind`, which "Update" updates and its chats run (not another adapter of theirs).
+    func hasOwnProgram(_ kind: AgentPaneAgentKind) -> Bool { detection.map { Self.hasOwnProgram(kind, $0) } ?? false }
+
+    nonisolated static func hasOwnProgram(_ kind: AgentPaneAgentKind, _ found: AgentDetection) -> Bool {
+        programNames[kind]?.first { found.program($0)?.isFound == true }.map { $0 == programNames[kind]?.last } ?? false
+    }
+
+    /// The copy Aere installed for Claude Code's chats decides which models they can pick, so it follows the version Aere has checked. The
+    /// person's own Claude Code and their own adapter are never touched. A chat that runs keeps its copy, the next one gets the new.
+    private func keepClaudeCodeCurrent(_ found: AgentDetection) {
+        guard Self.movesClaudeCode, Date() > nextClaudeLook else { return }
+        nextClaudeLook = Date(timeIntervalSinceNow: 3600)
+        guard found.program(AgentAdapterInstaller.claudeProgram)?.path == nil, AgentAdapterInstaller.claudeCopies.isBehind else { return }
+        Task {
+            // 160 MB nobody asked for: not over a phone's connection.
+            guard await Self.isOnAnOpenConnection() else { return }
+            do {
+                try await setUp(.claude, isMove: true) { _ in }
+                await RemoteHostOptions.askAgain(.claude)
+            } catch {
+                nextClaudeLook = Date(timeIntervalSinceNow: 86400)   // Not 160 MB every hour on a line that can't carry it.
+                Self.log.error("Claude Code stays on its older copy: \(error.localizedDescription, privacy: .public)")
+            }
+        }
+    }
+
+    /// Online, and not over a phone or in Low Data Mode.
+    private static func isOnAnOpenConnection() async -> Bool {
+        if movesClaudeCodeInTests { return true }
+        for await path in NWPathMonitor() { return path.status == .satisfied && !path.isExpensive && !path.isConstrained }
+        return false
+    }
+
+    /// Once, before this Aere's first chat can start: nothing runs the older copies then.
+    private func clearOldClaudeCopies() {
+        guard Self.movesClaudeCode, !didClearClaudeCopies else { return }
+        didClearClaudeCopies = true
+        let copies = AgentAdapterInstaller.claudeCopies, old = copies.leftovers()
+        guard !old.isEmpty else { return }
+        clearing = Task.detached(priority: .utility) { copies.delete(old) }
+    }
+
+    private static let log = Logger(subsystem: "com.aere.browser", category: "agent-setup")
 
     /// What an agent runs with: the person's own login environment (as their Terminal has it), else, when that
     /// couldn't be read, this app's own environment with the login PATH. Never trimmed (owner: "1:1 parity" with the
@@ -380,6 +485,7 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         }
         return track(AgentPaneDeferredClient {
             var plan = plan
+            if plan.kind == .claude, let own = await self.ownClaudeCode() { plan.environment?[AgentOwnClaudeCode.variable] = own }
             if plan.kind == .opencode {
                 // (OpenCode) The keys and local model saved in Settings, in the variables OpenCode reads itself.
                 let inherited = plan.environment ?? Self.baseEnvironment(loginPath: plan.loginPath)
@@ -480,6 +586,11 @@ final class AgentPaneLauncher: AgentPaneLaunching {
             localKey = await store.credential(provider: .localModel, account: localInfo.account, profileID: profile)?.secret
         }
         return AgentOpenCodeEnvironment.additions(inherited: inherited, keys: keys, localModel: local, localModelKey: localKey)
+    }
+
+    /// Whether starting OpenCode may read a saved key, which asks the person to confirm it. Finding out asks nothing.
+    static func readsSavedKeys(profileID: UUID) async -> Bool {
+        await AgentCredentials.shared.store.accounts(profileID: profileID).contains { $0.provider != .localModel || $0.metadata["hasKey"] == "1" }
     }
 
     nonisolated static func client(for launch: AgentChatLaunch, projectFolder: URL?) -> any AgentChatClient {

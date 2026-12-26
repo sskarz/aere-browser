@@ -45,6 +45,16 @@ final class RemoteHostConnection {
     private var lastProjects: RemoteProjects?
     /// What this phone was told can be picked, by agent and by chat.
     private var saidOptions: [String: [AgentChatConfigOption]] = [:]
+    private var saidComing: Set<String> = []
+    /// And of usage, the same way.
+    private var saidUsage: [String: RemoteUsage] = [:]
+    /// It asked for it, so it hears of every agent, also that there is nothing to say.
+    private var askedForUsage: Date?
+    /// It asks again every five minutes while somebody looks.
+    var looksAtUsage: Bool { askedForUsage.map { Date().timeIntervalSince($0) < 330 } ?? false }
+    /// Its page of notes is open there, and what it was told of them.
+    private var followsNotes = false
+    private var saidNotes: RemoteNotes?
     /// To go out with the next list.
     private var addresses: [String]?
     /// The sites of this Mac that are open there.
@@ -122,6 +132,18 @@ final class RemoteHostConnection {
                 let folders = await RemoteHostProjects.folders(path)
                 self?.send(.folders(id: id, folders))
             }
+        case .usage:
+            guard isPhone else { return }
+            askedForUsage = Date()
+            Task { await RemoteHostUsage.askAgents() }
+        case .notes(let follows):
+            guard isPhone else { return }
+            followsNotes = follows
+            saidNotes = nil
+            sayNotes()
+        case .note(let id, let owner, let file):
+            guard isPhone, id.count <= 100 else { return }
+            send(.note(id: id, text: RemoteHostNotes.text(of: file, owner: owner)))
         case .watch(let key, let have, let most):
             guard watched.contains(key) || watched.count < Self.maxWatched else { return }
             // Also when it is watched already: the device missed something and wants all of it.
@@ -132,6 +154,7 @@ final class RemoteHostConnection {
             watched.remove(key)
             ends[key] = nil
             saidOptions[key.uuidString] = nil
+            saidUsage[key.uuidString] = nil
             host?.followStreams()
         case .seen(let key):
             guard watched.contains(key) else { return }
@@ -162,7 +185,7 @@ final class RemoteHostConnection {
             guard let device, let host else { return }
             // After what came before it: the chat may only be about to start.
             carryOut(request, id, after: [host.work[device], host.picks[key]]) { host.picks[key] = $0 }
-        case .send, .answer, .card, .move, .register, .project, .newChat, .alerts, .tryAlert:
+        case .send, .answer, .card, .move, .register, .project, .newChat, .edit, .alerts, .tryAlert, .changeNote:
             guard let id = request.pressID, let device, let host else { return }
             let pick: Task<Void, Never>? = if case .send(_, _, let chat?, _) = request { host.picks[chat] } else { nil }
             carryOut(request, id, after: [host.work[device], pick]) { host.work[device] = $0 }
@@ -209,7 +232,10 @@ final class RemoteHostConnection {
             offerAlerts()
             sayWhereThisMacIs()
         }
-        Task { await RemoteHostProjects.lookForAgents() }
+        Task {
+            await RemoteHostProjects.lookForAgents()
+            await RemoteHostOptions.askAgents()
+        }
         host?.followPullStates()
     }
 
@@ -266,6 +292,8 @@ final class RemoteHostConnection {
     func startWatching(_ key: UUID) {
         watched.insert(key)
         sayOptions(of: key)
+        sayUsage(of: key)
+        sayLimits()
     }
     /// All of a chat, or its end where the device asked for that.
     func send(chat: RemoteChat) { send(.chat(ends[chat.id].map { chat.ending($0) } ?? chat)) }
@@ -282,20 +310,53 @@ final class RemoteHostConnection {
     private func sayOptionsOfNewChats() {
         guard isPhone else { return }
         for agent in RemoteHostProjects.agents ?? [] {
-            say(AgentPaneAgentKind(rawValue: agent.kind).map { AgentPaneOptionsMemory.predicted(for: $0) } ?? [], of: agent.kind, in: nil)
+            guard let kind = AgentPaneAgentKind(rawValue: agent.kind) else { continue }
+            say(AgentPaneOptionsMemory.predicted(for: kind), of: agent.kind, in: nil, isComing: RemoteHostOptions.asking.contains(kind))
         }
     }
 
-    private func say(_ options: [AgentChatConfigOption], of agent: String, in chat: UUID?) {
+    private func say(_ options: [AgentChatConfigOption], of agent: String, in chat: UUID?, isComing: Bool = false) {
         let key = chat?.uuidString ?? agent
         // The first time also that there is none: the phone may have a list from before.
-        guard options != saidOptions[key] else { return }
+        guard options != saidOptions[key] || isComing != saidComing.contains(key) else { return }
         saidOptions[key] = options
-        send(.options(RemoteOptions(agent: agent, chat: chat, options: AgentPaneAgentKind(rawValue: agent).map { RemoteHostOptions.wire(options, of: $0) } ?? [])))
+        if isComing { saidComing.insert(key) } else { saidComing.remove(key) }
+        send(.options(RemoteOptions(agent: agent, chat: chat, options: AgentPaneAgentKind(rawValue: agent).map { RemoteHostOptions.wire(options, of: $0) } ?? [], isComing: isComing ? true : nil)))
+    }
+
+    /// How full a chat is that it looks at.
+    func sayUsage(of key: UUID) {
+        guard isPhone, case .live(let chat) = RemoteHostChats.find(key) else { return }
+        let full = chat.usage.contextFraction.map(RemoteUsageText.inSteps)
+        if full != nil || saidUsage[key.uuidString] != nil { say(RemoteUsage(agent: chat.choice.kind.rawValue, chat: key, full: full)) }
+    }
+
+    /// The limits of every agent that is ready here, and of those whose chats it looks at: one that was signed out meanwhile isn't ready.
+    func sayLimits() {
+        guard isPhone else { return }
+        let chats = watched.compactMap { key in if case .live(let chat) = RemoteHostChats.find(key) { chat.choice.kind.rawValue } else { nil } }
+        for agent in Set((RemoteHostProjects.agents ?? []).map(\.kind) + chats) {
+            if let usage = AgentPaneAgentKind(rawValue: agent).flatMap(RemoteHostUsage.limits) ?? (askedForUsage == nil ? nil : RemoteUsage(agent: agent)) { say(usage) }
+        }
+    }
+
+    private func say(_ usage: RemoteUsage) {
+        let key = usage.chat?.uuidString ?? usage.agent
+        guard saidUsage[key] != usage else { return }
+        saidUsage[key] = usage
+        send(.usage(usage))
+    }
+
+    func sayNotes() {
+        guard followsNotes, device != nil else { return }
+        let now = RemoteHostNotes.all()
+        guard now != saidNotes else { return }
+        saidNotes = now
+        send(.notes(now))
     }
 
     func show(_ projects: RemoteProjects) {
-        defer { sayOptionsOfNewChats() }
+        defer { sayOptionsOfNewChats(); sayLimits(); sayNotes() }
         guard projects != lastProjects || addresses != nil else { return }
         let hadChats = lastProjects?.chats, had = lastProjects?.projects.reduce(into: [UUID: String?]()) { $0[$1.id] = $1.icon } ?? [:]
         lastProjects = projects

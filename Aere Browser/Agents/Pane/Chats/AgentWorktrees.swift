@@ -226,9 +226,28 @@ nonisolated enum AgentWorktrees {
             return FileManager.default.fileExists(atPath: folder.appendingPathComponent(".git").path) ? .noGit : .plainFolder
         }
         guard let top = try? await git(["rev-parse", "--show-toplevel"], in: folder, timeout: 10), top.hasPrefix("/") else {
-            return .plainFolder
+            // (Hand check of PR 364) Git had to wait for macOS's question about the Documents folder, and the project counted as a
+            // plain folder: a chat meant to have its own copy would have worked in the project itself. It stays a project;
+            // when git still can't read it, making the copy fails where the person sees it.
+            return await projectTop(of: folder).map { .project(root: $0) } ?? .plainFolder
         }
         return .project(root: URL(fileURLWithPath: top, isDirectory: true).standardizedFileURL)
+    }
+
+    /// The top folder of the project that `folder` is or is in, without asking git: the nearest one with a `.git` file (a worktree
+    /// or a submodule), or a `.git` folder with a HEAD in it (git passes over any other).
+    @concurrent
+    nonisolated static func projectTop(of folder: URL) async -> URL? {
+        let fm = FileManager.default
+        var top = folder.resolvingSymlinksInPath().standardizedFileURL
+        while true {
+            let dot = top.appendingPathComponent(".git")
+            var isDirectory: ObjCBool = false
+            if fm.fileExists(atPath: dot.path, isDirectory: &isDirectory),
+               !isDirectory.boolValue || fm.fileExists(atPath: dot.appendingPathComponent("HEAD").path) { return top }
+            guard top.path != "/" else { return nil }
+            top = top.deletingLastPathComponent().standardizedFileURL
+        }
     }
 
     /// Whether the git project at `root` has no commit at all yet (a fresh `git init`). Any git failure answers false,
@@ -258,8 +277,11 @@ nonisolated enum AgentWorktrees {
         do {
             head = try await git(["rev-parse", "--verify", (startPoint.map { "refs/heads/\($0)" } ?? "HEAD") + "^{commit}"],
                                  in: project, timeout: 10)
-        } catch Failure.git(_) {
-            throw Failure.noCommits
+        } catch Failure.git(let why) {
+            // (A project git can't read may well have commits: "work in the folder itself" would be the wrong advice.)
+            guard AgentWorkplaceMemory.isFolder(project.path) else { throw Failure.noCommits }
+            if await hasNoCommitsYet(project) { throw Failure.noCommits }
+            throw Failure.git(startPoint.map { "it can't find the branch \($0)." } ?? why)
         }
         var name = ""
         var branch = ""

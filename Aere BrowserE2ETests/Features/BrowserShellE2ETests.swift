@@ -901,7 +901,7 @@ final class BrowserShellE2ETests: AereE2ETestCase {
         XCTAssertTrue(browser.perform(.reload))
         let askedAgain = await waitUntil(timeout: 5) { self.driver.findView(identifier: "aere.formResubmitPrompt", in: window) != nil }
         XCTAssertTrue(askedAgain)
-        try await Task.sleep(for: .milliseconds(Int(TabNoticeView.answerDelay * 1000) + 120))
+        await waitUntilTakesAnswers("aere.formResubmitResendButton", in: window)
         try button("aere.formResubmitResendButton", in: window).performClick(nil)
         let second = await waitForLoad(of: tab, title: "Result 2")
         XCTAssertTrue(second)
@@ -1214,7 +1214,7 @@ final class BrowserShellE2ETests: AereE2ETestCase {
         let prompted = await waitUntil { self.driver.findView(identifier: "aere.permissionPrompt", in: window) != nil }
         XCTAssertTrue(prompted, "First request asks")
         // (EN-2) A permission card ignores presses in its first moment.
-        try await Task.sleep(for: .seconds(TabNoticeView.answerDelay + 0.1))
+        await waitUntilTakesAnswers("aere.permissionDenyButton", in: window)
         XCTAssertTrue(driver.pressElement(identifier: "aere.permissionDenyButton", in: window))
         XCTAssertEqual(answers, [false])
         XCTAssertEqual(workspace.permissionDecision(.microphone, origin: origin, profileID: profileID), false)

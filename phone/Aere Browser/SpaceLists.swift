@@ -9,6 +9,7 @@
 import AereBrowserKit
 import Foundation
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The Spaces lie side by side: a finger pulls the next one in (`BrowserStage.across`).
 struct SpaceLists: View {
@@ -59,13 +60,15 @@ nonisolated private struct AcrossNow: ViewModifier, Animatable {
 /// One Space: what stays, then Today. What is on screen lies on a card that glides from row to row.
 private struct SpaceList: View {
     let space: PhoneSpace
+    /// Where it is on the screen: rows are found by that.
+    @State private var corner = CGPoint.zero
     @Environment(BrowserModel.self) private var model
     @Environment(BrowserStage.self) private var stage
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     var body: some View {
-        let sidebar = model.sidebar, pinned = sidebar.pinned(in: space.id), today = sidebar.today(in: space.id, folder: nil)
-        let devices = model.browser.devices(in: space.id)
+        let sidebar = model.sidebar, pinned = sidebar.pinned(in: space.id), today = sidebar.today(in: space.id, folder: nil).filter { model.folds[$0.id] == nil }
+        let shown = model.row(of: space), devices = model.browser.devices(in: space.id)
         ScrollViewReader { reader in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -74,7 +77,7 @@ private struct SpaceList: View {
                         ListHeading(text: "Pinned") { EmptyView() }.rises(0)
                         PinnedList(items: pinned, space: space.id, start: 1)
                     }
-                    if !today.isEmpty || !devices.isEmpty { TodayHeading(space: space.id, hasTabs: !today.isEmpty).rises(pinned.count + 1).transition(.opacity) }
+                    if !today.isEmpty || !devices.isEmpty { TodayHeading(space: space.id, hasTabs: !today.isEmpty).onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { stage.noteRow(space.id, $0) }.rises(pinned.count + 1).transition(.opacity) }
                     if !today.isEmpty { TodayList(items: today, space: space.id, start: pinned.count + 2) }
                     if !devices.isEmpty {
                         VStack(alignment: .leading, spacing: 0) { DeviceLists(devices: devices, space: space.id, start: pinned.count + today.count + 2) }.padding(.top, today.isEmpty ? 0 : 10).transition(.opacity)
@@ -83,9 +86,11 @@ private struct SpaceList: View {
                 .padding(.horizontal, 14)
                 .padding(.bottom, 14)
                 .backgroundPreferenceValue(ShownRow.self) { Slab(row: $0) }
-                .environment(\.rowShown, space.selected)
+                .overlay { if space.id == sidebar.current { DropMark().transition(.opacity) } }
+                .environment(\.rowShown, shown)
+                .environment(\.rowBeside, space.id == sidebar.current ? shown.flatMap { model.pair?.other(than: $0) } : nil)
                 .animation(Feel.panel.moving(isCalm), value: Rows(items: sidebar.items.filter { $0.space == space.id }))
-                .animation(Feel.panel.moving(isCalm), value: space.selected)
+                .animation(Feel.panel.moving(isCalm), value: shown)
                 .animation(Feel.panel.moving(isCalm), value: notes)
                 .animation(Feel.panel.moving(isCalm), value: devices)
                 .animation(Feel.panel.moving(isCalm), value: model.browser.openDevices)
@@ -93,6 +98,9 @@ private struct SpaceList: View {
             }
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize)
+            .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { corner = $0 }
+            .onDrop(of: [.aereTab], delegate: RowDrop(space: space.id, corner: corner, hasHeading: !today.isEmpty || !devices.isEmpty, model: model, stage: stage))
+            .sensoryFeedback(.selection, trigger: stage.place) { _, new in new != nil }
             // Where the person is, in a long list. (No further than it takes: the headings stay whole.)
             .onAppear { reveal(in: reader) }
             .onChange(of: stage.rises) { reveal(in: reader) }
@@ -106,12 +114,103 @@ private struct SpaceList: View {
         return "\(sync.isOn)\(sync.trouble?.words.title ?? "")\(sync.stopped?.words ?? "")\(model.hasNoMac)\(model.sidebar.spaces.count)"
     }
 
-    private func reveal(in reader: ScrollViewProxy) { if let shown = space.selected { reader.scrollTo(shown) } }
+    private func reveal(in reader: ScrollViewProxy) { if let shown = model.row(of: space) { reader.scrollTo(shown) } }
 
     /// What moves a row when it changes.
     private struct Rows: Equatable {
         let ids: [UUID], open: [Bool]
         init(items: [PhoneItem]) { (ids, open) = (items.map(\.id), items.map(\.isExpanded)) }
+    }
+}
+
+// MARK: - Carrying a row to another place
+
+extension UTType {
+    /// A row on its way. Only this app gets to see it.
+    nonisolated static let aereTab = UTType(exportedAs: "com.sanskarthapa.aere-browser.tab")
+}
+
+private extension View {
+    /// Held and moved it comes along, held alone it has its menu.
+    func carried(_ item: PhoneItem) -> some View { modifier(Carried(item: item)) }
+}
+
+private struct Carried: ViewModifier {
+    let item: PhoneItem
+    @Environment(BrowserModel.self) private var model
+    @Environment(BrowserStage.self) private var stage
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { stage.noteRow(item.id, $0) }
+            .contentShape(.dragPreview, .rect(cornerRadius: 13, style: .continuous))
+            .onDrag {
+                stage.carried = item.id
+                let row = NSItemProvider()
+                row.registerDataRepresentation(forTypeIdentifier: UTType.aereTab.identifier, visibility: .ownProcess) { done in
+                    done(Data(), nil)
+                    return nil
+                }
+                return row
+            }
+            .accessibilityActions {
+                if model.sidebar.canNudge(item.id, by: -1) { Button("Move Up") { model.browser.change { $0.nudge(item.id, by: -1) } } }
+                if model.sidebar.canNudge(item.id, by: 1) { Button("Move Down") { model.browser.change { $0.nudge(item.id, by: 1) } } }
+            }
+    }
+}
+
+private struct RowDrop: DropDelegate {
+    let space: UUID
+    let corner: CGPoint
+    let hasHeading: Bool
+    let model: BrowserModel
+    let stage: BrowserStage
+
+    func validateDrop(info: DropInfo) -> Bool { stage.carried != nil && info.hasItemsConforming(to: [.aereTab]) }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        let place = place(info)
+        if stage.place != place { withAnimation(.easeOut(duration: 0.14)) { stage.place = place } }
+        // (Never forbidden: back where it was is a good place too.)
+        return DropProposal(operation: .move)
+    }
+
+    func dropExited(info: DropInfo) { withAnimation(.fade) { stage.place = nil } }
+
+    func performDrop(info: DropInfo) -> Bool {
+        let place = place(info), id = stage.carried
+        withAnimation(.fade) { stage.place = nil }
+        stage.carried = nil
+        guard let id, let place else { return false }
+        model.drop(id, place.drop)
+        return true
+    }
+
+    private func place(_ info: DropInfo) -> PhoneSidebar.DropPlace? {
+        guard let id = stage.carried else { return nil }
+        let frames = stage.rows.mapValues { Double($0.minY)...Double($0.maxY) }
+        return model.sidebar.dropPlace(of: id, at: Double(corner.y + info.location.y), in: space, frames: frames, heading: hasHeading ? frames[space] : nil)
+    }
+}
+
+/// Where the row would go: a line between two others, or around the folder that takes it.
+private struct DropMark: View {
+    @Environment(BrowserStage.self) private var stage
+
+    var body: some View {
+        GeometryReader { space in
+            if let place = stage.place {
+                let list = space.frame(in: .global), inset = CGFloat(min(place.depth, 4)) * 20
+                if let folder = place.folder, let row = stage.rows[folder] {
+                    InkOutline(corner: 13).frame(width: row.width, height: row.height).offset(x: row.minX - list.minX, y: row.minY - list.minY).transition(.opacity)
+                } else {
+                    Capsule().fill(Color.ink).frame(width: max(20, space.size.width - 40 - inset), height: 3).offset(x: 20 + inset, y: place.line - list.minY - 1.5).transition(.opacity)
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -142,6 +241,8 @@ private struct Slab: View {
 private extension EnvironmentValues {
     /// The tab on screen in the Space the row is in.
     @Entry var rowShown: UUID?
+    /// The one beside it (`PhonePair`).
+    @Entry var rowBeside: UUID?
 }
 
 extension View {
@@ -221,7 +322,7 @@ private struct SyncNote: View {
         let sync = model.browser.sync
         if let trouble = sync.trouble, sync.isOn, trouble != .offline {
             line(trouble.words.title, "Sync Settings", .settings).transition(.opacity)
-        } else if !sync.isOn, sync.stopped != nil || model.sidebar.spaces.count == 1 && !model.hasNoMac {
+        } else if !sync.isOn, sync.stopped != nil || !model.hasNoMac && !model.sidebar.isPrivate && model.sidebar.spaces.count(where: { !model.sidebar.isPrivate(space: $0.id) }) == 1 {
             line(sync.stopped?.words ?? "Your Spaces and pinned tabs from your Mac.", "Bring Over", .join).transition(.opacity)
         }
     }
@@ -302,6 +403,7 @@ private struct FolderRow: View {
         }
         .buttonStyle(.pressRow)
         .accessibilityLabel(item.shownTitle)
+        .carried(item)
         .accessibilityValue([item.isExpanded ? "Open" : "Closed", count == 0 ? nil : item.feed == nil ? "\(count) tabs" : "\(count) new", item.feed?.trouble].compactMap { $0 }.joined(separator: ", "))
         .contextMenu {
             if let feed = item.feed {
@@ -318,6 +420,7 @@ private struct FolderRow: View {
                 Button("Delete Folder", systemImage: "trash", role: .destructive) { model.deleting = item }
             }
         }
+        .menuOrder(.priority)
     }
 
     /// Of a feed: what is new. Of a closed folder in Today: what is in it, since those tabs are open.
@@ -340,13 +443,14 @@ private struct TabRow: View {
     @Environment(BrowserModel.self) private var model
     @Environment(BrowserStage.self) private var stage
     @Environment(\.rowShown) private var shown
+    @Environment(\.rowBeside) private var beside
 
     var body: some View {
-        let isShown = shown == item.id, name = model.name(of: item)
+        let isShown = shown == item.id, isBeside = beside == item.id, name = model.name(of: item)
         HStack(spacing: 0) {
             Button { if !stage.isHeld { model.show(item.id) } } label: {
                 HStack(spacing: 11) {
-                    SiteMark(url: model.address(of: item), title: name, paper: isShown ? .line : .card, isTab: true)
+                    SiteMark(url: model.address(of: item), title: name, paper: isShown || isBeside ? .line : .card, isTab: !model.sidebar.isPrivate(item))
                     Text(name).fontWeight(.semibold).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                     if item.entry?.isNew == true { Circle().fill(Color.signal).frame(width: 7, height: 7).padding(3).background(Color.card, in: .circle).padding(.trailing, 11).transition(.scale.combined(with: .opacity)) }
                 }
@@ -364,8 +468,13 @@ private struct TabRow: View {
         }
         .motion(value: [item.entry?.isNew == true, item.isAway, model.pages[item.id] != nil])
         .anchorPreference(key: ShownRow.self, value: .bounds) { isShown ? $0 : nil }
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { stage.noteRow(item.id, $0) }
+        // The page beside the one the person is in.
+        .background { if isBeside { RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color.card.opacity(0.55)).overlay { RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(Color.line, lineWidth: Ink.line) }.transition(.opacity) } }
+        .accessibilityHint(isBeside ? "On screen beside it" : "")
+        .carried(item)
         .contextMenu { TabActions(item: item) }
+        // (Above the row, too: a finger that only wants to carry it up slides over what is nearest, and that isn't to be "Close Tab".)
+        .menuOrder(.priority)
     }
 
     private func small(_ icon: PenIcon, _ name: String, _ action: @escaping () -> Void) -> some View {
@@ -382,8 +491,10 @@ struct TabActions: View {
 
     var body: some View {
         if item.isAway { Button("Back to Its Pinned Page", systemImage: "arrow.uturn.backward") { done(); model.goHome(item.id) } }
-        if item.section != .pinned { Button("Pin", systemImage: "pin") { done(); model.browser.change { $0.pin(item.id) } }.disabled(item.url == nil) }
-        if item.section != .favorite { Button("Add to Favorites", systemImage: "star") { done(); model.browser.change { $0.favorite(item.id) } }.disabled(item.url == nil) }
+        let isPrivate = model.sidebar.isPrivate(item)
+        if model.canPair, model.base != nil, !model.bases.contains(item.id) { Button("Open Beside", systemImage: "rectangle.split.2x1") { done(); model.showBeside(item.id, onLeft: false) } }
+        if item.section != .pinned, !isPrivate { Button("Pin", systemImage: "pin") { done(); model.browser.change { $0.pin(item.id) } }.disabled(item.url == nil) }
+        if item.section != .favorite, !isPrivate { Button("Add to Favorites", systemImage: "star") { done(); model.browser.change { $0.favorite(item.id) } }.disabled(item.url == nil) }
         if item.section != .today { Button(item.section == .pinned ? "Unpin" : "Remove from Favorites", systemImage: "pin.slash") { done(); model.unpin(item.id) } }
         if item.section != .favorite {
             Menu("Move to Folder", systemImage: "folder") {

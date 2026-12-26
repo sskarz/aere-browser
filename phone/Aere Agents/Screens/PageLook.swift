@@ -56,14 +56,26 @@ struct TopLine: View {
     var mark = PageMark.none
     /// Of a list: the page's own title is still on screen, and says the same. Nil: the page has none.
     var isAtRest: Bool?
+    /// Its name is typed over.
+    var rename: ((String) -> Void)?
+    /// What pressing and holding it offers.
+    var acts: () -> [HoldAct] = { [] }
+    /// It has a row of its own (`RowButtons.isFull`), also until the page is as wide as it gets: between the buttons it was cut for a moment.
+    @State private var isBelow: Bool?
+    /// The same name in another place: it doesn't fade into itself.
+    @State private var isMoving = false
+    @State private var rising: Task<Void, Never>?
     @Environment(\.rowButtons) private var buttons
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     var body: some View {
-        let isAway = isAtRest == true, isOver = isAtRest != nil && (buttons.isEmpty || buttons.isFull)
+        let isBelow = isBelow ?? buttons.isFull, isAway = isAtRest == true, isOver = isAtRest != nil && (buttons.isEmpty || isBelow)
         HStack(spacing: 9) {
             mark
-            Text(verbatim: title).font(.system(.callout, design: .rounded, weight: .heavy)).lineLimit(1).contentTransition(.opacity)
+            Group {
+                if let rename { NameField(name: title, done: rename) } else { Text(verbatim: title).lineLimit(1).contentTransition(isMoving ? .identity : .opacity) }
+            }
+            .font(.system(.callout, design: .rounded, weight: .heavy))
         }
         .padding(.leading, mark == .none ? 15 : 7)
         .padding(.trailing, 15)
@@ -72,20 +84,34 @@ struct TopLine: View {
         .opacity(isAway ? 0 : 1)
         .offset(y: isAway && !isCalm ? -12 : 0)
         .animation(isCalm ? .fade : Feel.quiet.animation, value: isAway)
-        .accessibilityElement(children: .ignore)
+        .animation(isCalm ? .fade : Feel.quiet.animation, value: rename != nil)
+        .accessibilityElement(children: rename == nil ? .ignore : .contain)
         .accessibilityLabel(title)
         .accessibilityAddTraits(.isHeader)
+        .holds(acts)
         .accessibilityHidden(isAway)
         .frame(maxWidth: 420)
         // In the middle of what the buttons leave: beside the clock of an iPhone Duo that isn't the page's.
         .frame(maxWidth: .infinity)
-        .padding(.leading, buttons.isFull ? 14 : max(14, buttons.leading))
-        .padding(.trailing, buttons.isFull ? 14 : max(14, buttons.trailing))
-        .modifier(AtTop(isOver: isOver, isBelow: buttons.isFull))
+        .padding(.leading, isBelow ? 14 : max(14, buttons.leading))
+        .padding(.trailing, isBelow ? 14 : max(14, buttons.trailing))
+        .modifier(AtTop(isOver: isOver, isBelow: isBelow))
+        .onChange(of: buttons.isFull, initial: true) { old, new in move(from: old, to: new) }
         // What scrolls away under it fades.
         .background {
             LinearGradient(stops: [.init(color: .paper.opacity(0.96), location: 0), .init(color: .paper.opacity(0.9), location: 0.55), .init(color: .paper.opacity(0), location: 1)], startPoint: .top, endPoint: .bottom)
                 .padding(.bottom, isOver ? -56 : -10).ignoresSafeArea(edges: [.top, .horizontal]).opacity(isAway ? 0 : 1).allowsHitTesting(false)
+        }
+    }
+
+    private func move(from old: Bool, to new: Bool) {
+        rising?.cancel()
+        guard old != new else { return isBelow = new }
+        rising = Task { @MainActor in
+            if !new { try? await Task.sleep(for: .milliseconds(240)) }
+            guard !Task.isCancelled else { return }
+            isMoving = true
+            withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { isBelow = new } completion: { isMoving = false }
         }
     }
 }
@@ -208,8 +234,8 @@ struct ListPage<Content: View>: View {
         .refreshable { app.shown.wake(); try? await Task.sleep(for: .seconds(1)) }
         .safeAreaInset(edge: .top, spacing: 0) { TopLine(title: title, isAtRest: !isScrolled) }
         .overlay(alignment: .bottom) {
-            // Behind the tabs.
-            if lift > 0 { LinearGradient(colors: [.paper.opacity(0), .paper.opacity(0.94)], startPoint: .top, endPoint: .center).frame(height: lift + 44).ignoresSafeArea(.container, edges: .bottom).allowsHitTesting(false) }
+            // Behind the tabs. Not over a name that is typed there: iOS scrolls it no further than right above the keyboard.
+            if lift > 0 { LinearGradient(colors: [.paper.opacity(0), .paper.opacity(0.94)], startPoint: .top, endPoint: .center).frame(height: lift + 44).ignoresSafeArea(.container, edges: .bottom).allowsHitTesting(false).opacity(app.naming?.place == .threads ? 0 : 1).animation(.fade, value: app.naming) }
         }
         .background { PaperDots().ignoresSafeArea() }
         .onPaper()

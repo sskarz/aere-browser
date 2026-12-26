@@ -49,6 +49,13 @@ Aere Browser the tabs beside the web page when the person asks for them. The rul
 - **Aere Agents: the clock, Wi-Fi and battery stand in iOS's strip at the side**, one below the other, closed and open on its side (Sanskar on a real one, 2026-12-25).
   iOS keeps every screen clear of the strip (`clockStrip` in `Panes.swift` says on which side it is), so the app paints what is behind it and puts the page's buttons below the clock and, closed, the tabs at its end (`ShellMarks`).
   Open and upright there is no strip: the clock has a corner at the top (`clockCorner`).
+- **Beside another app (Split View, only open and on its side, always half and half) the strip is at the outer edge**: on the left for the left app, which has no
+  clock. There iOS says `toolbarVerticalEdge == .leading` but the scene's safe area is 0: only a `NavigationStack` keeps 84 pt clear, and only while it is at the edge
+  of the screen (measured on iOS 27.3). `stripRoom` is what is missing. Whatever lies over the pages adds it (`ShellMarks`, `AskStage`, `Lessons`), and every page adds
+  it inside its stack (`KeepsStripFree`), or it would be laid out anew when the sidebar pushes it aside. `toolbarVerticalBehavior(.disabled)` is no way out: it takes
+  `toolbarVerticalEdge` away from the whole app.
+  In Aere Browser nothing is in that strip, so the pages of Settings use its room and start where their heading does (`StartsAtHeading`).
+  Above before, below after: [as the left app](images/iphone-agents-layout/split-left.jpg), [as the right one](images/iphone-agents-layout/split-right.jpg).
 - **Aere Browser: no strip, and no clock over a page.** All of the screen is the page's (`iphone-browser.md`; Sanskar, 2026-12-25). Turning the strip off alone
   (`toolbarVerticalBehavior(.disabled)`) isn't enough: iOS then lays the clock over the page, so it is hidden too.
 - **Half open like a book, each pane gets one half and nothing stands in the bend** (`reservedRegions(kind: .division)`). Sheets, alerts and
@@ -67,6 +74,8 @@ What is new in iOS 27.1 is behind `#available`, and needs Xcode 27.1 to build. A
 The Mac holds it to this, whatever the app shows (`RemotePhoneLimits`, `RemoteHostActions`):
 
 - It reads and writes in every chat, also outside projects, starts new ones there in any folder or none, picks their model, thinking and mode, stops a turn, answers questions, starts what a plan proposes, and allows something **once**.
+- It renames, resolves, reopens and deletes a project's threads, and renames, closes and deletes chats outside projects (`RemoteHostEdits`). A project's own chat goes with its project, which only the Mac deletes.
+- It reads, writes, deletes and puts back the notes chats outside projects share, and turns them on and off ([more](earlier-chat-and-memory.md#aere-agents-on-iphone)). Never a project's.
 - "Always allow", a rule for a whole project, tools an agent didn't have, a mode that isn't known to ask (`RemoteOption.Choice.onlyThere`), any other option of an agent's, making projects or folders, sign-ins and letting devices in: only at the Mac.
 - A device says in the handshake what it is (`RemoteDeviceKind`), under its signature. Once let in as a phone it stays one.
 - It gets no sites of the Mac (`RemoteProjects.opensPorts` is nil for it).
@@ -113,12 +122,24 @@ And in the app:
   One whose agent fails before that message goes is in the list too, under "Needs you", with the message as waiting (`AgentPaneChat.unsentFromAfar`). The next
   one starts the agent again and takes it along, in the mode and on the model picked for the first.
   The same goes for any message from there that waits when a chat's agent fails; what was typed at the Mac stays in the Mac's box.
+- **Changing a thread or chat** (`RemoteRequest.edit`, `RemoteChatEdit`) does what its menu on the Mac does, through the same code. It shows on the phone at once and goes
+  back if the Mac refuses (`PhoneLink.edit`). Deleting is asked on the phone, not on the Mac: nobody may be there, so a thread's own copy with work nobody committed is always
+  kept, and there is no Undo. A Mac says that it takes such changes (`RemoteProjects.takesEdits`); for one that doesn't, an older Aere or a Linux machine, the phone offers none.
 - **What can be picked** is each agent's own list, never one of Aere's (`RemoteHostOptions`): for a new chat the one the agent sent last, with the
   person's defaults applied (`AgentPaneOptionsMemory.predicted`), for a chat that is there what its chips show on the Mac. It travels apart from the
   chat (`RemoteEvent.options`) and only when it changed, since some agents list hundreds of models. A pick shows at once and goes back if the Mac
   refuses (`PhoneLink.pick`). The Mac answers when the agent has taken it, and a message to that chat waits for it (`RemoteHost.picks`). As on the
-  Mac, model and thinking become the agent's next default, a coordinator's model becomes its project's, and the mode is each chat's own. Agent,
-  Mac and folder stay once a chat has started.
+  Mac, model and thinking become the agent's next default, a coordinator's model becomes its project's, and the mode is each chat's own. Mac and
+  folder stay once a chat has started. So does the agent of a project's chat; outside projects [another one can go on](earlier-chat-and-memory.md#aere-agents-on-iphone).
+  In the message box the thinking level stands beside the model by its own name, never as bars: those were read as the phone's signal. The agent's own
+  default isn't named. Where it's narrow the arrows go first, then the level, and the model's name last.
+  An agent nobody chatted with on that Mac yet has sent no list. When a phone connects, Aere starts each of those once, out of sight, two at a
+  time, and closes it with nothing said (`RemoteHostOptions.askAgents`). Meanwhile the phone hears that the list is coming
+  (`RemoteOptions.isComing`, `PhoneLink.looksForOptions`). One that turns out to be signed out stays in the list without one
+  (`RemoteAgent.isSignedOut`): Settings ▸ AI Agents says so, the phone's chip reads "Sign in to Codex", and it is asked again once it is signed
+  in. That can be out of date, so Send stays on. OpenCode isn't asked where a key for it is saved in Aere: reading that would put macOS'
+  Touch ID question on a Mac where nobody may be. A chat never starts with another agent than the one picked.
+- **Usage and limits** are the Mac's Inkwell on the phone: [how it works](inkwell.md#on-the-iphone).
 - **Only what Aere understands can be picked from a phone**: model, thinking and mode. Another option of an agent's may be a permission too
   (Copilot has one that allows everything), so the Mac doesn't send those. Of the modes, those whose name says that they ask, and the one new
   chats start in anyway (`mayBePickedFromAfar`); one Aere doesn't know stays at the Mac, and so does "Your Codex config", which may say never.
@@ -171,9 +192,32 @@ Before a release:
 4. Deploy the schema. It can't be taken back. This is a deploy of its own after Sync's first one, which doesn't wait for alerts: each deploy
    adds what is new in Development. Until step 3 is settled `AereAlert` stays out of Production.
 
-Development and Production share nothing: a TestFlight phone gets alerts only from a released Aere, one built from Xcode only from a Dev one.
+Until step 4 is done a released app doesn't offer alerts (`Alerts.areOut`): turning them on would fail each time. Debug builds do. A phone that already had them from a Debug build can still turn them off. `areOut` goes with step 4.
+
+Development and Production share nothing: from step 4 on, a TestFlight phone gets alerts only from a released Aere, one built from Xcode only from a Dev one.
 Apple promises neither that a push arrives nor when, and iOS 26.4.0 is reported to lose this kind. If that is too poor in use, a small
 relay can carry the same sealed bytes: only `RemoteAlertCarrier` and the way in on the phone change.
+
+## TestFlight
+
+`tools/phone-testflight.sh` archives both apps and uploads them for the team's own testers (`--dry-run` stops at the signed `.ipa`; `browser` or `agents`
+for one of them). It runs on the build Mac with the account signed in to Xcode, or an App Store Connect key, and looks at what came out: a TestFlight
+build is on iCloud's Production side, so it shares Spaces with a released Aere that has Sync, never with Aere Browser Dev.
+
+Once, by the owner:
+
+1. App Store Connect ▸ Apps ▸ + ▸ New App, for each app. No API can do this. The App IDs have to exist first: the script's first run makes them, with iCloud and push.
+2. In each app, TestFlight ▸ Internal Testing ▸ +, with automatic distribution on and oneself as the tester. Such a build needs no review by Apple.
+3. What Apple asks about encryption is the owner's statement, and both apps' Info say it now (Sanskar, 2026-12-24), so no build is asked again.
+   Aere Browser uses only what is in iOS. Aere Agents uses Apple's CryptoKit for every algorithm, but brings an SSH library of its own (swift-nio-ssh), and the
+   direct connection (`RemoteSecureLine`) is a protocol of Aere's. The answers given for it: "Standard encryption algorithms instead of, or in addition to, using or
+   accessing the encryption within Apple's operating system", and not available in France. **Before an App Store release both have to be looked at again**: with France
+   among the countries, Apple wants a French declaration.
+
+On the Mac, Aere's own code for a phone (*Connect an iPhone…* under Your Machines) is hidden until the app is out. A phone on the same Wi-Fi finds the Mac without it. For a tester whose
+Wi-Fi keeps devices apart: `defaults write com.sanskarthapa.Aere-Browser aere.machines.offersPhone -bool YES`, then start Aere again.
+
+`PrivacyInfo.xcprivacy` in each app says why it uses the two kinds of iOS call that Apple wants a reason for: its own settings, and in Aere Browser the dates of its own downloads.
 
 ## Code
 
@@ -201,4 +245,4 @@ digits, a wrong machine at the Mac's address, large chats, new session keys in t
 setup keys. The Mac's side: `RemoteHostUnitTests`, `RemoteKitUnitTests`, `RemoteSetupUnitTests`, `RemoteCardUnitTests`.
 
 Pictures of one page without touching the screen (Debug builds): `xcrun simctl launch <device> com.sanskarthapa.Aere-Agents -demo YES -page
-ask`; also `projects`, `needs`, `side`, `search`, `who`, `mac`, `folder`, `project`, `threads`, `thread`, `chat`, `question`, `write`, `setUp`, `macs`.
+ask`; also `projects`, `needs`, `side`, `search`, `who`, `mac`, `folder`, `project`, `threads`, `thread`, `chat`, `question`, `write`, `usage`, `setUp`, `macs`.

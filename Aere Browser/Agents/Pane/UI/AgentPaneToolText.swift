@@ -463,6 +463,7 @@ enum AgentPaneToolText {
         let tool = AgentPanePermissionText.aereTool(call)
         if let tool {
             if tool == ProjectMCPTools.askTool { return "ask" }
+            if tool == EarlierChatTool.name { return "earlier" }
             if ProjectMCPTools.coordinatorTools.contains(tool) || ProjectMCPTools.threadTools.contains(tool) { return "threads" }
             if ArtifactMCPTools.handles(tool) { return "artifacts" }
         }
@@ -482,7 +483,8 @@ enum AgentPaneToolText {
         func many(_ one: String, _ several: String) -> String { n == 1 ? one : "\(n) \(several)" }
         switch group {
         case "aere": return "used the browser" + (n == 1 ? "" : " \(n) times")
-        case "memory": return "used the project's memory" + (n == 1 ? "" : " \(n) times")
+        case "memory": return "used Aere's memory" + (n == 1 ? "" : " \(n) times")
+        case "earlier": return "looked up the earlier chat" + (n == 1 ? "" : " \(n) times")
         case "ask": return "asked you " + many("a question", "questions")
         case "threads": return "worked with the project's threads" + (n == 1 ? "" : " \(n) times")
         case "artifacts": return "worked on artifacts" + (n == 1 ? "" : " \(n) times")

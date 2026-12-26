@@ -108,9 +108,28 @@ public nonisolated enum PhonePageRules {
         }
         return plain(one) == plain(other)
     }
+    /// Something can be chosen for it: not a blank page.
+    public static func isSite(_ url: URL?) -> Bool { PhoneSites.site(of: url) != nil }
+    /// "www.example.com" is within "example.com".
+    public static func isHost(_ host: String?, within site: String) -> Bool {
+        guard let host = host?.lowercased(), !site.isEmpty else { return false }
+        return host == site.lowercased() || host.hasSuffix("." + site.lowercased())
+    }
     public static func isPlain(_ url: URL?) -> Bool { url?.scheme?.lowercased() == "http" }
     public static func title(_ text: String?) -> String { PageText.singleLine(text ?? "") }
     public static func dialog(_ text: String) -> String { PageText.dialogMessage(text) }
+
+    /// Which way most of a text's letters run. (Not the first one's: an Arabic headline can begin with a name in Latin letters.)
+    public static func isRightToLeft(_ text: String) -> Bool {
+        var right = 0, left = 0
+        for letter in text.unicodeScalars.prefix(2000) where letter.properties.isAlphabetic {
+            switch letter.value {
+            case 0x0590...0x08FF, 0xFB1D...0xFDFF, 0xFE70...0xFEFF, 0x10800...0x10FFF, 0x1E800...0x1EFFF: right += 1
+            default: left += 1
+            }
+        }
+        return right > left
+    }
 
     public nonisolated struct Problem: Equatable, Sendable {
         public let title: String

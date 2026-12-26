@@ -13,6 +13,7 @@
 //      transparent, `font-size: 0`, clipped to nothing, pushed off the page, `aria-hidden`).
 //    • Cleaned: control, format and bidi characters dropped, spaces collapsed, blank lines removed, at most
 //      `maxCharacters` (200,000) characters; `wasCapped` says when the page was longer.
+//      (`AITextCleaning.swift`.)
 //  The text is still untrusted: it only ever goes to the model inside an `AIUntrustedBlock`.
 //
 
@@ -32,12 +33,7 @@ nonisolated struct AIPageText: Sendable, Equatable {
     var wasCapped: Bool
 }
 
-nonisolated enum AIPageTextExtraction {
-    /// The most characters of a page the AI features keep.
-    static let maxCharacters = 200_000
-    /// A page with less text than this has nothing to summarise or ask about.
-    static let minimumCharacters = 40
-
+nonisolated extension AIPageTextExtraction {
     /// Rendered text for a page Reader's extraction doesn't recognise as an article. Returns one string: blocks
     /// separated by newlines. Runs in the "aere" world, so the page's own scripts can't change it.
     static let fallbackScript = ReaderExtraction.visibilityHelpers + #"""
@@ -87,51 +83,6 @@ nonisolated enum AIPageTextExtraction {
                           hash: hash(of: text), wasCapped: capped)
     }
 
-    // MARK: Cleaning
-
-    /// `raw` without control / format / bidi characters, with each line's spaces collapsed and blank lines removed,
-    /// cut at `maxCharacters` (at a line end when it can).
-    static func clean(_ raw: String, maxCharacters: Int = AIPageTextExtraction.maxCharacters) -> (text: String, capped: Bool) {
-        var lines: [String] = []
-        var total = 0
-        var capped = false
-        for piece in raw.split(omittingEmptySubsequences: true, whereSeparator: { $0 == "\n" || $0 == "\r" }) {
-            var line = cleanLine(String(piece), maxLength: Int.max)
-            guard !line.isEmpty else { continue }
-            if total + line.count + 1 > maxCharacters {
-                capped = true
-                let room = maxCharacters - total - 1
-                if room > 200 { line = String(line.prefix(room)); lines.append(line) }
-                break
-            }
-            lines.append(line)
-            total += line.count + 1
-        }
-        return (lines.joined(separator: "\n"), capped)
-    }
-
-    /// One line: no control, format (zero-width, bidi), line or paragraph separators; runs of spaces become one.
-    static func cleanLine(_ text: String, maxLength: Int) -> String {
-        var scalars = String.UnicodeScalarView()
-        var lastWasSpace = true
-        for original in text.unicodeScalars {
-            let scalar: Unicode.Scalar = (original == "\t" || original == "\n" || original == "\r") ? " " : original
-            switch scalar.properties.generalCategory {
-            case .control, .format, .lineSeparator, .paragraphSeparator, .surrogate, .privateUse, .unassigned:
-                continue
-            case .spaceSeparator:
-                if !lastWasSpace { scalars.append(" ") }
-                lastWasSpace = true
-            default:
-                scalars.append(scalar)
-                lastWasSpace = false
-            }
-        }
-        var result = String(scalars).trimmingCharacters(in: .whitespaces)
-        if result.count > maxLength { result = String(result.prefix(maxLength)).trimmingCharacters(in: .whitespaces) }
-        return result
-    }
-
     // MARK: Language and hash
 
     /// The text's dominant language as a BCP 47 code, when the recognizer is at least half sure.
@@ -145,24 +96,5 @@ nonisolated enum AIPageTextExtraction {
 
     static func hash(of text: String) -> String {
         SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
-    }
-}
-
-// MARK: - Reading a tab
-
-extension WebKitTab {
-    /// The page's text for the AI features, nil when the page has none worth reading (or isn't loaded). Reader's
-    /// extraction first (articles), else the rendered-text walk.
-    func extractAIPageText() async -> AIPageText? {
-        guard isLoaded, !isClosed else { return nil }
-        let reader: ReaderContent? = await withCheckedContinuation { continuation in
-            extractReaderContent { continuation.resume(returning: $0) }
-        }
-        var fallback: String?
-        if reader == nil || (reader?.blocks.isEmpty ?? true) {
-            fallback = await evaluateInAereWorld(AIPageTextExtraction.fallbackScript) as? String
-        }
-        let title = state.title
-        return await Task.detached { AIPageTextExtraction.make(reader: reader, fallback: fallback, pageTitle: title) }.value
     }
 }

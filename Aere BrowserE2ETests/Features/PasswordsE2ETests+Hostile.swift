@@ -168,7 +168,7 @@ extension PasswordsE2ETests {
         _ = await waitForLoad(of: tab, title: "Welcome")
         _ = await waitUntil { self.banner(in: window) != nil }
         let first = try XCTUnwrap(banner(in: window))
-        try await Task.sleep(for: .seconds(TabNoticeView.answerDelay + 0.2))
+        await waitUntilTakesAnswers("aere.passwordSaveButton", in: window)
 
         // The page goes back to its login form and submits a login of its own choosing.
         _ = try await js("location.href = '/qa/login'; 0", in: tab)
@@ -190,7 +190,7 @@ extension PasswordsE2ETests {
         XCTAssertNotNil(tab.state.passwordOffer, "The offer is still waiting for an answer")
 
         // A deliberate press after the guard saves what the banner shows.
-        try await Task.sleep(for: .seconds(TabNoticeView.answerDelay))
+        await waitUntilTakesAnswers("aere.passwordSaveButton", in: window)
         try XCTUnwrap(driver.findView(identifier: "aere.passwordSaveButton", in: window) as? ScribbleNSButton).performClick(nil)
         let saved = await waitUntilAsync { (try? await self.stored("swapped", origin: self.primaryOrigin)) == "Fake-qa-swap-2" }
         XCTAssertTrue(saved)
