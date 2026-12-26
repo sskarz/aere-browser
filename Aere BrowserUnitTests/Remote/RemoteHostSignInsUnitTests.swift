@@ -242,7 +242,7 @@ final class RemoteHostSignInsUnitTests: AereUnitTestCase {
         XCTAssertNil(signIns.take(.start(agent: "antigravity"), run: run, from: phone))
         await comes(.antigravity, "page", Self.isPage)
         XCTAssertNil(signIns.take(.code("bad"), run: run, from: phone))
-        await comes(.antigravity, "failed", { if case .failed = $0 { true } else { false } })
+        await comes(.antigravity, "failed", { $0 == .failed("Antigravity didn\u{2019}t take that code.") })
         let again = UUID()
         XCTAssertNil(signIns.take(.start(agent: "antigravity"), run: again, from: phone))
         await comes(.antigravity, "page again", Self.isPage)

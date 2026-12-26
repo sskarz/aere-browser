@@ -342,6 +342,8 @@ final class RemoteHostSignIns {
         let status = await command.finish()
         guard isOn(run) else { return }
         guard status == 0 else {
+            // (Antigravity ends at a wrong code, with an OAuth error for a last line.)
+            if run.step == .checking { return fail(run, "\(name(run)) didn\u{2019}t take that code.") }
             let line = command.lastOutputLine
             return fail(run, line.isEmpty || AgentLoginCommand.address(in: line) != nil ? Self.didntFinish : line)
         }

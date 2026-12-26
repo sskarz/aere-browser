@@ -239,7 +239,7 @@ public final class PhoneDemo: @unchecked Sendable {
             say(.starting)
             switch agent {
             case "codex": say(.page(.init(address: URL(string: "https://auth.openai.com/codex/device")!, code: "8F3C-2D91")), after: 0.8)
-            case "opencode": say(.choose([.init(id: "openai", name: "ChatGPT"), .init(id: "github-copilot", name: "GitHub Copilot")]), after: 0.8)
+            case "opencode": say(.choose([.init(id: "openai", name: "OpenAI"), .init(id: "github-copilot", name: "GitHub Copilot")]), after: 0.8)
             case "antigravity": say(.page(.init(address: URL(string: "https://accounts.google.com/")!, takesCode: true)), after: 0.8)
             default: say(.page(.init(address: URL(string: "https://claude.ai/")!, takesCode: true)), after: 0.8)
             }

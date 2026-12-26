@@ -304,9 +304,9 @@ final class PhoneSignInTests: XCTestCase {
         await wait("in") { link.signInOffer("claude") == nil && link.signIn(of: "claude") == nil }
         link.signIn("opencode")
         await wait("which") { if case .choose? = link.signIn(of: "opencode")?.step { true } else { false } }
-        link.pick(.init(id: "openai", name: "ChatGPT"), for: "opencode")
+        link.pick(.init(id: "openai", name: "OpenAI"), for: "opencode")
         await wait("code") { link.signIn(of: "opencode")?.page?.code != nil }
-        XCTAssertEqual(link.signIn(of: "opencode")?.account, "ChatGPT")
+        XCTAssertEqual(link.signIn(of: "opencode")?.account, "OpenAI")
         link.stopSigningIn("opencode")
         macs.sleep()
     }
