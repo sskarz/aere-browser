@@ -151,9 +151,9 @@ The card and its outline stay still; the contents move by frame origin, the leav
 |---|---|
 | Web page | The live web view, unless another window shows it (#662) |
 | Split View | Its live panes, in a split of the push's own |
-| Sketchbook, note, start page | The window's own view, lent to the push. Never a second one: two live editors of one document would both save |
+| Sketchbook, note, start page | The window's own view, lent to the push. Never a second editor: two live ones of one document would both save. The start page has a spare: from one empty Space to another, one leaves while the other comes in, and they swap at landing; its logo stands still until then |
 | A project's page | A picture taken when its Space was left. Two per window, under 2 minutes old, same size and look, no agent working |
-| None of these ready | A blank face: paper for a Sketchbook or an empty Space, the card's colour otherwise (#697) |
+| None of these ready | A blank face: paper for a Sketchbook, the card's colour otherwise (#697) |
 
 - A page still loading gets that face behind it. WebKit's own colour there is dark grey, in Light too (#696).
 - The incoming side takes no clicks and is hidden from accessibility (#668).
