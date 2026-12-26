@@ -33,7 +33,7 @@ import Testing
         #expect(shelf.pages.first?.read == nil && shelf.pages.first?.excerpt == "Fewer buttons")
         #expect(shelf.marks(on: URL(string: "https://field.example.com/paper?utm_source=x#top"), of: profile(b)).map(\.text) == ["fewer buttons"])
         #expect(shelf.marks.first?.color == "blue")
-        #expect(shelf.notes.first?.title == "Lisbon" && shelf.notes.first?.rest == "Passport")
+        #expect(shelf.notes.first?.title == "Lisbon" && shelf.notes.first?.lines.rest == "Passport")
         // And back.
         let read = try #require(shelf.pages.first?.id), mark = try #require(shelf.marks.first?.id), note = try #require(shelf.notes.first?.id)
         b.browser.changeShelf {
@@ -283,5 +283,215 @@ import Testing
         #expect(page("https://a.com/")?.title.contains("\u{202E}") == false)
         #expect(ShelfNote(SyncEntity(kind: .note, id: UUID().uuidString, fields: ["profile": profile, "count": "2", "text0": "{"])) == nil)
         #expect(ShelfNote(SyncEntity(kind: .note, id: UUID().uuidString, fields: ["profile": profile, "count": "-1"])) == nil)
+    }
+
+    /// Bug class: the others change the short version they know of a note that is too long to sync now.
+    @Test func aNoteThatGotTooLongIsNotLostToAShorterOne() async {
+        let (a, b) = await two()
+        let id = UUID(), huge = note("HUGE " + String(repeating: "word ", count: 200_000))
+        a.browser.changeShelf { $0.write(note("Diary"), to: id, profile: profile(a)) }
+        await a.sync(); await b.sync()
+        a.browser.changeShelf { $0.write(huge, to: id, profile: profile(a)) }
+        await a.sync(); await b.sync()
+        b.browser.changeShelf { $0.write(note("Diary b"), to: id, profile: profile(b)) }
+        await b.sync(); await a.sync()
+        #expect(a.browser.shelf.notes.contains { $0.body == huge }, "huge text lost; left: \(notes(a))")
+    }
+
+    /// Bug class: sync is turned on again with iCloud's things, and the note was changed here meanwhile.
+    @Test(arguments: [true, false]) func aNoteChangedWhileSyncWasOffIsKept(keepsOwn: Bool) async {
+        let (a, b) = await two()
+        let id = UUID()
+        a.browser.changeShelf { $0.write(note("Plan"), to: id, profile: profile(a)) }
+        await a.sync(); await b.sync()
+        await a.browser.sync.turnOff()
+        a.browser.changeShelf { $0.write(note("Plan edited while off"), to: id, profile: profile(a)) }
+        guard case .found = await a.browser.sync.look() else { Issue.record("not found")
+            return }
+        #expect(await a.browser.sync.turnOn(keepsOwn: keepsOwn))
+        await a.sync()
+        #expect(notes(a).contains("Plan edited while off"), "\(notes(a))")
+    }
+
+    /// Bug class: the same, and the other device deleted it.
+    @Test(arguments: [true, false]) func aNoteDeletedElsewhereWhileSyncWasOffComesBack(keepsOwn: Bool) async {
+        let (a, b) = await two()
+        let id = UUID()
+        a.browser.changeShelf { $0.write(note("Plan"), to: id, profile: profile(a)) }
+        await a.sync(); await b.sync()
+        await a.browser.sync.turnOff()
+        b.browser.changeShelf { $0.remove([id]) }
+        await b.sync()
+        a.browser.changeShelf { $0.write(note("Plan edited while off"), to: id, profile: profile(a)) }
+        guard case .found = await a.browser.sync.look() else { Issue.record("not found")
+            return }
+        #expect(await a.browser.sync.turnOn(keepsOwn: keepsOwn))
+        #expect(notes(a).contains("Plan edited while off"), "right after \(notes(a))")
+        await a.sync()
+        await b.sync()
+        #expect(notes(a) == ["Plan edited while off"] && notes(b) == notes(a), "after sync \(notes(a)) \(notes(b))")
+    }
+
+    /// Bug class: a note stands open with letters that aren't kept yet, and another device's text comes in before they are.
+    @Test func whatIsBeingTypedDoesNotWriteOverWhatCameIn() async {
+        let (a, b) = await two()
+        let id = UUID()
+        a.browser.changeShelf { $0.write(note("Plan"), to: id, profile: profile(a)) }
+        await a.sync()
+        await b.sync()
+        b.browser.changeShelf { $0.write(note("Plan with an hour of work on the Mac"), to: id, profile: profile(b)) }
+        await b.sync()
+        a.browser.unwritten[id] = {
+            a.browser.unwritten[id] = nil
+            a.browser.changeShelf { $0.write(note("Plan x"), to: id, profile: profile(a)) }
+        }
+        for _ in 0..<3 {
+            await a.sync()
+            await b.sync()
+        }
+        #expect(notes(a) == ["Plan with an hour of work on the Mac", "Plan x"] && notes(b) == notes(a), "\(notes(a)) \(notes(b))")
+    }
+
+    /// Bug class: the connection ends after iCloud took a text, before it said so.
+    @Test func anOwnTextWhoseAnswerWasLostIsNoOtherVersion() {
+        let now = Date(), id = UUID(), home = UUID(), parts = Set(SyncPart.allCases)
+        func things(_ text: String) -> [SyncEntity] {
+            [SyncEntity(kind: .profile, id: home.uuidString, fields: ["name": "Home"], list: "profile"), ShelfNote(id: id, profile: home, body: note(text), made: now, changed: now).entity]
+        }
+        var here = SyncLedger(mac: "HERE")
+        let name = SyncKind.note.recordName(id.uuidString)
+        here.observe(things("a"), parts: parts, now: now)
+        for (n, r) in here.records { here.didSave(name: n, sent: r.payload, server: Data("1".utf8)) }
+        here.observe(things("ab"), parts: parts, now: now + 1)
+        let sent = here.records[name]!.payload   // reaches iCloud, the answer is lost
+        here.observe(things("abc"), parts: parts, now: now + 2)
+        here.merge(name: name, payload: sent, server: Data("2".utf8))
+        #expect(here.takeSpared().map(\.title) == [])
+    }
+
+    /// Bug class: two Macs made from one backup have a note with the same id and other words, and an older Aere had already kept iCloud's record.
+    @Test func twoCopiesOfOneNoteAreBothKept() {
+        let now = Date(), id = UUID(), home = UUID(), parts = Set(SyncPart.allCases)
+        func things(_ text: String) -> [SyncEntity] {
+            [SyncEntity(kind: .profile, id: home.uuidString, fields: ["name": "Home"], list: "profile"), ShelfNote(id: id, profile: home, body: note(text), made: now, changed: now).entity]
+        }
+        var there = SyncLedger(mac: "THERE")
+        there.observe(things("Theirs"), parts: parts, now: now)
+        let name = SyncKind.note.recordName(id.uuidString)
+        var old = SyncRecord(name: name, localID: name, payload: there.records[name]!.payload)
+        old.server = Data("1".utf8)
+        var prof = there.records[SyncKind.profile.recordName(home.uuidString)]!; prof.server = Data("1".utf8); prof.needsUpload = false
+        var here = SyncLedger(mac: "HERE", records: [old, prof])
+        here.observe(things("Mine, never synced"), parts: parts, now: now + 5)
+        here.settle(now: now + 5)
+        let plan = here.plan(parts)
+        let put = plan.puts.first { $0.kind == .note }.flatMap(ShelfNote.init)
+        #expect(put == nil || here.takeSpared().map(\.title) == ["Mine, never synced"], "overwrites with \(put?.title ?? "-")")
+    }
+
+    /// Bug class: the row with the tabs is broken, the one beside it isn't.
+    @Test func tabsThatCannotBeReadDontTakeTheNotesAlong() async throws {
+        let a = Device(PracticeCloud())
+        a.browser.changeShelf { $0.write(note("Presents"), to: UUID(), profile: profile(a)) }
+        a.browser.change { _ = $0.open(Self.page, title: "x") }
+        await a.browser.sleep()
+        try SQLiteConnection(url: a.file).run("UPDATE kept SET value = ? WHERE key = 'sidebar'", [.blob(Data("broken".utf8))])
+        await a.restart(isStopped: true)
+        a.browser.change { _ = $0.open(Self.page, title: "y") }
+        await a.restart()
+        #expect(notes(a) == ["Presents"])
+    }
+
+    /// Bug class: the database can't be opened right after a restart, and something is written meanwhile.
+    @Test func aNoteWrittenBeforeAnythingCouldBeReadIsKept() async throws {
+        let a = Device(PracticeCloud())
+        a.browser.change { _ = $0.open(Self.page, title: "x") }
+        await a.browser.sleep()
+        let text = try SQLiteConnection(url: a.file)
+        try text.execute("PRAGMA user_version = 99")
+        await a.restart(isStopped: true)
+        #expect(a.browser.store.isBroken)
+        a.browser.changeShelf { $0.write(note("Meanwhile"), to: UUID(), profile: profile(a)) }
+        try SQLiteConnection(url: a.file).execute("PRAGMA user_version = 1")
+        a.browser.wake()
+        #expect(!a.browser.store.isBroken)
+        #expect(a.browser.shelf.notes(of: profile(a)).map(\.title) == ["Meanwhile"])
+        a.browser.change { _ = $0.open(Self.page, title: "z") }
+        #expect(notes(a) == ["Meanwhile"])
+    }
+
+    /// Bug class: what is in the database isn't read again yet when a profile goes.
+    @Test func aDeletedProfileStaysDeletedWhileTheNotesAreRead() {
+        let now = Date(), home = UUID(), work = UUID(), parts = Set(SyncPart.allCases)
+        func p(_ id: UUID, _ n: String) -> SyncEntity { SyncEntity(kind: .profile, id: id.uuidString, fields: ["name": n], list: "profile") }
+        func s(_ id: UUID, _ n: String, _ pr: UUID) -> SyncEntity { SyncEntity(kind: .space, id: id.uuidString, fields: ["name": n, "profile": pr.uuidString, "theme": "paper"], list: "space") }
+        let s1 = UUID(), s2 = UUID(), n = ShelfNote(profile: work, body: note("x"), made: now, changed: now)
+        var l = SyncLedger(mac: "A")
+        l.observe([p(home, "Home"), p(work, "Work"), s(s1, "H", home), s(s2, "W", work), n.entity], parts: parts, now: now)
+        l.unread = SyncShelf.kinds
+        l.observe([p(home, "Home"), s(s1, "H", home)], parts: parts, now: now + 1)
+        l.settle(now: now + 1)
+        #expect(l.plan(parts).puts.map { $0["name"] ?? "" } == [])
+    }
+
+    /// Bug class: letters of many bytes: the others couldn't read the record, and it went out again at each sync.
+    @Test func aHighlightTooLongForAFieldStaysHere() async {
+        let cloud = cloudWithAMac(), a = Device(cloud, "iPhone"), b = Device(cloud, "Mac")
+        await a.join(); await b.join(); await a.sync()
+        let hindi = String(repeating: "\u{0915}\u{094D}\u{0937}\u{093F}\u{0902} ", count: 2_450)
+        let made = a.browser.changeShelf { $0.mark(hindi, before: "", after: "", on: Self.page, title: "t", profile: profile(a)) }
+        guard case .success(let mark) = made else { Issue.record("refused")
+            return }
+        #expect(mark.text.utf8.count > SyncPayload.maxValueLength)
+        await a.sync(); let one = cloud.changes(since: 0).tag
+        await a.sync(); let two = cloud.changes(since: 0).tag
+        await b.sync()
+        #expect(a.browser.shelf.marks.count == 1 && b.browser.shelf.marks.isEmpty)
+        #expect(one == two, "sent again without a change: \(one) \(two)")
+    }
+
+    /// What was put away unreadable isn't written over: a newer Aere may read it.
+    @Test func notesThatCannotBeReadArePutAside() async throws {
+        let a = Device(PracticeCloud())
+        a.browser.changeShelf { $0.write(note("Presents"), to: UUID(), profile: profile(a)) }
+        await a.browser.sleep()
+        try SQLiteConnection(url: a.file).run("UPDATE kept SET value = ? WHERE key = 'shelf'", [.blob(Data("broken".utf8))])
+        await a.restart(isStopped: true)
+        a.browser.changeShelf { $0.write(note("New"), to: UUID(), profile: profile(a)) }
+        await a.browser.sleep()
+        #expect(a.browser.store.value("shelf.unreadable") == Data("broken".utf8))
+        await a.restart()
+        #expect(notes(a) == ["New"])
+    }
+
+    /// Bug class: Put It Back brought the tabs of a Space, not the notes that went with it.
+    @Test func aDeletedSpaceComesBackWithItsNotes() async throws {
+        let (a, b) = await two()
+        let id = UUID(), kept = UUID()
+        a.browser.changeShelf {
+            $0.write(note("Beds"), to: id, profile: profile(a))
+            $0.write(note("Seeds"), to: kept, profile: profile(a))
+        }
+        await a.sync()
+        await b.sync()
+        let there = try #require(b.browser.sidebar.spaces.first { $0.name == "Everyday" }?.id)
+        // (As a Mac does.)
+        b.browser.change { $0.deleteSpace(there) }
+        b.browser.changeShelf { $0.remove([id]) }
+        await b.sync()
+        await a.sync()
+        #expect(notes(a) == ["Seeds"])
+        let gone = try #require(a.browser.sync.deletedSpaces.first)
+        #expect(gone.notes == 1)
+        a.browser.sync.putBack(gone)
+        await a.sync()
+        await b.sync()
+        #expect(notes(a) == ["Beds", "Seeds"] && notes(b) == notes(a))
+    }
+
+    @Test func whatCannotBeSeenIsLeftOutOfAHighlight() throws {
+        let fields: [String: String?] = ["profile": UUID().uuidString, "url": Self.page.absoluteString, "title": "x", "text": "so it goes", "before": "", "after": "", "color": "green", "note": "a\u{202E}b\nc\u{0}", "made": "1"]
+        let mark = try #require(ShelfMark(SyncEntity(kind: .mark, id: UUID().uuidString, fields: fields)))
+        #expect(mark.note == "ab\nc")
     }
 }

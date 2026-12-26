@@ -34,8 +34,11 @@ public final class PhoneBrowser {
         var kept = store.kept()
         Self.fillInChoices(&kept, store, defaults)
         // (Private tabs are never in there. If they were, they would go now.)
-        sidebar = kept?.sidebar.kept ?? Self.fresh(defaults)
-        shelf = kept?.shelf ?? PhoneShelf()
+        let opened = kept?.sidebar.kept ?? Self.fresh(defaults)
+        // (The tabs can't be read, what is kept beside them can: it goes on in the new profile.)
+        var beside = kept?.shelf ?? store.keptShelf() ?? PhoneShelf()
+        if kept == nil { beside.moveIn(to: opened.space.profile, unlessIn: []) }
+        (sidebar, shelf) = (opened, beside)
         sync = PhoneSync(transport: transport, store: store, phoneName: phoneName, machine: machine)
         self.feeds = feeds ?? PhoneFeeds()
         self.icons = icons ?? PhoneIcons(folder: nil)
@@ -55,6 +58,7 @@ public final class PhoneBrowser {
         sync.setSidebar = { [unowned self] in sidebar = $0.withPrivate(of: sidebar) }
         sync.shelf = { [unowned self] in shelf }
         sync.setShelf = { [unowned self] in shelf = $0 }
+        sync.writeAll = { [unowned self] in unwritten.values.forEach { $0() } }
         sync.resume(kept)
         self.feeds.browser = self
     }
@@ -90,7 +94,12 @@ public final class PhoneBrowser {
                 sidebar = new.withPrivate(of: old)
                 var all = kept.shelf ?? PhoneShelf()
                 all.putBack(Set(shelf.pages.map(\.id) + shelf.marks.map(\.id) + shelf.notes.map(\.id)), from: shelf)
+                all.moveIn(to: new.keptSpace.profile, unlessIn: Set(new.profiles.map(\.id)))
                 shelf = all
+            } else if var lone = store.keptShelf() {
+                lone.moveIn(to: sidebar.keptSpace.profile, unlessIn: [])
+                lone.putBack(Set(shelf.pages.map(\.id) + shelf.marks.map(\.id) + shelf.notes.map(\.id)), from: shelf)
+                shelf = lone
             }
             store.keep(sidebar.kept, shelf: shelf)
             sync.resume(kept)
@@ -135,6 +144,10 @@ public final class PhoneBrowser {
         saveSoon()
         return answer
     }
+
+    /// Text that is being typed and not kept yet, and how to keep it. Done before anything of another device's is taken in: else that would be written over
+    /// by what comes from the keyboard a moment later.
+    @ObservationIgnored public var unwritten: [UUID: () -> Void] = [:]
 
     /// The same for what is kept beside the tabs. What is written there is on the disk at once.
     @discardableResult

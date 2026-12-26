@@ -198,6 +198,8 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
         XCTAssertEqual(b.notices.map(\.message), ["That Space had 1 note and 1 Sketchbook here. Aere keeps them for 30 days in the Library."])
         XCTAssertEqual(SyncText.deletedSpace(tabs: 2, notes: 0, sketchbooks: 0, liveFolders: 0), "That Space had 2 pinned tabs here. Aere keeps them for 30 days in the Library.")
         XCTAssertEqual(SyncText.deletedSpace(tabs: 0, notes: 0, sketchbooks: 0, liveFolders: 1), "1 Live Folder went with it.")
+        XCTAssertEqual(SyncText.deletedSpace(tabs: 1, notes: 0, goneNotes: 2, sketchbooks: 0, liveFolders: 1),
+                       "That Space had 1 pinned tab here. Aere keeps it for 30 days in the Library. 2 notes and 1 Live Folder went with it.")
         XCTAssertNil(SyncText.deletedSpace(tabs: 0, notes: 0, sketchbooks: 0, liveFolders: 0))
     }
 

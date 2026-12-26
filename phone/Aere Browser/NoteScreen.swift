@@ -54,6 +54,7 @@ final class NoteKeeper {
 
     private func keepSoon() {
         isWaiting = true
+        model?.browser.unwritten[id] = { [weak self] in self?.keep() }
         keeping?.cancel()
         keeping = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1))
@@ -65,6 +66,7 @@ final class NoteKeeper {
         keeping?.cancel()
         guard isWaiting, let model else { return }
         isWaiting = false
+        model.browser.unwritten[id] = nil
         let document = paper.document
         kept = document
         guard !document.isEmpty || model.browser.shelf.notes.contains(where: { $0.id == id }) else { return }

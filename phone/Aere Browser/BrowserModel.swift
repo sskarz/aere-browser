@@ -785,7 +785,8 @@ final class BrowserModel {
     /// Another device deleted a Space that had pinned tabs here.
     func offerDeletedSpace() {
         guard let gone = browser.sync.deletedSpaces.first, isFree, note == nil, cover == nil, UIApplication.shared.applicationState == .active else { return }
-        say("\(gone.name) was deleted on your \(gone.device)", detail: gone.tabs == 1 ? "It had 1 pinned tab" : "It had \(gone.tabs) pinned tabs", button: "Put It Back", isSeen: { [weak self] in self?.browser.sync.leave(gone) }) { [weak self] in
+        let had = [(gone.tabs, "pinned tab"), (gone.notes ?? 0, "note")].filter { $0.0 > 0 }.map { "\($0.0) \($0.1)\($0.0 == 1 ? "" : "s")" }
+        say("\(gone.name) was deleted on your \(gone.device)", detail: "It had \(had.joined(separator: " and "))", button: "Put It Back", isSeen: { [weak self] in self?.browser.sync.leave(gone) }) { [weak self] in
             self?.browser.sync.putBack(gone)
             self?.dismissNote()
         }

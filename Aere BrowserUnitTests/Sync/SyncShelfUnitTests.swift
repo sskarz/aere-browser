@@ -177,4 +177,44 @@ final class SyncShelfUnitTests: SyncMacsTestCase {
             XCTAssertEqual(titles, ["Beds", "Seeds"], mac.name)
         }
     }
+
+    /// Bug class: a note that got too long to sync was written over by what another Mac did to the short version it knows.
+    func testANoteThatGotTooLongIsNotLostToAShorterOne() async throws {
+        let (a, b) = try await pair()
+        let id = try write("Diary", on: a), long = "Diary " + String(repeating: "word ", count: 200_000)
+        await allRounds()
+        a.workspace.updateNote(id, document: note(long))
+        await allRounds()
+        _ = await b.workspace.restoreArchived(id, into: b.home)
+        b.workspace.updateNote(id, document: note("Diary of B"))
+        await allRounds()
+        let here = await a.store.storedNotes().map { NoteDocument.decode($0.body)?.plainText.count ?? 0 }
+        XCTAssertEqual(here.count, 2)
+        XCTAssertGreaterThan(here.max() ?? 0, 900_000)
+        XCTAssertEqual(a.workspace.noteDocument(id).title, "Diary of B")
+        let there = await notes(b)
+        XCTAssertEqual(there, ["Diary of B"])
+    }
+
+    /// Bug class: a Space's own notes go from every device with it, and Put It Back brought only its tabs.
+    func testPutItBackBringsTheNotesOfTheSpace() async throws {
+        let (a, b) = try await pair()
+        let garden = try a.workspace.createSpace(name: "Garden", theme: SpaceTheme.allCases[1], profileID: a.home.profileID)
+        let own = try XCTUnwrap(a.workspace.newNote(in: garden))
+        a.workspace.updateNote(own.id, document: note("Beds"))
+        await allRounds()
+        try a.workspace.deleteSpace(garden.id)
+        await allRounds()
+        var there = await notes(b)
+        XCTAssertEqual(there, [])
+        let notice = try XCTUnwrap(b.notices.last)
+        XCTAssertEqual(notice.message, "1 note went with it.")
+        b.center.putBack(notice.recordName)
+        await allRounds()
+        for mac in [a, b] {
+            there = await notes(mac)
+            XCTAssertEqual(there, ["Beds"], mac.name)
+            XCTAssertNotNil(mac.space("Garden"), mac.name)
+        }
+    }
 }

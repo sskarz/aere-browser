@@ -137,11 +137,21 @@ public nonisolated final class PhoneStore: @unchecked Sendable {
         return kept
     }
 
-    private func readKept() -> Kept? {
+    /// The Reading List, highlights and notes alone. Nil: there are none, or they can't be read. Then what is there is put aside before something takes its place.
+    func keptShelf() -> PhoneShelf? {
         queue.sync {
+            guard let database, let data = (try? database.rows("SELECT value FROM kept WHERE key = ?", [.text(Self.shelfKey)]) { $0.data(0) })?.first else { return nil }
+            if let shelf = try? JSONDecoder().decode(PhoneShelf.self, from: data) { return shelf }
+            try? database.run("INSERT OR REPLACE INTO kept(key, value) VALUES (?, ?)", [.text(Self.shelfKey + ".unreadable"), .blob(data)])
+            return nil
+        }
+    }
+
+    private func readKept() -> Kept? {
+        let shelf = keptShelf()
+        return queue.sync {
             guard let database, let data = try? database.rows("SELECT value FROM kept WHERE key = ?", [.text(Self.sidebarKey)], { $0.data(0) }).first,
                   let sidebar = try? JSONDecoder().decode(PhoneSidebar.self, from: data), sidebar.isSound else { return nil }
-            let shelf = (try? database.rows("SELECT value FROM kept WHERE key = ?", [.text(Self.shelfKey)]) { $0.data(0) }.first).flatMap { try? JSONDecoder().decode(PhoneShelf.self, from: $0) }
             var state: [String: Data] = [:]
             let hasState: Void? = try? database.query("SELECT key, value FROM kept") { row in
                 if let key = row.string(0), key.hasPrefix(Self.statePrefix), let value = row.data(1) { state[String(key.dropFirst(Self.statePrefix.count))] = value }

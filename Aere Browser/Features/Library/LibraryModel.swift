@@ -100,7 +100,7 @@ nonisolated enum LibraryPlace: String, Sendable {
         case .today: "Today"
         case .pinned: "Pinned"
         case .archived: "Archived"
-        case .elsewhere: "From another device"
+        case .elsewhere: "In no Space"
         }
     }
 }

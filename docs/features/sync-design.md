@@ -49,7 +49,12 @@ They go with the switch "Spaces, tabs, Reading List and notes". On an iPhone the
 - **One thing, one record** (`SyncShelf`: `ShelfPage`, `ShelfMark`, `ShelfNote`), shared by the Mac and the iPhone, which check what comes in alike.
 - **The same page added on two devices, or the same words marked twice, is one** (`joinTwins`): the one with the smaller id stays, on every device, and a remark on the other one isn't lost.
 - **A note's text is written as a whole.** A field has a limit, so it is cut into up to 20 parts, but they always carry one stamp: two versions are never mixed. Changed on two devices at once, the later one stays the note and the other
-  becomes a note of its own (`spared`). A note of more than about 470,000 characters stays on its device.
+  becomes a note of its own (`spared`). A note of more than 480,000 bytes as it is stored (about as many
+  letters, less with much formatting or other scripts) stays on its device, and so does a highlight whose words or remark don't fit into a field. If the others know a shorter version of such a note and change or delete it, the long one stays as a note of its own.
+- **What was written while sync was off is never lost by turning it on**, whichever answer is picked: a note that was changed here is kept beside the one in iCloud, and one that was deleted elsewhere meanwhile comes back.
+- **What is being typed is written down before anything that came in is shown** (`PhoneSync.writeAll`, on the Mac `Workspace.saveNotesNow`), so the ledger sees both versions.
+- **Put It Back brings the notes of a deleted Space too** (`deletedTogether`): the device that deleted it is the only one that knows which were in it, so it goes by the time.
+- **A profile that is deleted on one Mac stays on the others, but its notes, highlights and Reading List go** with it everywhere.
 - **A note from another device is in the Library ▸ Notes**, in no Space, until it is opened: then it is in Today like any other. Changes to it are shown in the sidebar and in an editor that is open.
 - **Notes don't expire while sync is on** (`AereStore.expireArchive`). A note that was put away on one Mac would otherwise go from every device after 30 days. Turning sync off keeps those that are there.
 - **They are in the database, not in memory** (`SyncMacShelf`), so they are read when `AereStore.shelfRevision` went up. Until that is done, `SyncLedger.unread` keeps sync from saying anything about them or changing them: what was just written

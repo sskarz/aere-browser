@@ -54,6 +54,10 @@ final class SyncMacShelf {
     func apply(_ plan: SyncPlan) {
         guard plan.puts.contains(where: { SyncShelf.kinds.contains($0.kind) }) || plan.removals.contains(where: { SyncShelf.kinds.contains($0.kind) }) else { return }
         var hasPages = false, marks: [HighlightRecord] = []
+        // The others never saw a note that got too long for them: what they do to the short one they know doesn't take it away.
+        for name in plan.puts.lazy.filter({ $0.kind == .note }).map({ $0.kind.recordName($0.id) }) + plan.removals.lazy.filter({ $0.kind == .note }).map({ $0.kind.recordName($0.id) }) {
+            if let own = things[name], own.isSilent, let id = UUID(uuidString: own.id) { store.keepCopy(ofNote: id) }
+        }
         for removal in plan.removals {
             guard let id = UUID(uuidString: removal.id) else { continue }
             switch removal.kind {

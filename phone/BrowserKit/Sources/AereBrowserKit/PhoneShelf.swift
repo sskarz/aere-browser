@@ -92,13 +92,7 @@ public nonisolated struct PhoneShelf: Codable, Equatable, Sendable {
     public mutating func change(_ mark: UUID, color: String? = nil, note: String? = nil) {
         guard let index = marks.firstIndex(where: { $0.id == mark }) else { return }
         if let color { marks[index].color = HighlightColor.parse(color).rawValue }
-        if let note { marks[index].note = Self.cleaned(note) }
-    }
-
-    /// As the Mac cleans it: lines stay, what can't be seen goes.
-    private static func cleaned(_ note: String) -> String {
-        let seen = note.unicodeScalars.filter { $0 == "\n" || ![.control, .format].contains($0.properties.generalCategory) || $0.value == 0x200D }
-        return SyncShelf.cut(String(String.UnicodeScalarView(seen)).trimmingCharacters(in: .whitespacesAndNewlines), HighlightLimits.maxNoteLength)
+        if let note { marks[index].note = SyncShelf.cleaned(note) }
     }
 
     // MARK: Notes
@@ -154,6 +148,9 @@ public nonisolated struct PhoneShelf: Codable, Equatable, Sendable {
     func syncEntities() -> [SyncEntity] { pages.map(\.entity) + marks.map(\.entity) + notes.map(\.entity) }
 
     mutating func apply(_ plan: SyncPlan) {
+        let changed = Set((plan.removals.filter { $0.kind == .note }.map(\.id) + plan.puts.filter { $0.kind == .note }.map(\.id)).compactMap(UUID.init(uuidString:)))
+        // The others never saw a note that got too long for them: what they do to the short one they know doesn't take it away.
+        for note in notes where changed.contains(note.id) && note.entity.isSilent { put(ShelfNote(profile: note.profile, body: note.body, made: note.made, changed: note.changed)) }
         // (First what goes: a page that takes the place of the same one.)
         remove(Set(plan.removals.filter { SyncShelf.kinds.contains($0.kind) }.compactMap { UUID(uuidString: $0.id) }))
         for put in plan.puts {
@@ -176,12 +173,12 @@ extension ShelfNote {
     private nonisolated var document: NoteDocument? { NoteDocument.decode(body) }
     /// Its first line.
     public nonisolated var title: String { document?.title ?? NoteDocument.untitled }
-    /// What stands after it.
-    public nonisolated var rest: String {
-        guard let document else { return "" }
+    /// Its first line, and what stands after it.
+    public nonisolated var lines: (title: String, rest: String) {
+        guard let document else { return (NoteDocument.untitled, "") }
         var lines = document.blocks.map { SharedSpaceText.line($0.text) }.filter { !$0.isEmpty }
         if !lines.isEmpty { lines.removeFirst() }
-        return SharedSpaceText.line(lines.prefix(4).joined(separator: ", "), limit: 200)
+        return (document.title, SharedSpaceText.line(lines.prefix(4).joined(separator: ", "), limit: 200))
     }
     /// Nobody wrote anything in it.
     public nonisolated var isEmpty: Bool { document?.isEmpty ?? false }

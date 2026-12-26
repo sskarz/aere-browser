@@ -453,9 +453,9 @@ final class SyncCenter {
         plan.removals.compactMap { removal in
             guard removal.kind == .space, let mac = removal.mac, mac != macID, let recordName = removal.recordName, workspace.visibleSpaces.count > 1,
                   let id = UUID(uuidString: removal.id), let space = workspace.space(id) else { return nil }
-            let tabs = ledger.deletedTogether(with: recordName).count { name in ledger.records[name].map { $0.isHere && $0.payload["type"] == "tab" } ?? false }
+            let gone = ledger.deletedTogether(with: recordName).compactMap { ledger.records[$0] }.filter(\.isHere), tabs = gone.count { $0.payload["type"] == "tab" }
             let (notes, sketchbooks, liveFolders) = workspace.syncOnlyHere(in: id, besides: Set(plan.removals.lazy.filter { $0.kind == .note }.map(\.id)))
-            guard let message = SyncText.deletedSpace(tabs: tabs, notes: notes, sketchbooks: sketchbooks, liveFolders: liveFolders) else { return nil }
+            guard let message = SyncText.deletedSpace(tabs: tabs, notes: notes, goneNotes: gone.count { $0.kind == .note }, sketchbooks: sketchbooks, liveFolders: liveFolders) else { return nil }
             return Notice(title: "\(space.name) was deleted on your \(name(ofMac: mac))", message: message, recordName: recordName)
         }
     }

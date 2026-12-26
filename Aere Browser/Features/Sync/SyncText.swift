@@ -59,10 +59,11 @@ enum SyncText {
         return "Last here on \(date.formatted(date: .abbreviated, time: .omitted))"
     }
 
-    /// Another Mac deleted a Space that had this here (nil: nothing).
-    static func deletedSpace(tabs: Int, notes: Int, sketchbooks: Int, liveFolders: Int) -> String? {
+    /// Another Mac deleted a Space that had this here (nil: nothing). `goneNotes`: those are deleted everywhere, and only Put It Back brings them.
+    static func deletedSpace(tabs: Int, notes: Int, goneNotes: Int = 0, sketchbooks: Int, liveFolders: Int) -> String? {
         let kept = [(tabs, "pinned tab"), (notes, "note"), (sketchbooks, "Sketchbook")].filter { $0.0 > 0 }.map { count($0.0, $0.1) }
-        let gone = liveFolders == 0 ? nil : "\(count(liveFolders, "Live Folder")) went with it."
+        let went = [(goneNotes, "note"), (liveFolders, "Live Folder")].filter { $0.0 > 0 }.map { count($0.0, $0.1) }
+        let gone = went.isEmpty ? nil : "\(went.joined(separator: " and ")) went with it."
         guard let last = kept.last else { return gone }
         let list = kept.count == 1 ? last : "\(kept.dropLast().joined(separator: ", ")) and \(last)"
         let words = "That Space had \(list) here. Aere keeps \(tabs + notes + sketchbooks == 1 ? "it" : "them") for 30 days in the Library."

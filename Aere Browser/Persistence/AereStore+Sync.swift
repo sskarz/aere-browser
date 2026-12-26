@@ -135,6 +135,23 @@ extension AereStore {
         }
     }
 
+    /// The note as it is, as a new one in the Library.
+    func keepCopy(ofNote id: UUID) {
+        let copy = UUID()
+        write("keepCopyOfNote", changesShelf: true) { db in
+            try db.transaction {
+                try db.run("""
+                    INSERT INTO notes(id, profile_id, title, body, plain_text, created_at, updated_at)
+                    SELECT ?, profile_id, title, body, plain_text, created_at, updated_at FROM notes WHERE id = ?
+                    """, [.uuid(copy), .uuid(id)])
+                try db.run("""
+                    INSERT INTO archived_tabs(id, profile_id, space_id, url, title, interaction_state, archived_at, last_active_at, kind)
+                    SELECT id, profile_id, NULL, NULL, title, NULL, updated_at, updated_at, 'note' FROM notes WHERE id = ?
+                    """, [.uuid(copy)])
+            }
+        }
+    }
+
     func deleteSyncedNote(_ id: UUID) {
         write("deleteSyncedNote") { db in
             try db.transaction {
@@ -144,8 +161,10 @@ extension AereStore {
         }
     }
 
-    /// Sync goes off, and this Mac keeps everything it has: notes put away long ago, which only stayed because of sync, too.
+    /// Sync goes off, and this Mac keeps everything it has: notes put away long ago, which only stayed because of sync, too. (Nothing if it wasn't on.)
     func keepNotesPutAway() {
-        write("keepNotesPutAway") { db in try db.run("UPDATE archived_tabs SET space_id = NULL WHERE kind = 'note'") }
+        write("keepNotesPutAway") { db in
+            try db.run("UPDATE archived_tabs SET space_id = NULL WHERE kind = 'note' AND EXISTS(SELECT 1 FROM sync_state WHERE key = 'on' AND value = ?)", [.blob(Data("1".utf8))])
+        }
     }
 }

@@ -62,9 +62,12 @@ public nonisolated struct ShelfMark: Codable, Equatable, Identifiable, Sendable 
         (self.before, self.after, self.color, self.note, self.made) = (before, after, color, note, made)
     }
 
+    /// One whose words or remark don't fit into a field stays on this device.
     var entity: SyncEntity {
-        SyncEntity(kind: .mark, id: id.uuidString, fields: ["profile": profile.uuidString, "url": url.absoluteString, "title": SyncShelf.cut(title, 300), "text": text, "before": before, "after": after,
-                                                            "color": color, "note": note, "made": SyncShelf.text(made)])
+        var entity = SyncEntity(kind: .mark, id: id.uuidString, fields: ["profile": profile.uuidString, "url": url.absoluteString, "title": SyncShelf.cut(title, 300), "text": text, "before": before, "after": after,
+                                                                         "color": color, "note": note, "made": SyncShelf.text(made)])
+        entity.isSilent = max(text.utf8.count, note.utf8.count, before.utf8.count, after.utf8.count) > SyncPayload.maxValueLength
+        return entity
     }
 
     init?(_ entity: SyncEntity) {
@@ -72,7 +75,7 @@ public nonisolated struct ShelfMark: Codable, Equatable, Identifiable, Sendable 
               let url = SyncShelf.address(entity["url"], limit: 4_096), let text = entity["text"].map(SyncShelf.folded), !text.isEmpty, text.count <= 5_000 else { return nil }
         self.init(id: id, profile: profile, url: url, title: SharedSpaceText.line(entity["title"] ?? "", limit: 300), text: text,
                   before: String((entity["before"] ?? "").suffix(64)), after: String((entity["after"] ?? "").prefix(64)),
-                  color: entity["color"] ?? "yellow", note: SyncShelf.cut(entity["note"] ?? "", 2_000), made: SyncShelf.date(entity["made"]) ?? .distantPast)
+                  color: entity["color"] ?? "yellow", note: SyncShelf.cleaned(entity["note"] ?? ""), made: SyncShelf.date(entity["made"]) ?? .distantPast)
     }
 }
 
@@ -161,6 +164,11 @@ nonisolated enum SyncShelf {
     static func text(_ date: Date) -> String { String(Int64((min(max(date.timeIntervalSince1970, 0), 1e11) * 1000).rounded())) }
     static func date(_ text: String?) -> Date? { text.flatMap(Int64.init).map { Date(timeIntervalSince1970: Double(min(max($0, 0), 100_000_000_000_000)) / 1000) } }
     static func cut(_ text: String, _ limit: Int) -> String { String(text.prefix(limit)) }
+    /// A remark: lines stay, what can't be seen goes.
+    static func cleaned(_ note: String) -> String {
+        let seen = note.unicodeScalars.filter { $0 == "\n" || ![.control, .format].contains($0.properties.generalCategory) || $0.value == 0x200D }
+        return cut(String(String.UnicodeScalarView(seen)).trimmingCharacters(in: .whitespacesAndNewlines), 2_000)
+    }
     static func folded(_ text: String) -> String { text.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
 
     /// Web addresses only, without a name and password.

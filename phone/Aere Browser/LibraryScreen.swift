@@ -269,10 +269,11 @@ private struct NotesList: View {
             }
             .navigationLinkIndicatorVisibility(.hidden)
             ForEach(notes) { note in
+                let lines = note.lines
                 NavigationLink(value: SettingsPlace.note(note.id)) {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(note.title).bold().lineLimit(1)
-                        if !note.rest.isEmpty { Text(note.rest).font(.footnote).soft().lineLimit(1) }
+                        Text(lines.title).bold().lineLimit(1)
+                        if !lines.rest.isEmpty { Text(lines.rest).font(.footnote).soft().lineLimit(1) }
                     }
                     .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
                 }

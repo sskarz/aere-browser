@@ -108,6 +108,8 @@ public final class PhoneSync {
     /// A Space with pinned tabs that another device deleted. It can be put back.
     public nonisolated struct DeletedSpace: Codable, Equatable, Sendable {
         public let name: String, device: String, tabs: Int
+        /// (Nil: written by an older Aere.)
+        public let notes: Int?
         let record: String
     }
     /// Until the person answered, also after the app was closed.
@@ -143,6 +145,8 @@ public final class PhoneSync {
     @ObservationIgnored var setSidebar: (PhoneSidebar) -> Void = { _ in }
     @ObservationIgnored var shelf: () -> PhoneShelf = { PhoneShelf() }
     @ObservationIgnored var setShelf: (PhoneShelf) -> Void = { _ in }
+    /// What is being typed is written down (`PhoneBrowser.unwritten`).
+    @ObservationIgnored var writeAll: () -> Void = {}
     @ObservationIgnored var changeDelay: Duration = .seconds(2)
 
     private var parts: Set<SyncPart> { sharesChoices && !isMeeting ? [.sidebar, .choices] : [.sidebar] }
@@ -286,6 +290,7 @@ public final class PhoneSync {
     public func turnOn(keepsOwn: Bool = true) async -> Bool {
         let machine = machine()
         guard !isOn, !store.isBroken, !machine.isEmpty, let found, case .success(found.account) = await transport.account(), !isOn else { return false }
+        writeAll()
         self.found = nil
         id = UUID().uuidString
         account = found.account
@@ -294,9 +299,11 @@ public final class PhoneSync {
         stopped = nil
         isMeeting = !sharesChoices
         ledger = Self.ledger(id, found.records)
-        var sidebar = self.sidebar(), shelf = self.shelf(), entities = keepsOwn ? things(sidebar) + shelf.syncEntities() : []
-        let old = sidebar
-        if !keepsOwn { sidebar = old.startingOver(sharesChoices: sharesChoices); entities = things(sidebar) }
+        let old = self.sidebar()
+        var sidebar = old, shelf = self.shelf()
+        if !keepsOwn { sidebar = old.startingOver(sharesChoices: sharesChoices) }
+        // (Nothing that was written goes, whatever was answered.)
+        var entities = things(sidebar) + shelf.syncEntities()
         // It was here before: a Space that got another name since is still the same one.
         let gone = matchNames(&entities, in: &ledger)
         let removals = SyncJoin.match(entities, in: &ledger, way: .keepBoth, addingOwn: now()) + gone
@@ -313,7 +320,6 @@ public final class PhoneSync {
         sidebar.removeProfiles(Set(sidebar.profiles.map(\.id).filter { ledger.record(.profile, id: $0.uuidString) == nil }))
         ledger.didApply(sidebar.syncEntities() + shelf.syncEntities(), parts: parts)
         keepSpared(in: &shelf)
-        // (Nothing that was written goes, whatever was answered.)
         shelf.moveIn(to: sidebar.space.profile, unlessIn: Set(sidebar.profiles.map(\.id)))
         isOn = true
         isUpToDate = false
@@ -528,6 +534,7 @@ public final class PhoneSync {
     /// Makes this phone how both sides agreed.
     private func carryOut() {
         guard isOn else { return }
+        writeAll()
         noteChanges()
         meetChoices()
         noteChanges()
@@ -553,9 +560,9 @@ public final class PhoneSync {
 
     private func deletedSpace(_ removal: SyncPlan.Removal, in sidebar: PhoneSidebar) -> DeletedSpace? {
         guard removal.kind == .space, let mac = removal.mac, mac != id, let record = removal.recordName, sidebar.keptSpaces.count > 1, let space = UUID(uuidString: removal.id).flatMap(sidebar.space(_:)) else { return nil }
-        let tabs = ledger.deletedTogether(with: record).count { name in ledger.records[name].map { $0.isHere && $0.payload["type"] == "tab" } ?? false }
+        let gone = ledger.deletedTogether(with: record).compactMap { ledger.records[$0] }.filter(\.isHere), tabs = gone.count { $0.payload["type"] == "tab" }, notes = gone.count { $0.kind == .note }
         let device = SharedSpaceText.line(ledger.records[SyncKind.mac.recordName(mac)]?.payload["name"] ?? "", limit: 60)
-        return tabs == 0 ? nil : DeletedSpace(name: space.name, device: device.isEmpty ? "Mac" : device, tabs: tabs, record: record)
+        return tabs + notes == 0 ? nil : DeletedSpace(name: space.name, device: device.isEmpty ? "Mac" : device, tabs: tabs, notes: notes, record: record)
     }
 
     private func setDeleted(_ new: [DeletedSpace]) {
@@ -609,6 +616,7 @@ extension PhoneSync: SyncTransportOwner {
 
     func transportReceived(_ records: [SyncCloudRecord]) {
         guard isOn, isConnected else { return }
+        writeAll()
         // What the person did before these came is theirs, and later than what it answers.
         noteChanges()
         for record in records { ledger.merge(name: record.name, payload: record.payload, server: record.server) }

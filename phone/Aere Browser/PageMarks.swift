@@ -18,14 +18,19 @@ import WebKit
 @Observable
 final class PageMark {
     let id: UUID
-    /// Written down when the person is done, or stops for a moment.
-    var note: String { didSet { if note != oldValue { keepSoon() } } }
+    /// Written down when the person is done, or stops for a moment. What another device writes meanwhile stands here too, until somebody types.
+    var note: String { didSet { if note != oldValue, !isFollowing { keepSoon() } } }
+    @ObservationIgnored private var isChanged = false, isFollowing = false
+    /// As it was read or written last: what is kept has no space at its end, the one being typed may.
+    @ObservationIgnored private var kept: String
     @ObservationIgnored private weak var model: BrowserModel?
     @ObservationIgnored private var keeping: Task<Void, Never>?
 
-    init(_ mark: ShelfMark, model: BrowserModel) { (id, note, self.model) = (mark.id, mark.note, model) }
+    init(_ mark: ShelfMark, model: BrowserModel) { (id, note, kept, self.model) = (mark.id, mark.note, mark.note, model) }
 
     private func keepSoon() {
+        isChanged = true
+        model?.browser.unwritten[id] = { [weak self] in self?.keep() }
         keeping?.cancel()
         keeping = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1))
@@ -33,11 +38,23 @@ final class PageMark {
         }
     }
 
+    func follow(_ new: String) {
+        guard !isChanged, new != kept else { return }
+        kept = new
+        isFollowing = true
+        note = new
+        isFollowing = false
+    }
+
     func keep() {
         keeping?.cancel()
+        guard isChanged else { return }
+        isChanged = false
+        model?.browser.unwritten[id] = nil
         // (Deleted on a Mac meanwhile: nothing changes.)
         guard let old = model?.browser.shelf.marks.first(where: { $0.id == id }), old.note != note else { return }
         model?.browser.changeShelf { [id, note] in $0.change(id, note: note) }
+        kept = model?.browser.shelf.marks.first { $0.id == id }?.note ?? kept
     }
 }
 
@@ -58,7 +75,7 @@ extension TabPage {
     func writeMarks() {
         guard let profile = marksOf, let model else { return }
         let marks = model.browser.shelf.marks(on: site, of: profile), look = marks.map { "\($0.id) \($0.color)" }
-        if let marking, !marks.contains(where: { $0.id == marking.id }) { stopMarking() }
+        if let marking { if let mark = marks.first(where: { $0.id == marking.id }) { marking.follow(mark.note) } else { stopMarking() } }
         guard look != writtenMarks else { return }
         writtenMarks = look
         Task { _ = await run("window.__aereHL?.set(key, list)", ["key": PhoneShelf.key(site) ?? "", "list": marks.map(PhoneMarkScript.value)]) }
