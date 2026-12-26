@@ -20,6 +20,9 @@ struct NeedsScreen: View {
         ListPage(title: app.needsSomething ? "Needs you" : "Nothing needs you") {
             VStack(alignment: .leading, spacing: 0) {
                 AlertOffer()
+                ForEach(macs.links.flatMap { link in link.signInsShown.map { Signing(link: link, agent: $0) } }) { one in
+                    SignInCard(link: one.link, agent: one.agent).padding(.bottom, 17).transition(isCalm ? AnyTransition.opacity : AnyTransition(SlidesOff()))
+                }
                 ForEach(deck.cards) { card in
                     if let link = macs[card.need.mac] {
                         NeedCard(need: card.need, link: link, isTicked: deck.ticked.contains(card.need.id), isNo: deck.refused.contains(card.need.id)).padding(.bottom, 17).transition(isCalm ? AnyTransition.opacity : AnyTransition(SlidesOff()))
@@ -28,9 +31,17 @@ struct NeedsScreen: View {
                 ForEach(macs.links) { UndeliveredRows(link: $0) }
             }
             .animation(Feel.far.moving(isCalm) ?? .fade, value: deck.cards)
+            .animation(Feel.far.moving(isCalm) ?? .fade, value: macs.links.map(\.signInsShown))
             .motion(value: macs.links.map(\.undelivered.count))
         }
     }
+}
+
+/// An agent of a Mac that has to be signed in again.
+private struct Signing: Identifiable {
+    let link: PhoneLink
+    let agent: String
+    var id: String { "\(link.id) \(agent)" }
 }
 
 /// A card that was answered goes to the side.

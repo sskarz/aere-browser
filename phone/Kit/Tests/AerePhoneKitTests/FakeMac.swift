@@ -37,6 +37,8 @@ final class FakeMac: @unchecked Sendable {
         var makesProjects: Bool? = nil
         var changesProjects: Bool? = nil
         var showsArtifacts: Bool? = nil
+        /// Agents that can be signed in from a phone. Nil: an Aere that lets no phone do it.
+        var signIns: [RemoteSignInOffer]? = nil
         /// What it says of an artifact, and the files of each version ("3/index.html").
         var artifacts: [UUID: RemoteArtifact] = [:]
         var artifactFiles: [String: (type: String, data: Data)] = [:]
@@ -214,7 +216,7 @@ final class FakeMac: @unchecked Sendable {
                     device = id
                     say(.line(RemoteWire.line(RemoteGreeting.welcome(app: "1"))))
                     send(.projects(RemoteProjects(mac.kept.projects, agents: mac.kept.agents, chats: mac.kept.plain, takesPicks: mac.kept.options == nil ? nil : true, showsMedia: true, saysUsage: mac.kept.usage == nil ? nil : true,
-                                                   keepsNotes: mac.kept.notes == nil ? nil : true, switchesAgents: mac.kept.switchesAgents, takesEdits: mac.kept.takesEdits, takesFiles: mac.kept.takesFiles, startsThreads: mac.kept.startsThreads, makesProjects: mac.kept.makesProjects, changesProjects: mac.kept.changesProjects, showsArtifacts: mac.kept.showsArtifacts)))
+                                                   keepsNotes: mac.kept.notes == nil ? nil : true, switchesAgents: mac.kept.switchesAgents, takesEdits: mac.kept.takesEdits, takesFiles: mac.kept.takesFiles, startsThreads: mac.kept.startsThreads, makesProjects: mac.kept.makesProjects, changesProjects: mac.kept.changesProjects, showsArtifacts: mac.kept.showsArtifacts, signIns: mac.kept.signIns)))
                     for (agent, options) in mac.kept.options ?? [:] { send(.options(RemoteOptions(agent: agent, options: options))) }
                     mac.kept.offer.map { send(.alerts($0)) }
                 }

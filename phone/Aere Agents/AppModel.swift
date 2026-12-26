@@ -216,8 +216,8 @@ final class AppModel {
     var shown: PhoneMacs { demo ?? macs }
     /// What needs the person, as the tab and the sidebar have it.
     var needsSomething: Bool { needsCount > 0 }
-    /// Questions, and messages that didn't arrive.
-    var needsCount: Int { deck.count + shown.links.reduce(0) { $0 + $1.undelivered.count } }
+    /// Questions, agents to sign in again, and messages that didn't arrive.
+    var needsCount: Int { deck.count + shown.links.reduce(0) { $0 + $1.undelivered.count + $1.signInsShown.count } }
     /// Its card is over what it is about: a tab's first page, or a question that is open. That one starts below it.
     var showsCoach: Bool { asking == nil ? path.isEmpty : coach.isRunning && coach.move?.id != "write" }
 
@@ -230,11 +230,16 @@ final class AppModel {
         let keys = KeychainPhoneKeys(service: (Bundle.main.bundleIdentifier ?? "AereAgents") + ".macs")
         macs = PhoneMacs(file: folder.appending(path: "macs.json"), world: PhoneWorld(keys: keys, alertKeys: KeychainPhoneKeys(service: PhoneAlertKeys.service, group: PhoneAlertKeys.accessGroup), name: UIDevice.current.name, files: folder.appending(path: "Files", directoryHint: .isDirectory)))
         if UserDefaults.standard.bool(forKey: "demo") {
-            var everyKind = false
+            var everyKind = false, signedOut: [RemoteSignInOffer] = []
             #if DEBUG
             everyKind = UserDefaults.standard.string(forKey: "page") == "media"
+            // `-signedOut claude,codex`; `-signsOut claude` ends in two days.
+            let names = ["claude": "Claude Code", "codex": "Codex", "antigravity": "Antigravity", "opencode": "OpenCode"]
+            for (key, endsAt) in [("signedOut", nil), ("signsOut", Date.now + 2 * 86_400)] as [(String, Date?)] {
+                signedOut += (UserDefaults.standard.string(forKey: key) ?? "").split(separator: ",").map { RemoteSignInOffer(agent: String($0), name: names[String($0)] ?? String($0), endsAt: endsAt) }
+            }
             #endif
-            demo = PhoneDemo.macs(everyKind: everyKind)
+            demo = PhoneDemo.macs(everyKind: everyKind, signedOut: signedOut)
         }
         Task { [weak self] in
             for await _ in NotificationCenter.default.notifications(named: UIApplication.protectedDataDidBecomeAvailableNotification).map({ _ in () }) { self?.macs.readAgain() }
@@ -307,14 +312,14 @@ final class AppModel {
     /// Whoever a new message can go to on this Mac. While it hasn't said, only whoever got the last one. One whose Aere doesn't let a phone
     /// start chats has only its projects.
     func addressees(on link: PhoneLink) -> [Addressee] {
-        if let agents = link.agents, !agents.isEmpty { return agents.map { .agent(mac: link.id, $0.kind) } }
+        if let agents = link.agentsAndSignedOut, !agents.isEmpty { return agents.map { .agent(mac: link.id, $0.kind) } }
         if isWithoutAgents(link) { return [] }
         if link.isFresh, !link.looksForAgents { return link.projects.map { .project(mac: link.id, $0.id) } }
         return last.map { $0.mac == link.id ? [$0] : [] } ?? []
     }
 
     /// Somebody has to sign in to one there first.
-    func isWithoutAgents(_ link: PhoneLink) -> Bool { link.isFresh && !link.looksForAgents && link.agents?.isEmpty == true }
+    func isWithoutAgents(_ link: PhoneLink) -> Bool { link.isFresh && !link.looksForAgents && link.agentsAndSignedOut?.isEmpty == true }
 
     /// Who gets the message that is being written: whoever was picked, or got the last one. What is written may have been for one that is gone:
     /// that one isn't swapped.
@@ -335,7 +340,9 @@ final class AppModel {
 
     /// Its Mac found it so. It may be out of date, so a message can be sent all the same.
     func isSignedOut(_ to: Addressee?) -> Bool {
-        guard case .agent(let mac, let kind)? = to, options(of: to).isEmpty else { return false }
+        guard case .agent(let mac, let kind)? = to else { return false }
+        if shown[mac]?.needsSignIn(kind) == true { return true }
+        guard options(of: to).isEmpty else { return false }
         return shown[mac]?.agents?.contains { $0.kind == kind && $0.isSignedOut == true } == true
     }
 

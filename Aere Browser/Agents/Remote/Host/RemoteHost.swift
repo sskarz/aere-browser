@@ -175,6 +175,7 @@ final class RemoteHost {
         setDevices(devices.filter { $0.id != device })
         RemoteSetupHost.shared.forget(device: device)
         RemoteHostFiles.shared.forget(device: device)
+        RemoteHostSignIns.shared.stopAll(of: device)
     }
 
     func changed() {
@@ -310,6 +311,7 @@ final class RemoteHost {
     }
 
     func endAll(_ why: RemoteEnding) {
+        RemoteHostSignIns.shared.stopAll()
         for connection in connections { connection.end(why) }
     }
 
@@ -636,6 +638,7 @@ final class RemoteHost {
         RemoteHostMedia.shared.resetForTests()
         RemoteHostArtifacts.resetForTests()
         RemoteHostUsage.resetForTests()
+        RemoteHostSignIns.shared.resetForTests()
         refusals = 0
         tries = []
         unaskedNos = 0

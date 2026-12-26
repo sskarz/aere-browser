@@ -3435,6 +3435,7 @@ final class AgentPaneChat {
         switch reason {
         case .endTurn:
             AgentPaneSignInMemory.set(choice.kind, needsSignIn: false)   // It answered, so it's signed in.
+            RemoteHostSignIns.shared.worked(choice.kind)
             if let command, silent {
                 appendEntry(.notice(text: Self.commandRanLine(agent: choice.displayName, command: command.name,
                                                               contextBefore: command.contextBefore, contextAfter: usage.contextUsed,

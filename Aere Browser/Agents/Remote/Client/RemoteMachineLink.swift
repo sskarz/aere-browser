@@ -555,7 +555,7 @@ final class RemoteMachineLink {
         case .browsingDone(let chat): RemoteGuests.shared.chatEnded(chat, on: id)
         case .browsingOpen(let chats): RemoteGuests.shared.keep(only: chats, on: id)
         // To a phone only.
-        case .options, .commands, .usage, .notes, .note, .alerts, .media, .file, .mediaChanged, .artifact, .artifactChanged, .projectSettings, .pong: break
+        case .signIn, .options, .commands, .usage, .notes, .note, .alerts, .media, .file, .mediaChanged, .artifact, .artifactChanged, .projectSettings, .pong: break
         case .ended(let why):
             if whenForgotten != nil { return isForgotten() }
             stop(.init(why))

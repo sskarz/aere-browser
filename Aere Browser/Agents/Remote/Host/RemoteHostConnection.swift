@@ -211,6 +211,15 @@ final class RemoteHostConnection {
         case .browseWaits, .browsed:
             guard !isPhone, let device else { return }
             RemoteHostBrowsers.shared.hear(request, from: device)
+        case .signIn(let id, _, _):
+            // Nor behind that one; in the order they came, for nothing here waits for the agent.
+            guard isPhone, id.count <= 100, let device, let host, host.isStillAllowed(device) else { return }
+            if let done = host.presses[device]?.answer(to: id) { return send(.done(id: id, problem: done)) }
+            Task { @MainActor [weak self] in
+                let problem = await RemoteHostActions.perform(request, device: device, isPhone: true)
+                host.presses[device, default: RemotePresses()].note(id, problem: problem)
+                self?.send(.done(id: id, problem: problem))
+            }
         case .stop:
             // Not behind a message that is still waking an agent.
             guard let id = request.pressID, id.count <= 100, let device, let host else { return }
@@ -271,6 +280,8 @@ final class RemoteHostConnection {
         if isPhone {
             offerAlerts()
             sayWhereThisMacIs()
+            RemoteHostSignIns.shared.sayAgain(to: self)
+            RemoteHostSignIns.shared.look()
         }
         Task {
             await RemoteHostProjects.lookForAgents()

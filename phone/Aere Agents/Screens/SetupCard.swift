@@ -484,8 +484,10 @@ struct SetupCard: View {
             } else { ForEach(all, id: \.self) { line($0) } }
         }
         if looks, options.isEmpty { LoopMark(side: 24).frame(maxWidth: .infinity, minHeight: 92).accessibilityLabel("Loading").transition(.inTurn) }
-        if !looks, app.isSignedOut(to) { nothing("Sign in on your Mac").transition(.inTurn) }
-        ForEach(options.sorted { Self.place(of: $0) < Self.place(of: $1) }) { option in
+        let signsIn = signsIn
+        if let link, let signsIn { SignInCard(link: link, agent: signsIn, isFlat: true).id(signsIn).transition(.inTurn) }
+        else if !looks, app.isSignedOut(to) { nothing("Sign in on your Mac").transition(.inTurn) }
+        ForEach(signsIn != nil ? [] : options.sorted { Self.place(of: $0) < Self.place(of: $1) }) { option in
             Group {
                 if option.kind == "thought_level", option.offered.count > 1 { ThinkLine(option: option) { pick($0, for: option) } }
                 else if option.kind == "model", option.offered.count <= 5 { choices(of: option) }
@@ -499,6 +501,12 @@ struct SetupCard: View {
             .transition(.inTurn)
         }
         if let chat, to == nil, let problem = link?.pickProblem(in: chat) { Text(verbatim: problem).font(.footnote).foregroundStyle(Color.signal).padding(9).transition(.opacity) }
+    }
+
+    /// Whoever was picked has to be signed in first, and that can be done here.
+    private var signsIn: String? {
+        guard case .agent(let mac, let kind)? = to, let link, link.id == mac, link.needsSignIn(kind) || link.signIn(of: kind) != nil else { return nil }
+        return kind
     }
 
     /// Whoever can be picked. For a chat that runs only while another one can take it over, or was picked to.

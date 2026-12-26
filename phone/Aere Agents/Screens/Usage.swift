@@ -134,7 +134,8 @@ struct AgentLimits: View {
     }
 
     @ViewBuilder private func nothing(isKnown: Bool) -> some View {
-        if link.usage(of: agent)?.needsSignIn == true || link.agents?.first(where: { $0.kind == agent })?.isSignedOut == true { words("Sign in on your Mac") }
+        if link.needsSignIn(agent) || link.signIn(of: agent) != nil { SignInCard(link: link, agent: agent, isFlat: true).padding(.horizontal, -9).transition(.inTurn) }
+        else if link.usage(of: agent)?.needsSignIn == true || link.agents?.first(where: { $0.kind == agent })?.isSignedOut == true { words("Sign in on your Mac") }
         else if link.looksForUsage(of: agent) { LoopMark(side: 20).frame(minHeight: 24).accessibilityLabel("Loading").transition(.inTurn) }
         else if isKnown { words("Not reported") }
         else if !link.isFresh { words(link.trouble == nil ? "Connecting" : "Away") }
@@ -270,7 +271,7 @@ private struct AgentsOfMac: View {
     let link: PhoneLink
 
     var body: some View {
-        let agents = link.agents ?? []
+        let agents = link.agentsAndSignedOut ?? []
         VStack(alignment: .leading, spacing: 0) {
             MacTrouble(link: link, isInUse: true)
             if link.saysUsage || !link.isFresh {
