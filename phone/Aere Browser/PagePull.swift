@@ -26,9 +26,15 @@ final class PagePull {
     @ObservationIgnored private var pull = PhonePull()
     /// How far iOS has the page down that says why there is none. Nil: that isn't on screen.
     @ObservationIgnored private var problem: CGFloat?
+    /// (One that fails again at once has two of them for a moment.)
+    @ObservationIgnored private var problemView: UUID?
     /// Decided when the finger comes.
     @ObservationIgnored private var isAllowed = false
-    /// Until this finger goes the page stays at its beginning: iOS would have it as far down as the finger is by now.
+    /// The page's first color, for what is above it while it is pulled.
+    @ObservationIgnored private var above: UIColor?
+    /// When the finger came the page was scrolled on: it couldn't be asked for that yet.
+    @ObservationIgnored private var asksAgain = false
+    /// Until this finger goes, or what it threw comes to rest, the page stays at its beginning: iOS would have it further down.
     @ObservationIgnored private var isBlocked = false
     /// How far the finger had gone when the page was at its beginning.
     @ObservationIgnored private var start: CGFloat = 0
@@ -43,6 +49,7 @@ final class PagePull {
     func began(_ scroll: UIScrollView) {
         let past = scroll.contentOffset.y + scroll.contentInset.top
         start = scroll.panGestureRecognizer.translation(in: scroll.superview).y
+        (isBlocked, asksAgain) = (false, past > 1)
         // (On its way home it goes on, under a finger that only reads.)
         began(height: scroll.bounds.height, reach: max(0, Self.reach(-past, of: scroll.bounds.height)), isReading: past > 1)
         if past < 600 { ask() }
@@ -52,6 +59,8 @@ final class PagePull {
     /// would otherwise stay up there, under the line, and its scripts would hear of every point.
     func panned(_ scroll: UIScrollView) {
         let pan = scroll.panGestureRecognizer
+        // (`ended` was here before, always so far.)
+        if pull.phase == .held, [.ended, .cancelled, .failed].contains(pan.state) { ended(isCancelled: true) }
         guard page?.problem == nil, pan.state == .began || pan.state == .changed else { return }
         let along = pan.translation(in: scroll.superview).y, past = scroll.contentOffset.y + scroll.contentInset.top
         // (With two fingers it is made larger or smaller.)
@@ -69,18 +78,21 @@ final class PagePull {
         return true
     }
 
-    func ended(_ scroll: UIScrollView) {
+    /// `rolls`: iOS moves it on by itself.
+    func ended(_ scroll: UIScrollView, rolls: Bool) {
         let pan = scroll.panGestureRecognizer
-        isBlocked = false
+        isBlocked = rolls && (isBlocked || pull.phase != .rest)
         // (Thrown back up, it isn't meant to load.)
         ended(isCancelled: pan.state == .cancelled || pan.velocity(in: scroll.superview).y < -200)
     }
 
+    func rested() { isBlocked = false }
+
     // MARK: The finger on what says why there is none
 
     /// `rubber`: how far iOS has it down. Less than 0: scrolled on.
-    func problemMoved(_ rubber: CGFloat, height: CGFloat, isHeld: Bool) {
-        problem = max(0, rubber)
+    func problemMoved(_ rubber: CGFloat, height: CGFloat, isHeld: Bool, in view: UUID) {
+        (problem, problemView) = (max(0, rubber), view)
         if isHeld { drag(reach: Self.reach(rubber, of: height), x: nil) } else if pull.phase != .rest { show() }
     }
 
@@ -88,7 +100,8 @@ final class PagePull {
         if isHeld { began(height: height, reach: max(0, Self.reach(rubber, of: height)), isReading: rubber < -1) } else { ended() }
     }
 
-    func problemGone(isHeld: Bool) {
+    func problemGone(_ view: UUID, isHeld: Bool) {
+        guard problemView == view else { return }
         if isHeld { ended(isCancelled: true) }
         problem = nil
         if shift != 0 { shift = 0 }
@@ -103,7 +116,7 @@ final class PagePull {
         isAllowed = false
         guard let page, let line, line.bounds.width > 0 else { return }
         // What lies over a pinned tab goes when it is pulled down. And what the bar is busy with would be lost.
-        isAllowed = !page.isFold && !page.isHiding && page.asking == nil && !page.isFinding && !isSitesOwn
+        isAllowed = !page.isFold && !page.isHiding && page.asking == nil && !page.isFinding && (!isSitesOwn || page.problem != nil)
         guard isAllowed else { return }
         if pull.phase == .rest {
             (pull.width, pull.height, pull.gap) = (line.bounds.width, height, max(70, Double(clock) + 33))
@@ -116,7 +129,11 @@ final class PagePull {
         guard isAllowed || pull.phase == .loading else { return }
         let wasArmed = pull.isArmed, old = pull.phase
         pull.hold(reach: reach, x: x.map { Double($0) }, time: CACurrentMediaTime())
-        if pull.phase == .held, old != .held { tap.prepare() }
+        if pull.phase == .held, old != .held {
+            tap.prepare()
+            if asksAgain { ask() }
+            asksAgain = false
+        }
         if pull.isArmed, !wasArmed { tap.impactOccurred() }
         if pull.phase != .rest || old != .rest { show() }
     }
@@ -143,7 +160,7 @@ final class PagePull {
     func arrived() { pull.arrive() }
 
     /// Another website: what the one before wanted doesn't count.
-    func forgetSite() { isSitesOwn = false }
+    func forgetSite() { (isSitesOwn, above) = (false, nil) }
 
     /// A website that says so (`overscroll-behavior`) does this itself, or doesn't want it. And the color it begins with goes on above it, up to
     /// the line. Asked with each finger: both can change.
@@ -152,7 +169,10 @@ final class PagePull {
         let commit = page.commits
         page.web.callAsyncJavaScript(Self.asks, in: nil, in: .corner) { [weak self] answer in
             guard let self, let page = self.page, page.commits == commit, let said = try? answer.get() as? [String: Any] else { return }
-            page.goesOnAbove((said["color"] as? [Double]).flatMap { $0.count == 3 ? UIColor(red: $0[0] / 255, green: $0[1] / 255, blue: $0[2] / 255, alpha: 1) : nil })
+            if said["isAtTop"] as? Bool == true {
+                above = (said["color"] as? [Double]).flatMap { $0.count == 3 ? UIColor(red: $0[0] / 255, green: $0[1] / 255, blue: $0[2] / 255, alpha: 1) : nil }
+                if pull.phase != .rest { page.goesOnAbove(above) }
+            }
             isSitesOwn = said["isOwn"] as? Bool ?? false
             if isSitesOwn { giveWay() }
         }
@@ -160,15 +180,16 @@ final class PagePull {
 
     private static let asks = """
     const isOwn = [document.documentElement, document.body].some(one => one && /contain|none/.test(getComputedStyle(one).overscrollBehaviorY));
+    const isAtTop = window.scrollY <= 2;
     let color = null;
-    if (window.scrollY <= 2) for (const one of document.elementsFromPoint(innerWidth / 2, 2)) {
+    if (isAtTop) for (const one of document.elementsFromPoint(innerWidth / 2, 2)) {
       const style = getComputedStyle(one), parts = (style.backgroundColor.match(/^rgba?\\(([^)]+)\\)$/)?.[1] ?? "").split(/[ ,/]+/).map(Number);
       if (style.backgroundImage !== "none" || ["IMG", "VIDEO", "CANVAS"].includes(one.tagName)) break;
       if (parts.length < 3 || (parts[3] ?? 1) < 0.9) { if ((parts[3] ?? 1) > 0.1) break; continue; }
       color = parts.slice(0, 3);
       break;
     }
-    return { isOwn, color };
+    return { isOwn, isAtTop, color };
     """
 
     // MARK: On screen
@@ -224,6 +245,7 @@ final class PagePull {
         if isUnderClock != isUnder { isUnderClock = isUnder }
         if isOn { line?.draw(pull) } else { line?.clear() }
         guard isOn != (link != nil) else { return }
+        page?.goesOnAbove(isOn ? above : nil)
         link?.invalidate()
         link = isOn ? PullClock.start(self) : nil
     }

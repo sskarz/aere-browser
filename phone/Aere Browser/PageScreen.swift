@@ -290,6 +290,7 @@ private struct ProblemView: View {
     let top: CGFloat
     let again: () -> Void
     let back: (() -> Void)?
+    @State private var id = UUID()
     @State private var isHeld = false
     @State private var place = Place(rubber: 0, height: 0)
 
@@ -322,9 +323,10 @@ private struct ProblemView: View {
         }
         .onScrollGeometryChange(for: Place.self) { Place(rubber: -$0.contentOffset.y - $0.contentInsets.top, height: $0.containerSize.height) } action: { _, new in
             place = new
-            pull.problemMoved(new.rubber, height: new.height, isHeld: isHeld)
+            pull.problemMoved(new.rubber, height: new.height, isHeld: isHeld, in: id)
         }
-        .onDisappear { pull.problemGone(isHeld: isHeld) }
+        .onAppear { pull.problemMoved(place.rubber, height: place.height, isHeld: false, in: id) }
+        .onDisappear { pull.problemGone(id, isHeld: isHeld) }
         .background(Color.paper)
     }
 }

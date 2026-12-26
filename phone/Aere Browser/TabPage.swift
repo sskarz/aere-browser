@@ -900,8 +900,10 @@ extension TabPage {
     /// Pulled down from its top, a page that lies over a pinned tab goes.
     func scrollViewDidEndDragging(_ scroll: UIScrollView, willDecelerate: Bool) {
         if isFold, scroll.contentOffset.y < -scroll.contentInset.top - 70 { model?.closeFold() }
-        pulling.ended(scroll)
+        pulling.ended(scroll, rolls: willDecelerate)
     }
+
+    func scrollViewDidEndDecelerating(_ scroll: UIScrollView) { pulling.rested() }
 
     @objc fileprivate func panned() { pulling.panned(web.scrollView) }
 }
