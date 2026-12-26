@@ -318,17 +318,13 @@ private struct ProblemView: View {
         .onScrollPhaseChange { _, phase in
             guard problem.canRetry, isHeld != (phase == .interacting) else { return }
             isHeld.toggle()
-            if isHeld { pull.began(height: place.height, isScrolled: place.rubber < -1) } else { pull.ended() }
+            pull.problemHeld(isHeld, rubber: place.rubber, height: place.height)
         }
         .onScrollGeometryChange(for: Place.self) { Place(rubber: -$0.contentOffset.y - $0.contentInsets.top, height: $0.containerSize.height) } action: { _, new in
             place = new
-            pull.problemMoved(new.rubber)
-            pull.moved(scrolled: -new.rubber, x: nil, isHeld: isHeld)
+            pull.problemMoved(new.rubber, height: new.height, isHeld: isHeld)
         }
-        .onDisappear {
-            if isHeld { pull.ended(isCancelled: true) }
-            pull.problemMoved(nil)
-        }
+        .onDisappear { pull.problemGone(isHeld: isHeld) }
         .background(Color.paper)
     }
 }

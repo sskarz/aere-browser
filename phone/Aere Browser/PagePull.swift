@@ -28,57 +28,109 @@ final class PagePull {
     @ObservationIgnored private var problem: CGFloat?
     /// Decided when the finger comes.
     @ObservationIgnored private var isAllowed = false
+    /// Until this finger goes the page stays at its beginning: iOS would have it as far down as the finger is by now.
+    @ObservationIgnored private var isBlocked = false
+    /// How far the finger had gone when the page was at its beginning.
+    @ObservationIgnored private var start: CGFloat = 0
     @ObservationIgnored private var isSitesOwn = false
     @ObservationIgnored private var link: CADisplayLink?
     @ObservationIgnored private let tap = UIImpactFeedbackGenerator(style: .light)
 
     init(page: TabPage) { self.page = page }
 
-    // MARK: The finger
+    // MARK: The finger on a page
 
-    /// How far iOS has it below its beginning, by its own rubber.
-    private var rubber: CGFloat {
-        guard let page else { return 0 }
-        if page.problem != nil, let problem { return problem }
-        let scroll = page.web.scrollView
-        return max(0, -scroll.contentOffset.y - scroll.contentInset.top)
+    func began(_ scroll: UIScrollView) {
+        let past = scroll.contentOffset.y + scroll.contentInset.top
+        start = scroll.panGestureRecognizer.translation(in: scroll.superview).y
+        // (On its way home it goes on, under a finger that only reads.)
+        began(height: scroll.bounds.height, reach: max(0, Self.reach(-past, of: scroll.bounds.height)), isReading: past > 1)
+        if past < 600 { ask() }
     }
 
-    /// `height`: of what is scrolled. `isScrolled`: it is past its beginning.
-    func began(height: CGFloat, isScrolled: Bool) {
+    /// After iOS has moved the page. That stays at its beginning from here on and is only drawn lower: what a website pins to the top
+    /// would otherwise stay up there, under the line, and its scripts would hear of every point.
+    func panned(_ scroll: UIScrollView) {
+        let pan = scroll.panGestureRecognizer
+        guard page?.problem == nil, pan.state == .began || pan.state == .changed else { return }
+        let along = pan.translation(in: scroll.superview).y, past = scroll.contentOffset.y + scroll.contentInset.top
+        // (With two fingers it is made larger or smaller.)
+        if scroll.isZooming || pan.numberOfTouches > 1 { return giveWay() }
+        if pull.phase == .rest { start = along - Self.reach(-past, of: scroll.bounds.height) }
+        drag(reach: along - start, x: pan.location(in: scroll.superview).x)
+        keep(scroll)
+    }
+
+    /// True: it had moved, and is back at its beginning.
+    @discardableResult func keep(_ scroll: UIScrollView) -> Bool {
+        let top = -scroll.contentInset.top, isBelow = scroll.contentOffset.y < top
+        guard page?.problem == nil, !scroll.isZooming, pull.phase == .held ? scroll.contentOffset.y != top : isBelow && (isBlocked || pull.phase != .rest) else { return false }
+        scroll.contentOffset.y = top
+        return true
+    }
+
+    func ended(_ scroll: UIScrollView) {
+        let pan = scroll.panGestureRecognizer
+        isBlocked = false
+        // (Thrown back up, it isn't meant to load.)
+        ended(isCancelled: pan.state == .cancelled || pan.velocity(in: scroll.superview).y < -200)
+    }
+
+    // MARK: The finger on what says why there is none
+
+    /// `rubber`: how far iOS has it down. Less than 0: scrolled on.
+    func problemMoved(_ rubber: CGFloat, height: CGFloat, isHeld: Bool) {
+        problem = max(0, rubber)
+        if isHeld { drag(reach: Self.reach(rubber, of: height), x: nil) } else if pull.phase != .rest { show() }
+    }
+
+    func problemHeld(_ isHeld: Bool, rubber: CGFloat, height: CGFloat) {
+        if isHeld { began(height: height, reach: max(0, Self.reach(rubber, of: height)), isReading: rubber < -1) } else { ended() }
+    }
+
+    func problemGone(isHeld: Bool) {
+        if isHeld { ended(isCancelled: true) }
+        problem = nil
+        if shift != 0 { shift = 0 }
+    }
+
+    // MARK: Both
+
+    /// How far a finger has gone past the beginning of what iOS has `rubber` below it. Less than 0: before it.
+    private static func reach(_ rubber: CGFloat, of height: CGFloat) -> CGFloat { rubber > 0 ? CGFloat(PhonePull.reach(rubber: Double(rubber), height: Double(height))) : rubber }
+
+    private func began(height: CGFloat, reach: CGFloat, isReading: Bool) {
         isAllowed = false
         guard let page, let line, line.bounds.width > 0 else { return }
         // What lies over a pinned tab goes when it is pulled down. And what the bar is busy with would be lost.
         isAllowed = !page.isFold && !page.isHiding && page.asking == nil && !page.isFinding && !isSitesOwn
-        guard isAllowed || pull.phase == .loading else { return }
+        guard isAllowed else { return }
         if pull.phase == .rest {
             (pull.width, pull.height, pull.gap) = (line.bounds.width, height, max(70, Double(clock) + 33))
             pull.isCalm = UIAccessibility.isReduceMotionEnabled
         }
-        // (On its way home it goes on, under a finger that only reads.)
-        if !isScrolled || pull.phase == .rest || pull.phase == .loading { pull.grab(rubber: rubber) }
+        if !isReading || pull.phase == .rest { pull.grab(reach: reach) }
     }
 
-    /// `scrolled`: how far it is past its beginning. `x`: where the finger is, nil: nobody knows.
-    func moved(scrolled: CGFloat, x: CGFloat?, isHeld: Bool) {
-        let isPull = isHeld && (isAllowed || pull.phase == .loading)
-        guard isPull || pull.phase != .rest else { return }
-        let now = CACurrentMediaTime(), wasArmed = pull.isArmed, wasHeld = pull.phase == .held
-        if isPull { pull.hold(rubber: rubber, scrolled: max(0, scrolled), x: x.map { Double($0) }, time: now) } else { pull.step(to: now) }
-        if pull.phase == .held, !wasHeld { tap.prepare() }
+    private func drag(reach: CGFloat, x: CGFloat?) {
+        guard isAllowed || pull.phase == .loading else { return }
+        let wasArmed = pull.isArmed, old = pull.phase
+        pull.hold(reach: reach, x: x.map { Double($0) }, time: CACurrentMediaTime())
+        if pull.phase == .held, old != .held { tap.prepare() }
         if pull.isArmed, !wasArmed { tap.impactOccurred() }
-        show()
+        if pull.phase != .rest || old != .rest { show() }
     }
 
-    /// The finger is still there, and wants something else: a second one makes the page larger, or the website does it itself.
-    func giveWay() {
+    /// The finger is still there, and wants something else.
+    private func giveWay() {
         isAllowed = false
         guard pull.phase == .held else { return }
-        pull.giveWay(rubber: rubber, time: CACurrentMediaTime())
+        isBlocked = true
+        _ = pull.letGo(isCancelled: true, time: CACurrentMediaTime())
         show()
     }
 
-    func ended(isCancelled: Bool = false) {
+    private func ended(isCancelled: Bool = false) {
         guard pull.phase != .rest else { return }
         let loads = pull.letGo(isCancelled: isCancelled, time: CACurrentMediaTime())
         show()
@@ -93,24 +145,31 @@ final class PagePull {
     /// Another website: what the one before wanted doesn't count.
     func forgetSite() { isSitesOwn = false }
 
-    /// A website that says so (`overscroll-behavior`) does this itself, or doesn't want it. Asked with each finger: it can say it later.
-    func askSite() {
+    /// A website that says so (`overscroll-behavior`) does this itself, or doesn't want it. And the color it begins with goes on above it, up to
+    /// the line. Asked with each finger: both can change.
+    private func ask() {
         guard let page, !page.isFold else { return }
         let commit = page.commits
         page.web.callAsyncJavaScript(Self.asks, in: nil, in: .corner) { [weak self] answer in
-            guard let self, let page = self.page, page.commits == commit, let isOwn = try? answer.get() as? Bool, isOwn != isSitesOwn else { return }
-            isSitesOwn = isOwn
-            if isOwn { giveWay() }
+            guard let self, let page = self.page, page.commits == commit, let said = try? answer.get() as? [String: Any] else { return }
+            page.goesOnAbove((said["color"] as? [Double]).flatMap { $0.count == 3 ? UIColor(red: $0[0] / 255, green: $0[1] / 255, blue: $0[2] / 255, alpha: 1) : nil })
+            isSitesOwn = said["isOwn"] as? Bool ?? false
+            if isSitesOwn { giveWay() }
         }
     }
 
-    private static let asks = "return [document.documentElement, document.body].some(one => one && /contain|none/.test(getComputedStyle(one).overscrollBehaviorY))"
-
-    /// Of the page that says why there is none: nil once it has gone.
-    func problemMoved(_ rubber: CGFloat?) {
-        problem = rubber.map { max(0, $0) }
-        if rubber == nil, shift != 0 { shift = 0 }
+    private static let asks = """
+    const isOwn = [document.documentElement, document.body].some(one => one && /contain|none/.test(getComputedStyle(one).overscrollBehaviorY));
+    let color = null;
+    if (window.scrollY <= 2) for (const one of document.elementsFromPoint(innerWidth / 2, 2)) {
+      const style = getComputedStyle(one), parts = (style.backgroundColor.match(/^rgba?\\(([^)]+)\\)$/)?.[1] ?? "").split(/[ ,/]+/).map(Number);
+      if (style.backgroundImage !== "none" || ["IMG", "VIDEO", "CANVAS"].includes(one.tagName)) break;
+      if (parts.length < 3 || (parts[3] ?? 1) < 0.9) { if ((parts[3] ?? 1) > 0.1) break; continue; }
+      color = parts.slice(0, 3);
+      break;
     }
+    return { isOwn, color };
+    """
 
     // MARK: On screen
 
@@ -143,18 +202,17 @@ final class PagePull {
     }
 
     private func show() {
-        let rubber = rubber
-        pull.settle(rubber: rubber)
-        let isOn = pull.phase != .rest, place = pull.place(rubber: rubber)
+        // (The page that says why there is none is still sprung back by iOS.)
+        if page?.problem == nil || (problem ?? 0) <= 0.5 { pull.settle() }
+        let isOn = pull.phase != .rest, place = pull.place
         if let page {
             // (What is in the scroll view, not the view itself: iOS measures the finger in that, and it would run away from under it.)
-            // (Under what says that there is no page, WebKit's stays where it is.)
-            let by = isOn && page.problem == nil ? place - rubber : 0, layer = page.web.scrollView.layer
-            let move = by == 0 ? CATransform3DIdentity : CATransform3DMakeTranslation(0, by, 0)
+            let layer = page.web.scrollView.layer, isMoved = isOn && page.problem == nil && place > 0
+            let move = isMoved ? CATransform3DMakeTranslation(0, place, 0) : CATransform3DIdentity
             if !CATransform3DEqualToTransform(layer.sublayerTransform, move) {
                 layer.sublayerTransform = move
                 // WebKit works out from where its view is how much of the page can be seen, and isn't told of this.
-                if by == 0 { page.web.setNeedsLayout() }
+                if !isMoved { page.web.setNeedsLayout() }
             }
             // (While that fades, it still moves with the line.)
             if let problem {
@@ -164,7 +222,7 @@ final class PagePull {
         }
         let isUnder = isOn && place > 34
         if isUnderClock != isUnder { isUnderClock = isUnder }
-        if isOn { line?.draw(pull, rubber: rubber) } else { line?.clear() }
+        if isOn { line?.draw(pull) } else { line?.clear() }
         guard isOn != (link != nil) else { return }
         link?.invalidate()
         link = isOn ? PullClock.start(self) : nil
@@ -252,9 +310,9 @@ final class PullLine: UIView {
 
     func clear() { for one in [above.layer, ink, red] where !one.isHidden { still { one.isHidden = true } } }
 
-    func draw(_ pull: PhonePull, rubber: CGFloat) {
+    func draw(_ pull: PhonePull) {
         layPaper()
-        let ground = CGMutablePath(), line = CGMutablePath(), red = CGMutablePath(), points = pull.line(rubber: rubber).map { CGPoint(x: $0.x, y: $0.y) }
+        let ground = CGMutablePath(), line = CGMutablePath(), red = CGMutablePath(), points = pull.line.map { CGPoint(x: $0.x, y: $0.y) }
         line.addLines(between: points)
         // (What is inside a loop is above the line too: it turns the same way as all of this, so it stays filled.)
         ground.addLines(between: [CGPoint(x: -20, y: -40)] + points + [CGPoint(x: pull.width + 20, y: -40)])
