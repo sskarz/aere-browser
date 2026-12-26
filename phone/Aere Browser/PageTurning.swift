@@ -29,6 +29,8 @@ struct PageTurning {
     var isDue = false
     /// It is as its makers drew it for a moment, and on the screen nothing changes.
     var isOff = false
+    /// WebKit's own color behind everything, while ours is there.
+    var paper: UIColor??
     /// Those of the page's frames that said hello: an app can't ask for them.
     var frames: [WKFrameInfo] = []
 
@@ -66,7 +68,13 @@ extension TabPage {
     private func getPaper() {
         guard !web.isOpaque else { return }
         web.isOpaque = true
-        web.backgroundColor = nil
+        getPaperColor()
+    }
+
+    private func getPaperColor() {
+        guard let paper = turning.paper else { return }
+        turning.paper = nil
+        web.backgroundColor = paper
     }
 
     /// It has answered, and is read now: a site with both looks asks for the right one from its first line on.
@@ -131,9 +139,13 @@ extension TabPage {
     private func isRight() {
         guard isDark(turning.look) else { return show(nil, behind: nil) }
         let commit = commits
+        // (And our dark stays behind it that long.)
+        if !web.isOpaque { web.isOpaque = true }
         show(nil, behind: web.underPageBackgroundColor)
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-            if let self, commits == commit, turn == nil { show(nil, behind: nil) }
+            guard let self, commits == commit, turn == nil else { return }
+            show(nil, behind: nil)
+            getPaperColor()
         }
     }
 
