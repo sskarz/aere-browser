@@ -516,6 +516,7 @@ private struct MenuFace: View {
                         Section(PhonePageRules.shownHost(page.url)) {
                             if page.canHideParts { Button("Hide a Part", systemImage: "eraser") { act { page.startHiding() } } }
                             if page.canHideParts, page.hasHiddenParts { Button("Show Hidden Parts", systemImage: "eye") { act { page.showHiddenParts() } } }
+                            if !page.isFile { Toggle("Dark Appearance Here", isOn: Binding { model.isDark(page) } set: { dark in act { model.setDark(dark, on: page) } }) }
                             if model.browser.blocking.isOn { Toggle("Block Ads Here", isOn: Binding { model.blocksAds(on: page) } set: { blocks in act { model.setBlocksAds(blocks, on: page) } }) }
                             Toggle("Reject Cookie Banners Here", isOn: Binding { model.rejectsBanners(on: page) } set: { rejects in act { model.setRejectsBanners(rejects, on: page) } })
                         }

@@ -518,7 +518,8 @@ public enum PhoneCornerScript {
       }
       function ask() { Promise.resolve(app.postMessage("corner")).then(value => { if (value || corner) start(value ?? null); }, () => {}); }
 
-      window.aereCorner = { start };
+      // (`look`: `PhoneLookScript` gave something another color.)
+      window.aereCorner = { start, look: () => { if (corner) lookIn(150); } };
       let isListening = false;
       function listen() {
         if (isListening) return;

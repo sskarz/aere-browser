@@ -9,6 +9,7 @@ import AereBrowserKit
 import Foundation
 import QuickLook
 import SwiftUI
+import UIKit
 
 struct BrowserRoot: View {
     @State private var model = BrowserModel.shared
@@ -26,6 +27,8 @@ struct BrowserRoot: View {
             // A Mac changed something, or the person did.
             .onChange(of: model.sidebar.items.map(\.id)) { model.tidyPages() }
             .onChange(of: model.sidebar.spaces) { model.tidyPages() }
+            .background { AppLookHolder(look: model.browser.look).accessibilityHidden(true) }
+            .onChange(of: model.browser.websitesMatch) { model.followLook() }
             .onChange(of: model.isFree, initial: true) { model.showWaitingFile() }
             .onChange(of: phase, initial: true) { _, phase in
                 switch phase {
@@ -34,6 +37,41 @@ struct BrowserRoot: View {
                 default: break
                 }
             }
+    }
+}
+
+/// System, Light or Dark, for all of the window: also what iOS shows in it, and the pages.
+private struct AppLookHolder: UIViewRepresentable {
+    let look: AppLook
+
+    func makeUIView(context: Context) -> AppLookView { AppLookView() }
+    func updateUIView(_ view: AppLookView, context: Context) { view.look = look }
+}
+
+private final class AppLookView: UIView {
+    var look = AppLook.system { didSet { if look != oldValue { apply(isSoft: true) } } }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        apply(isSoft: false)
+    }
+
+    private func apply(isSoft: Bool) {
+        guard let window else { return }
+        let style: UIUserInterfaceStyle = switch look {
+        case .system: .unspecified
+        case .light: .light
+        case .dark: .dark
+        }
+        guard window.overrideUserInterfaceStyle != style else { return }
+        // One goes over into the other, as when iOS changes it. (The pages and SwiftUI take a few frames.)
+        let old = isSoft ? window.snapshotView(afterScreenUpdates: false) : nil
+        window.overrideUserInterfaceStyle = style
+        guard let old else { return }
+        old.isUserInteractionEnabled = false
+        old.accessibilityElementsHidden = true
+        window.addSubview(old)
+        UIView.animate(withDuration: 0.3, delay: 0.1, options: [.curveEaseInOut, .allowUserInteraction]) { old.alpha = 0 } completion: { _ in old.removeFromSuperview() }
     }
 }
 

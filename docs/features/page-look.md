@@ -39,6 +39,17 @@ It makes words bright enough only on a ground painted by a block inside `body`. 
 
 **No white flash:** the view's under-page colour is dark from the navigation decision until the load ends (`PageLook.cover`).
 
+## On the iPhone
+
+The same choices with the same rules (`PhoneAppLook.swift`, `PageTurning.swift`), but an app for the App Store may only use what Apple documents, and both of the Mac's switches (the color filter, Adaptive Dark Mode)
+are WebKit's own. So `PhoneLookScript` shares the Mac's script, which decides what is turned, and swaps the parts that paint (`//<name>` … `//</name>` in `PageLookScript`):
+
+- The root gets `filter: invert(.93)`, for light `invert(1)`: the whole page turns, whatever a site adds later. On the root a filter doesn't move what is pinned to the page's edges, as it would on any other element.
+- Pictures, videos and frames get the exact opposite once more and look as they were. A frame turns its own page.
+- Greys are right by that. A color would come out as its opposite, so the script writes down the one that comes out right (`data-aere-look-dye`, one word for each color). A dark header or a brand's button on a light page is dyed too, and so stays as it was made.
+- The page tells the app that it is turned, and what color it stands on, before it is drawn. Around a page that will be dark it is dark from the start.
+- Paper stays paper: a PDF is made of the page as its makers drew it, and the rules are for the screen only, so printing isn't touched.
+
 ## What was tried or turned down
 
 | Way | Why not |
@@ -60,8 +71,8 @@ It makes words bright enough only on a ground painted by a block inside `body`. 
 - Violet links right on the page's ground stay a bit dark under Adaptive Dark Mode: only blues are helped.
 - Pages drawn on a canvas (documents, maps) keep their colours. A wide canvas that takes no clicks is decoration (YouTube's ambient light) and is turned with the page.
 - A clear header has one look at a time: half over a dark picture and half over the page, it takes the look of what is under its middle.
-- Export as PDF shows what is on screen.
+- Export as PDF shows what is on screen (on the iPhone the page as it was made).
 
 ## Tests
 
-`PageLookUnitTests`; `SiteForceDarkE2ETests` (per site), `SiteForceDarkByScriptE2ETests` (both directions, without Adaptive Dark Mode); real sites, opt-in: `RealSiteMediaDarkE2ETests/testRealPagesTurnToTheOtherLook`. `PageLook.hasAdaptiveDarkMode = false` shows what an older macOS gets.
+iPhone: `LookTests` in `phone/BrowserKit` (the rules, and a page really turned, on a strict site). Mac: `PageLookUnitTests`; `SiteForceDarkE2ETests` (per site), `SiteForceDarkByScriptE2ETests` (both directions, without Adaptive Dark Mode); real sites, opt-in: `RealSiteMediaDarkE2ETests/testRealPagesTurnToTheOtherLook`. `PageLook.hasAdaptiveDarkMode = false` shows what an older macOS gets.

@@ -2,8 +2,8 @@
 //  PhoneSites.swift
 //  AereBrowserKit
 //
-//  (iPhone browser) What the person chose for one site: whether ads are blocked there and cookie banners rejected. For each profile, and only
-//  where it differs from Settings.
+//  (iPhone browser) What the person chose for one site: whether ads are blocked there, cookie banners rejected, and whether it is dark.
+//  For each profile, and only where it differs from Settings.
 //
 
 import Foundation
@@ -14,6 +14,8 @@ nonisolated struct PhoneSites: Codable, Equatable, Sendable {
     struct Answer: Codable, Equatable, Sendable {
         var ads: Bool?
         var banners: Bool?
+        /// Dark or light, whatever the app is.
+        var dark: Bool?
     }
 
     private var profiles: [String: [String: Answer]] = [:]

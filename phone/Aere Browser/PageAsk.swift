@@ -170,7 +170,7 @@ extension TabPage {
         self.asking = nil
     }
 
-    private func clearQuote() { Task { _ = await run(PhoneQuoteScript.source, ["quote": "", "calm": true]) } }
+    private func clearQuote() { Task { _ = await run(PhoneQuoteScript.source, ["quote": "", "calm": true, "red": ""]) } }
 
     /// The card goes, and the words are on the screen.
     func showQuote(_ quote: String) {
@@ -183,7 +183,7 @@ extension TabPage {
             let first = quote.split(whereSeparator: \.isNewline).first.map(String.init) ?? quote
             for words in [quote, first, String(first.prefix(60))] {
                 guard let self, commit == commits else { return }
-                if await run(PhoneQuoteScript.source, ["quote": words, "calm": isCalm]) as? Bool == true { return }
+                if await run(PhoneQuoteScript.source, ["quote": words, "calm": isCalm, "red": penRed]) as? Bool == true { return }
             }
             self?.say("The page has changed since")
         }

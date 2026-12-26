@@ -27,10 +27,10 @@ public final class PhonePageBlocking {
     private var cleaning: (page: String, count: Int, since: Date)?
 
     /// Nothing to do with ads: what else a page needs from its start.
-    private let more: (URL?) -> WKUserScript?
+    private let more: (URL?) -> [WKUserScript]
 
     /// `controller`: with the page's own scripts in it. `profile`: the tab's.
-    public init(_ blocking: PhoneBlocking, controller: WKUserContentController, more: @escaping (URL?) -> WKUserScript? = { _ in nil }, profile: @escaping () -> UUID?) {
+    public init(_ blocking: PhoneBlocking, controller: WKUserContentController, more: @escaping (URL?) -> [WKUserScript] = { _ in [] }, profile: @escaping () -> UUID?) {
         self.blocking = blocking
         self.controller = controller
         self.profile = profile
@@ -51,7 +51,7 @@ public final class PhonePageBlocking {
             if blocking.blocksAds(on: url, profile: id), let rules = blocking.rules { scripts = rules.plan.userScripts(for: url, filed: rules.filed) }
             if blocking.rejectsBanners(on: url, profile: id) { scripts.append(Self.banners) }
         }
-        if let script = more(url) { scripts.append(script) }
+        scripts += more(url)
         let new = scripts.map(\.source)
         guard new != added else { return }
         added = new

@@ -1,0 +1,395 @@
+//
+//  PhoneLookScript.swift
+//  AereBrowserKit
+//
+//  (iPhone browser) Turns a page that was made in one look into the other. Which pages, and what on them stays as it is, the Mac's script says
+//  (`PageLookScript`). The Mac paints with WebKit's own color filter, which only Apple's apps may switch on. Here it is what every page can do:
+//
+//  - The root has a filter that turns the whole page over, so nothing on it is ever left in the old look. (On the root it doesn't move what a
+//    page pins to its edges, as it would anywhere else.)
+//  - Pictures and videos have the same filter once more, which gives back what they were, exactly.
+//  - Greys need nothing else. A color would be its opposite (blue links orange), so the script gives it the one that comes out right:
+//    `data-aere-look-dye`, one word for each color. The same for a dark header on a light page, which stays as it was made.
+//
+//  docs/features/page-look.md, "On the iPhone".
+//
+
+import Foundation
+
+public nonisolated enum PhoneLookScript {
+    /// Who the script tells: `{ kind: "look", on }` from each frame, `{ kind: "paint", turned, soft, ground }` from the page itself. `ground`: red, green and
+    /// blue behind the page, without the filter.
+    public static let name = "aereLook"
+
+    /// Off is only the few lines that stop it.
+    public static func source(on: Bool) -> String { on ? wholeOn : wholeOff }
+
+    private static let parts = AerePageScript.compact(PageLookScript.template(swapping: swaps)).replacingOccurrences(of: "messageHandlers.aere.", with: "messageHandlers.\(name).")
+        .components(separatedBy: "/* on */\n")
+    private static let wholeOff = parts[0].replacingOccurrences(of: "__ON__", with: "false") + "})();"
+    private static let wholeOn = parts.joined().replacingOccurrences(of: "__ON__", with: "true").replacingOccurrences(of: "__MAKES__", with: "dark light")
+
+    /// What white turns into on a dark page: not black, which is hard on the eyes beside light words. (Light: all the way.) Pictures get it too, a little less than white.
+    static let soft = 0.93
+
+    /// A color of the page as it is seen once the page is turned. What `PhoneCornerScript` and WebKit say about a page is without the filter.
+    public static func seen(red: Double, green: Double, blue: Double, soft: Double) -> (red: Double, green: Double, blue: Double) {
+        func turn(_ value: Double) -> Double { soft - (2 * soft - 1) * value }
+        return (turn(red), turn(green), turn(blue))
+    }
+
+    /// The other way: what has to be drawn on a turned page to be seen as this.
+    public static func drawn(red: Double, green: Double, blue: Double, soft: Double) -> (red: Double, green: Double, blue: Double) {
+        func turn(_ value: Double) -> Double { min(1, max(0, (soft - value) / (2 * soft - 1))) }
+        return (turn(red), turn(green), turn(blue))
+    }
+
+    private static let swaps = [
+        "filters": #"""
+              const DYE = MARK + '-dye';
+              const soft = () => (target === 'dark' ? \#(soft) : 1);
+              const slope = () => 2 * soft() - 1;
+              /// The page's, and the one that takes it back.
+              const over = () => 'invert(' + soft() + ')';
+              const back = () => (slope() < 1 ? 'contrast(' + 1 / slope() + ') ' : '') + 'invert(1)';
+        """#,
+        "parse": #"""
+              /// What the page said before a color of ours stood there.
+              const said = new Map();
+              const undyed = (value) => said.get(value) ?? value;
+              const parse = (dyed) => read(undyed(dyed));
+              const read = (value) => {
+                const m = /^rgba?\(([^)]*)\)/.exec(value || '');
+                if (!m) { return value ? cached(others, value, () => drawn(value)) : null; }
+                const n = m[1].split(/[\s,\/]+/).filter(Boolean).map(Number);
+                return { r: n[0] / 255, g: n[1] / 255, b: n[2] / 255, a: n.length > 3 ? n[3] : 1 };
+              };
+        """#,
+        "sheet": #"""
+              const PICTURES = ':is(img,video,canvas,iframe,embed,object)';
+              /// The look of its own fields and buttons, which are turned with everything else.
+              let made = 'light';
+              const madeIn = () => {
+                shed(document, sheet);
+                const own = getComputedStyle(document.documentElement).colorScheme, meta = document.querySelector('meta[name="color-scheme" i]');
+                return /dark/i.test(own && own !== 'normal' ? own : (meta && meta.content) || '') ? 'dark' : 'light';
+              };
+              const css = () => '@media screen{' +
+                ':root{color-scheme:' + made + '!important;filter:' + over() + '!important}' +
+                ':root,body{transition:none!important}' + marks() + '}';
+              const marks = () => {
+                const is = (name) => '[' + MARK + '=' + name + ']', halo = target === 'dark' ? '#000' : '#fff';
+                const line = ' drop-shadow(0 0 1px ' + halo + ')';
+                return PICTURES + ',' + is('picture') + '{filter:' + back() + '!important}' +
+                  is('picture') + ' ' + PICTURES + ',' + is('bare') + '{filter:none!important}' +
+                  is('hue') + '{filter:hue-rotate(180deg)!important}' +
+                  // (iOS draws these, in its blue.)
+                  ':where(input[type=checkbox],input[type=radio],input[type=range],progress,meter){filter:hue-rotate(180deg)}' +
+                  is('halo') + '{filter:' + back() + line + line + line + '!important}' +
+                  is('faint') + '{filter:opacity(.1)!important}' +
+                  // (A color of ours is there at once, and one of the page's can be read at once.)
+                  '[' + DYE + ']{transition:none!important}';
+              };
+        """#,
+        "marks": #"""
+              const marked = new Map(), dyed = new Map();
+              const markOf = (el) => (marked.has(el) ? marked.get(el) : el.getAttribute(MARK));
+              const mark = (el, value) => { if (markOf(el) !== value) { marked.set(el, value); } };
+              const dyeOf = (el) => (dyed.has(el) ? dyed.get(el) : el.getAttribute(DYE)) || '';
+              const dye = (el, words) => { if (dyeOf(el) !== words) { dyed.set(el, words); } };
+              const write = (all, name) => {
+                for (const [el, value] of all) { if (value) { el.setAttribute(name, value); } else { el.removeAttribute(name); } }
+                all.clear();
+              };
+              const writeMarks = () => {
+                // (What the app knows of a header's color may be another one now.)
+                if (dyed.size && window === top) { window.aereCorner?.look?.(); }
+                for (const rule of fresh) { for (const each of [sheet, markSheet]) { each.insertRule('@media screen{' + rule + '}', each.cssRules.length); } }
+                fresh = [];
+                write(marked, MARK);
+                write(dyed, DYE);
+              };
+              // ---- Colors that come out right
+              /// `words`: a rule's text to its name. `known`: a color to what stands for it.
+              const words = new Map(), known = new Map(), met = new Set();
+              let fresh = [];
+              const clearDyes = () => { for (const all of [dyed, words, known, met, said]) { all.clear(); } fresh = []; };
+              const wordFor = (kind, on, text) => {
+                const rule = on + '{' + text + '}';
+                let word = words.get(rule);
+                if (!word) {
+                  // (A page that fades through thousands of colors.)
+                  if (words.size > 1500) { return ''; }
+                  word = kind + words.size;
+                  words.set(rule, word);
+                  fresh.push('[' + DYE + '~=' + word + ']' + rule);
+                }
+                return word;
+              };
+              /// How a color should look on the turned page: its lightness turned over, its hue kept, words easy to read.
+              const wanted = (c, kind) => {
+                const by = 1 - Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b), clip = (v) => Math.min(1, Math.max(0, v));
+                let o = { r: clip(c.r + by), g: clip(c.g + by), b: clip(c.b + by) };
+                const isDark = target === 'dark', end = isDark === (kind === 'ink') ? 1 : 0, goal = kind === 'ink' ? (isDark ? 0.66 : 0.45) : isDark ? 0.32 : 0.8;
+                for (let k = 0; k < 14 && kind !== 'edge' && (end ? lightness(o) < goal : lightness(o) > goal); k += 1) {
+                  o = { r: o.r + (end - o.r) * 0.1, g: o.g + (end - o.g) * 0.1, b: o.b + (end - o.b) * 0.1 };
+                }
+                return o;
+              };
+              /// The way WebKit writes a color down.
+              const written = (n, a) => {
+                if (a >= 1) { return 'rgb(' + n.join(', ') + ')'; }
+                const eight = Math.round(a * 255), two = Math.round(eight * 100 / 255) / 100;
+                return 'rgba(' + n.join(', ') + ', ' + (Math.round(two * 255) === eight ? two : Math.round(eight * 1000 / 255) / 1000) + ')';
+              };
+              /// What has to stand there for `value` to come out right. Null: just `value`. `keep`: as it was made.
+              const colorFor = (value, kind, keep) => {
+                const own = undyed(value), key = kind + keep + own;
+                let color = known.get(key);
+                if (color !== undefined) { return color; }
+                met.add(own);
+                const c = parse(own);
+                color = null;
+                if (c && c.a > 0 && (keep || chroma(c) >= (kind === 'ink' ? 0.03 : 0.004))) {
+                  const o = keep ? c : wanted(c, kind);
+                  const n = [o.r, o.g, o.b].map((v) => Math.round(Math.min(1, Math.max(0, (soft() - v) / slope())) * 255));
+                  // A hair beside it, so that it can't be taken for a color of the page's own.
+                  for (let k = 1; k < 60; k += 1) {
+                    const m = [k % 4, (k >> 2) % 4, k >> 4].map((by, i) => (n[i] > 127 ? n[i] - by : n[i] + by));
+                    color = written(m, c.a);
+                    if (!met.has(color) && (said.get(color) ?? own) === own) { break; }
+                  }
+                  said.set(color, own);
+                }
+                known.set(key, color);
+                return color;
+              };
+              const COLOR = /(?:rgba?|hsla?|color|lab|lch|oklab|oklch)\([^()]*\)/g;
+              const hasWords = (el) => {
+                if (/^(INPUT|TEXTAREA|SELECT|LI|SUMMARY)$/.test(el.tagName)) { return true; }
+                for (let node = el.firstChild; node; node = node.nextSibling) { if (node.nodeType === 3 && /\S/.test(node.data)) { return true; } }
+                return false;
+              };
+              /// Its words for the sheet. `under`: something around it has another color for its words, which it may have from there.
+              const dyes = (el, style, keep, under) => {
+                const all = [];
+                const paint = (style, on, writes, keep) => {
+                  const color = undyed(style.color), ink = colorFor(color, 'ink', keep);
+                  if (writes && (ink || under)) { all.push(wordFor('c', on, 'color:' + (ink || color) + '!important')); }
+                  const isInk = isMaskOf(style), kind = isInk ? 'ink' : 'ground', ground = undyed(style.backgroundColor), g = colorFor(ground, kind, keep);
+                  if (g || (isInk && under && ground === color)) { all.push(wordFor('b', on, 'background-color:' + (g || ground) + '!important')); }
+                  if (/[1-9]/.test(style.borderWidth) && style.borderStyle !== 'none') {
+                    const edges = style.borderColor.match(COLOR) || [];
+                    if (edges.some((edge) => colorFor(edge, 'edge', keep) || (under && undyed(edge) === color))) {
+                      all.push(wordFor('e', on, 'border-color:' + edges.map((edge) => colorFor(edge, 'edge', keep) || undyed(edge)).join(' ') + '!important'));
+                    }
+                  }
+                  const image = style.backgroundImage, behind = !on && !keep && isWallpaper(el, style) && (parse(style.backgroundColor)?.a ? parse(style.backgroundColor) : pageGround());
+                  if (behind) {
+                    const veil = 'rgba(' + [behind.r, behind.g, behind.b].map((v) => Math.round(v * 255)).join(',') + ',.9)';
+                    all.push(wordFor('g', on, 'background-image:linear-gradient(' + veil + ',' + veil + '),' + image + '!important'));
+                  } else if (image.includes('gradient(') && !image.includes('url(')) {
+                    const kind = /text/.test(style.webkitBackgroundClip) ? 'ink' : 'ground';
+                    const text = image.replace(COLOR, (one) => colorFor(one, kind, keep) || undyed(one));
+                    if (text !== image) { all.push(wordFor('g', on, 'background-image:' + text + '!important')); }
+                  }
+                  // (A dark shadow would be a glow on a dark page.)
+                  if (style.boxShadow !== 'none' && (keep || target === 'dark')) {
+                    all.push(wordFor('s', on, 'box-shadow:' + style.boxShadow.replace(COLOR, (one) => colorFor(one, 'shade', true) || undyed(one)) + '!important'));
+                  }
+                };
+                paint(style, '', hasWords(el), keep);
+                for (const part of ['::before', '::after']) {
+                  const style = getComputedStyle(el, part), content = style.content;
+                  if (content === 'none' || content === 'normal') { continue; }
+                  if (keep && (style.backgroundImage + content).includes('url(')) { all.push(wordFor('p', part, 'filter:' + back() + '!important')); continue; }
+                  paint(style, part, content !== '""', isMaskOf(style) ? keep : groundState(style.backgroundColor) ?? keep);
+                }
+                return all.filter(Boolean).join(' ');
+              };
+              /// The picture behind a whole page, in a block of its own. It stays as a faint pattern (`veil`): a filter there would move what the page pins to its edges.
+              const isWallpaper = (el, style) => el.childElementCount > 0 && style.backgroundImage.includes('url(') && el.offsetHeight > innerHeight * 1.5 && el.offsetWidth > innerWidth * 0.9;
+              const isMaskOf = (style) => (style.maskImage || style.webkitMaskImage || 'none') !== 'none' && style.backgroundImage === 'none';
+        """#,
+        "walk": #"""
+              /// Marks what is on the stack and in it, until `until`. An entry: the element, whether it inherits "keep", its parent's
+              /// text color, and whether that is one of ours.
+              const walk = (until) => {
+                let n = 0;
+                while (stack.length) {
+                  if ((++n & 15) === 0 && performance.now() > until) { return; }
+                  const [el, kept, ink, under] = stack.pop();
+                  queue.delete(el);
+                  if (kept === null || SKIP.test(el.tagName)) { continue; }
+                  if (PICTURE.test(el.tagName)) {
+                    if (el.tagName === 'IMG') { const how = kept ? null : logoMark(el); mark(el, how === 'invert' ? 'bare' : how); }
+                    if (el.tagName === 'CANVAS') { mark(el, !kept && isGlow(el) ? 'bare' : null); }
+                    if (el.tagName !== 'PICTURE') { continue; }
+                  }
+                  const style = getComputedStyle(el), color = undyed(style.color);
+                  if (el instanceof SVGElement) {
+                    const how = drawing(el, kept);
+                    mark(el, how);
+                    dye(el, under || kept ? wordFor('c', '', 'color:' + color + '!important') : '');
+                    continue;
+                  }
+                  const value = judge(el, style, color, kept, ink), keep = value === 'keep' || (kept && value !== 'turn');
+                  mark(el, value);
+                  if (value === 'faint') { continue; }
+                  // All that is in it is as it was made, by its filter.
+                  if (value === 'picture') { dye(el, under ? wordFor('c', '', 'color:' + color + '!important') : ''); bare(el); continue; }
+                  const all = dyes(el, style, keep, under), changes = under || /(^| )c/.test(all);
+                  dye(el, all);
+                  if (el.hasAttribute('style')) { styled.set(el, ownColors(el)); }
+                  // What a person writes: marks in it would be saved or sent with it.
+                  if (edits(style)) { continue; }
+                  const root = el.shadowRoot;
+                  if (root) { adopt(root); for (const child of root.children) { stack.push([child, keep, color, changes]); } }
+                  for (let child = el.lastElementChild; child; child = child.previousElementSibling) { stack.push([child, keep, color, changes]); }
+                }
+              };
+              /// Nothing in it has marks (any more).
+              const bare = (el) => {
+                for (const each of el.querySelectorAll('[' + MARK + '],[' + DYE + ']')) { mark(each, null); dye(each, ''); }
+                for (const each of queue) { if (el !== each && el.contains(each)) { queue.delete(each); } }
+              };
+              /// An svg of one's own. Dark lines turn with the page; one in colors stays as it was made; one with both keeps its hues.
+              const drawing = (svg, kept) => {
+                if (kept) { return 'picture'; }
+                let plain = 0, strong = 0;
+                const strongs = new Set();
+                for (const el of [...svg.querySelectorAll('path,circle,ellipse,rect,line,polyline,polygon,use,text,image')].slice(0, 16)) {
+                  if (el.localName === 'image') { strong += 1; continue; }
+                  if (el.closest('defs,clipPath,mask,symbol,pattern')) { continue; }
+                  const style = getComputedStyle(el);
+                  for (const ink of [style.fill, style.stroke]) {
+                    if (ink === 'none') { continue; }
+                    const c = ink.startsWith('url') ? { r: 1, g: 0, b: 0, a: 1 } : parse(ink);
+                    if (c && c.a > 0) { if (chroma(c) > 0.2) { strong += 1; strongs.add(ink); } else { plain += 1; } }
+                  }
+                }
+                if (!strong) { return null; }
+                // (One in a single color is like a word in it.)
+                const one = strongs.size === 1 && parse([...strongs][0]);
+                return plain || (one && (target === 'dark' ? lightness(one) < 0.5 : lightness(one) > 0.65)) ? 'hue' : 'picture';
+              };
+              const judge = (el, style, color, kept, ink) => {
+                if (isMask(el, style)) { return null; }
+                const isRoot = el === document.body || el === document.documentElement;
+                if (!isRoot && style.backgroundImage.includes('url(')) {
+                  const isEmpty = el.childElementCount === 0 && !el.textContent.trim();
+                  if (!kept && isEmpty && isBackdrop(el, style)) { return 'faint'; }
+                  // A button's icon turns with the page.
+                  if (!kept && isEmpty && isIcon(el, style)) { return null; }
+                  // (A small one beside words, an arrow mostly, too.)
+                  if (kept || isEmpty || ((isCovered(style) || hasPhoto(style)) && !isWallpaper(el, style))) { return 'picture'; }
+                  if (isWallpaper(el, style)) { return null; }
+                }
+                const keep = keeps(el, style, color, kept, ink);
+                return keep === kept ? null : keep ? 'keep' : 'turn';
+              };
+        """#,
+        "ink": "",
+        "entry": #"""
+              const above = (el) => el.parentElement || (el.parentNode instanceof ShadowRoot ? el.parentNode.host : null);
+              const place = (el) => {
+                const up = above(el);
+                return [el, up ? closestMark(up) === 'keep' : false, up ? undyed(getComputedStyle(up).color) : '', isUnder(up)];
+              };
+              const isUnder = (el) => {
+                for (; el; el = above(el)) { if (/(^| )c/.test(dyeOf(el))) { return true; } }
+                return false;
+              };
+              /// In a picture, or in what is hardly to be seen: nothing to do.
+              const isInPicture = (el) => {
+                for (let up = above(el); up; up = above(up)) { if (/picture|faint/.test(markOf(up))) { return true; } }
+                return false;
+              };
+              /// A color of ours hides what the page says now, so it goes first. (Without a fade: the attribute stays.)
+              const undress = (el) => {
+                for (const each of [el, ...el.querySelectorAll('[' + DYE + ']')]) {
+                  dyed.delete(each);
+                  if (each.hasAttribute(DYE)) { each.setAttribute(DYE, 'check'); }
+                }
+              };
+              /// (A part of an svg: all of it.)
+              const entry = (one) => {
+                let el = one;
+                while (el.ownerSVGElement) { el = el.ownerSVGElement; }
+                if (isInPicture(el)) { return [el, null]; }
+                undress(el);
+                return place(el);
+              };
+              const styled = new WeakMap(), NONE = ',,,,,,,';
+              const ownColors = (el) => { const s = el.style; return [s.color, s.background, s.backgroundColor, s.backgroundImage, s.borderColor, s.boxShadow, s.fill, s.stroke].join(); };
+              /// A style="" that changed (often every frame, by an animation): what is inside is looked at only when this flips, or when it is about colors.
+              const recheck = (el) => {
+                const colors = ownColors(el), isNew = colors !== (styled.get(el) ?? NONE);
+                styled.set(el, colors);
+                if (isNew) { queue.add(el); return; }
+                if (el instanceof SVGElement || isInPicture(el)) { return; }
+                const [, kept, ink] = place(el), style = getComputedStyle(el);
+                if (markOf(el) !== judge(el, style, undyed(style.color), kept, ink)) { queue.add(el); }
+              };
+        """#,
+        "judged": #"""
+                if (rescan || mode === 'pending') {
+                  const why = rescan, was = mode, roots = [document.documentElement, document.body].filter(Boolean);
+                  rescan = 0;
+                  // (Their own colors say what look the page has.)
+                  if (was === 'turned') { for (const el of roots) { if (el.hasAttribute(DYE)) { dyed.delete(el); el.setAttribute(DYE, 'check'); } } }
+                  decide(why);
+                  if (mode === 'turned') { roots.forEach(dyeRoot); }
+                  if (mode !== was) { tellPaint(); }
+                } else { tellPaint(); }
+        """#,
+        "turn": #"""
+                mode = 'turned';
+                clearDyes();
+                made = madeIn();
+                sheet.replaceSync(css());
+                wear(document, sheet);
+                wearVeil();
+                markSheet = make('@media screen{' + marks() + '}');
+                // A root that shows around body and has the look already.
+                const root = ground(getComputedStyle(document.documentElement));
+                if (root && groundFits(root)) { mark(document.documentElement, 'keep'); }
+                queue.add(document.body);
+        """#,
+        "cleared": #"""
+                  for (const el of root.querySelectorAll('[' + DYE + ']')) { el.removeAttribute(DYE); }
+        """#,
+        "stopped": #"""
+                clearDyes();
+                tellPaint();
+        """#,
+        "lift": #"""
+              const links = new Set(), shades = new Set(), TOUCHES = [];
+              let fading = 0;
+              const help = () => {}, lift = () => {}, touched = () => {}, lookAtIcons = () => {};
+              const dyeRoot = (el) => {
+                const [, kept, , under] = place(el), style = getComputedStyle(el), value = markOf(el);
+                dye(el, dyes(el, style, value === 'keep' || (kept && value !== 'turn'), under));
+                // (Its color is another one by the next frame.)
+                plan();
+              };
+              /// What the page is drawn on, before the filter. (Nothing: WebKit's own white or black.)
+              const canvas = () => {
+                const mix = [document.documentElement, document.body].filter(Boolean).map((el) => read(getComputedStyle(el).backgroundColor)).find((c) => c && c.a > 0);
+                const base = made === 'dark' ? 0 : 1;
+                return mix ? [mix.r, mix.g, mix.b].map((v) => Math.round((v * mix.a + base * (1 - mix.a)) * 1000) / 1000) : [base, base, base];
+              };
+              /// The app paints around the page, in its color as it is seen.
+              let told = '';
+              const tellPaint = () => {
+                if (window !== top || mode === 'pending') { return; }
+                const news = { kind: 'paint', turned: mode === 'turned', soft: soft(), ground: mode === 'turned' ? canvas() : [] }, text = JSON.stringify(news);
+                if (text === told) { return; }
+                told = text;
+                try { window.webkit.messageHandlers.aere.postMessage(news); } catch (e) {}
+              };
+              /// Back to a page that was only put aside.
+              window.__aereLookTell = () => { told = ''; tellPaint(); };
+        """#,
+    ]
+}
