@@ -39,6 +39,11 @@ struct ThreadsScreen: View {
                 isSearching = app.searchesThreads
                 if !app.searchesThreads { words = "" }
             }
+            // It went into a folded group while its card was open.
+            .onChange(of: app.naming) {
+                guard let naming = app.naming, naming.place == .threads, let thread = found.threads.first(where: { $0.id == naming.chat }) else { return }
+                withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { _ = folded.remove(Self.groups.contains { $0.0 == thread.group } ? thread.group : "resolved") }
+            }
         } else {
             GoneView(text: "This project isn\u{2019}t on \(link.name) any more.")
         }

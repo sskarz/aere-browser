@@ -138,6 +138,7 @@ final class AppModel {
     var naming: Naming?
     /// What is typed there.
     var newName = ""
+    @ObservationIgnored var nameWas = ""
     /// And in which field.
     @ObservationIgnored var nameField: NamedField?
     /// Why a thread or chat couldn't be renamed, resolved, closed or deleted.

@@ -57,11 +57,15 @@ private struct Holds: ViewModifier {
     @State private var last = Last()
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var isCalm
-    /// Not observed: it changes with every frame of a scroll.
-    private final class Last { var frame = CGRect.zero }
+    /// Not observed: it changes with every frame of a scroll. An open card asks it what can be done by now: an answer gets longer meanwhile.
+    private final class Last {
+        var frame = CGRect.zero
+        var acts: () -> [HoldAct] = { [] }
+    }
 
     func body(content: Content) -> some View {
-        content
+        last.acts = acts
+        return content
             // (Of something tall the end would move over what is below it.)
             .scaleEffect(held != nil && held == app.held?.id && !isCalm && last.frame.height <= 130 ? 1.02 : 1)
             .animation(Feel.panel.moving(isCalm), value: app.held?.id)
@@ -77,7 +81,7 @@ private struct Holds: ViewModifier {
     private func open(_ acts: [HoldAct], at finger: CGPoint, asks: HoldAct? = nil) {
         guard !acts.isEmpty else { return }
         // (The keyboard stays: without it the page would move away from under the card.)
-        let new = Held(frame: last.frame, finger: finger, acts: acts, asks: asks, now: self.acts)
+        let new = Held(frame: last.frame, finger: finger, acts: acts, asks: asks, now: { [last] in last.acts() })
         (held, app.held) = (new.id, new)
     }
 }
@@ -125,6 +129,7 @@ struct HoldCard: View {
     @ScaledMetric(relativeTo: .body) private var width: CGFloat = 212
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var isCalm
+    @Environment(\.verticalSizeClass) private var height
 
     init(held: Held) {
         self.held = held
@@ -140,7 +145,7 @@ struct HoldCard: View {
             // Something small stays in sight, above or below the card. Of a long answer that is where the finger is.
             let isTall = held.frame.height > 130, top = isTall ? finger.y - 14 : held.frame.minY - all.minY, bottom = isTall ? finger.y + 14 : held.frame.maxY - all.minY
             let isBelow = opensBelow ?? true
-            let y = isBelow ? min(bottom + 10, space.size.height - 8 - size.height) : max(8, top - 10 - size.height), x = place(finger.x, in: space)
+            let y = max(8, isBelow ? min(bottom + 10, space.size.height - 8 - size.height) : top - 10 - size.height), x = place(finger.x, in: space)
             ZStack(alignment: .topLeading) {
                 Color.black.opacity(isOpen ? 0.18 : 0).contentShape(.rect.inset(by: -200)).ignoresSafeArea().onTapGesture { close() }.accessibilityHidden(true)
                 card
@@ -213,8 +218,12 @@ struct HoldCard: View {
 
     private func press(_ act: HoldAct) {
         guard done == nil else { return }
-        if act.question != nil { return asks = act }
-        act.run()
+        if act.question != nil {
+            // On its side a phone has no room for a question above the keyboard.
+            if height == .compact { Keyboard.putAway() }
+            return asks = act
+        }
+        (held.now().first { $0.name == act.name } ?? act).run()
         guard act.ticks else { return close() }
         withAnimation(.fade) { done = act.id }
         Task {
@@ -267,7 +276,7 @@ struct NameField: View {
                 guard isOn else { return finish() }
                 // (Before it has the focus nothing can be selected in it.)
                 let words = app.newName
-                if words == name { picked = TextSelection(range: words.startIndex..<words.endIndex) }
+                if words == app.nameWas { picked = TextSelection(range: words.startIndex..<words.endIndex) }
             }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
                 last.frame = $0
@@ -336,7 +345,12 @@ extension AppModel {
             Keyboard.putAway()
             endNaming()
         }
-        (newName, naming) = (name, new)
+        (newName, nameWas, naming) = (name, name, new)
+        // Its row isn't there any more: no field came for it, and none ends it.
+        Task {
+            try? await Task.sleep(for: .milliseconds(600))
+            if naming == new, nameField == nil { naming = nil }
+        }
     }
 
     /// Once for each field, with what is written then: whatever ended it.
@@ -349,6 +363,8 @@ extension AppModel {
     /// Typed over in place. An empty one keeps the name it had.
     func rename(_ chat: UUID, _ name: String, on link: PhoneLink) {
         if naming?.chat == chat { naming = nil }
+        // Nothing typed: the Mac may have another name for it by now.
+        guard name != nameWas else { return }
         edit(chat, .rename(name), on: link)
     }
 
