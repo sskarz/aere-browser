@@ -25,7 +25,9 @@ final class AgentsFirstRun {
     func look(_ app: AppModel) {
         if app.demo != nil { return end() }
         if let run {
-            if run.isOvertaken { giveWay(app) }
+            guard run.isOvertaken else { return }
+            // Its Macs couldn't be read while the phone was locked: its last pages are still to come.
+            if place == "alerts" { end(); start(app, at: place) } else { giveWay(app) }
         } else if app.macs.links.isEmpty || place == "alerts" { start(app, at: place) }
     }
 

@@ -181,7 +181,7 @@ extension AgentPaneE2ETests {
         try await paneSend("Look at the README", controller: controller, window: window)
         _ = await waitUntil(timeout: 5) { chat.phase == .ready && chat.entries.count >= 2 }
         XCTAssertTrue(chat.rest())
-        (rig.launcher.asksToConfirm, rig.launcher.holdsStart) = (true, true)
+        (rig.launcher.asksToConfirm, rig.launcher.holdsStart, rig.launcher.holdsLoads) = (true, true, true)
         let before = rig.launcher.clients.count
         window.makeFirstResponder(try paneView(controller).composer)
         driver.typeKeys("And the licence", in: window)
@@ -189,6 +189,9 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { rig.launcher.clients.count > before && chat.startingNote?.hasPrefix("confirm") == true }
         XCTAssertEqual(line(), "Starting \u{00B7} confirm it on your Mac\u{2026}")
         rig.launcher.clients.last?.releaseStart()
+        _ = await waitUntil(timeout: 5) { chat.startingNote?.hasPrefix("confirm") == false }
+        XCTAssertEqual(line(), "Starting \u{00B7} picking up where it left off\u{2026}")
+        rig.launcher.holdsLoads = false
         _ = await waitUntil(timeout: 5) { chat.phase != .starting }
         XCTAssertNil(chat.startingNote)
     }

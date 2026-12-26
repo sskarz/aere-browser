@@ -6883,5 +6883,5 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Root Cause:** Two setups. Taking the last Mac off starts the first run, which nobody sees because Your Macs lies over it. It opened on its second page, where it was left some time before (`firstRun.place`; concluded from the code, not seen), and found the neighbor there. When a Mac was added on the page above, it ended only if it still stood at its very first page.
 - **Files / Symbols:** `AgentsFirstRun.look`, `PhoneFirstRun.isOvertaken`.
 - **Fix / Mitigation:** The first run is over, whatever its page, once there is a Mac that it didn't connect itself.
-- **Verification:** `testAMacConnectedOnAnotherPageEndsTheFirstRun`, `testTheFirstRunsOwnMacDoesntEndIt`.
+- **Verification:** `testAMacConnectedOnAnotherPageEndsTheFirstRun`, `testTheFirstRunsOwnMacDoesntEndIt`. `AgentsFirstRun.look` itself has no test.
 - **Lesson:** A page that starts by itself can start under another one. End it by what is true (a Mac is there), not by the page it happens to show.

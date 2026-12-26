@@ -429,6 +429,23 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         await wrapper.close()
     }
 
+    /// A saved key is read while the launch is worked out, inside the wrapper: whoever starts it still hears of macOS' question.
+    func testAQuestionInsideTheDeferredClientReachesWhoeverStartsIt() async throws {
+        actor Heard {
+            var all: [Bool] = []
+            func add(_ isUp: Bool) { all.append(isUp) }
+        }
+        let heard = Heard()
+        let wrapper = AgentPaneDeferredClient {
+            guard await AgentSecretQuestion.ask({ true }) else { throw AgentChatError.closed }
+            return .init(client: SteeringAgent(), cleanup: {})
+        }
+        _ = try await AgentSecretQuestion.$isUp.withValue({ await heard.add($0) }) { try await wrapper.start() }
+        let all = await heard.all
+        XCTAssertEqual(all, [true, false])
+        await wrapper.close()
+    }
+
     private final class SteeringAgent: AgentChatClient, @unchecked Sendable {
         let events: AsyncStream<AgentChatEvent>
         private let feed: AsyncStream<AgentChatEvent>.Continuation
