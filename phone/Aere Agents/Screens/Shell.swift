@@ -334,7 +334,7 @@ private struct ShellMarks: View {
     @Environment(AppModel.self) private var app
     @Environment(\.clockStrip) private var strip
     @Environment(\.clockCorner) private var corner
-    @Environment(\.stripRoom) private var stripRoom
+    @Environment(\.stripBar) private var bar
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     var body: some View {
@@ -347,7 +347,7 @@ private struct ShellMarks: View {
                         .modifier(InRow())
                         .offset(x: app.hasSide ? plan.side - 46 - 14 : 14)
                 }
-                if let strip { inStrip(strip, space).offset(x: shift) } else {
+                if let strip { if let bar { inStrip(strip, bar, space).offset(x: shift) } } else {
                     HStack(spacing: 0) {
                         Pill(acts: lead.map { [$0] } ?? [])
                         // A press beside a card closes it, here too: iOS's own bar would keep it.
@@ -381,9 +381,9 @@ private struct ShellMarks: View {
         return corner.size.width
     }
 
-    /// Below the clock.
-    private func inStrip(_ edge: HorizontalEdge, _ space: GeometryProxy) -> some View {
-        let safe = space.safeAreaInsets, width = edge == .leading ? safe.leading + stripRoom : safe.trailing
+    /// Where iOS has room for them: below the clock, and a call.
+    private func inStrip(_ edge: HorizontalEdge, _ bar: StripBar, _ space: GeometryProxy) -> some View {
+        let safe = space.safeAreaInsets
         return VStack(spacing: 11) {
             Pill(acts: lead.map { [$0] } ?? [], isUpright: true, isGoneWhenEmpty: true)
             Pill(acts: acts, isUpright: true)
@@ -391,11 +391,14 @@ private struct ShellMarks: View {
             if !app.isWide { TabMarks(isUpright: true) }
         }
         .dynamicTypeSize(.large)
-        .padding(.top, max(corner?.size.height ?? 0, safe.top) + 8)
-        .padding(.bottom, 24)
-        .frame(width: width, height: space.size.height + safe.top + safe.bottom)
-        .offset(x: edge == .leading ? -safe.leading : space.size.width, y: -safe.top)
+        .frame(width: StripBar.width)
+        .padding(.top, bar.top + 8)
+        .padding(.bottom, bar.bottom)
+        .padding(edge == .leading ? .leading : .trailing, bar.side)
+        .frame(width: space.size.width + safe.leading + safe.trailing, height: space.size.height + safe.top + safe.bottom, alignment: edge == .leading ? .leading : .trailing)
+        .offset(x: -safe.leading, y: -safe.top)
         .animation(Feel.panel.moving(isCalm) ?? .fade, value: lead)
+        .animation(Feel.panel.moving(isCalm), value: bar)
     }
 }
 
