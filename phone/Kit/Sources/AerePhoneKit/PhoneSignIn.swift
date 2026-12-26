@@ -212,6 +212,7 @@ extension PhoneLink {
             let still = entries.intersection(inVain(in: chat))
             if still != entries { inVainHere[chat] = still.isEmpty ? nil : still }
         }
+        for chat in saidAgain.keys where gone.contains(chat) { saidAgain[chat] = nil }
         lookAway()
     }
 
@@ -257,14 +258,26 @@ extension PhoneLink {
         return found
     }
 
+    /// Those of `texts` that got no answer and stand there again further down: after that Mac's Aere started again, the agent's own history has
+    /// the refused message too, without a word about why.
+    private func saidTwice(in chat: RemoteChat, of texts: [String]) -> [RemoteEntry] {
+        let mine = chat.entries.indices.filter { PhoneText.isMine(chat.entries[$0]) }
+        return zip(mine, mine.dropFirst()).filter { index, next in
+            let text = chat.entries[index].text
+            return texts.contains(text) && chat.entries[(index + 1)..<next].allSatisfy(PhoneText.isNoAnswer)
+                && mine.contains { $0 > index && PhoneText.says(chat.entries[$0].text, text) }
+        }.map { chat.entries[$0.0] }
+    }
+
     /// A chat's entries, without what was said in vain and stands below as a message that waits, or was said again since.
     public func entries(of chat: RemoteChat) -> [RemoteEntry] {
-        let waiting = outgoing.filter { $0.refused != nil && $0.chat == chat.id }.map(\.text), here = inVainHere[chat.id] ?? []
-        guard !waiting.isEmpty || !here.isEmpty || chat.entries.contains(where: PhoneText.saysSignedOut) else { return chat.entries }
+        let waiting = outgoing.filter { $0.refused != nil && $0.chat == chat.id }.map(\.text), here = inVainHere[chat.id] ?? [], again = saidAgain[chat.id] ?? []
+        guard !waiting.isEmpty || !here.isEmpty || !again.isEmpty || chat.entries.contains(where: PhoneText.saysSignedOut) else { return chat.entries }
         var hidden = Set(PhoneText.inVain(chat.entries).filter { entry in
             here.contains(entry.id) || waiting.contains(entry.text) || chat.entries.contains { PhoneText.isMine($0) && $0.id > entry.id && PhoneText.says($0.text, entry.text) }
         }.map(\.id))
         hidden.formUnion(unanswered(in: chat, of: waiting).map(\.id))
+        hidden.formUnion(saidTwice(in: chat, of: again).map(\.id))
         var isHidden = false
         return chat.entries.filter { entry in
             // With the lines below it.

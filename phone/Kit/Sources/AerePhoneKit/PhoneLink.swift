@@ -336,6 +336,8 @@ public final class PhoneLink: Identifiable {
     @ObservationIgnored private(set) var lineLooked = false
     /// The entries whose text waits here instead, or was taken away here.
     var inVainHere: [UUID: Set<Int>] = [:] { didSet { if inVainHere != oldValue { onKeep?() } } }
+    /// What was refused and has gone again since, by chat, the newest last.
+    var saidAgain: [UUID: [String]] = [:] { didSet { if saidAgain != oldValue { onKeep?() } } }
     /// How many of a chat's newest entries are asked for.
     @ObservationIgnored private var most: [UUID: Int] = [:]
     /// Those whose earlier entries were asked for and haven't come yet.
@@ -363,8 +365,10 @@ public final class PhoneLink: Identifiable {
         own.unsent = nil
         own.unstarted = nil
         own.inVain = nil
+        own.saidAgain = nil
         unstarted = mac.unstarted ?? [:]
         inVainHere = Dictionary(uniqueKeysWithValues: (mac.inVain ?? [:]).compactMap { key, entries in UUID(uuidString: key).map { ($0, entries) } })
+        saidAgain = Dictionary(uniqueKeysWithValues: (mac.saidAgain ?? [:]).compactMap { key, texts in UUID(uuidString: key).map { ($0, texts) } })
         self.mac = own
         self.world = world
         drafts = mac.drafts ?? [:]
@@ -466,6 +470,7 @@ public final class PhoneLink: Identifiable {
         let changed = unstarted.filter { drafts[$0.key] != nil || draftFiles[$0.key] != nil }
         kept.unstarted = changed.isEmpty ? nil : changed
         kept.inVain = inVainHere.isEmpty ? nil : Dictionary(uniqueKeysWithValues: inVainHere.map { ($0.key.uuidString, $0.value) })
+        kept.saidAgain = saidAgain.isEmpty ? nil : Dictionary(uniqueKeysWithValues: saidAgain.map { ($0.key.uuidString, $0.value) })
         return kept
     }
 
@@ -481,6 +486,7 @@ public final class PhoneLink: Identifiable {
         queue += waiting.map(\.id)
         unstarted = old.unstarted
         inVainHere = old.inVainHere
+        saidAgain = old.saidAgain
         unsavedNotes = old.unsavedNotes.map { draft in
             var draft = draft
             draft.problem = draft.problem ?? Self.unsureOfNote
@@ -1757,7 +1763,10 @@ public final class PhoneLink: Identifiable {
             given.remove(message.id)
             guard let problem else {
                 arrived(message.id)
-                if files == nil, let chat = chat ?? chatOf(message) { saidHere[chat] = (saidHere[chat] ?? []).suffix(4) + [said] }
+                if files == nil, let chat = chat ?? chatOf(message) {
+                    saidHere[chat] = (saidHere[chat] ?? []).suffix(4) + [said]
+                    if message.refused != nil { saidAgain[chat] = (saidAgain[chat] ?? []).suffix(7) + [message.text] }
+                }
                 return waitWithRefused()
             }
             note(problem, for: message.id)
