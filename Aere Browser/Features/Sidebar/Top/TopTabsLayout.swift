@@ -35,6 +35,8 @@ nonisolated enum TopTabs {
     /// Folder names show while each of Today's tabs keeps this much.
     static let roomyTab: CGFloat = 128
     static let gap: CGFloat = 3
+    /// A name is typed over in its tab from this width on; otherwise in a card.
+    static let roomToType: CGFloat = 120
     static let iconWidth: CGFloat = 34
     static let folderIconWidth: CGFloat = 38
     static let folderWidest: CGFloat = 138

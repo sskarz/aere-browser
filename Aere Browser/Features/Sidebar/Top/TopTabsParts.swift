@@ -45,6 +45,8 @@ final class TopTabsParts: NSObject {
     /// What stood in the lines after the last layout.
     private var shown: Set<ObjectIdentifier> = []
     private var leaving: [InkGhostView] = []
+    /// The tabs have just come here: the line opens where the open tab is.
+    private var isNew = false
 
     init(sidebar: SidebarView) {
         self.sidebar = sidebar
@@ -77,6 +79,8 @@ final class TopTabsParts: NSObject {
         for button in [s.newTabButton, s.tidyTabsButton, s.tidyCancelButton] as [NSView] {
             s.addSubview(button, positioned: .below, relativeTo: s.dropIndicator)
         }
+        isNew = true
+        s.leavingParts = []
         pinnedScroll.documentView = s.pinnedSection
         for view in [s.devicesSection, s.mediaControls, s.updateCard] as [NSView] { view.removeFromSuperview() }
         s.projectSection.standsAlone = true
@@ -101,6 +105,8 @@ final class TopTabsParts: NSObject {
         NotificationCenter.default.removeObserver(self, name: NSView.boundsDidChangeNotification, object: s.scrollView.contentView)
         motion?.finish()
         held = nil
+        leaving.forEach { $0.removeFromSuperview() }
+        leaving = []
         for view in own + spaceParts { view.alphaValue = 1 }
         pinnedScroll.documentView = nil
         for view in own { view.removeFromSuperview() }
@@ -188,7 +194,8 @@ final class TopTabsParts: NSObject {
             leaving.append(picture)
         }
         fadeLeaving()
-        if !change.sameSpace {
+        if !change.sameSpace || isNew {
+            isNew = false
             scroll(to: s.listView.frame.width, animated: false)
             showSelected(animated: false)
         } else if change.selectionChanged {
@@ -241,6 +248,7 @@ final class TopTabsParts: NSObject {
         s.libraryButton.isHidden = isNarrow && !s.newSpaceButton.isHidden
         show(mediaButton, !s.mediaControls.isHidden)
         show(updateButton, !s.updateCard.isHidden)
+        if let card = card as? PartCard, card.part.isHidden { DispatchQueue.main.async { [weak card] in card?.onCancel?() } }
         s.extensionsToolbar.most = isNarrow ? 0 : 3
         let bar = s.devModeBar.isHidden || isNarrow ? 0 : CGFloat(s.devModeBar.buttons.count) * 28 + min(70, s.devModeBar.portBadge.idealWidth) + 12
         let tools: [(NSView, CGFloat)] = [
@@ -329,6 +337,14 @@ final class TopTabsParts: NSObject {
         }
         hover.frame = NSRect(x: 0, y: y, width: width, height: height)
         updatePiles()
+    }
+
+    /// One of the first line's parts is about to be hidden: it fades out where it is, with the next layout.
+    func willHide(_ part: NSView) {
+        guard settles, let home = part.superview, home.isDescendant(of: sidebar),
+              let ghost = InkPicture(of: part)?.ghost(part.bounds, frame: InkSettle.place(of: part).shown) else { return }
+        home.addSubview(ghost, positioned: .below, relativeTo: part)
+        leaving.append(ghost)
     }
 
     /// Shows or hides `view`; what goes fades out where it was.

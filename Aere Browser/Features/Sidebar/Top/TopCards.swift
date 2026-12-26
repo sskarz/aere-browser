@@ -312,6 +312,8 @@ final class PartCard: OverlayCardView {
 
     override func layout() {
         super.layout()
+        // (Back in the sidebar already while the card fades.)
+        guard part.isDescendant(of: self) else { return }
         if isBare { return part.frame = bounds }
         let room = faceRect.insetBy(dx: inset, dy: inset)
         scroll.frame = room

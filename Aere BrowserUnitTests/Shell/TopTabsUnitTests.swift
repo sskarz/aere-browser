@@ -10,7 +10,7 @@ final class TopTabsUnitTests: AereUnitTestCase {
     // MARK: The setting
 
     /// Whoever never picked a place has the sidebar they had, also after an update, and the way back from the top is their side.
-    func testNothingChangesForWhoeverDoesNotPickTheTop() {
+    func testThePlaceStaysForWhoeverDoesNotPickTheTop() {
         let options = AereLaunchOptions.parse(arguments: ["--ui-testing", "--ui-testing-storage-id=\(UUID().uuidString)"], environment: [:], createDirectories: false)
         let settings = AereSettings(options: options), defaults = settings.defaults
         XCTAssertEqual(settings.tabsPlace, .left)

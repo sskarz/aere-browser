@@ -12,7 +12,7 @@ One choice, `TabsPlace`: left, right or top. It is per Mac, for every window, an
 | The first run | "Where do you like your tabs?", left or top (scene `tabs`, after the import) |
 | View ▸ Tabs, the Command Bar, a right-click on an empty spot | The same choice |
 
-Keys: `aere.layout.tabsOnTop`, beside `aere.layout.sidebarOnRight`, which keeps the side the tabs go back to. Nothing is written until somebody picks: without the first key, `BrowserRootView.tabsOnTop` is false and the sidebar is laid out as before (`testNothingChangesForWhoeverDoesNotPickTheTop`, and `testTheTabsGoToTheTopAndBack` compares the frames).
+Keys: `aere.layout.tabsOnTop`, beside `aere.layout.sidebarOnRight`, which keeps the side the tabs go back to. Nothing is written until somebody picks: without the first key, `BrowserRootView.tabsOnTop` is false and the sidebar is laid out as before (`testThePlaceStaysForWhoeverDoesNotPickTheTop`, and `testTheTabsGoToTheTopAndBack` compares the frames).
 
 ## The two lines
 

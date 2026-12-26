@@ -250,4 +250,56 @@ final class TopTabsE2ETests: AereE2ETestCase {
         }
         XCTAssertFalse(NSApp.isActive)
     }
+
+    /// What has no room for it in the line happens elsewhere, and nothing is left behind: a pinned tab's name is typed in a card, a
+    /// closed pane leaves its split's other one in front, a new Space's dot gets its room, and the open tab is in sight at once.
+    func testNamesSplitsNewSpacesAndComingUpWithManyTabs() async throws {
+        let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try browser, workspace = try workspace, root = browser.rootView, space = browser.currentSpace
+        for index in 0..<40 { workspace.openTab(url: fixtureURL("/page-b?title=Tab\(index)"), in: space, load: false) }
+        let a = try await openTabAndWait(fixtureURL("/page-a?title=Alpha")), b = try await openTabAndWait(fixtureURL("/page-a?title=Bravo"))
+        AereSettings.shared.setTabsPlace(.top)
+        root.layoutSubtreeIfNeeded()
+        let clip = root.sidebar.scrollView.contentView
+        XCTAssertTrue(root.sidebar.top.tabs.overflows)
+        XCTAssertTrue(clip.bounds.insetBy(dx: -1, dy: -4).contains(try row(b.id, in: window).frame), "The open tab is in sight when the tabs come up")
+
+        // A split's pane closed with the pointer in the line: the other pane stays in front.
+        try chooseMenuItem("aere.menu.addToSplit", for: .item(a.id), in: browser)
+        XCTAssertNotNil(workspace.splitGroup(containing: a.id))
+        browser.selectTab(id: a.id)
+        browser.closeTab(id: a.id)
+        XCTAssertEqual(browser.selectedTabID, b.id)
+
+        try chooseMenuItem("aere.menu.pin", for: .item(b.id), in: browser)
+        root.layoutSubtreeIfNeeded()
+        browser.beginRenaming(b.id)
+        XCTAssertNotNil(root.overlay, "An icon has no room for a name: a card asks")
+        XCTAssertFalse((root.sidebar.row(for: b.id) as? TabRowView)?.isRenaming ?? true)
+        browser.dismissOverlay()
+
+        let room = root.sidebar.spaceSwitcher.frame.width
+        _ = try workspace.createSpace(name: "Work", theme: .blue)
+        browser.reloadSidebar()
+        root.layoutSubtreeIfNeeded()
+        XCTAssertEqual(root.sidebar.spaceSwitcher.frame.width, room + TopTabs.dotWidth, accuracy: 0.5)
+        XCTAssertTrue(root.sidebar.spaceDots.allSatisfy { $0.frame.width >= TopTabs.dotWidth - 0.5 })
+        XCTAssertFalse(NSApp.isActive)
+    }
+
+    /// From side to side is what it was before there was a top: whatever is open stays open.
+    func testFromSideToSideNothingCloses() async throws {
+        _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try browser
+        _ = try await openTabAndWait(fixtureURL("/page-a"))
+        browser.showProfileSwitcher()
+        let overlay = try XCTUnwrap(browser.rootView.overlay)
+        AereSettings.shared.setTabsPlace(.right)
+        XCTAssertEqual(layout(browser), "right")
+        XCTAssertTrue(browser.rootView.overlay === overlay)
+        AereSettings.shared.setTabsPlace(.left)
+        XCTAssertTrue(browser.rootView.overlay === overlay)
+        browser.dismissOverlay()
+        XCTAssertFalse(NSApp.isActive)
+    }
 }

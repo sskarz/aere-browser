@@ -833,9 +833,12 @@ final class SidebarView: FlippedDrawnView {
             // (A Space made or deleted: the others make room. Before a first layout there is nothing to move.)
             let moving = settles ? InkPlaces(spaceDots.map { ($0.entry.id, $0) }, in: spaceSwitcher, next: spaces.map(\.id), earlier: dotMotion) : nil
             defer {
+                // (Tabs on top) The header makes room for the dots, and the window places the header.
+                let placer: NSView = isAcross ? superview ?? self : self
+                if isAcross { placer.needsLayout = true }
                 if let moving {
                     needsLayout = true
-                    layoutSubtreeIfNeeded()
+                    placer.layoutSubtreeIfNeeded()
                     dotMotion = moving.settle(spaceDots.map { ($0.entry.id, $0) }, rise: .zero)
                 }
             }

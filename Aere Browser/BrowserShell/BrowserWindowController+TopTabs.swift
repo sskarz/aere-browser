@@ -85,6 +85,8 @@ extension BrowserWindowController {
     /// The tabs go to `place`, each from where it is.
     func moveTabs(to place: TabsPlace) {
         guard place != rootView.tabsPlace else { return }
+        // From side to side the sidebar only stands somewhere else.
+        if place != .top, !rootView.tabsOnTop { return rootView.isSidebarOnRight = place == .right }
         spaceSwipe.cancelIfTracking()
         spaceSlide.finishNow()
         spaceSlide.discardPrepared()

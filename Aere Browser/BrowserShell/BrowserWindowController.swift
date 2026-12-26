@@ -612,7 +612,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         if item.kind == .note { releaseNoteEditor(id) }  // (M14) pending edits are saved before the note is archived
         let staysOnLearn = isShowingLearn
         let page = staysOnLearn ? nil : tipPage(of: item)
-        windowTabs.close(id, goingTo: rootView.tabsOnTop ? rootView.sidebar.top.neighbour(of: id) : nil)
+        windowTabs.close(id, goingTo: rootView.tabsOnTop && workspace.splitGroup(containing: id) == nil ? rootView.sidebar.top.neighbour(of: id) : nil)
         if let page { tipClosed(page) }
         if staysOnLearn { keepLearnInFront() }
         reloadSidebar()
@@ -1407,7 +1407,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         if floats { rootView.floating.holdForOverlay() }
         reloadSidebar()
         rootView.sidebar.layoutSubtreeIfNeeded()
-        guard let row = rootView.sidebar.row(for: id) as? SidebarRenamableRow, !row.isHiddenOrHasHiddenAncestor else {
+        // (Tabs on top) An icon or a narrow tab has no room to type in.
+        let isNarrow = rootView.tabsOnTop && (rootView.sidebar.row(for: id)?.bounds.width ?? 0) < TopTabs.roomToType
+        guard !isNarrow, let row = rootView.sidebar.row(for: id) as? SidebarRenamableRow, !row.isHiddenOrHasHiddenAncestor else {
             if floats { rootView.floating.overlayDidDismiss() }
             let title = item.kind == .tab ? "Rename Tab" : item.kind == .folder ? "Rename Folder" : "Rename Sketchbook"
             let place = rootView.sidebar.view(for: .item(id)) ?? rootView.sidebar

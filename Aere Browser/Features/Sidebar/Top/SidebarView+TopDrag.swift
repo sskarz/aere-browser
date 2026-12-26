@@ -49,6 +49,13 @@ extension SidebarView {
         .box(convert(NSRect(x: row.frame.minX, y: 0, width: row.frame.width, height: TopTabs.tabHeight), from: section).insetBy(dx: 1, dy: 1))
     }
 
+    /// Where `row` ends with what stands beside it: a closed folder's open tabs.
+    private func end(of row: NSView, in rows: [NSView]) -> CGFloat {
+        let peeks = Set((content.pinned + content.today).filter(\.isPeek).map(\.id))
+        guard let index = rows.firstIndex(of: row) else { return row.frame.maxX }
+        return rows[(index + 1)...].prefix { ($0 as? SidebarDraggable).map { peeks.contains($0.dragItemID) } ?? false }.last?.frame.maxX ?? row.frame.maxX
+    }
+
     private func pinnedTarget(at point: NSPoint, start: CGFloat) -> (SidebarDropTarget, SidebarDropIndicatorView.Mark) {
         let x = pinnedSection.convert(point, from: nil).x, half = TopTabs.gap / 2
         guard !pinnedRows.isEmpty else {
@@ -60,9 +67,9 @@ extension SidebarView {
             guard x < row.frame.maxX + half else { continue }
             let part = (x - row.frame.minX) / max(1, row.frame.width)
             // Past what stands beside a folder is past the folder.
-            if entry.isPeek, part >= 0.5, let folder { return (.after(folder), bar(row.frame.maxX + half, in: pinnedSection)) }
+            if entry.isPeek, part >= 0.5, let folder { return (.after(folder), bar(end(of: row, in: pinnedRows) + half, in: pinnedSection)) }
             if case .folder = entry.kind, part > 0.25, part < 0.75 { return (.intoFolder(entry.id, index: nil), box(row, in: pinnedSection)) }
-            return part < 0.5 ? (.before(entry.id), bar(row.frame.minX - half, in: pinnedSection)) : (.after(entry.id), bar(row.frame.maxX + half, in: pinnedSection))
+            return part < 0.5 ? (.before(entry.id), bar(row.frame.minX - half, in: pinnedSection)) : (.after(entry.id), bar(end(of: row, in: pinnedRows) + half, in: pinnedSection))
         }
         return (.section(.pinned, index: nil), bar((pinnedRows.last?.frame.maxX ?? 0) + half, in: pinnedSection))
     }
@@ -92,12 +99,12 @@ extension SidebarView {
             if case .folder = entry.kind, part > 0.25, part < 0.75 { return (.intoFolder(id, index: nil), box(row, in: todaySection)) }
             if let folder = folders[id] {
                 // Between a folder and what stands beside it is in the folder; past it is past the folder.
-                return part < 0.5 ? (.before(id), bar(row.frame.minX - half, in: todaySection)) : (.before(folder), bar(row.frame.maxX + half, in: todaySection))
+                return part < 0.5 ? (.before(id), bar(row.frame.minX - half, in: todaySection)) : (.before(folder), bar(end(of: row, in: line) + half, in: todaySection))
             }
             // A split is one tab, whichever pane is under the pointer.
             let panes = content.staples.first { $0.section == .today && $0.itemIDs.contains(id) }?.itemIDs ?? [id]
             return part < 0.5 ? (.after(panes.last ?? id), bar(row.frame.minX - half, in: todaySection))
-                : (.before(panes[0]), bar(row.frame.maxX + half, in: todaySection))
+                : (.before(panes[0]), bar(end(of: row, in: line) + half, in: todaySection))
         }
         return newest
     }

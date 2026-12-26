@@ -69,7 +69,13 @@ final class ProjectSectionView: FlippedView {
 
     let sideSwitch = ProjectSideSwitch()
     /// (Tabs on top) In a column of its own: the Agents tab stands for the switch, and for who needs an answer.
-    var standsAlone = false { didSet { if standsAlone != oldValue { needsLayout = true } } }
+    var standsAlone = false {
+        didSet {
+            guard standsAlone != oldValue else { return }
+            if let model { answerCard.apply(model.side == .tabs && !standsAlone ? model.attention : nil) }
+            needsLayout = true
+        }
+    }
     private let projectsLabel = ProjectSectionView.smallCaps("PROJECTS")
     /// (Your Machines) This Mac's heading, in the place of "PROJECTS" while there are others under it.
     private(set) var thisMacHeading: MachineHeadingView?
