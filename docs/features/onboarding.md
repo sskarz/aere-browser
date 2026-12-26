@@ -68,8 +68,10 @@ One timeline drives everything. `OnboardingTimeline` stores the scene's start ti
 | 4 | `peek` | 3.9 s | The pointer shift-clicks a link (1.1 s), a loop circles it (1.75 s), and the Peek card pops over a hatched page (2.15 s) |
 | 5 | `littleArc` | 3.9 s | A chat card with a link. An arrow is drawn to a small window that pops in (2.45 s) with "Open in Space" |
 | 6 | `import` | 2.2 s | Title and body, then the import panel (§4) |
-| 7 | `customize` | 1.9 s | Title and body, then the Customize panel (§6) |
-| 8 | `done` | 2.8 s | A disc, a loop and a tick, a burst, "You're all set.", and tags for what was chosen and imported |
+| 7 | `tabs` | 1.9 s | "Where do you like your tabs?": two pictures, left and top (`TabsPlacePicker`, `aere.onboarding.tabsPlace.left/top`, see `tabs-on-top.md`). Left is marked; going on without a pick changes nothing |
+| 8 | `customize` | 1.9 s | Title and body, then the Customize panel (§6) |
+| 9 | `agents` | 1.9 s | The coding agents to use in Aere |
+| 10 | `done` | 2.8 s | A disc, a loop and a tick, a burst, "You're all set.", and tags for what was chosen and imported |
 
 - **Captions:** the title is typed at 0.034 s per character with the red caret at its end (the one accent). Body lines are written in after it.
 - **Between scenes:** a page turn (0.72 s, the pen ease curve). The scene on top is a sheet of paper that slides sideways, with a hand-inked right edge and a hard checker shadow 10 pt down and right (the Scribble light direction).
@@ -77,11 +79,11 @@ One timeline drives everything. `OnboardingTimeline` stores the scene's start ti
   - Going back, the earlier scene slides in from the left over the current one.
   - It replaced an earlier marker wipe (`ScribbleWipeShape`) whose edge was paper over paper and hard to see.
 - **Exit:** a 1.25 s flourish. The paper card shrinks into a window outline, then the real browser window opens in the same frame.
-- **Panels** (import, Customize) appear once a scene has settled and `localTime ≥ 0.8 s` (at once under Reduce Motion). They hide during page turns and the exit. Each panel centres its content vertically in its area, so the lower third of the window isn't left empty.
+- **Panels** (import, tabs, Customize) appear once a scene has settled and `localTime ≥ 0.8 s` (at once under Reduce Motion). They hide during page turns and the exit. Each panel centres its content vertically in its area, so the lower third of the window isn't left empty.
 - **Frame rate:** a `Timer` ticks at 1/30 s while anything moves (a scene intro, a wipe, an import, the exit). At rest it ticks at 0.265 s, only for the caret blink. It stops entirely when the window is occluded (outside tests), under Reduce Motion at rest, and with the manual clock.
 - **Reduce Motion** (system setting, `--reduce-motion`, or "Always reduce motion"): `localTime` is pinned to the scene's finished time, so each scene is a still of its last frame. Scene changes are 0.3 s crossfades, and the caret does not blink. It switches live when the setting changes (`settingsDidChange`).
 
-**Controls:** Skip, Back, Next / Get Started / Start Browsing, progress pips (`aere.onboarding.progress`, value "N of 8"), and Scribble traffic lights. Closing the window counts as Skip (with the flourish).
+**Controls:** Skip, Back, Next / Get Started / Start Browsing, progress pips (`aere.onboarding.progress`, value "N of" how many scenes there are), and Scribble traffic lights. Closing the window counts as Skip (with the flourish).
 
 **Keyboard:**
 - Return = Next, unless a text field is being edited or keyboard navigation is on a button (then Return presses that button). Esc = Skip. ← / → = Back / Next.
