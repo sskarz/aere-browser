@@ -6905,3 +6905,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** Without a page there is no note card: the caption line itself says what is needed, or why it failed. The loop starts on the top edge.
 - **Verification:** `testMonitorCardWithoutATabSaysWhatItNeedsInItsOwnLine`, `testTheRedLoopStaysCloseToTheCard`.
 - **Lesson:** Something drawn to cover one thing needs its own look where that thing is missing; moving it over the next thing makes two texts in one place.
+
+### 2457. A call lay over the buttons beside the clock on an iPhone Duo (2026-12-26)
+- **Area:** Aere Agents, the strip at the side of an iPhone Duo
+- **Symptom:** During a call, closed and upright, the call, the clock and the Wi-Fi ring lay over the page's buttons, which could hardly be pressed.
+- **Root Cause:** The app worked out itself where the clock's part ends, from `reservedRegions(kind: .occlusion)`. A part higher than half of the screen's width counted as something else (a guard for a turning iPhone), and with a call it is that high: the buttons went to the top, under it. On its side with the camera at the bottom the same code missed that part altogether.
+- **Files / Symbols:** `StripBar`, `FindsStripBar`, `ShellMarks.inStrip`.
+- **Fix / Mitigation:** The buttons stand in iOS's own layout guide for such bars, `layoutGuide(for: .bar(onEdge:extent:))`, and move with it.
+- **Verification:** By hand in a simulated iPhone Duo with a Live Activity that makes the clock's part grow. Not on a real phone.
+- **Lesson:** Where iOS has a layout guide for a place, use it. A number worked out from safe areas and reserved regions holds only for the cases that somebody measured.
