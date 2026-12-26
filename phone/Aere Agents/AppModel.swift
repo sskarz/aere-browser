@@ -149,7 +149,7 @@ final class AppModel {
     /// Picked files that are still being copied, by the box they are for.
     var coming: [MessageBox: [UUID]] = [:]
     /// Those that are done and wait for one before them.
-    @ObservationIgnored var copied: [UUID: Result<PhoneFile, PhoneFiles.Problem>] = [:]
+    @ObservationIgnored var copied: [UUID: Result<PhoneFile, NotTaken>] = [:]
     /// Why a thread or chat couldn't be renamed, resolved, closed or deleted, or a file not be taken.
     var editProblem: String?
     /// The box of a new chat has the keyboard.

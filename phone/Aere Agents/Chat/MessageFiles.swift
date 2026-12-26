@@ -81,7 +81,7 @@ extension AppModel {
                 _ = coming[box]?.removeFirst()
                 if case .success(let file) = found { setFiles(files(in: box) + [file], in: box) }
             }
-            if case .failure(let problem) = found { editProblem = problem.words }
+            if case .failure(let problem) = found { editProblem = [editProblem, problem.problem.words(problem.name)].compactMap(\.self).joined(separator: "\n") }
         }
     }
 
@@ -170,22 +170,31 @@ extension FileSource {
 
 // MARK: - Taking a copy
 
+/// A picked file that can't go along. Nil: iOS doesn't say how a photo is called.
+nonisolated struct NotTaken: Error {
+    let problem: PhoneFiles.Problem
+    let name: String?
+}
+
 /// As the person picked it.
 nonisolated enum PickedFile: Sendable {
     case photo(PhotosPickerItem), file(URL), shot(UIImage)
 
-    @concurrent func copy(as id: UUID, in copies: PhoneFiles) async -> Result<PhoneFile, PhoneFiles.Problem> {
+    @concurrent func copy(as id: UUID, in copies: PhoneFiles) async -> Result<PhoneFile, NotTaken> {
+        var name: String?
         do {
             switch self {
             case .photo(let item):
-                guard let photo = try await item.loadTransferable(type: PickedPhoto.self) else { return .failure(.unreadable) }
+                guard let photo = try await item.loadTransferable(type: PickedPhoto.self) else { throw PhoneFiles.Problem.unreadable }
+                name = photo.file.lastPathComponent
                 defer { try? FileManager.default.removeItem(at: photo.file.deletingLastPathComponent()) }
                 if let new = try await PhotoMaker.shared.photo(photo.file, as: id, in: copies) { return .success(new) }
                 return .success(try await Self.whole(photo.file, as: id, in: copies))
             case .shot(let image):
-                guard let data = image.jpegData(compressionQuality: 0.95), let source = CGImageSourceCreateWithData(data as CFData, nil) else { return .failure(.unreadable) }
+                guard let data = image.jpegData(compressionQuality: 0.95), let source = CGImageSourceCreateWithData(data as CFData, nil) else { throw PhoneFiles.Problem.unreadable }
                 return .success(try PhotoMaker.photo(source, name: "Photo", as: id, in: copies))
             case .file(let file):
+                name = file.lastPathComponent
                 let isOpen = file.startAccessingSecurityScopedResource()
                 defer { if isOpen { file.stopAccessingSecurityScopedResource() } }
                 // One in iCloud may have to come first.
@@ -194,10 +203,10 @@ nonisolated enum PickedFile: Sendable {
                 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                 var problem: NSError?, isCopied = false
                 NSFileCoordinator().coordinate(readingItemAt: file, options: .withoutChanges, error: &problem) { isCopied = (try? FileManager.default.copyItem(at: $0, to: to)) != nil }
-                guard isCopied else { return .failure(.unreadable) }
+                guard isCopied else { throw PhoneFiles.Problem.unreadable }
                 return .success(try await Self.whole(to, as: id, in: copies))
             }
-        } catch { return .failure(error as? PhoneFiles.Problem ?? .unreadable) }
+        } catch { return .failure(NotTaken(problem: error as? PhoneFiles.Problem ?? .unreadable, name: name)) }
     }
 
     /// As it is, with a small picture where there can be one.
@@ -286,6 +295,8 @@ struct FileTiles: View {
     let box: MessageBox
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var isCalm
+    @Environment(\.verticalSizeClass) private var height
+    @Environment(\.isOverKeyboard) private var isOverKeyboard
 
     private struct One: Identifiable {
         let id: UUID
@@ -295,22 +306,29 @@ struct FileTiles: View {
     var body: some View {
         // (The same place from the press in the picker on, with its picture once that is there.)
         let all = app.files(in: box).map { One(id: $0.id, file: $0) } + (app.coming[box] ?? []).map { One(id: $0) }
+        // On a phone on its side there is no more room above the keyboard.
+        let isSmall = height == .compact && isOverKeyboard
         if !all.isEmpty {
-            ScrollView(.horizontal) {
-                HStack(spacing: 11) {
+            ScrollViewReader { row in ScrollView(.horizontal) {
+                HStack(spacing: isSmall ? 7 : 11) {
                     ForEach(all) { one in
-                        FileTile(file: one.file, copies: app.shown.files) { app.takeOut(one.id, of: box) }
+                        FileTile(file: one.file, copies: app.shown.files, isSmall: isSmall) { app.takeOut(one.id, of: box) }
                             .transition(isCalm ? .opacity : .scale(scale: 0.7).combined(with: .offset(y: 16)).combined(with: .opacity))
                     }
                 }
-                .padding(.horizontal, 14)
-                .padding(.top, 13)
-                .padding(.bottom, 2)
+                .padding(.top, isSmall ? 8 : 13)
+                .padding(.bottom, isSmall ? 0 : 2)
             }
+            .contentMargins(.horizontal, 14, for: .scrollContent)
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            .defaultScrollAnchor(.trailing, for: .sizeChanges)
-            .transition(.opacity)
+            // To what was just picked.
+            .onChange(of: all.map(\.id)) { old, new in
+                guard let last = new.last, !old.contains(last) else { return }
+                withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { row.scrollTo(last, anchor: .trailing) }
+            } }
+            // (The box is low again before they would have faded: they lay over what is written there.)
+            .transition(.asymmetric(insertion: .opacity, removal: .opacity.animation(.easeOut(duration: 0.07))))
         }
     }
 }
@@ -319,11 +337,13 @@ private struct FileTile: View {
     /// Nil: it is still coming.
     let file: PhoneFile?
     let copies: PhoneFiles
+    /// Only what it is: it is taken out once the keyboard is gone.
+    let isSmall: Bool
     let takeOut: () -> Void
     @State private var preview: URL?
-    private static let side: CGFloat = 60, shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
 
     var body: some View {
+        let side: CGFloat = isSmall ? 30 : 60, shape = RoundedRectangle(cornerRadius: isSmall ? 8 : 13, style: .continuous)
         Button {
             Keyboard.putAway()
             preview = file.map(copies.url)
@@ -332,22 +352,23 @@ private struct FileTile: View {
                 Color.codeBack
                 if let file { FilePicture(file: file, copies: copies) { name(file) }.transition(.opacity) } else { LoopMark(side: 20).transition(.opacity) }
             }
-            .frame(width: Self.side, height: Self.side)
-            .clipShape(Self.shape)
-            .overlay { Self.shape.strokeBorder(Color.ink, lineWidth: 2) }
-            .contentShape(Self.shape)
+            .frame(width: side, height: side)
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(Color.ink, lineWidth: 2) }
+            .contentShape(shape)
         }
         .buttonStyle(.press)
         .disabled(file == nil)
         .accessibilityLabel(file?.name ?? "Loading")
         .accessibilityHint("Shows it")
         .overlay(alignment: .topTrailing) {
-            Button(action: takeOut) {
+            if !isSmall { Button(action: takeOut) {
                 PenMark(.close, side: 9, weight: 3.6).foregroundStyle(Color.card).frame(width: 20, height: 20).background(Color.ink, in: .circle).frame(width: 38, height: 38).contentShape(.rect)
             }
             .buttonStyle(.press)
             .offset(x: 14, y: -14)
             .accessibilityLabel("Remove \(file?.name ?? "it")")
+            .transition(.opacity) }
         }
         .dynamicTypeSize(.large)
         .quickLookPreview($preview)
@@ -355,10 +376,10 @@ private struct FileTile: View {
 
     private func name(_ file: PhoneFile) -> some View {
         VStack(spacing: 2) {
-            PenMark(.file, side: 20)
-            Text(verbatim: file.name).font(.system(size: 10, weight: .bold, design: .rounded)).lineLimit(1).truncationMode(.middle)
+            PenMark(.file, side: isSmall ? 16 : 20)
+            if !isSmall { Text(verbatim: file.name).font(.system(size: 10, weight: .bold, design: .rounded)).lineLimit(1).truncationMode(.middle) }
         }
-        .padding(.horizontal, 4)
+        .padding(.horizontal, isSmall ? 0 : 4)
     }
 }
 

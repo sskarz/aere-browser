@@ -23,6 +23,8 @@ struct ChatView: View {
     private var shown: RemoteChat? { chat.flatMap { link.chats[$0] } }
     private var outgoing: [PhoneLink.Outgoing] { link.outgoing(project: project, chat: chat) }
 
+    private var box: MessageBox { .chat(mac: link.id, project: project, chat == link.project(project)?.coordinator?.id ? nil : chat) }
+
     private var entries: [RemoteEntry] { PhoneText.shown(shown?.entries ?? []) }
 
     private static let all = "all", place = "place"
@@ -110,6 +112,14 @@ struct ChatView: View {
                 // Earlier ones came: what was at the top stays there.
                 .onChange(of: jumps) { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } }
                 .onChange(of: rises) { withAnimation(Feel.panel.moving(isCalm) ?? .fade) { page.scrollTo(Self.all, anchor: .bottom) } }
+                // Files make the box higher, and iOS's own page to pick them on was over this one: what is known of the end may be from before it.
+                .onChange(of: app.files(in: box).isEmpty && app.coming[box]?.isEmpty != false) { _, isEmpty in
+                    guard !isEmpty else { return }
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(80))
+                        if !seen.isFar { rises += 1 }
+                    }
+                }
                 .onChange(of: place) { page.scrollTo(Self.place, anchor: .top) }
                 // A question comes in below: to it, unless the person reads further up.
                 .onChange(of: shown?.state.ask?.id) { if shown?.state.ask != nil, seen.end - seen.bottom < 150 { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } } }
@@ -143,7 +153,7 @@ struct ChatView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             Group {
                 if let closed = shown?.state.closed { InkBar { Text(closed).font(.subheadline).soft().padding(.horizontal, 16).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading) }.standsAtBottom() }
-                else { WriteBox(link: link, box: .chat(mac: link.id, project: project, chat == link.project(project)?.coordinator?.id ? nil : chat), chat: chat, placeholder: placeholder, setup: $setup, draft: Binding { link.draft(project: project, chat: chat) } set: { link.setDraft($0, project: project, chat: chat) }) { send($0) } }
+                else { WriteBox(link: link, box: box, chat: chat, placeholder: placeholder, setup: $setup, draft: Binding { link.draft(project: project, chat: chat) } set: { link.setDraft($0, project: project, chat: chat) }) { send($0) } }
             }
             .overlay(alignment: .top) { if setup == nil { jump.transition(.opacity) } }
         }

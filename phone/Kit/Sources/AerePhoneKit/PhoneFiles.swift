@@ -26,11 +26,12 @@ public nonisolated struct PhoneFile: Codable, Equatable, Hashable, Identifiable,
 public nonisolated struct PhoneFiles: Sendable {
     public enum Problem: Error, Equatable {
         case tooBig, unreadable
-        /// For the person.
-        public var words: String {
-            switch self {
-            case .tooBig: "It\u{2019}s over 50 MB, too big to send."
-            case .unreadable: "It couldn\u{2019}t be read."
+        /// For the person. `name`: of the file, where it is known.
+        public func words(_ name: String?) -> String {
+            let name = name.map { "\u{201C}\(PhoneFiles.clean($0))\u{201D}" }
+            return switch self {
+            case .tooBig: "\(name ?? "It") is over 50 MB, too big to send."
+            case .unreadable: "\(name ?? "It") couldn\u{2019}t be read."
             }
         }
     }
