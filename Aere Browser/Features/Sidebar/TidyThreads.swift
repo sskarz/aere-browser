@@ -120,13 +120,15 @@ final class TidyThreadsView: NSView {
     }
 
     /// Animations play only on screen, outside the XCTest host (unless a test asks), and not under Reduce Motion.
-    private var animates: Bool { ToastMotion.plan(for: self).map { !$0.reduced } ?? false }
+    private var animates: Bool { sidebar?.isAcross != true && ToastMotion.plan(for: self).map { !$0.reduced } ?? false }
 
     private var dark: Bool { AereTheme.Swatch.isDark(effectiveAppearance) }
 
     // MARK: Progress
 
     func show(_ progress: Progress) {
+        // (Tabs on top) There is no margin beside the tabs to draw threads in: the button and the tabs' own glide show it.
+        guard sidebar?.isAcross != true else { return }
         switch progress {
         case .related(let sets):
             let wanted = sets.map { Set($0) }.filter { $0.count >= 2 }
