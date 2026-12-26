@@ -57,6 +57,7 @@ final class RemoteHostConnection {
     static let maxLookings = 32
     /// And of usage, the same way.
     private var saidUsage: [String: RemoteUsage] = [:]
+    private var saidUpdate: RemoteUpdate?
     /// It asked for it, so it hears of every agent, also that there is nothing to say.
     private var askedForUsage: Date?
     /// It asks again every five minutes while somebody looks.
@@ -69,6 +70,10 @@ final class RemoteHostConnection {
     /// To go out with the next list.
     private var addresses: [String]?
     /// The sites of this Mac that are open there.
+    /// A site of this Mac is open there.
+    var showsSites: Bool { ports.count > 0 || siteOpenedAt.map { ProcessInfo.processInfo.systemUptime - $0 < 600 } ?? false }
+    /// Most pages close their connections once they are loaded.
+    private var siteOpenedAt: TimeInterval?
     private lazy var ports = RemoteHostPorts { [weak self] stream, message in self?.send(.port(stream: stream, message)) }
 
     init(host: RemoteHost, line: RemoteDirectLine? = nil, send: @escaping (Data) -> Void, close: @escaping () -> Void) {
@@ -124,7 +129,9 @@ final class RemoteHostConnection {
         }
     }
 
-    private func take(_ request: RemoteRequest) {
+    func take(_ request: RemoteRequest) {
+        // Done now, its answer could get lost with this Aere, and the next one would do it again.
+        if RemoteHostUpdates.shared.holds(request, from: self) { return }
         switch request {
         case .ping: send(.pong)
         case .mutual(let about):
@@ -207,6 +214,7 @@ final class RemoteHostConnection {
         case .port(let stream, let message):
             // A phone has no use for them (`projects` doesn't offer it).
             guard !isPhone, let device, let host, host.isStillAllowed(device) else { return }
+            if case .open = message { siteOpenedAt = ProcessInfo.processInfo.systemUptime }
             ports.hear(message, on: stream)
         case .offersBrowser(let offers):
             // The app on a phone has no browser for the agents here.
@@ -216,13 +224,32 @@ final class RemoteHostConnection {
         case .browseWaits, .browsed:
             guard !isPhone, let device else { return }
             RemoteHostBrowsers.shared.hear(request, from: device)
+        case .signIn(let id, _, _):
+            // Nor behind that one; in the order they came, for nothing here waits for the agent.
+            guard isPhone, id.count <= 100, let device, let host, host.isStillAllowed(device) else { return }
+            if let done = host.presses[device]?.answer(to: id) { return send(.done(id: id, problem: done)) }
+            Task { @MainActor [weak self] in
+                let problem = await RemoteHostActions.perform(request, device: device, isPhone: true)
+                host.presses[device, default: RemotePresses()].note(id, problem: problem)
+                self?.send(.done(id: id, problem: problem))
+            }
         case .stop:
             // Not behind a message that is still waking an agent.
             guard let id = request.pressID, id.count <= 100, let device, let host else { return }
+            host.lastPressAt = ProcessInfo.processInfo.systemUptime
             Task { @MainActor [weak self] in
                 // Sent again after a broken line: by now it could stop the next turn.
                 if let done = host.presses[device]?.answer(to: id) { self?.send(.done(id: id, problem: done)); return }
                 let problem = await RemoteHostActions.perform(request, device: device)
+                host.presses[device, default: RemotePresses()].note(id, problem: problem)
+                self?.send(.done(id: id, problem: problem))
+            }
+        case .update(let id, _):
+            // Nor behind that one, or it would wait for the very agent it is asked to stop.
+            guard isPhone, id.count <= 100, let device, let host, host.isStillAllowed(device) else { return }
+            if let done = host.presses[device]?.answer(to: id) { return send(.done(id: id, problem: done)) }
+            Task { @MainActor [weak self] in
+                let problem = await RemoteHostActions.perform(request, device: device, isPhone: true)
                 host.presses[device, default: RemotePresses()].note(id, problem: problem)
                 self?.send(.done(id: id, problem: problem))
             }
@@ -243,6 +270,7 @@ final class RemoteHostConnection {
         // Outer nil: not done yet.
         if let done = host.presses[device]?.answer(to: id) { return send(.done(id: id, problem: done)) }
         let isPhone = isPhone
+        host.lastPressAt = ProcessInfo.processInfo.systemUptime
         keep(Task { @MainActor [weak self] in
             for one in earlier { await one?.value }
             guard host.isStillAllowed(device) else {
@@ -276,6 +304,8 @@ final class RemoteHostConnection {
         if isPhone {
             offerAlerts()
             sayWhereThisMacIs()
+            RemoteHostSignIns.shared.sayAgain(to: self)
+            RemoteHostSignIns.shared.look()
         }
         Task {
             await RemoteHostProjects.lookForAgents()
@@ -417,6 +447,13 @@ final class RemoteHostConnection {
         send(.usage(usage))
     }
 
+    /// Which Aere this is, and whether a newer one can go in.
+    func say(_ update: RemoteUpdate?) {
+        guard isPhone, device != nil, let update, update != saidUpdate else { return }
+        saidUpdate = update
+        send(.update(update))
+    }
+
     func sayNotes() {
         guard followsNotes, device != nil else { return }
         let now = RemoteHostNotes.all()
@@ -435,7 +472,7 @@ final class RemoteHostConnection {
     }
 
     func show(_ projects: RemoteProjects) {
-        defer { sayOptionsOfNewChats(); sayLimits(); sayNotes(); sayArtifacts(); saySetup() }
+        defer { sayOptionsOfNewChats(); sayLimits(); sayNotes(); sayArtifacts(); saySetup(); if isPhone { say(RemoteHostUpdates.shared.now()) } }
         var projects = projects
         // (Another Mac has no page for them.)
         if !isPhone { projects.archived = nil }
