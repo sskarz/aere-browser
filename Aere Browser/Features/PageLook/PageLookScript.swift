@@ -14,6 +14,9 @@
 //  itself. The second function in the chain keeps text pasted into an editor from being stored in turned colours (WebKit
 //  only rewrites it for the bare filter).
 //
+//  Aere Browser for iPhone shares this file (`PhoneLookScript`): it decides the same way, but paints with what Apple documents. What
+//  it does in its own way stands between `//<name>` and `//</name>`; those lines never reach a page (`compact`).
+//
 
 import Foundation
 
@@ -27,6 +30,16 @@ nonisolated enum PageLookScript {
     }
 
     private static let parts = AerePageScript.compact(template).components(separatedBy: "/* on */\n")
+
+    /// With other lines between some of the `//<name>` and `//</name>`. A name that isn't there is a mistake in the code.
+    static func template(swapping swaps: [String: String]) -> String {
+        swaps.reduce(template) { text, swap in
+            guard let start = text.range(of: "//<\(swap.key)>\n"), let end = text.range(of: "//</\(swap.key)>\n", range: start.upperBound..<text.endIndex) else {
+                preconditionFailure("No //<\(swap.key)> in PageLookScript")
+            }
+            return text.replacingCharacters(in: start.upperBound..<end.lowerBound, with: swap.value + "\n")
+        }
+    }
 
     private static let template = #"""
     (() => {
@@ -45,8 +58,12 @@ nonisolated enum PageLookScript {
       const MAKES = '__MAKES__'.split(' ');
       const MARK = 'data-aere-look';
       const prefersDark = matchMedia('(prefers-color-scheme: dark)');
+      //<filters>
       const TURN = { dark: 'apple-invert-lightness() contrast(1.25)', light: 'apple-invert-lightness() contrast(1.1)' };
       const HALO = { dark: 'drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff)', light: 'drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000)' };
+      const MIXED = 'halo';
+      const slice = () => SLICE;
+      //</filters>
       const SLICE = 6;
       let target = 'off', mode = 'off', sheet = null, markSheet = null, veiled = null, watcher = null, watched = '', frame = 0;
       /// Why the page is judged again: 1 its root was styled, 2 a sheet or a picture came, 3 its root got another class.
@@ -58,12 +75,14 @@ nonisolated enum PageLookScript {
       const queue = new Set(), restyled = new Set();
       const isElement = (node) => node && node.nodeType === 1;
       // ---- Colours
+      //<parse>
       const parse = (value) => {
         const m = /^rgba?\(([^)]*)\)/.exec(value || '');
         if (!m) { return value ? cached(others, value, () => drawn(value)) : null; }
         const n = m[1].split(/[\s,\/]+/).filter(Boolean).map(Number);
         return { r: n[0] / 255, g: n[1] / 255, b: n[2] / 255, a: n.length > 3 ? n[3] : 1 };
       };
+      //</parse>
       /// A colour written another way (`oklch()`, `lab()`, `color()`) is reported that way: drawn once to read it.
       const drawn = (value) => {
         try {
@@ -156,6 +175,7 @@ nonisolated enum PageLookScript {
         return (ink && lightness(ink) > 0.65 ? 'dark' : 'light') === target;
       };
       // ---- The sheet
+      //<sheet>
       /// Links without a colour of their own get WebKit's blue for the look they are turned from, so it turns readable.
       const css = () => '@media screen{' +
         ':root{color-scheme:' + target + '!important;-apple-color-filter:' + TURN[target] + '!important}' +
@@ -170,11 +190,13 @@ nonisolated enum PageLookScript {
         '[' + MARK + '=faint]{filter:opacity(.1)!important}' +
         '[' + MARK + '=halo]{filter:' + HALO[target] + '!important}' +
         '[' + MARK + '=invert]{filter:invert(1) hue-rotate(180deg)!important}';
+      //</sheet>
       /// Constructed sheets: a page's Content-Security-Policy blocks a <style> element, not these.
       const make = (text) => { const s = new CSSStyleSheet(); s.replaceSync(text); return s; };
       const wear = (root, s) => { if (!root.adoptedStyleSheets.includes(s)) { root.adoptedStyleSheets = [...root.adoptedStyleSheets, s]; } };
       const shed = (root, s) => { root.adoptedStyleSheets = root.adoptedStyleSheets.filter((x) => x !== s); };
       // ---- Marking what differs from the ground around it
+      //<marks>
       /// Written together at the end: a mark between two readings would have WebKit work out the page's styles again each time.
       const marked = new Map();
       const markOf = (el) => (marked.has(el) ? marked.get(el) : el.getAttribute(MARK));
@@ -183,6 +205,7 @@ nonisolated enum PageLookScript {
         for (const [el, value] of marked) { if (value) { el.setAttribute(MARK, value); } else { el.removeAttribute(MARK); } }
         marked.clear();
       };
+      //</marks>
       const PICTURE = /^(IMG|VIDEO|CANVAS|PICTURE|IFRAME|EMBED|OBJECT)$/;
       const SKIP = /^(SCRIPT|STYLE|LINK|META|HEAD|TITLE|TEMPLATE|NOSCRIPT|SOURCE|BR|WBR|TRACK)$/;
       /// A logo or an icon in ink that vanishes on the turned ground: turned too when its pixels can be read, else outlined.
@@ -206,7 +229,7 @@ nonisolated enum PageLookScript {
             if (chroma(c) > 0.3) { strong += 1; }
             if (target === 'dark' ? lightness(c) < 0.4 : lightness(c) > 0.75) { lost += 1; }
           }
-          if (clear > 40 && drawn && lost / drawn > 0.5) { result = strong / drawn < 0.25 ? 'invert' : 'halo'; }
+          if (clear > 40 && drawn && lost / drawn > 0.5) { result = strong / drawn < 0.25 ? 'invert' : MIXED; }
         } catch (e) { result = /svg|png|logo|icon/i.test(src) ? 'halo' : null; }
         if (logos.size > 500) { logos.clear(); }
         logos.set(src, result);
@@ -214,6 +237,7 @@ nonisolated enum PageLookScript {
       };
       /// Light drawn over the page's ground (YouTube's ambient mode): wide, takes no clicks. It turns with the ground it lies on.
       const isGlow = (canvas) => getComputedStyle(canvas).pointerEvents === 'none' && canvas.getBoundingClientRect().width >= innerWidth * 0.9;
+      //<walk>
       /// Marks what is on the stack and in it, until `until`. An entry: the element, whether it inherits "keep", its
       /// parent's text colour.
       const walk = (until) => {
@@ -250,6 +274,7 @@ nonisolated enum PageLookScript {
         const keep = keeps(el, style, color, kept, ink);
         return keep === kept ? null : keep ? 'keep' : 'turn';
       };
+      //</walk>
       /// An icon cut out of its block by a mask: the block's ground is its ink, and turns like one.
       const isMask = (el, style) => (style.maskImage || style.webkitMaskImage || 'none') !== 'none' && style.backgroundImage === 'none' && el.childElementCount === 0 && !el.textContent.trim();
       /// Whether `el` stays as its makers coloured it: by its own ground, else as what it stands on (`kept`).
@@ -413,6 +438,7 @@ nonisolated enum PageLookScript {
         const image = style.backgroundImage;
         return image !== 'none' && image.includes('url(') && (style.backgroundRepeat !== 'no-repeat' || style.backgroundSize === 'cover');
       };
+      //<ink>
       /// WebKit's own link blue turns into one that is hard to read on a dark ground. (`color` is ours once it is marked.)
       const isPlainLink = (el, color) => target === 'dark' && el.localName === 'a' &&
         (color === 'rgb(0, 0, 238)' || (color === 'rgb(26, 13, 171)' && markOf(el) === 'link'));
@@ -438,8 +464,10 @@ nonisolated enum PageLookScript {
           const c = parse(color);
           return !!c && c.a >= 0.5 && chroma(c) > 0.35 && turnedLightness(c) > 0.52;
         }) && !!el.textContent.trim() && turnedLightness(groundUnder(el) || { r: 0, g: 0, b: 0 }) > 0.75;
+      //</ink>
       const edits = (style) => /write/.test(style.webkitUserModify);
       const inEditor = (el) => { const up = el.parentElement; return !!up && edits(getComputedStyle(up)); };
+      //<entry>
       const entry = (el) => {
         const up = el.parentElement || (el.parentNode instanceof ShadowRoot ? el.parentNode.host : null);
         return [el, up ? closestMark(up) === 'keep' : false, up ? getComputedStyle(up).color : ''];
@@ -450,6 +478,7 @@ nonisolated enum PageLookScript {
         const value = judge(el, style, style.color, kept, ink) || (kept ? null : inkMark(el, style, style.color));
         if (markOf(el) !== value) { queue.add(el); }
       };
+      //</entry>
       const closestMark = (el) => {
         while (el) {
           const value = markOf(el);
@@ -470,12 +499,17 @@ nonisolated enum PageLookScript {
         wear(root, markSheet);
       };
       // ---- Work, once per frame, before it is drawn
-      const WATCH = { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'src', 'bgcolor', 'data-theme'] };
+      const LOOKED_AT = ['class', 'style', 'src', 'bgcolor', 'data-theme'];
+      //<watched>
+      //</watched>
+      const WATCH = { childList: true, subtree: true, attributes: true, attributeFilter: LOOKED_AT };
       const plan = () => { if (!frame) { frame = requestAnimationFrame(work); } };
       const work = () => {
         frame = 0;
         if (target === 'off') { return; }
+        //<judged>
         if (rescan || mode === 'pending') { const why = rescan; rescan = 0; decide(why); }
+        //</judged>
         if (mode === 'pending') { plan(); return; }
         watch();
         if (mode === 'lifted') { lift(performance.now() + SLICE); }
@@ -483,7 +517,7 @@ nonisolated enum PageLookScript {
         // A page that sets its own list of sheets drops ours.
         wear(document, sheet);
         if (veiled) { wear(document, veiled); }
-        const from = performance.now(), until = from + SLICE;
+        const from = performance.now(), until = from + slice();
         for (const el of restyled) {
           // What is new on the page gets its share.
           if (performance.now() > from + SLICE / 3) { break; }
@@ -503,13 +537,13 @@ nonisolated enum PageLookScript {
         if (r.type === 'childList') {
           if (r.addedNodes.length) { pictures = new WeakMap(); }
           for (const n of r.addedNodes) { if (isElement(n)) { queue.add(n); } }
-          if (r.addedNodes.length && isElement(r.target) && /faint|halo|deep|invert|dim/.test(markOf(r.target))) { queue.add(r.target); }
+          if (r.addedNodes.length && isElement(r.target) && /faint|halo|deep|invert|dim|picture/.test(markOf(r.target))) { queue.add(r.target); }
           if ([...r.addedNodes, ...r.removedNodes].some((n) => /^(STYLE|LINK)$/.test(n.nodeName))) { rescan = Math.max(rescan, 2); }
           // No frame is drawn in a hidden tab: what waits must not grow without end.
           if (queue.size > 2000 && document.body) { queue.clear(); queue.add(document.body); }
         } else if (r.target === document.documentElement || r.target === document.body) {
           // A theme switch of the page's own.
-          if (r.attributeName !== MARK && r.oldValue !== r.target.getAttribute(r.attributeName)) { rescan = Math.max(rescan, r.attributeName === 'style' ? 1 : 3); }
+          if (!r.attributeName.startsWith(MARK) && r.oldValue !== r.target.getAttribute(r.attributeName)) { rescan = Math.max(rescan, r.attributeName === 'style' ? 1 : 3); }
         } else if (r.attributeName === 'style' && mode !== 'lifted' && !PICTURE.test(r.target.tagName)) { restyled.add(r.target); }
         else { queue.add(r.target); }
       };
@@ -542,6 +576,7 @@ nonisolated enum PageLookScript {
           wear(document, sheet);
         }
         if (pageFits()) { mode = 'scheme'; return; }
+        //<turn>
         if (!CSS.supports('-apple-color-filter', 'apple-invert-lightness()')) { clear(); mode = 'native'; return; }
         mode = 'turned';
         sheet.replaceSync(css());
@@ -551,8 +586,10 @@ nonisolated enum PageLookScript {
         const root = ground(getComputedStyle(document.documentElement));
         if (root && groundFits(root)) { mark(document.documentElement, 'keep'); }
         queue.add(document.body);
+        //</turn>
         plan();
       };
+      //<lift>
       // ---- WebKit's Adaptive Dark Mode
       /// It makes words bright enough only on a ground painted inside body. A strong blue link right on the page's own
       /// ground stays hard to read (#22e: 2.5 to 1), while a darker blue is turned into a lighter one (#00a: 4.7 to 1). So
@@ -708,6 +745,7 @@ nonisolated enum PageLookScript {
         }
         return answer;
       };
+      //</lift>
       /// The picture under the whole page would stay as it is behind turned words. A veil in the page's own ground colour,
       /// which turns with it, leaves it as a faint pattern.
       const wearVeil = () => {
@@ -747,6 +785,8 @@ nonisolated enum PageLookScript {
         for (const root of [document, ...shadows]) {
           if (root !== document && markSheet) { shed(root, markSheet); }
           for (const el of root.querySelectorAll('[' + MARK + ']')) { el.removeAttribute(MARK); }
+          //<cleared>
+          //</cleared>
         }
         if (veiled) { shed(document, veiled); }
         sheet = markSheet = veiled = null;
@@ -813,6 +853,8 @@ nonisolated enum PageLookScript {
         scrolling = lookWait = looked = waiting = 0;
         if (frame) { cancelAnimationFrame(frame); frame = 0; }
         clear();
+        //<stopped>
+        //</stopped>
         for (const map of [logos, grounds, inks, pales, others]) { map.clear(); }
         switches = 0;
         settled = false;
