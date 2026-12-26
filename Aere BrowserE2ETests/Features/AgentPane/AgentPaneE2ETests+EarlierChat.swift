@@ -479,6 +479,7 @@ extension AgentPaneE2ETests {
         XCTAssertNotEqual(went, saved.sessionID)
         XCTAssertEqual(chat.listedSessionID, went)
         XCTAssertNil(chat.openingNote, "the agent has it")
+        XCTAssertEqual(notices(chat).last, line, "a chat with something in it goes on, also in its own session")
         XCTAssertEqual(AgentPaneRecentChats.load().map(\.sessionID), [went])
         panes.closeChat(chat, ask: false)
         ChatCopies.flushNow()

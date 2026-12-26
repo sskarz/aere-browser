@@ -3497,7 +3497,7 @@ final class AgentPaneChat {
             // and Settings link as a start that failed for it. Only Claude Code (seen doing it), and only when its words
             // are about signing in: a bare -32000 or another service's 401 keeps the agent's own words.
             AgentPaneSignInMemory.messageNeedsSignIn(choice.kind)
-            text = Self.signedOutLine(choice.displayName, goesOn: notesItself)
+            text = Self.signedOutLine(choice.displayName, goesOn: entries.contains(where: Self.showsOutput))
         } else {
             text = Self.describe(error, agent: choice.displayName)
         }
