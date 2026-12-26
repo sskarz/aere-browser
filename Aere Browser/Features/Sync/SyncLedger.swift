@@ -332,22 +332,29 @@ nonisolated struct SyncLedger: Sendable {
             let sorted = twins.sorted { $0.name < $1.name }
             var stays = sorted[0]
             for var goes in sorted.dropFirst() {
-                let localID = goes.localID, isHere = goes.isHere, applied = goes.applied
                 keepRemark(goes.payload["note"], in: &stays, now: now)
                 goes.payload.delete(clock.stamp(after: goes.payload, now: now))
                 goes.needsUpload = true
-                if isHere, !stays.isHere {
-                    // What stands here already is the one that stays.
-                    (goes.localID, goes.isHere) = (UUID().uuidString, false)
-                    put(goes)
-                    (stays.localID, stays.isHere) = (localID, true)
-                    stays.applied = applied.mapValues { .init(stamp: .zero, value: $0.value) }
-                } else {
-                    put(goes)
-                }
+                if goes.isHere, !stays.isHere { takePlace(of: goes, &stays) } else { put(goes) }
             }
             put(stays)
         }
+        // Another device joined them already: the one that is deleted there stands here, and with it what only this device has (a saved copy).
+        let free = freeTwins()
+        for goes in records.values.sorted(by: { $0.name < $1.name }) where (goes.kind == .page || goes.kind == .mark) && goes.payload.isDeleted && goes.isHere && !goes.payload.needsNewerAere {
+            guard let kind = goes.kind, let key = twinKey(goes), let name = free[kind]?[key], var stays = records[name], !stays.isHere else { continue }
+            takePlace(of: goes, &stays)
+            put(stays)
+        }
+    }
+
+    /// What stands here already is the one that stays.
+    private mutating func takePlace(of old: SyncRecord, _ stays: inout SyncRecord) {
+        var goes = old
+        (goes.localID, goes.isHere) = (UUID().uuidString, false)
+        put(goes)
+        (stays.localID, stays.isHere) = (old.localID, true)
+        stays.applied = old.applied.mapValues { .init(stamp: .zero, value: $0.value) }
     }
 
     /// Two remarks on the same words: neither is lost.
@@ -730,6 +737,16 @@ nonisolated struct SyncLedger: Sendable {
             }
             put(record)
         }
+    }
+
+    /// What came in couldn't be written down (the disk is full). `entity`: how it still is here, nil when it isn't. That is nothing the person did, and
+    /// the next plan tries again.
+    mutating func notWritten(_ kind: SyncKind, id: String, stillAs entity: SyncEntity?) {
+        guard var record = record(kind, id: id) else { return }
+        record.isHere = entity != nil
+        record.applied = entity?.fields.mapValues { .init(stamp: .zero, value: $0) } ?? [:]
+        if kind == .note, entity != nil, let text = record.payload.fields[SyncShelf.countField] { record.applied[Self.seenField] = .init(stamp: text.stamp, value: nil) }
+        put(record)
     }
 
     /// (#2412) This Mac lost what it had for a field (the file of the tabs' names can't be read): that isn't the person taking it

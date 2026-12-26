@@ -31,6 +31,12 @@ nonisolated final class AereStore: @unchecked Sendable {
     /// (Sync) How often the Reading List, highlights and notes changed here: `SyncMacShelf` reads them again when it moved on.
     private let shelfChanges = OSAllocatedUnfairLock(initialState: 0)
     var shelfRevision: Int { shelfChanges.withLock { $0 } }
+    /// (Sync) What another device sent and couldn't be written, by record name with this Mac's id, and other versions of notes.
+    struct ShelfFailures: Sendable {
+        var names: Set<String> = []
+        var notes: [ShelfNote] = []
+    }
+    let shelfFailures = OSAllocatedUnfairLock(initialState: ShelfFailures())
     /// Posted on the main thread when `shelfRevision` went up.
     static let shelfDidChange = Notification.Name("AereStoreShelfDidChange")
 
@@ -977,7 +983,8 @@ nonisolated final class AereStore: @unchecked Sendable {
 
     /// Internal (not private) so feature areas can keep their store methods in `AereStore+<Area>.swift` files.
     /// `changesShelf`: what was kept in the Reading List, highlights or notes is another now, and sync has to hear of it.
-    func write(_ label: StaticString, changesShelf: Bool = false, _ body: @escaping @Sendable (SQLiteConnection) throws -> Void) {
+    /// `onFailure`: on the database's queue, before anything that was written later.
+    func write(_ label: StaticString, changesShelf: Bool = false, onFailure: (@Sendable () -> Void)? = nil, _ body: @escaping @Sendable (SQLiteConnection) throws -> Void) {
         // (After it is in the queue: whoever reads the new number and then asks the database gets the new things.)
         defer { if changesShelf { shelfChanged() } }
         queue.async { [self] in
@@ -986,11 +993,12 @@ nonisolated final class AereStore: @unchecked Sendable {
                 try body(db)
             } catch {
                 Self.log.error("store write \(label, privacy: .public) failed: \(String(describing: error), privacy: .public)")
+                onFailure?()
             }
         }
     }
 
-    private func shelfChanged() {
+    func shelfChanged() {
         shelfChanges.withLock { $0 += 1 }
         DispatchQueue.main.async { [self] in NotificationCenter.default.post(name: Self.shelfDidChange, object: self) }
     }
@@ -2080,13 +2088,14 @@ nonisolated final class AereStore: @unchecked Sendable {
 
     /// Deletes every archived row older than `cutoff` and, for archived Easels, their `easels` documents (only rows of
     /// `kind = 'easel'`: an Easel still in the sidebar has no archive row). Returns the expired Easels so the caller
-    /// can remove their picture folders. (Sync) A note that sync brought (`space_id` is null) stays, and while sync is on every
-    /// note does: one put away here must not go from the person's other devices because a month went by.
+    /// can remove their picture folders. (Sync) A note that sync brought (`space_id` is null) stays, and so does every
+    /// note while sync is on, and one that synced before, or turning sync on again would take it from the person's other devices:
+    /// not because a month went by.
     func expireArchive(before cutoff: Date) async -> [ExpiredEasel] {
         await read([]) { db in
             var easels: [ExpiredEasel] = []
             let isSyncing = try db.scalarInt("SELECT COUNT(*) FROM sync_state WHERE key = 'on' AND value = ?", [.blob(Data("1".utf8))]) > 0
-            let stays = isSyncing ? "kind = 'note'" : "kind = 'note' AND space_id IS NULL"
+            let stays = isSyncing ? "kind = 'note'" : "kind = 'note' AND (space_id IS NULL OR EXISTS(SELECT 1 FROM sync_records r WHERE r.is_here = 1 AND r.local_id = archived_tabs.id AND r.name LIKE 'note.%'))"
             try db.transaction {
                 // (M14) An archived note's text goes with its archive row (the index follows by trigger).
                 try db.run("""

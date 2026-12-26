@@ -51,6 +51,8 @@ public struct PhoneMac: Codable, Equatable, Identifiable, Sendable {
     var unstarted: [String: PhoneLink.Start]?
     /// What was refused in each chat and waits here instead, or was taken away here (`PhoneLink.inVainHere`).
     var inVain: [String: Set<Int>]?
+    /// (`PhoneLink.saidAgain`)
+    var saidAgain: [String: [String]]?
 
     public init(id: UUID = UUID(), name: String, host: String, route: RemoteOwnKeyRoute? = nil, direct: RemoteDirectRoute? = nil, kind: RemoteMachineKind? = nil,
                 projects: [RemoteProject] = [], seen: Date? = nil) {

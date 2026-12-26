@@ -105,7 +105,7 @@ final class AgentPaneDrafts {
     /// waiting for its agent to be signed in.
     static func somethingIsUnsent(controllers: [AgentPaneController], remote: [RemoteChatView]) -> Bool {
         // (A closed chat's words don't hold an update up for good.)
-        if closed.values.contains(where: { -$0.at.timeIntervalSinceNow < 24 * 3600 }) || ProjectSpaces.allChats.contains(where: { $0.unsentDraft != nil || !$0.attachments.pending.isEmpty || !$0.unsentFromAfar.isEmpty }) { return true }
+        if closed.values.contains(where: { -$0.at.timeIntervalSinceNow < 24 * 3600 }) || ProjectSpaces.allChats.contains(where: { $0.unsentDraft != nil || !$0.attachments.pending.isEmpty || $0.holdsUnsentFromAfar }) { return true }
         return controllers.contains(where: \.keepsUnsentWords) || remote.contains(where: \.keepsUnsentWords)
     }
 

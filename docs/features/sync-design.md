@@ -56,7 +56,8 @@ They go with the switch "Spaces, tabs, Reading List and notes". On an iPhone the
 - **Put It Back brings the notes of a deleted Space too** (`deletedTogether`): the device that deleted it is the only one that knows which were in it, so it goes by the time.
 - **A profile that is deleted on one Mac stays on the others, but its notes, highlights and Reading List go** with it everywhere.
 - **A note from another device is in the Library ▸ Notes**, in no Space, until it is opened: then it is in Today like any other. Changes to it are shown in the sidebar and in an editor that is open.
-- **Notes don't expire while sync is on** (`AereStore.expireArchive`). A note that was put away on one Mac would otherwise go from every device after 30 days. Turning sync off keeps those that are there.
+- **Notes don't expire while sync is on** (`AereStore.expireArchive`). A note that was put away on one Mac would otherwise go from every device after 30 days. Turning sync off keeps those that are there, and those that synced never expire: turning it on again would otherwise delete them everywhere.
+- **What came in and couldn't be written down** (a full disk) counts as not here (`AereStore.shelfFailures`, `SyncLedger.notWritten`): it is tried again, and never taken for something the person deleted.
 - **They are in the database, not in memory** (`SyncMacShelf`), so they are read when `AereStore.shelfRevision` went up. Until that is done, `SyncLedger.unread` keeps sync from saying anything about them or changing them: what was just written
   can't be taken for deleted or be written over.
 

@@ -205,6 +205,15 @@ final class PhoneSignInTests: XCTestCase {
             mac[\.signIns] = []
             mac.send(projects([]))
             await wait("said again") { self.messages(mac) == ["Fix it", "Fix it"] && link.outgoing.isEmpty }
+            // (2026-12-26) It stood there twice for good.
+            let next = [RemoteEntry(id: 4, kind: "user", text: "Fix it"), RemoteEntry(id: 5, kind: "agent", text: "Done.")]
+            mac.send(.chat(talk(earlier + left + next)))
+            await wait("answered") { self.shown(link) == ["Hello", "Hi.", "Fix it", "Done."] }
+            let kept = try JSONDecoder().decode(PhoneMac.self, from: JSONEncoder().encode(link.kept)), again = PhoneLink(kept, world: mac.world(InMemoryPhoneKeys()))
+            XCTAssertEqual(again.entries(of: talk(earlier + left + next)).map(\.text), ["Hello", "Hi.", "Fix it", "Done."], "nor the next time")
+            // What had an answer stays, and so does the last one.
+            let more = next + [RemoteEntry(id: 6, kind: "user", text: "Fix it")]
+            XCTAssertEqual(again.entries(of: talk(earlier + more)).map(\.text), ["Hello", "Hi.", "Fix it", "Done.", "Fix it"])
             link.sleep()
         }
     }

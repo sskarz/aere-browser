@@ -278,6 +278,7 @@ final class SyncCenter {
     private func entities() -> [SyncEntity] {
         let isShelfCurrent = shelf.isCurrent
         ledger.unread = isShelfCurrent ? [] : SyncShelf.kinds
+        for failure in shelf.takeFailures() { ledger.notWritten(failure.kind, id: failure.id, stillAs: failure.stillAs) }
         return workspace.syncEntities() + SyncChoices.entities(settings, workspace.airTraffic) + (isShelfCurrent ? shelf.entities : [])
     }
 
@@ -296,7 +297,8 @@ final class SyncCenter {
     func readShelf() async {
         await shelf.read()
         guard isOn, shelf.isCurrent else { return }
-        if isUpToDate { return carryOut() }
+        // (What couldn't be written is tried again when iCloud is asked the next time, not at once.)
+        if isUpToDate, !shelf.hasFailures { return carryOut() }
         noteChanges()
         transport.changesAreWaiting()
     }
@@ -429,6 +431,7 @@ final class SyncCenter {
 
     private func applyPlan() {
         ledger.settle(now: now())
+        shelf.keepAgain()
         let plan = ledger.plan(parts)
         guard !plan.isEmpty else { return save() }
         let notices = notices(for: plan)

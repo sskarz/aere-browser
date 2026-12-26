@@ -221,4 +221,65 @@ import Testing
         #expect(SharedSpaceText.cut("\u{E9}\u{E9}", 5, bytes: 3) == "\u{E9}")
         #expect(SyncShelf.together("a", "b") == "a\nb" && SyncShelf.together("a\nb", "b") == "a\nb" && SyncShelf.together("b", "a\nb") == "a\nb")
     }
+
+    /// Bug class: the device whose page was the one to go lost what only it had with it (a Mac's saved copy goes by the page's id).
+    @Test(arguments: 0..<6) func aPageThatWasJoinedElsewhereKeepsItsIdHere(_: Int) async throws {
+        let (a, b, _) = await two()
+        func add(_ d: Device) throws -> UUID {
+            d.browser.changeShelf { _ = $0.readLater(Self.page, title: "Paper", excerpt: "", profile: d.browser.sidebar.space.profile) }
+            return try #require(d.browser.shelf.pages.first?.id)
+        }
+        let here = try add(a), there = try add(b)
+        await a.sync()
+        a.transport.isOffline = true
+        for _ in 0..<2 { await b.sync() }
+        a.transport.isOffline = false
+        for _ in 0..<3 { await a.sync(); await b.sync() }
+        #expect(a.browser.shelf.pages.map(\.id) == [here] && b.browser.shelf.pages.map(\.id) == [there])
+        #expect(a.browser.sync.waiting == 0 && b.browser.sync.waiting == 0)
+        a.browser.changeShelf { $0.setRead(true, here) }
+        await a.sync()
+        await b.sync()
+        #expect(b.browser.shelf.pages.first?.read != nil)
+        b.browser.changeShelf { $0.remove([there]) }
+        await b.sync()
+        await a.sync()
+        #expect(a.browser.shelf.pages.isEmpty)
+    }
+
+    /// Bug class (the Mac): what came in and couldn't be written, on a full disk, was taken for something the person deleted.
+    @Test func whatCouldNotBeWrittenIsNotDeleted() throws {
+        let now = Date(), home = UUID(), id = UUID(), parts = Set(SyncPart.allCases)
+        let profile = SyncEntity(kind: .profile, id: home.uuidString, fields: ["name": "Home"], list: "profile")
+        func entity(_ text: String) -> SyncEntity { ShelfNote(id: id, profile: home, body: note(text), made: now, changed: now).entity }
+        var there = SyncLedger(mac: "THERE"), here = SyncLedger(mac: "HERE")
+        func bring(_ text: String, at time: Date) {
+            there.observe([profile, entity(text)], parts: parts, now: time)
+            for r in there.records.values { here.merge(name: r.name, payload: r.payload, server: Data("1".utf8)) }
+        }
+        bring("Plan", at: now)
+        // It wasn't there before.
+        here.didApply([profile, entity("Plan")], parts: parts)
+        here.notWritten(.note, id: id.uuidString, stillAs: nil)
+        here.observe([profile], parts: parts, now: now + 1)
+        #expect(here.records.values.allSatisfy { $0.isAlive && !$0.needsUpload })
+        #expect(here.plan(parts).puts.contains { $0.kind == .note })
+        here.didApply([profile, entity("Plan")], parts: parts)
+        #expect(here.plan(parts).isEmpty)
+        // An older one is still there: it isn't sent as something new.
+        bring("Plan B", at: now + 2)
+        here.didApply([profile, entity("Plan B")], parts: parts)
+        here.notWritten(.note, id: id.uuidString, stillAs: entity("Plan"))
+        here.observe([profile, entity("Plan")], parts: parts, now: now + 3)
+        #expect(here.records.values.allSatisfy { !$0.needsUpload } && here.takeSpared().isEmpty)
+        #expect(here.plan(parts).puts.compactMap(ShelfNote.init).map(\.title) == ["Plan B"])
+        // Deleted there, and it couldn't be deleted here.
+        here.didApply([profile, entity("Plan B")], parts: parts)
+        there.observe([profile], parts: parts, now: now + 4)
+        for r in there.records.values { here.merge(name: r.name, payload: r.payload, server: Data("2".utf8)) }
+        here.didApply([profile], parts: parts)
+        here.notWritten(.note, id: id.uuidString, stillAs: entity("Plan B"))
+        here.observe([profile, entity("Plan B")], parts: parts, now: now + 5)
+        #expect(here.plan(parts).removals.map(\.id) == [id.uuidString])
+    }
 }
