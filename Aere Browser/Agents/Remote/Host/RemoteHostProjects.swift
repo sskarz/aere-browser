@@ -71,7 +71,7 @@ enum RemoteHostProjects {
     private static var looks = 0
 
     /// On a thread of its own: one that waits for macOS' question must not hold up others.
-    nonisolated private static func offMain<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+    nonisolated static func offMain<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
         await withCheckedContinuation { continuation in
             Thread.detachNewThread { continuation.resume(returning: work()) }
         }
@@ -83,17 +83,17 @@ enum RemoteHostProjects {
 
     // MARK: Projects
 
-    /// A phone makes one, in a folder it is shown, and changes what `RemoteHostProjectSettings` does. The rest is done at this Mac.
+    /// A phone makes, deletes and changes them, and names only folders it is shown. The rest is done at this Mac.
     static func changeFromPhone(_ change: RemoteProjectChange) async -> String? {
-        guard case .add(let folder, _, _, _, _) = change else {
-            return switch change {
-            case .rename, .mute, .archive, .instruct, .model: await self.change(change)
-            default: RemotePhoneLimits.onlyOnTheMac
-            }
+        let folder: String
+        switch change {
+        case .add(let path, _, _, _, _), .folder(_, let path, .add): folder = path
+        case .rename, .remove, .mute, .archive, .unarchive, .icon, .newCoordinator, .folder, .part, .disallow, .instruct, .model: return await self.change(change)
+        case .makeFolder, .lookForAgents: return RemotePhoneLimits.onlyOnTheMac
         }
         let typed = folder.trimmingCharacters(in: .whitespacesAndNewlines), home = home, recent = recentFolders()
         let isOffered = await offMain { typed.isEmpty || RemoteFolderLook.isOffered(typed, home: home, recent: recent) }
-        guard isOffered else { return "Make a project in that folder on the Mac itself." }
+        guard isOffered else { return "Pick that folder on the Mac itself." }
         return await self.change(change)
     }
 
@@ -114,7 +114,7 @@ enum RemoteHostProjects {
         case .makeFolder(let path):
             let home = home
             return await offMain { RemoteFolderLook.make(path, home: home) }
-        case .mute, .archive, .instruct, .model: return await RemoteHostProjectSettings.change(change)
+        case .mute, .archive, .unarchive, .icon, .newCoordinator, .folder, .part, .disallow, .instruct, .model: return await RemoteHostProjectSettings.change(change)
         case .lookForAgents:
             await lookForAgents()
             Task { await RemoteHostOptions.askAgents() }

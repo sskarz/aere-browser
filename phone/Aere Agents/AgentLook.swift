@@ -39,6 +39,13 @@ struct ProjectMark: View {
         return UIImage(data: data)
     }
 
+    /// The Mac's stamps, in its order, and its colors.
+    static let shapes = ["star", "rocket", "leaf", "bolt", "heart", "flag", "book", "pencil", "flask", "globe", "moon", "spiral"]
+    static let colors = ["red", "blue", "moss", "ochre", "plum", "ink"]
+
+    /// Which stamp it is, in which color. Nil: a picture.
+    var picked: (shape: String, color: String)? { stamp.count == 3 && stamp[0] == "stamp" ? (stamp[1], stamp[2]) : nil }
+
     private var symbol: String {
         let symbols = ["star": "star.fill", "rocket": "paperplane.fill", "leaf": "leaf.fill", "bolt": "bolt.fill", "heart": "heart.fill", "flag": "flag.fill",
                        "book": "book.fill", "pencil": "pencil", "flask": "flask.fill", "globe": "globe", "moon": "moon.fill", "spiral": "hurricane"]

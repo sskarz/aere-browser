@@ -37,7 +37,7 @@ nonisolated public struct RemoteArtifact: Codable, Equatable, Sendable {
         case here
         /// The person deleted it. It may come back: there is an Undo.
         case gone
-        /// This chat names no such artifact, or it has no such file.
+        /// This chat or project has no such artifact, or that has no such file.
         case missing
         /// The chat is only being opened there: ask again.
         case later
@@ -73,8 +73,73 @@ nonisolated public struct RemoteArtifact: Codable, Equatable, Sendable {
     /// A small one of it, once that Mac has drawn it.
     public var picture: Data?
     public var part: Part?
+    /// Those that are kept, the newest first. Nil: an Aere from before `RemoteProjects.listsArtifacts`.
+    public var versions: [RemoteArtifactVersion]?
 
     public init(_ state: State) { self.state = state }
+}
+
+nonisolated public struct RemoteArtifactVersion: Codable, Equatable, Sendable, Identifiable {
+    public var version: Int
+    /// "t3", "coordinator", "chat" or "you".
+    public var by: String
+    /// What is new in it. "": the agent didn't say.
+    public var note: String
+    public var made: Date
+    /// As in `RemoteArtifact`.
+    public var view: String
+    public var file: String
+    public var id: Int { version }
+
+    public init(version: Int, by: String, note: String = "", made: Date, view: String, file: String) {
+        self.version = version
+        self.by = by
+        self.note = note
+        self.made = made
+        self.view = view
+        self.file = file
+    }
+}
+
+nonisolated public enum RemoteArtifactEdit: Codable, Equatable, Sendable {
+    case rename(String)
+    /// For good, with its versions.
+    case delete
+    /// Copied forward as a new version.
+    case makeLatest(version: Int)
+    /// Another one with its newest version. Only where `RemoteProjects.setsUpProjects` is said.
+    case duplicate
+}
+
+/// One of a list (`RemoteEvent.artifacts`).
+nonisolated public struct RemoteArtifactItem: Codable, Equatable, Sendable, Identifiable {
+    public var id: UUID
+    /// "a4" is 4.
+    public var number: Int
+    public var title: String
+    /// "page", "doc", "diagram" or "image".
+    public var kind: String
+    /// The newest.
+    public var version: Int
+    /// "t3", "coordinator" or "chat", also one that was deleted since.
+    public var by: String
+    /// The chat that made it. It may not be there any more.
+    public var chat: UUID
+    public var changed: Date
+    /// Another one whenever its small picture is. 0: there is none yet.
+    public var picture: Int
+
+    public init(id: UUID, number: Int, title: String, kind: String, version: Int = 1, by: String, chat: UUID, changed: Date, picture: Int = 0) {
+        self.id = id
+        self.number = number
+        self.title = title
+        self.kind = kind
+        self.version = version
+        self.by = by
+        self.chat = chat
+        self.changed = changed
+        self.picture = picture
+    }
 }
 
 /// What agents make is untrusted. These rules hold for every view of it, on the Mac and on a phone: only its own files and a few libraries, and

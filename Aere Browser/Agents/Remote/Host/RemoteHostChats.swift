@@ -32,7 +32,12 @@ enum RemoteHostChats {
                 return thread
             }, threadModels: threadModels(in: project.id), isMuted: ProjectSpaces.isMuted(project.id) ? true : nil)
         }, opensPorts: true, agents: RemoteHostProjects.agents ?? [], looksForAgents: RemoteHostProjects.agents == nil ? true : nil,
-           about: RemoteDirectCenter.shared.about, chats: plain(), takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true, startsThreads: true, makesProjects: true, changesProjects: true, showsArtifacts: true)
+           about: RemoteDirectCenter.shared.about, chats: plain(), takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true, startsThreads: true, makesProjects: true, changesProjects: true, showsArtifacts: true, listsArtifacts: true, setsUpProjects: true,
+           archived: archived())
+    }
+
+    private static func archived() -> [RemoteProject] {
+        (AereAppController.shared.workspace?.visibleProfiles ?? []).flatMap { AereProjects.list(profileID: $0.id, archived: true) }.map { RemoteProject(id: $0.id, name: $0.name, icon: RemoteOut.icon($0.icon)) }
     }
 
     /// As the New thread card here would start one with each agent that is ready.

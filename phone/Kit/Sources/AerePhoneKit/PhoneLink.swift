@@ -193,6 +193,10 @@ public final class PhoneLink: Identifiable {
     private var takesEdits = false
     /// That Mac lets its projects be renamed, muted, archived and set up from here.
     private var changesProjects = false
+    /// That Mac lets a phone do the rest of what is done with a project there: its folders, tools, icon and memory, and delete it.
+    public private(set) var setsUpProjects = false
+    /// How those whose settings were asked for are set up, as that Mac said last.
+    public private(set) var setups: [UUID: RemoteProjectSettings] = [:]
     /// Done here to a project, and not in that Mac's list yet, by project.
     private var projectEdits: [UUID: [ProjectEdit]] = [:]
     private struct ProjectEdit {
@@ -200,7 +204,20 @@ public final class PhoneLink: Identifiable {
         let number: Int
     }
     /// What is done with a project in a list.
-    public enum ProjectChange: Equatable, Sendable { case rename(String), mute(Bool), archive }
+    public enum ProjectChange: Equatable, Sendable {
+        case rename(String), mute(Bool), archive
+        /// (From here on only where `setsUpProjects` is true)
+        case icon(String), delete
+        /// Its coordinator's chat, `chat`, goes and it starts over.
+        case newCoordinator(chat: UUID)
+        /// The same thing done again: only the last one counts.
+        func isSameKind(as other: ProjectChange) -> Bool {
+            switch (self, other) {
+            case (.rename, .rename), (.mute, .mute), (.archive, .archive), (.icon, .icon), (.delete, .delete), (.newCoordinator, .newCoordinator): true
+            default: false
+            }
+        }
+    }
     /// Done here to a thread or chat, and not in that Mac's list yet, by chat.
     private var edits: [UUID: [Edit]] = [:]
     private struct Edit {
@@ -209,6 +226,8 @@ public final class PhoneLink: Identifiable {
         var isName: Bool { if case .rename = what { true } else { false } }
     }
     @ObservationIgnored private var editCount = 0
+    /// Of artifacts, on their way.
+    private var artifactEdits: [(artifact: UUID, what: RemoteArtifactEdit, number: Int)] = []
     /// That Mac lets a phone open what its agents made.
     public private(set) var showsArtifacts = false
     @ObservationIgnored public private(set) lazy var artifacts = PhoneArtifacts(self)
@@ -223,6 +242,7 @@ public final class PhoneLink: Identifiable {
     @ObservationIgnored var sentNotes: [UUID: String] = [:]
     /// Being deleted.
     var goingNotes: Set<PhoneNotePlace> = []
+    private var leavingArchive: Set<UUID> = []
     /// Pages on screen that show them.
     @ObservationIgnored var notePages = 0
     @ObservationIgnored var readings: [String: CheckedContinuation<PhoneNoteText, Never>] = [:]
@@ -753,6 +773,10 @@ public final class PhoneLink: Identifiable {
             takesEdits = new.takesEdits ?? false
             forgetEditsThatAreThere()
             changesProjects = new.changesProjects ?? false
+            setsUpProjects = new.setsUpProjects ?? false
+            // (Said when it changed.)
+            mac.archived = setsUpProjects ? new.archived ?? mac.archived : nil
+            if setups.keys.contains(where: { id in !mac.projects.contains { $0.id == id } }) { setups = setups.filter { id, _ in mac.projects.contains { $0.id == id } } }
             forgetProjectEditsThatAreThere()
             mac.takesFiles = new.takesFiles
             mac.startsThreads = new.startsThreads
@@ -761,6 +785,7 @@ public final class PhoneLink: Identifiable {
             looksForAgents = new.looksForAgents ?? false
             if showsMedia != (new.showsMedia == true) { showsMedia = new.showsMedia == true }
             if showsArtifacts != (new.showsArtifacts == true) { showsArtifacts = new.showsArtifacts == true }
+            mac.artifacts = new.listsArtifacts == true ? (mac.artifacts ?? [:]).filter { UUID(uuidString: $0.key).map(isList) ?? false } : nil
             mac.options = new.takesPicks == true ? mac.options ?? [:] : nil
             mac.usage = new.saysUsage == true ? mac.usage ?? [:] : nil
             // The page was opened before that Mac said that it can.
@@ -823,12 +848,19 @@ public final class PhoneLink: Identifiable {
         case .notes(let new): notes = new
         case .note(let id, let text): readings.removeValue(forKey: id)?.resume(returning: text.map(PhoneNoteText.text) ?? .gone)
         case .folders(let id, let folders): lookings.removeValue(forKey: id)?.resume(returning: folders)
+        case .projectSetup(let project, let settings): setups[project] = settings
         case .projectSettings(let id, let settings): settingsAsks.removeValue(forKey: id)?.resume(returning: settings)
         case .media(let id, let one): mediaAsks.removeValue(forKey: id)?.answer.resume(returning: one)
         case .file(let id, let state): fileAsks.removeValue(forKey: id)?.resume(returning: state)
         case .mediaChanged(let chat): media.changed(chat)
         case .artifact(let id, let one): artifactAsks.removeValue(forKey: id)?.answer.resume(returning: one)
         case .artifactChanged(let id): artifacts.changed(id)
+        case .artifacts(let project, let items):
+            let had = mac.artifacts?[project.uuidString] ?? []
+            guard mac.artifacts != nil, mac.artifacts?[project.uuidString] != items else { return }
+            mac.artifacts?[project.uuidString] = items
+            artifacts.changed(in: project, from: had, to: items)
+            onKeep?()
         // For Macs only.
         case .port, .browse, .stopBrowsing, .browsingDone, .browsingOpen, .pong: break
         case .ended(let why): if meeting?.isLeaving == true { comeBack() } else { stop(.init(why)) }
@@ -977,9 +1009,47 @@ public final class PhoneLink: Identifiable {
         made.forEach { $0.answer.resume(returning: nil) }
     }
 
-    /// Nil: no answer, or nobody looks at that chat any more.
+    /// That Mac says what its agents made.
+    public var listsArtifacts: Bool { mac.artifacts != nil }
+    /// All that was made in a project, or in the chats outside projects (`RemoteWire.noProject`), the newest change first.
+    public func artifacts(of project: UUID) -> [RemoteArtifactItem] {
+        let all = mac.artifacts?[project.uuidString] ?? []
+        guard !artifactEdits.isEmpty else { return all }
+        return all.compactMap { item in
+            var item = item
+            for edit in artifactEdits where edit.artifact == item.id {
+                switch edit.what {
+                case .rename(let title): item.title = title
+                case .delete: return nil
+                case .makeLatest, .duplicate: break
+                }
+            }
+            return item
+        }
+    }
+    /// Shown at once. Returns why that Mac didn't do it, and it is as before then.
+    public func edit(artifact: UUID, of project: UUID, _ edit: RemoteArtifactEdit) async -> String? {
+        var what = edit
+        if case .rename(let words) = edit {
+            let name = RemoteNames.oneLine(words, limit: 80)
+            guard !name.isEmpty, name != artifacts(of: project).first(where: { $0.id == artifact })?.title else { return nil }
+            what = .rename(name)
+        }
+        editCount += 1
+        let mine = editCount
+        artifactEdits.append((artifact, what, mine))
+        let problem = await press { .artifactEdit(id: $0, project: project, artifact: artifact, what) }
+        // (That Mac's new list comes before its answer.)
+        artifactEdits.removeAll { $0.number == mine }
+        return problem
+    }
+    public func mayEditArtifacts(of project: UUID) -> Bool { isFresh && listsArtifacts && isList(project) }
+    /// It is a project here, and no chat.
+    private func isList(_ place: UUID) -> Bool { place == RemoteWire.noProject || project(place) != nil }
+
+    /// Nil: no answer, or nobody looks at that chat any more. `chat`: or the project that lists it.
     func artifact(_ one: RemoteArtifactAsk, in chat: UUID) async -> RemoteArtifact? {
-        guard isOn, isWatching(chat) else { return nil }
+        guard isOn, isWatching(chat) || isList(chat) else { return nil }
         let id = UUID().uuidString, seconds = 120 * world.second
         return await withCheckedContinuation { continuation in
             artifactAsks[id] = (chat, continuation)
@@ -1115,6 +1185,9 @@ public final class PhoneLink: Identifiable {
             case .rename(let name): .project(id: press, .rename(project: id, name: name))
             case .mute(let isMuted): .project(id: press, .mute(project: id, isMuted))
             case .archive: .project(id: press, .archive(project: id))
+            case .icon(let icon): .project(id: press, .icon(project: id, icon))
+            case .newCoordinator(let chat): .project(id: press, .newCoordinator(project: id, chat: chat))
+            case .delete: .project(id: press, .remove(project: id))
             }
         })
         if let problem {
@@ -1140,7 +1213,9 @@ public final class PhoneLink: Identifiable {
             switch edit.what {
             case .rename(let name): project.name = name
             case .mute(let isMuted): project.isMuted = isMuted ? true : nil
-            case .archive: return nil
+            case .icon(let icon): project.icon = icon
+            case .newCoordinator(let chat): if project.coordinator?.id == chat { project.coordinator = nil }
+            case .archive, .delete: return nil
             }
         }
         return project
@@ -1151,10 +1226,12 @@ public final class PhoneLink: Identifiable {
             let there = mac.projects.first { $0.id == id }
             // Only the last of each kind counts: muted and heard again, the list from before says the same.
             forgetEdits(ofProject: id) { edit in
-                switch edit.what {
-                case .rename: if case .rename(let name)? = all.last(where: { if case .rename = $0.what { true } else { false } })?.what { there?.name == name } else { false }
-                case .mute: if case .mute(let isMuted)? = all.last(where: { if case .mute = $0.what { true } else { false } })?.what { (there?.isMuted == true) == isMuted } else { false }
-                case .archive: there == nil
+                switch all.last(where: { $0.what.isSameKind(as: edit.what) })?.what ?? edit.what {
+                case .rename(let name): there?.name == name
+                case .mute(let isMuted): (there?.isMuted == true) == isMuted
+                case .icon(let icon): there?.icon == icon
+                case .newCoordinator(let chat): there?.coordinator?.id != chat
+                case .archive, .delete: there == nil
                 }
             }
         }
@@ -1177,6 +1254,32 @@ public final class PhoneLink: Identifiable {
     /// `before`: what was there when it was opened here.
     public func instruct(_ project: UUID, _ text: String, before: String) async -> String? {
         await press { .project(id: $0, .instruct(project: project, text, before: before)) }
+    }
+
+    /// One of its folders. `path`: with `.add`, one that Mac shows (`folders`).
+    public func change(folder path: String, of project: UUID, _ change: RemoteFolderChange) async -> String? { await press { .project(id: $0, .folder(project: project, path: path, change)) } }
+
+    public func change(part: String, of project: UUID, _ change: RemotePartChange) async -> String? { await press { .project(id: $0, .part(project: project, part: part, change)) } }
+
+    public func disallow(_ rule: String, in project: UUID) async -> String? { await press { .project(id: $0, .disallow(project: project, rule: rule)) } }
+
+    // MARK: Archived projects
+
+    /// Those that aren't in its list now. Without one that was brought back or deleted a moment ago.
+    public var archived: [RemoteProject] {
+        (mac.archived ?? []).filter { !leavingArchive.contains($0.id) }
+    }
+    public var mayChangeArchived: Bool { isFresh && setsUpProjects }
+
+    /// Back into the list, or gone for good. Returns why that Mac didn't do it.
+    public func change(archived id: UUID, deletes: Bool) async -> String? {
+        leavingArchive.insert(id)
+        defer { leavingArchive.remove(id) }
+        if let problem = await press({ .project(id: $0, deletes ? .remove(project: id) : .unarchive(project: id)) }) { return problem }
+        // (The list says so a moment later.)
+        let end = Date().addingTimeInterval(5 * world.second)
+        while mac.archived?.contains(where: { $0.id == id }) == true, Date() < end { try? await Task.sleep(for: .seconds(0.05 * world.second)) }
+        return nil
     }
 
     public func pick(model value: String, for option: String, in project: UUID) async -> String? {

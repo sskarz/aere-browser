@@ -64,6 +64,9 @@ struct Sidebar: View {
                 } else {
                     place(.projects)
                     place(.needs)
+                    if links.contains(where: \.listsArtifacts) {
+                        SideRow(title: "Artifacts", isShown: app.isWide && showsArtifacts) { PenMark(.file, side: 21) } end: {} action: { app.showArtifacts() }
+                    }
                     if let link = links.first(where: \.saysUsage) {
                         SideRow(title: "Usage", isShown: app.isWide && showsUsage) { PenMark(.meter, side: 21) } end: {} action: { app.show([.usage(mac: link.id)]) }
                     }
@@ -147,6 +150,8 @@ struct Sidebar: View {
 
     /// Over a chat too: only its own row is marked then.
     private var showsUsage: Bool { if case .usage? = app.path.last { true } else { false } }
+
+    private var showsArtifacts: Bool { if case .artifacts? = app.path.first { !showsUsage } else { false } }
 
     /// A tab, which has no other name here.
     private func place(_ tab: Tab) -> some View {

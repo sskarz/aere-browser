@@ -2,8 +2,9 @@
 //  RemoteHostNotes.swift
 //  Aere Browser
 //
-//  (iPhone, 2026-12-25) The notes that agents here keep across chats outside projects (`ChatMemory`), for a phone: it reads them, writes,
-//  deletes and puts back. The same as in Settings ▸ AI Agents here, with the store's own rules, and signed as the person's.
+//  (iPhone, 2026-12-25) The notes that agents here keep across chats outside projects (`ChatMemory`), and those of each project, for a
+//  phone: it reads them, writes, deletes and puts back. The same as in Settings ▸ AI Agents and a project's Context tab here, with the
+//  store's own rules, and signed as the person's.
 //
 
 import AereAgentKit
@@ -23,18 +24,20 @@ enum RemoteHostNotes {
     static func all() -> RemoteNotes {
         let owners = owners
         return RemoteNotes(isOn: AereSettings.shared.agentsRemember, groups: owners.map { owner in
-            RemoteNotes.Group(id: owner.id, name: owners.count > 1 ? owner.name : nil, notes: ProjectMemoryTool.items(for: owner.id).filter { !$0.isIndex }.map {
-                RemoteNote(file: $0.file, name: $0.name, line: $0.detail, by: $0.who, changed: $0.changed)
-            })
-        })
+            RemoteNotes.Group(id: owner.id, name: owners.count > 1 ? owner.name : nil, notes: notes(of: owner.id))
+        }, projects: AereProjects.allOpen().map { RemoteNotes.Group(id: $0.id, notes: notes(of: $0.id)) })
     }
 
-    /// The note `file` of `owner`, a profile here. Never a project's, the index, or a file elsewhere.
+    private static func notes(of owner: UUID) -> [RemoteNote] {
+        ProjectMemoryTool.items(for: owner).filter { !$0.isIndex }.map { RemoteNote(file: $0.file, name: $0.name, line: $0.detail, by: $0.who, changed: $0.changed, isRule: $0.isRule ? true : nil) }
+    }
+
+    /// The note `file` of `owner`, a profile or a project here. Never the index, or a file elsewhere.
     private static func find(_ file: String, of owner: UUID) -> (root: URL, note: ProjectMemoryStore.Note, text: String)? {
         guard let root = root(of: owner), isNote(file), let found = ProjectMemoryStore.note(file, in: root) else { return nil }
         return (root, found.note, found.text)
     }
-    private static func root(of owner: UUID) -> URL? { owners.contains { $0.id == owner } ? ProjectMemoryTool.folder(for: owner) : nil }
+    private static func root(of owner: UUID) -> URL? { owners.contains { $0.id == owner } || RemoteHostChats.isOpen(owner) ? ProjectMemoryTool.folder(for: owner) : nil }
     private static func isNote(_ file: String) -> Bool {
         ProjectMemoryStore.isValidFileName(file) && file.lowercased() != ProjectMemoryStore.indexName.lowercased()
     }
@@ -64,7 +67,7 @@ enum RemoteHostNotes {
     }
 
     private static func save(_ name: String, _ text: String, as file: String?, of owner: UUID, was: String?) -> String? {
-        guard let root = root(of: owner) else { return "That profile isn\u{2019}t there any more." }
+        guard let root = root(of: owner) else { return "What it belongs to isn\u{2019}t open on that Mac any more." }
         // Only a name is a note too ("Kelvin, never Celsius"): it is what the note says.
         let written = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let text = written.isEmpty ? name.trimmingCharacters(in: .whitespacesAndNewlines) : written

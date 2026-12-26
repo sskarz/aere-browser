@@ -69,6 +69,8 @@ struct RootView: View {
                     switch sheet {
                     case .setUp: SetUpScreen()
                     case .macs: MacsScreen()
+                    case .memory(let mac, let project): if let link = app.shown[mac] { MemorySheet(link: link, project: project) }
+                    case .folder(let mac, let project): if let link = app.shown[mac] { FolderSheet(link: link, project: project) }
                     }
                 }
                 .fontDesign(.rounded)

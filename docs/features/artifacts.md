@@ -74,15 +74,15 @@ Offered to every Agent pane chat: `create_artifact`, `update_artifact`, `edit_ar
 
 ## On the iPhone
 
-A card in a chat on Aere Agents opens the artifact too ([the app](iphone-app.md)). The page and its files stay on the Mac.
+A project's artifacts stand above its threads in Aere Agents ([the app](iphone-app.md)), all of them on the page "Artifacts" in its sidebar, and a card in a chat opens its own. The pages and their files stay on the Mac.
 
-- **What a phone gets** (`RemoteHostArtifacts`): the artifacts that a card in a chat it looks at names, and each file as the view on the Mac gets it (`ArtifactSchemeHandler.served`), in parts of 256 KB. It changes and deletes none. A Mac says that it can (`RemoteProjects.showsArtifacts`); with an older one the card is only its words.
+- **What a phone gets** (`RemoteHostArtifacts`): those of each open project and of the chats outside projects (`RemoteEvent.artifacts`: names, makers, small pictures), and each file as the view on the Mac gets it (`ArtifactSchemeHandler.served`), in parts of 256 KB. It renames, duplicates and deletes them and makes an older version the newest (`RemoteArtifactEdit`). A Mac says what it can (`RemoteProjects.showsArtifacts`, `listsArtifacts`); with an older one the lists aren't there, or the card is only its words.
 - **It follows the Mac** (`RemoteEvent.artifactChanged`): a rename, a new version and a delete with its Undo show at once. A new version is made ready behind the one on screen and fades in. When the line drops while a file comes, it goes on where it was.
 - **The same rules** (`ArtifactRules`, used by both apps): the scheme with one origin for each version, the Content-Security-Policy, the script that takes WebRTC away, a store that keeps nothing, no navigation, windows, downloads, camera, microphone or motion.
 - **Two differences**, because iOS has no public switches for single features: the phone's view runs in Lockdown Mode, which turns WebRTC off (and with it 3D graphics and fast scripts), and it has a proxy that goes nowhere for every site but the allowed CDNs. No file picker either: iOS would offer the camera.
 - A link asks first and names its site, without a name or password before it (`PhoneText.site`), and only after a touch: a page can press its own links.
 - **Share:** PDF, and the agent's own file (with the rules in it) when it is the only one.
-- Not on the phone: comments, older versions, the project's shelf and grid, Library.
+- Not on the phone: comments, and showing the files in Finder.
 
 ## Comments
 

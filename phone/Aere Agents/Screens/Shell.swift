@@ -121,7 +121,7 @@ struct Shell: View {
             let moves = app.isWide != isWide && app.path.contains(where: \.isThreads)
             if moves {
                 Keyboard.putAway()
-                app.searchesThreads = false
+                app.searchesPage = false
             }
             // And at once: iOS's own way of bringing a page in stops half way when the screen changes its size in it.
             var now = Transaction()
@@ -248,6 +248,7 @@ private struct PageView: View {
             case .newThread(_, let project): NewThreadScreen(link: link, project: project)
             case .chat(_, let project, let chat): ThreadScreen(link: link, project: project, chat: chat)
             case .usage(let mac): UsageScreen(mac: mac)
+            case .artifacts: ArtifactsScreen()
             case .newProject: NewProjectScreen()
             case .projectSettings(_, let project): ProjectSettingsScreen(link: link, project: project)
             case .artifact(_, let project, let chat, let artifact): ArtifactScreen(link: link, project: project, chat: chat, artifact: artifact)
@@ -259,7 +260,7 @@ private struct PageView: View {
 // MARK: - The buttons over them
 
 struct ShellAct: Identifiable, Equatable {
-    enum Kind { case side, back, macs, search, new, threads, newThread, newProject, find, pulls, share }
+    enum Kind { case side, back, macs, search, new, threads, newThread, newProject, find, pulls, share, versions }
     let id: Kind
     let icon: PenIcon
     let name: String
@@ -290,14 +291,15 @@ extension AppModel {
         case .project(let mac, let id):
             guard let threads = shown[mac]?.project(id)?.threads else { return [] }
             // The first one.
-            if threads.isEmpty { return thread(on: mac) }
+            if threads.isEmpty, shown[mac]?.artifacts(of: id).isEmpty != false { return thread(on: mac) }
             return [ShellAct(id: .threads, icon: .threads, name: "Threads", hasDot: threads.contains { $0.group == "needsYou" || $0.isUnseen == true })]
         case .usage, .newThread, .newProject, .projectSettings: return beside
-        case .artifact: return beside + (shares[page]?.isEmpty == false ? [ShellAct(id: .share, icon: .share, name: "Share")] : [])
+        case .artifacts: return [ShellAct(id: .find, icon: .search, name: "Search")]
+        case .artifact: return beside + (versions[page] == nil ? [] : [ShellAct(id: .versions, icon: .clock, name: "Versions")]) + (shares[page]?.isEmpty == false ? [ShellAct(id: .share, icon: .share, name: "Share")] : [])
         case .threads(let mac, _): return beside + [ShellAct(id: .find, icon: .search, name: "Search")] + thread(on: mac)
         case .chat(_, RemoteWire.noProject, _): return [new]
         case .chat(let mac, _, let chat):
-            let pulls = (shown[mac]?.thread(chat)?.pulls ?? []).compactMap(URL.init(string:)).filter { PhoneText.mayOpen($0) }
+            let pulls = (shown[mac]?.thread(chat)?.requests ?? []).map(\.url)
             return beside + (pulls.isEmpty ? [] : [ShellAct(id: .pulls, icon: .twig, name: "Pull Requests", links: pulls)])
         }
     }
@@ -312,8 +314,8 @@ extension AppModel {
         case .threads: if panel == nil { openThreads() } else { closePanel() }
         case .newThread: newThread()
         case .newProject: newProject()
-        case .find: searchesThreads.toggle()
-        case .pulls: break
+        case .find: searchesPage.toggle()
+        case .pulls, .versions: break
         case .share: path.last.flatMap { shares[$0]?.first }?.run()
         }
     }
@@ -444,6 +446,8 @@ private struct PillButton: View {
         Group {
             if act.id == .pulls {
                 Menu { ForEach(act.links, id: \.self) { url in Link("#\(url.lastPathComponent)", destination: url) } } label: { mark }
+            } else if act.id == .versions {
+                Menu { app.path.last.flatMap { app.versions[$0] } } label: { mark }
             } else if act.id == .share, let ways = app.path.last.flatMap({ app.shares[$0] }), ways.count > 1 {
                 Menu { ForEach(ways) { way in Button(way.name) { way.run() } } } label: { mark }
             } else { Button { app.press(act.id) } label: { mark } }

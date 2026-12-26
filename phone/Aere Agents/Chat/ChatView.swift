@@ -197,6 +197,7 @@ struct ChatView: View {
         .background { PaperDots().ignoresSafeArea() }
         .onPaper()
         .environment(\.mediaHeights, heights)
+        .modifier(KnowsRefs(link: link, project: project))
         .onAppear { heights.changed = keepPlace }
         .watching(chat, on: link)
         .onChange(of: shown?.state.isUnseen, initial: true) { if let chat { link.saySeen(chat) } }

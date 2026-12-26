@@ -1870,7 +1870,25 @@ extension AgentPaneE2ETests {
         let sure = await change("c1e", .save(owner: owner, file: note.file, name: "Metric units", text: "Metric, always."))
         XCTAssertEqual(sure, .some(nil))
 
-        // Nothing but notes, and only a profile's.
+        // A project's own (2026-12-26), beside them: written and changed the same way, and its rules say what they are.
+        let project = try XCTUnwrap(phone.projects.last?.projects.first?.id)
+        XCTAssertEqual(notes()?.projects?.map(\.id), [project])
+        XCTAssertEqual(notes()?.projects?.first?.notes, [])
+        let theirs = await change("p1", .save(owner: project, file: nil, name: "", text: "# Paper sizes\nA4 only."))
+        XCTAssertEqual(theirs, .some(nil))
+        _ = await waitUntil(timeout: 5) { notes()?.projects?.first?.notes.count == 1 }
+        let paper = try XCTUnwrap(notes()?.projects?.first?.notes.first)
+        XCTAssertEqual(paper.name, "Paper sizes")
+        XCTAssertEqual(notes()?.count, 1, "not among the shared ones")
+        XCTAssertEqual(ProjectMemoryTool.items(for: project).filter { !$0.isIndex }.map(\.name), ["Paper sizes"])
+        phone.ask(.note(id: "p2", owner: project, file: paper.file))
+        _ = await waitUntil(timeout: 5) { text("p2") != nil }
+        XCTAssertEqual(text("p2"), .some("# Paper sizes\nA4 only."))
+        let thrown = await change("p3", .delete(owner: project, file: paper.file))
+        XCTAssertEqual(thrown, .some(nil))
+        XCTAssertEqual(ProjectMemoryTool.items(for: project).filter { !$0.isIndex }.count, 0)
+
+        // Nothing but notes, and only of what is there.
         for (id, whose, file) in [("r2", UUID(), note.file), ("r3", owner, "../../secret.md"), ("r4", owner, "MEMORY.md")] {
             phone.ask(.note(id: id, owner: whose, file: file))
             _ = await waitUntil(timeout: 5) { text(id) != nil }
@@ -2127,7 +2145,7 @@ extension AgentPaneE2ETests {
         phone.ask(.project(id: "p2", .add(folder: "/", name: "All", agent: "claude", id: UUID())))
         phone.ask(.project(id: "p3", .add(folder: "~/site", name: nil, agent: "claude", id: id)))
         phone.ask(.project(id: "p4", .add(folder: "~/site", name: nil, agent: "claude", id: id)))
-        phone.ask(.project(id: "p6", .remove(project: space)))
+        phone.ask(.project(id: "p6", .folder(project: space, path: "~/.keys", .add)))
         phone.ask(.project(id: "p7", .makeFolder(path: "~/new")))
         _ = await waitUntil(timeout: 10) { phone.answer(to: "p7") != nil && phone.projects.last?.projects.contains { $0.id == id } == true }
         for refused in ["p1", "p2", "p6", "p7"] { XCTAssertNotNil(phone.answer(to: refused) ?? nil, refused) }
@@ -2231,6 +2249,126 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { now() != nil }
         XCTAssertNotNil(now())
         _ = (rig, controller)
+    }
+
+    /// (iPhone, 2026-12-26) What its Context tab has, from a phone, and what is changed here shows there.
+    func testThePhoneSetsAProjectUp() async throws {
+        let home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("aere-phone-setup-\(UUID().uuidString)")
+        for name in ["site", ".keys", "skill"] { try FileManager.default.createDirectory(at: home.appendingPathComponent(name), withIntermediateDirectories: true) }
+        try Data("---\nname: release-post\ndescription: Use it for releases.\n---\nHow to.\n".utf8).write(to: home.appendingPathComponent("skill/SKILL.md"))
+        ProjectKit.folderOverride = home.appendingPathComponent("Kits", isDirectory: true)
+        let trash = ProjectSkills.trash
+        ProjectSkills.trash = { skill in
+            let trashed = home.appendingPathComponent("Trash-\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.moveItem(at: skill, to: trashed)
+            return trashed
+        }
+        let (_, controller, _, space, coordinator, _) = try await machinesRig()
+        RemoteHostProjects.homeOverride = home.path
+        addTeardownBlock { @MainActor in
+            RemoteHostProjects.homeOverride = nil
+            ProjectSkills.trash = trash
+            ProjectKit.resetForTests()
+            for rule in ProjectCoordinator.allowedKinds(in: space) { ProjectCoordinator.revoke(rule, in: space) }
+            try? FileManager.default.removeItem(at: home)
+        }
+        _ = try await ProjectSkills.add(home.appendingPathComponent("skill"), to: space)
+        ProjectCoordinator.allow("edit", in: space)
+        let phone = try await allowedPhone()
+        XCTAssertEqual(phone.projects.last?.setsUpProjects, true)
+        func change(_ id: String, _ change: RemoteProjectChange) async -> String? {
+            phone.ask(.project(id: id, change))
+            _ = await waitUntil(timeout: 10) { phone.answer(to: id) != nil }
+            return phone.answer(to: id) ?? "no answer"
+        }
+        func setup() -> RemoteProjectSettings? {
+            phone.events.lazy.compactMap {
+                switch $0 {
+                case .projectSettings(_, let settings): settings
+                case .projectSetup(space, let settings): settings
+                default: nil
+                }
+            }.last
+        }
+        phone.ask(.projectSettings(id: "s1", project: space))
+        _ = await waitUntil(timeout: 10) { setup() != nil }
+        XCTAssertEqual(setup()?.folders, [])
+        XCTAssertEqual(setup()?.parts?.map { [$0.kind, $0.name, $0.line, "\($0.isOn)"] }, [["skill", "release-post", "Use it for releases.", "true"]])
+        XCTAssertEqual(setup()?.allowed?.map(\.id), ["edit"])
+
+        // Folders: only one that a phone is shown, and nothing of the folder itself is touched.
+        let hidden = await change("f1", .folder(project: space, path: "~/.keys", .add)), added = await change("f2", .folder(project: space, path: "~/site", .add))
+        XCTAssertNotNil(hidden)
+        XCTAssertNil(added)
+        let path = home.path + "/site"
+        _ = await waitUntil(timeout: 5) { setup()?.folders?.count == 1 }
+        XCTAssertEqual(setup()?.folders?.map(\.path), [path])
+        XCTAssertNil(setup()?.folders?.first?.ownCopy, "no git project")
+        let copy = await change("f3", .folder(project: space, path: path, .ownCopy(true))), twice = await change("f4", .folder(project: space, path: "~/site", .add))
+        XCTAssertNotNil(copy)
+        XCTAssertNil(twice)
+        XCTAssertEqual(AereProjects.project(space)?.folders.count, 1)
+        // Changed here: the phone hears of it without asking.
+        AereProjects.edit(space) { $0.folders = [] }
+        _ = await waitUntil(timeout: 5) { setup()?.folders == [] }
+        XCTAssertEqual(setup()?.folders, [])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path))
+
+        // Its skill, off and gone.
+        let skill = try XCTUnwrap(setup()?.parts?.first?.id)
+        let off = await change("k1", .part(project: space, part: skill, .turn(on: false)))
+        XCTAssertNil(off)
+        XCTAssertEqual(ProjectSkills.skills(in: space).map(\.isOn), [false])
+        _ = await waitUntil(timeout: 5) { setup()?.parts?.first?.isOn == false }
+        XCTAssertEqual(setup()?.parts?.first?.isOn, false)
+        let gone = await change("k2", .part(project: space, part: skill, .remove)), again = await change("k3", .part(project: space, part: skill, .remove))
+        let late = await change("k4", .part(project: space, part: skill, .turn(on: true))), unknown = await change("k5", .part(project: space, part: "../x", .turn(on: true)))
+        XCTAssertNil(gone)
+        XCTAssertNil(again, "that is what was asked")
+        XCTAssertNotNil(late)
+        XCTAssertNotNil(unknown)
+        XCTAssertEqual(ProjectSkills.skills(in: space).count, 0)
+
+        // What is allowed without asking is only ever taken back.
+        let back = await change("a1", .disallow(project: space, rule: "edit")), never = await change("a2", .disallow(project: space, rule: "execute:rm"))
+        XCTAssertNil(back)
+        XCTAssertNil(never)
+        XCTAssertEqual(ProjectCoordinator.allowedKinds(in: space), [])
+        _ = await waitUntil(timeout: 5) { setup()?.allowed == [] }
+        XCTAssertEqual(setup()?.allowed, [])
+
+        // One of Aere's icons.
+        let leaf = ProjectIcon.stamp(ProjectStamp.allCases[1], ProjectStampColor.allCases[2]).stored.icon
+        let icon = await change("i1", .icon(project: space, leaf)), nonsense = await change("i2", .icon(project: space, "picture"))
+        XCTAssertNil(icon)
+        XCTAssertNotNil(nonsense)
+        XCTAssertEqual(AereProjects.project(space)?.icon.stored.icon, leaf)
+
+        // Another coordinator chat, once: the same press again finds the old one gone.
+        let old = coordinator.projectKey
+        let anew = await change("c1", .newCoordinator(project: space, chat: old)), other = await change("c2", .newCoordinator(project: space, chat: UUID()))
+        XCTAssertNil(anew)
+        XCTAssertNil(other)
+        XCTAssertTrue(ProjectDeletion.isHidden(thread: old) || ProjectDeletion.coordinatorKey(in: space) != old)
+
+        // Away and back, then gone for good, with its folder still here.
+        AereProjects.edit(space) { $0.folders = [.init(path: path, mode: .inPlace, isGit: false)] }
+        let away = await change("p1", .archive(project: space))
+        XCTAssertNil(away)
+        _ = await waitUntil(timeout: 5) { phone.projects.last?.archived?.map(\.id) == [space] }
+        XCTAssertEqual(phone.projects.last?.archived?.map(\.name), ["Field Notes"])
+        XCTAssertFalse(phone.projects.last?.projects.contains { $0.id == space } ?? true)
+        let returned = await change("p2", .unarchive(project: space))
+        XCTAssertNil(returned)
+        _ = await waitUntil(timeout: 5) { phone.projects.last?.projects.contains { $0.id == space } == true }
+        XCTAssertEqual(AereProjects.project(space)?.isArchived, false)
+        let deleted = await change("p3", .remove(project: space)), more = await change("p4", .icon(project: space, leaf))
+        XCTAssertNil(deleted)
+        XCTAssertNotNil(more)
+        _ = await waitUntil(timeout: 5) { phone.projects.last?.projects.contains { $0.id == space } == false }
+        XCTAssertFalse(phone.projects.last?.projects.contains { $0.id == space } ?? true)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: path))
+        _ = controller
     }
 
     /// (iPhone, 2026-12-25) The buttons of a message in line: only of one that Aere still holds, and only of that one.
@@ -2529,6 +2667,66 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { changes(page.id) > deleted }
         let gone = await ask(page.id), file = await ask(page.id, "index.html")
         XCTAssertEqual([gone?.state, file?.state], [.gone, .gone])
+    }
+
+    /// (iPhone, 2026-12-26) The lists of what the agents made: a project's own and that of the chats outside projects, kept up to date, and changed from there.
+    func testThePhoneHasTheListsOfWhatAgentsMade() async throws {
+        let storage = FileManager.default.temporaryDirectory.appendingPathComponent("aere-artifacts-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true)
+        AereArtifacts.resetForTests()
+        AereArtifacts.storageOverride = storage
+        addTeardownBlock { @MainActor in
+            AereArtifacts.resetForTests()
+            AereArtifacts.storageOverride = nil
+            try? FileManager.default.removeItem(at: storage)
+        }
+        let (_, _, _, space, coordinator, _) = try await machinesRig()
+        let maker = try XCTUnwrap(ArtifactMCPTools.maker(of: coordinator))
+        func make(_ title: String) async throws -> AereArtifact {
+            try await AereArtifacts.create(title: title, kind: .page, summary: "", payload: ArtifactFiles.payload(content: "<p>\(title)</p>", kind: .page), by: maker)
+        }
+        let plan = try await make("Garden plan")
+        let phone = try await allowedPhone()
+        XCTAssertEqual(phone.projects.last?.listsArtifacts, true)
+        func list(_ project: UUID) -> [RemoteArtifactItem]? { phone.events.lazy.compactMap { if case .artifacts(project, let list) = $0 { list } else { nil } }.last }
+        func change(_ id: String, _ artifact: UUID, _ edit: RemoteArtifactEdit, in project: UUID) async -> String? {
+            phone.ask(.artifactEdit(id: id, project: project, artifact: artifact, edit))
+            _ = await waitUntil(timeout: 10) { phone.answer(to: id) != nil }
+            return phone.answer(to: id) ?? "no answer"
+        }
+        _ = await waitUntil(timeout: 5) { list(space) != nil }
+        XCTAssertEqual(list(space)?.map(\.title), ["Garden plan"])
+        XCTAssertEqual(list(space)?.first?.chat, coordinator.projectKey)
+        XCTAssertEqual(list(RemoteWire.noProject) ?? [], [])
+
+        // Made here while the phone looks on, then opened without a chat that names it.
+        let seeds = try await make("Seeds")
+        _ = await waitUntil(timeout: 5) { list(space)?.count == 2 }
+        XCTAssertEqual(list(space)?.map(\.title), ["Seeds", "Garden plan"], "the newest first")
+        phone.ask(.artifact(id: "look", chat: space, RemoteArtifactAsk(seeds.id)))
+        func looked() -> RemoteArtifact? { phone.events.lazy.compactMap { if case .artifact("look", let one) = $0 { one } else { nil } }.first }
+        _ = await waitUntil(timeout: 5) { looked() != nil }
+        XCTAssertEqual([looked()?.title, looked()?.state.rawValue], ["Seeds", "here"])
+
+        // Renamed, an older version taken again, copied and deleted from there. Never through another list.
+        _ = try await AereArtifacts.update(plan.id, payload: ArtifactFiles.payload(content: "<p>Smaller</p>", kind: .page), note: "Smaller", title: nil, summary: nil, by: maker)
+        let elsewhere = await change("e1", plan.id, .rename("Mine"), in: RemoteWire.noProject), empty = await change("e2", plan.id, .rename(" \n"), in: space)
+        let named = await change("e3", plan.id, .rename("Beds\nand paths"), in: space), older = await change("e4", plan.id, .makeLatest(version: 1), in: space)
+        XCTAssertNotNil(elsewhere)
+        XCTAssertNotNil(empty)
+        XCTAssertNil(named)
+        XCTAssertNil(older)
+        XCTAssertEqual(AereArtifacts.artifact(plan.id)?.title, "Beds and paths")
+        XCTAssertEqual(AereArtifacts.artifact(plan.id)?.latestVersion, 3)
+        let copied = await change("e5", plan.id, .duplicate, in: space)
+        XCTAssertNil(copied)
+        _ = await waitUntil(timeout: 5) { list(space)?.count == 3 }
+        XCTAssertEqual(list(space)?.first.map { [$0.title, $0.by] }, ["Beds and paths copy", "you"])
+        let gone = await change("e6", plan.id, .delete, in: space), again = await change("e7", plan.id, .delete, in: space)
+        XCTAssertNil(gone)
+        XCTAssertNil(again)
+        _ = await waitUntil(timeout: 5) { list(space)?.count == 2 }
+        XCTAssertEqual(list(space)?.map(\.title), ["Beds and paths copy", "Seeds"])
     }
 
     nonisolated private final class MediaAskLog: @unchecked Sendable {
