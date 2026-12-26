@@ -591,7 +591,7 @@ Aere's updates as soon as the person updates Claude Code, or it updates itself. 
 (`CLAUDE_CODE_EXECUTABLE`) instead of the one in Aere's copy. A version is used once it has opened a chat that nobody sees and has
 said which models it has (about a second, half a minute at most; before the first chat after it changed, or when agents are looked for). One
 that can't is passed over for an hour and Aere's copy runs; so it is when a chat with it doesn't start, until it has opened one again. Nothing changes when theirs isn't newer, when they have their own
-`claude-agent-acp`, or when they set that variable themselves. The model menu ends with **Update <agent>** when the person has the
+`claude-agent-acp`, or when they set that variable themselves. The model menu starts with **Update <agent>** when the person has the
 agent's own program: its own updater, as in Settings. A new chat starts again with the new list; one that has begun keeps its agent.
 
 ### MCP servers & skills, as in each agent (2026-12-17)

@@ -3072,6 +3072,12 @@ final class AgentPaneController {
             return [.heading("Model"), .note("\(name) lists its models once it has started. Until then it uses its default.")]
         }
         var items: [AgentPaneMenuItem] = [.heading(option.name.isEmpty ? "Model" : option.name)]
+        // A new model may need a newer version of the agent. On top: a long list hides its end.
+        if let chat, let note = Self.updateNote(chat) {
+            items.append(.note(note))
+        } else if let chat, AgentPaneServices.launcher?.hasOwnProgram(chat.choice.kind) == true {
+            items.append(AgentPaneMenuItem(kind: .action, id: Self.updateForModelsID, title: "Update \(chat.choice.displayName)"))
+        }
         var group: String?
         for (index, choice) in option.choices.enumerated() {
             if let g = choice.group, g != group { items.append(.heading(g)); group = g }
@@ -3089,12 +3095,6 @@ final class AgentPaneController {
         items.append(.note(chat?.projectSpaceID == nil ? "Your pick is kept for \(chat?.choice.displayName ?? "this agent")'s next chats."
                            : chat?.isCoordinator == true ? "Your pick is kept for this project's coordinator (Context ▸ Models)."
                            : "Only for this thread. The project's threads: Context ▸ Models."))
-        // A new model may need a newer version of the agent.
-        if let chat, let note = Self.updateNote(chat) {
-            items.append(.note(note))
-        } else if let chat, AgentPaneServices.launcher?.hasOwnProgram(chat.choice.kind) == true {
-            items.append(AgentPaneMenuItem(kind: .action, id: Self.updateForModelsID, title: "Update \(chat.choice.displayName)"))
-        }
         return items
     }
 
@@ -3105,7 +3105,7 @@ final class AgentPaneController {
         Task { @MainActor [weak self, weak chat] in
             do {
                 let line = try await update.value
-                chat?.agentUpdateNote = "\(line) New chats use it."
+                chat?.agentUpdateNote = "\(line)\(line.last?.isPunctuation == true ? "" : ".") New chats use it."
                 // The thread pane shows chats of the page's, which alone starts them.
                 if let self, let chat, chat === self.chat, !self.isThreadPane, chat.isNewChat || chat.isNewCoordinatorBox {
                     let showsMenu = self.openMenuName == "model"
