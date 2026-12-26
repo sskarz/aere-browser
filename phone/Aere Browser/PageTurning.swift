@@ -18,10 +18,10 @@ struct PageTurn: Equatable {
 }
 
 struct PageTurning {
-    /// Of the page that is there or on its way.
+    /// Of the page that is there.
     var look = SiteLook()
-    /// Whether the scripts of the page on its way turn it.
-    var isBaked = false
+    /// Of the one on its way, as its scripts have it.
+    var next = SiteLook()
     /// It comes out of WebKit's own memory, with its script as it was left.
     var isBack = false
     /// The page hasn't said yet how it is drawn.
@@ -44,42 +44,60 @@ extension TabPage {
     }
 
     /// For each page from its start, in all of its frames.
-    var lookScript: WKUserScript { WKUserScript(source: PhoneLookScript.source(on: turning.look.isTurned), injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .corner) }
+    var lookScript: WKUserScript { WKUserScript(source: PhoneLookScript.source(on: turning.next.isTurned), injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .corner) }
 
-    private var isWantedDark: Bool { turning.look.isDark(app: model?.isDark == true) }
+    private func isDark(_ look: SiteLook) -> Bool { look.isDark(app: model?.isDark == true) }
     private var here: URL? { web.backForwardList.currentItem?.url ?? url }
 
-    /// Before a page is loaded.
+    /// Before a page is loaded. The one that is there stays as it is.
     func prepareLook(for url: URL?, isBack: Bool) {
-        wear(url)
-        (turning.isBaked, turning.isBack) = (turning.look.isTurned, isBack)
+        turning.next = model?.look(of: url, on: self) ?? SiteLook()
+        turning.isBack = isBack
+        guard commits == 0 else { return }
+        wear(turning.next)
         // (Nothing is there yet: WebKit's white would be.)
-        if commits == 0, isWantedDark { web.underPageBackgroundColor = PageTurning.dark }
+        if isDark(turning.next) { web.underPageBackgroundColor = PageTurning.dark }
     }
 
-    private func wear(_ url: URL?) {
-        turning.look = model?.look(of: url, on: self) ?? SiteLook()
-        // Only an answer needs a look of its own: the others have the app's.
-        let style: UIUserInterfaceStyle = turning.look.answer.map { $0 ? .dark : .light } ?? .unspecified
+    /// It has answered, and is read now: a site with both looks asks for the right one from its first line on.
+    func lookIsNext() { wear(turning.next) }
+
+    private func wear(_ look: SiteLook) {
+        // (The app's own too: a page that isn't on screen has no window to get it from.)
+        let style: UIUserInterfaceStyle = switch look.answer {
+        case true?: .dark
+        case false?: .light
+        case nil: switch model?.browser.look {
+            case .light: .light
+            case .dark: .dark
+            case .system, nil: .unspecified
+            }
+        }
         if web.overrideUserInterfaceStyle != style { web.overrideUserInterfaceStyle = style }
     }
 
+    private func wearHere() {
+        turning.look = model?.look(of: here, on: self) ?? SiteLook()
+        wear(turning.look)
+    }
+
     /// What was on its way didn't come.
-    func settleLook() { if web.backForwardList.currentItem != nil { wear(here) } }
+    func settleLook() { if web.backForwardList.currentItem != nil { wearHere() } }
 
     /// The page is there, and what is on the screen for a moment longer is the one before.
     func lookArrived(isFile: Bool) {
         turning.frames = []
         // (It may have been chosen while the page was on its way.)
-        wear(here)
+        wearHere()
+        let isBaked = turning.next.isTurned
         guard turning.look.isTurned, !isFile else {
             turning.isDue = false
-            if turning.isBaked || turning.isBack { runLook() }
+            if isBaked || turning.isBack { runLook() }
             return show(nil, behind: nil)
         }
         turning.isDue = true
-        if turning.isBack || !turning.isBaked { runLook(andAsks: true) }
-        web.underPageBackgroundColor = isWantedDark ? ground.isDark ? UIColor(ground.color) : PageTurning.dark : nil
+        if turning.isBack || !isBaked { runLook(andAsks: true) }
+        web.underPageBackgroundColor = isDark(turning.look) ? ground.isDark ? UIColor(ground.color) : PageTurning.dark : nil
     }
 
     /// It is all there. A page with nothing for the script (plain text) doesn't say anything. (Nor does one that isn't on screen: it will.)
@@ -101,7 +119,7 @@ extension TabPage {
     /// Something was chosen in Settings or for the site.
     func followLook() {
         let old = turning.look
-        wear(here)
+        wearHere()
         guard old.isTurned != turning.look.isTurned else { return }
         runLook()
         if !turning.look.isTurned { show(nil, behind: nil) }

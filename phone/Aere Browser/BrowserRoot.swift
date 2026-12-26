@@ -28,6 +28,7 @@ struct BrowserRoot: View {
             .onChange(of: model.sidebar.items.map(\.id)) { model.tidyPages() }
             .onChange(of: model.sidebar.spaces) { model.tidyPages() }
             .background { AppLookHolder(look: model.browser.look).accessibilityHidden(true) }
+            .onChange(of: model.browser.look) { model.followLook() }
             .onChange(of: model.browser.websitesMatch) { model.followLook() }
             .onChange(of: model.isFree, initial: true) { model.showWaitingFile() }
             .onChange(of: phase, initial: true) { _, phase in

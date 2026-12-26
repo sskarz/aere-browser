@@ -43,7 +43,8 @@ struct LookTests {
         #expect(SiteLook.answer(for: false, on: site, matches: true, app: true) == false)
         #expect(SiteLook.answer(for: true, on: site, matches: true, app: false) == true)
         #expect(SiteLook.answer(for: true, on: site, matches: false, app: true) == true)
-        #expect(SiteLook.answer(for: false, on: site, matches: false, app: true) == nil)
+        // (Its makers may have drawn it dark, too.)
+        #expect(SiteLook.answer(for: false, on: site, matches: false, app: true) == false)
     }
 
     @Test func anAnswerIsKeptBesideTheOthers() throws {

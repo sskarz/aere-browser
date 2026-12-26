@@ -341,7 +341,7 @@ final class TabPage: NSObject {
     }
 
     /// What is behind the clock where that lies on the page.
-    func clockGround(inCorner: Bool) -> Ground { reader != nil ? Ground(color: .paper, isDark: web.traitCollection.userInterfaceStyle == .dark) : (inCorner && isCornerFree ? cornerGround : isAtTop ? topGround : nil) ?? ground }
+    func clockGround(inCorner: Bool) -> Ground { reader != nil ? Ground(color: .paper, isDark: model?.isDark == true) : (inCorner && isCornerFree ? cornerGround : isAtTop ? topGround : nil) ?? ground }
 
     func stopReading() {
         reading.show()
@@ -1024,6 +1024,7 @@ extension TabPage: WKNavigationDelegate {
         let isFile = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")?.lowercased().hasPrefix("attachment") ?? false
         guard !isFile, response.canShowMIMEType else { return .download }
         // A PDF or a picture has no header, and no script runs in it.
+        if response.isForMainFrame { lookIsNext() }
         if response.isForMainFrame { fileKind = response.response.mimeType.flatMap { ["text/html", "application/xhtml+xml"].contains($0) ? nil : $0 } }
         return .allow
     }

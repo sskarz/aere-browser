@@ -497,7 +497,10 @@ nonisolated enum PageLookScript {
         wear(root, markSheet);
       };
       // ---- Work, once per frame, before it is drawn
-      const WATCH = { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'src', 'bgcolor', 'data-theme'] };
+      const LOOKED_AT = ['class', 'style', 'src', 'bgcolor', 'data-theme'];
+      //<watched>
+      //</watched>
+      const WATCH = { childList: true, subtree: true, attributes: true, attributeFilter: LOOKED_AT };
       const plan = () => { if (!frame) { frame = requestAnimationFrame(work); } };
       const work = () => {
         frame = 0;

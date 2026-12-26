@@ -113,7 +113,7 @@ public nonisolated enum PhoneLookScript {
               /// `words`: a rule's text to its name. `known`: a color to what stands for it.
               const words = new Map(), known = new Map(), met = new Set();
               let fresh = [];
-              const clearDyes = () => { for (const all of [dyed, words, known, met, said]) { all.clear(); } fresh = []; };
+              const clearDyes = () => { for (const all of [undressed, dyed, words, known, met, said]) { all.clear(); } fresh = []; };
               const wordFor = (kind, on, text) => {
                 const rule = on + '{' + text + '}';
                 let word = words.get(rule);
@@ -217,10 +217,13 @@ public nonisolated enum PhoneLookScript {
               const walk = (until) => {
                 let n = 0;
                 while (stack.length) {
-                  if ((++n & 15) === 0 && performance.now() > until) { return; }
+                  // (What was undressed is dressed again before a frame is drawn.)
+                  if ((++n & 15) === 0 && performance.now() > until && (!undressed.size || performance.now() > until + 20)) { return; }
                   const [el, kept, ink, under] = stack.pop();
                   queue.delete(el);
                   if (kept === null || SKIP.test(el.tagName)) { continue; }
+                  undress(el);
+                  undressed.delete(el);
                   if (PICTURE.test(el.tagName)) {
                     if (el.tagName === 'IMG') { const how = kept ? null : logoMark(el); mark(el, how === 'invert' ? 'bare' : how); }
                     if (el.tagName === 'CANVAS') { mark(el, !kept && isGlow(el) ? 'bare' : null); }
@@ -247,6 +250,9 @@ public nonisolated enum PhoneLookScript {
                   if (root) { adopt(root); for (const child of root.children) { stack.push([child, keep, color, changes]); } }
                   for (let child = el.lastElementChild; child; child = child.previousElementSibling) { stack.push([child, keep, color, changes]); }
                 }
+                // (Those it had nothing to say about.)
+                for (const el of undressed) { dye(el, ''); }
+                undressed.clear();
               };
               /// Nothing in it has marks (any more).
               const bare = (el) => {
@@ -305,19 +311,33 @@ public nonisolated enum PhoneLookScript {
                 for (let up = above(el); up; up = above(up)) { if (/picture|faint/.test(markOf(up))) { return true; } }
                 return false;
               };
-              /// A color of ours hides what the page says now, so it goes first. (Without a fade: the attribute stays.)
+              /// A color of ours hides what the page says now, so it goes first (without a fade: the attribute stays). Not for one alone, or WebKit works out
+              /// its styles again for each, and not for a whole page, which would be seen without them: `el` and the next ones in `scope`.
+              const undressed = new Set();
+              let scope = null;
               const undress = (el) => {
-                for (const each of [el, ...el.querySelectorAll('[' + DYE + ']')]) {
-                  dyed.delete(each);
-                  if (each.hasAttribute(DYE)) { each.setAttribute(DYE, 'check'); }
+                if (undressed.has(el) || !el.hasAttribute(DYE)) { return; }
+                const root = el.getRootNode(), isWhole = !scope || scope.getRootNode() !== root, next = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT);
+                next.currentNode = el;
+                for (let each = el, k = 0; each && k < 150 && (isWhole || scope.contains(each)); each = next.nextNode(), k += 1) {
+                  if (each.hasAttribute(DYE)) { bareNow(each); }
                 }
+              };
+              const bareNow = (el) => {
+                dyed.delete(el);
+                el.setAttribute(DYE, 'check');
+                undressed.add(el);
               };
               /// (A part of an svg: all of it.)
               const entry = (one) => {
                 let el = one;
                 while (el.ownerSVGElement) { el = el.ownerSVGElement; }
                 if (isInPicture(el)) { return [el, null]; }
-                undress(el);
+                scope = el;
+                undressed.clear();
+                // A few, a button mostly: also those without a color of ours, or one that fades into another would be read halfway.
+                const all = el.getElementsByTagName('*');
+                if (all.length < 40) { for (const each of [el, ...all]) { if (!(each instanceof SVGElement && each.ownerSVGElement) && !SKIP.test(each.tagName)) { bareNow(each); } } }
                 return place(el);
               };
               const styled = new WeakMap(), NONE = ',,,,,,,';
@@ -337,9 +357,13 @@ public nonisolated enum PhoneLookScript {
                   const why = rescan, was = mode, roots = [document.documentElement, document.body].filter(Boolean);
                   rescan = 0;
                   // (Their own colors say what look the page has.)
-                  if (was === 'turned') { for (const el of roots) { if (el.hasAttribute(DYE)) { dyed.delete(el); el.setAttribute(DYE, 'check'); } } }
+                  const colors = roots.map(ownColors).join('|'), isNew = was !== 'turned' || why > 1 || colors !== rootColors || performance.now() - rootsRead > 400;
+                  if (isNew) {
+                    [rootColors, rootsRead] = [colors, performance.now()];
+                    for (const el of roots) { if (el.hasAttribute(DYE)) { dyed.delete(el); el.setAttribute(DYE, 'check'); } }
+                  }
                   decide(why);
-                  if (mode === 'turned') { roots.forEach(dyeRoot); }
+                  if (mode === 'turned' && isNew) { roots.forEach(dyeRoot); }
                   if (mode !== was) { tellPaint(); }
                 } else { tellPaint(); }
         """#,
@@ -362,11 +386,27 @@ public nonisolated enum PhoneLookScript {
         "stopped": #"""
                 clearDyes();
                 tellPaint();
+                if (window === top) { window.aereCorner?.look?.(); }
+        """#,
+        "watched": #"""
+              // (A color of ours doesn't follow what a button becomes when it is pressed.)
+              LOOKED_AT.push('aria-pressed', 'aria-selected', 'aria-expanded', 'aria-current', 'aria-checked', 'data-state', 'disabled', 'open');
         """#,
         "lift": #"""
-              const links = new Set(), shades = new Set(), TOUCHES = [];
-              let fading = 0;
-              const help = () => {}, lift = () => {}, touched = () => {}, lookAtIcons = () => {};
+              const links = new Set(), shades = new Set(), TOUCHES = ['click', 'change'];
+              let fading = 0, rootColors = '', rootsRead = 0;
+              const help = () => {}, lift = () => {};
+              /// Its color has faded into another one. (`faded`)
+              const lookAtIcons = (el) => { if (mode === 'turned' && isElement(el) && !inEditor(el)) { queue.add(el); plan(); } };
+              /// A switch that was ticked: it is mostly something beside it that has the color. (`:checked` is no attribute.)
+              const touched = (event) => {
+                const box = isElement(event.target) && event.target.closest('label,[role=switch],[role=checkbox],[role=radio],input,select,summary,button');
+                if (!box) { return; }
+                // (All of a group: another one was let go.)
+                const name = box.localName === 'input' && box.type === 'radio' && box.name;
+                const all = name ? [...(box.form || document).querySelectorAll('input[type=radio]')].filter((one) => one.name === name).slice(0, 20) : [box];
+                for (const one of all) { const up = one.parentElement; lookAtIcons(up && up !== document.body && up.getElementsByTagName('*').length < 40 ? up : one); }
+              };
               const dyeRoot = (el) => {
                 const [, kept, , under] = place(el), style = getComputedStyle(el), value = markOf(el);
                 dye(el, dyes(el, style, value === 'keep' || (kept && value !== 'turn'), under));

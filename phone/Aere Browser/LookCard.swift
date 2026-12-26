@@ -92,7 +92,7 @@ private struct LookMark: View {
 }
 
 /// Below the line from corner to corner.
-private struct LowerHalf: Shape {
+nonisolated private struct LowerHalf: Shape {
     func path(in rect: CGRect) -> Path {
         Path { path in
             path.addLines([CGPoint(x: rect.maxX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.maxY), CGPoint(x: rect.minX, y: rect.maxY)])
