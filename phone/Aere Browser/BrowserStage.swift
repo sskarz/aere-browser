@@ -118,6 +118,8 @@ struct StageLayout: Equatable {
     var hasNote = false
     /// The one of two pages that the person is in: the bar is over that.
     var focus: CGRect?
+    /// No page is open: its card has a field, and room for that.
+    var isBlank = false
     /// A page is read aloud: the address and the Spaces have the row for it above them.
     var isListening = false
 
@@ -160,9 +162,9 @@ struct StageLayout: Equatable {
 
     /// The page lifted, over tabs that are `tabs` high: it has what they leave.
     func card(over tabs: CGFloat) -> CGRect {
-        if isLow { return CGRect(x: self.tabs.x + self.tabs.width + 6, y: 16, width: size.width - self.tabs.width - clearLeft - clearRight - 20, height: size.height - 16 - low - 8) }
+        if isLow { return CGRect(x: self.tabs.x + self.tabs.width + 6, y: 16, width: size.width - self.tabs.width - clearLeft - clearRight - 6 - Self.gap, height: size.height - 16 - low - 8) }
         // (A closed iPhone Duo has few rows as it is: there the page gives way.)
-        let top = max(Self.gap, safe.top), least: CGFloat = size.height < 800 ? 116 : 150
+        let top = max(Self.gap, safe.top), least: CGFloat = size.height < 800 && !isBlank ? 116 : 150
         let room = size.height - top - foot - trayRoom - 16
         return CGRect(x: Self.gap, y: top, width: size.width - 2 * Self.gap, height: max(least, room - tabs))
     }
@@ -273,7 +275,9 @@ struct BrowserStageView: View {
             if !Task.isCancelled { withAnimation(.easeInOut(duration: 0.2)) { hidesClock = hides } }
         }
         .onChange(of: model.isLifted, initial: true) { old, isLifted in
-            if isLifted, stage.lift < 0.02 { stage.rise() }
+            // (Back from a new tab that led nowhere, the list is as it was left.)
+            let isBack = model.takeReturn()
+            if isLifted, stage.lift < 0.02, !isBack { stage.rise() }
             settle(isLifted)
         }
         .onChange(of: model.sidebar.current, initial: true) { follow() }
@@ -332,6 +336,7 @@ struct BrowserStageView: View {
                                  hasTray: !model.sidebar.favorites(of: model.sidebar.space.profile).isEmpty)
         // An open iPhone Duo that stands upright has its clock in a corner: at the page's side the list starts at the top.
         layout.hasNote = model.note != nil
+        layout.isBlank = model.page == nil
         layout.isListening = model.listener.tab != nil
         layout.camera = camera?.isLeading == true ? camera?.size.width ?? 0 : 0
         layout.sideClock = corner.map { $0.isLeading ? $0.size.height : 12 } ?? all.top
@@ -430,6 +435,8 @@ private struct StageParts: View {
                     .gesture(swipe)
                     .transition(.opacity)
             }
+            // A new tab beside them: the page is its own, and the tabs aren't in use.
+            Veil(isOn: model.isNewTab && isBeside) {}.allowsHitTesting(false).accessibilityHidden(true)
             ZStack(alignment: .topLeading) {
                 ForEach(places(card)) { place in
                     PageCard(layout: layout, place: place, lift: lift, isBeside: isBeside, hasTabsBeside: room > 0, drag: pull, edge: edge, foldDrag: foldPull)
@@ -760,7 +767,7 @@ private struct Notes: View {
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     var body: some View {
-        let width = max(bar.width, min(size.width - 28, 330)), x = width > bar.width ? min(max(14, bar.midX - width / 2), size.width - width - 14) : bar.minX
+        let width = max(bar.width, min(size.width - 2 * StageLayout.gap, 330)), x = width > bar.width ? min(max(StageLayout.gap, bar.midX - width / 2), size.width - width - StageLayout.gap) : bar.minX
         ZStack(alignment: .bottom) {
             if let note = model.note { NoteView(note: note).id(note.id).transition(isCalm ? .opacity : .opacity.combined(with: .offset(y: 26))) }
         }
@@ -779,10 +786,10 @@ private struct Lesson: View {
     @Environment(BrowserStage.self) private var stage
 
     var body: some View {
-        let x = layout.side + 14, width = min(440, layout.size.width - layout.side - 28), top = layout.safe.top + 4
+        let room = layout.size.width - layout.side - 2 * StageLayout.gap, x = layout.side + StageLayout.gap, width = min(440, room), top = layout.safe.top + 4
         ZStack(alignment: .topLeading) {
             if let move = model.coach.move, !model.coach.isDone, model.sheet == nil, model.screen != .search, model.screen != .menu, model.screen != .space, let way = way(move.id) { DrawnFinger(from: way.from, to: way.to).id(move.id).transition(.opacity) }
-            CoachCard(coach: model.coach).frame(width: width).offset(x: x + (layout.size.width - layout.side - 28 - width) / 2, y: top)
+            CoachCard(coach: model.coach).frame(width: width).offset(x: x + (room - width) / 2, y: top)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .animation(.easeOut(duration: 0.2), value: model.coach.isDone)
@@ -885,14 +892,14 @@ private struct PageCard: View {
             }
             // Between the tabs and the page. Without the tabs it goes with the address while the person reads.
             if page != nil, hasTabsBeside, place.isLeft {
-                let isThere = isBeside || place.isHalf || page?.isReading != true || page?.problem != nil
+                let isThere = isBeside || place.isHalf || page?.isReading != true || page?.problem != nil, isInUse = isThere && !model.isNewTab
                 Grip(way: .init(width: isBeside ? -1 : 1, height: 0)).modifier(Handle()).frame(width: 16, height: 52)
                     .onTapGesture { model.pressTabs() }
                     .gesture(edge)
                     .position(x: Self.grip(isBeside: isBeside) + (isBeside || place.isHalf ? 0 : layout.safe.leading) - (isThere ? 0 : 24), y: frame.height / 2)
-                    .opacity(isThere ? 1 : 0)
-                    .allowsHitTesting(isThere)
-                    .animation(.easeOut(duration: 0.2), value: isThere)
+                    .opacity(isInUse ? 1 : 0)
+                    .allowsHitTesting(isInUse)
+                    .animation(.easeOut(duration: 0.2), value: isInUse)
             }
         }
         .frame(width: frame.width, height: frame.height)
@@ -921,7 +928,7 @@ private struct NewTabPage: View {
         let shape = UnevenRoundedRectangle(topLeadingRadius: left, bottomLeadingRadius: left, bottomTrailingRadius: round, topTrailingRadius: round, style: .continuous)
         ZStack {
             if isOn {
-                StartPage(top: top).environment(\.colorScheme, phone)
+                StartPage(top: top, hasField: false).environment(\.colorScheme, phone)
                     .clipShape(shape)
                     .overlay { shape.stroke(Color.ink, lineWidth: Ink.line).padding(-Ink.line / 2).opacity(isBeside ? 1 : min(1, lift * 3)) }
                     .transition(.opacity)

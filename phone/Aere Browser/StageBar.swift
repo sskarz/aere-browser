@@ -24,8 +24,8 @@ struct TheBar: View {
         // iOS's box for Find in Page stands where the bar is.
         let isAway = model.isFinding && kind != .search, pill = pill
         ZStack(alignment: .bottom) {
-            if kind == .address || kind == .name { WithListening(isOn: layout.isListening && kind == .address) { AddressFace(isName: kind == .name).frame(height: kind == .name ? frame.height : StageLayout.bar) }.frame(width: frame.width).environment(\.colorScheme, pill.scheme).modifier(Grounded()).transition(face) }
-            if kind == .fold { WithListening(isOn: layout.isListening) { FoldFace().frame(height: StageLayout.bar) }.frame(width: frame.width).environment(\.colorScheme, pill.scheme).modifier(Grounded()).transition(face) }
+            if kind == .address || kind == .name { WithListening(isOn: layout.isListening && kind == .address) { AddressFace(isName: kind == .name).frame(height: kind == .name ? frame.height : StageLayout.bar) }.frame(width: frame.width).environment(\.colorScheme, pill.scheme).animation(.easeInOut(duration: 0.25), value: pill.scheme).modifier(Grounded()).transition(face) }
+            if kind == .fold { WithListening(isOn: layout.isListening) { FoldFace().frame(height: StageLayout.bar) }.frame(width: frame.width).environment(\.colorScheme, pill.scheme).animation(.easeInOut(duration: 0.25), value: pill.scheme).modifier(Grounded()).transition(face) }
             if kind == .hide { HideFace().frame(width: frame.width, height: StageLayout.bar).modifier(Grounded()).transition(face) }
             if kind == .ask, let asking = model.page?.asking { AskFace(asking: asking, most: layout.mostAsk).frame(width: frame.width).modifier(Grounded()).transition(face) }
             if kind == .tabs { WithListening(isOn: layout.isListening) { SpacesRow(width: frame.width).frame(height: StageLayout.tabsBar) }.frame(width: frame.width).modifier(Grounded()).transition(face) }
@@ -39,7 +39,7 @@ struct TheBar: View {
         .frame(width: frame.width, height: frame.height, alignment: .bottom)
         .clipShape(.rect(cornerRadius: 18, style: .continuous))
         .allowsHitTesting(!model.isTurning)
-        .background { BarPaper(pill: pill, isPill: [.address, .name, .fold].contains(kind), corner: min(18, frame.height / 2)) }
+        .background { BarPaper(pill: pill, isPill: [.address, .name, .fold].contains(kind), corner: min(18, frame.height / 2)).geometryGroup() }
         .geometryGroup()
         .offset(x: frame.minX, y: frame.minY + (isAway ? 90 : 0))
         .opacity(isAway ? 0 : 1)

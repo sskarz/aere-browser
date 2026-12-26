@@ -126,7 +126,9 @@ struct SearchFace: View {
         suggestions = start.isEmpty ? [] : suggestions.filter { $0.lowercased().hasPrefix(start) }
         let known = await model.browser.rows(for: text, suggestions: suggestions)
         guard !Task.isCancelled else { return }
-        withAnimation(hasCome ? Feel.quiet.moving(isCalm) : nil) { rows = known }
+        // (A new tab stays a blank page, not a list.)
+        let few = text.isEmpty && model.isNewTab ? Array(known.prefix(4)) : known
+        withAnimation(hasCome ? Feel.quiet.moving(isCalm) : nil) { rows = few }
         try? await Task.sleep(for: .milliseconds(120))
         guard !Task.isCancelled else { return }
         let new = await model.browser.suggest(for: text)

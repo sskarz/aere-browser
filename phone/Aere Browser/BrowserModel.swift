@@ -483,7 +483,18 @@ final class BrowserModel {
     }
 
     /// Back to what the search, or the menu, was over.
-    func leaveSearch() { screen = page == nil ? .tabs : under }
+    func leaveSearch() {
+        let isBack = isNewTab
+        screen = page == nil ? .tabs : under
+        returns = isBack && isLifted
+    }
+
+    /// The tabs are there again after a new tab that led nowhere.
+    @ObservationIgnored private var returns = false
+    func takeReturn() -> Bool {
+        defer { returns = false }
+        return returns
+    }
 
     /// The Space is as it should be. In a new one the address comes next: there is nothing else in it.
     func finishSpace() { if isNewSpace, page == nil { newTab() } else { leaveSearch() } }

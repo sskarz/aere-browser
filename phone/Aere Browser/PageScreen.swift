@@ -18,12 +18,13 @@ struct PageScreen: View {
     /// The camera's, on a closed iPhone Duo.
     let corner: ClockCorner?
     let page: TabPage?
+    @Environment(BrowserModel.self) private var model
     @Environment(\.phoneScheme) private var phone
 
     var body: some View {
         let room = PageRoom(layout, corner: corner)
         ZStack {
-            if let page { OpenPage(page: page, room: room).id(page.id).transition(.opacity) } else { StartPage(top: room.safe.top).transition(.opacity) }
+            if let page { OpenPage(page: page, room: room).id(page.id).transition(.opacity) } else { StartPage(top: room.safe.top, hasField: model.isOnTabs).transition(.opacity) }
         }
         // Another tab fades over the one before.
         .animation(.easeOut(duration: 0.15), value: page?.id)
@@ -74,17 +75,19 @@ private struct PageRoom {
 /// Nothing is open: what the pen does until somewhere is gone to. As a card over the tabs it has a field that says so, and leads there.
 struct StartPage: View {
     let top: CGFloat
+    let hasField: Bool
     @Environment(BrowserModel.self) private var model
     @Environment(\.searchEdge) private var edge
+    /// The keyboard is up: only then it is known what there is room for.
+    @State private var hasSettled = false
     @ScaledMetric(relativeTo: .largeTitle) private var line = 42.0
     @State private var drawn = 0.0
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     var body: some View {
-        let hasField = model.isOnTabs
         GeometryReader { space in
             // (Under the card that shows a move.)
-            let start = top + 26 + (model.coach.move == nil ? 0 : 58), room = min(space.size.height, edge ?? .infinity) - start - 16 - (hasField ? 68 : 0)
+            let low = top + 26 + (model.coach.move == nil ? 0 : 58), start = hasField ? max(0, min(low, space.size.height - 68)) : low, room = min(space.size.height, edge ?? .infinity) - start - 16 - (hasField ? 68 : 0)
             // What there is no room for stays away: a search with its keyboard leaves little of a small screen.
             let hasWords = room >= line + 72, high = min(130, room - (hasWords ? line + 12 : 0)), hasDrawing = high >= 40
             VStack(spacing: 0) {
@@ -95,13 +98,19 @@ struct StartPage: View {
             .padding(.horizontal, 24)
             .padding(.top, start)
             .frame(maxWidth: .infinity, alignment: .top)
+            .opacity(hasSettled ? 1 : 0)
+            .animation(.fade, value: hasSettled)
             .animation(.fade, value: hasWords)
             .animation(.fade, value: hasDrawing)
         }
         .animation(.fade, value: hasField)
         .animation(Feel.panel.moving(isCalm), value: model.coach.move == nil)
         .background { DottedPaper() }
-        .onAppear { withAnimation(isCalm ? nil : .easeInOut(duration: 1.1)) { drawn = 1 } }
+        .task {
+            if edge != nil { try? await Task.sleep(for: .milliseconds(400)) }
+            hasSettled = true
+            withAnimation(isCalm ? nil : .easeInOut(duration: 1.1)) { drawn = 1 }
+        }
     }
 
     private var drawing: some View {
