@@ -70,7 +70,7 @@ One timeline drives everything. `OnboardingTimeline` stores the scene's start ti
 | 6 | `import` | 2.2 s | Title and body, then the import panel (§4) |
 | 7 | `tabs` | 1.9 s | "Where do you like your tabs?": two pictures, left and top (`TabsPlacePicker`, `aere.onboarding.tabsPlace.left/top`, see `tabs-on-top.md`). Left is marked; going on without a pick changes nothing |
 | 8 | `customize` | 1.9 s | Title and body, then the Customize panel (§6) |
-| 9 | `agents` | 1.9 s | The coding agents to use in Aere |
+| 9 | `agents` | 1.9 s | Only when it was ticked in Customize: the coding agents to use in Aere |
 | 10 | `done` | 2.8 s | A disc, a loop and a tick, a burst, "You're all set.", and tags for what was chosen and imported |
 
 - **Captions:** the title is typed at 0.034 s per character with the red caret at its end (the one accent). Body lines are written in after it.
