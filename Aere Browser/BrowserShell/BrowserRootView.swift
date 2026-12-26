@@ -88,7 +88,9 @@ final class BrowserRootView: NSView {
             guard tabsOnTop != oldValue else { return }
             finishTransition()
             columnMotion.stop()
+            fullScreenBars.stop()
             sidebar.isAcross = tabsOnTop
+            fullScreenBars.updateTrackingArea()
             agentsColumn.isHidden = true
             columnShown = tabsOnTop && sidebar.top.showsColumn ? 1 : 0
             applyFloatingState()
@@ -116,10 +118,13 @@ final class BrowserRootView: NSView {
     private(set) lazy var floating = FloatingSidebarController(root: self)
     /// The real app's pointer tracking for the floating sidebar (FloatingSidebar.swift).
     var floatingTrackingArea: NSTrackingArea?
+    /// (Tabs on top) The menu bar in full screen, and the room it gets.
+    private(set) lazy var fullScreenBars = FullScreenBars(root: self)
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         updateFloatingTrackingArea()
+        if tabsOnTop { fullScreenBars.updateTrackingArea() }
     }
 
     override func mouseMoved(with event: NSEvent) {

@@ -3468,6 +3468,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         restoredWindowedFrame = window?.frame
     }
 
+    func windowWillExitFullScreen(_ notification: Notification) { if rootView.tabsOnTop { rootView.fullScreenBars.stop() } }
+
     func windowDidExitFullScreen(_ notification: Notification) {
         restoredWindowedFrame = nil
         finishLeavingScreen()

@@ -23,6 +23,7 @@ Keys: `aere.layout.tabsOnTop`, beside `aere.layout.sidebarOnRight`, which keeps 
 - **Closing tabs one after the other:** nothing gets wider until the pointer leaves the line, so the next × comes to the pointer. With the pointer there the tab to the right comes to the front.
 - **Agents** opens the projects and chats in a column beside the page.
 - **Hidden (⌘S):** the page has the window, and its top edge brings both lines over the page.
+- **Full screen:** the pointer at the screen's top edge brings the menu bar and the window's empty title bar, 62 pt over the window, which take the clicks there. The whole window goes down with them and comes up again (`FullScreenBars`), so the address and the tabs are always in reach. Hidden tabs come and go with the menu bar.
 - **Narrow windows** (under 900 pt) keep the Space they are in, back, the address, the agent and the menu.
 
 ## How it is built
@@ -37,6 +38,7 @@ Keys: `aere.layout.tabsOnTop`, beside `aere.layout.sidebarOnRight`, which keeps 
 | `Features/Sidebar/Top/DividerFace.swift` | A row drawn as a divider |
 | `Features/Sidebar/Top/TopCards.swift` | The folder's card, the list of all tabs, the agents' column |
 | `Features/Sidebar/Top/SidebarView+TopDrag.swift` | Where a drag lands in the line |
+| `BrowserShell/FullScreenBars.swift` | Room for the menu bar in full screen |
 | `BrowserShell/BrowserWindowController+TopTabs.swift` | The rows of a card, the order of ⌃Tab and ⌘1 to ⌘9, the way from one place to another |
 
 - `TopTabs.leftToRight` turns Today's list round. A folder with what stands beside it, and a split's panes, keep their order.
