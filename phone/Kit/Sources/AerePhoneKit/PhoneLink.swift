@@ -235,6 +235,8 @@ public final class PhoneLink: Identifiable {
     var signIns: [String: PhoneSignIn] = [:]
     /// Those that Mac hasn't said a word about since the line was made again.
     @ObservationIgnored var unheard: Set<String> = []
+    /// Those the person gave up.
+    @ObservationIgnored var stoppedSignIns: Set<UUID> = []
     /// Messages the person sends although their agent is signed out.
     @ObservationIgnored private var anyway: Set<UUID> = []
 
@@ -795,6 +797,7 @@ public final class PhoneLink: Identifiable {
             let isFirst = !isFresh
             isFresh = true
             onKeep?()
+            signInsWereOffered()
             if isFirst { signInsAreSaidAgain() }
             if isFirst || outgoing.contains(where: { $0.waits == true }) { goOn() }
         case .signIn(let new): hear(new)
@@ -1338,7 +1341,7 @@ public final class PhoneLink: Identifiable {
         // (One that is signed out isn't among them: then a single other one is enough.)
         guard switchesAgents, let there = chats[chat], there.project == RemoteWire.noProject, there.state.closed == nil,
               agents?.contains(where: { $0.kind != there.state.agent }) == true else { return false }
-        return there.state.ask == nil && !PhoneText.canStop(there.state) && !["starting", "working", "waiting", "needsYou"].contains(there.state.status) && !outgoing.contains { $0.chat == chat && $0.problem == nil }
+        return there.state.ask == nil && !PhoneText.canStop(there.state) && !["starting", "working", "waiting", "needsYou"].contains(there.state.status) && !outgoing.contains { $0.chat == chat && $0.problem == nil && $0.waits != true }
     }
 
     /// That Mac makes a project for this phone, in one of the folders it shows it.
@@ -1464,8 +1467,10 @@ public final class PhoneLink: Identifiable {
 
     /// The person doesn't wait for the sign-in.
     public func sendNow(_ message: UUID) {
-        guard isOn, outgoing.first(where: { $0.id == message })?.waits == true else { return }
-        anyway.insert(message)
+        guard isOn, let now = outgoing.first(where: { $0.id == message }), now.waits == true, let last = queue.firstIndex(of: message) else { return }
+        // With what was written there before it: they go in their order.
+        let earlier = queue[...last].filter { id in outgoing.contains { $0.id == id && $0.project == now.project && $0.chat == now.chat } }
+        anyway.formUnion(earlier)
         goOn()
     }
 

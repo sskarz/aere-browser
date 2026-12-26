@@ -21,7 +21,7 @@
 #   AgentSignInFakeAgent.py --acp --state DIR --methods claude --page URL      (signing in from the phone)
 #       As Claude Code's adapter: "claude-ai-login" runs this script again with `--cli auth login --claudeai`, which prints
 #       URL. "good-code" signs in as you@example.test, "other-code" as other@example.test. `--cli auth status` prints what
-#       Claude Code's does (DIR/ends has the date, when there is one).
+#       Claude Code's does (DIR/ends has the date, when there is one; nothing at all with DIR/mute).
 #
 #   AgentSignInFakeAgent.py --codex --state DIR --page URL
 #       `codex app-server`, as far as an account needs it. A sign-in with a one-time code is done as soon as DIR/typed is
@@ -95,6 +95,8 @@ def login():
 
 
 def status():
+    if os.path.exists(os.path.join(STATE, "mute")):
+        sys.exit(1)
     out = {"loggedIn": False}
     if os.path.exists(marker()):
         with open(marker()) as f:

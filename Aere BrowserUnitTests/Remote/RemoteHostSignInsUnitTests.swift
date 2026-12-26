@@ -140,6 +140,36 @@ final class RemoteHostSignInsUnitTests: AereUnitTestCase {
         XCTAssertNil(step(.claude))
     }
 
+    /// It is signed in, and doesn't say as whom.
+    func testAnAccountThatCantBeReadCountsAsAnother() async throws {
+        use(.claude, .acp(try launch(["--acp", "--methods", "claude"])))
+        try write("you@example.test", "signed-in")
+        signIns.look()
+        let looked = await waitUntil(timeout: 20) { self.signIns.known["claude"]?.account != nil }
+        XCTAssertTrue(looked)
+        AgentPaneSignInMemory.messageNeedsSignIn(.claude)
+        try write("", "mute")
+        let run = UUID()
+        XCTAssertNil(signIns.take(.start(agent: "claude"), run: run, from: phone))
+        await comes(.claude, "page", Self.isPage)
+        XCTAssertNil(signIns.take(.code("other-code"), run: run, from: phone))
+        await comes(.claude, "failed", { if case .failed = $0 { true } else { false } })
+        XCTAssertEqual(signIns.offers.map(\.agent), ["claude"])
+        // The next time a phone comes.
+        try FileManager.default.removeItem(atPath: scratch.path("mute"))
+        signIns.look()
+        let isOut = await waitUntil(timeout: 20) { !self.isIn }
+        XCTAssertTrue(isOut)
+    }
+
+    func testAnAnswerAfterSigningOutHereChangesNothing() {
+        signIns.worked(.codex)
+        signIns.signedOutHere(.codex)
+        signIns.worked(.codex)
+        AgentPaneSignInMemory.messageNeedsSignIn(.codex)
+        XCTAssertEqual(signIns.offers, [])
+    }
+
     func testWhenASignInEnds() async throws {
         use(.claude, .acp(try launch(["--acp", "--methods", "claude"])))
         try write("you@example.test", "signed-in")
@@ -157,7 +187,7 @@ final class RemoteHostSignInsUnitTests: AereUnitTestCase {
 
     func testAPageNobodyKnowsIsntShown() async throws {
         use(.claude, .acp(try launch(["--acp", "--methods", "claude"], page: "https://claude.ai.example.test/login")))
-        RemoteHostSignIns.longestStart = 2
+        RemoteHostSignIns.longestStart = 6
         signedOut(.claude)
         XCTAssertNil(signIns.take(.start(agent: "claude"), run: UUID(), from: phone))
         await comes(.claude, "failed", { if case .failed = $0 { true } else { false } })
@@ -202,7 +232,7 @@ final class RemoteHostSignInsUnitTests: AereUnitTestCase {
 
     func testAntigravityTakesACode() async throws {
         let agy = URL(fileURLWithPath: scratch.path("agy")), page = "https://accounts.google.com/o/oauth2/auth"
-        try "#!/bin/sh\nexec /usr/bin/python3 '\(try script)' --login --state '\(scratch.folder.path)' --page '\(page)'\n".write(to: agy, atomically: true, encoding: .utf8)
+        try "#!/bin/sh\n[ \"$*\" = \"login --no-browser\" ] || exit 9\nexec /usr/bin/python3 '\(try script)' --login --state '\(scratch.folder.path)' --page '\(page)'\n".write(to: agy, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: agy.path)
         var launch = try launch([])
         launch.executable = agy

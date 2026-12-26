@@ -485,7 +485,12 @@ final class AppModel {
     /// Nil: its own agent.
     func nextAgent(of chat: UUID?) -> Addressee? { chat.flatMap { nextAgents[$0] } }
 
-    func hand(_ chat: UUID, to next: Addressee?) { nextAgents[chat] = next }
+    func hand(_ chat: UUID, to next: Addressee?) {
+        nextAgents[chat] = next
+        // What waits there for the earlier agent to be signed in is for this one now.
+        guard case .agent(let mac, _)? = next, let link = shown[mac] else { return }
+        for message in link.outgoing.reversed() where message.chat == chat && message.waits == true { link.edit(message.id) }
+    }
 
     /// The chat whose page is about to be the one of the chat that goes on from it.
     private(set) var goingOn: (chat: UUID, next: UUID)?

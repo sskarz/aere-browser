@@ -57,7 +57,10 @@ struct SignInCard: View {
         .animation(.fade, value: problem)
         .animation(.fade, value: cameBack)
         .onChange(of: run?.step) { _, now in
-            guard case .page(let page)? = now else { return SignInPage.shared.close(for: agent) }
+            guard case .page(let page)? = now else {
+                if now?.isOver != false { opensPage = false }
+                return SignInPage.shared.close(for: agent)
+            }
             guard opensPage else { return }
             opensPage = false
             // Where there is a code to take along, the person sees that first.

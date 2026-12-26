@@ -82,6 +82,7 @@ extension PhoneLink {
 
     public func stopSigningIn(_ agent: String) {
         guard let one = signIns.removeValue(forKey: agent), !one.step.isOver else { return }
+        stoppedSignIns.insert(one.run)
         say(.stop, one.run, agent)
     }
 
@@ -93,6 +94,8 @@ extension PhoneLink {
     }
 
     func hear(_ new: RemoteSignIn) {
+        // The person gave it up, and that Mac hadn't heard of it yet.
+        if stoppedSignIns.contains(new.run) { return new.step.isOver ? () : say(.stop, new.run, new.agent) }
         unheard.remove(new.agent)
         if signIns[new.agent]?.run != new.run {
             // The app was ended meanwhile: it goes on with the one that Mac still has.
@@ -106,22 +109,38 @@ extension PhoneLink {
         }
         signIns[new.agent]?.step = new.step
         guard case .done = new.step else { return }
-        // Long enough to be read, and then what waited goes.
+        isDone(new.agent, new.run)
+    }
+
+    /// Long enough to be read, and then what waited goes.
+    private func isDone(_ agent: String, _ run: UUID) {
         let seconds = 1.3 * second
         Task {
             try? await Task.sleep(for: .seconds(seconds))
-            guard signIns[new.agent]?.run == new.run else { return }
-            let first = signIns.removeValue(forKey: new.agent)?.again
+            // (Left meanwhile: when the app is back, `signInsAreSaidAgain`.)
+            guard isOn, isFresh, signIns[agent]?.run == run else { return }
+            let first = signIns.removeValue(forKey: agent)?.again
             // Where it was signed in from, and what is on screen.
-            let again = [first].compactMap { $0 } + chats.values.filter { $0.id != first?.chat && $0.state.agent == new.agent }.compactMap { saidInVain(in: $0.id) }
-            offers?.removeAll { $0.agent == new.agent && $0.endsAt == nil }
+            let again = [first].compactMap { $0 } + chats.values.filter { $0.id != first?.chat && $0.state.agent == agent }.compactMap { saidInVain(in: $0.id) }
+            offers?.removeAll { $0.agent == agent && $0.endsAt == nil }
             again.forEach(repeatInVain)
             waitingMayGo()
         }
     }
 
+    /// Somebody else signed it in, or it is done there: one that failed here has nothing to try again.
+    func signInsWereOffered() {
+        for (agent, one) in signIns where signInOffer(agent) == nil {
+            switch one.step {
+            case .failed, .otherAccount: signIns[agent] = nil
+            default: break
+            }
+        }
+    }
+
     /// The line was made again. That Mac says at once how far its sign-ins are; of one it doesn't know there is nothing to wait for.
     func signInsAreSaidAgain() {
+        for (agent, one) in signIns where saysDone(agent) { isDone(agent, one.run) }
         unheard = Set(signIns.filter { !$0.value.step.isOver }.keys)
         guard !unheard.isEmpty else { return }
         let seconds = 6 * second

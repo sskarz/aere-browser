@@ -20,10 +20,11 @@ reads, copies or keeps it, and neither does the phone.
 
 It may start a sign-in, not choose it. The Mac holds it to this (`RemoteHostSignIns`):
 
-- Only an agent that was signed in on this Mac before. Not one the person signed out on the Mac (`signedOutHere`).
+- Only an agent that was signed in on this Mac before. Not one the person signed out in Aere's Settings (`signedOutHere`). One that was signed out in Terminal looks as if its sign-in had ended.
 - Only on pages in a fixed list (`RemoteSignInPages`), checked on the Mac and again on the phone. An address with a name, a password or a port in it, or without https, never opens.
 - **The same account as before.** Claude Code (`claude auth status`) and Codex (`account/read`) say whose it is. Another one is signed out again at once and the card says so. Of the account before, Aere keeps
   only a salted hash and a shortened form ("sa…@example.com"). A sign-in the phone left halfway is compared all the same, also after Aere was started again (`isUnchecked`).
+  If the agent doesn't say whose it is now, the sign-in counts as failed and is looked at again when the phone comes back. The first look is when a phone connects, or the agent answers with a phone allowed: before that nothing is known to compare with.
   Antigravity and OpenCode don't say whose it is.
 - One sign-in for each agent, which belongs to the phone that began it. Eight tries in ten minutes, a minute to name the page, a quarter of an hour in all. Removing the phone on the Mac ends it, and so does signing in there.
 - Never: signing out, picking another way, adding a key, the sign-ins of a project's tools.

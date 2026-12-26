@@ -213,6 +213,68 @@ final class PhoneSignInTests: XCTestCase {
         await wait("taken up") { link.signIn(of: "claude")?.page == self.page }
     }
 
+    @MainActor func testSendNowTakesWhatWasWrittenBeforeAlong() async {
+        let mac = FakeMac(), link = known(mac, offers: [claude])
+        link.wake()
+        await wait("on") { link.isOn && link.isFresh }
+        for text in ["One", "Two", "Three"] { link.send(text, project: project, chat: chat) }
+        await wait("wait") { link.outgoing.filter { $0.waits == true }.count == 3 }
+        link.sendNow(link.outgoing[1].id)
+        await wait("sent") { link.outgoing.map(\.text) == ["Three"] }
+        XCTAssertEqual(messages(mac), ["One", "Two"])
+        XCTAssertEqual(link.outgoing.first?.waits, true)
+        XCTAssertFalse(link.hasPresses)
+    }
+
+    /// That Mac names its page while the person gives up.
+    @MainActor func testOneThatWasGivenUpDoesntComeBack() async throws {
+        let mac = FakeMac(), link = known(mac, offers: [claude])
+        link.wake()
+        await wait("on") { link.isOn && link.isFresh }
+        link.signIn("claude")
+        let run = try XCTUnwrap(link.signIn(of: "claude")?.run)
+        link.stopSigningIn("claude")
+        mac.send(.signIn(RemoteSignIn(run: run, agent: "claude", step: .page(page))))
+        await wait("said again") { self.asks(mac).filter { $0 == .stop }.count == 2 }
+        XCTAssertNil(link.signIn(of: "claude"))
+        link.signIn("claude")
+        XCTAssertEqual(link.signIn(of: "claude")?.step, .starting, "a new one")
+    }
+
+    @MainActor func testAFailedOneGoesWhenItIsSignedInElsewhere() async throws {
+        let mac = FakeMac(), link = known(mac, offers: [claude])
+        link.wake()
+        await wait("on") { link.isOn && link.isFresh }
+        link.signIn("claude")
+        let run = try XCTUnwrap(link.signIn(of: "claude")?.run)
+        mac.send(.signIn(RemoteSignIn(run: run, agent: "claude", step: .failed("Claude Code is being signed in on that Mac."))))
+        mac.send(projects([claude]))
+        await wait("failed") { link.signIn(of: "claude")?.step.isOver == true }
+        XCTAssertEqual(link.signInsShown, ["claude"])
+        mac.send(projects([]))
+        await wait("gone") { link.signInsShown.isEmpty }
+    }
+
+    /// The person leaves as soon as they read "Signed in".
+    @MainActor func testWhatWasSaidInVainIsSaidWhenTheAppIsBack() async throws {
+        let mac = FakeMac(), link = known(mac, offers: [claude])
+        mac[\.chats] = [chat: talk(inVain)]
+        link.wake()
+        link.watch(chat)
+        await wait("chat") { link.chats[self.chat] != nil && link.isFresh }
+        link.signIn("claude", from: chat)
+        let run = try XCTUnwrap(link.signIn(of: "claude")?.run)
+        mac.send(.signIn(RemoteSignIn(run: run, agent: "claude", step: .done(account: nil))))
+        await wait("done") { link.saysDone("claude") }
+        link.sleep()
+        try? await Task.sleep(for: .milliseconds(60))
+        XCTAssertTrue(link.outgoing.isEmpty)
+        mac[\.signIns] = []
+        link.wake()
+        await wait("said again") { self.messages(mac) == ["Fix it"] }
+        XCTAssertNil(link.signIn(of: "claude"))
+    }
+
     @MainActor func testWhoCantBeSignedInFromHere() async {
         let mac = FakeMac(), link = known(mac, offers: nil)
         link.wake()

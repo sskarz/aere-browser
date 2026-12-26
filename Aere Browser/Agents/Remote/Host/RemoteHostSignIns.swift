@@ -83,9 +83,13 @@ final class RemoteHostSignIns {
 
     /// It answered a message, so it is signed in.
     func worked(_ kind: AgentPaneAgentKind) {
-        guard RemoteSignInPages.knows(kind.rawValue), known[kind.rawValue].map(\.isSignedOutHere) != false else { return }
-        known[kind.rawValue] = Known()
+        // (A chat that still runs can answer after the person signed its agent out here.)
+        guard RemoteSignInPages.knows(kind.rawValue), known[kind.rawValue]?.isSignedOutHere != true else { return }
+        if known[kind.rawValue] == nil { known[kind.rawValue] = Known() }
+        // Whose it is has to be known before it ends.
+        if saysWhose(kind), known[kind.rawValue]?.account == nil, RemoteHost.shared.devices.contains(where: \.isPhone) { look() }
     }
+    private func saysWhose(_ kind: AgentPaneAgentKind) -> Bool { kind == .claude || kind == .codex }
 
     /// The person signed it in on this Mac, maybe as somebody else.
     func signedInHere(_ kind: AgentPaneAgentKind) {
@@ -117,23 +121,25 @@ final class RemoteHostSignIns {
 
     private var lookedAt: [AgentPaneAgentKind: Date] = [:]
     private var looking: Task<Void, Never>?
+    private func isBeingSignedIn(_ kind: AgentPaneAgentKind) -> Bool { checking.contains(kind) || runs[kind].map { !$0.step.isOver } ?? false }
 
     /// A phone came: whose the agents' accounts are, and how long they are signed in. Asks nothing of a model.
     func look() {
         guard looking == nil, AgentPaneServices.testSignInRoute != nil || !AereBuildIdentity.isTestProcess else { return }
         let due = [AgentPaneAgentKind.claude, .codex].filter { kind in
-            if known[kind.rawValue]?.isUnchecked == true { return runs[kind] == nil && !checking.contains(kind) }
-            return runs[kind] == nil && !checking.contains(kind) && !AgentPaneSignInMemory.signedOutInSettings.contains(kind) && lookedAt[kind].map { Date().timeIntervalSince($0) >= Self.lookEvery } ?? true
+            if isBeingSignedIn(kind) { return false }
+            if known[kind.rawValue]?.isUnchecked == true { return true }
+            return !AgentPaneSignInMemory.signedOutInSettings.contains(kind) && lookedAt[kind].map { Date().timeIntervalSince($0) >= Self.lookEvery } ?? true
         }
         guard !due.isEmpty else { return }
         looking = Task {
             for kind in due {
                 lookedAt[kind] = Date()
                 guard let route = await AgentPaneServices.launcher?.signInRoute(kind) else { continue }
-                if known[kind.rawValue]?.isUnchecked == true { _ = await check(kind, route) }
+                if known[kind.rawValue]?.isUnchecked == true, case .fine(_?, _) = await check(kind, route, of: nil) { AgentPaneSignInMemory.set(kind, needsSignIn: false) }
                 let found = await Self.account(route)
                 // Somebody signs it in right now, or out.
-                guard case .signedIn(let email, let endsAt)? = found, runs[kind] == nil, !checking.contains(kind), lookedAt[kind] != nil,
+                guard case .signedIn(let email, let endsAt)? = found, !isBeingSignedIn(kind), lookedAt[kind] != nil,
                       known[kind.rawValue]?.isUnchecked != true, known[kind.rawValue]?.isSignedOutHere != true || email != nil else { continue }
                 var it = known[kind.rawValue] ?? Known()
                 it.isSignedOutHere = false
@@ -167,26 +173,36 @@ final class RemoteHostSignIns {
     private enum Checked {
         case fine(email: String?, endsAt: Date?)
         case signedOut
+        /// It doesn't say whose it is now, and it was somebody's before.
+        case unknown
         case other(was: String?, now: String, isOut: Bool)
     }
 
     /// Whose account it is after somebody signed in from a phone, or began to. Another one than was signed in here before is signed out again.
-    private func check(_ kind: AgentPaneAgentKind, _ route: AgentSignInRoute) async -> Checked {
+    /// `run`: whose end this is.
+    private func check(_ kind: AgentPaneAgentKind, _ route: AgentSignInRoute, of run: Run?) async -> Checked {
         checking.insert(kind)
         defer { checking.remove(kind) }
+        func settled() {
+            // Another one began meanwhile and showed its page: that one is still to be looked at.
+            if let now = runs[kind], now !== run, now.page != nil, !now.step.isOver { return }
+            known[kind.rawValue]?.isUnchecked = nil
+        }
         var found = await Self.account(route)
         if found == nil {
             try? await Task.sleep(for: .seconds(1))
             found = await Self.account(route)
         }
         // Looked at again the next time a phone comes.
-        guard let found else { return .fine(email: nil, endsAt: nil) }
+        let hadAccount = known[kind.rawValue]?.account != nil
+        guard let found else { return hadAccount ? .unknown : .fine(email: nil, endsAt: nil) }
         guard case .signedIn(let email, let endsAt) = found else {
-            known[kind.rawValue]?.isUnchecked = nil
+            settled()
             return .signedOut
         }
+        if email == nil, hadAccount { return .unknown }
         guard let email, let was = known[kind.rawValue], was.isSame(email) == false else {
-            known[kind.rawValue]?.isUnchecked = nil
+            settled()
             return .fine(email: email, endsAt: endsAt)
         }
         let isOut = switch route {
@@ -194,8 +210,9 @@ final class RemoteHostSignIns {
         case .codex(let launch): (try? await CodexAccount.signOut(launch: launch)) != nil
         case .openCode: false
         }
-        if isOut { known[kind.rawValue]?.isUnchecked = nil }
-        AgentPaneSignInMemory.set(kind, needsSignIn: true)
+        if isOut { settled() }
+        // (Claude Code starts chats also when it is signed out: that a chat started says nothing.)
+        AgentPaneSignInMemory.messageNeedsSignIn(kind)
         return .other(was: was.shortened, now: email, isOut: isOut)
     }
 
@@ -347,9 +364,12 @@ final class RemoteHostSignIns {
 
     private func compare(_ route: AgentSignInRoute, _ run: Run) async {
         run.isIn = true
-        switch await check(run.kind, route) {
+        switch await check(run.kind, route, of: run) {
         case .fine(let email, let endsAt): done(run, email: email, endsAt: endsAt)
         case .signedOut: finish(run, .failed(Self.didntFinish))
+        case .unknown:
+            AgentPaneSignInMemory.messageNeedsSignIn(run.kind)
+            finish(run, .failed("\(name(run)) doesn\u{2019}t say which account it is signed in with now. Try again in a moment."))
         case .other(let was, let now, true): finish(run, .otherAccount(was: was, now: now))
         case .other(_, let now, false):
             finish(run, .failed("\(name(run)) is signed in as \(now) now, not as before, and couldn\u{2019}t be signed out again. Sign it out on that Mac."))
@@ -448,7 +468,7 @@ final class RemoteHostSignIns {
     private func done(_ run: Run, email: String?, endsAt: Date? = nil) {
         // (Also where the phone gave it up meanwhile: it is signed in now.)
         var it = known[run.kind.rawValue] ?? Known()
-        guard !it.isSignedOutHere else { return }
+        guard !it.isSignedOutHere else { return finish(run, .failed(Self.didntFinish)) }
         if let email { it.set(email) }
         it.endsAt = endsAt
         known[run.kind.rawValue] = it
@@ -496,7 +516,7 @@ final class RemoteHostSignIns {
             await command?.cancel()
             if let attempt { await server?.cancel(attempt) }
             await server?.close()
-            if let route { _ = await check(kind, route) }
+            if let route { _ = await check(kind, route, of: run) }
         }
     }
 
