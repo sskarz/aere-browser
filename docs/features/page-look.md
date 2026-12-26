@@ -48,6 +48,10 @@ are WebKit's own. So `PhoneLookScript` shares the Mac's script, which decides wh
 - Pictures, videos and frames get the exact opposite once more and look as they were. A frame turns its own page.
 - Greys are right by that. A color would come out as its opposite, so the script writes down the one that comes out right (`data-aere-look-dye`, one word for each color). A dark header or a brand's button on a light page is dyed too, and so stays as it was made.
 - The page tells the app that it is turned, and what color it stands on, before it is drawn. Around a page that will be dark it is dark from the start.
+- What lies outside of the root's filter, measured on iOS 27.3: the areas behind the clock and the app's bar, where WebKit goes on in the `background-color` of a fixed or sticky bar at the edge. So such a bar's color is the one that is seen, and the one to be drawn lies over it as a gradient (`barFor`; the app's other scripts ask `__aereDrawn`). A page without any ground gets one. Open dialogs and popovers of the browser's own kind (`showModal()`, `popover`) get the filter themselves.
+- With a filter on the root WebKit also draws bars that a site keeps right outside of the page's edges. They are clipped until they come in (`edges`, `data-aere-look-away`).
+- A shade behind a dialog stays dark, a plain black button on a white page turns so that it stands out, thin boxes that make a cross or a menu's lines are ink, a logo with dark ink and a color turns with its hue kept. What the page moves still moves: only fades of colors go (`motion`).
+- Before the first page the web view is see-through on a dark ground: WebKit draws its first, empty page in white.
 - Paper stays paper: a PDF is made of the page as its makers drew it, and the rules are for the screen only, so printing isn't touched.
 
 ## What was tried or turned down
@@ -56,6 +60,7 @@ are WebKit's own. So `PhoneLookScript` shares the Mac's script, which decides wh
 |---|---|
 | A bundled extension (Dark Reader, MIT) | It rewrites every style sheet in script: about a third slower in Speedometer in one published Chrome test. Its light mode doesn't turn dark sites light |
 | `filter: invert()` on the root (Aere before) | A second picture of the whole page, poorer text, `position: fixed` breaks, frames stayed light |
+| On the iPhone: SwiftUI's `.colorInvert()` on the web view | Fixed bars and the edges come out right by themselves, but in a swipe back WebKit's picture of the other page gets the wrong look: white in the dark, and the other way round |
 
 ## Three traps
 
@@ -75,4 +80,4 @@ are WebKit's own. So `PhoneLookScript` shares the Mac's script, which decides wh
 
 ## Tests
 
-iPhone: `LookTests` in `phone/BrowserKit` (the rules, and a page really turned, on a strict site). Mac: `PageLookUnitTests`; `SiteForceDarkE2ETests` (per site), `SiteForceDarkByScriptE2ETests` (both directions, without Adaptive Dark Mode); real sites, opt-in: `RealSiteMediaDarkE2ETests/testRealPagesTurnToTheOtherLook`. `PageLook.hasAdaptiveDarkMode = false` shows what an older macOS gets.
+iPhone: `LookTests` in `phone/BrowserKit` (the rules, and a page really turned, on a strict site); `tools/phone-pages/look.html` for the simulator (bars that slide in, buttons, lines). Mac: `PageLookUnitTests`; `SiteForceDarkE2ETests` (per site), `SiteForceDarkByScriptE2ETests` (both directions, without Adaptive Dark Mode); real sites, opt-in: `RealSiteMediaDarkE2ETests/testRealPagesTurnToTheOtherLook`. `PageLook.hasAdaptiveDarkMode = false` shows what an older macOS gets.
