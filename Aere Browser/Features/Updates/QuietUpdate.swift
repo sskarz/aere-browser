@@ -27,7 +27,7 @@ final class QuietUpdate {
         case personIsHere
         /// Another device just asked for something, or somebody looks at a chat or a site of this Mac there.
         case usedFromAfar
-        /// A private window, a Little Arc, a web app's window: gone after a restart.
+        /// A private window, a Little Arc, a web app's window, an app's sign-in: gone after a restart.
         case passingWindow
         /// A sheet, or a card with something half done.
         case sheet
@@ -117,6 +117,7 @@ final class QuietUpdate {
             timer?.invalidate()
             timer = nil
             quietSince = nil
+            lookedAtSince = nil
             return
         }
         guard timer == nil else { return }
@@ -159,16 +160,18 @@ final class QuietUpdate {
         if work.isAny { quietSince = nil } else if quietSince == nil { quietSince = now }
         if !RemoteHost.shared.isLookedAt { lookedAtSince = nil } else if lookedAtSince == nil { lookedAtSince = now }
         let windows = app.browserControllers, panes = windows.filter(\.hasAgentPaneController).map(\.agentPaneController)
+        let remote = windows.compactMap(\.remote.view).flatMap { [$0.coordinator, $0.thread] }
         // Short turns fall between two looks.
         let lastDone = ProjectSpaces.allChats.map { -$0.idleSince.timeIntervalSinceNow }.min() ?? .infinity
         let sessions = AgentSessionManager.shared
         return Look(nobodyIsHere: nobodyIsHere,
-                    passingWindows: windows.contains(where: \.isIncognito) || !app.littleArcControllers.isEmpty || !WebAppCenter.shared.windows.isEmpty,
+                    passingWindows: windows.contains(where: \.isIncognito) || !app.littleArcControllers.isEmpty || !WebAppCenter.shared.windows.isEmpty
+                        || !AppSignInCenter.shared.slips.isEmpty,
                     sheets: NSApp.modalWindow != nil || app.onboarding != nil || windows.contains { $0.rootView.overlay != nil }
                         || NSApp.windows.contains { $0.attachedSheet != nil || Self.isTypedIn($0) },
-                    listening: ListenToPage.shared.speakingTabID != nil,
+                    listening: ListenToPage.shared.speakingTabID != nil && ListenToPage.shared.status != .paused,
                     downloads: app.engine.downloads.items.contains { $0.status == .inProgress },
-                    drafts: AgentPaneDrafts.somethingIsUnsent(in: NSApp.windows, controllers: panes),
+                    drafts: AgentPaneDrafts.somethingIsUnsent(controllers: panes, remote: remote),
                     working: work.working + panes.count(where: \.isStartPending), questions: work.needsYou,
                     guestsWork: sessions.sessions.values.contains { sessions.clock().timeIntervalSince($0.lastCallAt) < AgentBridgeCLI.idleTimeout },
                     sincePress: RemoteHost.shared.lastPressAt.map { now - $0 } ?? .infinity,
@@ -183,7 +186,9 @@ final class QuietUpdate {
 
     /// A field of Settings with something typed that isn't saved yet.
     private static func isTypedIn(_ window: NSWindow) -> Bool {
-        guard window.windowController is AereSettingsWindowController, let field = window.firstResponder as? NSTextView, field.isEditable else { return false }
+        guard window.isVisible, window.windowController is AereSettingsWindowController,
+              let field = window.firstResponder as? NSTextView, field.isEditable else { return false }
+        for view in sequence(first: field as NSView, next: \.superview) where view is SettingsSearchField { return false }
         return field.undoManager?.canUndo == true
     }
 

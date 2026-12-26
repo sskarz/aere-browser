@@ -137,6 +137,22 @@ final class QuietUpdateUnitTests: AereUnitTestCase {
         XCTAssertFalse(center.showWaiting())
     }
 
+    /// A card nobody closes would keep Sparkle from ever looking again.
+    func testAFailureWithNobodyThereClosesByItself() {
+        center.showFound(.preview, downloaded: true, userInitiated: false, informationOnly: false) { _ in }
+        center.installWaiting()
+        var acknowledged = 0
+        center.showFailure(URLError(.cannotWriteToFile)) { acknowledged += 1 }
+        XCTAssertEqual(acknowledged, 1)
+        XCTAssertEqual(center.phase, .hidden)
+        // The person's own press shows what went wrong.
+        center.showFound(.preview, downloaded: true, userInitiated: false, informationOnly: false) { _ in }
+        center.primary()
+        center.showFailure(URLError(.cannotWriteToFile)) { acknowledged += 1 }
+        XCTAssertEqual(acknowledged, 1)
+        XCTAssertNotEqual(center.phase, .hidden)
+    }
+
     /// AppKit refuses to quit under a sheet without telling anybody.
     func testAQuitNobodyAnsweredIsNoticed() async {
         AereUpdateCenter.quitSeconds = 0.05

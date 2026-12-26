@@ -101,17 +101,11 @@ final class AgentPaneDrafts {
 
     // MARK: Before Aere restarts by itself
 
-    /// Something somebody typed or attached for an agent is only in memory: put by here, or in a box on or off the screen (another
-    /// Mac's chat has the same box).
-    static func somethingIsUnsent(in windows: [NSWindow], controllers: [AgentPaneController]) -> Bool {
+    /// Something somebody typed or attached for an agent is only in memory: put by here, or in a box on or off the screen.
+    static func somethingIsUnsent(controllers: [AgentPaneController], remote: [RemoteChatView]) -> Bool {
         // (A closed chat's words don't hold an update up for good.)
         if closed.values.contains(where: { -$0.at.timeIntervalSinceNow < 24 * 3600 }) || ProjectSpaces.allChats.contains(where: { $0.unsentDraft != nil || !$0.attachments.pending.isEmpty }) { return true }
-        if controllers.contains(where: \.keepsUnsentWords) { return true }
-        func isTyped(_ view: NSView) -> Bool {
-            if let box = view as? AgentPaneComposerTextView { return draft(box.string) != nil }
-            return view.subviews.contains(where: isTyped)
-        }
-        return windows.contains { $0.contentView.map(isTyped) ?? false }
+        return controllers.contains(where: \.keepsUnsentWords) || remote.contains(where: \.keepsUnsentWords)
     }
 
     // MARK: Closed chats

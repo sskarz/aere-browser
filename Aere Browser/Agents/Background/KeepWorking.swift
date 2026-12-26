@@ -65,7 +65,9 @@ final class KeepWorking {
     /// reads its threads' reports (`ProjectInbox.maxHold`), so a project isn't cut off between two of its steps.
     static var idleTime: TimeInterval = 180
     /// Aere becomes active for a moment while it leaves the Dock: that isn't the person coming back.
-    private var leavingTime: TimeInterval { comesUpAway ? 10 : 1 }
+    private static let leavingTime: TimeInterval = 1
+    /// The updater makes Aere active too, a moment after it came up put away.
+    private static let arrivingTime: TimeInterval = 10
 
     private var app: AereAppController { .shared }
     /// Tests share the screen with the person: no Dock, no menu bar, no focus.
@@ -96,7 +98,7 @@ final class KeepWorking {
         comesUpAway = isOn && AereSettings.shared.agentsEnabled && (returnsAway || isLogin && isShared)
     }
 
-    /// The person wants to see Aere before it is up.
+    /// The person wants to see Aere before it is up, or it came up another way.
     func comesUpInSight() { comesUpAway = false }
 
     // MARK: Closing and quitting
@@ -271,14 +273,14 @@ final class KeepWorking {
         // Aere was brought to the front some other way (a notification, a link, Spotlight).
         observers.append(center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.isAway, !self.isQuiet,
-                      ProcessInfo.processInfo.systemUptime - self.wentAwayAt > self.leavingTime else { return }
+                let sinceAway = ProcessInfo.processInfo.systemUptime - (self?.wentAwayAt ?? 0)
+                guard let self, self.isAway, !self.isQuiet, sinceAway > Self.leavingTime else { return }
                 // A link's own small window, or a sign-in, is what the person asked for: the browser's windows wait.
                 if NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeKey && $0.level.rawValue < NSWindow.Level.statusBar.rawValue
                     && $0 !== AgentOffscreenHost.shared.window }) {
                     self.endAway()
                     self.look()
-                } else {
+                } else if !self.comesUpAway || sinceAway > Self.arrivingTime {
                     self.comeBack()
                 }
             }

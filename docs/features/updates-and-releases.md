@@ -46,7 +46,7 @@ Restart answers whichever question is pending: the delegate's `updater(_:willIns
 is kept: after Later, Check for Updates… shows it again (`showWaiting`); when a page's Stay or a sheet kept Aere open, the card
 offers Restart again (`quitWasRefused`, for a sheet after 90 s, since AppKit says nothing). An update that came through a
 check waits the same way until Later, which answers Sparkle's question; its next check asks again. When Sparkle gives up on one
-(`cycleFailed`), Aere can look again. After an update Aere looks once more at
+(`cycleFailed`), or it fails with nobody there, Aere can look again. After an update Aere looks once more at
 its first start (`lookAgainAfterUpdate`), since the one that waited may be an old one by then.
 
 ### A Mac that stays reachable
@@ -59,7 +59,7 @@ minute, only while an update waits, and restarts Aere when all of this holds (`Q
   stand unsent (those of a chat closed over a day ago don't count).
 - No device asked for anything for ten minutes, and nobody looks at a chat on a phone or at a site of this Mac. Looking holds it up for
   two hours at most.
-- No download, private window, Little Arc, web app window, sheet, open card, or page read aloud. No page with typed text, a call or sound (`checkCanSleep`, as before a tab sleeps).
+- No download, private window, Little Arc, web app window, app sign-in, sheet, open card, or page read aloud. No page with typed text, a call or sound (`checkCanSleep`, as before a tab sleeps).
 - Not twice within 20 hours, and an hour after a try that something stopped or a page didn't answer.
 
 A page that would ask "Leave this page?" all the same gets Stay, never Leave (`LeavePageGate.nobodyIsThere`), and the update waits.

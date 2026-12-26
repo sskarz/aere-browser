@@ -66,7 +66,9 @@ final class RemoteHostConnection {
     private var addresses: [String]?
     /// The sites of this Mac that are open there.
     /// A site of this Mac is open there.
-    var showsSites: Bool { ports.count > 0 }
+    var showsSites: Bool { ports.count > 0 || siteOpenedAt.map { ProcessInfo.processInfo.systemUptime - $0 < 600 } ?? false }
+    /// Most pages close their connections once they are loaded.
+    private var siteOpenedAt: TimeInterval?
     private lazy var ports = RemoteHostPorts { [weak self] stream, message in self?.send(.port(stream: stream, message)) }
 
     init(host: RemoteHost, line: RemoteDirectLine? = nil, send: @escaping (Data) -> Void, close: @escaping () -> Void) {
@@ -204,6 +206,7 @@ final class RemoteHostConnection {
         case .port(let stream, let message):
             // A phone has no use for them (`projects` doesn't offer it).
             guard !isPhone, let device, let host, host.isStillAllowed(device) else { return }
+            if case .open = message { siteOpenedAt = ProcessInfo.processInfo.systemUptime }
             ports.hear(message, on: stream)
         case .offersBrowser(let offers):
             // The app on a phone has no browser for the agents here.

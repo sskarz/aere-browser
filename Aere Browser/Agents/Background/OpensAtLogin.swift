@@ -46,11 +46,17 @@ enum OpensAtLogin {
 
     /// Called at launch, and when the switch, agents or the devices changed.
     static func follow() {
-        guard isPossible else { return }
-        follow(wanted: KeepWorking.shared.isOn && KeepWorking.shared.isShared, defaults: AereSettings.shared.defaults, service: .system)
+        guard isPossible, !wasRefused else { return }
+        // (A Mac whose person hasn't said yes there may never come.)
+        let wanted = KeepWorking.shared.isOn && KeepWorking.shared.isShared && RemoteHost.shared.devices.contains { $0.isUnconfirmed != true }
+        wasRefused = !follow(wanted: wanted, defaults: AereSettings.shared.defaults, service: .system)
     }
+    /// macOS said no: tried again at the next launch.
+    private static var wasRefused = false
 
-    static func follow(wanted: Bool, defaults: UserDefaults, service: Service) {
+    /// False: macOS refused.
+    @discardableResult
+    static func follow(wanted: Bool, defaults: UserDefaults, service: Service) -> Bool {
         let whose = defaults.string(forKey: key).flatMap(Whose.init)
         do {
             if wanted, whose == nil {
@@ -61,9 +67,10 @@ enum OpensAtLogin {
                 if whose == .aere, service.isOn() { try service.turnOff() }
                 defaults.removeObject(forKey: key)
             }
+            return true
         } catch {
-            // Tried again at the next launch.
             loginLog.error("login item: \(error.localizedDescription, privacy: .public)")
+            return false
         }
     }
 

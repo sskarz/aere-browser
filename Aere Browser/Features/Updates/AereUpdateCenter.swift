@@ -169,6 +169,8 @@ final class AereUpdateCenter {
     @ObservationIgnored private var retryQuit: (() -> Void)?
     /// A downloaded update that only needs a restart.
     private(set) var waitingOffer: Offer?
+    /// Nobody pressed anything for the update under way: a failure has nobody to read it.
+    @ObservationIgnored private var beganByItself = false
     /// Counts the restarts asked for: a late look at one that didn't happen leaves the next alone.
     @ObservationIgnored private var restarts = 0
     /// How long Aere may take to quit for an update before the card offers Restart again.
@@ -206,6 +208,7 @@ final class AereUpdateCenter {
             return set(.hidden)
         }
         isRetrying = isRetry
+        beganByItself = false
         isUserInitiated = true
         self.cancellation = cancellation
         set(.checking)
@@ -299,6 +302,7 @@ final class AereUpdateCenter {
         guard immediateInstall != nil || retryQuit != nil else { return }
         if waitingOffer == nil { wait(for: offer) }
         offer = waitingOffer
+        beganByItself = false
         restarts += 1
         set(.ready)
     }
@@ -323,6 +327,7 @@ final class AereUpdateCenter {
         guard let waitingOffer, canInstallWaiting else { return }
         offer = waitingOffer
         set(.ready)
+        beganByItself = true
         primary()
     }
 
@@ -343,6 +348,13 @@ final class AereUpdateCenter {
         guard isUserInitiated || phase != .hidden else {
             acknowledgement()
             return
+        }
+        // Sparkle looks for nothing until it is acknowledged.
+        if beganByItself {
+            forgetWaiting()
+            set(.hidden)
+            QuietUpdate.shared.wasRefused()
+            return acknowledgement()
         }
         // (#2411) The network or the server can fail for a moment: a check somebody asked for tries once more by itself,
         // still "Looking for updates…". Sparkle starts a new check only after this one has ended.
@@ -507,6 +519,7 @@ final class AereUpdateCenter {
         if new == .hidden {
             isUserInitiated = false
             isSimulated = false
+            beganByItself = false
         }
     }
 

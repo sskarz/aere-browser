@@ -622,6 +622,8 @@ final class AereAppController {
                 self.wantsWindowAfterLaunch = false
                 self.restoreWindows(opened.snapshot.windows, wakesSelections: false, putAway: true)
                 KeepWorking.shared.goAway()
+            } else {
+                KeepWorking.shared.comesUpInSight()
             }
             if self.wantsWindowAfterLaunch || !urls.isEmpty {
                 self.wantsWindowAfterLaunch = false
