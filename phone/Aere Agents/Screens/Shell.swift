@@ -120,6 +120,8 @@ struct Shell: View {
                     Keyboard.putAway()
                     app.searchesThreads = false
                 }
+                // Behind the page nobody sees what is written.
+                if !isWide, app.naming?.place == .side { Keyboard.putAway() }
                 // And at once: iOS's own way of bringing a page in stops half way when the screen changes its size in it.
                 var now = Transaction()
                 now.disablesAnimations = moves

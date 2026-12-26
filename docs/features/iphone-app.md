@@ -42,9 +42,9 @@ Both use the iCloud container of the Mac app, each a zone of its own.
 An iPhone Duo shows one page at a time while it is closed, and in Aere Agents also while it is open and upright: a sidebar beside the page was too
 cramped there (Sanskar, 2026-12-26), so it comes out from behind the page. Open and on its side, the sidebar stands beside the project or chat, or a project's threads do (`Shell`), and in Aere Browser the tabs beside the web page when the person asks for them. The rules, for every new page of both apps:
 
-- **Layout follows the room there is** (`horizontalSizeClass`, and for two panes `Panes.leastWidth`, 700 pt: upright an open iPhone Duo has 669), never
+- **Layout follows the room there is** (`horizontalSizeClass`, and for two panes in Aere Agents `Panes.leastWidth`, 700 pt: upright an open iPhone Duo has 669), never
   the device or its orientation. A large iPhone on its side gets the same two panes.
-- **Opening, closing and folding keep the page, what is written in it and how far it is scrolled** (a list starts at its top again, and a thread beside its project's chat at its newest line). `Shell` keeps the page the same view with and without the others, and the pages' path is one
+- **Opening, closing, folding and turning keep the page, what is written in it and how far it is scrolled** (a list starts at its top again, and a thread beside its project's chat at its newest line). `Shell` keeps the page the same view with and without the others, and the pages' path is one
   list for all. A view that exists only in one of the two forgets what was written in it.
 - **Aere Agents: the clock, Wi-Fi and battery stand in iOS's strip at the side**, one below the other, closed and open on its side (Sanskar on a real one, 2026-12-25).
   iOS keeps every screen clear of the strip (`clockStrip` in `Panes.swift` says on which side it is), so the app paints what is behind it and puts the page's buttons below the clock and, closed, the tabs at its end (`ShellMarks`).
