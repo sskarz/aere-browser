@@ -38,6 +38,8 @@ class AgentPaneRowView: FlippedView {
 
     func update(_ entry: AgentPaneEntry) { self.entry = entry }
     func height(forWidth width: CGFloat) -> CGFloat { 0 }
+    /// Where in the row something is.
+    var wordsRect: NSRect { bounds }
 
     static func label(_ text: String, font: NSFont, swatch: AereTheme.Swatch = .ink, selectable: Bool = true) -> NSTextField {
         let field = NSTextField(wrappingLabelWithString: text)
@@ -231,6 +233,10 @@ final class AgentPaneUserRow: AgentPaneRowView {
             context.frame = NSRect(x: isFromAgent ? 2 : width - cw, y: y + contextGap, width: cw, height: contextHeight)
         }
         needsDisplay = true
+    }
+
+    override var wordsRect: NSRect {
+        (files.map(\.frame) + [bubbleRect, context.isHidden ? .zero : context.frame]).filter { !$0.isEmpty }.reduce(.null) { $0.union($1) }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -1474,6 +1480,43 @@ final class AgentPaneTranscriptView: NSScrollView {
     /// wheel works, and the scroller sits, in the margins too. Nil: the whole width, inset.
     var column: Column? { didSet { if column != oldValue { needsLayout = true } } }
     struct Column: Equatable { var x: CGFloat; var width: CGFloat }
+    /// (2026-12-25, docs/features/cue-mascot.md) The bottom of the view that is free under the last line: Cue stands there, over
+    /// the chat, and `behind` of it is under the edge he looks over. Further up the chat is read there too.
+    private(set) var foot: CGFloat = 0
+    /// How far the chat goes under the edge of the box: what shows round its corner is the chat, not a cut.
+    static let behind: CGFloat = 6
+    /// Where the chat ends when its end is in view.
+    var restingEnd: CGFloat { frame.maxY - foot }
+
+    func place(_ frame: NSRect, foot: CGFloat, behind: CGFloat) {
+        if foot != self.foot {
+            willResize()
+            self.foot = foot
+            needsLayout = true
+        }
+        if scrollerInsets.bottom != behind { scrollerInsets = NSEdgeInsets(top: 0, left: 0, bottom: behind, right: 0) }
+        isPlacing = true
+        self.frame = frame
+        isPlacing = false
+    }
+    private var isPlacing = false
+
+    /// The chat scrolled or was laid out, or the person selects words: something else may be behind Cue, or under the pointer.
+    var onWordsMoved: (() -> Void)?
+    var onSelecting: (() -> Void)?
+
+    /// (Not while its frame changes: what is round it isn't there yet. The layout says it.)
+    @objc private func scrolled() { if !isPlacing { onWordsMoved?() } }
+
+    /// Whether something of the chat is in `rect` of `view`.
+    func hasWords(in rect: NSRect, of view: NSView) -> Bool {
+        guard !isHidden else { return false }
+        let spot = document.convert(rect, from: view)
+        return (!working.isHidden && working.frame.intersects(spot)) || rows.contains { row in
+            !row.isHidden && row.frame.height > 0 && row.frame.intersects(spot) && document.convert(row.wordsRect, from: row).intersects(spot)
+        }
+    }
+
     /// (2026-12-22, roomier project page) How the rows are drawn and how far apart they are.
     var style = AgentPaneStyle.side {
         didSet {
@@ -1502,6 +1545,7 @@ final class AgentPaneTranscriptView: NSScrollView {
         working.isHidden = true
         document.addSubview(working)
         ScribbleLabels.identify(self, "aere.agentPane.transcript", label: "Conversation")
+        NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: contentView)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -1778,7 +1822,7 @@ final class AgentPaneTranscriptView: NSScrollView {
             if working.frame != frame { working.frame = frame }
             y += AgentPaneWorkingView.height
         }
-        let height = max(contentSize.height, y + style.bottomInset)
+        let height = max(contentSize.height, y + style.bottomInset + foot)
         let size = NSSize(width: contentSize.width, height: height)
         if document.frame.size != size { document.frame = NSRect(origin: .zero, size: size) }
     }
@@ -1794,17 +1838,23 @@ final class AgentPaneTranscriptView: NSScrollView {
     private var followAfterResize: Bool?
     private var laidOutSize: NSSize = .zero
     private var laidOutX: CGFloat = 0
+    private var laidOutFoot: CGFloat = 0
 
     override func setFrameSize(_ newSize: NSSize) {
         let heightChanges = newSize.height != frame.height
-        if heightChanges, beforeResize == nil { beforeResize = rowsBeforeResize() }
-        if heightChanges, followAfterResize == nil { followAfterResize = isAtBottom || rows.isEmpty }
+        if heightChanges { willResize() }
         super.setFrameSize(newSize)
         if heightChanges { needsLayout = true }
     }
 
+    private func willResize() {
+        if beforeResize == nil { beforeResize = rowsBeforeResize() }
+        if followAfterResize == nil { followAfterResize = isAtBottom || rows.isEmpty }
+    }
+
     override func layout() {
         super.layout()
+        defer { onWordsMoved?() }
         let width = rowWidth
         let pending = followAfterResize
         followAfterResize = nil
@@ -1813,8 +1863,10 @@ final class AgentPaneTranscriptView: NSScrollView {
         let size = contentSize
         // The same column somewhere else (the panel was dragged): the rows only move.
         let moved = abs(size.height - laidOutSize.height) > 0.5 || abs(size.width - laidOutSize.width) > 0.5 || rowX != laidOutX
+            || foot != laidOutFoot
         laidOutSize = size
         laidOutX = rowX
+        laidOutFoot = foot
         if abs(width - laidOutWidth) > 0.5 {
             laidOutWidth = width
             let follow = pending ?? isAtBottom

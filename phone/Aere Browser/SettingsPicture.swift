@@ -15,6 +15,8 @@ enum SettingsScene: Hashable {
     case sync(isOn: Bool, tabs: Bool, isBusy: Bool)
     case search(engine: String, suggests: Bool)
     case history
+    /// Files fall into the drawer.
+    case files
     /// Tabs nobody uses go into the drawer, or stay.
     case putAway(isOff: Bool)
     /// Another page comes, and the video goes on in a corner, or goes with its own.
@@ -30,6 +32,7 @@ enum SettingsScene: Hashable {
         switch self {
         case .sync, .history, .putAway, .smallVideo: 3.6
         case .search: 3.2
+        case .files: 3
         case .ads: 3.8
         case .cookies: 4
         case .sites: 3
@@ -196,6 +199,7 @@ private struct Moment: View {
             pen.sync(t, isOn: isOn, tabs: tabs, busy: now(before ? 1 : 0, isBusy ? 1 : 0), seconds: date?.timeIntervalSince(began) ?? 0, sites: sites.count)
         case let .search(engine, suggests): pen.search(t, engine: engine, suggests: suggests)
         case .history: pen.history(t, sites: sites.count)
+        case .files: pen.files(t)
         case let .putAway(isOff): pen.putAway(t, isOff: isOff)
         case let .smallVideo(isOn): pen.smallVideo(t, isOn: isOn)
         case let .ads(isBlocking): pen.ads(t, isBlocking: isBlocking)
@@ -373,6 +377,21 @@ private extension SettingsPen {
                 pen.rule(29, 10, width)
             }
         }
+    }
+
+    func files(_ t: Double) {
+        box(118, 84, 104, 14, .rule, corner: 5, line: 2.2)
+        for (index, color) in [Color.penRed, .sky, .coral].enumerated() {
+            let start = Double(index) * 0.22, p = 1 - pow(1 - span(t, start, start + 0.3), 3)
+            guard p > 0, p < 1 else { continue }
+            at(148 + Double(index) * 14, mix(-30, 80, p), turn: (1 - p) * (index % 2 == 1 ? 16 : -14), opacity: (1 - p) * 6) { pen in
+                pen.box(0, 0, 30, 38, .sheet, corner: 4)
+                pen.box(5, 20, 20, 9, color, corner: 2, line: 0)
+            }
+        }
+        box(116, 96, 116, 38, .shade, corner: 8, line: 0)
+        box(112, 92, 116, 38, .coral, corner: 8, line: 2.6)
+        box(158, 106, 24, 7, .sheet, corner: 4)
     }
 
     /// Time goes by, and the tabs go into the drawer one after the other. The one that is read stays.

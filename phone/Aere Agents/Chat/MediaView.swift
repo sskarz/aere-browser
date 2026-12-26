@@ -221,9 +221,9 @@ private struct MediaTile: View {
     private var icon: PenIcon {
         switch known {
         case .offline: .reload
-        case .link: .open
-        case .missing: name.address == nil ? .picture : .open
-        default: item.cantPlay ? .open : item.kind == .picture ? .picture : item.kind == .audio ? .speaker : .play
+        case .link: .out
+        case .missing: name.address == nil ? .picture : .out
+        default: item.cantPlay ? .out : item.kind == .picture ? .picture : item.kind == .audio ? .speaker : .play
         }
     }
 

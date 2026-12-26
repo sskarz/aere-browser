@@ -30,6 +30,21 @@ final class ArtifactRenderUnitTests: AereUnitTestCase {
                            + "img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'")
     }
 
+    /// The last rule that fits an address counts, as in WebKit.
+    func testTheContentRulesLeaveOnlyTheCSPsSites() throws {
+        let rules = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(ArtifactSchemeHandler.siteRules.utf8)) as? [[String: [String: String]]])
+        func isBlocked(_ address: String) -> Bool {
+            rules.last { address.range(of: $0["trigger"]?["url-filter"] ?? "none", options: .regularExpression) != nil }?["action"]?["type"] == "block"
+        }
+        let sites = Set(ArtifactSchemeHandler.csp.split(whereSeparator: { " ;".contains($0) }).filter { $0.hasPrefix("https://") })
+        XCTAssertEqual(sites.count, 5)
+        for site in sites { XCTAssertFalse(isBlocked(site + "/x.js"), String(site)) }
+        for own in ["aere-artifact://kit/notebook.css", "data:text/plain,x", "blob:aere-artifact://x/y"] { XCTAssertFalse(isBlocked(own), own) }
+        for other in ["https://a.example/", "http://a.example/", "http://unpkg.com/x.js", "wss://unpkg.com/", "https://x.unpkg.com/", "https://unpkg.com.a.example/", "https://unpkgxcom/"] {
+            XCTAssertTrue(isBlocked(other), other)
+        }
+    }
+
     func testADocsRawHTMLShowsAsText() {
         let html = ArtifactRender.docHTML("""
         # <img src=x onerror=a()>

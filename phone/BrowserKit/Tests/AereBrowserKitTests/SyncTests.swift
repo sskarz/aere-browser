@@ -126,6 +126,33 @@ struct Dice: RandomNumberGenerator {
         #expect(phone.browser.sync.waiting == 0)
     }
 
+    @Test func theMacsWordsForSitesAreUsedAndNotChanged() async throws {
+        let cloud = cloudWithAMac()
+        var mac = SyncLedger(mac: "MAC")
+        func word(_ keyword: String, _ template: String) -> SyncEntity {
+            SyncEntity(kind: .keyword, id: UUID().uuidString, fields: ["keyword": keyword, "name": "The \(keyword)", "template": template], list: "keyword")
+        }
+        var words = [word("ab", "https://ab.example/?q=%s"), word("bad", "javascript:alert(%s)"), word("gone", "https://gone.example/%s"), word("ab", "https://second.example/%s"), word("yt", "https://my.example/%s")]
+        func send() {
+            _ = mac.observe(words, parts: [.choices], now: Date())
+            let there = cloud.changes(since: 0).records
+            for name in mac.waiting { if let record = mac.records[name] { _ = cloud.save(SyncCloudRecord(name: name, payload: record.payload, server: there.first { $0.name == name }?.server)) } }
+        }
+        send()
+        let phone = Device(cloud)
+        #expect(phone.browser.sync.searches == SiteSearchEngine.defaults)
+        await phone.join()
+        #expect(phone.browser.sync.searches.map(\.keyword) == ["ab", "gone", "yt"], "in the Mac's order, what isn't one is left out")
+        #expect(phone.browser.sync.searches.last?.template == "https://my.example/%s")
+        #expect(phone.browser.sync.waiting == 0, "the phone has nothing to say about them")
+        words.remove(at: 2)
+        send()
+        await phone.sync()
+        #expect(phone.browser.sync.searches.map(\.keyword) == ["ab", "yt"])
+        await phone.browser.sync.turnOff()
+        #expect(phone.browser.sync.searches.map(\.keyword) == ["ab", "yt"], "what the phone has stays")
+    }
+
     @Test func changesGoBothWays() async {
         let cloud = cloudWithAMac(), one = Device(cloud, "One"), two = Device(cloud, "Two")
         await one.join()
