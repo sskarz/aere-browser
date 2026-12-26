@@ -177,7 +177,7 @@ final class TopTabsE2ETests: AereE2ETestCase {
         XCTAssertEqual(card.rows.count, workspace.todayItems(in: space).count)
         let field = try XCTUnwrap(driver.findView(identifier: "aere.top.tabsSearch", in: window))
         let text = try XCTUnwrap(field as? NSTextField ?? field.subviews.compactMap { $0 as? NSTextField }.first)
-        typeText("findme", into: text)
+        driver.typeText("findme", into: text)
         XCTAssertEqual(card.rows.map(\.entry.id), [first.id])
         saveSnapshot(window: window, "top-tabs-all")
         browser.dismissOverlay()
