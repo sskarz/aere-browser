@@ -305,6 +305,7 @@ extension SpaceSwitchE2ETests {
         for (target, label) in [(second, "empty-to-empty"), (first, "empty-and-back")] {
             let left = try XCTUnwrap(heroMarks(in: card).first)
             assertNoPopIn(try await popInCheck(browser, window, to: target, label) {
+                browser.spaceSlide.advance(toFraction: 0.12)  // about half of the way: the slide starts fast
                 XCTAssertEqual(self.heroMarks(in: card).filter { !$0.visibleRect.isEmpty }.count, 2, "\(label): both start pages in the slide")
             }, label)
             let marks = heroMarks(in: card)

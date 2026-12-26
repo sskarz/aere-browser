@@ -58,8 +58,8 @@ final class AereBrowserMarkView: ScribbleDrawnView {
     private var observers: [NSObjectProtocol] = []
     /// The hero's moment to stop, in seconds since `startTime`: after its rounds, or sooner behind another app.
     private var restTime: Double?
-    /// When the mark was hidden or taken out of its window.
-    private var awaySince: Double?
+    /// When the mark was hidden or taken out of its window, or made (a start page made ahead waits outside one).
+    private var awaySince: Double? = CACurrentMediaTime()
 
     /// Whether Aere is the app in front. Tests replace it; their host is always behind the person's apps.
     static var isAppActive: () -> Bool = AereLaunchOptions.current.isXCTestHost ? { true } : { NSApp.isActive }
@@ -144,7 +144,7 @@ final class AereBrowserMarkView: ScribbleDrawnView {
         if awaySince == nil { awaySince = CACurrentMediaTime() }
     }
 
-    /// The start page is one view per window, taken out or hidden while a tab shows: each time it comes back, it draws again.
+    /// A window keeps its start page, taken out or hidden while a tab shows: each time it comes back, it draws again.
     /// A Space slide that lands only moves it to another place, within a moment: that goes on.
     private func cameBack() {
         let away = awaySince.map { CACurrentMediaTime() - $0 } ?? 0
