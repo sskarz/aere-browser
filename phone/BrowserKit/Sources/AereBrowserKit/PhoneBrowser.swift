@@ -145,6 +145,12 @@ public final class PhoneBrowser {
         return answer
     }
 
+    /// What iOS's search was told of (`PhoneFinding`), so that it only hears what is different.
+    @ObservationIgnored public var told: [String: PhoneFinding] {
+        get { store.value("spotlight").flatMap { try? JSONDecoder().decode([String: PhoneFinding].self, from: $0) } ?? [:] }
+        set { store.keepValue("spotlight", newValue.isEmpty ? nil : try? JSONEncoder().encode(newValue)) }
+    }
+
     /// Text that is being typed and not kept yet, and how to keep it. Done before anything of another device's is taken in: else that would be written over
     /// by what comes from the keyboard a moment later.
     @ObservationIgnored public var unwritten: [UUID: () -> Void] = [:]

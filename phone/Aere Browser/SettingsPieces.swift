@@ -57,6 +57,8 @@ struct SettingsSheet<Beside: View, Root: View>: View {
     @ViewBuilder var beside: Beside
     /// `isWide`: what is in `beside` is in sight already.
     @ViewBuilder var root: (_ isWide: Bool) -> Root
+    /// A page that was asked for from outside. It is nil again once it is there.
+    private let wanted: Binding<SettingsPlace?>
 
     @State private var show: SettingsShow
     @State private var path: [SettingsPlace] = []
@@ -64,11 +66,12 @@ struct SettingsSheet<Beside: View, Root: View>: View {
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
-    init(title: String, scene: SettingsScene, @ViewBuilder beside: () -> Beside, @ViewBuilder root: @escaping (_ isWide: Bool) -> Root) {
+    init(title: String, scene: SettingsScene, wanted: Binding<SettingsPlace?> = .constant(nil), @ViewBuilder beside: () -> Beside, @ViewBuilder root: @escaping (_ isWide: Bool) -> Root) {
         self.title = title
         self.scene = scene
         self.beside = beside()
         self.root = root
+        self.wanted = wanted
         _show = State(initialValue: SettingsShow(scene))
     }
 
@@ -94,6 +97,12 @@ struct SettingsSheet<Beside: View, Root: View>: View {
             }
             // (Around both: on the picture alone, the page below it was in its new place at once as the keyboard went.)
             .animation(isCalm ? .fade : Feel.page.animation, value: hasRoom)
+        }
+        .onChange(of: wanted.wrappedValue, initial: true) { _, place in
+            guard let place else { return }
+            Keyboard.putAway()
+            path = [place]
+            wanted.wrappedValue = nil
         }
         .background(Color.paper.ignoresSafeArea())
         .background { SheetWidth().accessibilityHidden(true) }

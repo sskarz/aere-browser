@@ -22,7 +22,7 @@ struct DownloadsList: View {
         SettingsList(scene: .files) {
             ForEach(Self.days(files), id: \.day) { day in
                 Section {
-                    ForEach(day.files) { file in FileRow(file: file) { shown = model.downloads.files.url(of: file.id) } }
+                    ForEach(day.files) { file in FileRow(file: file) { show(file) } }
                         .onDelete { places in model.downloads.remove(Set(places.map { day.files[$0].id })) }
                 } header: { Text(HistoryList.name(of: day.day)).font(.small).soft().textCase(nil) }
             }
@@ -33,6 +33,12 @@ struct DownloadsList: View {
         .quickLookPreview($shown)
         // What is in the list has been seen.
         .onChange(of: model.downloads.files.unseen.map(\.id), initial: true) { _, new in new.filter { !model.downloads.files.isPrivate($0) }.forEach(model.downloads.files.seen) }
+    }
+
+    /// (One that somebody shared a Space with is offered as that.)
+    private func show(_ file: PhoneFile) {
+        guard let url = model.downloads.files.url(of: file.id), PhoneShare.canBe(url) else { return shown = model.downloads.files.url(of: file.id) }
+        Task { if case .success(let share) = await BrowserModel.read(url) { model.offer(share) } else { shown = url } }
     }
 
     private static func days(_ files: [PhoneFile]) -> [(day: Date, files: [PhoneFile])] {

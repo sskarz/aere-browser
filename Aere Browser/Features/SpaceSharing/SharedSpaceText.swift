@@ -14,6 +14,8 @@ nonisolated enum SharedSpaceLimits {
     /// A folder inside a folder is the deepest nesting kept.
     static let maxFolderDepth = 2
     static let maxTitle = 300
+    /// A Space's or folder's name (`Workspace.maxNameLength`).
+    static let maxName = 60
     static let maxURL = 4096
     static let format = "aere-space"
     static let version = 1

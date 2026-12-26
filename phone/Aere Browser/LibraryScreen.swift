@@ -52,7 +52,7 @@ struct LibraryScreen: View {
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     var body: some View {
-        SettingsSheet(title: "Library", scene: model.library.scene) {} root: { _ in LibraryPages() }
+        SettingsSheet(title: "Library", scene: model.library.scene, wanted: Binding { model.wantedNote.map(SettingsPlace.note) } set: { if $0 == nil { model.wantedNote = nil } }) {} root: { _ in LibraryPages() }
             // (What was taken away can be brought back here too: the page's own place for it is behind the sheet.)
             .overlay(alignment: .bottom) {
                 ZStack {

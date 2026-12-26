@@ -6,6 +6,7 @@
 //  exported as, its three outputs (a self-contained Scribble web page with a hidden JSON payload, Markdown, a list of
 //  links) and the strict reader that turns a file back into a document. Nothing here runs anything from a file: the
 //  payload is found by a literal scan, decoded as data, cleaned, and counted against hard limits.
+//  The iPhone app uses this file too (docs/features/iphone-browser.md): only Foundation in here.
 //
 
 import Foundation
@@ -169,7 +170,7 @@ nonisolated enum SharedSpaceCodec {
         guard version <= SharedSpaceLimits.version else { throw SharedSpaceError.unsupportedVersion }
         guard let rawName = object["name"] as? String else { throw SharedSpaceError.badPayload }
         let kind = (object["kind"] as? String).flatMap(SharedSpaceDocument.Kind.init(rawValue:)) ?? .space
-        var document = SharedSpaceDocument(kind: kind, name: String(SharedSpaceText.line(rawName).prefix(Workspace.maxNameLength)))
+        var document = SharedSpaceDocument(kind: kind, name: String(SharedSpaceText.line(rawName).prefix(SharedSpaceLimits.maxName)))
         if document.name.isEmpty { document.name = "Shared Space" }
         document.icon = (object["icon"] as? String).map { SharedSpaceText.line($0, limit: 40) }
         document.theme = (object["theme"] as? String).map { SharedSpaceText.line($0, limit: 20) }
@@ -225,6 +226,9 @@ nonisolated enum SharedSpaceCodec {
 // MARK: - Outputs
 
 nonisolated enum SharedSpaceExport {
+    /// `AereTheme.Swatch`'s light ones, which only the Mac has (`SharedSpacePaperUnitTests`).
+    enum Paper { static let paper: UInt32 = 0xF7F5EF, card: UInt32 = 0xFFFDF8, ink: UInt32 = 0x151515, secondary: UInt32 = 0x5B5953, accent: UInt32 = 0xC92A2A, dots: UInt32 = 0xD9D5CB }
+
     // MARK: Web page
 
     static func escapeHTML(_ text: String) -> String {
@@ -273,10 +277,8 @@ nonisolated enum SharedSpaceExport {
         if !document.today.isEmpty {
             body += "<h2>\(document.kind == .split ? "Panes" : "Today")</h2>\n" + list(document.today)
         }
-        let paper = String(AereTheme.Swatch.paper.light, radix: 16), card = String(AereTheme.Swatch.card.light, radix: 16)
-        let ink = String(AereTheme.Swatch.ink.light, radix: 16), secondary = String(AereTheme.Swatch.inkSecondary.light, radix: 16)
-        let accent = String(AereTheme.Swatch.accent.light, radix: 16), dots = String(AereTheme.Swatch.dots.light, radix: 16)
-        func hex(_ value: String) -> String { "#" + String(repeating: "0", count: max(0, 6 - value.count)) + value }
+        func hex(_ rgb: UInt32) -> String { "#" + String(format: "%06x", rgb) }
+        let (paper, card, ink, secondary, accent, dots) = (Paper.paper, Paper.card, Paper.ink, Paper.secondary, Paper.accent, Paper.dots)
         let style = """
         html{background:\(hex(paper));background-image:radial-gradient(\(hex(dots)) 1.6px,transparent 1.7px);background-size:18px 18px}
         body{margin:0;padding:40px 20px;color:\(hex(ink));font:16px/1.5 -apple-system,"SF Pro Rounded",system-ui,sans-serif}

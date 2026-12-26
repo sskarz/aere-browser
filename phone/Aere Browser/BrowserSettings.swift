@@ -57,6 +57,7 @@ private struct SearchCard: View {
             SettingsMenu(.ask, "Ask AI With", choices: model.sidebar.askChoices.map { .init(id: $0.id, name: $0.name) }, chosen: $browser.askID) { _ in .search(engine: browser.engineID, suggests: browser.suggests) }
             SettingsLink(.search, "Site Searches", value: "\(model.sidebar.searchWords.count)", to: .searchWords)
             SettingsLink(.out, "Flight Paths", value: model.sidebar.flightPaths.isEmpty ? nil : "\(model.sidebar.flightPaths.count)", to: .flightPaths)
+            SettingsSwitch(.find, "Pinned Tabs and Notes in Spotlight", isOn: Binding { model.systemSearch.isOn } set: { model.systemSearch.turn($0, browser) }) { _ in .search(engine: browser.engineID, suggests: browser.suggests) }
             SettingsLink(.clock, "History", to: .history)
         }
     }

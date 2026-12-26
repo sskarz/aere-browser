@@ -6,6 +6,7 @@
 //
 
 import AereBrowserKit
+import CoreSpotlight
 import Foundation
 import QuickLook
 import SwiftUI
@@ -35,6 +36,10 @@ struct BrowserRoot: View {
             .onChange(of: model.browser.sync.deletedSpaces) { model.offerDeletedSpace() }
             .onChange(of: model.note == nil) { model.offerDeletedSpace() }
             .onChange(of: model.offered, initial: true) { model.handoff.offer(model.offered) }
+            .onContinueUserActivity(CSSearchableItemActionType) { model.opensFound($0) }
+            .onOpenURL { model.opens($0) }
+            .onChange(of: model.browser.shelf.notes, initial: true) { model.tellSystemSearch() }
+            .onChange(of: model.sidebar) { model.tellSystemSearch() }
             .onContinueUserActivity(PageHandoff.type) { model.continues($0) }
             .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { model.continues($0) }
             .onChange(of: phase, initial: true) { _, phase in
@@ -124,6 +129,13 @@ private struct BrowserView: View {
         .background {
             Color.clear.alert(deletesSpace, isPresented: Binding { model.deletingSpace != nil } set: { if !$0 { model.deletingSpace = nil } }, presenting: model.deletingSpace) { space in
                 Button("Delete Space") { model.deleteSpace(space.id) }
+                Button("Cancel", role: .cancel) {}
+            }
+            .inkButtons()
+        }
+        .background {
+            Color.clear.alert(model.adding.map { model.question(about: $0) } ?? "", isPresented: Binding { model.adding != nil } set: { if !$0 { model.adding = nil } }, presenting: model.adding) { share in
+                Button("Add") { model.add(share) }
                 Button("Cancel", role: .cancel) {}
             }
             .inkButtons()

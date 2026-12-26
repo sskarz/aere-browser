@@ -419,6 +419,7 @@ private struct FolderRow: View {
             }
             if model.sidebar.canHoldFolder(item) { Button("New Folder Inside", systemImage: "folder.badge.plus") { model.newFolder(inside: item.id) } }
             Button("Rename", systemImage: "pencil") { model.rename(item) }
+            if item.feed == nil, !model.sidebar.isPrivate(item) { ShareMenu { $0.share(folder: item.id) } }
             if item.section == .today {
                 Button("Ungroup", systemImage: "folder.badge.minus") { model.browser.change { $0.delete(item.id) } }
                 Button("Close Folder and Tabs", systemImage: "xmark") { model.closeFolder(item.id) }

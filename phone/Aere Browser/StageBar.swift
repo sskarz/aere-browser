@@ -320,6 +320,7 @@ private struct SpaceTile: View {
         .contextMenu {
             if model.sidebar.isPrivate(space: space.id) { Button("Close Private Tabs", systemImage: "xmark") { model.closePrivateTabs() } } else {
                 Button("Edit Space", systemImage: "pencil") { model.editSpace(space.id) }
+                ShareMenu { $0.share(space: space.id) }
                 Button("New Space", systemImage: "plus.square.on.square") { model.newSpace() }
                 if model.sidebar.keptSpaces.count > 1 { Button("Delete Space", systemImage: "trash", role: .destructive) { model.deletingSpace = space } }
             }

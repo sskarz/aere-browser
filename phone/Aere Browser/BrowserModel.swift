@@ -73,6 +73,10 @@ final class BrowserModel {
     var deleting: PhoneItem?
     /// The same with a Space.
     var deletingSpace: PhoneSpace?
+    /// A Space or folder from somebody else (`SpaceSharing.swift`).
+    var adding: PhoneShare?
+    /// The note the Library opens with.
+    var wantedNote: UUID?
     /// The Space that gets another name, color or icon. Its name is written down when the person is done.
     private(set) var editing: UUID?
     var editingName = ""
@@ -95,6 +99,7 @@ final class BrowserModel {
     @ObservationIgnored var isAsking = false
     let languages = PageLanguages()
     @ObservationIgnored let handoff = PageHandoff()
+    let systemSearch = SystemSearch()
     /// The tab what is searched opens in. Nil: a new one.
     private(set) var searchesIn: UUID?
     /// Their pages are ready: pressing one shows it as it was left.
@@ -125,7 +130,7 @@ final class BrowserModel {
     /// A page's own box would be seen: it is on screen with nothing before it.
     var canAsk: Bool { !isBusy && !isOnTabs }
     /// The person writes, or has something open. (A page's own box: `isFree`.)
-    private var isBusy: Bool { screen == .search || screen == .menu || screen == .space || sheet != nil || file != nil || deleting != nil || deletingSpace != nil || renaming != nil }
+    private var isBusy: Bool { screen == .search || screen == .menu || screen == .space || sheet != nil || file != nil || deleting != nil || deletingSpace != nil || renaming != nil || adding != nil }
     /// The box that a page on screen has open.
     var asked: UUID? { onScreen.lazy.compactMap { self.pages[$0]?.question?.id }.first }
     /// Something new may come up by itself.
@@ -859,7 +864,8 @@ final class BrowserModel {
                     say("\(listed.count) files are here", button: "Show") { [weak self] in self?.showDownloads() }
                 } else {
                     downloads.files.seen(first.id)
-                    file = first.id
+                    // A Space somebody shared: iOS would only show its links.
+                    if let url = downloads.files.url(of: first.id), !downloads.files.isPrivate(first.id), PhoneShare.canBe(url), case .success(let share) = await Self.read(url) { offer(share) } else { file = first.id }
                 }
             }
             self?.showing = nil
@@ -887,7 +893,7 @@ final class BrowserModel {
 
     /// iOS's own sheet, over the page. (A `ShareLink` would go with the menu it is in.)
     func share(_ url: URL) {
-        guard let window = page?.web.window, let root = window.rootViewController else { return }
+        guard let window = page?.web.window ?? UIApplication.shared.connectedScenes.lazy.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first, let root = window.rootViewController else { return }
         let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
         sheet.popoverPresentationController?.sourceView = root.view
         sheet.popoverPresentationController?.sourceRect = CGRect(x: root.view.bounds.midX, y: root.view.bounds.maxY - 60, width: 1, height: 1)
