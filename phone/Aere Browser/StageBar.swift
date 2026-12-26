@@ -212,7 +212,11 @@ struct SpacesRow: View {
                 Button("Settings", systemImage: "gearshape") { model.sheet = .settings }
                 Button("History", systemImage: "clock") { model.sheet = .history }
                 Button("Downloads", systemImage: "arrow.down.circle") { model.sheet = .downloads }
-                Button("New Space", systemImage: "plus.square.on.square") { model.newSpace() }
+                if model.sidebar.keptProfiles.count > 1 {
+                    // (A profile is whose sign-ins it has.)
+                    Menu("New Space", systemImage: "plus.square.on.square") { ForEach(model.sidebar.keptProfiles) { profile in Button("In \(profile.name)") { model.newSpace(profile: profile.id) } } }
+                } else { Button("New Space", systemImage: "plus.square.on.square") { model.newSpace() } }
+                Button("New Profile", systemImage: "person.crop.circle.badge.plus") { model.newProfile() }
                 if !model.sidebar.isPrivate { Button("New Feed Folder", systemImage: "dot.radiowaves.up.forward") { model.sheet = .feed } }
                 if model.canSort { Button("Sort Tabs", systemImage: "wand.and.stars") { model.sortTabs() } }
             } label: { PenMark(.gear).foregroundStyle(Color.ink).frame(width: 46, height: 48).contentShape(.rect) }
@@ -506,12 +510,13 @@ private struct MenuFace: View {
                 }
                 if model.pair != nil { row("One Page", .one) { if let base = model.base { model.showOne(base) } } }
                 Menu {
-                    if let url = page.url { Button("Copy Address", systemImage: "link") { act { UIPasteboard.general.url = url; model.say("Address copied") } } }
+                    if let url = page.url { Button("Copy Address", systemImage: "link") { act { model.copyAddress(url) } } }
                     if page.url != nil, page.problem == nil {
                         Button("Save as PDF", systemImage: "doc") { act { page.savePDF() } }
                         Button("Print", systemImage: "printer") { act { page.printPage() } }
                     }
-                    if let item = model.sidebar[page.id] { TabActions(item: item) { model.leaveSearch() } }
+                    if let item = model.sidebar[page.id] { TabActions(item: item, copies: false) { model.leaveSearch() } }
+                    if let language = page.translation.often { Toggle("Always Translate \(TranslationLanguage.name(language))", isOn: Binding { model.languages.always.contains(language) } set: { on in act { page.translation.setOften(language, on) } }) }
                     if PhonePageRules.isSite(page.url) {
                         Section(PhonePageRules.shownHost(page.url)) {
                             if page.canHideParts { Button("Hide a Part", systemImage: "eraser") { act { page.startHiding() } } }

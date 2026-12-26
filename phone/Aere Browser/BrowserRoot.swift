@@ -30,7 +30,11 @@ struct BrowserRoot: View {
             .background { AppLookHolder(look: model.browser.look).accessibilityHidden(true) }
             .onChange(of: model.browser.look) { model.followLook() }
             .onChange(of: model.browser.websitesMatch) { model.followLook() }
-            .onChange(of: model.isFree, initial: true) { model.showWaitingFile() }
+            .onChange(of: model.isFree, initial: true) { model.showWaitingFile(); model.offerDeletedSpace() }
+            .onChange(of: model.browser.sync.deletedSpace) { model.offerDeletedSpace() }
+            .onChange(of: model.offered, initial: true) { model.handoff.offer(model.offered) }
+            .onContinueUserActivity(PageHandoff.type) { model.continues($0) }
+            .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { model.continues($0) }
             .onChange(of: phase, initial: true) { _, phase in
                 switch phase {
                 case .active: model.wake()
@@ -73,19 +77,6 @@ private final class AppLookView: UIView {
         old.accessibilityElementsHidden = true
         window.addSubview(old)
         UIView.animate(withDuration: 0.3, delay: 0.1, options: [.curveEaseInOut, .allowUserInteraction]) { old.alpha = 0 } completion: { _ in old.removeFromSuperview() }
-    }
-}
-
-/// Over private tabs while the app is away.
-struct PrivateCover: View {
-    let look: PhoneLook
-    var body: some View {
-        Image(systemName: "theatermasks.fill").font(.system(size: 54, weight: .bold)).foregroundStyle(Color.ink)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .modifier(SpaceInk(look: look))
-            .background { SpacePaper(look: look) }
-            .ignoresSafeArea()
-            .accessibilityHidden(true)
     }
 }
 

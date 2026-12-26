@@ -69,6 +69,11 @@ private struct SpaceList: View {
     var body: some View {
         let sidebar = model.sidebar, pinned = sidebar.pinned(in: space.id), today = sidebar.today(in: space.id, folder: nil).filter { model.folds[$0.id] == nil }
         let shown = model.row(of: space), devices = model.browser.devices(in: space.id)
+        // (Also as it comes in beside another one.)
+        if model.isLocked(space.id) { PrivateMark().padding(.top, 60).transition(.opacity) } else { list(sidebar, pinned, today, shown, devices) }
+    }
+
+    private func list(_ sidebar: PhoneSidebar, _ pinned: [PhoneItem], _ today: [PhoneItem], _ shown: UUID?, _ devices: [PhoneDevice]) -> some View {
         ScrollViewReader { reader in
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -412,6 +417,7 @@ private struct FolderRow: View {
                     Button("Mark All as Read", systemImage: "checkmark") { model.browser.feeds.markAllRead(item.id) }.disabled(model.sidebar.newCount(in: item.id) == 0)
                 }
             }
+            if model.sidebar.canHoldFolder(item) { Button("New Folder Inside", systemImage: "folder.badge.plus") { model.newFolder(inside: item.id) } }
             Button("Rename", systemImage: "pencil") { model.rename(item) }
             if item.section == .today {
                 Button("Ungroup", systemImage: "folder.badge.minus") { model.browser.change { $0.delete(item.id) } }
@@ -485,6 +491,7 @@ private struct TabRow: View {
 /// What can be done with a tab, wherever it is pressed.
 struct TabActions: View {
     let item: PhoneItem
+    var copies = true
     /// It was pressed in something that goes with it.
     var done: () -> Void = {}
     @Environment(BrowserModel.self) private var model
@@ -493,6 +500,11 @@ struct TabActions: View {
         if item.isAway { Button("Back to Its Pinned Page", systemImage: "arrow.uturn.backward") { done(); model.goHome(item.id) } }
         let isPrivate = model.sidebar.isPrivate(item)
         if model.canPair, model.base != nil, !model.bases.contains(item.id) { Button("Open Beside", systemImage: "rectangle.split.2x1") { done(); model.showBeside(item.id, onLeft: false) } }
+        if item.address != nil {
+            Button("Duplicate Tab", systemImage: "plus.square.on.square") { done(); model.duplicate(item.id) }
+            // (The menu of the page on screen has it already.)
+            if copies { Button("Copy Address", systemImage: "link") { model.copyAddress(item.address) } }
+        }
         if item.section != .pinned, !isPrivate { Button("Pin", systemImage: "pin") { done(); model.browser.change { $0.pin(item.id) } }.disabled(item.url == nil) }
         if item.section != .favorite, !isPrivate { Button("Add to Favorites", systemImage: "star") { done(); model.browser.change { $0.favorite(item.id) } }.disabled(item.url == nil) }
         if item.section != .today { Button(item.section == .pinned ? "Unpin" : "Remove from Favorites", systemImage: "pin.slash") { done(); model.unpin(item.id) } }
@@ -503,6 +515,8 @@ struct TabActions: View {
                 Button("New Folder", systemImage: "folder.badge.plus") { done(); model.moveToNewFolder(item.id) }
             }
         }
+        let others = model.sidebar.otherSpaces(for: item)
+        if !others.isEmpty { Menu("Move to Space", systemImage: "square.on.square") { ForEach(others) { space in Button(space.name) { done(); model.move(item.id, toSpace: space.id) } } } }
         Button("Rename", systemImage: "pencil") { done(); model.rename(item) }
         if item.section == .today { Button("Close Tab", systemImage: "xmark") { done(); model.close(item.id) } } else if item.entry != nil {
             // Only on this phone, and still on the site.

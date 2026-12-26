@@ -61,6 +61,8 @@ final class BrowserModel {
     private(set) var editing: UUID?
     var editingName = ""
     @ObservationIgnored private var keptName = ""
+    /// The Space whose name its new profile gets, while it is edited for the first time.
+    @ObservationIgnored private var namesProfile: UUID?
     /// It was just made: the keyboard is there for its name.
     private(set) var isNewSpace = false
     /// A tab or folder that gets another name. Here, since the list it was pressed in goes when the phone is opened or closed.
@@ -68,6 +70,15 @@ final class BrowserModel {
     /// It is a folder that was just made: the box asks for its first name.
     var isNaming = false
     private(set) var note: Note?
+    /// The private tabs stay covered until the person shows who they are (`PrivateLock.swift`).
+    var isPrivateLocked = false
+    /// On, as on the Mac, until the person turns it off.
+    var locksPrivate = UserDefaults.standard.object(forKey: BrowserModel.lockKey) as? Bool ?? true
+    @ObservationIgnored var asksOnReturn = false
+    /// iOS asks.
+    @ObservationIgnored var isAsking = false
+    let languages = PageLanguages()
+    @ObservationIgnored let handoff = PageHandoff()
     /// The tab what is searched opens in. Nil: a new one.
     private(set) var searchesIn: UUID?
     /// Their pages are ready: pressing one shows it as it was left.
@@ -144,7 +155,7 @@ final class BrowserModel {
     @ObservationIgnored private let network = NWPathMonitor()
     @ObservationIgnored private var noteTimer: Task<Void, Never>?
     @ObservationIgnored private var privateData: WKWebsiteDataStore?
-    @ObservationIgnored private var cover: UIWindow?
+    @ObservationIgnored var cover: UIWindow?
     /// How private tabs were left whose pages aren't ready.
     @ObservationIgnored private var privatePlaces: [UUID: Data] = [:]
     /// For `turnVideos`.
@@ -198,10 +209,10 @@ final class BrowserModel {
         }
         // (Not with SwiftUI's own word for it, which may come after iOS took its picture for the app switcher.)
         NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.coverPrivate() }
+            MainActor.assumeIsolated { self?.lockPrivate(); self?.coverPrivate() }
         }
         NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.uncoverPrivate() }
+            MainActor.assumeIsolated { self?.cameBackToPrivate() }
         }
         showSelected()
         // (Started by iOS before the phone was unlocked, it can't tell what is there.)
@@ -217,6 +228,10 @@ final class BrowserModel {
 
     func wake() {
         endExtraTime()
+        if asksOnReturn {
+            asksOnReturn = false
+            askWhoItIs()
+        }
         browser.wake()
         downloads.files.readAgain()
         downloads.wake()
@@ -365,6 +380,12 @@ final class BrowserModel {
         switch action {
         case .show(let id): show(id)
         case .open(let url): open(url)
+        case .ask(let url, let copied):
+            open(url)
+            if let copied {
+                UIPasteboard.general.string = copied
+                say("Your question is copied", detail: "Paste it there")
+            }
         // (The search page does that itself.)
         case .search: break
         }
@@ -416,19 +437,19 @@ final class BrowserModel {
         newTab()
     }
 
-    /// Over private tabs while the app is away, and over whatever is in front of them.
-    private func coverPrivate() {
+    /// Over private tabs while the app is away or they are locked, and over whatever is in front of them.
+    func coverPrivate() {
         guard cover == nil, sidebar.isPrivate || file.map(downloads.files.isPrivate) == true, let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
         let window = UIWindow(windowScene: scene)
         window.windowLevel = .alert + 1
         window.overrideUserInterfaceStyle = scene.keyWindow?.overrideUserInterfaceStyle ?? .unspecified
-        window.rootViewController = UIHostingController(rootView: PrivateCover(look: sidebar.space.look))
+        window.rootViewController = UIHostingController(rootView: PrivateCover(look: sidebar.space.look).environment(self))
         window.isHidden = false
         window.layoutIfNeeded()
         cover = window
     }
 
-    private func uncoverPrivate() {
+    func uncoverPrivate() {
         guard let window = cover else { return }
         cover = nil
         UIView.animate(withDuration: 0.2) { window.alpha = 0 } completion: { _ in window.isHidden = true }
@@ -482,9 +503,17 @@ final class BrowserModel {
     func editSpace(_ id: UUID) { edit(id, isNew: false) }
 
     /// It is there at once, and the whole phone has its color.
-    func newSpace() {
+    func newSpace(profile: UUID? = nil) { newSpace { $0.makeSpace(profile: profile) } }
+
+    /// Sign-ins of its own, and a Space for them. It is called as the Space is.
+    func newProfile() {
+        newSpace { $0.makeSpaceWithProfile() }
+        namesProfile = editing
+    }
+
+    private func newSpace(_ make: (inout PhoneSidebar) -> UUID) {
         if isBesideTabs { showsSidebar = true }
-        let id = browser.change { $0.makeSpace() }
+        let id = browser.change(make)
         showSelected()
         // (It has no page to go back to.)
         screen = .tabs
@@ -494,6 +523,7 @@ final class BrowserModel {
     private func edit(_ id: UUID, isNew: Bool) {
         if id != sidebar.current { go(to: id) }
         guard let space = sidebar.space(id) else { return }
+        namesProfile = nil
         (editing, editingName, isNewSpace) = (id, isNew ? "" : space.name, isNew)
         keptName = editingName
         screen = .space
@@ -503,7 +533,10 @@ final class BrowserModel {
     private func keepSpaceName() {
         guard let editing, !editingName.isEmpty, editingName != keptName else { return }
         keptName = editingName
-        browser.change { $0.renameSpace(editing, to: editingName) }
+        browser.change {
+            $0.renameSpace(editing, to: editingName)
+            if namesProfile == editing { $0.nameProfile(asSpace: editing) }
+        }
     }
 
     func deleteSpace(_ id: UUID) {
@@ -551,7 +584,10 @@ final class BrowserModel {
 
     /// The folder gets its name at once: as soon as the menu it was asked for in is gone, or the box wouldn't come up.
     func moveToNewFolder(_ id: UUID) {
-        guard let folder = browser.change({ $0.moveToNewFolder(id) }) else { return }
+        if let folder = browser.change({ $0.moveToNewFolder(id) }) { nameNewFolder(folder) }
+    }
+
+    private func nameNewFolder(_ folder: UUID) {
         Task { [weak self] in
             for _ in 0..<10 {
                 try? await Task.sleep(for: .milliseconds(400))
@@ -681,6 +717,57 @@ final class BrowserModel {
         #endif
         let sidebar = sidebar
         return await PhoneSorter.sort(tabs) { item in item.parent.flatMap { sidebar[$0]?.shownTitle } }
+    }
+
+    // MARK: More to do with a tab
+
+    func duplicate(_ id: UUID) {
+        let place = pages[id]?.place, address = sidebar[id]?.address, website = sidebar[id].flatMap { sidebar.profile(of: $0) }?.website
+        guard let copy = browser.change({ $0.duplicate(id) }) else { return }
+        // (With what is behind Back, as on the Mac.)
+        if let place, let website { if sidebar[copy].map(sidebar.isPrivate) == true { privatePlaces[copy] = place } else { browser.store.keepPlace(of: copy, place, at: address, website: website) } }
+        showSelected()
+        screen = .page
+    }
+
+    func copyAddress(_ url: URL?) {
+        guard let url else { return }
+        UIPasteboard.general.url = url
+        say("Address copied")
+    }
+
+    /// The person goes with it.
+    func move(_ id: UUID, toSpace space: UUID) {
+        // (Beside or over another page it can't be from there.)
+        if let pair, pair.has(id) { showOne(pair.other(than: id)) }
+        for (top, fold) in folds where fold.under == id { closeFold(top) }
+        browser.change { $0.move(id, toSpace: space) }
+        guard sidebar[id]?.space == space else { return }
+        show(id)
+    }
+
+    func newFolder(inside parent: UUID) { if let folder = browser.change({ $0.makeFolder(inside: parent) }) { nameNewFolder(folder) } }
+
+    /// A link on a page that opens another tab: a Flight Path can take it to another Space. False: there is none for it.
+    func takePath(_ url: URL, from page: TabPage, behind: Bool = false) -> Bool {
+        guard let item = sidebar[page.id], let space = sidebar.path(for: url, from: item, on: page.url) else { return false }
+        let id = browser.change { $0.open(url, in: space.id, behind: behind) }
+        if !behind {
+            showSelected()
+            screen = .page
+        }
+        say("Opened in \(space.name)", button: behind ? "Show" : nil) { [weak self] in if self?.sidebar[id] != nil { self?.show(id) } }
+        return true
+    }
+
+    /// Another device deleted a Space that had pinned tabs here.
+    func offerDeletedSpace() {
+        guard let gone = browser.sync.deletedSpace, isFree else { return }
+        browser.sync.deletedSpace = nil
+        say("\(gone.name) was deleted on your \(gone.device)", detail: gone.tabs == 1 ? "It had 1 pinned tab" : "It had \(gone.tabs) pinned tabs", button: "Put It Back") { [weak self] in
+            self?.browser.sync.putBack(gone)
+            self?.dismissNote()
+        }
     }
 
     // MARK: Folders that fill themselves
@@ -832,6 +919,8 @@ final class BrowserModel {
             downloads.forgetPrivate()
             TabPage.forgetPages()
         }
+        if !sidebar.hasPrivate { isPrivateLocked = false }
+        showLock()
         for page in pages.values where page.id != sidebar.space.selected { page.putDown() }
         // (What is under or beside it first: the one the person is in was used last.)
         let shown = sidebar.space.selected

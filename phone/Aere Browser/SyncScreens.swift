@@ -24,6 +24,7 @@ struct SyncCard: View {
                 status(of: sync)
                 if sync.needsNewerAere { note("Some things in iCloud need a newer Aere. Update this app to see them.") }
                 SettingsSwitch(.tabs, "Open Tabs", stamp: .sync, isOn: Binding { sync.sharesTabs } set: { sync.setSharesTabs($0) }) { .sync(isOn: true, tabs: $0, isBusy: sync.isBusy) }
+                SettingsSwitch(.search, "Search and Flight Paths", stamp: .sync, isOn: Binding { sync.sharesChoices } set: { sync.setSharesChoices($0) }) { _ in sync.scene }
                 SettingsButton(.power, "Turn Off on This iPhone", stamp: .sync) { isTurningOff = true }.disabled(isLeaving)
             } else {
                 if let stopped = sync.stopped { note(stopped.words) }

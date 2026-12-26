@@ -13,6 +13,8 @@ import UIKit
 struct PrivacyCard: View {
     @Environment(BrowserModel.self) private var model
     @State private var sites: Int?
+    /// Without a passcode there is nothing to lock with.
+    @State private var hasOwner = BrowserModel.canLock
 
     var body: some View {
         @Bindable var blocking = model.browser.blocking
@@ -20,6 +22,7 @@ struct PrivacyCard: View {
             // The note: its rules didn't load so far, whatever the switch says.
             SettingsSwitch(.shield, "Block Ads and Trackers", stamp: .web, note: blocking.isMissing ? "Not blocking yet" : nil, isOn: $blocking.isOn) { .ads(isBlocking: $0) }
             SettingsSwitch(.cookie, "Reject Cookie Banners", stamp: .web, isOn: $blocking.rejectsBanners) { .cookies(isRejecting: $0) }
+            if hasOwner { SettingsSwitch(.face, "Lock Private Tabs", stamp: .web, isOn: Binding { model.locksPrivate } set: { model.setLocksPrivate($0) }) { .lock(isOn: $0) } }
             SettingsLink(.drawer, "Cookies and Website Data", stamp: .web, value: sites.map(String.init), to: .websiteData)
             SettingsLink(.broom, "Clear Browsing Data", stamp: .web, to: .clearing)
         }

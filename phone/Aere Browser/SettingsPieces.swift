@@ -12,13 +12,19 @@ import SwiftUI
 
 /// A page of Settings that is not its first one.
 enum SettingsPlace: Hashable {
-    case history, websiteData, clearing
+    case history, websiteData, clearing, searchWords, flightPaths
+    /// Nil: a new one.
+    case searchWord(UUID?), flightPath(UUID?)
 
     var title: String {
         switch self {
         case .history: "History"
         case .websiteData: "Website Data"
         case .clearing: "Clear Data"
+        case .searchWords: "Site Searches"
+        case .flightPaths: "Flight Paths"
+        case .searchWord(let id): id == nil ? "New Site Search" : "Site Search"
+        case .flightPath(let id): id == nil ? "New Flight Path" : "Flight Path"
         }
     }
 
@@ -27,6 +33,10 @@ enum SettingsPlace: Hashable {
         case .history: HistoryList()
         case .websiteData: SiteDataList()
         case .clearing: ClearDataPage()
+        case .searchWords: SearchWordsPage()
+        case .flightPaths: FlightPathsPage()
+        case .searchWord(let id): SearchWordPage(id: id)
+        case .flightPath(let id): FlightPathPage(id: id)
         }
     }
 }

@@ -26,12 +26,15 @@ final class PageTranslation {
     @ObservationIgnored weak var page: TabPage?
     @ObservationIgnored private var waiting: CheckedContinuation<Bool, Never>?
     @ObservationIgnored private var queue: [(id: Int, text: String)] = []
+    /// The language of this translation: another one may be chosen meanwhile.
+    @ObservationIgnored private var into = ""
     /// Of this translation. The page's script checks it too: a late answer never gets into another page.
     @ObservationIgnored private var turn = 0
     /// The translation whose batches are on their way.
     @ObservationIgnored private var working = 0
 
-    static let target = TranslationLanguage.systemPreferred
+    /// What pages are translated into.
+    private var target: String { page?.model?.languages.target ?? TranslationLanguage.systemPreferred }
     private static let sessions = AppleTranslationSessions()
     private static var turns = 0
     static let name = "aereTranslate"
@@ -39,7 +42,18 @@ final class PageTranslation {
     static let script = "(() => { const post = (news) => { try { window.webkit.messageHandlers.\(name).postMessage(news); } catch {} };\n\(TranslationPageScript.source)\n})();"
 
     /// The language it can be had in. Nil: it is that one, or nobody knows what it is.
-    var offer: String? { language == nil || language == Self.target ? nil : TranslationLanguage.name(Self.target) }
+    var offer: String? { language == nil || language == target ? nil : TranslationLanguage.name(target) }
+    /// The language that can be translated always, or is. Nothing of a private tab is written down.
+    var often: String? {
+        guard let language, language != target, let model = page?.model, let item = page.flatMap({ model.sidebar[$0.id] }), !model.sidebar.isPrivate(item) else { return nil }
+        return language
+    }
+
+    func setOften(_ language: String, _ on: Bool) {
+        page?.model?.languages.setAlways(language, on)
+        if on { start() } else { stop() }
+    }
+
 
     /// Another page is there.
     func reset() {
@@ -61,7 +75,8 @@ final class PageTranslation {
         let commit = page.commits
         Task { [weak self] in
             guard let found = await page.run("return window.__aereTranslate?.sample(4000)") as? [String: Any] else { return }
-            let text = found["text"] as? String ?? "", declared = TranslationLanguage.normalized(found["lang"] as? String), target = Self.target
+            let text = found["text"] as? String ?? "", declared = TranslationLanguage.normalized(found["lang"] as? String)
+            guard let target = self?.target else { return }
             if let declared, declared != target { return self?.found(declared, commit) ?? () }
             // (Many sites say "en" whatever they are written in: only a long and clear text says otherwise.)
             let letters = declared == nil ? TranslationLanguage.minimumLettersToRecognise : TranslationLanguage.minimumLettersToOverrideLang
@@ -73,21 +88,24 @@ final class PageTranslation {
 
     private func found(_ new: String?, _ commit: Int) {
         // (In the phone's own language there is nothing to offer. It may not be all there yet: the next menu asks again.)
-        guard page?.commits == commit, let new, new != Self.target else { return }
+        guard page?.commits == commit, let new, new != target else { return }
         language = new
+        if page?.model?.languages.always.contains(new) == true { start(byItself: true) }
     }
 
     // MARK: Translating
 
-    func start() {
-        guard state == .original, let source = language, source != Self.target, let page else { return }
+    /// `byItself`: then nothing is asked or said when it can't.
+    func start(byItself: Bool = false) {
+        guard state == .original, let source = language, source != target, let page else { return }
         Self.turns += 1
-        let turn = Self.turns, target = Self.target
+        let turn = Self.turns, target = target
+        into = target
         self.turn = turn
         state = .translating
         Task { [weak self] in
             var status = await Self.status(from: source, to: target)
-            if status == .downloadable, self?.turn == turn {
+            if status == .downloadable, !byItself, self?.turn == turn {
                 guard await self?.ask(source, target) == true else {
                     if self?.turn == turn { self?.end() }
                     return
@@ -98,6 +116,7 @@ final class PageTranslation {
             guard let self, self.turn == turn else { return }
             guard status == .installed else {
                 end()
+                if byItself { return }
                 page.say(status == .unsupported ? "This phone can\u{2019}t translate \(TranslationLanguage.name(source))" : "\(TranslationLanguage.name(source)) isn\u{2019}t here yet. Try again in a moment.")
                 return
             }
@@ -106,6 +125,7 @@ final class PageTranslation {
             queue = Self.items(begun?["items"], most: 30_000)
             guard !queue.isEmpty else {
                 stop()
+                if byItself { return }
                 return page.say("There is no text to translate here")
             }
             let isCut = begun?["truncated"] as? Bool == true
@@ -148,7 +168,7 @@ final class PageTranslation {
             }
             let batch = Array(queue.prefix(count))
             queue.removeFirst(count)
-            guard let new = try? await Self.translate(batch.map(\.text), from: source), new.count == batch.count else {
+            guard let new = try? await Self.translate(batch.map(\.text), from: source, to: into), new.count == batch.count else {
                 guard self.turn == turn else { return }
                 stop()
                 return page.say("The translation stopped")
@@ -175,7 +195,7 @@ final class PageTranslation {
         return await AppleTranslationSessions.status(from: source, to: target)
     }
 
-    private static func translate(_ texts: [String], from source: String) async throws -> [String] {
+    private static func translate(_ texts: [String], from source: String, to target: String) async throws -> [String] {
         #if DEBUG
         if isMadeUp {
             try await Task.sleep(for: .seconds(1))
