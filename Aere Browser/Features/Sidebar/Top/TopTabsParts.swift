@@ -223,7 +223,7 @@ final class TopTabsParts: NSObject {
     // MARK: Layout
 
     func layout() {
-        let s = sidebar, content = s.content, width = s.bounds.width
+        let s = sidebar, width = s.bounds.width
         guard width > 0 else { return }
         let before = places()
         let isNarrow = width < TopTabs.narrowWindow
