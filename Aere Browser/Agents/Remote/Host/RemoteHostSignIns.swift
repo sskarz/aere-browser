@@ -121,8 +121,10 @@ final class RemoteHostSignIns {
 
     /// Who is signed in changed on this Mac.
     func remember() {
-        let now = AgentPaneSignInMemory.signedOutInSettings, back = signedOut.subtracting(now)
+        let now = AgentPaneSignInMemory.signedOutInSettings, back = signedOut.subtracting(now), isNew = !now.isSubset(of: signedOut)
         signedOut = now
+        // Before the chat's line about it: a phone shows its message as one that waits then, and not in between as one that failed.
+        if isNew { RemoteHost.shared.sayProjects() }
         // (Not from within a chat that has just answered.)
         if !back.isEmpty { Task { RemoteHostActions.sendWhatWaited(for: back) } }
         for kind in AgentPaneAgentKind.allCases where known[kind.rawValue] != nil { known[kind.rawValue]?.isOut = AgentPaneSignInMemory.signedOutInSettings.contains(kind) ? true : nil }

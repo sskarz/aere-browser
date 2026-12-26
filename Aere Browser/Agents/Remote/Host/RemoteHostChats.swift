@@ -172,7 +172,7 @@ enum RemoteHostChats {
         guard case .notice(let text, let isProblem) = entry.kind, text == AgentPaneChat.unsentNotice || text == AgentPaneChat.unsentFromAfarNotice else { return entry }
         var entry = entry
         let isWaiting = text == AgentPaneChat.unsentFromAfarNotice && !chat.unsentFromAfar.isEmpty
-        entry.kind = .notice(text: isWaiting ? "Your message wasn't sent yet. It goes with your next one." : "Your message wasn't sent.", isProblem: isProblem)
+        entry.kind = .notice(text: isWaiting ? "Your message wasn't sent yet. It goes \(chat.waitsForSignIn ? "once \(chat.choice.displayName) is signed in" : "with your next one")." : "Your message wasn't sent.", isProblem: isProblem)
         return entry
     }
 

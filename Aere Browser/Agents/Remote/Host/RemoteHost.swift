@@ -554,6 +554,14 @@ final class RemoteHost {
         }
     }
 
+    /// At once.
+    func sayProjects() {
+        let open = connections.filter { $0.device != nil }
+        guard !open.isEmpty else { return }
+        let projects = RemoteHostChats.projects()
+        open.forEach { $0.show(projects) }
+    }
+
     func projectsChanged() {
         guard !listScheduled, connections.contains(where: { $0.device != nil }) else { return }
         listScheduled = true

@@ -45,7 +45,7 @@ Face ID is asked by the app. The Mac gets no proof of it, as with "Allow Once".
   when the phone comes back. `RemoteProjects.signIns` lists who can be signed in; nil is an older Aere, or a Linux machine, and the app says "Sign in on your Mac" as before.
 - **When a sign-in ends:** when a phone connects, at most once an hour, Claude Code is asked for `loginExpiresAt` (from 2.1.318). It is the latest date; it can end before.
 - **Waiting messages** are `PhoneLink.Outgoing.waits`, kept with the app closed.
-- **A refused message** (`Outgoing.refused`) becomes one, because the Mac forgets it when Aere starts again. The chat's page leaves out the refused one. Before it goes, the phone looks into the chat (`PhoneLink.turn`):
+- **A refused message** (`Outgoing.refused`) becomes one, because the Mac forgets it when Aere starts again. The chat's page leaves out the refused one. The Mac says who is signed out before the chat's line about it (`remember`), so the message never stands there as failed in between. Before it goes, the phone looks into the chat (`PhoneLink.turn`):
   where the same was answered meanwhile it goes away, and where something else was said, the person decides. Only messages from this phone, or in the chat where Sign In was pressed: two phones would send it twice.
   One written right after it waits on the Mac and goes along with it.
 - **Codex, Antigravity and OpenCode** say so before the chat starts: that Mac keeps the message and sends it once they are signed in (`RemoteHostActions.sendWhatWaited`).
