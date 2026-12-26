@@ -26,7 +26,7 @@ struct ChatView: View {
     private var box: MessageBox { .chat(mac: link.id, project: project, chat == link.project(project)?.coordinator?.id ? nil : chat) }
 
     private var entries: [RemoteEntry] {
-        let all = PhoneText.shown(shown?.entries ?? [])
+        let all = PhoneText.shown(shown.map(link.entries) ?? [])
         // The card says so, and here it isn't done in that Mac's Settings.
         return signsIn == nil ? all : all.filter { !PhoneText.saysSignedOut($0) }
     }
@@ -254,13 +254,7 @@ struct ChatView: View {
         } else if shown.isCut {
             Text("Earlier messages are on \(link.name).").font(.small).soft().frame(maxWidth: .infinity)
         }
-        let again = link.waitsAgain(in: chat)
-        ForEach(entries) { entry in
-            VStack(alignment: .trailing, spacing: 6) {
-                EntryView(entry: entry, link: link, project: project, chat: chat).opacity(entry.id == again ? 0.6 : 1)
-                if entry.id == again { Waits().transition(.opacity) }
-            }
-        }
+        ForEach(entries) { EntryView(entry: $0, link: link, project: project, chat: chat) }
         ForEach(link.waiting(in: shown)) { one in
             VStack(spacing: 15) {
                 Bubble(text: one.text, acts: { app.acts(for: one, in: shown, on: link) }).opacity(0.6)

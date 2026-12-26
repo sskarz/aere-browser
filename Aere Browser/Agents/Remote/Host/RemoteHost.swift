@@ -592,6 +592,7 @@ final class RemoteHost {
 
     private func observe() {
         guard observers.isEmpty else { return }
+        RemoteHostSignIns.shared.recall()
         let center = NotificationCenter.default
         observers = [
             center.addObserver(forName: ProjectSpaces.didChangeNotification, object: nil, queue: .main) { _ in
@@ -618,7 +619,7 @@ final class RemoteHost {
                 MainActor.assumeIsolated { RemoteHost.shared.connections.forEach { $0.artifactChanged(id) } }
             },
         ] + [AgentPaneSignInMemory.didChange, AgentPaneSignInMemory.didOfferAgain].map { name in
-            center.addObserver(forName: name, object: nil, queue: .main) { _ in MainActor.assumeIsolated { RemoteHostUsage.signInsChanged(); RemoteHostOptions.signInsChanged() } }
+            center.addObserver(forName: name, object: nil, queue: .main) { _ in MainActor.assumeIsolated { RemoteHostSignIns.shared.remember(); RemoteHostUsage.signInsChanged(); RemoteHostOptions.signInsChanged() } }
         }
     }
 

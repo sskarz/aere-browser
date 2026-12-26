@@ -40,6 +40,8 @@ final class RemoteHostSignIns {
         var endsAt: Date?
         /// A phone's person was on the sign-in page, and whose account it is now wasn't looked at since.
         var isUnchecked: Bool?
+        /// It was signed out when last heard of: Aere may have started again since (`AgentPaneSignInMemory` forgets it then).
+        var isOut: Bool?
 
         mutating func set(_ email: String) {
             let salt = self.salt ?? UUID().uuidString
@@ -86,6 +88,7 @@ final class RemoteHostSignIns {
         // (A chat that still runs can answer after the person signed its agent out here.)
         guard RemoteSignInPages.knows(kind.rawValue), known[kind.rawValue]?.isSignedOutHere != true else { return }
         if known[kind.rawValue] == nil { known[kind.rawValue] = Known() }
+        known[kind.rawValue]?.isOut = nil
         // Whose it is has to be known before it ends.
         if saysWhose(kind), known[kind.rawValue]?.account == nil, RemoteHost.shared.devices.contains(where: \.isPhone) { look() }
     }
@@ -106,6 +109,17 @@ final class RemoteHostSignIns {
         stop(kind)
         known[kind.rawValue] = Known(isSignedOutHere: true)
         RemoteHost.shared.projectsChanged()
+    }
+
+    /// The first device came since Aere started: what was signed out before still is, until it answers or somebody signs it in.
+    func recall() {
+        for kind in AgentPaneAgentKind.allCases where known[kind.rawValue].map({ $0.isOut == true && !$0.isSignedOutHere }) == true { AgentPaneSignInMemory.stillSignedOut(kind) }
+        remember()
+    }
+
+    /// Who is signed in changed on this Mac.
+    func remember() {
+        for kind in AgentPaneAgentKind.allCases where known[kind.rawValue] != nil { known[kind.rawValue]?.isOut = AgentPaneSignInMemory.signedOutInSettings.contains(kind) ? true : nil }
     }
 
     /// What the phones are told (`RemoteProjects.signIns`).

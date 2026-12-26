@@ -87,18 +87,127 @@ final class PhoneSignInTests: XCTestCase {
         link.wake()
         link.watch(chat)
         await wait("chat") { link.chats[self.chat] != nil && link.isFresh }
-        XCTAssertEqual(link.waitsAgain(in: chat), 0)
+        XCTAssertTrue(link.outgoing.isEmpty, "it may have been said on the Mac: it waits here once the person signs in from here")
         link.signIn("claude", from: chat)
+        XCTAssertEqual(link.outgoing.map(\.waits), [true])
+        XCTAssertEqual(shown(link), [], "it stands below, not twice")
         let run = try XCTUnwrap(link.signIn(of: "claude")?.run)
         mac.send(.signIn(RemoteSignIn(run: run, agent: "claude", step: .done(account: nil))))
         await wait("said again") { self.messages(mac) == ["Fix it"] }
-        XCTAssertNil(link.waitsAgain(in: chat))
         try? await Task.sleep(for: .milliseconds(60))
+        XCTAssertEqual(messages(mac), ["Fix it"])
+        mac.send(.chat(talk(inVain + [RemoteEntry(id: 2, kind: "user", text: "Fix it"), RemoteEntry(id: 3, kind: "agent", text: "Done.")])))
+        await wait("answered") { self.shown(link) == ["Fix it", "Done."] }
+    }
+
+    @MainActor private func shown(_ link: PhoneLink) -> [String] { link.chats[chat].map { link.entries(of: $0).map(\.text) } ?? ["-"] }
+
+    /// The Mac finds out by a message from here. It waits here then, whatever becomes of that Mac meanwhile.
+    @MainActor private func refused(_ mac: FakeMac, _ link: PhoneLink, before: [RemoteEntry] = []) async {
+        mac[\.chats] = [chat: talk(before)]
+        link.wake()
+        link.watch(chat)
+        await wait("chat") { link.chats[self.chat] != nil && link.isFresh }
+        link.send("Fix it", project: project, chat: chat)
+        await wait("sent") { self.messages(mac) == ["Fix it"] }
+        let all = talk(before + inVain.map { RemoteEntry(id: $0.id + before.count, kind: $0.kind, text: $0.text) })
+        mac[\.chats] = [chat: all]
+        mac[\.signIns] = [claude]
+        mac.send(.chat(all))
+        mac.send(projects([claude]))
+        await wait("waits") { link.outgoing.map(\.waits) == [true] }
+        XCTAssertEqual(shown(link), before.map(\.text))
+    }
+    private let earlier = [RemoteEntry(id: 0, kind: "user", text: "Hello"), RemoteEntry(id: 1, kind: "agent", text: "Hi.")]
+
+    /// Aere started again on that Mac, which has forgotten the message, and somebody signs the agent in there.
+    @MainActor func testARefusedMessageOutlivesThatMacsAere() async throws {
+        for before in [[], earlier] {
+            let mac = FakeMac(), link = known(mac, offers: [])
+            await refused(mac, link, before: before)
+            mac[\.chats] = [chat: talk(before)]
+            mac.drop()
+            await wait("on again") { link.isOn && link.isFresh && mac.connections == 2 }
+            XCTAssertEqual(messages(mac), ["Fix it"])
+            XCTAssertEqual(link.outgoing.map(\.waits), [true])
+            mac[\.signIns] = []
+            mac.send(projects([]))
+            await wait("said again") { self.messages(mac) == ["Fix it", "Fix it"] && link.outgoing.isEmpty }
+            link.sleep()
+        }
+    }
+
+    /// Signed in on that Mac, with nothing else going on.
+    @MainActor func testARefusedMessageGoesWhenItIsSignedInElsewhere() async throws {
+        let mac = FakeMac(), link = known(mac, offers: [])
+        await refused(mac, link)
+        mac.send(projects([]))
+        await wait("said again") { self.messages(mac) == ["Fix it", "Fix it"] && link.outgoing.isEmpty }
+        // And in vain once more: it waits once more.
+        mac.send(.chat(talk(inVain + inVain.map { RemoteEntry(id: $0.id + 2, kind: $0.kind, text: $0.text) })))
+        mac.send(projects([claude]))
+        await wait("waits again") { link.outgoing.map(\.waits) == [true] }
+        XCTAssertEqual(shown(link), [])
+        link.sendNow(link.outgoing[0].id)
+        await wait("goes all the same") { self.messages(mac).count == 3 }
+    }
+
+    /// While the phone was away the person went to the Mac, signed the agent in and wrote there.
+    @MainActor func testARefusedMessageDoesntGoWhereSomebodyWentOn() async throws {
+        for (text, isNeedless) in [("Fix it", true), ("Never mind", false)] {
+            let mac = FakeMac(), link = known(mac, offers: [])
+            await refused(mac, link, before: earlier)
+            link.unwatch(chat)
+            link.sleep()
+            mac[\.signIns] = []
+            mac[\.chats] = [chat: talk(earlier + [RemoteEntry(id: 4, kind: "user", text: text), RemoteEntry(id: 5, kind: "agent", text: "Done.")])]
+            link.wake()
+            await wait("looked") { isNeedless ? link.outgoing.isEmpty : link.outgoing.first?.problem != nil }
+            XCTAssertEqual(messages(mac), ["Fix it"])
+            await wait("looks no longer") { !link.isWatching(self.chat) }
+            link.sleep()
+        }
+    }
+
+    /// The app was ended, and the agent was signed in on the Mac: the phone looks into the chat, and says it once.
+    @MainActor func testARefusedMessageGoesTheNextTime() async throws {
+        let mac = FakeMac(), keys = InMemoryPhoneKeys(), file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        mac[\.keys] = [mac.setupKey.publicLine]
+        mac[\.projects] = [site]
+        mac[\.signIns] = []
+        let macs = PhoneMacs(file: file, world: mac.world(keys))
+        let link = try macs.setUp(mac.link.text).get()
+        await wait("added") { link.isAdded && link.isFresh }
+        await refused(mac, link)
+        macs.sleep()
+
+        mac[\.signIns] = []
+        let again = PhoneMacs(file: file, world: mac.world(keys)), kept = again.links[0]
+        XCTAssertEqual(kept.outgoing.map(\.text), ["Fix it"])
+        again.wake()
+        await wait("sent") { self.messages(mac) == ["Fix it", "Fix it"] }
+        mac.send(.chat(talk(inVain + [RemoteEntry(id: 2, kind: "user", text: "Fix it")])))
+        await wait("looks no longer") { kept.outgoing.isEmpty && !kept.isWatching(self.chat) }
+        again.sleep()
+    }
+
+    /// Taken away, it doesn't come back.
+    @MainActor func testARefusedMessageCanBeTakenAway() async throws {
+        let mac = FakeMac(), link = known(mac, offers: [])
+        await refused(mac, link)
+        link.discard(link.outgoing[0].id)
+        XCTAssertEqual(shown(link), [])
+        link.signIn("claude", from: chat)
+        let run = try XCTUnwrap(link.signIn(of: "claude")?.run)
+        mac.send(.signIn(RemoteSignIn(run: run, agent: "claude", step: .done(account: nil))))
+        await wait("done") { link.signIn(of: "claude") == nil }
+        XCTAssertTrue(link.outgoing.isEmpty)
         XCTAssertEqual(messages(mac), ["Fix it"])
     }
 
-    /// Something else was written meanwhile: that is what the person wants now.
-    @MainActor func testWhatWasSaidInVainIsLeftWhereSomethingElseWaits() async throws {
+    /// Something else was written meanwhile: both go, in their order.
+    @MainActor func testWhatWasSaidInVainGoesBeforeWhatWasWrittenSince() async throws {
         let mac = FakeMac(), link = known(mac, offers: [claude])
         mac[\.chats] = [chat: talk(inVain)]
         link.wake()
@@ -106,11 +215,10 @@ final class PhoneSignInTests: XCTestCase {
         await wait("chat") { link.chats[self.chat] != nil && link.isFresh }
         link.signIn("claude", from: chat)
         link.send("Do this instead", project: project, chat: chat)
-        XCTAssertNil(link.waitsAgain(in: chat))
         let run = try XCTUnwrap(link.signIn(of: "claude")?.run)
         mac.send(.signIn(RemoteSignIn(run: run, agent: "claude", step: .done(account: nil))))
         await wait("sent") { !self.messages(mac).isEmpty && link.outgoing.isEmpty }
-        XCTAssertEqual(messages(mac), ["Do this instead"])
+        XCTAssertEqual(messages(mac), ["Fix it", "Do this instead"])
     }
 
     @MainActor func testWhatWaitsIsKeptChangedAndSentAnyway() async throws {
@@ -268,7 +376,7 @@ final class PhoneSignInTests: XCTestCase {
         await wait("done") { link.saysDone("claude") }
         link.sleep()
         try? await Task.sleep(for: .milliseconds(60))
-        XCTAssertTrue(link.outgoing.isEmpty)
+        XCTAssertEqual(messages(mac), [])
         mac[\.signIns] = []
         link.wake()
         await wait("said again") { self.messages(mac) == ["Fix it"] }

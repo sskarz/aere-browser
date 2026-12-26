@@ -16,12 +16,6 @@ public struct PhoneSignIn: Equatable, Sendable {
     public internal(set) var step: RemoteSignIn.Step
     /// The account that was picked, where the agent has several.
     public internal(set) var account: String?
-    var again: Again?
-
-    /// What was said to the agent before, in vain.
-    struct Again: Equatable, Sendable {
-        var project: UUID, chat: UUID, text: String
-    }
 
     public var page: RemoteSignIn.Page? { if case .page(let page) = step { page } else { nil } }
     /// It is that Mac's turn.
@@ -55,11 +49,12 @@ extension PhoneLink {
     /// How far it is. Nil: nobody signs it in from here right now.
     public func signIn(of agent: String) -> PhoneSignIn? { signIns[agent] }
 
-    /// The person pressed Sign in. `chat`: where they are; what they said there in vain is said again.
+    /// The person pressed Sign in. `chat`: where they are; what was said there in vain is said again.
     public func signIn(_ agent: String, from chat: UUID? = nil) {
         guard isOn, signInOffer(agent) != nil, signIns[agent].map({ $0.step.isOver }) ?? true else { return }
         let run = UUID()
-        signIns[agent] = PhoneSignIn(run: run, step: .starting, again: chat.flatMap(saidInVain))
+        signIns[agent] = PhoneSignIn(run: run, step: .starting)
+        if let chat { waitWithSaid(in: chat) }
         say(.start(agent: agent), run, agent)
     }
 
@@ -119,11 +114,10 @@ extension PhoneLink {
             try? await Task.sleep(for: .seconds(seconds))
             // (Left meanwhile: when the app is back, `signInsAreSaidAgain`.)
             guard isOn, isFresh, signIns[agent]?.run == run else { return }
-            let first = signIns.removeValue(forKey: agent)?.again
-            // Where it was signed in from, and what is on screen.
-            let again = [first].compactMap { $0 } + chats.values.filter { $0.id != first?.chat && $0.state.agent == agent }.compactMap { saidInVain(in: $0.id) }
+            signIns[agent] = nil
             offers?.removeAll { $0.agent == agent && $0.endsAt == nil }
-            again.forEach(repeatInVain)
+            // Also in the other chats on screen.
+            for chat in chats.values where chat.state.agent == agent && !outgoing.contains(where: { chatOf($0) == chat.id }) { waitWithSaid(in: chat.id) }
             waitingMayGo()
         }
     }
@@ -157,28 +151,84 @@ extension PhoneLink {
 
     // MARK: What was said in vain
 
-    /// The entry of the message there that goes out again once `chat`'s agent is signed in. Nil: there is none.
-    public func waitsAgain(in chat: UUID) -> Int? {
-        guard let there = chats[chat], needsSignIn(there.state.agent) || signIns[there.state.agent] != nil, saidInVain(in: chat) != nil, !outgoing.contains(where: { $0.chat == chat }) else { return nil }
-        return there.entries.last { $0.kind == "user" && $0.from == nil }?.id
-    }
-
     /// The last message there got no other answer than that the agent isn't signed in. (One with files isn't said again by itself: they aren't here.)
-    private func saidInVain(in chat: UUID) -> PhoneSignIn.Again? {
-        guard let there = chats[chat], let last = there.entries.lastIndex(where: { $0.kind == "user" && $0.from == nil }), there.state.waiting.isEmpty else { return nil }
+    private func saidInVain(in chat: UUID) -> RemoteEntry? {
+        guard let there = chats[chat], there.state.waiting.isEmpty, let last = there.entries.lastIndex(where: PhoneText.isMine) else { return nil }
         let entry = there.entries[last], after = there.entries[(last + 1)...]
         guard entry.files?.isEmpty != false, entry.media?.isEmpty != false, !entry.text.isEmpty, after.contains(where: PhoneText.saysSignedOut), after.allSatisfy({ $0.kind == "notice" }) else { return nil }
-        return .init(project: there.project, chat: chat, text: entry.text)
+        return entry
+    }
+    func inVain(in chat: UUID) -> Int? { saidInVain(in: chat)?.id }
+
+    /// What was said there in vain waits here from now on, as what is written while the agent is signed out does: that Mac forgets it when Aere
+    /// starts again.
+    private func waitWithSaid(in chat: UUID) {
+        guard let there = chats[chat], let entry = saidInVain(in: chat), inVainHere[chat] != entry.id, !outgoing.contains(where: { $0.refused != nil && chatOf($0) == chat }) else { return }
+        inVainHere[chat] = entry.id
+        let before = there.entries.last { PhoneText.isMine($0) && $0.id != entry.id }?.text
+        wait(Outgoing(id: UUID(), project: there.project, chat: chat, text: entry.text, waits: true, refused: .init(entry: entry.id, before: before)))
     }
 
-    private func repeatInVain(_ again: PhoneSignIn.Again) {
-        // Somebody went on there meanwhile, or wrote something here: that is what they want now.
-        guard chats[again.chat].map({ _ in saidInVain(in: again.chat) == again }) ?? true, !outgoing.contains(where: { $0.chat == again.chat }) else { return }
-        send(again.text, project: again.project, chat: again.chat)
+    /// One from here that was answered so. (Only from here: with two phones each would say it again.)
+    func waitWithRefused() {
+        for (chat, one) in saidHere {
+            guard let there = chats[chat], let last = there.entries.lastIndex(where: PhoneText.isMine) else { continue }
+            let entry = there.entries[last]
+            guard entry.id != one.inVain, entry.text == one.text else { continue }
+            guard saidInVain(in: chat) != nil else {
+                // It has its answer.
+                if there.entries[(last + 1)...].contains(where: { $0.kind != "notice" }) { saidHere[chat] = nil }
+                continue
+            }
+            guard needsSignIn(there.state.agent) else { continue }
+            saidHere[chat] = nil
+            inVainHere[chat] = nil
+            letGo { $0.id == one.message }
+            waitWithSaid(in: chat)
+        }
+        for (chat, entry) in inVainHere where chats[chat] != nil && inVain(in: chat) != entry { inVainHere[chat] = nil }
+    }
+
+    enum Turn: Equatable { case notYet, now, saidAlready, wentOn }
+
+    /// Whether one that was refused may be said again, now that the agent is signed in. Somebody may have gone on in that chat meanwhile.
+    func turn(of refused: Outgoing.Refused, _ text: String, in chat: UUID) -> Turn {
+        // It isn't there any more: the answer says so.
+        if gone.contains(chat) { return .now }
+        guard heardOf.contains(chat), let there = chats[chat] else { return .notYet }
+        guard let last = there.entries.last(where: PhoneText.isMine) else { return there.state.status == "starting" ? .notYet : .now }
+        if last.text == text { return saidInVain(in: chat) != nil || refused.before == text ? .now : .saidAlready }
+        // That Mac started again, and only what had an answer is there.
+        return last.text == refused.before ? .now : .wentOn
+    }
+
+    /// A chat's entries, without what was said in vain and stands below as a message that waits, or was said again since.
+    public func entries(of chat: RemoteChat) -> [RemoteEntry] {
+        var all = PhoneText.withoutRepeats(chat.entries)
+        guard let entry = saidInVain(in: chat.id), inVainHere[chat.id] == entry.id || outgoing.contains(where: { $0.refused != nil && $0.text == entry.text && chatOf($0) == chat.id }),
+              let first = all.lastIndex(where: { $0.id == entry.id }) else { return all }
+        all.removeSubrange(first...)
+        return all
     }
 }
 
 extension PhoneText {
+    static func isMine(_ entry: RemoteEntry) -> Bool { entry.kind == "user" && entry.from == nil }
+
+    /// A message that was only answered with that line, and then said again: once is enough.
+    static func withoutRepeats(_ entries: [RemoteEntry]) -> [RemoteEntry] {
+        guard entries.contains(where: saysSignedOut) else { return entries }
+        var left: [RemoteEntry] = []
+        for entry in entries {
+            if isMine(entry), let last = left.lastIndex(where: isMine), left[last].text == entry.text {
+                let after = left[(last + 1)...]
+                if after.contains(where: saysSignedOut), after.allSatisfy({ $0.kind == "notice" }) { left.removeSubrange(last...) }
+            }
+            left.append(entry)
+        }
+        return left
+    }
+
     /// The line with which a chat there ends when its agent isn't signed in. It leads to that Mac's Settings.
     public static func saysSignedOut(_ entry: RemoteEntry) -> Bool { entry.kind == "notice" && entry.text.contains(" isn't signed in. Sign in from Settings ") }
 }

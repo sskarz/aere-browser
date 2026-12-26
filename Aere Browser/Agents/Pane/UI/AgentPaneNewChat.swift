@@ -64,6 +64,13 @@ enum AgentPaneSignInMemory {
     /// once somebody does.
     static func foundSignedOut(_ kind: AgentPaneAgentKind) { settingsKinds.insert(kind) }
 
+    /// It was signed out before Aere started again. The agent menu keeps it, as after `foundSignedOut`.
+    static func stillSignedOut(_ kind: AgentPaneAgentKind) {
+        // (Claude Code only says so at a message.)
+        if kind == .claude { failedOnMessage.insert(kind) }
+        settingsKinds.insert(kind)
+    }
+
     /// A message to `kind` failed because it isn't signed in.
     static func messageNeedsSignIn(_ kind: AgentPaneAgentKind) {
         set(kind, needsSignIn: true)

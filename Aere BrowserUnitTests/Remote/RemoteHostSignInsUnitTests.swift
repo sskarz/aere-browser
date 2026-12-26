@@ -72,6 +72,31 @@ final class RemoteHostSignInsUnitTests: AereUnitTestCase {
         for kind in ["copilot", "codex", "", "nobody"] { XCTAssertNotNil(signIns.take(.start(agent: kind), run: UUID(), from: phone), kind) }
     }
 
+    func testItIsStillSignedOutAfterAereStartsAgain() {
+        signIns.worked(.codex)
+        signedOut(.claude)
+        signIns.remember()
+        AgentPaneSignInMemory.clear()
+        XCTAssertEqual(signIns.offers, [], "Aere started again")
+        signIns.recall()
+        XCTAssertEqual(signIns.offers.map(\.agent), ["claude"])
+        XCTAssertEqual(AgentPaneSignInMemory.load(), [], "the agent menu has it")
+        AgentPaneSignInMemory.chatStarted(.claude)
+        XCTAssertEqual(signIns.offers.map(\.agent), ["claude"], "that a chat started says nothing")
+        // It answers.
+        AgentPaneSignInMemory.set(.claude, needsSignIn: false)
+        signIns.worked(.claude)
+        AgentPaneSignInMemory.clear()
+        signIns.recall()
+        XCTAssertEqual(signIns.offers, [])
+        signedOut(.claude)
+        signIns.remember()
+        signIns.signedOutHere(.claude)
+        AgentPaneSignInMemory.clear()
+        signIns.recall()
+        XCTAssertEqual(AgentPaneSignInMemory.signedOutInSettings, [])
+    }
+
     func testOneDeviceCantTryForEver() throws {
         use(.claude, .acp(try launch(["--acp", "--methods", "claude"])))
         signedOut(.claude)

@@ -14,7 +14,7 @@ reads, copies or keeps it, and neither does the phone.
   - Codex: the card shows a code, and one press copies it and opens the page. ChatGPT takes it only with "Device code authorization" on, in its settings under Security; the card says so when
     the person comes back and that Mac still waits.
   - OpenCode: which account, then a code as with Codex. Only its accounts that work that way (ChatGPT, GitHub Copilot).
-- **What was written waits** and says so. It goes out by itself once the agent is signed in, also what the agent had answered only with "isn't signed in". Pressing and holding it has Send Now, Edit and Remove.
+- **What was written waits** and says so. It goes out by itself once the agent is signed in, from the phone or on the Mac. A message from here that the agent answered only with "isn't signed in" waits in the same way. Pressing and holding it has Send Now, Edit and Remove.
 
 ## What a phone may do here
 
@@ -45,12 +45,16 @@ Face ID is asked by the app. The Mac gets no proof of it, as with "Allow Once".
   when the phone comes back. `RemoteProjects.signIns` lists who can be signed in; nil is an older Aere, or a Linux machine, and the app says "Sign in on your Mac" as before.
 - **When a sign-in ends:** when a phone connects, at most once an hour, Claude Code is asked for `loginExpiresAt` (from 2.1.318). It is the latest date; it can end before.
 - **Waiting messages** are `PhoneLink.Outgoing.waits`, kept with the app closed.
+- **A refused message** (`Outgoing.refused`) becomes one, because the Mac forgets it when Aere starts again. The chat's page leaves out the refused one. Before it goes, the phone looks into the chat (`PhoneLink.turn`):
+  where the same was said meanwhile it goes away, and where something else was, the person decides. Only messages from this phone, or in the chat where Sign In was pressed: two phones would send it twice.
+- **After Aere was started again** the Mac still knows who was signed out (`Known.isOut`, `recall`), so the card stays and Try Again works.
 - **The localhost ways** (the usual ChatGPT page, OpenCode's newer one) come back to an address on the machine that opened them, so they can't end on a phone and aren't offered.
 
 ## Limits
 
 - The Mac must be on, awake, reachable, and past its login screen with Aere running.
-- After Aere was started again it learns that Claude Code is signed out from the first message, not before.
+- That Claude Code's sign-in ended is only known from the first message it refuses, not before.
+- A refused message with files isn't sent again by itself.
 - Copilot is signed in on the Mac.
 
 ## Looking at it without a Mac
