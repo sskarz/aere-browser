@@ -222,14 +222,17 @@ struct SignInCard: View {
 }
 
 /// The agent's own page, in the system's browser over the app: with the person's sign-ins from Safari, and an address nobody here can change.
-@MainActor final class SignInPage: NSObject, ASWebAuthenticationPresentationContextProviding {
+@MainActor final class SignInPage {
     static let shared = SignInPage()
-    private var open: (session: ASWebAuthenticationSession, agent: String)?
+    private var open: (session: ASWebAuthenticationSession, over: Over, agent: String)?
     private var number = 0
 
     /// `closed`: by the person.
     func open(_ url: URL, for agent: String, closed: @escaping @MainActor () -> Void) {
         close()
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first else { return }
+        let over = Over(scene.keyWindow ?? UIWindow(windowScene: scene))
         // (Nothing comes back by an address: that Mac's agent hears of it itself, or the person brings a code.)
         number += 1
         let mine = number
@@ -241,8 +244,8 @@ struct SignInCard: View {
                 closed()
             }
         }
-        session.presentationContextProvider = self
-        open = (session, agent)
+        session.presentationContextProvider = over
+        open = (session, over, agent)
         if !session.start() { open = nil }
     }
 
@@ -252,8 +255,9 @@ struct SignInCard: View {
         now.session.cancel()
     }
 
-    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }, scene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
-        return scene?.keyWindow ?? scene.map(ASPresentationAnchor.init(windowScene:)) ?? ASPresentationAnchor()
+    private final class Over: NSObject, ASWebAuthenticationPresentationContextProviding {
+        let window: UIWindow
+        init(_ window: UIWindow) { self.window = window }
+        func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor { window }
     }
 }
