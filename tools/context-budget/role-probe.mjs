@@ -16,7 +16,7 @@
 //
 //   node tools/context-budget/role-probe.mjs lookups  [--harness …] [--runs 2] [--variant at:<commit>,new]
 //     (2026-12-26) Three short questions about the code in the fake repo. Pass = no thread is started and all three
-//     answers are right: they are for the coordinator, or its own subagents, not for three threads.
+//     answers are right: they are for the coordinator itself, not for three threads.
 //
 //   node tools/context-budget/role-probe.mjs sites  [--harness …] [--runs 2] [--variant at:<commit>,new]
 //     The request the rule came from (2026-12-14): what's on at four stores, each with its own site. Pass = at least two
@@ -343,7 +343,7 @@ const ACT_PROMPT = 'I want you to make a mockup for this feature (UI/UX) in the 
   + '2. Create components/TerminalPlayground.tsx: top bar with status (Idle/Booting/Ready), Reset, Clear; quick-command chips.\n'
   + '3. Add it to App.tsx as a section with id="playground" and a Navbar link.\n4. Document it in README.md.';
 
-// (2026-12-26) Claude Code's own ways around a thread stay open: the role now names subagents, so a pass means it chose threads.
+// (2026-12-26) Claude Code's own ways around a thread stay open: a pass means it chose threads.
 const CLAUDE_ALSO = { act: ',Task,Agent', lookups: ',Task,Agent', sites: ',Task,Agent,WebFetch,WebSearch' };
 
 const LOOKUPS_PROMPT = 'Three quick questions about this code: how many projects does the home page show at most, how long does the '

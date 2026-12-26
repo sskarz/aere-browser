@@ -48,8 +48,8 @@ an agent's instructions. Switching it costs a Codex coordinator one uncached req
 6. **Small results.** Tool results are short text, with long content behind a read call (`read_thread`, resources).
 7. **A thread is a whole agent.** Each one loads its harness's own prompt, Aere's tools and the skill before it does
    anything, so it is for work that is worth that: changes to files, Aere's browser, more than a few minutes, another agent, or
-   something the person may want to open or steer. Several short read-only lookups go to the coordinator's own
-   subagents. `lookup-cost.mjs` (below) measures both ways.
+   something the person may want to open or steer. A few lookups in the project's files are the coordinator's
+   own: `lookup-cost.mjs` (below) measured that a thread or a subagent for each costs several times as much.
 
 ## How it is checked
 
