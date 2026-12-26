@@ -62,7 +62,7 @@ struct RootView: View {
             }
             .onChange(of: app.macs.links.map(\.id), initial: true) { firstRun.look(app) }
             .onChange(of: app.demo == nil) { firstRun.look(app) }
-            .background { Color.clear.alert("It didn\u{2019}t work", isPresented: Binding { app.editProblem != nil } set: { if !$0 { app.editProblem = nil } }) { Button("OK") {} } message: { Text(app.editProblem ?? "") }.inkQuestion() }
+            .background { Color.clear.alert("It didn\u{2019}t work", isPresented: Binding { app.editProblem != nil && app.picksFrom == nil } set: { if !$0 { app.editProblem = nil } }) { Button("OK") {} } message: { Text(app.editProblem ?? "") }.inkQuestion() }
             .background { FilePickers() }
             .sheet(item: $app.sheet) { sheet in
                 Group {

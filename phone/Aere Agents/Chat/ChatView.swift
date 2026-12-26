@@ -52,6 +52,8 @@ struct ChatView: View {
         /// Where the newest line ends.
         var newest: CGFloat = 0
         var isFar = false
+        /// How far below what is to be seen it is, and whether that was next to nothing when iOS's page to pick files on opened over this one.
+        var gap: CGFloat = 0, wasNear: Bool?
         /// Until then the end stays in sight, however often the box grows: the chips come a moment after the files.
         var follows = Date.distantPast
         var isUnderFinger: Bool { scroll.map { $0.isTracking || $0.isDecelerating } == true }
@@ -99,7 +101,7 @@ struct ChatView: View {
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { old, new in
                     seen.top = new.minY
                     // The newest line was to be seen, and the box rose over it. (iOS keeps the end in sight only of a chat longer than the page.)
-                    if old.width == new.width, new.maxY < old.maxY, seen.newest > new.maxY, seen.newest <= old.maxY + 1 || seen.follows > .now && !seen.isUnderFinger {
+                    if old.width == new.width, new.maxY < old.maxY, seen.newest > new.maxY, seen.newest <= old.maxY + 1 || seen.follows > .now && !seen.isFar && !seen.isUnderFinger {
                         seen.follows = .now + 1
                         rises += 1
                     }
@@ -110,7 +112,9 @@ struct ChatView: View {
                     let before = abs(was.contentSize.height - now.contentSize.height) < 1 ? now : was
                     // (Here `containerSize` is without the insets: measured, 0 at the very end, with the keyboard too.)
                     seen.isAtEnd = before.contentSize.height - before.contentOffset.y - before.contentInsets.top - before.containerSize.height < 1
-                    seen.isFar = now.contentSize.height - now.contentOffset.y - now.contentInsets.top - now.containerSize.height > 260
+                    seen.gap = now.contentSize.height - now.contentOffset.y - now.contentInsets.top - now.containerSize.height
+                    seen.isFar = seen.gap > 260
+                    if seen.isUnderFinger { seen.follows = .distantPast }
                     // Once iOS is done: a chat that opens is at its top for a moment, and the button stayed.
                     if isAway != seen.isFar { Task { if isAway != seen.isFar { isAway = seen.isFar } } }
                 }
@@ -120,11 +124,14 @@ struct ChatView: View {
                 .onChange(of: jumps) { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } }
                 .onChange(of: rises) { withAnimation(Feel.panel.moving(isCalm) ?? .fade) { page.scrollTo(Self.all, anchor: .bottom) } }
                 // Files make the box higher, and iOS's own page to pick them on was over this one: what is known of the end may be from before it.
+                .onChange(of: app.picksFrom) { if app.picksFrom != nil { seen.wasNear = app.picksFor == box && seen.gap < 60 } }
                 .onChange(of: app.hasFiles(in: box)) { _, hasFiles in
                     guard hasFiles else { return }
                     Task {
                         try? await Task.sleep(for: .milliseconds(80))
-                        guard !seen.isFar, !seen.isUnderFinger else { return }
+                        let follows = seen.wasNear ?? (seen.gap < 150)
+                        seen.wasNear = nil
+                        guard follows, !seen.isUnderFinger else { return }
                         seen.follows = .now + 1
                         rises += 1
                     }
@@ -347,9 +354,9 @@ private struct WriteBox: View {
         let options = next == nil ? chat.flatMap { link.options(in: $0) } ?? [] : app.options(of: next), folder = (state?.folder ?? start?.folder).map { RemoteFolders.Folder(path: $0, name: ($0 as NSString).lastPathComponent) }
         let canStop = chat != nil && state.map { PhoneText.canStop($0) } == true, ends: CGFloat = canStop && !isEmpty ? 96 : 52
         // On a phone on its side, over the keyboard, there is room for the files or for how it works.
-        let isTight = height == .compact && isOverKeyboard && isMine && app.hasFiles(in: box)
+        let isTight = height == .compact && isOverKeyboard && app.hasFiles(in: box)
         // How it works, once there is something to send, or it was asked for. An agent that was picked for the next message stays in sight.
-        let hasKeyboard = isOverKeyboard && isMine, hasChips = next != nil || after == nil && !options.isEmpty && !isTight && ((isMine && keyboard > 0) || !isEmpty || setup == .who)
+        let hasKeyboard = isOverKeyboard && isMine, hasChips = !isTight && (next != nil || after == nil && !options.isEmpty && ((isMine && keyboard > 0) || !isEmpty || setup == .who))
         // Another agent can take over, or was picked to.
         let mayGoOn = chat.map { link.mayGoOn(from: $0) } == true, name = next == nil ? state?.agentName ?? "" : app.name(of: next)
         // An Aere there that takes no files: only who it is, and how it works.
@@ -363,7 +370,7 @@ private struct WriteBox: View {
             InkBar {
                 VStack(alignment: .leading, spacing: 0) {
                     FileTiles(box: box)
-                    TextField(placeholder, text: $draft, prompt: Text(placeholder).foregroundStyle(Color.inkSoft), axis: .vertical).lineLimit(1...(height == .compact ? 3 : 8)).focused($isWriting).accessibilityLabel(placeholder)
+                    TextField(placeholder, text: $draft, prompt: Text(placeholder).foregroundStyle(Color.inkSoft), axis: .vertical).lineLimit(1...(isTight ? 1 : height == .compact ? 3 : 8)).focused($isWriting).accessibilityLabel(placeholder)
                         // Made anew for another size of letters: it kept the height it had for larger ones.
                         .id(textSize)
                         .onChange(of: textSize) { if isWriting { Task { isWriting = true } } }
@@ -406,7 +413,7 @@ private struct WriteBox: View {
                 }
             }
             .setupCard(asks, link: link, chat: chat, box: box)
-            if !hasKeyboard { WhereLine(link: link, folder: folder, isOwnCopy: isOwnCopy == true ? true : nil, chat: chat, setup: asks).transition(.leavesAtOnce) }
+            if !hasKeyboard, !isOverKeyboard || height != .compact { WhereLine(link: link, folder: folder, isOwnCopy: isOwnCopy == true ? true : nil, chat: chat, setup: asks).transition(.leavesAtOnce) }
         }
         // (What comes and goes with the keyboard has no motion of its own: it takes the keyboard's.)
         .standsAtBottom()

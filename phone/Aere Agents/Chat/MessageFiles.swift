@@ -63,7 +63,7 @@ extension AppModel {
     /// Their places are in the box at once, and they fill in the order they were picked.
     func add(_ picked: [PickedFile], to box: MessageBox) {
         let all = picked.prefix(room(in: box)).map { (id: UUID(), what: $0) }, copies = shown.files, moves = Feel.quiet.moving(UIAccessibility.isReduceMotionEnabled) ?? .fade
-        if picked.count > all.count { editProblem = "One message takes \(RemoteWire.maxSentFiles) files." }
+        if picked.count > all.count { say("One message takes \(RemoteWire.maxSentFiles) files.") }
         guard !all.isEmpty else { return }
         withAnimation(moves) { coming[box, default: []] += all.map(\.id) }
         for (id, what) in all {
@@ -84,8 +84,14 @@ extension AppModel {
                 _ = coming[box]?.removeFirst()
                 if case .success(let file) = found { setFiles(files(in: box) + [file], in: box) }
             }
-            if case .failure(let problem) = found { editProblem = [editProblem, problem.problem.words(problem.name)].compactMap(\.self).joined(separator: "\n") }
+            if case .failure(let problem) = found { say(problem.name == nil && problem.problem == .unreadable ? "Not every photo could be read." : problem.problem.words(problem.name)) }
         }
+    }
+
+    /// Below what wasn't read yet, and each only once.
+    private func say(_ problem: String) {
+        guard editProblem?.components(separatedBy: "\n").contains(problem) != true else { return }
+        editProblem = [editProblem, problem].compactMap(\.self).joined(separator: "\n")
     }
 
     func takeOut(_ id: UUID, of box: MessageBox) {
