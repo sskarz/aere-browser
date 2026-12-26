@@ -19,8 +19,10 @@ Related: [Space swipe](zen-space-swipe.md), [why the hide looked like a pop](fix
 
 | Key | Default | Where |
 |---|---|---|
-| `aere.layout.sidebarOnRight` | false | Settings (`aere.settings.sidebarOnRightToggle`), View ▸ Sidebar on the Right, Command Bar "Move Sidebar to the Other Side" |
+| `aere.layout.sidebarOnRight` | false | Settings (`aere.settings.tabsPlace`), View ▸ Tabs, Command Bar "Move Sidebar to the Other Side" |
 | `aere.layout.sidebarWidth` | absent = 252 | The handle; a double click on it, View ▸ Reset Sidebar Width, the Command Bar and Settings reset it |
+
+(2026-12-26) The tabs can also lie across the top: `tabs-on-top.md`.
 
 Every open window follows both at once. Collapsed is per window and saved with it (`WindowRecord.isSidebarCollapsed`).
 
