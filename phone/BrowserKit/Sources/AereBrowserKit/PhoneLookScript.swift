@@ -83,7 +83,7 @@ public nonisolated enum PhoneLookScript {
                 ':root{color-scheme:' + made + '!important;filter:' + over() + '!important}' +
                 ':root,body{transition:none!important}' + marks() + '}';
               const marks = () => {
-                const is = (name) => '[' + MARK + '=' + name + ']', halo = target === 'dark' ? '#000' : '#fff';
+                const is = (name) => '[' + MARK + '=' + name + ']:not(#_)', halo = target === 'dark' ? '#000' : '#fff';
                 const line = ' drop-shadow(0 0 1px ' + halo + ')';
                 return PICTURES + ',' + is('picture') + '{filter:' + back() + '!important}' +
                   is('picture') + ' ' + PICTURES + ',' + is('bare') + '{filter:none!important}' +
@@ -96,8 +96,8 @@ public nonisolated enum PhoneLookScript {
                   [':modal', ':popover-open'].map((open) => open + '{filter:' + over() + '!important}' + PICTURES + open + '{filter:none!important}').join('') +
                   // (A color of ours is there at once, and one of the page's can be read at once.)
                   // What it moves, it still moves: `motion`.
-                  '[' + DYE + ']{transition-property:' + MOVES + '!important}' +
-                  '[' + AWAY + ']{clip-path:inset(50%)!important}';
+                  '[' + DYE + ']:not(#_){transition-property:' + MOVES + '!important}' +
+                  '[' + AWAY + ']:not(#_){clip-path:inset(50%)!important}';
               };
         """#,
         "marks": #"""
@@ -134,7 +134,8 @@ public nonisolated enum PhoneLookScript {
                   if (words.size > 1500) { return ''; }
                   word = kind + words.size;
                   words.set(rule, word);
-                  fresh.push('[' + DYE + '~=' + word + ']' + rule);
+                  // (Stronger than what a site has with an id and `!important`.)
+                  fresh.push('[' + DYE + '~=' + word + ']:not(#_#_)' + rule);
                 }
                 return word;
               };
@@ -271,19 +272,25 @@ public nonisolated enum PhoneLookScript {
                 return Math.min(w, h) > 0 && Math.min(w, h) <= 5 && Math.max(w, h) <= 64;
               };
               /// Its words for the sheet. `under`: something around it has another color for its words, which it may have from there.
+              const barred = new WeakSet();
               const isBareGround = (style) => style.backgroundImage === 'none' && !(parse(style.backgroundColor)?.a > 0);
               const dyes = (el, style, keep, under) => {
-                const all = [];
+                const all = [], up = el.parentElement;
+                barred.delete(el);
+                // (`inherit`: a bar's color is only for WebKit.)
+                const isFromBar = (ground) => barred.has(up) && undyed(getComputedStyle(up).backgroundColor) === ground;
                 const paint = (style, on, writes, keep) => {
                   const color = undyed(style.color), ink = colorFor(color, 'ink', keep);
                   if (writes && (ink || under)) { all.push(wordFor('c', on, 'color:' + (ink || color) + '!important')); }
                   const isInk = isMaskOf(style) || isLine(style), kind = isInk ? 'ink' : 'ground', ground = undyed(style.backgroundColor), g = colorFor(ground, kind, keep);
                   if (!on && !isInk && isClearBar(el, style)) {
                     const page = canvasDrawn();
+                    barred.add(el);
                     all.push(wordFor('b', on, 'background-image:linear-gradient(' + (g || ground) + ',' + (g || ground) + '),none!important;' + edgeColor({ r: page[0], g: page[1], b: page[2] })));
                   } else if (!on && !isInk && isBar(el, style)) {
+                    barred.add(el);
                     all.push(wordFor('b', on, barFor(g || ground, ground)));
-                  } else if (g || (isInk && under && ground === color)) { all.push(wordFor('b', on, 'background-color:' + (g || ground) + '!important')); }
+                  } else if (g || (isInk && under && ground === color) || (!on && isFromBar(ground))) { all.push(wordFor('b', on, 'background-color:' + (g || ground) + '!important')); }
                   if (/[1-9]/.test(style.borderWidth) && style.borderStyle !== 'none') {
                     const edges = style.borderColor.match(COLOR) || [];
                     if (edges.some((edge) => colorFor(edge, 'edge', keep) || (under && undyed(edge) === color))) {
@@ -300,6 +307,7 @@ public nonisolated enum PhoneLookScript {
                     const text = image.replace(COLOR, (one) => colorFor(one, kind, keep) || undyed(one));
                     const stop = !on && kind === 'ground' && isPinned(el) && el.offsetWidth >= innerWidth * 0.9 && solidStop(style);
                     if (stop) {
+                      barred.add(el);
                       all.push(wordFor('g', on, 'background-image:' + text + ',none!important;' + edgeColor(read(colorFor(stop, 'ground', keep) || stop))));
                     } else if (text !== image) { all.push(wordFor('g', on, 'background-image:' + text + '!important')); }
                   }
