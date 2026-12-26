@@ -9,6 +9,7 @@
 //
 
 import Foundation
+import os
 
 final class SyncMacShelf {
     private let workspace: Workspace
