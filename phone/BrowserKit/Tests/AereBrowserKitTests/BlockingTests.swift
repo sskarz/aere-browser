@@ -154,7 +154,7 @@ private actor Server {
     return FilterListConverter.plan(output, genericHiding: false)
 }
 
-/// One after the other: each has WebKit make its rules, and twenty of them at once took longer than any test waits.
+/// One after the other: each has WebKit make its rules, and all at once a test took up to forty times as long (measured on a busy Mac).
 @MainActor @Suite(.serialized) struct BlockingTests {
     @Test func blocksAndFindsTheRulesAgainAtTheNextStart() async throws {
         let phone = Phone(), rules = plan("ads.example")
