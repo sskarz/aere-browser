@@ -97,7 +97,7 @@ public enum PhoneCornerScript {
         for (const element of root.elementsFromPoint(x, y)) {
           found.add(element);
           if (element.shadowRoot && !roots.has(element.shadowRoot)) under(element.shadowRoot, x, y, found, roots.add(element.shadowRoot));
-          const style = getComputedStyle(element);
+          const style = drawnOn(element);
           if (alpha(style.backgroundColor) > 0.95 && Number(style.opacity) > 0.95) return;
         }
       }

@@ -96,7 +96,7 @@ public nonisolated enum PhoneLookScript {
                   [':modal', ':popover-open'].map((open) => open + '{filter:' + over() + '!important}' + PICTURES + open + '{filter:none!important}').join('') +
                   // (A color of ours is there at once, and one of the page's can be read at once.)
                   // What it moves, it still moves: `motion`.
-                  '[' + DYE + ']{transition-property:none!important}' +
+                  '[' + DYE + ']{transition-property:' + MOVES + '!important}' +
                   '[' + AWAY + ']{clip-path:inset(50%)!important}';
               };
         """#,
@@ -113,10 +113,13 @@ public nonisolated enum PhoneLookScript {
               const writeMarks = () => {
                 // (What the app knows of a header's color may be another one now.)
                 if (dyed.size && window === top) { window.aereCorner?.look?.(); }
-                for (const rule of fresh) { for (const each of [sheet, markSheet]) { each.insertRule('@media screen{' + rule + '}', each.cssRules.length); } }
-                fresh = [];
+                writeRules();
                 write(marked, MARK);
                 write(dyed, DYE);
+              };
+              const writeRules = () => {
+                for (const rule of fresh) { for (const each of [sheet, markSheet]) { each.insertRule('@media screen{' + rule + '}', each.cssRules.length); } }
+                fresh = [];
               };
               // ---- Colors that come out right
               /// `words`: a rule's text to its name. `known`: a color to what stands for it.
@@ -181,7 +184,7 @@ public nonisolated enum PhoneLookScript {
               /// A bar from side to side that stays in its place, or a shade: WebKit goes on in its color behind the clock and the app's bar, and knows nothing of
               /// the filter there. So its color is the one that is seen, and the one to be drawn lies over it. `value`: the color to be drawn.
               const barFor = (value, own) => {
-                const c = read(value), isClear = c.a < 0.95, page = isClear ? canvas() : [0, 0, 0], key = 'bar' + value + (isClear ? page : '');
+                const c = read(value), isClear = c.a < 0.95, page = isClear ? canvasDrawn() : [0, 0, 0], key = 'bar' + value + (isClear ? page : '');
                 let rule = known.get(key);
                 if (rule === undefined) {
                   const color = written([c.r, c.g, c.b].map((v) => Math.round(v * 255)), c.a);
@@ -194,12 +197,28 @@ public nonisolated enum PhoneLookScript {
                 }
                 return rule;
               };
-              const isBar = (el, style) => {
-                if (style.backgroundImage !== 'none' || !((parse(style.backgroundColor)?.a ?? 0) > 0.25) || el.offsetWidth < innerWidth * 0.9 || el === document.body || el === document.documentElement) { return false; }
-                for (let one = el, css = style, k = 0; one && one !== document.body && k < 12; one = above(one), css = one && getComputedStyle(one), k += 1) {
-                  if (/fixed|sticky/.test(css.position)) { return true; }
+              /// The page's ground as it is drawn once it has its colors.
+              const canvasDrawn = () => {
+                for (const el of [document.documentElement, document.body]) {
+                  const own = undyed(getComputedStyle(el).backgroundColor), c = read(own);
+                  if (c && c.a > 0.5) { const d = read(colorFor(own, 'ground', markOf(el) === 'keep') || own); return [d.r, d.g, d.b]; }
                 }
-                return false;
+                return canvas();
+              };
+              /// Something fixed or sticky, or in it. (Of this frame.)
+              const pinned = new Map();
+              const isPinned = (el) => {
+                if (!el || el === document.body) { return false; }
+                let is = pinned.get(el);
+                if (is === undefined) {
+                  is = /fixed|sticky/.test(getComputedStyle(el).position) || isPinned(above(el));
+                  pinned.set(el, is);
+                }
+                return is;
+              };
+              const isBar = (el, style) => {
+                return style.backgroundImage === 'none' && (parse(style.backgroundColor)?.a ?? 0) > 0.25 && el !== document.body && el !== document.documentElement &&
+                  el.offsetWidth >= innerWidth * 0.9 && isPinned(el);
               };
               const COLOR = /(?:rgba?|hsla?|color|lab|lch|oklab|oklch)\([^()]*\)/g;
               const hasWords = (el) => {
@@ -209,17 +228,18 @@ public nonisolated enum PhoneLookScript {
               };
               let moving = new WeakMap();
               const MOVES = 'transform,translate,rotate,scale,opacity,top,right,bottom,left,width,height,max-width,max-height,min-height,margin,padding,visibility,clip-path,grid-template-rows,flex-grow,border-radius';
-              /// The word that leaves an element its fades, but for those of colors. The page's own can only be read before it has any of our words.
+              /// The word for an element's own movements, but for its fades of colors. What it says can only be read before it has any of our words: what comes
+              /// later (a class that a menu gets when it opens) finds `MOVES`.
               const motion = (el, style) => {
                 if (!moving.has(el)) { moving.set(el, el.hasAttribute(DYE) ? '' : motionIn(style)); }
                 return moving.get(el);
               };
               const motionIn = (style) => {
                 const own = style.transitionProperty;
-                if (own === 'none' || !/[1-9]/.test(style.transitionDuration)) { return ''; }
+                if (own === 'all' || !/[1-9]/.test(style.transitionDuration)) { return ''; }
                 // (One for one, or the others would get its times.)
-                const kept = own === 'all' ? MOVES : own.split(', ').map((one) => (one === 'all' ? 'transform' : /color|background|shadow|border|outline|filter|fill|stroke/.test(one) ? '--none' : one)).join();
-                return /^[-,none]*$/.test(kept) ? '' : wordFor('t', '', 'transition-property:' + kept + '!important');
+                const kept = own.split(', ').map((one) => (one === 'all' ? 'transform' : /color|background|shadow|border|outline|filter|fill|stroke/.test(one) ? '--none' : one)).join();
+                return wordFor('t', '', 'transition-property:' + kept + '!important');
               };
               /// A cross or a menu's three lines, drawn with thin boxes: ink, not a ground.
               const isLine = (style) => {
@@ -277,7 +297,7 @@ public nonisolated enum PhoneLookScript {
                 let n = 0;
                 while (stack.length) {
                   // (What was undressed is dressed again before a frame is drawn.)
-                  if ((++n & 15) === 0 && performance.now() > until && (!undressed.size || performance.now() > until + 60)) { return; }
+                  if ((++n & 15) === 0 && performance.now() > until && (!undressed.size || performance.now() > until + (performance.now() - turnedAt < 4000 ? 60 : 20))) { return; }
                   const [el, kept, ink, under] = stack.pop();
                   queue.delete(el);
                   if (kept === null || SKIP.test(el.tagName)) { continue; }
@@ -350,8 +370,12 @@ public nonisolated enum PhoneLookScript {
               const isLoud = (el, style) => {
                 const c = parse(style.backgroundColor);
                 return !!c && c.a > 0.9 && chroma(c) < 0.1 && (target === 'dark' ? lightness(c) < 0.25 : lightness(c) > 0.92) &&
-                  el.offsetHeight <= 72 && el.offsetWidth < innerWidth && !!el.closest('button,a,[role=button],input') && !/fixed|sticky/.test(style.position);
+                  el.offsetHeight <= 72 && el.offsetWidth < innerWidth && !!el.closest('button,a,[role=button],input') && !/fixed|sticky/.test(style.position) &&
+                  // (A white picture on it would stay white.)
+                  !el.querySelector('img,video,canvas');
               };
+              /// Those, and what is written on them: white words there are no reason to keep anything.
+              const loud = new WeakSet();
               const judge = (el, style, color, kept, ink) => {
                 if (isMask(el, style)) { return null; }
                 const isRoot = el === document.body || el === document.documentElement;
@@ -367,7 +391,9 @@ public nonisolated enum PhoneLookScript {
                   if (kept || isEmpty || ((isCovered(style) || hasPhoto(style)) && !isWallpaper(el, style))) { return 'picture'; }
                   if (isWallpaper(el, style)) { return null; }
                 }
-                if (!isRoot && ((!el.childElementCount && isLine(style)) || (!kept && isLoud(el, style)))) { return null; }
+                const isOn = !kept && !isRoot && (isLoud(el, style) || (loud.has(above(el)) && groundState(style.backgroundColor) === null));
+                if (isOn) { loud.add(el); } else { loud.delete(el); }
+                if (isOn || (!isRoot && !el.childElementCount && isLine(style))) { return null; }
                 const keep = keeps(el, style, color, kept, ink);
                 return keep === kept ? null : keep ? 'keep' : 'turn';
               };
@@ -418,6 +444,7 @@ public nonisolated enum PhoneLookScript {
                 if (all.length < 40) {
                   const some = [el, ...all].filter((each) => !(each instanceof SVGElement && each.ownerSVGElement) && !SKIP.test(each.tagName));
                   for (const each of some) { motion(each, getComputedStyle(each)); }
+                  writeRules();
                   some.forEach(bareNow);
                 }
                 return place(el);
@@ -435,6 +462,8 @@ public nonisolated enum PhoneLookScript {
               };
         """#,
         "judged": #"""
+                pinned.clear();
+                if (away.size) { lookAway(); }
                 if (rescan || mode === 'pending') {
                   const why = rescan, was = mode, roots = [document.documentElement, document.body].filter(Boolean);
                   rescan = 0;
@@ -466,10 +495,11 @@ public nonisolated enum PhoneLookScript {
         "cleared": #"""
                   for (const el of root.querySelectorAll('[' + DYE + ']')) { el.removeAttribute(DYE); }
                   for (const el of root.querySelectorAll('[' + AWAY + ']')) { el.removeAttribute(AWAY); }
+                  edges.disconnect();
+                  away.clear();
         """#,
         "stopped": #"""
                 clearDyes();
-                edges.disconnect();
                 tellPaint();
                 if (window === top) { window.aereCorner?.look?.(); }
         """#,
@@ -484,13 +514,38 @@ public nonisolated enum PhoneLookScript {
               /// Bars and sheets that wait right outside the page's edges. The page goes on behind the clock and the app's bar, and with a filter on the root
               /// WebKit draws them there. (Without one it leaves out what is outside.)
               const edges = new IntersectionObserver((all) => {
-                for (const { target: el, boundingClientRect: box } of all) {
-                  const isOut = (r) => r.bottom < 0.5 || r.top > innerHeight - 0.5 || r.right < 0.5 || r.left > innerWidth - 0.5;
-                  const isAway = mode === 'turned' && box.width > 0 && box.height > 0 && isOut(box) &&
-                    [...el.getElementsByTagName('*')].slice(0, 300).every((each) => { const r = each.getBoundingClientRect(); return !r.width || !r.height || isOut(r); });
-                  if (isAway !== el.hasAttribute(AWAY)) { el.toggleAttribute(AWAY, isAway); }
+                for (const { target: el, isIntersecting, intersectionRatio: part } of all) {
+                  settle(el);
+                  // (On its way in or out, and nothing more is heard until it is.)
+                  if (isIntersecting && part > 0 && part < 0.05) { chase(el); }
                 }
               }, { threshold: [0, 0.001] });
+              const away = new Set(), chased = new Map();
+              const isOut = (r) => r.bottom < 0.01 || r.top > innerHeight - 0.01 || r.right < 0.01 || r.left > innerWidth - 0.01;
+              const settle = (el) => {
+                const box = el.getBoundingClientRect();
+                const isAway = mode === 'turned' && box.width > 0 && box.height > 0 && isOut(box) &&
+                  [...el.getElementsByTagName('*')].slice(0, 300).every((each) => { const r = each.getBoundingClientRect(); return !r.width || !r.height || isOut(r); });
+                if (isAway) { away.add(el); } else { away.delete(el); }
+                if (isAway !== el.hasAttribute(AWAY)) { el.toggleAttribute(AWAY, isAway); }
+              };
+              const chase = (el) => {
+                if (!chased.size) { requestAnimationFrame(chasing); }
+                chased.set(el, performance.now() + 800);
+              };
+              const chasing = () => {
+                for (const [el, end] of chased) {
+                  if (mode === 'turned' && el.isConnected) { settle(el); }
+                  if (mode !== 'turned' || !el.isConnected || performance.now() > end) { chased.delete(el); }
+                }
+                if (chased.size) { requestAnimationFrame(chasing); }
+              };
+              /// Something in one of them has changed: it may be only that which comes in.
+              const lookAway = () => {
+                for (const el of away) {
+                  if (!el.isConnected) { away.delete(el); } else if ([...queue, ...restyled].some((one) => el.contains(one))) { chase(el); }
+                }
+              };
               /// Its color has faded into another one. (`faded`)
               const lookAtIcons = (el) => { if (mode === 'turned' && isElement(el) && !inEditor(el)) { queue.add(el); plan(); } };
               /// A switch that was ticked: it is mostly something beside it that has the color. (`:checked` is no attribute.)
