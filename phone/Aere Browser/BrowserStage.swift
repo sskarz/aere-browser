@@ -515,7 +515,7 @@ private struct StageParts: View {
         guard model.sheet == nil, model.firstRun?.run == nil else { return nil }
         let space = model.sidebar.space.look.isDark(phone == .dark)
         // (Under a link from a pinned tab it is that tab's page.)
-        let page = model.base.flatMap { model.pages[$0] }, isEmpty = page == nil || page?.problem != nil || page?.reader != nil, isOnSpace = (side > 0 ? corner?.isLeading == true : stage.lift > 0.5)
+        let page = model.base.flatMap { model.pages[$0] }, isEmpty = page == nil || page?.problem != nil || page?.reader != nil, isOnSpace = (side > 0 ? corner?.isLeading == true : stage.lift > 0.5) || page?.pulling.isUnderClock == true
         // What stands there instead of a page is on the phone's own paper.
         if isEmpty, !isOnSpace { return nil }
         let isDark = isOnSpace ? space : page?.clockGround(inCorner: corner != nil).isDark ?? space

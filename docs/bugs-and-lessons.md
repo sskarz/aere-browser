@@ -6867,3 +6867,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** 0.119.2 (Claude Code 2.1.355). Each version has its own folder; a newer one is downloaded beside the one in use, has to start once, and is taken by the next chat. A running chat keeps its files.
 - **Verification:** `AgentAdapterCopiesUnitTests`, `testAnOlderClaudeCopyMovesOnByItself`, `testABrokenClaudeCodeLeavesTheOldOneInPlace`.
 - **Lesson:** Changing a pinned version updates nobody by itself. For anything Aere downloads, test the Mac that already has the old one, not only the empty one.
+
+### 2453. Pulling a page down on the iPhone seemed to do nothing (2026-12-25)
+- **Area:** Aere Browser for iPhone, pages
+- **Symptom:** "I can't swipe down from any page and refresh." The code had a `UIRefreshControl` on every page.
+- **Root Cause:** iOS's control works, but only after about 300 points of finger, more than a third of the screen (measured on a simulated iPhone 18 Pro, the same on an empty scroll view). Until then only a faint grey wheel says that something is there, and behind the page's own color it can't be seen.
+- **Files / Symbols:** `PagePull`, `PhonePull`, `TabPage.panned`, `TabPage.goesOnAbove`.
+- **Fix / Mitigation:** Aere's own pull: a line that bends, curls and turns red after about 150 points, with a light tap. The scroll view is kept at the page's beginning and WebKit's view only drawn lower: with iOS's rubber, what a site pins to the top stayed up there under the line, and its scripts heard of every point.
+- **Verification:** `PullTests` for the motion; every kind of `tools/phone-pages/pull.html`, Wikipedia and GitHub in the iPhone and Duo simulators, filmed and looked at frame by frame. Not on a real phone.
+- **Lesson:** A system control that is there isn't one that can be found. Try a gesture the way a person makes it, with a short pull, before calling it done.
