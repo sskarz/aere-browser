@@ -11,7 +11,7 @@
 #
 # The build number is the time (UTC, 20261225.0042 as 20261225.42), since Apple only takes numbers that go up and a branch counts other
 # commits than main. AERE_PHONE_BUILD sets another. Everything goes to $AERE_PHONE_OUT (default: dist/phone), logs too; builds.txt
-# there says which commit a build is. AERE_JOBS=2 compiles only so many files at once, for a build Mac that has other work.
+# there says which commit a build is. AERE_JOBS=2 runs at most two build tasks at once, for a build Mac that has other work.
 set -euo pipefail
 
 ROOT="${0:A:h:h}"
@@ -47,7 +47,7 @@ fi
 
 JOBS=()
 if [[ -n "${AERE_JOBS:-}" ]]; then
-  [[ "$AERE_JOBS" =~ '^[1-9][0-9]*$' ]] || { echo "error: AERE_JOBS is '$AERE_JOBS', not a number" >&2; exit 1; }
+  [[ "$AERE_JOBS" =~ '^[1-9][0-9]*$' ]] || { echo "error: AERE_JOBS is '$AERE_JOBS', not a whole number above 0" >&2; exit 1; }
   JOBS=(-jobs "$AERE_JOBS")
 fi
 
