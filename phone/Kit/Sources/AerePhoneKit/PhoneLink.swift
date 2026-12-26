@@ -166,6 +166,10 @@ public final class PhoneLink: Identifiable {
     @ObservationIgnored private var picks = 0
     @ObservationIgnored private var lookings: [String: CheckedContinuation<RemoteFolders?, Never>] = [:]
 
+    /// That Mac gives the pictures, videos and sounds of its chats.
+    public private(set) var showsMedia = false
+    @ObservationIgnored public private(set) lazy var media = PhoneMedia(self)
+    @ObservationIgnored private var mediaAsks: [String: (chat: UUID, answer: CheckedContinuation<RemoteMedia?, Never>)] = [:]
     /// That Mac lets threads and chats be renamed, resolved, closed and deleted from here.
     private var takesEdits = false
     /// Done here to a thread or chat, and not in that Mac's list yet, by chat.
@@ -176,6 +180,7 @@ public final class PhoneLink: Identifiable {
         var isName: Bool { if case .rename = what { true } else { false } }
     }
     @ObservationIgnored private var editCount = 0
+    var second: Double { world.second }
     /// (PhoneNotes.swift) That Mac's notes can be read and changed from here.
     public private(set) var keepsNotes = false
     var notes: RemoteNotes?
@@ -194,7 +199,6 @@ public final class PhoneLink: Identifiable {
 
     @ObservationIgnored private let world: PhoneWorld
     /// How long a second of waiting takes.
-    var second: Double { world.second }
     /// While it is being set up: the link's ten-minute key, and the lasting one that Mac is asked to take.
     @ObservationIgnored private var setupKey: Data?
     @ObservationIgnored private let newKey: RemoteSSHKey?
@@ -489,6 +493,7 @@ public final class PhoneLink: Identifiable {
             if meeting != nil { meet(host) } else if !isAdded { register() }
             // Earlier entries that didn't come are only sent with all of it.
             for key in watching.keys { ask(.watch(chat: key, have: fetching.contains(key) ? nil : chats[key]?.mark, most: most[key])) }
+            for key in watching.keys { media.lookAgain(key) }
             sendWaitingPresses()
             if digits == nil || isAdded { beat() }
         }
@@ -696,6 +701,7 @@ public final class PhoneLink: Identifiable {
             forgetEditsThatAreThere()
             mac.agents = new.agents
             looksForAgents = new.looksForAgents ?? false
+            if showsMedia != (new.showsMedia == true) { showsMedia = new.showsMedia == true }
             mac.options = new.takesPicks == true ? mac.options ?? [:] : nil
             mac.usage = new.saysUsage == true ? mac.usage ?? [:] : nil
             // The page was opened before that Mac said that it can.
@@ -716,6 +722,7 @@ public final class PhoneLink: Identifiable {
             guard watching[chat.id] != nil else { return }
             gone.remove(chat.id)
             fetching.remove(chat.id)
+            media.comes(chat)
             chats[chat.id] = chat
             tidy(after: chat)
         case .changed(let change):
@@ -730,6 +737,7 @@ public final class PhoneLink: Identifiable {
             // Opened here before that Mac has started it: it comes by itself then.
             guard !outgoing.contains(where: { $0.startsChat == true && $0.chat == key }), unstarted[key.uuidString] == nil else { return }
             gone.insert(key)
+            media.forget(key)
         case .done(let id, let problem): finish(id, problem)
         case .alerts(let offer): take(offer)
         case .options(let new):
@@ -748,6 +756,8 @@ public final class PhoneLink: Identifiable {
         case .notes(let new): notes = new
         case .note(let id, let text): readings.removeValue(forKey: id)?.resume(returning: text.map(PhoneNoteText.text) ?? .gone)
         case .folders(let id, let folders): lookings.removeValue(forKey: id)?.resume(returning: folders)
+        case .media(let id, let one): mediaAsks.removeValue(forKey: id)?.answer.resume(returning: one)
+        case .mediaChanged(let chat): media.changed(chat)
         // For Macs only.
         case .port, .browse, .stopBrowsing, .browsingDone, .browsingOpen, .pong: break
         case .ended(let why): if meeting?.isLeaving == true { comeBack() } else { stop(.init(why)) }
@@ -777,8 +787,15 @@ public final class PhoneLink: Identifiable {
         fullness[chat] = nil
         pickProblems[chat] = nil
         gone.remove(chat)
+        media.leaves(chat)
+        for (id, one) in mediaAsks where one.chat == chat {
+            mediaAsks[id] = nil
+            one.answer.resume(returning: nil)
+        }
         ask(.unwatch(chat: chat))
     }
+
+    func isWatching(_ chat: UUID) -> Bool { watching[chat] != nil }
 
     /// Earlier entries, as far as that Mac has them.
     public func showMore(_ chat: UUID) {
@@ -868,9 +885,24 @@ public final class PhoneLink: Identifiable {
     }
 
     private func endLookings() {
-        let waiting = lookings.values
-        lookings = [:]
+        let waiting = lookings.values, media = mediaAsks.values
+        (lookings, mediaAsks) = ([:], [:])
         waiting.forEach { $0.resume(returning: nil) }
+        media.forEach { $0.answer.resume(returning: nil) }
+    }
+
+    /// Nil: no answer. (That Mac may have to ask a slow website first.)
+    func media(_ one: RemoteMediaAsk, in chat: UUID) async -> RemoteMedia? {
+        guard isOn else { return nil }
+        let id = UUID().uuidString, seconds = 70 * world.second
+        return await withCheckedContinuation { continuation in
+            mediaAsks[id] = (chat, continuation)
+            ask(.media(id: id, chat: chat, one))
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(seconds))
+                self?.mediaAsks.removeValue(forKey: id)?.answer.resume(returning: nil)
+            }
+        }
     }
 
     // MARK: Threads and chats, renamed, settled and taken away
@@ -897,6 +929,7 @@ public final class PhoneLink: Identifiable {
             return problem
         }
         if what == .delete {
+            media.forget(chat)
             drafts[chat.uuidString] = nil
             outgoing.removeAll { $0.chat == chat }
         }

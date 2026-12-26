@@ -32,7 +32,7 @@ enum RemoteHostChats {
                 return thread
             })
         }, opensPorts: true, agents: RemoteHostProjects.agents ?? [], looksForAgents: RemoteHostProjects.agents == nil ? true : nil,
-           about: RemoteDirectCenter.shared.about, chats: plain(), takesPicks: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true)
+           about: RemoteDirectCenter.shared.about, chats: plain(), takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true)
     }
 
     /// Another Mac shows the first few and has the rest behind "Show more"; to it about 40 KB with every change. A phone gets only what changed

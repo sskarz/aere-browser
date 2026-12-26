@@ -2114,6 +2114,83 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(panes.chats.count, held)
     }
 
+    /// (Media in chats) A phone gets what the chat names and nothing else, and a website is asked only after a press.
+    func testThePhoneGetsTheChatsPicturesAndNothingElse() async throws {
+        let (_, _, _, _, coordinator, _) = try await machinesRig()
+        let key = coordinator.projectKey, kept = AgentPaneMediaDesk.folder(of: key)
+        addTeardownBlock { try? FileManager.default.removeItem(at: kept) }
+        XCTAssertTrue(coordinator.send("[media]", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 10) { !coordinator.isBusy && coordinator.entries.count > 2 }
+        let phone = try await allowedPhone()
+        XCTAssertEqual(phone.projects.last?.showsMedia, true)
+        func ask(_ target: String, _ part: RemoteMediaAsk.Part? = nil, press: RemoteMediaAsk.Press? = nil, in chat: UUID? = nil) async -> RemoteMedia? {
+            let id = UUID().uuidString
+            phone.ask(.media(id: id, chat: chat ?? key, RemoteMediaAsk(target, press: press, part: part)))
+            func answer() -> RemoteMedia? { phone.events.lazy.compactMap { if case .media(id, let media) = $0 { media } else { nil } }.first }
+            _ = await waitUntil(timeout: 10, pollIntervalMilliseconds: 20) { answer() != nil }
+            return answer()
+        }
+        let all = coordinator.entries.compactMap { if case .agent(let text) = $0.kind { text } else { nil } }.joined(separator: "\n\n")
+        let items = AgentPaneMediaText.pieces(AgentPaneMarkdownParser.parse(all)).flatMap { if case .media(let items) = $0 { items } else { [AgentPaneMediaItem]() } }
+        XCTAssertEqual(items.count, 3)
+        let picture = items[0].target, sound = items[1].target, web = items[2].target
+        let early = await ask(picture)
+        XCTAssertEqual(early?.state, .offline, "only a chat it looks at")
+
+        phone.ask(.watch(chat: key, have: nil, most: nil))
+        _ = await waitUntil(timeout: 5) { phone.chat != nil }
+        let chat = try XCTUnwrap(phone.chat)
+        XCTAssertEqual(chat.sizes?[picture]?.count, 2, "its place is there before it is")
+        XCTAssertEqual(chat.entries.compactMap(\.activity).flatMap(\.tools).compactMap(\.media).flatMap { $0 }.map(\.words), ["screen.png"])
+
+        let about = await ask(picture)
+        XCTAssertEqual(about?.state, .here)
+        XCTAssertEqual(about?.mediaType, .png)
+        XCTAssertNil(about?.part)
+        let small = await ask(picture, .init(of: .small))
+        XCTAssertNotNil(small?.part.flatMap { NSImage(data: $0.data) })
+        let song = await ask(sound, .init(of: .whole))
+        XCTAssertEqual(song?.part?.data, FakePaneChatClient.sampleSound)
+        XCTAssertEqual(song?.part?.total, FakePaneChatClient.sampleSound.count)
+        let rest = await ask(sound, .init(of: .whole, from: 10))
+        XCTAssertEqual(rest?.part?.data, FakePaneChatClient.sampleSound.dropFirst(10).prefix(RemoteWire.maxPartBytes).withUnsafeBytes { Data($0) })
+
+        // Nothing the chat doesn't name, however it is asked for.
+        let other = kept.appendingPathComponent("other.png")
+        try FakePaneChatClient.samplePicture.write(to: other)
+        for target in [other.path, "aere-media:other.png", "/etc/hosts", "https://pictures.aere-test.com/other.png", "aere-file:\(UUID().uuidString)"] {
+            for press in [nil, RemoteMediaAsk.Press.show] {
+                let found = await ask(target, .init(of: .whole), press: press)
+                XCTAssertEqual(found?.state, .missing, target)
+                XCTAssertNil(found?.part)
+            }
+        }
+
+        let bytes = FakePaneChatClient.samplePicture
+        LinkSafety.setResolverForTests { _ in nil }
+        defer { LinkSafety.setResolverForTests(nil) }
+        let log = MediaAskLog()
+        coordinator.media.fetch = { url, _ in log.add(url.absoluteString); return .page(bytes, contentType: "image/png", finalURL: url, truncated: false) }
+        let waits = await ask(web, .init(of: .small))
+        XCTAssertEqual(waits?.state, .asks)
+        XCTAssertEqual(log.all, [], "nobody pressed")
+        let shown = await ask(web, .init(of: .small), press: .show)
+        XCTAssertEqual(shown?.state, .here)
+        XCTAssertNotNil(shown?.part)
+        XCTAssertEqual(log.all, [web])
+        _ = await waitUntil(timeout: 5) { phone.events.contains { if case .mediaChanged(key) = $0 { true } else { false } } }
+        XCTAssertTrue(phone.events.contains { if case .mediaChanged(key) = $0 { true } else { false } }, "others that wait beside it may be there now")
+        let here = await coordinator.media.find(items[2])
+        guard case .file = here else { return XCTFail("a press there counts here: \(here)") }
+    }
+
+    nonisolated private final class MediaAskLog: @unchecked Sendable {
+        private let lock = NSLock()
+        private var asked: [String] = []
+        func add(_ address: String) { lock.withLock { asked.append(address) } }
+        var all: [String] { lock.withLock { asked } }
+    }
+
     /// (iPhone, 2026-12-25) The phone's Usage page: agents nobody used are asked out of sight, once, and what a chat's agent says later goes there
     /// by itself. Never the account.
     func testThePhoneHearsEachAgentsUsage() async throws {

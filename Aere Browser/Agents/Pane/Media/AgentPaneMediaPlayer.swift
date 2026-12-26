@@ -11,6 +11,11 @@ import AereAgentKit
 import AppKit
 import WebKit
 
+/// There is nothing to scroll in the player's page, and WebKit keeps the wheel to itself all the same.
+private final class ScrollsTheChat: WKWebView {
+    override func scrollWheel(with event: NSEvent) { superview?.scrollWheel(with: event) }
+}
+
 final class AgentPaneMediaPlayer: NSView, WKNavigationDelegate {
     private static weak var playing: AgentPaneMediaPlayer?
 
@@ -30,7 +35,7 @@ final class AgentPaneMediaPlayer: NSView, WKNavigationDelegate {
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         configuration.mediaTypesRequiringUserActionForPlayback = []
         configuration.preferences.isElementFullscreenEnabled = type.kind == .video
-        page = WKWebView(frame: .zero, configuration: configuration)
+        page = ScrollsTheChat(frame: .zero, configuration: configuration)
         super.init(frame: .zero)
         wantsLayer = true
         layer?.cornerRadius = 12
@@ -113,11 +118,15 @@ final class AgentPaneMediaPlayer: NSView, WKNavigationDelegate {
         case text(String)
     }
 
+    /// WebKit asks for it itself, so the name is looked up first: never this Mac or its network.
+    nonisolated static func mayAsk(_ source: URL) -> Bool {
+        LinkSafety.refusal(for: source).map { $0 == .actionLike } ?? true && source.host().map(LinkSafety.resolvesToPublicAddresses) == true
+    }
+
     /// What the player loads; nil when it may not or can't.
     private nonisolated static func ready(_ source: URL, type: AgentMediaType, dark: Bool) -> Ready? {
         if source.isFileURL { return stage(source, type: type, dark: dark).map(Ready.page) }
-        // (WebKit asks for it itself, so the name is looked up first: never this Mac or its network.)
-        guard LinkSafety.refusal(for: source).map({ $0 == .actionLike }) ?? true, let host = source.host(), LinkSafety.resolvesToPublicAddresses(host) else { return nil }
+        guard mayAsk(source) else { return nil }
         return .text(html(source.absoluteString, type: type, dark: dark))
     }
 

@@ -99,6 +99,9 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     /// The folders there, to pick one for a project or a chat. Answered once with `RemoteEvent.folders`, never sent again by itself.
     /// `path`: nil: where to begin. Only where `RemoteProjects.agents` is said.
     case folders(id: String, path: String?)
+    /// One of the pictures, videos and sounds of a chat this device looks at. Answered once with `RemoteEvent.media`, never sent again by
+    /// itself. Only where `RemoteProjects.showsMedia` is said.
+    case media(id: String, chat: UUID, RemoteMediaAsk)
     /// A chat of its own there, outside projects. `chat`: its key, made here, so that it is made once and can be opened at once.
     /// Only where `RemoteProjects.chats` is said. `setup`: only where `RemoteProjects.takesPicks` is.
     case newChat(id: String, chat: UUID, folder: String?, agent: String?, text: String, setup: RemoteChatSetup? = nil)
@@ -145,7 +148,7 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
         case .send(let id, _, _, _), .stop(let id, _), .answer(let id, _, _, _, _), .card(let id, _, _, _, _), .move(let id, _, _, _),
              .register(let id, _), .project(let id, _), .newChat(let id, _, _, _, _, _), .option(let id, _, _, _), .edit(let id, _, _), .alerts(let id, _, _), .tryAlert(let id),
              .changeNote(let id, _): id
-        case .watch, .unwatch, .seen, .folders, .usage, .notes, .note, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: nil
+        case .watch, .unwatch, .seen, .folders, .media, .usage, .notes, .note, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: nil
         }
     }
 }
@@ -295,6 +298,9 @@ nonisolated public enum RemoteEvent: Codable, Equatable, Sendable {
     /// `problem`: why it wasn't done, in plain words. Nil: done.
     case done(id: String, problem: String?)
     case folders(id: String, RemoteFolders)
+    case media(id: String, RemoteMedia)
+    /// (To a phone) What this chat's pictures wait for may have changed: one was pressed there or on another device, or a step made a file.
+    case mediaChanged(chat: UUID)
     /// (To a phone) What can be picked for an agent's next chat, or for one that is there. Said again when it changed.
     case options(RemoteOptions)
     /// (To a phone) How full a chat is that it looks at, or an agent's limits. Said again when it changed.
@@ -390,6 +396,8 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     public var changedChats: [RemoteThread]?
     /// A chat's folder, model, mode and thinking can be picked from a phone (`RemoteChatSetup`, `RemoteRequest.option`).
     public var takesPicks: Bool?
+    /// A phone gets the pictures, videos and sounds of a chat (`RemoteRequest.media`).
+    public var showsMedia: Bool?
     /// Threads and chats can be renamed, resolved, closed and deleted from afar (`RemoteRequest.edit`).
     public var takesEdits: Bool?
     /// It says to a phone what its agents say about their usage (`RemoteUsage`).
@@ -399,11 +407,12 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     /// A chat outside projects can go on with another agent (`RemoteChatSetup.goesOnFrom`).
     public var switchesAgents: Bool?
     public init(_ projects: [RemoteProject], opensPorts: Bool? = nil, agents: [RemoteAgent]? = nil, linuxProgram: String? = nil, looksForAgents: Bool? = nil,
-                about: RemoteAbout? = nil, chats: [RemoteThread]? = nil, addresses: [String]? = nil, takesPicks: Bool? = nil, saysUsage: Bool? = nil,
+                about: RemoteAbout? = nil, chats: [RemoteThread]? = nil, addresses: [String]? = nil, takesPicks: Bool? = nil, showsMedia: Bool? = nil, saysUsage: Bool? = nil,
                 keepsNotes: Bool? = nil, switchesAgents: Bool? = nil, takesEdits: Bool? = nil) {
         self.takesEdits = takesEdits
         self.keepsNotes = keepsNotes
         self.switchesAgents = switchesAgents
+        self.showsMedia = showsMedia
         self.takesPicks = takesPicks
         self.saysUsage = saysUsage
         self.addresses = addresses
@@ -560,6 +569,9 @@ nonisolated public struct RemoteChat: Codable, Equatable, Sendable {
     public var isCut: Bool
     /// This many more are to be had there: only the end was asked for (`RemoteRequest.watch`).
     public var hidden: Int?
+    /// (To a phone) How large its pictures are, width and height by target, as far as that Mac knows without looking: their rows have
+    /// their height from the start.
+    public var sizes: [String: [Double]]?
 
     public init(id: UUID, project: UUID, revision: Int, state: RemoteChatState, entries: [RemoteEntry], isCut: Bool = false) {
         self.id = id
@@ -604,8 +616,10 @@ nonisolated public struct RemoteEntry: Codable, Equatable, Sendable, Identifiabl
     public static let threadUpdates = "Aere \u{00B7} thread updates", cardAnswers = "Aere \u{00B7} answers on the question card"
     /// The chips that went with a message ("This tab").
     public var context: String?
-    /// Names of the files that went with it. The files stay on the host.
+    /// Names of the files that went with it.
     public var files: [String]?
+    /// Those of them a phone can show, by the same names.
+    public var media: [RemoteMediaName]?
     public var isStreaming: Bool?
     public var isProblem: Bool?
     /// Its questions are on the card: the transcript leaves it out.
@@ -669,6 +683,8 @@ nonisolated public struct RemoteTool: Codable, Equatable, Sendable, Identifiable
     public var isCut: Bool?
     /// The plan it asks to approve (Markdown).
     public var plan: String?
+    /// The pictures, videos and sounds it came back with.
+    public var media: [RemoteMediaName]?
 
     public init(id: String, title: String, kind: String, status: String) {
         self.id = id

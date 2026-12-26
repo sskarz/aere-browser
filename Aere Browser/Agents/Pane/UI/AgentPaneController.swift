@@ -1191,7 +1191,7 @@ final class AgentPaneController {
             AgentPaneEntry(id: index, kind: AgentPaneChat.settled(item.kind), from: item.from, note: item.note)
         }
         if let why { rows.append(AgentPaneEntry(id: rows.count, kind: .notice(text: why, isProblem: true))) }
-        pane.transcript.mediaDesk = record.map { AgentPaneMediaDesk(savedChat: $0.key) }
+        pane.transcript.mediaDesk = record.map { AgentPaneMediaDesk.ofSaved($0.key) }
         pane.transcript.hidesRelays = record?.role != .coordinator
         pane.transcript.reload(rows)
     }
