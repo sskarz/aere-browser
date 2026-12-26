@@ -298,7 +298,7 @@ public final class PhoneLink: Identifiable {
     /// The chats of `saidHere` were looked into since this line was made.
     @ObservationIgnored private(set) var lineLooked = false
     /// The entries whose text waits here instead, or was taken away here.
-    var inVainHere: [UUID: Set<Int>] = [:]
+    var inVainHere: [UUID: Set<Int>] = [:] { didSet { if inVainHere != oldValue { onKeep?() } } }
     /// How many of a chat's newest entries are asked for.
     @ObservationIgnored private var most: [UUID: Int] = [:]
     /// Those whose earlier entries were asked for and haven't come yet.
@@ -324,7 +324,9 @@ public final class PhoneLink: Identifiable {
         own.draftFiles = nil
         own.unsent = nil
         own.unstarted = nil
+        own.inVain = nil
         unstarted = mac.unstarted ?? [:]
+        inVainHere = Dictionary(uniqueKeysWithValues: (mac.inVain ?? [:]).compactMap { key, entries in UUID(uuidString: key).map { ($0, entries) } })
         self.mac = own
         self.world = world
         drafts = mac.drafts ?? [:]
@@ -425,6 +427,7 @@ public final class PhoneLink: Identifiable {
         kept.unsent = unsent.isEmpty ? nil : unsent
         let changed = unstarted.filter { drafts[$0.key] != nil || draftFiles[$0.key] != nil }
         kept.unstarted = changed.isEmpty ? nil : changed
+        kept.inVain = inVainHere.isEmpty ? nil : Dictionary(uniqueKeysWithValues: inVainHere.map { ($0.key.uuidString, $0.value) })
         return kept
     }
 
@@ -439,6 +442,7 @@ public final class PhoneLink: Identifiable {
         outgoing = old.undelivered + waiting + outgoing
         queue += waiting.map(\.id)
         unstarted = old.unstarted
+        inVainHere = old.inVainHere
         unsavedNotes = old.unsavedNotes.map { draft in
             var draft = draft
             draft.problem = draft.problem ?? Self.unsureOfNote

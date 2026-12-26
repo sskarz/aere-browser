@@ -202,7 +202,11 @@ extension PhoneLink {
                 left.removeAll { one in !outgoing.contains { $0.id == one.message } && !inVain.contains { !one.seen.contains($0.id) && PhoneText.says($0.text, one.text) } }
             }
             saidHere[chat] = left.isEmpty ? nil : left
-            refused.forEach { wait(with: $0, of: there) }
+            for entry in refused {
+                // (One that was taken away here may have had its number before that Mac started again.)
+                inVainHere[chat]?.remove(entry.id)
+                wait(with: entry, of: there)
+            }
         }
         for (chat, entries) in inVainHere where chats[chat] != nil {
             let still = entries.intersection(inVain(in: chat))

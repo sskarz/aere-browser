@@ -28,8 +28,8 @@ final class PhoneSignInTests: XCTestCase {
     private let inVain = [RemoteEntry(id: 0, kind: "user", text: "Fix it"),
                           RemoteEntry(id: 1, kind: "notice", text: "Claude Code isn't signed in. Sign in from Settings \u{25B8} AI Agents.")]
 
-    @MainActor private func known(_ mac: FakeMac, offers: [RemoteSignInOffer]?, file: URL? = nil) -> PhoneLink {
-        let keys = InMemoryPhoneKeys(), me = RemoteIdentity(), key = RemoteSSHKey(), kept = PhoneMac(mac.link)
+    @MainActor private func known(_ mac: FakeMac, offers: [RemoteSignInOffer]?, file: URL? = nil, keys: InMemoryPhoneKeys = InMemoryPhoneKeys()) -> PhoneLink {
+        let me = RemoteIdentity(), key = RemoteSSHKey(), kept = PhoneMac(mac.link)
         _ = keys.save(me.secret, as: "identity")
         _ = keys.save(key.secret, as: kept.keyName)
         mac[\.keys] = [key.publicLine]
@@ -392,6 +392,27 @@ final class PhoneSignInTests: XCTestCase {
         await wait("done") { link.signIn(of: "claude") == nil }
         XCTAssertTrue(link.outgoing.isEmpty)
         XCTAssertEqual(messages(mac), ["Fix it"])
+    }
+
+    /// Nor does it come back with the app started again.
+    @MainActor func testWhatWasTakenAwayStaysAwayTheNextTime() async throws {
+        let mac = FakeMac(), keys = InMemoryPhoneKeys(), link = known(mac, offers: [], keys: keys)
+        await refused(mac, link)
+        link.discard(link.outgoing[0].id)
+        XCTAssertEqual(shown(link), [])
+        let kept = try JSONDecoder().decode(PhoneMac.self, from: JSONEncoder().encode(link.kept)), again = PhoneLink(kept, world: mac.world(keys))
+        link.sleep()
+        again.wake()
+        again.watch(chat)
+        await wait("chat") { again.chats[self.chat] != nil && again.isFresh }
+        XCTAssertEqual(shown(again), [])
+        again.signIn("claude", from: chat)
+        let run = try XCTUnwrap(again.signIn(of: "claude")?.run)
+        mac.send(.signIn(RemoteSignIn(run: run, agent: "claude", step: .done(account: nil))))
+        await wait("done") { again.signIn(of: "claude") == nil }
+        XCTAssertTrue(again.outgoing.isEmpty)
+        XCTAssertEqual(messages(mac), ["Fix it"])
+        again.sleep()
     }
 
     /// Something else was written meanwhile: both go, in their order.
