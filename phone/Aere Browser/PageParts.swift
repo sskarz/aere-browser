@@ -59,6 +59,7 @@ extension TabPage {
         web.endEditing(true)
         stopReading()
         stopAsking()
+        stopMarking()
         (isHiding, justHidden) = (true, [])
         Task { _ = await run("window.aereParts?.start(color, calm)", ["color": "rgb(\(penRed))", "calm": UIAccessibility.isReduceMotionEnabled]) }
     }

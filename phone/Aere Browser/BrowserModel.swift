@@ -105,6 +105,8 @@ final class BrowserModel {
     @ObservationIgnored let textSizes: TextSizes
     @ObservationIgnored let parts: HiddenParts
     @ObservationIgnored private var showing: Task<Void, Never>?
+    /// The highlight a page is opened for (`PageMarks.swift`).
+    @ObservationIgnored var wantedMark: (id: UUID, since: Date)?
     /// A page's own box would be seen: it is on screen with nothing before it.
     var canAsk: Bool { !isBusy && !isOnTabs }
     /// The person writes, or has something open. (A page's own box: `isFree`.)
@@ -260,6 +262,7 @@ final class BrowserModel {
     func leave() {
         asking?.cancel()
         if screen == .space { keepSpaceName() }
+        page?.marking?.keep()
         endExtraTime()
         let time = UIApplication.shared.beginBackgroundTask { [weak self] in self?.endExtraTime() }
         extraTime = time

@@ -28,6 +28,7 @@ struct TheBar: View {
             if kind == .fold { WithListening(isOn: layout.isListening) { FoldFace().frame(height: StageLayout.bar) }.frame(width: frame.width).modifier(Grounded()).transition(face) }
             if kind == .hide { HideFace().frame(width: frame.width, height: StageLayout.bar).modifier(Grounded()).transition(face) }
             if kind == .ask, let asking = model.page?.asking { AskFace(asking: asking, most: layout.mostAsk).frame(width: frame.width).modifier(Grounded()).transition(face) }
+            if kind == .mark, let marking = model.page?.marking { MarkFace(marking: marking, most: layout.mostAsk).id(marking.id).frame(width: frame.width).modifier(Grounded()).transition(face) }
             if kind == .tabs { WithListening(isOn: layout.isListening) { SpacesRow(width: frame.width).frame(height: StageLayout.tabsBar) }.frame(width: frame.width).modifier(Grounded()).transition(face) }
             if kind == .menu { MenuFace(most: layout.mostMenu).frame(width: frame.width).modifier(Grounded()).transition(face) }
             if kind == .space { SpaceFace(most: frame.height).frame(width: frame.width).modifier(Grounded()).transition(face) }
@@ -47,7 +48,7 @@ struct TheBar: View {
         .accessibilityHidden(isAway)
         .animation(Feel.quiet.moving(isCalm), value: isAway)
         // What stands in it has to fit. The address is in the search too, as large as the person likes.
-        .dynamicTypeSize(...([.search, .menu, .ask].contains(kind) ? .accessibility5 : .accessibility1))
+        .dynamicTypeSize(...([.search, .menu, .ask, .mark].contains(kind) ? .accessibility5 : .accessibility1))
     }
 
     /// One goes up as the next one comes from below.

@@ -160,6 +160,7 @@ extension TabPage {
         web.endEditing(true)
         stopReading()
         stopHiding()
+        stopMarking()
         clearQuote()
         asking = PageAsk(self, isDemo: model?.isDemo == true)
     }

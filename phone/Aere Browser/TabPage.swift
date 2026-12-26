@@ -68,6 +68,10 @@ final class TabPage: NSObject {
     var justHidden: [PhonePart] = []
     /// What it says is in the bar (`PageAsk.swift`).
     var asking: PageAsk?
+    /// The highlight whose card is in the bar (`PageMarks.swift`).
+    var marking: PageMark?
+    /// What the page's script was told of them last.
+    @ObservationIgnored var writtenMarks: [String] = []
     /// What the page asks with a box of its own.
     private(set) var question: Question?
     /// A video plays in it, or in iOS's small window.
@@ -226,10 +230,12 @@ final class TabPage: NSObject {
         #endif
         scripts.addUserScript(WKUserScript(source: PhoneVideoScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .corner))
         scripts.addUserScript(WKUserScript(source: PhoneParts.source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .corner))
+        scripts.addUserScript(WKUserScript(source: PhoneMarkScript.source, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .corner))
         scripts.addUserScript(WKUserScript(source: PageTranslation.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .corner))
         configuration.userContentController = scripts
-        web = WKWebView(frame: .zero, configuration: configuration)
+        web = PageWeb(frame: .zero, configuration: configuration)
         super.init()
+        (web as? PageWeb)?.page = self
         // (Before WebKit has drawn its first, empty page in white. `prepareLook`. A window that a page opened may never load anything.)
         if given == nil, model.isDark {
             turning.paper = .some(web.backgroundColor)
@@ -240,6 +246,7 @@ final class TabPage: NSObject {
         scripts.add(IconMessages(page: self), contentWorld: .corner, name: PhoneIcons.name)
         scripts.add(VideoMessages(page: self), contentWorld: .corner, name: PhoneVideoScript.name)
         scripts.add(PageTranslation.Messages(translation), contentWorld: .corner, name: PageTranslation.name)
+        scripts.addScriptMessageHandler(MarkMessages(page: self), contentWorld: .corner, name: PhoneMarkScript.name)
         scripts.add(PartMessages(page: self), contentWorld: .corner, name: PhoneParts.messageName)
         scripts.add(TurnMessages(page: self), contentWorld: .corner, name: PhoneLookScript.name)
         translation.page = self
@@ -302,6 +309,7 @@ final class TabPage: NSObject {
         if isElsewhere {
             if isAnother { stopAsking() }
             writeParts()
+            checkMarks()
         }
         guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""), let model else { return }
         let title = web.title ?? ""
@@ -565,6 +573,7 @@ final class TabPage: NSObject {
     func end() {
         answer(nil)
         stopAsking()
+        stopMarking()
         isOver = true
         translation.reset()
         if model?.listener.tab == id { model?.listener.stop() }
@@ -698,6 +707,7 @@ final class TabPage: NSObject {
     func putDown() {
         stopHiding()
         stopAsking()
+        stopMarking()
     }
 
     func openReader() {
@@ -1088,6 +1098,7 @@ extension TabPage: WKNavigationDelegate {
         // (One that comes back with Back is as it was left, with the glass over it.)
         (isHiding, justHidden) = (false, [])
         stopAsking()
+        stopMarking()
         Task { _ = await run("window.aereParts?.stop()") }
         writeParts()
         model?.listener.moved(id, to: webView.backForwardList.currentItem?.url)
