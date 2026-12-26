@@ -29,12 +29,14 @@ made Aere look better: 0.49, 0.49 and 0.40.
 
 - **Reading: two groups.** Helium, Aere, Ardia and Dia take 0.56 to 0.62 W; Safari, Chrome, Aside, Firefox and Zen 0.83 to 1.16. The Verge showed
   a moving ad in Chrome, Firefox, Zen and Aside that day and none in the low group, so ad blocking is probably a large part of it. Not separated.
-- **YouTube, scrolling, tab switches:** Aere is level with Chrome, and each of the other six is higher than both.
+- **YouTube:** Safari is lowest (b), with Aere and Chrome close behind; only Zen, Helium and Dia are clearly higher than those.
+- **Scrolling and tab switches:** Aere, Chrome and, for scrolling, Safari are level. The medians of the other six are higher, clearly so for Zen,
+  Helium and Ardia in scrolling and for Ardia, Dia and Aside in switching. Firefox is close to Chrome in both.
 - **The local file is Aere's weak spot:** four times Chrome's that day, twice on the first night, and the highest of all browsers with Safari.
 - **Ardia and Dia pay for tab switches in their own window**: 150 and 103 CPU ms a second above the keys alone, Chrome 39.
 
-**How far to trust it.** Rounds of one browser differ by up to 0.16 W, Helium's YouTube by 0.33 (one of macOS's jobs ran a little during the
-first). Gaps below about 0.15 W say little. Watts above idle from the two days don't belong in one table: Chrome came out 0.07 to 0.11 W
+**How far to trust it.** Rounds of one browser differ by up to 0.16 W, Helium's YouTube by 0.33 (1.16, then 0.83; one of macOS's jobs ran a little
+during the first). Gaps below about 0.15 W say little. Watts above idle from the two days don't belong in one table: Chrome came out 0.07 to 0.11 W
 lower on the 26th in every phase but switching, because its idle was higher (0.24 instead of 0.15). With idle included, Chrome's two days
 agree within 0.07 W, except for switching (0.49 against 0.36); Aere's YouTube and reading were 0.12 and 0.14 W higher on the 26th, the
 run with the busy app. Read (b) with that in mind.
@@ -54,7 +56,8 @@ With idle included:
 | Aside | 1.40 | 0.92 | 0.66 | 0.60 | 0.49 |
 
 Thirteen runs of the 26th don't count and were repeated: a question from macOS on screen, a busy Mac before the backdrop (below), a
-sheet over the page, a zoomed page, a restart of the browser, or one of macOS's background jobs in the middle. Aside's second power run waited 4 minutes before measuring instead of 45 seconds, because starting Aside
+sheet over the page, a zoomed page, a restart of the browser, or one of macOS's background jobs in the middle. Aside's second power run
+waited 4 minutes before measuring instead of 45 seconds, because starting Aside
 sets off macOS's Shortcuts indexing.
 
 ## First night: Aere, Chrome and Safari
@@ -71,7 +74,8 @@ Median of two runs and the range. All 18 runs counted.
 | Two tab switches a second | 0.24 (0.24 to 0.25) | 0.20 (0.19 to 0.22) | 0.46 (0.45 to 0.48) |
 
 - **Safari does beat Chrome where people spend their time**: 10 % less for reading, 18 % less for YouTube. Chrome wins the
-  local file and nonstop tab switching, and the second was half of what the earlier comparison measured.
+  local file and nonstop tab switching, and the second was half of what the earlier comparison measured. On the 26th Chrome's YouTube came
+  closer to this Safari figure (0.52), but not with idle included (0.76 against 0.65).
 - **Aere is lowest for reading.** The Verge showed a video ad in Chrome and Safari and none in Aere, so ad blocking is
   probably a good part of it. Not separated.
 - **Safari's extra while switching is its own window.** CPU ms a second above the keys alone:

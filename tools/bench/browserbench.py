@@ -1102,6 +1102,8 @@ class Session:
             self.started.remove(root)
             if name == "aside":
                 self.end_aside_daemon(root)
+            if name == "zen":               # one that started itself again later than launch() waits: ours by its profile
+                self.terminate(self.new_matching(lambda c: c == gecko_exe(name), set(), self.profile_dir(name)))
         if name in CHROMIUM or name in GECKO:
             time.sleep(2)
             if name in GECKO:       # prefs.js is written at quit; read it before the throwaway profile goes
@@ -2848,7 +2850,8 @@ def self_test():
                ["chrome://browser/content/browser.xhtml"]["main-window"]["width"], "1400")
         keys = [k for k, _ in FIREFOX_PREFS]
         expect("firefox prefs not repeated", len(keys), len(set(keys)))
-        expect("zen prefs keep zen.*", ("zen.welcome-screen.seen", "true") in ZEN_PREFS, True)
+        expect("zen prefs keep zen.*", {("zen.welcome-screen.seen", "true"), ("zen.browser-toolbar.enabled", "false"),
+                                        ("zen.developer-mode.show-callout", "false")} <= set(ZEN_PREFS), True)
     expect("gecko exe firefox", gecko_exe("firefox"), "/Applications/Firefox.app/Contents/MacOS/firefox")
     expect("gecko exe zen", gecko_exe("zen"), "/Applications/Zen.app/Contents/MacOS/zen")
     expect("firefox known", ("firefox" in ORDER, NAMES.get("firefox"), ORDER.index("firefox") == ORDER.index("zen") + 1),

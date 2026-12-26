@@ -2,7 +2,8 @@
 // while they are covered. Without it an open Aere window and a "working" spinner kept WindowServer at 140 to 180 CPU ms a second,
 // with it 8 to 34. It takes no focus and no clicks, leaves the menu bar free and never closes by itself.
 //
-//   swiftc -O backdrop.swift -o /tmp/aere-bench/backdrop && /tmp/aere-bench/backdrop & (stop it with `kill` when the runs are over)
+//   swiftc -O backdrop.swift -o /tmp/aere-bench/backdrop
+//   /tmp/aere-bench/backdrop &        (stop it with `kill $!` when the runs are over)
 import AppKit
 
 let tested: Set<String> = [

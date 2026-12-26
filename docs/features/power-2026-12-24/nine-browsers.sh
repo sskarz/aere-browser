@@ -104,7 +104,7 @@ run() {     # <label> <browser> <suite> [option]...: again if a phase failed, tw
 both() {    # <browser> <round>
   # Starting Aside sets off about 2.5 minutes of macOS indexing (siriactionsd, a whole core): wait until it is over.
   local wait=45; [[ "$1" == aside ]] && wait=240
-  run "$1-r$2-power" "$1" power --settle "$wait" && run "$1-r$2-everyday" "$1" everyday
+  run "$1-r$2-power" "$1" power --settle "$wait" && run "$1-r$2-everyday" "$1" everyday --settle "$wait"
 }
 round() {   # <round> <browser>...
   local r="$1" b; shift
