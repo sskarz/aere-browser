@@ -162,7 +162,9 @@ GECKO_PREFS = [("browser.shell.checkDefaultBrowser", "false"), ("browser.startup
                ("toolkit.telemetry.reportingpolicy.firstRun", "false"), ("app.update.auto", "false"),
                ("browser.sessionstore.resume_from_crash", "false"),
                *([("browser.tabs.unloadOnLowMemory", "false")] if TAB_SLEEP == "off" else [])]
-ZEN_PREFS = GECKO_PREFS + [("zen.welcome-screen.seen", "true")]
+# Zen puts a developer toolbar and a callout over pages served from this Mac; a website gets neither.
+ZEN_PREFS = GECKO_PREFS + [("zen.welcome-screen.seen", "true"), ("zen.browser-toolbar.enabled", "false"),
+                           ("zen.developer-mode.show-callout", "false")]
 # Firefox's own first-run pieces: welcome / onboarding (about:welcome, the "import from another browser" step is part
 # of it), the Terms of Use / pre-onboarding modal (TelemetryReportingPolicy: termsofuse.bypassNotification,
 # browser.preonboarding.enabled), the welcome / what's-new / privacy-notice tabs, the data-reporting notice, the
@@ -951,6 +953,13 @@ class Session:
             subprocess.run(["open", "-n", "-a", APPS[name], "--args", "-profile", profile, "-new-instance"],
                            check=True)
             pid = self.wait_new_pid(lambda c: c == exe, before, profile)
+            if name == "zen":       # on a new profile Zen starts itself again within seconds, as another process
+                end = time.time() + 6
+                while time.time() < end:
+                    if not alive(pid):
+                        pid = self.wait_new_pid(lambda c: c == exe, before | {pid}, profile)
+                        break
+                    time.sleep(0.2)
             self.started.append(pid)
             return pid
         raise ValueError(name)
