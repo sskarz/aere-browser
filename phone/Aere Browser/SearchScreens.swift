@@ -33,7 +33,7 @@ struct SearchWordPage: View {
     var body: some View {
         SettingsForm(trouble: trouble, canSave: !word.keyword.isEmpty && !word.name.isEmpty && !word.address.isEmpty, save: save, delete: id.map { id in { model.browser.change { $0.deleteSearchWord(id) } } }) {
             SettingsCard {
-                SettingsField("Name", text: $word.name, example: "YouTube").textInputAutocapitalization(.words)
+                SettingsField("Name", text: $word.name, example: "YouTube", capitals: .words)
                 SettingsField("Keyword", text: $word.keyword, example: "yt")
                 SettingsField("Address", text: $word.address, example: "youtube.com/results?search_query=%s").keyboardType(.URL)
             }
@@ -154,12 +154,14 @@ private struct SettingsField: View {
     let name: String
     @Binding var text: String
     let example: String
+    let capitals: TextInputAutocapitalization
     @Environment(\.dynamicTypeSize) private var textSize
 
-    init(_ name: String, text: Binding<String>, example: String) {
+    init(_ name: String, text: Binding<String>, example: String, capitals: TextInputAutocapitalization = .never) {
         self.name = name
         _text = text
         self.example = example
+        self.capitals = capitals
     }
 
     var body: some View {
@@ -167,7 +169,7 @@ private struct SettingsField: View {
         layout {
             Text(name).bold().foregroundStyle(Color.ink).accessibilityHidden(true)
             TextField(name, text: $text, prompt: Text(example).foregroundStyle(Color.inkSoft)).multilineTextAlignment(textSize.isAccessibilitySize ? .leading : .trailing)
-                .textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.done)
+                .textInputAutocapitalization(capitals).autocorrectionDisabled().submitLabel(.done)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)

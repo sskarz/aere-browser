@@ -31,7 +31,8 @@ struct BrowserRoot: View {
             .onChange(of: model.browser.look) { model.followLook() }
             .onChange(of: model.browser.websitesMatch) { model.followLook() }
             .onChange(of: model.isFree, initial: true) { model.showWaitingFile(); model.offerDeletedSpace() }
-            .onChange(of: model.browser.sync.deletedSpace) { model.offerDeletedSpace() }
+            .onChange(of: model.browser.sync.deletedSpaces) { model.offerDeletedSpace() }
+            .onChange(of: model.note == nil) { model.offerDeletedSpace() }
             .onChange(of: model.offered, initial: true) { model.handoff.offer(model.offered) }
             .onContinueUserActivity(PageHandoff.type) { model.continues($0) }
             .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { model.continues($0) }

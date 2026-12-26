@@ -1202,7 +1202,7 @@ extension TabPage: WKUIDelegate {
         guard let url = element.linkURL, PhonePageRules.answer(for: url, isTouched: false) == .load else { return completionHandler(nil) }
         completionHandler(UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] suggested in
             let open = UIAction(title: "Open in New Tab", image: UIImage(systemName: "plus.square.on.square")) { _ in
-                guard let self, let model else { return }
+                guard let self, let model = self.model else { return }
                 if !model.takePath(url, from: self, behind: true) { model.open(url, behind: true) }
             }
             return UIMenu(children: [open] + suggested)

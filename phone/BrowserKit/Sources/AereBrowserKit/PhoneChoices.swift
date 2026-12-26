@@ -52,6 +52,10 @@ nonisolated struct PhoneChoices: Codable, Equatable, Sendable {
         return all
     }
 
+    private static let first = PhoneChoices().syncEntities()
+    /// As every phone starts. (The words are one thing: who changed one has chosen them all.)
+    func isUntouched(_ entity: SyncEntity) -> Bool { entity.kind == .keyword ? searches == SiteSearchEngine.defaults : entity.kind == .choice && Self.first.contains(entity) }
+
     mutating func apply(_ plan: SyncPlan) {
         /// A list with what the plan puts in and takes out, in the plan's order.
         func changed<Thing>(_ old: [Thing], _ kind: SyncKind, id: (Thing) -> UUID, make: (SyncEntity, UUID, Thing?) -> Thing?) -> [Thing] {
@@ -158,7 +162,7 @@ public nonisolated struct PhoneFlightPath: Equatable, Identifiable, Sendable {
     /// Nil: a kind only a newer Aere knows.
     init?(_ path: PhoneChoices.FlightPath) {
         guard let match = Match(rawValue: path.match) else { return nil }
-        (id, self.match, pattern, space, isOn) = (path.id, match, path.pattern, path.space, path.isOn)
+        (id, self.match, pattern, space, isOn) = (path.id, match, SharedSpaceText.line(path.pattern), path.space, path.isOn)
     }
 }
 

@@ -36,7 +36,7 @@ import Testing
         let cloud = cloudWithAMac(), phone = Device(cloud), other = Device(cloud, "Other")
         await phone.join()
         await other.join()
-        #expect(alive(cloud, .keyword).count == SiteSearchEngine.defaults.count, "both came with the same five")
+        #expect(alive(cloud, .keyword).isEmpty && alive(cloud, .choice).isEmpty, "nobody chose anything yet")
         var word = PhoneSearchWord()
         (word.keyword, word.name, word.address) = ("YT", "Mine", "me:secret@my.example/?q=%s")
         #expect(phone.browser.change { $0.keep(word) } != nil, "there is one already")
@@ -202,13 +202,14 @@ import Testing
         #expect(!names.isEmpty)
         let theirs = try #require(other.browser.sidebar.spaces.first { $0.name == "Everyday" }?.id)
         other.browser.change { $0.deleteSpace(theirs) }
-        #expect(other.browser.sync.deletedSpace == nil, "who deleted it knows")
+        #expect(other.browser.sync.deletedSpaces.isEmpty, "who deleted it knows")
         await other.sync()
         await phone.sync()
         #expect(phone.browser.sidebar.space(id) == nil)
-        let gone = try #require(phone.browser.sync.deletedSpace)
+        let gone = try #require(phone.browser.sync.deletedSpaces.first)
         #expect(gone.name == "Everyday" && gone.device == "Other" && gone.tabs == names.count)
         phone.browser.sync.putBack(gone)
+        #expect(phone.browser.sync.deletedSpaces.isEmpty)
         #expect(phone.pinned("Everyday") == names)
         await phone.sync()
         await other.sync()
@@ -232,5 +233,108 @@ import Testing
         await phone.sync()
         await other.sync()
         #expect(other.browser.engineID == "duckDuckGo")
+    }
+
+    @Test func severalDeletedSpacesWaitForAnAnswer() async throws {
+        let cloud = cloudWithAMac(), phone = Device(cloud), other = Device(cloud, "Other")
+        await phone.join()
+        await other.join()
+        #expect(phone.pinned("Everyday") != [] && phone.pinned("Work") != [])
+        for space in other.browser.sidebar.spaces where ["Everyday", "Work"].contains(space.name) {
+            _ = other.browser.sidebar.spaces.count == 2 ? other.browser.change { $0.makeSpace() } : nil
+            other.browser.change { $0.deleteSpace(space.id) }
+        }
+        await other.sync()
+        await phone.sync()
+        #expect(Set(phone.browser.sync.deletedSpaces.map(\.name)) == ["Everyday", "Work"])
+        await phone.restart()
+        #expect(phone.browser.sync.deletedSpaces.count == 2, "not lost with the app")
+        phone.browser.sync.leave(phone.browser.sync.deletedSpaces[0])
+        await phone.restart()
+        #expect(phone.browser.sync.deletedSpaces.count == 1)
+    }
+
+    /// The records say all of it is here, and an older Aere wrote a sidebar without it.
+    @Test func anOlderAereInBetweenDeletesNothing() async throws {
+        let cloud = cloudWithAMac(), phone = Device(cloud), other = Device(cloud, "Other")
+        await phone.join()
+        await other.join()
+        var path = PhoneFlightPath()
+        (path.pattern, path.space) = ("github.com", other.browser.sidebar.current)
+        #expect(other.browser.change { $0.keep(path) } == nil)
+        other.browser.change { $0.choices.shortcuts = ["newTab": "cmd+shift+t"]; $0.choices.ask = "claude"; $0.choices.engine = .duckDuckGo; $0.deleteSearchWord(SiteSearchEngine.defaults[0].id) }
+        await other.sync()
+        await phone.sync()
+        #expect(phone.browser.sidebar.flightPaths.count == 1 && phone.browser.askID == "claude")
+        await phone.browser.sleep()
+        var kept = try #require(phone.browser.store.kept())
+        kept.sidebar.keptChoices = nil
+        phone.browser.store.keep(kept.sidebar)
+        await phone.restart(isStopped: true)
+        await phone.restart()
+        await phone.sync()
+        await other.sync()
+        for device in [phone, other] {
+            #expect(device.browser.sidebar.choices.shortcuts == ["newTab": "cmd+shift+t"])
+            #expect(device.browser.sidebar.flightPaths.count == 1 && device.browser.askID == "claude" && device.browser.engineID == "duckDuckGo")
+            #expect(device.browser.sync.searches.count == 4)
+        }
+    }
+
+    @Test func choicesThatCannotBeReadCostOnlyThemselves() throws {
+        var sidebar = PhoneSidebar()
+        sidebar.open(URL(string: "https://example.com/"))
+        sidebar.choices.engine = .duckDuckGo
+        let text = String(decoding: try JSONEncoder().encode(sidebar), as: UTF8.self).replacingOccurrences(of: "duckDuckGo", with: "later")
+        let new = try JSONDecoder().decode(PhoneSidebar.self, from: Data(text.utf8))
+        #expect(new.items == sidebar.items && new.spaces == sidebar.spaces && new.keptChoices == nil)
+    }
+
+    /// The Mac syncs its choices only later: what the phone came with isn't a choice.
+    @Test func aPhoneThatChoseNothingChangesNothing() async {
+        let cloud = cloudWithAMac(), phone = Device(cloud)
+        await phone.join()
+        await phone.sync()
+        var mac = SyncLedger(mac: "MAC")
+        let words = SiteSearchEngine.defaults.dropFirst(2).map { SyncEntity(kind: .keyword, id: $0.id.uuidString, fields: ["keyword": $0.keyword, "name": $0.name, "template": $0.template], list: "keyword") }
+        send(words + [SyncEntity(kind: .choice, id: "searchEngine", fields: ["value": "duckDuckGo"]), SyncEntity(kind: .choice, id: "flightPathsInAere", fields: ["value": "1"])], &mac, to: cloud)
+        await phone.sync()
+        #expect(phone.browser.engineID == "duckDuckGo" && phone.browser.sidebar.takesPathsInAere)
+        #expect(phone.browser.sync.searches.map(\.keyword) == ["w", "maps", "ddg"], "the two that were deleted on the Mac stay away")
+        #expect(alive(cloud, .keyword).count == 3)
+    }
+
+    /// Joined with the switch off, and turned on later.
+    @Test func whatIsHereMeetsICloudWhenItIsTurnedOn() async {
+        let cloud = cloudWithAMac(), phone = Device(cloud), other = Device(cloud, "Other")
+        var word = PhoneSearchWord()
+        (word.keyword, word.name, word.address) = ("wiki", "Wiki", "https://my.example/?q=%s")
+        await other.join()
+        #expect(other.browser.change { $0.keep(word) } == nil)
+        other.browser.change { $0.deleteSearchWord(SiteSearchEngine.defaults[0].id) }
+        await other.sync()
+        phone.browser.sync.setSharesChoices(false)
+        #expect(phone.browser.change { $0.keep(word) } == nil)
+        await phone.join()
+        await phone.restart()
+        #expect(phone.browser.sync.searches.count == 6)
+        phone.browser.sync.setSharesChoices(true)
+        await phone.sync()
+        await other.sync()
+        #expect(alive(cloud, .keyword).values.filter { $0["keyword"] == "wiki" }.count == 1)
+        #expect(other.browser.sync.searches.count == 5)
+    }
+
+    @Test func leavingOutWhatIsOnlyHereLeavesOutWordsAndPaths() async {
+        let cloud = cloudWithAMac(), phone = Device(cloud)
+        var word = PhoneSearchWord(), path = PhoneFlightPath()
+        (word.keyword, word.name, word.address, path.pattern) = ("clinic", "Clinic", "https://clinic.example/?q=%s", "secret.example")
+        #expect(phone.browser.change { $0.keep(word) } == nil)
+        #expect(phone.browser.change { $0.keep(path) } == nil)
+        _ = await phone.browser.sync.look()
+        #expect(phone.browser.sync.own.words == "1 site search and 1 Flight Path")
+        #expect(await phone.browser.sync.turnOn(keepsOwn: false))
+        await phone.sync()
+        #expect(alive(cloud, .keyword).isEmpty && alive(cloud, .route).isEmpty)
     }
 }

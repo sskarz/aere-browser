@@ -12,6 +12,7 @@ import Network
 import Observation
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 import WebKit
 
 @Observable
@@ -237,6 +238,7 @@ final class BrowserModel {
         downloads.wake()
         showWaitingFile()
         putAwayOldTabs()
+        offerDeletedSpace()
         // iOS may have ended the page while the app was away.
         onScreen.forEach { pages[$0]?.showAgain() }
         loadWaitingPages()
@@ -383,7 +385,8 @@ final class BrowserModel {
         case .ask(let url, let copied):
             open(url)
             if let copied {
-                UIPasteboard.general.string = copied
+                // (From a private tab only here, and not for long.)
+                if sidebar.isPrivate { UIPasteboard.general.setItems([[UTType.plainText.identifier: copied]], options: [.localOnly: true, .expirationDate: Date(timeIntervalSinceNow: 600)]) } else { UIPasteboard.general.string = copied }
                 say("Your question is copied", detail: "Paste it there")
             }
         // (The search page does that itself.)
@@ -439,7 +442,7 @@ final class BrowserModel {
 
     /// Over private tabs while the app is away or they are locked, and over whatever is in front of them.
     func coverPrivate() {
-        guard cover == nil, sidebar.isPrivate || file.map(downloads.files.isPrivate) == true, let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+        guard cover == nil, showsPrivate, let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
         let window = UIWindow(windowScene: scene)
         window.windowLevel = .alert + 1
         window.overrideUserInterfaceStyle = scene.keyWindow?.overrideUserInterfaceStyle ?? .unspecified
@@ -741,7 +744,8 @@ final class BrowserModel {
         // (Beside or over another page it can't be from there.)
         if let pair, pair.has(id) { showOne(pair.other(than: id)) }
         for (top, fold) in folds where fold.under == id { closeFold(top) }
-        browser.change { $0.move(id, toSpace: space) }
+        // (A Favorite is one in every Space, and on every device: there it goes to Today, as when it is unpinned.)
+        if sidebar[id]?.section == .favorite { unpin(id) { $0.move(id, toSpace: space) } } else { browser.change { $0.move(id, toSpace: space) } }
         guard sidebar[id]?.space == space else { return }
         show(id)
     }
@@ -762,9 +766,8 @@ final class BrowserModel {
 
     /// Another device deleted a Space that had pinned tabs here.
     func offerDeletedSpace() {
-        guard let gone = browser.sync.deletedSpace, isFree else { return }
-        browser.sync.deletedSpace = nil
-        say("\(gone.name) was deleted on your \(gone.device)", detail: gone.tabs == 1 ? "It had 1 pinned tab" : "It had \(gone.tabs) pinned tabs", button: "Put It Back") { [weak self] in
+        guard let gone = browser.sync.deletedSpaces.first, isFree, note == nil, cover == nil, UIApplication.shared.applicationState == .active else { return }
+        say("\(gone.name) was deleted on your \(gone.device)", detail: gone.tabs == 1 ? "It had 1 pinned tab" : "It had \(gone.tabs) pinned tabs", button: "Put It Back", isSeen: { [weak self] in self?.browser.sync.leave(gone) }) { [weak self] in
             self?.browser.sync.putBack(gone)
             self?.dismissNote()
         }
@@ -806,6 +809,8 @@ final class BrowserModel {
     }
 
     func arrived(_ file: PhoneFile) {
+        // (Unlocked, it comes up.)
+        if isPrivateLocked, downloads.files.isPrivate(file.id) { return }
         // (The list that is open shows it.)
         if sheet == .downloads, !downloads.files.isPrivate(file.id) { return announce("\(PhonePageRules.title(file.name)) is here") }
         showWaitingFile()
@@ -817,13 +822,16 @@ final class BrowserModel {
         }
     }
 
+    /// Not those of private tabs while they are locked.
+    private var waitingFiles: [PhoneFile] { downloads.files.unseen.filter { !isPrivateLocked || !downloads.files.isPrivate($0.id) } }
+
     /// What has just gone gets the time to leave, and what a page or iOS has open (a site's file picker, Share) isn't in `isFree`.
     func showWaitingFile() {
-        guard showing == nil, !downloads.files.unseen.isEmpty else { return }
+        guard showing == nil, !waitingFiles.isEmpty else { return }
         showing = Task { [weak self] in
-            while let self, isFree, !downloads.files.unseen.isEmpty {
+            while let self, isFree, !waitingFiles.isEmpty {
                 try? await Task.sleep(for: .milliseconds(700))
-                let new = downloads.files.unseen
+                let new = waitingFiles
                 guard isFree, !Self.isPresenting, let first = new.first else { continue }
                 // One after the other would be a lot to put away. (Private ones are in no list.)
                 let listed = new.filter { !self.downloads.files.isPrivate($0.id) }
@@ -1317,12 +1325,15 @@ final class BrowserModel {
 
     // MARK: A word at the bottom
 
-    func say(_ text: String, detail: String? = nil, button: String? = nil, action: @escaping () -> Void = {}) {
+    /// `isSeen`: it had its time, or was answered. Not when another word took its place.
+    func say(_ text: String, detail: String? = nil, button: String? = nil, isSeen: (() -> Void)? = nil, action: @escaping () -> Void = {}) {
         note = Note(text: text, detail: detail, button: button, action: action)
         noteTimer?.cancel()
         noteTimer = Task { [weak self] in
             try? await Task.sleep(for: .seconds(8))
-            if !Task.isCancelled { self?.note = nil }
+            guard !Task.isCancelled, let self, note != nil else { return }
+            note = nil
+            isSeen?()
         }
         announce([text, detail].compactMap { $0 }.joined(separator: ". "))
     }

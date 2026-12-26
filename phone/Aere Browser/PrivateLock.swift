@@ -10,6 +10,7 @@ import AereBrowserKit
 import Foundation
 import LocalAuthentication
 import SwiftUI
+import UIKit
 
 extension BrowserModel {
     static let lockKey = "browser.locksPrivate"
@@ -24,18 +25,21 @@ extension BrowserModel {
 
     func isLocked(_ space: UUID) -> Bool { isPrivateLocked && sidebar.isPrivate(space: space) }
 
+    /// Something private is on screen or open: a tab's page, a file from one (over whatever Space), or the box for a tab's name.
+    var showsPrivate: Bool { sidebar.isPrivate || file.map(downloads.files.isPrivate) == true || renaming.map { sidebar.isPrivate($0) } == true }
+
     /// The app is left. A phone without a passcode has nothing to ask for.
     func lockPrivate() {
-        if sidebar.hasPrivate, locksPrivate, Self.canLock { isPrivateLocked = true }
+        if sidebar.hasPrivate || showsPrivate, locksPrivate, Self.canLock { isPrivateLocked = true }
     }
 
     /// The cover goes, or the person is asked as soon as the app is in front (`wake`): before that iOS doesn't.
-    func cameBackToPrivate() { if isPrivateLocked, sidebar.isPrivate { asksOnReturn = true } else { uncoverPrivate() } }
+    func cameBackToPrivate() { if isPrivateLocked, showsPrivate { asksOnReturn = true } else { uncoverPrivate() } }
 
     /// The person went to their private tabs, or away from them.
     func showLock() {
         guard UIApplication.shared.applicationState != .background else { return }
-        if isPrivateLocked, sidebar.isPrivate {
+        if isPrivateLocked, showsPrivate {
             guard cover == nil else { return }
             coverPrivate()
             askWhoItIs()
@@ -58,12 +62,32 @@ extension BrowserModel {
         isPrivateLocked = false
         // (The app may have been left again meanwhile: then it stays covered for iOS's picture.)
         if UIApplication.shared.applicationState != .background { uncoverPrivate() }
+        showWaitingFile()
+        offerDeletedSpace()
     }
 
     /// Without showing who it is: the other Spaces are there for everyone who holds the phone.
     func leavePrivate() {
-        go(to: sidebar.keptSpace.id)
-        showTabs()
+        closePrivateThings { [self] in
+            if sidebar.isPrivate { go(to: sidebar.keptSpace.id) }
+            showLock()
+            showTabs()
+        }
+    }
+
+    /// A file from a private tab, or a box about one, goes first: the cover stays until it is really gone.
+    func closePrivateThings(then: @escaping () -> Void) {
+        guard showsPrivate, isPrivateLocked else { return then() }
+        let isBare = file == nil && renaming == nil
+        dismissNote()
+        renaming = nil
+        sheet = nil
+        guard !isBare else { return then() }
+        closeFile()
+        Task {
+            try? await Task.sleep(for: .milliseconds(600))
+            then()
+        }
     }
 }
 

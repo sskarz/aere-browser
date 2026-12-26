@@ -49,10 +49,12 @@ extension BrowserModel {
     /// A page from another device. In a tab of its own, where a Flight Path says, and never among private ones.
     func continues(_ activity: NSUserActivity) {
         guard let url = activity.webpageURL, ["http", "https"].contains(url.scheme?.lowercased()), firstRun?.run == nil else { return }
-        if sidebar.isPrivate { go(to: sidebar.keptSpace.id) }
-        sheet = nil
-        browser.change { _ = $0.open(url, in: $0.path(for: url)?.id) }
-        showSelected()
-        screen = .page
+        closePrivateThings { [self] in
+            if sidebar.isPrivate { go(to: sidebar.keptSpace.id) }
+            sheet = nil
+            browser.change { _ = $0.open(url, in: $0.path(for: url)?.id) }
+            showSelected()
+            screen = .page
+        }
     }
 }

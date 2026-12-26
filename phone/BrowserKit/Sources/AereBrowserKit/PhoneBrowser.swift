@@ -29,9 +29,10 @@ public final class PhoneBrowser {
         blocking = PhoneBlocking(folder: rules == nil ? nil : folder?.appending(path: "Blocking", directoryHint: .isDirectory), store: store, defaults: defaults, source: rules ?? Self.adRules)
         #endif
         self.defaults = defaults
-        let kept = store.kept()
+        var kept = store.kept()
+        Self.fillInChoices(&kept, store, defaults)
         // (Private tabs are never in there. If they were, they would go now.)
-        sidebar = Self.withChoices(kept?.sidebar.kept ?? PhoneSidebar(), kept, defaults)
+        sidebar = kept?.sidebar.kept ?? Self.fresh(defaults)
         sync = PhoneSync(transport: transport, store: store, phoneName: phoneName, machine: machine)
         self.feeds = feeds ?? PhoneFeeds()
         self.icons = icons ?? PhoneIcons(folder: nil)
@@ -74,11 +75,12 @@ public final class PhoneBrowser {
 
     public func wake() {
         if store.openAgain() {
-            let kept = store.kept()
+            var kept = store.kept()
+            Self.fillInChoices(&kept, store, defaults)
             if let kept {
                 // What was opened meanwhile comes along.
                 let old = sidebar, meanwhile = old.kept.allOfToday(in: old.kept.current)
-                var new = Self.withChoices(kept.sidebar.kept, kept, defaults)
+                var new = kept.sidebar.kept
                 new.putBack(meanwhile)
                 sidebar = new.withPrivate(of: old)
             }
@@ -182,11 +184,14 @@ public final class PhoneBrowser {
 
     private static let engineKey = "browser.searchEngine", suggestsKey = "browser.suggestions"
     /// (Where it was before it was one of `PhoneChoices`.)
-    private static func withChoices(_ sidebar: PhoneSidebar, _ kept: PhoneStore.Kept?, _ defaults: UserDefaults) -> PhoneSidebar {
-        guard sidebar.keptChoices == nil else { return sidebar }
-        var sidebar = sidebar
-        sidebar.choices = PhoneSync.firstChoices(engine: defaults.string(forKey: engineKey), kept)
-        return sidebar
+    private static func fillInChoices(_ kept: inout PhoneStore.Kept?, _ store: PhoneStore, _ defaults: UserDefaults) {
+        guard kept?.fillInChoices(engine: defaults.string(forKey: engineKey)) == true, let kept else { return }
+        store.keep(kept.sidebar.kept, records: kept.records, state: kept.state)
+    }
+    private static func fresh(_ defaults: UserDefaults) -> PhoneSidebar {
+        var new = PhoneSidebar()
+        new.choices.engine = defaults.string(forKey: engineKey).flatMap(SearchEngine.init(rawValue:)) ?? .google
+        return new
     }
     private var engine: SearchEngine { sidebar.choices.engine }
     /// What is typed goes to the search engine for its suggestions (never addresses, numbers or what looks like a password).

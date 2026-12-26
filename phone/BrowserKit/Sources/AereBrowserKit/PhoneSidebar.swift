@@ -111,6 +111,18 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
         set { keptChoices = newValue }
     }
 
+    /// Choices that can't be read (from a newer Aere) cost only themselves: iCloud has them (`PhoneStore.Kept.fillInChoices`).
+    public nonisolated init(from decoder: any Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        profiles = try box.decode([PhoneProfile].self, forKey: .profiles)
+        spaces = try box.decode([PhoneSpace].self, forKey: .spaces)
+        items = try box.decode([PhoneItem].self, forKey: .items)
+        current = try box.decode(UUID.self, forKey: .current)
+        closedList = try box.decodeIfPresent(PhoneClosedList.self, forKey: .closedList)
+        hidden = try box.decodeIfPresent(PhonePrivate.self, forKey: .hidden)
+        keptChoices = try? box.decodeIfPresent(PhoneChoices.self, forKey: .keptChoices)
+    }
+
     /// As a new Mac starts: one Space, "Home".
     public init(id: UUID = UUID()) {
         let profile = PhoneProfile(id: UUID(), name: "Personal", website: UUID())
@@ -490,9 +502,10 @@ extension PhoneSidebar {
     }
 
     /// Nothing pinned, and the profile the person is in with its sign-ins. Its own "Home" goes as soon as iCloud's Spaces are there.
-    nonisolated func startingOver() -> PhoneSidebar {
+    /// `sharesChoices`: then the words and Flight Paths make room too, or they would go to iCloud.
+    nonisolated func startingOver(sharesChoices: Bool) -> PhoneSidebar {
         var new = PhoneSidebar()
-        new.keptChoices = keptChoices
+        new.keptChoices = sharesChoices ? PhoneChoices(engine: choices.engine) : keptChoices
         guard let profile = profile(space.profile) else { return new }
         new.profiles = [profile]
         new.spaces[0].profile = profile.id

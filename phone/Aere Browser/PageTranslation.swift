@@ -44,9 +44,10 @@ final class PageTranslation {
     /// The language it can be had in. Nil: it is that one, or nobody knows what it is.
     var offer: String? { language == nil || language == target ? nil : TranslationLanguage.name(target) }
     /// The language that can be translated always, or is. Nothing of a private tab is written down.
-    var often: String? {
-        guard let language, language != target, let model = page?.model, let item = page.flatMap({ model.sidebar[$0.id] }), !model.sidebar.isPrivate(item) else { return nil }
-        return language
+    var often: String? { isPrivate || language == target ? nil : language }
+    private var isPrivate: Bool {
+        guard let page, let sidebar = page.model?.sidebar, let item = sidebar[page.id] else { return true }
+        return sidebar.isPrivate(item)
     }
 
     func setOften(_ language: String, _ on: Bool) {
@@ -90,7 +91,7 @@ final class PageTranslation {
         // (In the phone's own language there is nothing to offer. It may not be all there yet: the next menu asks again.)
         guard page?.commits == commit, let new, new != target else { return }
         language = new
-        if page?.model?.languages.always.contains(new) == true { start(byItself: true) }
+        if !isPrivate, page?.model?.languages.always.contains(new) == true { start(byItself: true) }
     }
 
     // MARK: Translating
