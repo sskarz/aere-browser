@@ -50,7 +50,7 @@ struct MediaView: View {
     }
 }
 
-struct MediaRows: Layout {
+nonisolated struct MediaRows: Layout {
     let shapes: [PhoneMediaRows.Shape]
     let lineHeight: CGFloat
     let isTrailing: Bool
