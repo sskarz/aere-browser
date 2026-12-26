@@ -2592,8 +2592,8 @@ extension AgentPaneE2ETests {
         phone.ask(.send(id: "6", project: project, chat: key, text: "And the ferns"))
         let again = await press("7", .now(build: offer.build, stopping: [], others: []))
         XCTAssertEqual(again, .some(nil), "it is under way")
-        try? await Task.sleep(for: .milliseconds(300))
-        XCTAssertNil(phone.answer(to: "6"), "the next Aere gets it, or this one if it stays")
+        let isDone = await waitUntil(timeout: 0.3) { phone.answer(to: "6") != nil }
+        XCTAssertFalse(isDone, "the next Aere gets it, or this one if it stays")
 
         // Something at the Mac kept it open: the phone hears why, and the message goes on, once.
         center.quitWasRefused()
