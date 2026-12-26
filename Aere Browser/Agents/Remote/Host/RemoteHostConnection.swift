@@ -159,11 +159,12 @@ final class RemoteHostConnection {
             guard watched.contains(key), lookings < Self.maxLookings else { return send(.artifact(id: id, RemoteArtifact(.later))) }
             lookings += 1
             Task { @MainActor [weak self] in
-                let artifact = await RemoteHostArtifacts.answer(ask, in: key)
+                let artifact = await RemoteHostArtifacts.answer(ask, in: key) {
+                    // It hears of changes to those that the chat names.
+                    if let self, watched.contains(key) { artifacts[key, default: []].insert(ask.artifact) }
+                }
                 guard let self else { return }
                 lookings -= 1
-                // It hears of changes to those that the chat names.
-                if [.here, .gone].contains(artifact.state), watched.contains(key) { artifacts[key, default: []].insert(ask.artifact) }
                 send(.artifact(id: id, artifact))
             }
         case .file(let id, let part):

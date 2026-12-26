@@ -26,7 +26,8 @@ enum RemoteHostArtifacts {
     /// A picture as it is drawn for the cards is 480 by 300, seldom more than this.
     private static let maxPictureBytes = 200 * 1024
 
-    static func answer(_ ask: RemoteArtifactAsk, in chat: UUID) async -> RemoteArtifact {
+    /// `named`: the chat does name it, before anything of it is read. What changes from then on must be said.
+    static func answer(_ ask: RemoteArtifactAsk, in chat: UUID, named: () -> Void = {}) async -> RemoteArtifact {
         var tries = 0
         while !isNamed(ask.artifact, in: chat) {
             guard RemoteHostMedia.isComing(chat) else { return RemoteArtifact(.missing) }
@@ -34,6 +35,8 @@ enum RemoteHostArtifacts {
             guard tries < 60 else { return RemoteArtifact(.later) }
             try? await Task.sleep(for: .milliseconds(300))
         }
+        named()
+        await AereArtifacts.waitUntilLoaded()
         guard let artifact = AereArtifacts.artifact(ask.artifact) else { return RemoteArtifact(AereArtifacts.isGone(ask.artifact) ? .gone : .later) }
         if let part = ask.part { return await give(part, of: artifact) }
         guard let version = AereArtifacts.version(artifact.latestVersion, of: artifact.id) else { return RemoteArtifact(.missing) }

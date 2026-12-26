@@ -32,14 +32,15 @@ struct ArtifactScreen: View {
 
     var body: some View {
         let one = link.artifacts.item(artifact, in: chat), title = one.about?.title ?? "Artifact", canShare = pages.contains(where: \.isThere)
+        let isChatGone = link.gone.contains(chat), isGone = one.isGone || isChatGone
         ZStack {
-            if one.isGone { GoneView(text: "\(title) was deleted on \(link.name).").transition(.opacity) } else {
+            if isGone { GoneView(text: isChatGone ? "This chat isn\u{2019}t on \(link.name) any more." : "\(title) was deleted on \(link.name).").transition(.opacity) } else {
                 ForEach(pages) { ArtifactView(page: $0, asks: { leads = $0 }, comes: comes).opacity($0.isThere ? 1 : 0).accessibilityHidden(!$0.isThere).ignoresSafeArea(.container, edges: .bottom).transition(.opacity) }
                 if !canShare { waiting(one).transition(.opacity) }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .animation(.fade, value: one.isGone)
+        .animation(.fade, value: isGone)
         .animation(.fade, value: canShare)
         .safeAreaInset(edge: .top, spacing: 0) { TopLine(title: title) }
         .onPaper()
@@ -53,12 +54,12 @@ struct ArtifactScreen: View {
         .watching(chat, on: link)
         // Again when the chat was left and is looked at anew: what was known of it is gone then.
         .task(id: "\(ObjectIdentifier(one)) \(link.isOn)") {
-            guard link.isOn || one.about == nil else { return }
+            guard !isChatGone, link.isOn || one.about == nil else { return }
             await one.look()
             // (A new version that broke down behind the one on screen is tried again.)
             if canShare { show(one) }
         }
-        .onChange(of: "\(one.about?.version ?? 0) \(one.isGone)", initial: true) { show(one) }
+        .onChange(of: "\(one.about?.version ?? 0) \(isGone)", initial: true) { show(one) }
         .onChange(of: "\(isSharing) \(title) \(pages.last(where: \.isThere)?.version ?? 0)", initial: true) { app.shares[place] = canShare && !isSharing ? shares(one) : nil }
         .onDisappear { app.shares[place] = nil }
         .onAppear { if canShare { app.shares[place] = shares(one) } }
@@ -66,7 +67,7 @@ struct ArtifactScreen: View {
 
     /// The new version is made ready behind the one on screen.
     private func show(_ one: PhoneArtifact) {
-        guard !one.isGone else { return pages = [] }
+        guard !one.isGone, !link.gone.contains(chat) else { return pages = [] }
         // (The chat was left and is looked at anew: what is on screen stays until that Mac has said.)
         guard let about = one.about, let version = about.version, pages.last?.version != version || (pages.last?.isBroken == true && pages.last?.isThere == false) else { return }
         guard let new = ArtifactPage(one, about, version) else { return }

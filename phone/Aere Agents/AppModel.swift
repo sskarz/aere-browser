@@ -221,6 +221,7 @@ final class AppModel {
         Task { [weak self] in
             for await _ in NotificationCenter.default.notifications(named: UIApplication.protectedDataDidBecomeAvailableNotification).map({ _ in () }) { self?.macs.readAgain() }
         }
+        Self.tidyShared()
         #if DEBUG
         if let name = UserDefaults.standard.string(forKey: "page") { Task { await show(name) } }
         #endif
@@ -518,8 +519,21 @@ final class AppModel {
         asking = nil
         // Before the card goes: the keyboard is this box's from now on.
         writes = box
+        // One beside it had the keyboard.
+        if writer != nil { withAnimation(.fade) { writer = nil } }
         if setup != .commands { setup = nil }
         if box == .new { coach.did("write") }
+    }
+
+    /// How many show each box: for a moment two, when the phone is unfolded.
+    @ObservationIgnored private var boxes: [MessageBox: Int] = [:]
+
+    func boxComes(_ box: MessageBox) { boxes[box, default: 0] += 1 }
+
+    /// With its page. A keyboard that was still up for it belongs to nothing then.
+    func boxGoes(_ box: MessageBox) {
+        boxes[box, default: 1] -= 1
+        if boxes[box] == 0, writes == box { stopWriting(isGone: true) }
     }
 
     /// What was written stays, and is there the next time. `isGone`: the keyboard is, or belongs to another field already.

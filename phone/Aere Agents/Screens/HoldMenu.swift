@@ -352,10 +352,12 @@ extension AppModel {
             : now.group == "resolved" ? HoldAct(name: "Reopen", icon: .reload) { self.edit(id, .reopen, on: link) }
             : HoldAct(name: "Resolve", icon: .check) { self.edit(id, .resolve, on: link) }
         // By its name: its row may be somewhere else by the time that it is answered.
-        let name = now.title.count > 40 ? now.title.prefix(40).trimmingCharacters(in: .whitespaces) + "\u{2026}" : now.title, asks = "Delete \u{201C}\(name)\u{201D} for good?"
+        let name = short(now.title), asks = "Delete \u{201C}\(name)\u{201D} for good?"
         return [HoldAct(name: "Rename", icon: .pencil) { self.startNaming(Naming(chat: id, place: place), now.title) }] + (now.merge.map { [bring($0, of: now, of: project, on: link, in: place)] } ?? []) + [settle,
                 HoldAct(name: "Delete", icon: .bin, question: ["working", "needsYou"].contains(now.group) ? "It isn\u{2019}t finished. \(asks)" : asks) { self.edit(id, .delete, on: link) }]
     }
+
+    private func short(_ name: String) -> String { name.count > 40 ? name.prefix(40).trimmingCharacters(in: .whitespaces) + "\u{2026}" : name }
 
     /// Its work into the project's folder, or what it is asked for first.
     private func bring(_ merge: RemoteMerge, of thread: RemoteThread, of project: UUID, on link: PhoneLink, in place: Naming.Place) -> HoldAct {
@@ -379,7 +381,7 @@ extension AppModel {
         Task { if let problem = await link.edit(chat, edit) { editProblem = problem } }
     }
 
-    private func startNaming(_ new: Naming, _ name: String) {
+    func startNaming(_ new: Naming, _ name: String) {
         if nameField != nil {
             Keyboard.putAway()
             endNaming()
@@ -409,14 +411,15 @@ extension AppModel {
 
     /// Of a project. Empty: as for a thread.
     func acts(for project: RemoteProject, on link: PhoneLink, in place: Naming.Place) -> [HoldAct] {
-        let id = project.id
+        // (As for a thread.)
+        let id = project.id, now = link.project(id) ?? project
         guard link.mayChange(project: id), naming?.chat != id else { return [] }
         func change(_ what: PhoneLink.ProjectChange) { Task { if let problem = await link.change(project: id, what) { editProblem = problem } } }
-        return [HoldAct(name: "Rename", icon: .pencil) { (self.newName, self.naming) = (project.name, Naming(chat: id, place: place)) },
-                project.isMuted == true ? HoldAct(name: "Unmute", icon: .bell) { change(.mute(false)) } : HoldAct(name: "Mute", icon: .mute) { change(.mute(true)) },
+        return [HoldAct(name: "Rename", icon: .pencil) { self.startNaming(Naming(chat: id, place: place), now.name) },
+                now.isMuted == true ? HoldAct(name: "Unmute", icon: .bell) { change(.mute(false)) } : HoldAct(name: "Mute", icon: .mute) { change(.mute(true)) },
                 HoldAct(name: "Settings", icon: .gear) { self.showSettings(of: id, on: link.id) },
                 // (There is no way back to it from here.)
-                HoldAct(name: "Archive", icon: .stack, question: "Archive it? You can bring it back on \(link.name).") {
+                HoldAct(name: "Archive", icon: .stack, question: "Archive \u{201C}\(short(now.name))\u{201D}? You can bring it back on \(link.name).") {
                     self.leave(project: id)
                     change(.archive)
                 }]
@@ -425,6 +428,7 @@ extension AppModel {
     /// Typed over in place, as a thread's.
     func rename(project: UUID, _ name: String, on link: PhoneLink) {
         if naming?.chat == project { naming = nil }
+        guard name != nameWas else { return }
         Task { if let problem = await link.change(project: project, .rename(name)) { editProblem = problem } }
     }
 
@@ -457,9 +461,17 @@ extension AppModel {
         return true
     }
 
+    /// The app was ended while one was shared, or iOS never said that the sheet was gone.
+    nonisolated static func tidyShared() {
+        let files = FileManager.default, all = (try? files.contentsOfDirectory(at: files.temporaryDirectory, includingPropertiesForKeys: nil)) ?? []
+        for folder in all where folder.lastPathComponent.hasPrefix("shared-") { try? files.removeItem(at: folder) }
+    }
+
     private func share(_ items: [Any], done: @escaping () -> Void = {}) {
         let window = UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
         guard let root = window?.rootViewController else { return done() }
+        // (Over an alert or another sheet it would never come.)
+        guard root.presentedViewController?.isBeingDismissed != false else { return done() }
         let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
         sheet.completionWithItemsHandler = { _, _, _, _ in done() }
         sheet.popoverPresentationController?.sourceView = root.view

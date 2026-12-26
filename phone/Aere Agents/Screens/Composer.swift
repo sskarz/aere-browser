@@ -54,7 +54,11 @@ struct Composer: View {
         }
         .standsAtBottom()
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-        .onAppear { app.bringMessageBack() }
+        .onAppear {
+            app.bringMessageBack()
+            app.boxComes(box)
+        }
+        .onDisappear { app.boxGoes(box) }
         .onChange(of: isFocused) { if isFocused { app.write(in: box) } else if app.writes == box { app.stopWriting(isGone: true) } }
         .onChange(of: app.writes == box, initial: true) { _, writes in if isFocused != writes { isFocused = writes } }
         .accessibilityAction(.escape) { app.setup = nil; app.stopWriting() }

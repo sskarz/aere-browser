@@ -799,6 +799,7 @@ public final class PhoneLink: Identifiable {
             guard !outgoing.contains(where: { $0.startsChat == true && $0.chat == key }), unstarted[key.uuidString] == nil else { return }
             gone.insert(key)
             media.forget(key)
+            artifacts.forget(key)
         case .done(let id, let problem): finish(id, problem)
         case .alerts(let offer): take(offer)
         case .options(let new):
@@ -1323,11 +1324,14 @@ public final class PhoneLink: Identifiable {
     /// not. `id`: the same when it is tried again, so that one that was made after all isn't made twice.
     public func makeProject(_ id: UUID, name: String, folder: String?, agent: String?) async -> String? {
         let name = RemoteNames.oneLine(name, limit: 80)
-        if let problem = await press({ .project(id: $0, .add(folder: folder ?? "", name: name.isEmpty ? nil : name, agent: agent, id: id)) }) { return project(id) == nil ? problem : nil }
+        if let problem = await press({ .project(id: $0, .add(folder: folder ?? "", name: name.isEmpty ? nil : name, agent: agent, id: id)) }) { return project(id) == nil ? problem == unsure ? Self.unsureOfProject : problem : nil }
         let end = Date().addingTimeInterval(20 * world.second)
         while project(id) == nil, Date() < end { try? await Task.sleep(for: .seconds(0.05 * world.second)) }
-        return project(id) == nil ? unsure : nil
+        return project(id) == nil ? Self.unsureOfProject : nil
     }
+
+    /// (With the same `id` it makes no second one.)
+    static var unsureOfProject: String { "The connection dropped. Try again." }
 
     /// That Mac starts threads of its projects for this phone.
     public var startsThreads: Bool { mac.startsThreads == true }

@@ -138,7 +138,13 @@ public final class PhoneArtifacts {
 
     /// Nobody looks at the chat any more.
     func leaves(_ chat: UUID) {
-        guard let its = items.removeValue(forKey: chat) else { return }
+        forget(chat)
+        items[chat] = nil
+    }
+
+    /// The chat was deleted: a page of it that is still open says so.
+    func forget(_ chat: UUID) {
+        guard let its = items[chat] else { return }
         files.removeAll { one in one.key.artifact.map { its[$0] != nil } ?? false }
     }
 

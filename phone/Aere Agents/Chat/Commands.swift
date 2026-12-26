@@ -130,7 +130,12 @@ extension AppModel {
             Keyboard.putAway()
             bringMessageBack()
             let new = project == RemoteWire.noProject ? MessageBox.new : .thread(mac: link.id, project: project)
-            if new == .new { newChat(on: link, like: chat) } else { newThread(of: project, on: link.id) }
+            if new == .new { newChat(on: link, like: chat) } else {
+                // With the agent of this one, as a chat outside projects.
+                let to = chat.flatMap { link.chats[$0]?.state.agent ?? link.thread($0)?.agent }.map { Addressee.agent(mac: link.id, $0) }
+                if self[new].isEmpty, let to, addressees(in: new).contains(to) { self[new].addressee = to }
+                newThread(of: project, on: link.id)
+            }
             if !words.isEmpty {
                 holdAddressee(in: new)
                 self[new].text = [self[new].text, words].filter { !$0.isEmpty }.joined(separator: "\n\n")
@@ -146,7 +151,7 @@ extension AppModel {
             if project != RemoteWire.noProject { showThreads(of: project, on: link.id) } else if !hasSide { toggleSide() }
         case .rename:
             guard let chat else { return }
-            if words.isEmpty { (newName, naming) = (link.thread(chat)?.title ?? "", Naming(chat: chat, place: .top)) } else { rename(chat, words, on: link) }
+            if words.isEmpty { startNaming(Naming(chat: chat, place: .top), link.thread(chat)?.title ?? "") } else { edit(chat, .rename(words), on: link) }
         case .copy:
             guard let answer = chat.flatMap({ lastAnswer(of: $0, on: link) }) else { return }
             UIPasteboard.general.string = answer

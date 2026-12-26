@@ -101,7 +101,7 @@ enum RemoteHostProjects {
         switch change {
         case .add(let folder, let name, let agent, let icon, let id): return await add(folder, name: name, agent: agent, icon: icon, id: id)
         case .rename(let id, let name):
-            guard AereProjects.project(id) != nil else { return "This project isn\u{2019}t there any more." }
+            guard RemoteHostChats.isOpen(id) else { return "This project isn\u{2019}t open on that Mac any more." }
             let name = AgentAttentionCaption.singleLine(name, limit: 200)
             guard !name.isEmpty else { return "A project needs a name." }
             AereProjects.edit(id) { $0.name = name }

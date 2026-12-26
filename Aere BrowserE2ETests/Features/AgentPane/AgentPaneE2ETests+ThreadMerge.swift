@@ -222,6 +222,61 @@ extension AgentPaneE2ETests {
         XCTAssertNotNil(coordinators)
     }
 
+    /// (Review, 2026-12-25) Git replaces a file that it ignores without a word, and deletes it when the merge then fails.
+    func testAFileGitDoesNotKeepIsNeverReplacedByAMerge() async throws {
+        let git = try makeGitProject("merge-ignored"), files = FileManager.default
+        _ = try self.git(["config", "user.name", "Test"], in: git)
+        _ = try self.git(["config", "user.email", "test@example.com"], in: git)
+        try commit(".env\nbuild\n", to: ".gitignore", in: git, message: "Ignore")
+        try commit("old", to: "Notes.txt", in: git, message: "Notes")
+        let main = try self.git(["rev-parse", "--abbrev-ref", "HEAD"], in: git).trimmingCharacters(in: .whitespacesAndNewlines)
+        func branch(_ name: String, _ changes: () throws -> Void) throws -> ProjectThreadMerge.Source {
+            _ = try self.git(["checkout", "-qb", name, main], in: git)
+            try changes()
+            _ = try self.git(["add", "-Af", "."], in: git)
+            _ = try self.git(["commit", "-qm", name], in: git)
+            _ = try self.git(["checkout", "-q", main], in: git)
+            return ProjectThreadMerge.Source(root: git, branch: name, label: "t1")
+        }
+        func write(_ text: String, _ name: String) throws { try text.write(to: git.appendingPathComponent(name), atomically: true, encoding: .utf8) }
+        func read(_ name: String) -> String? { try? String(contentsOf: git.appendingPathComponent(name), encoding: .utf8) }
+        let keys = try branch("aere/keys") { try write("theirs", ".env") }
+        let folder = try branch("aere/folder") {
+            try files.createDirectory(at: git.appendingPathComponent("build"), withIntermediateDirectories: true)
+            try write("theirs", "build/out.txt")
+        }
+        // "Notes.txt" by another name, that the disk takes for the same.
+        let renamed = try branch("aere/renamed") { _ = try self.git(["mv", "-f", "Notes.txt", "notes.txt"], in: git) }
+        let head = try self.git(["rev-parse", "HEAD"], in: git)
+
+        // With a hook that refuses every merge too.
+        let hook = git.appendingPathComponent(".git/hooks/pre-merge-commit")
+        try files.createDirectory(at: hook.deletingLastPathComponent(), withIntermediateDirectories: true)
+        for hasHook in [true, false] {
+            if hasHook {
+                try "#!/bin/sh\nexit 1\n".write(to: hook, atomically: true, encoding: .utf8)
+                try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook.path)
+            } else { try files.removeItem(at: hook) }
+            try write("mine", ".env")
+            let result = await ProjectThreadMerge.bringIn(keys)
+            XCTAssertEqual(result, .failed("it would replace .env, which git doesn't keep"))
+            XCTAssertEqual(read(".env"), "mine")
+            // A file where a folder has to be.
+            try write("mine", "build")
+            let blocked = await ProjectThreadMerge.bringIn(folder)
+            XCTAssertEqual(blocked, .failed("it would replace build, which git doesn't keep"))
+            XCTAssertEqual(read("build"), "mine")
+        }
+        XCTAssertEqual(try self.git(["rev-parse", "HEAD"], in: git), head)
+
+        let again = await ProjectThreadMerge.bringIn(renamed)
+        XCTAssertEqual(again, .broughtIn(commits: 1, target: main))
+        try files.removeItem(at: git.appendingPathComponent(".env"))
+        let done = await ProjectThreadMerge.bringIn(keys)
+        XCTAssertEqual(done, .broughtIn(commits: 1, target: main))
+        XCTAssertEqual(read(".env"), "theirs")
+    }
+
     func testConflictsAreSaidAndTheThreadIsAskedToFixThem() async throws {
         _ = paneRig()
         useTestCopies()

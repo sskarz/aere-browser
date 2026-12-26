@@ -79,10 +79,10 @@ enum ProjectThreadMerge {
     // MARK: Git
 
     /// Runs git in `folder` and gives its exit status and output as they came (nil: no git).
-    nonisolated static func gitStatus(_ arguments: [String], in folder: URL, timeout: TimeInterval = 20) async -> AgentDetector.RunResult? {
+    nonisolated static func gitStatus(_ arguments: [String], in folder: URL, timeout: TimeInterval = 20, limit: Int = 65_536) async -> AgentDetector.RunResult? {
         guard let git = await AgentWorktrees.gitPath() else { return nil }
         return await AgentDetector.run(git, ["-C", folder.path] + arguments, environment: AgentWorktrees.environment, timeout: timeout,
-                                       includeErrors: false)
+                                       includeErrors: false, limit: limit)
     }
 
     /// The files merging `theirs` into `ours` would conflict in (empty: clean), without touching anything. Nil: git
@@ -102,6 +102,45 @@ enum ProjectThreadMerge {
             return files.isEmpty ? nil : files
         default: return nil
         }
+    }
+
+    /// (Review, 2026-12-25) The first file in the folder that git doesn't know and that bringing `theirs` into `ours` would replace ("": none). Git
+    /// itself replaces one that it ignores (a .env) without a word, whatever `--no-overwrite-ignore` says, and a merge that fails then deletes it.
+    /// Nil: git couldn't say.
+    nonisolated static func inTheWay(merging theirs: String, into ours: String, in root: URL) async -> String? {
+        let limit = 8 * 1_024 * 1_024
+        guard let merged = await gitStatus(["merge-tree", "--write-tree", "--no-messages", ours, theirs], in: root), merged.status == 0,
+              let tree = merged.output.split(separator: "\n").first,
+              let changes = await gitStatus(["diff", "--name-status", "--no-renames", "--diff-filter=AD", "-z", ours, String(tree)], in: root, limit: limit),
+              changes.status == 0, changes.output.utf8.count < limit else { return nil }
+        // "A", its path, "D", its path. (The disk takes "Readme" and "README" for one.)
+        let parts = changes.output.split(separator: "\0").map(String.init), pairs = stride(from: 0, to: parts.count - 1, by: 2).map { (parts[$0], parts[$0 + 1]) }
+        @Sendable func plain(_ path: String) -> String { path.precomposedStringWithCanonicalMapping.lowercased() }
+        let goes = Set(pairs.filter { $0.0 == "D" }.map { plain($0.1) })
+        return await Task.detached(priority: .userInitiated) {
+            for (_, path) in pairs.filter({ $0.0 == "A" }) {
+                // The file itself, or one where a folder of it has to be.
+                var at = ""
+                let steps = path.split(separator: "/")
+                for (index, step) in steps.enumerated() {
+                    at += (at.isEmpty ? "" : "/") + step
+                    var info = stat()
+                    guard lstat(root.path + "/" + at, &info) == 0 else { break }
+                    let isFolder = info.st_mode & S_IFMT == S_IFDIR
+                    if !isFolder {
+                        if !goes.contains(plain(at)) { return at }
+                        break
+                    }
+                    guard index == steps.count - 1 else { continue }
+                    // A folder where the file has to be: nothing but what goes may be in it.
+                    let inside = FileManager.default.enumerator(atPath: root.path + "/" + at)
+                    while let name = inside?.nextObject() as? String {
+                        if inside?.fileAttributes?[.type] as? FileAttributeType != .typeDirectory, !goes.contains(plain(at + "/" + name)) { return at + "/" + name }
+                    }
+                }
+            }
+            return ""
+        }.value
     }
 
     /// Commits on `branch` that `target` doesn't have (nil: git couldn't say).
@@ -249,8 +288,9 @@ enum ProjectThreadMerge {
         guard files.isEmpty else { return .conflicts(files) }
         let head = await hash("HEAD", in: source.root)
         let message = "Bring in \(source.label)'s work from \(source.branch)"
-        // (Review) `--no-overwrite-ignore`: an ignored file of the person's (a .env) at a path the branch adds stops the merge.
-        let result = await gitRun(["merge", "--no-ff", "--no-edit", "--no-overwrite-ignore", "-m", message, tip],
+        guard let lost = await inTheWay(merging: tip, into: target, in: source.root) else { return .failed("git couldn't check what it would replace") }
+        guard lost.isEmpty else { return .failed("it would replace \(lost), which git doesn't keep") }
+        let result = await gitRun(["merge", "--no-ff", "--no-edit", "-m", message, tip],
                                   in: source.root, timeout: 120)
         if result?.status == 0 { return .broughtIn(commits: count, target: target) }
         let why = result.map(Self.firstLine) ?? "git isn't there"

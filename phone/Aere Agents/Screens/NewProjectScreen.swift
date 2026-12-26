@@ -84,7 +84,11 @@ private struct NameBox: View {
         .onChange(of: app[box].asked.map { app.shown[$0.mac]?.project($0.id) != nil } == true, initial: true) { _, isThere in if isThere { app.openMadeProject() } }
         .standsAtBottom()
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
-        .onAppear { app.bringMessageBack() }
+        .onAppear {
+            app.bringMessageBack()
+            app.boxComes(box)
+        }
+        .onDisappear { app.boxGoes(box) }
         .onChange(of: isFocused) { if isFocused { app.write(in: box) } else if app.writes == box { app.stopWriting(isGone: true) } }
         .onChange(of: app.writes == box, initial: true) { _, writes in if isFocused != writes { isFocused = writes } }
         .accessibilityAction(.escape) { app.setup = nil; app.stopWriting() }

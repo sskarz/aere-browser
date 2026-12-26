@@ -435,10 +435,13 @@ private struct WriteBox: View {
             guard isWriting else { return }
             // From the box beside it: the keyboard stays, and they have a motion of their own.
             let stays = setup == .commands ? setup : nil
+            if app.setup == .commands { app.setup = nil }
             if keyboard > 0, app.writer != nil, !isMine { withAnimation(Feel.quiet.moving(isCalm)) { (app.writer, setup) = (own, stays) } } else { (app.writer, setup) = (own, stays) }
         }
         // (It is gone for a moment while the phone is turned.)
         .onChange(of: keyboard > 0) { if keyboard > 0 { if isWriting, app.writer == nil { app.writer = own } } else if isMine { app.writer = nil } }
+        // The box beside this one has the keyboard now: a "/" that is looked for here isn't typed any more.
+        .onChange(of: app.writer) { if setup == .commands, !isMine, app.writer != nil || app.writes != nil { setup = nil } }
         .onDisappear { if isMine { app.writer = nil } }
         // Left in the field, iOS brings the keyboard back with this page, but over the bar: nothing makes room for it then.
         .onChange(of: app.path) { (isWriting, setup) = (false, nil) }
