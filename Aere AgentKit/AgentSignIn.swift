@@ -473,7 +473,8 @@ nonisolated public final class AgentLoginCommand: @unchecked Sendable {
         var report: [AgentLoginCommandUpdate] = []
         lock.withLock {
             if keepLine { lastLine = line }
-            if address == nil, let found = Self.address(in: line), accepts(found) {
+            // Never in the cut line: Antigravity's address alone is over 400 characters.
+            if address == nil, let found = Self.address(in: AgentChatText.uncut(text)), accepts(found) {
                 address = found
                 report.append(.address(found))
             }

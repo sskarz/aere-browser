@@ -199,6 +199,14 @@ nonisolated public final class AgentRPCChannel: @unchecked Sendable {
 nonisolated enum AgentChatText {
     /// One clean line for a `.failed` event: control, bidi and line characters dropped, whitespace folded, ≤ 300 characters.
     static func line(_ text: String) -> String {
+        // (tear, 2026-12-13) A cut just after a word left a trailing space.
+        var line = String(uncut(text).prefix(300))
+        while line.hasSuffix(" ") { line.removeLast() }
+        return line
+    }
+
+    /// The same, at its full length.
+    static func uncut(_ text: String) -> String {
         let scalars = text.unicodeScalars.map { scalar -> Character in
             let category = scalar.properties.generalCategory
             if category == .control || category == .format || category == .lineSeparator || category == .paragraphSeparator {
@@ -206,11 +214,7 @@ nonisolated enum AgentChatText {
             }
             return Character(scalar)
         }
-        let folded = String(scalars).split(whereSeparator: { $0 == " " || $0 == "\t" }).joined(separator: " ")
-        // (tear, 2026-12-13) A cut just after a word left a trailing space.
-        var line = String(folded.prefix(300))
-        while line.hasSuffix(" ") { line.removeLast() }
-        return line
+        return String(scalars).split(whereSeparator: { $0 == " " || $0 == "\t" }).joined(separator: " ")
     }
 
     /// `value` as compact JSON text, capped.
