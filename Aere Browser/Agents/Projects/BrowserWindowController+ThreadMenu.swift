@@ -126,39 +126,11 @@ extension BrowserWindowController {
             ItemDeleteConfirm.ask(question, identifier: "aere.thread.bringIn", deleteTitle: "Bring In", destructive: false, at: place) { [weak self] in
                 Task { @MainActor [weak self] in
                     let result = await ProjectThreadMerge.bringIn(source)
-                    self?.saidBringIn(result, source: source, key: id.key, chat: chat)
+                    let said = ProjectThreadMerge.settle(result, source: source, key: id.key, chat: chat)
+                    self?.rootView.pageNotice.show(said.words, kind: said.kind)
                 }
             }
         }
-    }
-
-    private func saidBringIn(_ result: ProjectThreadMerge.BringResult, source: ProjectThreadMerge.Source, key: UUID, chat: AgentPaneChat?) {
-        let where_ = ProjectSpaces.shortPath(source.root)
-        switch result {
-        case .broughtIn(let commits, let target):
-            ProjectThreadMerge.forget(key)
-            rootView.pageNotice.show("Brought \(source.label)'s \(commits) commit\(commits == 1 ? "" : "s") into \(target) in \(where_).", kind: .saved)
-            if let chat { ProjectInbox.tellCoordinator(about: chat, what: "had its work brought into \(target) by the person", text: source.branch) }
-            // (Play-test, PR 235) The folder's branch moved: the other threads' lines are checked against it again.
-            if let space = chat?.projectSpaceID ?? ProjectChatStore.record(key)?.projectID {
-                Task { await ProjectThreadMerge.recheckThreads(in: space, except: key) }
-            }
-        case .nothingToBring:
-            ProjectThreadMerge.forget(key)
-            rootView.pageNotice.show("There's nothing new on \(source.branch) to bring in.", kind: .info)
-        case .folderHasChanges:
-            rootView.pageNotice.show("\(where_) has uncommitted changes. Commit or put them aside, then bring \(source.label)'s work in.", kind: .problem)
-        case .conflicts(let files):
-            if let chat { Task { await ProjectThreadMerge.recheck(chat) } } else {
-                ProjectThreadMerge.found(files, target: ProjectThreadMerge.check(of: key)?.target ?? "its branch", for: key)
-            }
-            rootView.pageNotice.show("\(source.label)'s branch now conflicts in \(files.prefix(3).joined(separator: ", ")). Nothing was changed.", kind: .problem)
-        case .failed(let why):
-            rootView.pageNotice.show("Couldn't bring \(source.label)'s work in: \(why). Nothing was changed.", kind: .problem)
-        case .needsLook(let why):
-            rootView.pageNotice.show("Bringing \(source.label)'s work in stopped partway (\(why)). Look at \(where_) before going on.", kind: .problem)
-        }
-        ProjectSpaces.changed()
     }
 
     /// (Play-test, beta 25) Only agents that are set up: what was last seen at once, then checked again while the menu is open

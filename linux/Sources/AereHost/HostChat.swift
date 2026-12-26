@@ -167,6 +167,7 @@ final class HostChat {
         hasReportedThisTurn = false
         stopAsked = false
         turnStartedAt = Date()
+        steps = nil
         record.isInTurn = true
         record.isUnseen = false
         for message in messages where !message.isHidden {
@@ -413,11 +414,14 @@ final class HostChat {
             let wasBusy = isBusy
             letGo()
             if turnStartedAt == nil, wasBusy { say(problem: failure ?? "") }
-        case .plan, .media, .commands, .title, .usage, .userMessageChunk, .historyLoaded, .steerRead, .forkedSession: break
+        case .plan(let entries): steps = RemoteStep.all(entries)
+        case .media, .commands, .title, .usage, .userMessageChunk, .historyLoaded, .steerRead, .forkedSession: break
         }
         changed()
     }
 
+    /// The agent's own list of what it has to do, of the turn that runs or ran last.
+    private(set) var steps: [RemoteStep]?
     private var hasSetMode = false
     private var isSettingMode = false
     /// It planned before its program ended, and doesn't yet again: no message goes.

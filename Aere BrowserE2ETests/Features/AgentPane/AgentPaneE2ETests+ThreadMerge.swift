@@ -144,6 +144,139 @@ extension AgentPaneE2ETests {
         XCTAssertNil(ProjectThreadMerge.check(of: thread.projectKey), "nothing left to bring in")
     }
 
+    /// (iPhone, 2026-12-25) The same from a phone's menu: only into the branch its person was shown, and never over what is in the folder.
+    func testAThreadIsBroughtInFromAfar() async throws {
+        _ = paneRig()
+        useTestCopies()
+        let git = try makeGitProject("merge-afar")
+        _ = try self.git(["config", "user.name", "Test"], in: git)
+        _ = try self.git(["config", "user.email", "test@example.com"], in: git)
+        let (controller, _, space, _) = try coordinatorProject("merge-afar-coord")
+        paneMakeProject(controller, space.id, folder: git, ownCopy: true)
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Plan it")
+        _ = await projectCall(try projectMCP(coordinator), "start_thread", ["pass_on": "none", "agent": "claude", "task": "Shorten the README"])
+        let thread = try XCTUnwrap(ProjectSpaces.thread("t1", in: space.id)), key = thread.projectKey
+        _ = await waitUntil(timeout: 20) { thread.workplace.copy != nil && thread.session != nil && thread.phase == .ready }
+        func offer() -> RemoteMerge? { RemoteHostChats.projects().projects.first { $0.id == space.id }?.threads.first { $0.id == key }?.merge }
+        /// With what the phone shows, or showed.
+        func bringIn(_ shown: RemoteMerge? = nil) async -> String? {
+            let shown = shown ?? offer()
+            return await RemoteHostEdits.make(.bringIn(into: "main", commit: shown?.commit ?? "HEAD"), in: key)
+        }
+        XCTAssertNil(offer())
+        let early = await bringIn()
+        XCTAssertNotNil(early, "nothing to bring in before it reports")
+
+        let copy = try XCTUnwrap(thread.workplace.copy), readme = git.appendingPathComponent("README.md")
+        try commit("# Short\n", to: "README.md", in: copy, message: "Shorten")
+        _ = await projectCall(try projectMCP(thread), "report", ["text": "Shortened."])
+        _ = await waitUntil(timeout: 15) { offer() != nil }
+        let tip = try self.git(["rev-parse", "HEAD"], in: copy).trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertEqual(offer(), RemoteMerge(into: "main", commits: 1, commit: tip))
+
+        let before = try String(contentsOf: readme, encoding: .utf8)
+        try "Not committed\n".write(to: readme, atomically: true, encoding: .utf8)
+        let dirty = await bringIn()
+        XCTAssertTrue(dirty?.contains("uncommitted changes") == true, dirty ?? "done")
+        XCTAssertEqual(try String(contentsOf: readme, encoding: .utf8), "Not committed\n")
+        try before.write(to: readme, atomically: true, encoding: .utf8)
+
+        // The thread went on since the phone showed it: only what was shown would do.
+        let shown = offer()
+        try commit("# Shorter\n", to: "README.md", in: copy, message: "Shorter")
+        let more = await bringIn(shown)
+        XCTAssertTrue(more?.contains("went on working") == true, more ?? "done")
+        XCTAssertEqual(try String(contentsOf: readme, encoding: .utf8), before)
+        _ = await waitUntil(timeout: 10) { offer()?.commits == 2 }
+        XCTAssertEqual(offer()?.commits, 2, "looked at again")
+
+        // The folder went to another branch since the phone showed "main".
+        _ = try self.git(["checkout", "-qb", "other"], in: git)
+        let elsewhere = await bringIn()
+        XCTAssertTrue(elsewhere?.contains("isn't on main any more") == true, elsewhere ?? "done")
+        XCTAssertEqual(try String(contentsOf: readme, encoding: .utf8), before)
+        _ = await waitUntil(timeout: 10) { offer()?.into == "other" }
+        XCTAssertEqual(offer()?.into, "other", "looked at again")
+        _ = try self.git(["checkout", "-q", "main"], in: git)
+
+        // The folder's own README changed: the phone gets the words to ask the thread with, and nothing is merged.
+        try commit("# Main's own\n", to: "README.md", in: git, message: "Main's README")
+        let clash = await bringIn()
+        XCTAssertTrue(clash?.contains("README.md") == true, clash ?? "done")
+        _ = await waitUntil(timeout: 10) { offer()?.asks != nil }
+        XCTAssertTrue(offer()?.asks?.contains("Merge main into your branch") == true)
+        XCTAssertEqual(try String(contentsOf: readme, encoding: .utf8), "# Main's own\n")
+
+        // Fixed there: brought in, and the offer goes.
+        _ = try self.git(["-c", "user.name=Test", "-c", "user.email=test@example.com", "merge", "-q", "-X", "ours", "-m", "Merge main", "main"], in: copy)
+        _ = await projectCall(try projectMCP(thread), "report", ["text": "Fixed."])
+        _ = await waitUntil(timeout: 15) { offer() != nil && offer()?.asks == nil }
+        // Pressed on two phones at once: one merge, and nothing is broken off.
+        let press = RemoteChatEdit.bringIn(into: "main", commit: try XCTUnwrap(offer()).commit)
+        async let first = RemoteHostEdits.make(press, in: key), second = RemoteHostEdits.make(press, in: key)
+        let both = await [first, second]
+        XCTAssertEqual(both.count { $0 == nil }, 1, "\(both)")
+        XCTAssertEqual(try String(contentsOf: readme, encoding: .utf8), "# Shorter\n")
+        XCTAssertNil(offer())
+        let coordinators = await RemoteHostEdits.make(.bringIn(into: "main", commit: tip), in: coordinator.projectKey)
+        XCTAssertNotNil(coordinators)
+    }
+
+    /// (Review, 2026-12-25) Git replaces a file that it ignores without a word, and deletes it when the merge then fails.
+    func testAFileGitDoesNotKeepIsNeverReplacedByAMerge() async throws {
+        let git = try makeGitProject("merge-ignored"), files = FileManager.default
+        _ = try self.git(["config", "user.name", "Test"], in: git)
+        _ = try self.git(["config", "user.email", "test@example.com"], in: git)
+        try commit(".env\nbuild\n", to: ".gitignore", in: git, message: "Ignore")
+        try commit("old", to: "Notes.txt", in: git, message: "Notes")
+        let main = try self.git(["rev-parse", "--abbrev-ref", "HEAD"], in: git).trimmingCharacters(in: .whitespacesAndNewlines)
+        func branch(_ name: String, _ changes: () throws -> Void) throws -> ProjectThreadMerge.Source {
+            _ = try self.git(["checkout", "-qb", name, main], in: git)
+            try changes()
+            _ = try self.git(["add", "-Af", "."], in: git)
+            _ = try self.git(["commit", "-qm", name], in: git)
+            _ = try self.git(["checkout", "-q", main], in: git)
+            return ProjectThreadMerge.Source(root: git, branch: name, label: "t1")
+        }
+        func write(_ text: String, _ name: String) throws { try text.write(to: git.appendingPathComponent(name), atomically: true, encoding: .utf8) }
+        func read(_ name: String) -> String? { try? String(contentsOf: git.appendingPathComponent(name), encoding: .utf8) }
+        let keys = try branch("aere/keys") { try write("theirs", ".env") }
+        let folder = try branch("aere/folder") {
+            try files.createDirectory(at: git.appendingPathComponent("build"), withIntermediateDirectories: true)
+            try write("theirs", "build/out.txt")
+        }
+        // "Notes.txt" by another name, that the disk takes for the same.
+        let renamed = try branch("aere/renamed") { _ = try self.git(["mv", "-f", "Notes.txt", "notes.txt"], in: git) }
+        let head = try self.git(["rev-parse", "HEAD"], in: git)
+
+        // With a hook that refuses every merge too.
+        let hook = git.appendingPathComponent(".git/hooks/pre-merge-commit")
+        try files.createDirectory(at: hook.deletingLastPathComponent(), withIntermediateDirectories: true)
+        for hasHook in [true, false] {
+            if hasHook {
+                try "#!/bin/sh\nexit 1\n".write(to: hook, atomically: true, encoding: .utf8)
+                try files.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook.path)
+            } else { try files.removeItem(at: hook) }
+            try write("mine", ".env")
+            let result = await ProjectThreadMerge.bringIn(keys)
+            XCTAssertEqual(result, .failed("it would replace .env, which git doesn't keep"))
+            XCTAssertEqual(read(".env"), "mine")
+            // A file where a folder has to be.
+            try write("mine", "build")
+            let blocked = await ProjectThreadMerge.bringIn(folder)
+            XCTAssertEqual(blocked, .failed("it would replace build, which git doesn't keep"))
+            XCTAssertEqual(read("build"), "mine")
+        }
+        XCTAssertEqual(try self.git(["rev-parse", "HEAD"], in: git), head)
+
+        let again = await ProjectThreadMerge.bringIn(renamed)
+        XCTAssertEqual(again, .broughtIn(commits: 1, target: main))
+        try files.removeItem(at: git.appendingPathComponent(".env"))
+        let done = await ProjectThreadMerge.bringIn(keys)
+        XCTAssertEqual(done, .broughtIn(commits: 1, target: main))
+        XCTAssertEqual(read(".env"), "theirs")
+    }
+
     func testConflictsAreSaidAndTheThreadIsAskedToFixThem() async throws {
         _ = paneRig()
         useTestCopies()

@@ -85,6 +85,7 @@ struct Sidebar: View {
             .motion(value: isLooking)
             // What was closed or deleted leaves room for the others.
             .motion(value: chats.count)
+            .motion(value: projects.map { "\($0.id)\($0.project?.isMuted == true)" })
         }
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .top, spacing: 0) { top }
@@ -154,12 +155,13 @@ struct Sidebar: View {
 
     private func row(_ row: Row) -> some View {
         let isAlone = links.count == 1, group = row.thread?.group ?? row.project.map { project in project.chats.contains { $0.group == "needsYou" } ? "needsYou" : project.isWorking ? "working" : "" } ?? ""
-        let isNamed = row.thread.map { app.naming == Naming(chat: $0.id, place: .side) } ?? false
+        let isNamed = (row.thread?.id ?? row.project?.id).map { app.naming == Naming(chat: $0, place: .side) } ?? false
         return SideRow(title: row.title, isShown: app.isWide && !showsUsage && app.path.contains(row.page), rename: isNamed ? { name in
-            if let chat = row.thread?.id { app.rename(chat, name, on: row.link) }
+            if let chat = row.thread?.id { app.rename(chat, name, on: row.link) } else if let project = row.project { app.rename(project: project.id, name, on: row.link) }
         } : nil) {
             if let project = row.project { ProjectMark(stored: project.icon, side: 26) } else { AgentMark(kind: row.thread?.agent ?? "") }
         } end: {
+            if row.thread == nil, row.project?.isMuted == true { PenMark(.mute, side: 15).soft().transition(.opacity) }
             RowState(group: row.link.isFresh && (isSeen || group != "working") ? group : "", isUnseen: row.thread?.isUnseen == true)
             // On which of them.
             if !isAlone { MacMark(link: row.link, hasLamp: false).opacity(row.link.isOn ? 0.9 : 0.4) }
@@ -167,8 +169,8 @@ struct Sidebar: View {
             let isThread = row.project != nil && row.thread != nil
             app.show(isThread ? [.project(mac: row.page.mac, row.page.project), row.page] : [row.page])
         }
-        .holds { row.thread.map { app.acts(for: $0, of: row.page.project, on: row.link, in: .side) } ?? [] }
-        .accessibilityValue([group == "needsYou" ? "Needs you" : group == "working" ? "Working" : nil, isAlone ? nil : row.link.name].compactMap { $0 }.joined(separator: ", "))
+        .holds { row.thread.map { app.acts(for: $0, of: row.page.project, on: row.link, in: .side) } ?? row.project.map { app.acts(for: $0, on: row.link, in: .side) } ?? [] }
+        .accessibilityValue([group == "needsYou" ? "Needs you" : group == "working" ? "Working" : nil, row.thread == nil && row.project?.isMuted == true ? "Muted" : nil, isAlone ? nil : row.link.name].compactMap { $0 }.joined(separator: ", "))
     }
 }
 
@@ -185,7 +187,9 @@ private struct SideRow<Mark: View, End: View>: View {
     var body: some View {
         // (A field in a button would press it.)
         if let rename { row { NameField(name: title, done: rename) } } else {
-            Button(action: action) { row { Text(verbatim: title).lineLimit(textSize.isAccessibilitySize ? 2 : 1).multilineTextAlignment(.leading) } }
+            // (One word gets smaller before it breaks.)
+            let isWord = title.count <= 12 && !title.contains(" ")
+            Button(action: action) { row { Text(verbatim: title).lineLimit(textSize.isAccessibilitySize && !isWord ? 2 : 1).minimumScaleFactor(isWord ? 0.7 : 1).multilineTextAlignment(.leading) } }
                 .buttonStyle(.pressRow)
                 .accessibilityAddTraits(isShown ? .isSelected : [])
         }

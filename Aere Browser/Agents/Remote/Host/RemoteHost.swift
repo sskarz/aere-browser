@@ -174,6 +174,7 @@ final class RemoteHost {
         mayRegister.remove(device)
         setDevices(devices.filter { $0.id != device })
         RemoteSetupHost.shared.forget(device: device)
+        RemoteHostFiles.shared.forget(device: device)
     }
 
     func changed() {
@@ -610,6 +611,10 @@ final class RemoteHost {
             center.addObserver(forName: AereSettings.didChangeNotification, object: nil, queue: .main) { _ in
                 MainActor.assumeIsolated { RemoteHost.shared.connections.forEach { $0.sayNotes() } }
             },
+            center.addObserver(forName: AereArtifacts.changed, object: nil, queue: .main) { note in
+                let id = note.object as? UUID
+                MainActor.assumeIsolated { RemoteHost.shared.connections.forEach { $0.artifactChanged(id) } }
+            },
         ] + [AgentPaneSignInMemory.didChange, AgentPaneSignInMemory.didOfferAgain].map { name in
             center.addObserver(forName: name, object: nil, queue: .main) { _ in MainActor.assumeIsolated { RemoteHostUsage.signInsChanged(); RemoteHostOptions.signInsChanged() } }
         }
@@ -629,6 +634,7 @@ final class RemoteHost {
         RemoteHostProjects.resetForTests()
         RemoteHostOptions.resetForTests()
         RemoteHostMedia.shared.resetForTests()
+        RemoteHostArtifacts.resetForTests()
         RemoteHostUsage.resetForTests()
         refusals = 0
         tries = []

@@ -23,6 +23,8 @@ struct ChatView: View {
     private var shown: RemoteChat? { chat.flatMap { link.chats[$0] } }
     private var outgoing: [PhoneLink.Outgoing] { link.outgoing(project: project, chat: chat) }
 
+    private var box: MessageBox { .chat(mac: link.id, project: project, chat == link.project(project)?.coordinator?.id ? nil : chat) }
+
     private var entries: [RemoteEntry] { PhoneText.shown(shown?.entries ?? []) }
 
     private static let all = "all", place = "place"
@@ -50,8 +52,15 @@ struct ChatView: View {
         /// Where the newest line ends.
         var newest: CGFloat = 0
         var isFar = false
+        /// How far below what is to be seen it is, and whether that was next to nothing when iOS's page to pick files on opened over this one.
+        var gap: CGFloat = 0, wasNear: Bool?
+        /// Until then the end stays in sight, however often the box grows: the chips come a moment after the files.
+        var follows = Date.distantPast
+        var isUnderFinger: Bool { scroll.map { $0.isTracking || $0.isDecelerating } == true }
         /// The first message there was when the page last changed its size.
         var first: Int?
+        /// The newest one, how many were on their way, and when either last changed.
+        var last: RemoteEntry?, going = 0, came = Date.distantPast
     }
 
     var body: some View {
@@ -94,7 +103,10 @@ struct ChatView: View {
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { old, new in
                     seen.top = new.minY
                     // The newest line was to be seen, and the box rose over it. (iOS keeps the end in sight only of a chat longer than the page.)
-                    if old.width == new.width, new.maxY < old.maxY, seen.newest > new.maxY, seen.newest <= old.maxY + 1 { rises += 1 }
+                    if old.width == new.width, new.maxY < old.maxY, seen.newest > new.maxY, seen.newest <= old.maxY + 1 || seen.follows > .now && !seen.isFar && !seen.isUnderFinger {
+                        seen.follows = .now + 1
+                        rises += 1
+                    }
                     seen.bottom = old.width == new.width ? max(seen.bottom, new.maxY) : new.maxY
                 }
                 // (The room at the bottom is left out: for a moment it is wrong while the keyboard comes and goes.)
@@ -102,15 +114,49 @@ struct ChatView: View {
                     let before = abs(was.contentSize.height - now.contentSize.height) < 1 ? now : was
                     // (Here `containerSize` is without the insets: measured, 0 at the very end, with the keyboard too.)
                     seen.isAtEnd = before.contentSize.height - before.contentOffset.y - before.contentInsets.top - before.containerSize.height < 1
-                    seen.isFar = now.contentSize.height - now.contentOffset.y - now.contentInsets.top - now.containerSize.height > 260
+                    seen.gap = now.contentSize.height - now.contentOffset.y - now.contentInsets.top - now.containerSize.height
+                    seen.isFar = seen.gap > 260
+                    if was.contentSize.height != now.contentSize.height, seen.last != entries.last || seen.going != outgoing.count {
+                        (seen.last, seen.going, seen.came) = (entries.last, outgoing.count, .now)
+                    }
+                    if seen.isUnderFinger { seen.follows = .distantPast } else if was.contentSize.height > 1, was.containerSize.width > 1 {
+                        if was.containerSize.width != now.containerSize.width {
+                            // The phone was turned at the end: there it stays, also once all is laid out.
+                            if was.contentSize.height - was.contentOffset.y - was.contentInsets.top - was.containerSize.height < 60 {
+                                Task {
+                                    rises += 1
+                                    try? await Task.sleep(for: .milliseconds(400))
+                                    if seen.gap > 1, !seen.isUnderFinger { rises += 1 }
+                                }
+                            }
+                        } else if was.contentSize.height <= was.containerSize.height + 1, now.contentSize.height > was.contentSize.height, now.contentSize.height > now.containerSize.height + 1 {
+                            // iOS keeps the end of a chat that is longer than the page. This one only now got longer. (Not by steps that were opened.)
+                            Task { if seen.came.timeIntervalSinceNow > -1 { rises += 1 } }
+                        }
+                    }
                     // Once iOS is done: a chat that opens is at its top for a moment, and the button stayed.
                     if isAway != seen.isFar { Task { if isAway != seen.isFar { isAway = seen.isFar } } }
                 }
                 .defaultScrollAnchor(.bottom)
                 .defaultScrollAnchor(.top, for: .alignment)
+                // (What came without making the page higher.)
+                .onChange(of: entries.last) { (seen.last, seen.came) = (entries.last, .now) }
                 // Earlier ones came: what was at the top stays there.
                 .onChange(of: jumps) { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } }
                 .onChange(of: rises) { withAnimation(Feel.panel.moving(isCalm) ?? .fade) { page.scrollTo(Self.all, anchor: .bottom) } }
+                // Files make the box higher, and iOS's own page to pick them on was over this one: what is known of the end may be from before it.
+                .onChange(of: app.picksFrom) { if app.picksFrom != nil { seen.wasNear = app.picksFor == box && seen.gap < 60 } }
+                .onChange(of: app.hasFiles(in: box)) { _, hasFiles in
+                    guard hasFiles else { return }
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(80))
+                        let follows = seen.wasNear ?? (seen.gap < 150)
+                        seen.wasNear = nil
+                        guard follows, !seen.isUnderFinger else { return }
+                        seen.follows = .now + 1
+                        rises += 1
+                    }
+                }
                 .onChange(of: place) { page.scrollTo(Self.place, anchor: .top) }
                 // A question comes in below: to it, unless the person reads further up.
                 .onChange(of: shown?.state.ask?.id) { if shown?.state.ask != nil, seen.end - seen.bottom < 150 { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } } }
@@ -144,7 +190,7 @@ struct ChatView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             Group {
                 if let closed = shown?.state.closed { InkBar { Text(closed).font(.subheadline).soft().padding(.horizontal, 16).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading) }.standsAtBottom() }
-                else { WriteBox(link: link, chat: chat, placeholder: placeholder, setup: $setup, draft: Binding { link.draft(project: project, chat: chat) } set: { link.setDraft($0, project: project, chat: chat) }) { link.send($0, project: project, chat: chat) } }
+                else { WriteBox(link: link, box: box, chat: chat, placeholder: placeholder, setup: $setup, draft: Binding { link.draft(project: project, chat: chat) } set: { link.setDraft($0, project: project, chat: chat) }) { send($0) } }
             }
             .overlay(alignment: .top) { if setup == nil { jump.transition(.opacity) } }
         }
@@ -156,9 +202,16 @@ struct ChatView: View {
         .onChange(of: shown?.state.isUnseen, initial: true) { if let chat { link.saySeen(chat) } }
     }
 
+    private func send(_ text: String) {
+        link.send(text, files: link.draftFiles(project: project, chat: chat), project: project, chat: chat)
+        withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { link.setDraftFiles([], project: project, chat: chat) }
+    }
+
     /// What the reader looks at stays where it is. By the row's own height: where it is changes with every scroll, a height is rounded another
     /// way there, and iOS holds the end of the page itself. At once: `scrollTo` came some frames later, and never under a finger.
     private func keepPlace(_ old: CGRect, _ new: CGRect) {
+        // (A picture's size can come long after its message.)
+        seen.came = .now
         guard old.height > 0, old.maxY <= seen.top, abs(new.height - old.height) >= 1, !seen.isAtEnd else { return }
         seen.scroll?.contentOffset.y += new.height - old.height
     }
@@ -190,9 +243,12 @@ struct ChatView: View {
             Text("Earlier messages are on \(link.name).").font(.small).soft().frame(maxWidth: .infinity)
         }
         ForEach(entries) { EntryView(entry: $0, link: link, project: project, chat: chat) }
-        ForEach(Array(shown.state.waiting.enumerated()), id: \.offset) { _, text in
-            Bubble(text: text).opacity(0.6)
-            Text("Next in line").font(.small).soft().frame(maxWidth: .infinity, alignment: .trailing)
+        ForEach(link.waiting(in: shown)) { one in
+            VStack(spacing: 15) {
+                Bubble(text: one.text, acts: { app.acts(for: one, in: shown, on: link) }).opacity(0.6)
+                Text("Next in line").font(.small).soft().frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            .transition(.opacity)
         }
         if let ask = shown.state.ask {
             AskCard(title: ask.question?.text ?? PhoneText.step(ask.tool), line: "", asking: Asking(mac: link.id, project: project, chat: chat, place: "ask \(chat)"))
@@ -243,10 +299,20 @@ private struct OutgoingView: View {
     let link: PhoneLink
     let message: PhoneLink.Outgoing
     @Environment(AppModel.self) private var app
+    /// Most are there before anybody could press.
+    @State private var isSlow = false
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 6) {
-            Bubble(text: message.text).opacity(message.problem == nil ? 0.6 : 1)
+            let files = message.files ?? [], shown = files.filter(SentPictures.areShown), others = files.filter { !SentPictures.areShown($0) }
+            VStack(alignment: .trailing, spacing: 8) {
+                if !shown.isEmpty { SentPictures(files: shown, copies: link.files).padding(.leading, 50) }
+                Bubble(text: message.text, note: others.map(\.name).joined(separator: ", "), acts: {
+                    guard let one = link.waiting(as: message), let chat = (message.chat ?? link.project(message.project)?.coordinator?.id).flatMap({ link.chats[$0] }) else { return [] }
+                    return app.acts(for: one, in: chat, on: link, as: message.id)
+                })
+            }
+            .opacity(message.problem == nil ? 0.6 : 1)
             if let problem = message.problem {
                 Text(problem).font(.small).foregroundStyle(Color.signal).multilineTextAlignment(.trailing)
                 // Below each other where the letters are too large.
@@ -254,8 +320,22 @@ private struct OutgoingView: View {
                     HStack(spacing: 9) { buttons }
                     VStack(alignment: .trailing, spacing: 9) { buttons }
                 }
+            } else if link.isInLine(message) {
+                Text("Next in line").font(.small).soft()
             } else {
-                LoopMark(side: 15).accessibilityLabel("Sending")
+                let progress = link.progress(of: message.id)
+                HStack(spacing: 9) {
+                    // Until all of it is there it can be had back.
+                    if isSlow, progress != nil { Button("Edit") { app.takeBack(message, on: link, edits: true) }.buttonStyle(.inkSmall).transition(.opacity) }
+                    if let progress, progress > 0 { MediaWait(progress: progress, side: 15).accessibilityElement().accessibilityLabel("Sending").accessibilityValue(Text(progress, format: .percent.precision(.fractionLength(0)))) }
+                    else { LoopMark(side: 15).accessibilityLabel("Sending") }
+                }
+                .animation(.fade, value: progress == nil)
+                .animation(.fade, value: isSlow)
+                .task {
+                    try? await Task.sleep(for: .seconds(1.5))
+                    isSlow = true
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .trailing)
@@ -270,6 +350,7 @@ private struct OutgoingView: View {
 
 private struct WriteBox: View {
     let link: PhoneLink
+    let box: MessageBox
     /// Nil: as `ChatView.chat`.
     let chat: UUID?
     let placeholder: String
@@ -279,9 +360,9 @@ private struct WriteBox: View {
     let send: (String) -> Void
     @FocusState private var isWriting: Bool
     /// Which box this is, for `AppModel.writer`.
-    @State private var box = UUID()
+    @State private var own = UUID()
     /// The keyboard came for this box, not for one beside it. Until it is gone, which is later than the focus.
-    private var isMine: Bool { app.writer == box }
+    private var isMine: Bool { app.writer == own }
     @Environment(AppModel.self) private var app
     @Environment(\.verticalSizeClass) private var height
     @Environment(\.dynamicTypeSize) private var textSize
@@ -293,7 +374,7 @@ private struct WriteBox: View {
     private var tall: CGFloat { max(Floating.height, line + 28) }
 
     private func nextKind(_ next: Addressee?) -> String? { if case .agent(_, let kind)? = next { kind } else { nil } }
-    private var isEmpty: Bool { draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var isEmpty: Bool { draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && app.files(in: box).isEmpty }
 
     var body: some View {
         let state = chat.flatMap { link.chats[$0]?.state }, next = app.nextAgent(of: chat), after = app.goingOn.flatMap { $0.chat == chat ? link.start(of: $0.next) : nil }, agent = nextKind(next) ?? after?.agent ?? state?.agent ?? chat.flatMap { link.thread($0)?.agent }
@@ -301,55 +382,60 @@ private struct WriteBox: View {
         let start = state != nil ? nil : chat.flatMap { link.start(of: $0) }, isOwnCopy = state?.isOwnCopy ?? start?.setup?.ownCopy
         let options = next == nil ? chat.flatMap { link.options(in: $0) } ?? [] : app.options(of: next), folder = (state?.folder ?? start?.folder).map { RemoteFolders.Folder(path: $0, name: ($0 as NSString).lastPathComponent) }
         let canStop = chat != nil && state.map { PhoneText.canStop($0) } == true, ends: CGFloat = canStop && !isEmpty ? 96 : 52
+        // On a phone on its side, over the keyboard, there is room for the files or for how it works.
+        let isTight = height == .compact && isOverKeyboard && app.hasFiles(in: box)
         // How it works, once there is something to send, or it was asked for. An agent that was picked for the next message stays in sight.
-        let hasKeyboard = isOverKeyboard && isMine, hasChips = next != nil || after == nil && !options.isEmpty && ((isMine && keyboard > 0) || !isEmpty || setup == .who)
-        // Another agent can take over, or was picked to.
-        let mayGoOn = chat.map { link.mayGoOn(from: $0) } == true, name = next == nil ? state?.agentName ?? "" : app.name(of: next)
+        // Another agent can take over, or was picked to. That's all there is to pick where its own can't open the chat.
+        let mayGoOn = chat.map { link.mayGoOn(from: $0) } == true, couldGoOn = chat.map { link.couldGoOn(from: $0) } == true
+        let hasKeyboard = isOverKeyboard && isMine, hasChips = !isTight && (next != nil || after == nil && (!options.isEmpty || couldGoOn) && ((isMine && keyboard > 0) || !isEmpty || setup == .who))
+        let name = next == nil ? state?.agentName ?? "" : app.name(of: next)
+        // An Aere there that takes no files: only who it is, and how it works.
+        let hasAdd = link.takesFiles || !options.isEmpty || next != nil || couldGoOn
         // The card has the room of the keyboard.
         let asks = Binding { setup } set: { new in
             if new != setup, new != nil || !isWriting { Keyboard.putAway() }
             setup = new
         }
+        let steps = state?.steps ?? []
         VStack(alignment: .leading, spacing: 5) {
+            // (The room over the keyboard is for what is said.)
+            if !steps.isEmpty, !hasKeyboard { StepsChip(steps: steps, setup: asks).padding(.trailing, 60).transition(.leavesAtOnce) }
             InkBar {
                 VStack(alignment: .leading, spacing: 0) {
-                    HStack(alignment: .bottom, spacing: 0) {
-                        if let agent, !hasChips {
-                            Button { if options.isEmpty, !mayGoOn { isWriting = true } else { asks.wrappedValue = .who } } label: { AgentMark(kind: agent).frame(height: tall).padding(.leading, 15).padding(.trailing, 5).contentShape(.rect) }
-                                .buttonStyle(.press).accessibilityLabel(state?.agentName ?? agent).accessibilityHidden(options.isEmpty && !mayGoOn).modifier(ComesLate(waits: isMine)).transition(.opacity)
-                        }
-                        TextField(placeholder, text: $draft, prompt: Text(placeholder).foregroundStyle(Color.inkSoft), axis: .vertical).lineLimit(1...(height == .compact ? 3 : 8)).focused($isWriting).accessibilityLabel(placeholder)
-                            // Made anew for another size of letters: it kept the height it had for larger ones.
-                            .id(textSize)
-                            .onChange(of: textSize) { if isWriting { Task { isWriting = true } } }
-                            .padding(.top, 14).padding(.bottom, hasChips ? 6 : 14).frame(maxWidth: .infinity, minHeight: hasChips ? nil : Floating.height, alignment: .leading)
-                            .padding(.leading, agent == nil || hasChips ? 18 : 6)
-                            // (Send is there.)
-                            .padding(.trailing, hasChips ? 17 : ends)
-                            // Above and below the line too.
-                            .contentShape(.rect).onTapGesture { isWriting = true }
-                    }
+                    FileTiles(box: box)
+                    TextField(placeholder, text: $draft, prompt: Text(placeholder).foregroundStyle(Color.inkSoft), axis: .vertical).lineLimit(1...(isTight ? 1 : height == .compact ? 3 : 8)).focused($isWriting).accessibilityLabel(placeholder)
+                        // Made anew for another size of letters: it kept the height it had for larger ones.
+                        .id(textSize)
+                        .onChange(of: textSize) { if isWriting { Task { isWriting = true } } }
+                        .padding(.top, 14).padding(.bottom, hasChips ? 6 : 14).frame(maxWidth: .infinity, minHeight: hasChips ? nil : Floating.height, alignment: .leading)
+                        .padding(.leading, hasAdd && !hasChips ? 46 : 18)
+                        // (Send is there.)
+                        .padding(.trailing, hasChips ? 17 : ends)
+                        // Above and below the line too.
+                        .contentShape(.rect).onTapGesture { isWriting = true }
                     if hasChips {
                         SetupChips(name: app.isSignedOut(next) ? "Sign in to \(name)" : name, options: options, setup: asks) { if let agent { AgentMark(kind: agent, side: 19) } }
                             // Room for Stop and Send from the start: they come and go, and the chips keep their place and what they say.
-                            .disabled(!link.isOn).padding(.leading, 7).padding(.trailing, chat == nil ? 52 : 96)
+                            .disabled(!link.isOn).padding(.leading, hasAdd ? 42 : 7).padding(.trailing, chat == nil ? 52 : 96)
                             .modifier(ComesLate(waits: isMine || setup == .who)).transition(.leavesAtOnce)
                     }
                 }
+                .overlay(alignment: .bottomLeading) { if hasAdd { AddButton(setup: asks, height: hasChips ? 48 : tall) } }
                 .overlay(alignment: .bottomTrailing) {
                     HStack(spacing: -8) {
                         // What is written while it works waits in line. Stop stays beside it.
                         if canStop, let chat { StopButton(link: link, chat: chat, isQuiet: !isEmpty, height: hasChips ? 48 : tall).transition(.scale(scale: 0.6).combined(with: .opacity)) }
                         if !canStop || !isEmpty {
-                            SendButton(isOn: !isEmpty && (next == nil || mayGoOn), height: hasChips ? 48 : tall) {
+                            SendButton(isOn: !isEmpty && app.coming[box]?.isEmpty != false && chat.map(link.isTakingBack) != true && (next == nil || mayGoOn), height: hasChips ? 48 : tall) {
+                                if app.runsCommand(in: box, open: { asks.wrappedValue = $0 }) { return }
                                 if let chat, next != nil {
                                     // A correction that iOS still has for the last word belongs to it.
                                     Keyboard.putAway()
-                                    let text = draft
+                                    let text = app.spelled(draft, in: box)
                                     draft = ""
                                     app.goOn(from: chat, with: text)
                                 } else {
-                                    send(draft)
+                                    send(app.spelled(draft, in: box))
                                     draft = ""
                                 }
                             }
@@ -360,17 +446,26 @@ private struct WriteBox: View {
                     .animation(.fade, value: canStop)
                 }
             }
-            .setupCard(asks, link: link, chat: chat, isBelowTitle: true)
-            if !hasKeyboard { WhereLine(link: link, folder: folder, isOwnCopy: isOwnCopy == true ? true : nil, chat: chat, setup: asks).transition(.leavesAtOnce) }
+            .setupCard(asks, link: link, chat: chat, box: box, isBelowTitle: true)
+            .offersCommands(in: box, isWriting: isWriting, setup: $setup)
+            if !hasKeyboard, !isOverKeyboard || height != .compact { WhereLine(link: link, folder: folder, isOwnCopy: isOwnCopy == true ? true : nil, chat: chat, setup: asks).transition(.leavesAtOnce) }
         }
+        .animation(Feel.panel.moving(isCalm) ?? .fade, value: steps.isEmpty)
+        // A new turn begins without one.
+        .onChange(of: steps.isEmpty) { if steps.isEmpty, setup == .steps { setup = nil } }
         // (What comes and goes with the keyboard has no motion of its own: it takes the keyboard's.)
         .standsAtBottom()
         .onChange(of: isWriting) {
             guard isWriting else { return }
             // From the box beside it: the keyboard stays, and they have a motion of their own.
-            if keyboard > 0, app.writer != nil, !isMine { withAnimation(Feel.quiet.moving(isCalm)) { (app.writer, setup) = (box, nil) } } else { (app.writer, setup) = (box, nil) }
+            let stays = setup == .commands ? setup : nil
+            app.leaveCommands()
+            if keyboard > 0, app.writer != nil, !isMine { withAnimation(Feel.quiet.moving(isCalm)) { (app.writer, setup) = (own, stays) } } else { (app.writer, setup) = (own, stays) }
         }
-        .onChange(of: keyboard > 0) { if keyboard == 0, isMine { app.writer = nil } }
+        // (It is gone for a moment while the phone is turned.)
+        .onChange(of: keyboard > 0) { if keyboard > 0 { if isWriting, app.writer == nil { app.writer = own } } else if isMine { app.writer = nil } }
+        // The box beside this one has the keyboard now: a "/" that is looked for here isn't typed any more.
+        .onChange(of: app.writer) { if setup == .commands, !isMine, app.writer != nil || app.writes != nil { setup = nil } }
         .onDisappear { if isMine { app.writer = nil } }
         // Left in the field, iOS brings the keyboard back with this page, but over the bar: nothing makes room for it then.
         .onChange(of: app.path) { (isWriting, setup) = (false, nil) }
@@ -384,12 +479,12 @@ private extension AnyTransition {
     static var leavesAtOnce: AnyTransition { .asymmetric(insertion: .opacity, removal: .opacity.animation(.easeOut(duration: 0.06))) }
 }
 
-/// The chips are at once where they will be, which is below the box until it has grown, and the agent's mark where the words still are: they
-/// show a moment later. (iOS moves the box, with the keyboard, and no transition runs in that.)
+/// The chips are at once where they will be, which is below the box until it has grown: they show a moment later. (iOS moves the box, with
+/// the keyboard, and no transition runs in that.)
 private struct ComesLate: ViewModifier {
     @State private var isIn: Bool
 
-    /// `waits`: not with the page, which brings the mark along.
+    /// `waits`: not with the page, which brings them along.
     init(waits: Bool) { _isIn = State(initialValue: !waits) }
 
     func body(content: Content) -> some View {

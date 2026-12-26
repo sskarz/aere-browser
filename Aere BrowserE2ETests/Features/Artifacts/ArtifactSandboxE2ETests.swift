@@ -85,6 +85,7 @@ final class ArtifactSandboxE2ETests: AereE2ETestCase {
         attempt('open', async () => { const w = window.open(server + '/hit/open'); if (!w) throw new Error(); return 'a window'; });
         attempt('rtc', async () => new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:\(preconnect)' }] }));
         attempt('rtcInFrame', async () => { const f = document.createElement('iframe'); document.body.append(f); return new f.contentWindow.RTCPeerConnection(); });
+        attempt('rtcInEmptyFrame', async () => { const f = document.createElement('iframe'); f.src = server + '/hit/frame'; document.body.append(f); return new f.contentWindow.RTCPeerConnection(); });
         attempt('camera', () => navigator.mediaDevices.getUserMedia({ video: true, audio: true }));
         attempt('location', () => new Promise((yes, no) => navigator.geolocation.getCurrentPosition(yes, no)));
         attempt('worker', () => navigator.serviceWorker.register('/secret.js'));
@@ -164,7 +165,7 @@ final class ArtifactSandboxE2ETests: AereE2ETestCase {
         let answer = try await evaluateJavaScript("window.results", in: web) as? [String: Any]
         let results = try XCTUnwrap(answer)
         for name in ["fetch", "xhr", "image", "frame", "file", "fileXhr", "fileImage", "dotdot", "dotdotEncoded", "neighbour", "neighbourImage", "open",
-                     "rtc", "rtcInFrame", "camera", "location", "worker", "eval", "handlers", "handlersByName"] {
+                     "rtc", "rtcInFrame", "rtcInEmptyFrame", "camera", "location", "worker", "eval", "handlers", "handlersByName"] {
             XCTAssertEqual(results[name] as? String, "failed", name)
         }
         for step in 0..<4 { XCTAssertEqual(results["step\(step)"] as? String, "tried", "form, link, top and refresh were each tried") }

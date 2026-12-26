@@ -272,19 +272,35 @@ final class AgentPaneAttachmentStore {
     /// (Nightly review) A new chat box starting again hands its files to the next box without reading them: each moves
     /// (a rename, no copy) into a holding folder, keeping its thumbnail. Nil when there is nothing to hand over.
     func handOverPending() -> AgentPaneCarriedFiles? {
-        guard !pending.isEmpty else { return nil }
-        let holding = Self.rootFolder.appendingPathComponent("Carried \(UUID().uuidString)", isDirectory: true)
+        let carried = Self.carry(pending)
+        if carried != nil { pending = [] }
+        return carried
+    }
+
+    private static func carry(_ files: [AgentPaneAttachment]) -> AgentPaneCarriedFiles? {
+        guard !files.isEmpty else { return nil }
+        let holding = rootFolder.appendingPathComponent(carriedName + UUID().uuidString, isDirectory: true)
         guard (try? FileManager.default.createDirectory(at: holding, withIntermediateDirectories: true,
                                                         attributes: [.posixPermissions: 0o700])) != nil else { return nil }
         var moved: [AgentPaneAttachment] = []
-        for var file in pending {
+        for var file in files {
             let target = holding.appendingPathComponent(file.fileURL.lastPathComponent)
             guard (try? FileManager.default.moveItem(at: file.fileURL, to: target)) != nil else { continue }
             file.fileURL = target
             moved.append(file)
         }
-        pending = []
         return AgentPaneCarriedFiles(folder: holding, files: moved)
+    }
+    private static let carriedName = "Carried "
+
+    /// (iPhone) The files of a message from another device that didn't go: out of this chat's folder, which goes with the chat.
+    func setAside(_ files: [AgentPaneAttachment]) -> [AgentPaneAttachment] { Self.carry(files)?.files ?? [] }
+
+    /// Another chat has copies of them. (Those `setAside` didn't move stay.)
+    static func discardSetAside(_ files: [AgentPaneAttachment]) {
+        for folder in Set(files.map { $0.fileURL.deletingLastPathComponent() }) where folder.lastPathComponent.hasPrefix(carriedName) {
+            try? FileManager.default.removeItem(at: folder)
+        }
     }
 
     /// (Nightly review) Takes files another box handed over: they move into this chat's folder (no read, no new

@@ -204,17 +204,17 @@ final class ConnectingMac {
             if let said = done[id] { return say(.done(id: id, problem: said)) }
             if let refusesProjects { return say(.done(id: id, problem: refusesProjects)) }
             switch change {
-            case .add(_, let name, _, _): projects.append(RemoteProject(id: UUID(), name: name ?? "Unnamed"))
+            case .add(_, let name, _, _, _): projects.append(RemoteProject(id: UUID(), name: name ?? "Unnamed"))
             case .rename(let project, let name): projects = projects.map { var one = $0; if one.id == project { one.name = name }; return one }
             case .remove(let project): projects.removeAll { $0.id == project }
             case .makeFolder(let path):
                 let parent = (path as NSString).deletingLastPathComponent
                 tree[parent, default: []].append((path as NSString).lastPathComponent)
                 tree[path] = []
-            case .lookForAgents: break
+            case .lookForAgents, .mute, .archive, .instruct, .model: break
             }
             finish(id)
-        case .newChat(let id, let chat, _, _, let text, _):
+        case .newChat(let id, let chat, _, _, let text, _, _, _):
             if done[id] == nil {
                 chats = [RemoteThread(id: chat, title: String(text.prefix(40)), agent: "claude", agentName: "Claude Code", group: "working")] + (chats ?? [])
             }
@@ -1231,7 +1231,7 @@ extension AgentPaneE2ETests {
         window.makeFirstResponder(chat.composerCard.textView)
         driver.typeKeys("Plan the beds", in: window)
         chat.composerCard.sendButton.performClick(nil)
-        func news() -> [String] { other.requests.compactMap { if case .newChat(_, _, _, _, let text, _) = $0 { text } else { nil } } }
+        func news() -> [String] { other.requests.compactMap { if case .newChat(_, _, _, _, let text, _, _, _) = $0 { text } else { nil } } }
         _ = await waitUntil(timeout: 5) { !news().isEmpty }
         XCTAssertEqual(news(), ["Plan the beds"], "it starts with its first message, once")
         _ = await waitUntil(timeout: 5) { RemoteMachines.shared.link(machine.id)?.chatList?.count == 1 }

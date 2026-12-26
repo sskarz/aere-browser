@@ -32,8 +32,23 @@ final class FakeMac: @unchecked Sendable {
         var notes: RemoteNotes? = nil
         var noteTexts: [String: String] = [:]
         var switchesAgents: Bool? = nil
+        var takesFiles: Bool? = nil
+        var startsThreads: Bool? = nil
+        var makesProjects: Bool? = nil
+        var changesProjects: Bool? = nil
+        var showsArtifacts: Bool? = nil
+        /// What it says of an artifact, and the files of each version ("3/index.html").
+        var artifacts: [UUID: RemoteArtifact] = [:]
+        var artifactFiles: [String: (type: String, data: Data)] = [:]
+        var settings: RemoteProjectSettings? = nil
+        /// What came of each file.
+        var files: [UUID: Data] = [:]
+        /// It says nothing about a file any more once it has so much of it.
+        var stopsAt = Int.max
         /// What it says to the next press instead of doing it.
         var refusal: String? = nil
+        /// False: its answers to presses are lost.
+        var answersPresses = true
         var chats: [UUID: RemoteChat] = [:]
         /// By target. Of what is `here`, `data` has the bytes.
         var media: [String: RemoteMedia] = [:]
@@ -50,12 +65,15 @@ final class FakeMac: @unchecked Sendable {
     let hostKey = RemoteSSHKey()
     let setupKey = RemoteSSHKey()
     let alertKeys = InMemoryPhoneKeys()
+    let files = FileManager.default.temporaryDirectory.appendingPathComponent("files-" + UUID().uuidString, isDirectory: true)
     private let lock = NSRecursiveLock()
     private var kept = Rules()
     private var heard: [RemoteRequest] = []
     private var done: [String: String?] = [:]
     private var lines: [Line] = []
     private var tries = 0
+
+    deinit { try? FileManager.default.removeItem(at: files) }
 
     subscript<T>(_ path: WritableKeyPath<Rules, T>) -> T {
         get { lock.withLock { kept[keyPath: path] } }
@@ -74,7 +92,7 @@ final class FakeMac: @unchecked Sendable {
     }
 
     func world(_ keys: any PhoneKeys = InMemoryPhoneKeys(), second: Double = 0.02) -> PhoneWorld {
-        PhoneWorld(keys: keys, alertKeys: alertKeys, name: "iPhone", second: second) { [self] _, key in open(key) }
+        PhoneWorld(keys: keys, alertKeys: alertKeys, name: "iPhone", second: second, files: files) { [self] _, key in open(key) }
     }
 
     private func open(_ key: Data) -> Line {
@@ -110,12 +128,28 @@ final class FakeMac: @unchecked Sendable {
                     one.part = .init(from: part.from, total: all.count, mark: kept.mark + (part.of == .small ? "s" : ""), type: one.mediaType ?? .jpeg, data: Data(all.dropFirst(part.from).prefix(kept.partBytes)))
                 }
                 if !kept.isMute { line.send(.media(id: id, one)) }
+            case .artifact(let id, _, let ask):
+                var one = kept.artifacts[ask.artifact] ?? RemoteArtifact(.missing)
+                if let part = ask.part {
+                    one = RemoteArtifact(.missing)
+                    if let file = kept.artifactFiles["\(part.version)/\(part.file)"] {
+                        one = RemoteArtifact(.here)
+                        one.part = .init(from: part.from, total: file.data.count, type: file.type, data: Data(file.data.dropFirst(part.from).prefix(kept.partBytes)))
+                    }
+                }
+                if !kept.isMute { line.send(.artifact(id: id, one)) }
+            case .file(let id, let part):
+                var one = kept.files[part.file] ?? Data()
+                if part.from == one.count { one.append(part.data) }
+                kept.files[part.file] = one
+                if one.count < kept.stopsAt { line.send(.file(id: id, RemoteFileState(have: one.count))) }
             case .folders(let id, _): if let folders = kept.folders { line.send(.folders(id: id, folders)) }
             case .notes(let follows): if follows, let notes = kept.notes { line.send(.notes(notes)) }
             case .note(let id, _, let file): if !kept.isMute { line.send(.note(id: id, text: kept.noteTexts[file])) }
+            case .projectSettings(let id, _): if !kept.isMute { line.send(.projectSettings(id: id, kept.settings)) }
             case .usage: for usage in kept.usage ?? [] { line.send(.usage(usage)) }
             default:
-                guard let id = request.pressID else { return }
+                guard let id = request.pressID, kept.answersPresses else { return }
                 if let refusal = kept.refusal {
                     kept.refusal = nil
                     line.send(.done(id: id, problem: refusal))
@@ -180,7 +214,7 @@ final class FakeMac: @unchecked Sendable {
                     device = id
                     say(.line(RemoteWire.line(RemoteGreeting.welcome(app: "1"))))
                     send(.projects(RemoteProjects(mac.kept.projects, agents: mac.kept.agents, chats: mac.kept.plain, takesPicks: mac.kept.options == nil ? nil : true, showsMedia: true, saysUsage: mac.kept.usage == nil ? nil : true,
-                                                   keepsNotes: mac.kept.notes == nil ? nil : true, switchesAgents: mac.kept.switchesAgents, takesEdits: mac.kept.takesEdits)))
+                                                   keepsNotes: mac.kept.notes == nil ? nil : true, switchesAgents: mac.kept.switchesAgents, takesEdits: mac.kept.takesEdits, takesFiles: mac.kept.takesFiles, startsThreads: mac.kept.startsThreads, makesProjects: mac.kept.makesProjects, changesProjects: mac.kept.changesProjects, showsArtifacts: mac.kept.showsArtifacts)))
                     for (agent, options) in mac.kept.options ?? [:] { send(.options(RemoteOptions(agent: agent, options: options))) }
                     mac.kept.offer.map { send(.alerts($0)) }
                 }

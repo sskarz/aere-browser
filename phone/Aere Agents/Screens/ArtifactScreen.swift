@@ -1,0 +1,375 @@
+//
+//  ArtifactScreen.swift
+//  Aere Agents
+//
+//  Something an agent made, opened (docs/features/artifacts.md, "On the iPhone"). Its files stay on the Mac and come from there one by one. What
+//  agents make is untrusted: the view is held to the Mac's own rules for it (`ArtifactRules`), and a link in it opens nothing before the person
+//  has read where it leads.
+//
+
+import AereAgentKit
+import AerePhoneKit
+import Foundation
+import Network
+import SwiftUI
+import UIKit
+import WebKit
+
+struct ArtifactScreen: View {
+    let link: PhoneLink
+    let project: UUID
+    let chat: UUID
+    let artifact: UUID
+    /// The version on screen, and one that comes over it.
+    @State private var pages: [ArtifactPage] = []
+    /// Where a link that was pressed leads.
+    @State private var leads: URL?
+    @State private var isSharing = false
+    @Environment(AppModel.self) private var app
+    @Environment(\.openURL) private var openURL
+
+    private var place: Page { .artifact(mac: link.id, project: project, chat: chat, artifact) }
+
+    var body: some View {
+        let one = link.artifacts.item(artifact, in: chat), title = one.about?.title ?? "Artifact", canShare = pages.contains(where: \.isThere)
+        let isChatGone = link.gone.contains(chat), isGone = one.isGone || isChatGone
+        ZStack {
+            if isGone { GoneView(text: isChatGone ? "This chat isn\u{2019}t on \(link.name) any more." : "\(title) was deleted on \(link.name).").transition(.opacity) } else {
+                ForEach(pages) { ArtifactView(page: $0, asks: { leads = $0 }, comes: comes).opacity($0.isThere ? 1 : 0).accessibilityHidden(!$0.isThere).ignoresSafeArea(.container, edges: .bottom).transition(.opacity) }
+                if !canShare { waiting(one).transition(.opacity) }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(.fade, value: isGone)
+        .animation(.fade, value: canShare)
+        .safeAreaInset(edge: .top, spacing: 0) { TopLine(title: title) }
+        .onPaper()
+        .navigationTitle(title)
+        .toolbar(.hidden, for: .navigationBar)
+        .alert(leads.map(PhoneText.site) ?? "", isPresented: Binding { leads != nil } set: { if !$0 { leads = nil } }, presenting: leads) { url in
+            Button("Open") { openURL(url) }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text(verbatim: PhoneText.address($0)) }
+        .inkQuestion()
+        .watching(chat, on: link)
+        // Again when the chat was left and is looked at anew: what was known of it is gone then.
+        .task(id: "\(ObjectIdentifier(one)) \(link.isOn)") {
+            guard !isChatGone, link.isOn || one.about == nil else { return }
+            await one.look()
+            // (A new version that broke down behind the one on screen is tried again.)
+            if canShare { show(one) }
+        }
+        .onChange(of: "\(one.about?.version ?? 0) \(isGone)", initial: true) { show(one) }
+        .onChange(of: "\(isSharing) \(title) \(pages.last(where: \.isThere)?.version ?? 0)", initial: true) { app.shares[place] = canShare && !isSharing ? shares(one) : nil }
+        .onDisappear { app.shares[place] = nil }
+        .onAppear { if canShare { app.shares[place] = shares(one) } }
+    }
+
+    /// The new version is made ready behind the one on screen.
+    private func show(_ one: PhoneArtifact) {
+        guard !one.isGone, !link.gone.contains(chat) else { return pages = [] }
+        // (The chat was left and is looked at anew: what is on screen stays until that Mac has said.)
+        guard let about = one.about, let version = about.version, pages.last?.version != version || (pages.last?.isBroken == true && pages.last?.isThere == false) else { return }
+        guard let new = ArtifactPage(one, about, version) else { return }
+        pages = pages.filter(\.isThere).suffix(1) + [new]
+    }
+
+    private func comes(_ new: ArtifactPage) {
+        withAnimation(.fade) { new.isThere = true } completion: { pages.removeAll { $0 !== new && $0.version < new.version } }
+    }
+
+    @ViewBuilder private func waiting(_ one: PhoneArtifact) -> some View {
+        if link.troubleText != nil { ScrollView { MacTrouble(link: link).padding(20) } }
+        else if pages.last?.isBroken == true || (one.isSilent && one.about == nil && link.isOn) {
+            Button("Try Again") {
+                pages = []
+                Task {
+                    await one.look()
+                    show(one)
+                }
+            }
+            .buttonStyle(.inkSmall)
+        } else { LoopMark(side: 30).accessibilityLabel("Loading") }
+    }
+
+    // MARK: Sharing
+
+    private func shares(_ one: PhoneArtifact) -> [HoldAct] {
+        guard let about = pages.last(where: \.isThere)?.about, let file = about.file else { return [] }
+        let ending = (file as NSString).pathExtension.lowercased()
+        let own = HoldAct(name: ["html": "HTML", "htm": "HTML", "md": "Markdown", "mmd": "Mermaid", "svg": "SVG"][ending] ?? "Image", icon: .file) {
+            share(one, ending) { page in await one.file(file, version: page.version)?.data }
+        }
+        if about.kind == "image" { return [own] }
+        let pdf = HoldAct(name: "PDF", icon: .file) { share(one, "pdf") { await $0.pdf(isInLight: about.kind != "page") } }
+        // (One of several files is nothing without the others.)
+        return about.isAlone == true ? [pdf, own] : [pdf]
+    }
+
+    private func share(_ one: PhoneArtifact, _ ending: String, _ make: @escaping (ArtifactPage) async -> Data?) {
+        guard !isSharing, let page = pages.last(where: \.isThere) else { return }
+        isSharing = true
+        Task {
+            let data = await make(page)
+            isSharing = false
+            guard let data, app.share(data, named: PhoneArtifacts.fileName(one.about?.title ?? "", ending)) else { return app.editProblem = "It couldn\u{2019}t be shared." }
+        }
+    }
+}
+
+/// One version, and the view that shows it.
+@Observable
+private final class ArtifactPage: NSObject, Identifiable {
+    let version: Int
+    /// As it was when this version was the newest.
+    let about: RemoteArtifact
+    /// It is drawn.
+    var isThere = false
+    private(set) var isBroken = false
+    @ObservationIgnored var asks: (URL) -> Void = { _ in }
+    @ObservationIgnored var comes: (ArtifactPage) -> Void = { _ in }
+
+    @ObservationIgnored private let artifact: PhoneArtifact
+    @ObservationIgnored private let url: URL
+    @ObservationIgnored private weak var web: WKWebView?
+    @ObservationIgnored private var files: [ObjectIdentifier: Task<Void, Never>] = [:]
+    /// The last time a finger was on it: a page can press its own links.
+    @ObservationIgnored private var touched = Date.distantPast
+    @ObservationIgnored private var restarts = 0
+    @ObservationIgnored private var hasEnded = false
+
+    init?(_ artifact: PhoneArtifact, _ about: RemoteArtifact, _ version: Int) {
+        guard let view = about.view, let url = ArtifactRules.url(artifact.id, version: version, file: view) else { return nil }
+        (self.artifact, self.about, self.version, self.url) = (artifact, about, version, url)
+    }
+
+    private static var siteRules: WKContentRuleList?
+
+    func makeView() -> WKWebView {
+        let configuration = WKWebViewConfiguration(), store = WKWebsiteDataStore.nonPersistent()
+        // What the rules allow comes from a few sites. Anything else goes to an address where nobody is, also what a page may ask for without the
+        // rules having a say in it (a connection made ahead of time).
+        var nowhere = ProxyConfiguration(httpCONNECTProxy: .hostPort(host: "127.0.0.1", port: 9))
+        nowhere.excludedDomains = ArtifactRules.libraries
+        store.proxyConfigurations = [nowhere]
+        configuration.websiteDataStore = store
+        // The one public switch that turns WebRTC off. (It takes 3D graphics and fast scripts with it.)
+        configuration.defaultWebpagePreferences.isLockdownModeEnabled = true
+        configuration.setURLSchemeHandler(self, forURLScheme: ArtifactRules.scheme)
+        configuration.userContentController.addUserScript(WKUserScript(source: ArtifactRules.script, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+        configuration.preferences.isElementFullscreenEnabled = false
+        configuration.mediaTypesRequiringUserActionForPlayback = .all
+        configuration.allowsInlineMediaPlayback = true
+        configuration.allowsAirPlayForMediaPlayback = false
+        configuration.allowsPictureInPictureMediaPlayback = false
+        let web = WKWebView(frame: .zero, configuration: configuration)
+        web.navigationDelegate = self
+        web.uiDelegate = self
+        web.allowsLinkPreview = false
+        let touch = UITapGestureRecognizer(target: self, action: #selector(isTouched))
+        touch.cancelsTouchesInView = false
+        touch.delegate = self
+        web.addGestureRecognizer(touch)
+        (self.web, hasEnded) = (web, false)
+        load()
+        return web
+    }
+
+    private func load() {
+        Task { [weak self] in
+            if Self.siteRules == nil {
+                Self.siteRules = try? await WKContentRuleListStore.default()?.compileContentRuleList(forIdentifier: "artifacts", encodedContentRuleList: ArtifactRules.siteRules)
+            }
+            guard let self, let web, !hasEnded else { return }
+            guard let rules = Self.siteRules else { return isBroken = true }
+            web.configuration.userContentController.removeAllContentRuleLists()
+            web.configuration.userContentController.add(rules)
+            web.load(URLRequest(url: url))
+        }
+    }
+
+    func ends() {
+        hasEnded = true
+        // (They know the screen, which has this.)
+        (asks, comes) = ({ _ in }, { _ in })
+        files.values.forEach { $0.cancel() }
+        files = [:]
+        web?.pauseAllMediaPlayback(completionHandler: nil)
+        web?.stopLoading()
+    }
+
+    @objc private func isTouched() { touched = Date() }
+
+    private func isDrawn() { if !isThere, !isBroken { comes(self) } }
+
+    /// All of it on one long page. A doc or a drawing in ink on white (`isInLight`), as the Mac makes it.
+    func pdf(isInLight: Bool) async -> Data? {
+        guard let web else { return nil }
+        guard isInLight, web.traitCollection.userInterfaceStyle == .dark else { return try? await web.pdf() }
+        // (Nobody sees it turn white.)
+        let cover = web.snapshotView(afterScreenUpdates: false)
+        cover?.frame = web.frame
+        cover.map { web.superview?.addSubview($0) }
+        web.overrideUserInterfaceStyle = .light
+        defer {
+            web.overrideUserInterfaceStyle = .unspecified
+            // (Its colors are back a moment later.)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { cover?.removeFromSuperview() }
+        }
+        // (Its drawings are made anew for the other colors.)
+        try? await Task.sleep(for: .milliseconds(700))
+        return try? await web.pdf()
+    }
+}
+
+extension ArtifactPage: WKURLSchemeHandler {
+    /// As that Mac knows the file. Nil: not one of this version's.
+    private func name(of url: URL) -> String? {
+        let host = url.host?.lowercased(), path = String(url.path.drop { $0 == "/" })
+        if host == ArtifactRules.kit { return path == ArtifactRules.kitFile ? ArtifactRules.kitName : nil }
+        return host == self.url.host?.lowercased() && !path.isEmpty ? path : nil
+    }
+
+    func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
+        let key = ObjectIdentifier(task)
+        guard let url = task.request.url else { return task.didFailWithError(URLError(.badURL)) }
+        files[key] = Task { [artifact, version] in
+            let file = if let name = name(of: url) { await artifact.file(name, version: version) } else { nil as PhoneArtifactFile? }
+            // (One that was stopped may not be answered any more.)
+            guard !Task.isCancelled else { return }
+            files[key] = nil
+            let headers = file.map { ArtifactRules.headers(type: $0.type, bytes: $0.data.count) } ?? ["Content-Type": "text/plain", "Content-Security-Policy": ArtifactRules.csp]
+            guard let answer = HTTPURLResponse(url: url, statusCode: file == nil ? 404 : 200, httpVersion: "HTTP/1.1", headerFields: headers) else { return task.didFailWithError(URLError(.badServerResponse)) }
+            if file == nil, url == self.url { isBroken = true }
+            task.didReceive(answer)
+            task.didReceive(file?.data ?? Data())
+            task.didFinish()
+        }
+    }
+
+    func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) { files.removeValue(forKey: ObjectIdentifier(task))?.cancel() }
+}
+
+extension ArtifactPage: WKNavigationDelegate, WKUIDelegate, UIGestureRecognizerDelegate {
+    /// Its own page, and jumps in it. The rest is a link.
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        let to = action.request.url
+        if action.targetFrame?.isMainFrame == true, !action.shouldPerformDownload, to?.absoluteString.prefix(while: { $0 != "#" }) == url.absoluteString[...] { return decisionHandler(.allow) }
+        decisionHandler(.cancel)
+        guard action.navigationType == .linkActivated, let to = to.flatMap(PhoneText.withoutName), ArtifactRules.opensOutside(to), Date().timeIntervalSince(touched) < 2 || UIAccessibility.isVoiceOverRunning else { return }
+        touched = .distantPast
+        asks(to)
+    }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        // A library that comes slowly doesn't keep the page from being seen.
+        Task {
+            try? await Task.sleep(for: .seconds(1))
+            isDrawn()
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { isDrawn() }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) { if !isThere { isBroken = true } }
+
+    /// iOS took its memory, or it broke down.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        restarts += 1
+        if restarts < 4 { load() } else { (isThere, isBroken) = (false, true) }
+    }
+
+    func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+                 decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) { decisionHandler(.deny) }
+
+    /// iOS would offer the camera and the photos.
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping @MainActor @Sendable ([URL]?) -> Void) { completionHandler(nil) }
+
+    func webView(_ webView: WKWebView, requestDeviceOrientationAndMotionPermissionFor origin: WKSecurityOrigin, initiatedByFrame frame: WKFrameInfo,
+                 decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void) { decisionHandler(.deny) }
+
+    func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+}
+
+private struct ArtifactView: UIViewRepresentable {
+    let page: ArtifactPage
+    let asks: (URL) -> Void
+    let comes: (ArtifactPage) -> Void
+    func makeCoordinator() -> ArtifactPage { page }
+    func makeUIView(context: Context) -> WKWebView { page.makeView() }
+    func updateUIView(_ web: WKWebView, context: Context) { (page.asks, page.comes) = (asks, comes) }
+    static func dismantleUIView(_ web: WKWebView, coordinator: ArtifactPage) { coordinator.ends() }
+}
+
+// MARK: - Its card in a chat
+
+struct ArtifactRow: View {
+    let card: RemoteCard.Artifact
+    /// The same in words.
+    let words: String
+    let link: PhoneLink
+    let project: UUID
+    let chat: UUID
+    @State private var picture: UIImage?
+    @ScaledMetric(relativeTo: .body) private var width: CGFloat = 64
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        let one = card.artifact.map { link.artifacts.item($0, in: chat) }, title = one?.about?.title ?? card.title
+        if card.state == "refused" || !link.showsArtifacts { NoticeView(text: words, isProblem: card.state == "refused") }
+        else if one?.isGone == true { NoticeView(text: "\(title) was deleted") }
+        else if let id = card.artifact, let one {
+            Button { app.open(artifact: id, in: chat, of: project, on: link.id) } label: {
+                row(title) { PenMark(.next, side: 14).opacity(0.5) }.contentShape(.rect)
+            }
+            .buttonStyle(.pressRow)
+            .task(id: ObjectIdentifier(one)) { await one.look() }
+            .task(id: one.about?.picture) {
+                let new = one.about?.picture.flatMap(UIImage.init(data:))
+                withAnimation(.fade) { picture = new }
+            }
+        } else { row(title) { InkLine().frame(width: 44, height: 14).accessibilityLabel("Being made") } }
+    }
+
+    private func row(_ title: String, @ViewBuilder _ end: () -> some View) -> some View {
+        HStack(spacing: 12) {
+            ZStack {
+                Color.ink.opacity(0.06)
+                if let picture { Image(uiImage: picture).resizable().scaledToFill().transition(.opacity) } else { PenMark(card.kind == "image" ? .picture : .file, side: 20).opacity(0.55) }
+            }
+            .frame(width: width, height: width * 0.625)
+            .clipShape(.rect(cornerRadius: 8, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.line, lineWidth: 1.5) }
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: title).bold().lineLimit(2)
+                Text(verbatim: about).font(.small).soft().lineLimit(2)
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            end()
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 10)
+        .background { RoundedRectangle(cornerRadius: 15, style: .continuous).fill(Color.card).strokeBorder(Color.line, lineWidth: 2) }
+    }
+
+    /// "Page", "t3: Page", "t3: Shorter now".
+    private var about: String {
+        let what = card.state != "updated" ? (card.kind ?? "artifact").capitalized : card.note.isEmpty ? "Updated" : card.note
+        return card.isFromThread && !card.by.isEmpty ? "\(card.by): \(what)" : what
+    }
+}
+
+extension AppModel {
+    /// Over its chat. Beside a project's own chat where its threads stand.
+    func open(artifact: UUID, in chat: UUID, of project: UUID, on mac: UUID) {
+        let page = Page.artifact(mac: mac, project: project, chat: chat, artifact)
+        guard path.last != page else { return }
+        stopWriting()
+        setup = nil
+        path.append(page)
+    }
+}

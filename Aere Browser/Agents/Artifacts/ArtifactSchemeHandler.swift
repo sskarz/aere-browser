@@ -19,26 +19,17 @@
 //  - docs, diagrams and images are shown by Aere's own HTML (`ArtifactRender`), served here under dot names.
 //
 
+import AereAgentKit
 import Foundation
 import WebKit
 
 @MainActor
 final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
-    nonisolated static let scheme = "aere-artifact"
-
-    nonisolated static let csp = "default-src 'none'; "
-        + "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com; "
-        + "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net aere-artifact://kit; "
-        + "font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' data: blob:; "
-        + "connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'"
+    nonisolated static let scheme = ArtifactRules.scheme
+    nonisolated static let csp = ArtifactRules.csp
 
     /// The CSP's sites again as WebKit's content rules: everything else is blocked.
-    nonisolated static let siteRules: String = {
-        let open = ["cdn.jsdelivr.net", "unpkg.com", "cdnjs.cloudflare.com", "fonts.googleapis.com", "fonts.gstatic.com"]
-        let rules = ["^https?:", "^wss?:"].map { ["trigger": ["url-filter": $0], "action": ["type": "block"]] }
-            + open.map { ["trigger": ["url-filter": "^https://" + $0.replacingOccurrences(of: ".", with: "\\.") + "/"], "action": ["type": "ignore-previous-rules"]] }
-        return (try? JSONEncoder().encode(rules)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
-    }()
+    nonisolated static let siteRules = ArtifactRules.siteRules
 
     let artifactID: UUID
     let version: Int
@@ -56,11 +47,11 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 
     /// The host of this handler's version, e.g. `3f2c…-v4`.
-    nonisolated static func host(_ artifactID: UUID, version: Int) -> String { "\(artifactID.uuidString.lowercased())-v\(version)" }
+    nonisolated static func host(_ artifactID: UUID, version: Int) -> String { ArtifactRules.host(artifactID, version: version) }
 
     /// The address of a version's entry file.
     nonisolated static func url(_ artifactID: UUID, version: Int, entry: String) -> URL {
-        URL(string: "\(scheme)://\(host(artifactID, version: version))/\(entry.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? entry)")!
+        ArtifactRules.url(artifactID, version: version, file: entry)!
     }
 
     /// The one address this view may load.
@@ -79,31 +70,36 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
         let url = task.request.url ?? URL(string: "about:blank")!
         let key = ObjectIdentifier(task)
         stopped.remove(key)
-        if url.host?.lowercased() == "kit" {
-            guard url.path == "/notebook.css" else { return fail(task, url) }
+        if url.host?.lowercased() == ArtifactRules.kit {
+            guard url.path == "/" + ArtifactRules.kitFile else { return fail(task, url) }
             return respond(task, url: url, data: Data(ArtifactKit.notebookCSS.utf8), mime: "text/css")
         }
         guard let file = Self.file(for: url, artifactID: artifactID, version: version) else { return fail(task, url) }
         let (artifactID, version, storage, kind, entry) = (artifactID, version, storage, kind, entry)
-        let mime = Self.mime(for: file)
         Task { @MainActor in
-            var data = await Task.detached(priority: .userInitiated) { () -> Data? in
-                switch file {
-                case ArtifactRender.scriptFile: return Data(ArtifactRender.script.utf8)
-                case ArtifactRender.mermaidFile: return ArtifactRender.mermaidSource
-                case ArtifactRender.viewFile:
-                    guard kind != .page, let data = ArtifactFiles.data(artifactID, version: version, file: entry, storage: storage) else { return nil }
-                    return Self.withCSPMeta(Data(ArtifactRender.viewHTML(kind: kind, entry: entry, data: data).utf8))
-                default:
-                    guard let data = ArtifactFiles.data(artifactID, version: version, file: file, storage: storage) else { return nil }
-                    return mime == "text/html" ? Self.withCSPMeta(data) : mime == "image/svg+xml" ? Self.strippedSVG(data) : data
-                }
+            let found = await Task.detached(priority: .userInitiated) {
+                Self.served(file, of: artifactID, version: version, kind: kind, entry: entry, storage: storage)
             }.value
             // (The task is kept until here, so no other one can have its key.)
             guard self.stopped.remove(key) == nil else { return }
-            guard let found = data else { return self.fail(task, url) }
-            data = nil
-            self.respond(task, url: url, data: found, mime: mime == "text/html" && Self.isWideText(found) ? "text/plain" : mime)
+            guard let found else { return self.fail(task, url) }
+            self.respond(task, url: url, data: found.data, mime: found.mime)
+        }
+    }
+
+    /// What a view gets for `file`, here and on a phone (`RemoteHostArtifacts`): made safe, or written by Aere. Nil: there is no such file.
+    nonisolated static func served(_ file: String, of artifactID: UUID, version: Int, kind: ArtifactKind, entry: String, storage: URL) -> (data: Data, mime: String)? {
+        let mime = mime(for: file)
+        switch file {
+        case ArtifactRender.scriptFile: return (Data(ArtifactRender.script.utf8), mime)
+        case ArtifactRender.mermaidFile: return ArtifactRender.mermaidSource.map { ($0, mime) }
+        case ArtifactRender.viewFile:
+            guard kind != .page, let data = ArtifactFiles.data(artifactID, version: version, file: entry, storage: storage) else { return nil }
+            return (withCSPMeta(Data(ArtifactRender.viewHTML(kind: kind, entry: entry, data: data).utf8)), mime)
+        default:
+            guard let data = ArtifactFiles.data(artifactID, version: version, file: file, storage: storage) else { return nil }
+            if mime == "text/html" { return isWideText(data) ? (data, "text/plain") : (withCSPMeta(data), mime) }
+            return (mime == "image/svg+xml" ? strippedSVG(data) : data, mime)
         }
     }
 
@@ -112,14 +108,7 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 
     private func respond(_ task: any WKURLSchemeTask, url: URL, data: Data, mime: String) {
-        let headers = ["Content-Type": mime + (mime.hasPrefix("text/") || mime == "image/svg+xml" ? "; charset=utf-8" : ""),
-                       "Content-Length": String(data.count),
-                       "Content-Security-Policy": Self.csp,
-                       "X-Content-Type-Options": "nosniff",
-                       "X-DNS-Prefetch-Control": "off",
-                       "Permissions-Policy": "camera=(), microphone=(), geolocation=(), display-capture=()",
-                       "Cache-Control": "no-store"]
-        guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers) else {
+        guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ArtifactRules.headers(type: mime, bytes: data.count)) else {
             return fail(task, url)
         }
         task.didReceive(response)
@@ -310,8 +299,7 @@ enum ArtifactWebView {
             for feature in features where sideChannels.contains(feature.value(forKey: "key") as? String ?? "") { setter(preferences, set, false, feature) }
         }
         // Should a later WebKit drop those switches: a page's frames still get no WebRTC.
-        let script = "for (const n of ['RTCPeerConnection','webkitRTCPeerConnection','WebTransport']) { try { delete window[n] } catch {} }"
-        configuration.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        configuration.userContentController.addUserScript(WKUserScript(source: ArtifactRules.script, injectionTime: .atDocumentStart, forMainFrameOnly: false))
     }
 
     /// Whether a navigation may happen inside the view: only its own first load and jumps inside that document.
@@ -322,13 +310,7 @@ enum ArtifactWebView {
     }
 
     /// The links that may leave the sandbox (in a normal tab, or the mail app).
-    nonisolated static func opensOutside(_ url: URL) -> Bool {
-        switch url.scheme?.lowercased() {
-        case "http", "https": url.host?.isEmpty == false
-        case "mailto": true
-        default: false
-        }
-    }
+    nonisolated static func opensOutside(_ url: URL) -> Bool { ArtifactRules.opensOutside(url) }
 }
 
 /// (Agent experience PR C) `aere-artifact://kit/notebook.css`: Aere's notebook look for agent pages, built from

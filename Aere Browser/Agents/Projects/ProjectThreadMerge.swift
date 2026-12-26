@@ -15,6 +15,7 @@
 //      (`git branch -d`, which refuses anything not merged).
 //
 
+import AereAgentKit
 import AppKit
 import Foundation
 
@@ -26,6 +27,8 @@ enum ProjectThreadMerge {
         var target: String
         /// Commits on the thread's branch that `target` doesn't have.
         var ahead: Int
+        /// The last of them (its hash).
+        var tip = ""
         /// Files that conflict with `target` (empty: it merges cleanly).
         var conflicts: [String]
         /// Other threads whose branches conflict with it ("t2": files).
@@ -44,7 +47,7 @@ enum ProjectThreadMerge {
         }
 
         static func == (a: Check, b: Check) -> Bool {
-            a.target == b.target && a.ahead == b.ahead && a.conflicts == b.conflicts
+            a.target == b.target && a.ahead == b.ahead && a.tip == b.tip && a.conflicts == b.conflicts
                 && a.others.map(\.thread) == b.others.map(\.thread) && a.others.map(\.files) == b.others.map(\.files)
         }
     }
@@ -76,10 +79,10 @@ enum ProjectThreadMerge {
     // MARK: Git
 
     /// Runs git in `folder` and gives its exit status and output as they came (nil: no git).
-    nonisolated static func gitStatus(_ arguments: [String], in folder: URL, timeout: TimeInterval = 20) async -> AgentDetector.RunResult? {
+    nonisolated static func gitStatus(_ arguments: [String], in folder: URL, timeout: TimeInterval = 20, limit: Int = 65_536) async -> AgentDetector.RunResult? {
         guard let git = await AgentWorktrees.gitPath() else { return nil }
         return await AgentDetector.run(git, ["-C", folder.path] + arguments, environment: AgentWorktrees.environment, timeout: timeout,
-                                       includeErrors: false)
+                                       includeErrors: false, limit: limit)
     }
 
     /// The files merging `theirs` into `ours` would conflict in (empty: clean), without touching anything. Nil: git
@@ -101,10 +104,56 @@ enum ProjectThreadMerge {
         }
     }
 
+    /// (Review, 2026-12-25) The first file in the folder that git doesn't know and that bringing `theirs` into `ours` would replace ("": none). Git
+    /// itself replaces one that it ignores (a .env) without a word, whatever `--no-overwrite-ignore` says, and a merge that fails then deletes it.
+    /// Nil: git couldn't say.
+    nonisolated static func inTheWay(merging theirs: String, into ours: String, in root: URL) async -> String? {
+        let limit = 8 * 1_024 * 1_024
+        guard let merged = await gitStatus(["merge-tree", "--write-tree", "--no-messages", ours, theirs], in: root), merged.status == 0,
+              let tree = merged.output.split(separator: "\n").first,
+              let changes = await gitStatus(["diff", "--name-status", "--no-renames", "--diff-filter=ADT", "-z", ours, String(tree), "--"], in: root, limit: limit),
+              changes.status == 0, changes.output.utf8.count < limit else { return nil }
+        // "A", its path, "D", its path. (Most disks take "Readme" and "README" for one.)
+        let hasCases = (try? root.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]))?.volumeSupportsCaseSensitiveNames == true
+        let parts = changes.output.split(separator: "\0").map(String.init), pairs = stride(from: 0, to: parts.count - 1, by: 2).map { (parts[$0], parts[$0 + 1]) }
+        @Sendable func plain(_ path: String) -> String { hasCases ? path : path.precomposedStringWithCanonicalMapping.lowercased() }
+        let goes = Set(pairs.filter { $0.0 == "D" }.map { plain($0.1) })
+        return await Task.detached(priority: .userInitiated) {
+            // "T": a file that becomes a link, which is git's own, or another project in a folder that becomes a file.
+            for (kind, path) in pairs where kind != "D" {
+                // The file itself, or one where a folder of it has to be.
+                var at = ""
+                let steps = path.split(separator: "/")
+                for (index, step) in steps.enumerated() {
+                    at += (at.isEmpty ? "" : "/") + step
+                    var info = stat()
+                    guard lstat(root.path + "/" + at, &info) == 0 else { break }
+                    let isFolder = info.st_mode & S_IFMT == S_IFDIR
+                    if !isFolder {
+                        if kind == "A", !goes.contains(plain(at)) { return at }
+                        break
+                    }
+                    guard index == steps.count - 1 else { continue }
+                    // A folder where the file has to be: nothing but what goes may be in it.
+                    let inside = FileManager.default.enumerator(atPath: root.path + "/" + at)
+                    while let name = inside?.nextObject() as? String {
+                        if inside?.fileAttributes?[.type] as? FileAttributeType != .typeDirectory, !goes.contains(plain(at + "/" + name)) { return at + "/" + name }
+                    }
+                }
+            }
+            return ""
+        }.value
+    }
+
     /// Commits on `branch` that `target` doesn't have (nil: git couldn't say).
     nonisolated static func ahead(_ branch: String, of target: String, in root: URL) async -> Int? {
         guard let result = await gitStatus(["rev-list", "--count", "\(target)..\(branch)"], in: root, timeout: 10), result.status == 0 else { return nil }
         return Int(result.output.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    nonisolated static func hash(_ name: String, in root: URL) async -> String? {
+        guard let result = await gitStatus(["rev-parse", "--verify", "--quiet", "\(name)^{commit}"], in: root, timeout: 10), result.status == 0 else { return nil }
+        return result.output.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Whether the folder has uncommitted changes to files git tracks (which a merge could overwrite).
@@ -145,9 +194,10 @@ enum ProjectThreadMerge {
     /// couldn't say).
     static func check(_ source: Source, besides key: UUID?, in space: UUID?) async -> Check? {
         guard let target = await AgentWorktrees.branch(of: source.root), target != source.branch,
-              let count = await ahead(source.branch, of: target, in: source.root), count > 0,
-              let files = await conflicts(merging: source.branch, into: target, in: source.root) else { return nil }
-        var check = Check(target: target, ahead: count, conflicts: files)
+              let tip = await hash("refs/heads/\(source.branch)", in: source.root),
+              let count = await ahead(tip, of: target, in: source.root), count > 0,
+              let files = await conflicts(merging: tip, into: target, in: source.root) else { return nil }
+        var check = Check(target: target, ahead: count, tip: tip, conflicts: files)
         if let space {
             for other in ProjectSpaces.activeThreads(in: space) where other.projectKey != key {
                 guard let theirs = Self.source(of: other), theirs.root.standardizedFileURL == source.root.standardizedFileURL,
@@ -200,6 +250,9 @@ enum ProjectThreadMerge {
         case nothingToBring
         case folderHasChanges
         case conflicts([String])
+        /// The folder is on another branch than the person was shown, or the thread's branch went on since.
+        case folderMoved(from: String)
+        case branchMoved
         /// Git refused or failed, and the folder is as it was.
         case failed(String)
         /// (Review) Git failed and the folder isn't as it was (a merge left half-done, or a merge commit made): the person
@@ -207,29 +260,92 @@ enum ProjectThreadMerge {
         case needsLook(String)
     }
 
-    /// Merges `source` into the branch its folder is on, when that is safe (see the file's header).
-    static func bringIn(_ source: Source) async -> BringResult {
-        guard let target = await AgentWorktrees.branch(of: source.root) else { return .failed("the folder isn't on a branch") }
-        guard let count = await ahead(source.branch, of: target, in: source.root), count > 0 else { return .nothingToBring }
+    /// The merge under way in each folder.
+    private static var merging: [String: Task<BringResult, Never>] = [:]
+
+    /// Merges `source` into the branch its folder is on, when that is safe (see the file's header). One at a time in a folder: the person may ask
+    /// here and on a phone. `shown`: only what a phone showed, the branch it goes into and the last commit.
+    static func bringIn(_ source: Source, shown: (target: String, tip: String)? = nil) async -> BringResult {
+        let folder = source.root.standardizedFileURL.path, before = merging[folder]
+        let mine = Task {
+            _ = await before?.value
+            return await merge(source, shown: shown)
+        }
+        merging[folder] = mine
+        let result = await mine.value
+        if merging[folder] == mine { merging[folder] = nil }
+        return result
+    }
+
+    private static func merge(_ source: Source, shown: (target: String, tip: String)?) async -> BringResult {
+        let target = await AgentWorktrees.branch(of: source.root)
+        if let shown, shown.target != target { return .folderMoved(from: shown.target) }
+        guard let target else { return .failed("the folder isn't on a branch") }
+        guard let tip = await hash("refs/heads/\(source.branch)", in: source.root), let count = await ahead(tip, of: target, in: source.root), count > 0 else { return .nothingToBring }
+        if let shown, shown.tip != tip { return .branchMoved }
         if await hasTrackedChanges(in: source.root) { return .folderHasChanges }
-        guard let files = await conflicts(merging: source.branch, into: target, in: source.root) else {
+        guard let files = await conflicts(merging: tip, into: target, in: source.root) else {
             return .failed("git couldn't check it for conflicts")
         }
         guard files.isEmpty else { return .conflicts(files) }
-        let head = await gitStatus(["rev-parse", "HEAD"], in: source.root, timeout: 10)?.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        let head = await hash("HEAD", in: source.root)
         let message = "Bring in \(source.label)'s work from \(source.branch)"
-        // (Review) `--no-overwrite-ignore`: an ignored file of the person's (a .env) at a path the branch adds stops the merge.
-        let result = await gitRun(["merge", "--no-ff", "--no-edit", "--no-overwrite-ignore", "-m", message, source.branch],
+        guard let lost = await inTheWay(merging: tip, into: target, in: source.root) else { return .failed("git couldn't check what it would replace") }
+        guard lost.isEmpty else { return .failed("it would replace \(lost), which git doesn't keep") }
+        let result = await gitRun(["merge", "--no-ff", "--no-edit", "-m", message, tip],
                                   in: source.root, timeout: 120)
         if result?.status == 0 { return .broughtIn(commits: count, target: target) }
         let why = result.map(Self.firstLine) ?? "git isn't there"
-        // Nothing half-done is left in the person's folder, when git can take it back.
-        if await isMerging(source.root) { _ = await gitStatus(["merge", "--abort"], in: source.root, timeout: 30) }
-        let after = await gitStatus(["rev-parse", "HEAD"], in: source.root, timeout: 10)?.output.trimmingCharacters(in: .whitespacesAndNewlines)
-        if await isMerging(source.root) || head == nil || after != head {
+        // Nothing half-done is left in the person's folder, when git can take it back. (Another merge is the person's own.)
+        if await hash("MERGE_HEAD", in: source.root) == tip { _ = await gitStatus(["merge", "--abort"], in: source.root, timeout: 30) }
+        let after = await hash("HEAD", in: source.root)
+        if await hash("MERGE_HEAD", in: source.root) != nil || head == nil || after != head {
             return .needsLook(why)
         }
         return .failed(why)
+    }
+
+    /// What came of it, for the person: said here (`BrowserWindowController.askBringIn`) or on the phone it was pressed on.
+    static func settle(_ result: BringResult, source: Source, key: UUID, chat: AgentPaneChat?) -> (words: String, kind: PageNoticeView.Kind) {
+        defer { ProjectSpaces.changed() }
+        let folder = ProjectSpaces.shortPath(source.root)
+        func lookAgain() { if let chat { Task { await recheck(chat) } } else { forget(key) } }
+        switch result {
+        case .broughtIn(let commits, let target):
+            forget(key)
+            if let chat { ProjectInbox.tellCoordinator(about: chat, what: "had its work brought into \(target) by the person", text: source.branch) }
+            // (Play-test, PR 235) The folder's branch moved: the other threads' lines are checked against it again.
+            if let space = chat?.projectSpaceID ?? ProjectChatStore.record(key)?.projectID {
+                Task { await recheckThreads(in: space, except: key) }
+            }
+            return ("Brought \(source.label)'s \(commits) commit\(commits == 1 ? "" : "s") into \(target) in \(folder).", .saved)
+        case .nothingToBring:
+            forget(key)
+            return ("There's nothing new on \(source.branch) to bring in.", .info)
+        case .folderHasChanges:
+            return ("\(folder) has uncommitted changes. Commit or put them aside, then bring \(source.label)'s work in.", .problem)
+        case .conflicts(let files):
+            if let chat { Task { await recheck(chat) } } else { found(files, target: check(of: key)?.target ?? "its branch", for: key) }
+            return ("\(source.label)'s branch now conflicts in \(files.prefix(3).joined(separator: ", ")). Nothing was changed.", .problem)
+        case .folderMoved(let from):
+            lookAgain()
+            return ("\(folder) isn't on \(from) any more. Nothing was changed.", .problem)
+        case .branchMoved:
+            lookAgain()
+            return ("\(source.label) went on working since. Nothing was changed.", .problem)
+        case .failed(let why):
+            return ("Couldn't bring \(source.label)'s work in: \(why). Nothing was changed.", .problem)
+        case .needsLook(let why):
+            return ("Bringing \(source.label)'s work in stopped partway (\(why)). Look at \(folder) before going on.", .problem)
+        }
+    }
+
+    /// The same offer as the thread's menu here makes, for a phone's.
+    static func offer(of key: UUID) -> RemoteMerge? {
+        guard let check = check(of: key) else { return nil }
+        guard !check.conflicts.isEmpty else { return RemoteMerge(into: check.target, commits: check.ahead, commit: check.tip) }
+        guard let chat = ProjectSpaces.allChats.first(where: { $0.projectKey == key && $0.phase != .closed }), let source = source(of: chat) else { return nil }
+        return RemoteMerge(into: check.target, commits: check.ahead, commit: check.tip, asks: fixRequest(source, target: check.target, files: check.conflicts))
     }
 
     /// Runs git with what it said on its error output too (for its reason).
@@ -244,11 +360,6 @@ enum ProjectThreadMerge {
         if result.timedOut { return "it took too long" }
         let line = result.output.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty }
         return String((line.map(AgentWorktrees.plainLine) ?? "git stopped (exit \(result.status ?? -1))").prefix(200))
-    }
-
-    /// A merge is half-done in the folder (git's MERGE_HEAD is there).
-    nonisolated private static func isMerging(_ root: URL) async -> Bool {
-        await gitStatus(["rev-parse", "--verify", "--quiet", "MERGE_HEAD"], in: root, timeout: 10)?.status == 0
     }
 
     /// What the person's message asks a thread whose branch conflicts.
@@ -290,5 +401,6 @@ enum ProjectThreadMerge {
     static func resetForTests() {
         checks = [:]
         generations = [:]
+        merging = [:]
     }
 }

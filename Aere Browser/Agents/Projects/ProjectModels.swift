@@ -59,6 +59,20 @@ enum ProjectModels {
         ProjectSpaces.changed()
     }
 
+    /// The same, and a coordinator that is there takes it at once; threads when they start or wake.
+    static func use(_ value: String?, for role: ProjectModelRole, _ kind: AgentPaneAgentKind, in project: UUID) {
+        let before = picked(role, kind, in: project)
+        pick(value, for: role, kind, in: project)
+        guard role == .coordinator, let chat = ProjectSpaces.coordinator(in: project), chat.choice.kind == kind else { return }
+        chat.takeProjectModel { putBack(before, insteadOf: value, for: role, kind, in: project) }
+    }
+
+    /// The agent a project's rows are about: its coordinator's (its threads use it too unless told otherwise).
+    static func agent(of project: AereProject) -> AgentPaneAgentKind? {
+        ProjectSpaces.coordinator(in: project.id)?.choice.kind ?? project.coordinator ?? AgentPaneLastAgent.load()
+            ?? AgentPaneAgentKind.allCases.first { ProjectSpaces.availableKinds?.contains($0) ?? false }
+    }
+
     /// The agent refused `value`: the setting goes back to what it was, unless it was changed again meanwhile.
     static func putBack(_ before: String?, insteadOf value: String?, for role: ProjectModelRole, _ kind: AgentPaneAgentKind, in project: UUID) {
         if picked(role, kind, in: project) == value { pick(before, for: role, kind, in: project) }
