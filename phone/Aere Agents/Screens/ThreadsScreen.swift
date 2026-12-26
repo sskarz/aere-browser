@@ -39,6 +39,11 @@ struct ThreadsScreen: View {
                 isSearching = app.searchesThreads
                 if !app.searchesThreads { words = "" }
             }
+            // It went into a folded group while its card was open.
+            .onChange(of: app.naming) {
+                guard let naming = app.naming, naming.place == .threads, let thread = found.threads.first(where: { $0.id == naming.chat }) else { return }
+                withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { _ = folded.remove(Self.groups.contains { $0.0 == thread.group } ? thread.group : "resolved") }
+            }
         } else {
             GoneView(text: "This project isn\u{2019}t on \(link.name) any more.")
         }
@@ -78,8 +83,10 @@ private struct ThreadRow: View {
     private static let fence = /\s*```(\w*\n|(swift|tsx?|jsx?|json|html|css|python|py|sh|bash|zsh|diff|yaml|toml|sql|rust|go|ruby|java|kotlin|text)\s)?\s*/
 
     /// An agent's last words, without the marks of code and bold ones. What it asks stays as it is: it may be a command.
+    /// (Not all of a long answer: VoiceOver would read it to its end.)
     private var line: String {
-        thread.group == "needsYou" ? thread.line : thread.line.replacing(Self.fence, with: " ").replacing("`", with: "").replacing(/\*\*(\S|\S.*?\S)\*\*/) { $0.1 }
+        let line = String(thread.line.prefix(300))
+        return thread.group == "needsYou" ? line : line.replacing(Self.fence, with: " ").replacing("`", with: "").replacing(/\*\*(\S|\S.*?\S)\*\*/) { $0.1 }
     }
 
     private var isLarge: Bool { textSize.isAccessibilitySize }
@@ -94,25 +101,15 @@ private struct ThreadRow: View {
     var body: some View {
         let pulls = (thread.pulls ?? []).compactMap(URL.init(string:)).filter { PhoneText.mayOpen($0) }
         VStack(alignment: .leading, spacing: 0) {
-            Button { app.openThread(thread.id, of: project, on: link.id) } label: {
-                HStack(alignment: .firstTextBaseline, spacing: 11) {
-                    ThreadMark(group: link.isFresh || thread.group != "working" ? thread.group : "idle").alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(verbatim: thread.title).bold().lineLimit(isLarge ? 4 : 2)
-                        if !thread.line.isEmpty { Text(verbatim: line).font(.subheadline).soft().lineLimit(isLarge ? 4 : 2) }
-                        // Beside the title they would leave it no room.
-                        if isLarge { HStack(alignment: .firstTextBaseline, spacing: 11) { marks } }
-                    }
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    if !isLarge { marks }
+            Group {
+                // (A field in a button would press it.)
+                if app.naming == Naming(chat: thread.id, place: .threads) { row { NameField(name: thread.title) { app.rename(thread.id, $0, on: link) } } } else {
+                    Button { app.openThread(thread.id, of: project, on: link.id) } label: { row { Text(verbatim: thread.title).lineLimit(isLarge ? 4 : 2) } }
+                        .buttonStyle(.pressRow)
+                        .accessibilityElement(children: .combine)
                 }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 9)
-                .contentShape(.rect)
             }
-            .buttonStyle(.pressRow)
-            .accessibilityElement(children: .combine)
+            .holds { app.acts(for: thread, of: project, on: link, in: .threads) }
             if !pulls.isEmpty || thread.branch != nil {
                 HStack(spacing: 7) {
                     Twig().stroke(Color.line, style: .init(lineWidth: 2, lineCap: .round)).frame(width: 15, height: 30).padding(.leading, 14).padding(.top, -16).accessibilityHidden(true)
@@ -122,6 +119,24 @@ private struct ThreadRow: View {
                 .padding(.bottom, 7)
             }
         }
+    }
+
+    private func row(@ViewBuilder name: () -> some View) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 11) {
+            ThreadMark(group: link.isFresh || thread.group != "working" ? thread.group : "idle").alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
+            VStack(alignment: .leading, spacing: 1) {
+                name().bold()
+                if !thread.line.isEmpty { Text(verbatim: line).font(.subheadline).soft().lineLimit(isLarge ? 4 : 2) }
+                // Beside the title they would leave it no room.
+                if isLarge { HStack(alignment: .firstTextBaseline, spacing: 11) { marks } }
+            }
+            .multilineTextAlignment(.leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if !isLarge { marks }
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 9)
+        .contentShape(.rect)
     }
 }
 

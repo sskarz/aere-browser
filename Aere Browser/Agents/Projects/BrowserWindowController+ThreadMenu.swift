@@ -53,12 +53,8 @@ extension BrowserWindowController {
             menu.open = [.init("Open", "aere.menu.thread.open") { [weak self] in self?.openThreadsPanelRow(id) }]
             menu.own.append(.action(.init(record.resolved ? "Reopen" : "Resolve",
                                           record.resolved ? "aere.menu.thread.reopen" : "aere.menu.thread.resolve") {
-                guard var record = ProjectChatStore.record(key) else { return }
-                record.resolved.toggle()
-                record.isUnseen = nil
-                record.resolvedNote = nil
-                ProjectChatStore.save(record)
-                ProjectSpaces.changed()
+                let isResolved = ProjectChatStore.record(key)?.resolved == true
+                if isResolved { ProjectCoordinator.reopen(record: key) } else { ProjectCoordinator.resolve(record: key, note: nil) }
             }))
             menu.own += folderEntries(record.cwd.map { URL(fileURLWithPath: $0, isDirectory: true) })
             menu.own += mergeEntries(id, chat: nil, anchor: anchor)
@@ -225,10 +221,7 @@ extension BrowserWindowController {
         showRename("Rename Thread", name: record.title ?? "", besides: place) { name in
             let line = AgentAttentionCaption.singleLine(name, limit: 80)
             guard !line.isEmpty else { throw WorkspaceError.emptyName }
-            guard var record = ProjectChatStore.record(key) else { return }
-            record.title = line
-            ProjectChatStore.save(record)
-            ProjectSpaces.changed()
+            ProjectCoordinator.rename(record: key, to: line)
         }
     }
 

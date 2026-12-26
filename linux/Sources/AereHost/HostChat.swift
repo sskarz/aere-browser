@@ -310,6 +310,7 @@ final class HostChat {
             return told
         } catch {
             if self.client === client { letGo() } else { await client.close() }
+            if kind == .claude { center.agents.forgetOwnClaudeCode() }
             throw error
         }
     }

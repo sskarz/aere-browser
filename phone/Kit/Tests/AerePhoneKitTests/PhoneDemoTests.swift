@@ -70,6 +70,29 @@ final class PhoneDemoTests: XCTestCase {
         XCTAssertEqual(link.thread(new)?.agentName, "Codex")
     }
 
+    @MainActor func testItsChatsCanBeChanged() async throws {
+        let macs = PhoneDemo.macs(), link = macs.links[0]
+        func wait(_ what: String, _ isSo: () -> Bool) async {
+            let end = Date().addingTimeInterval(8)
+            while !isSo() { guard Date() < end else { return XCTFail("never: \(what)") }; try? await Task.sleep(for: .milliseconds(5)) }
+        }
+        macs.wake()
+        await wait("chats") { link.isFresh }
+        let project = try XCTUnwrap(link.projects.first), thread = try XCTUnwrap(project.threads.first { $0.group == "review" }), plain = try XCTUnwrap(link.plainChats?.first)
+        XCTAssertFalse(link.mayEdit(try XCTUnwrap(project.coordinator).id), "a project's own chat goes with it")
+        for edit in [RemoteChatEdit.rename("Sign-in test"), .resolve] { let problem = await link.edit(thread.id, edit); XCTAssertNil(problem) }
+        let deleted = await link.edit(plain.id, .delete)
+        XCTAssertNil(deleted)
+        // Asked anew, so that it is the pretend Mac that says so.
+        macs.sleep()
+        macs.wake()
+        await wait("again") { link.isFresh }
+        XCTAssertEqual(link.thread(thread.id)?.title, "Sign-in test")
+        XCTAssertEqual(link.thread(thread.id)?.group, "resolved")
+        XCTAssertNil(link.thread(plain.id))
+        XCTAssertEqual(link.plainChats?.count, 2)
+    }
+
     /// Its two agents differ, and a pick on it is one that stays.
     @MainActor func testWhatCanBePickedOnIt() async throws {
         let macs = PhoneDemo.macs(), link = macs.links[0]

@@ -273,6 +273,18 @@ enum AgentPaneRecentChats {
         save(list)
     }
 
+    /// The person named a chat that isn't open, everywhere it is listed.
+    @MainActor
+    static func rename(_ saved: AgentPaneLastChat, to line: String) {
+        retitle(saved.sessionID, kind: saved.kind, to: line)
+        // (For Earlier chats, the agent's own list.)
+        AgentChatNames.set(line, of: saved.sessionID, kind: saved.kind)
+        // Opened meanwhile: its header follows.
+        for chat in ProjectSpaces.allChats where chat.choice.kind == saved.kind && (chat.agentSessionID ?? chat.resume?.id) == saved.sessionID {
+            chat.rename(line)
+        }
+    }
+
     /// Forgets one session (it couldn't be reopened).
     @MainActor
     static func remove(_ sessionID: String) {
@@ -4843,6 +4855,7 @@ final class AgentPaneChat {
 
     private func fail(_ reason: String) {
         guard phase != .closed else { return }
+        if phase == .starting, choice.kind == .claude { AgentPaneLauncher.shared.forgetOwnClaudeCode() }
         turnStartedAt = nil
         if showsSavedEntries { settleRestoredArtifacts() }
         settleArtifactCards()

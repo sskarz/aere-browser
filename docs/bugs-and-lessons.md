@@ -6848,3 +6848,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** Aere keeps the earlier chats for the one that carries on, which looks things up in them with a tool. Chats outside projects share a memory, one for each profile (`docs/features/earlier-chat-and-memory.md`).
 - **Verification:** `EarlierChatUnitTests`, `ChatMemoryUnitTests`, `AgentPaneE2ETests+EarlierChat`.
 - **Lesson:** What belongs to the person is kept by Aere, never only by a harness. For anything new, ask what is left of it when the next chat runs another agent.
+
+### 2452. A newer Claude Code never reached a Mac that already had one (2026-12-25)
+- **Area:** Agent chats, Claude Code, models
+- **Symptom:** Opus 5.6 wasn't in the model list days after it came out, on the Mac and in Aere Agents. The docs said that Aere's copy "moves with Aere's own updates".
+- **Root Cause:** The models come from the Claude Code inside Aere's own copy of `claude-agent-acp`. Aere's updates only changed the version a *new* install would get: the installer ran when there was no copy, or on a press of Update. So every Mac kept the version it had on its first day.
+- **Files / Symbols:** `AgentAdapterCopies`, `AgentAdapterInstaller.installClaude`, `AgentPaneLauncher.keepClaudeCodeCurrent`, `HostAgents.keepAdapterCurrent`.
+- **Fix / Mitigation:** 0.119.2 (Claude Code 2.1.355). Each version has its own folder; a newer one is downloaded beside the one in use, has to start once, and is taken by the next chat. A running chat keeps its files.
+- **Verification:** `AgentAdapterCopiesUnitTests`, `testAnOlderClaudeCopyMovesOnByItself`, `testABrokenClaudeCodeLeavesTheOldOneInPlace`.
+- **Lesson:** Changing a pinned version updates nobody by itself. For anything Aere downloads, test the Mac that already has the old one, not only the empty one.

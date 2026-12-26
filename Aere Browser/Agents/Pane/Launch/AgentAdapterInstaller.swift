@@ -8,7 +8,8 @@
 //  agent needs itself, in one press, into its OWN folder (never a global npm install, never sudo):
 //
 //      ~/Library/Application Support/<Aere Browser | Aere Browser Dev>/Agent Adapters/
-//          node_modules/.bin/claude-agent-acp | copilot | codex
+//          Claude Code/<version>/node_modules/.bin/claude-agent-acp      (`AgentAdapterCopies`)
+//          node_modules/.bin/copilot | codex
 //          Antigravity/antigravity                    (Google's official build, not npm: `AgentAntigravityRuntime`)
 //          OpenCode/opencode                          (OpenCode's official release, not npm: `AgentOpenCodeRuntime`)
 //          Node/node-v<version>-darwin-<arch>/        (only when the Mac has no Node.js 22+: `AgentNodeRuntime`)
@@ -30,13 +31,14 @@
 //  hash. The user's own copy of a program (on the login PATH) always wins over Aere's.
 //
 
+import AereAgentKit
 import AppKit
 import Foundation
 
 nonisolated enum AgentAdapterInstaller {
-    static let claudePackage = "@agentclientprotocol/claude-agent-acp"
-    static let claudeVersion = "0.117.1"
-    static let claudeProgram = "claude-agent-acp"
+    static let claudeProgram = AgentAdapterCopies.program
+    /// Aere's own copies of Claude Code's adapter.
+    static var claudeCopies: AgentAdapterCopies { AgentAdapterCopies(root: root) }
     /// The oldest Node.js the adapter runs on (its `engines.node`).
     static let minimumNodeMajor = AgentNodeRuntime.minimumMajor
 
@@ -51,11 +53,12 @@ nonisolated enum AgentAdapterInstaller {
     }
 
     /// (AG-6) Nothing published after this gets in with a package. Moves with `packages`: npm refuses a version newer than it.
+    /// Claude Code's has its own (`AgentAdapterCopies.reviewed`).
     static let packagesReviewed = "2026-12-12T00:00:00Z"
 
     /// What one press installs for each pane agent. Bump a version to move it (and check its `engines.node`).
     static let packages: [AgentPaneAgentKind: Package] = [
-        .claude: Package(name: claudePackage, version: claudeVersion, program: claudeProgram, displayName: "Claude Code"),
+        .claude: Package(name: AgentAdapterCopies.package, version: AgentAdapterCopies.version, program: claudeProgram, displayName: "Claude Code"),
         .copilot: Package(name: "@github/copilot", version: "1.0.125", program: "copilot", displayName: "GitHub Copilot"),
         .codex: Package(name: "@openai/codex", version: "0.177.3", program: "codex", displayName: "Codex"),
     ]
@@ -100,14 +103,14 @@ nonisolated enum AgentAdapterInstaller {
     /// `<root>/node_modules/.bin`, where npm links the programs it installs.
     static var binDirectory: URL { root.appendingPathComponent("node_modules/.bin", isDirectory: true) }
 
-    /// A program Aere installed with npm (`copilot`, `codex`, `claude-agent-acp`), when it is there and executable.
+    /// A program Aere installed with npm (`copilot`, `codex`), when it is there and executable.
     static func installedProgram(_ name: String) -> String? {
         let path = binDirectory.appendingPathComponent(name).path
         return FileManager.default.isExecutableFile(atPath: path) ? path : nil
     }
 
     /// The adapter Aere installed, when it is there and executable.
-    static func installedClaudeAdapter() -> String? { installedProgram(claudeProgram) }
+    static func installedClaudeAdapter() -> String? { claudeCopies.current?.program }
 
     /// `name` on the login PATH (found by `AgentDetector`), else Aere's own copy.
     static func programPath(_ name: String, _ detection: AgentDetection) -> String? {
@@ -192,16 +195,40 @@ nonisolated enum AgentAdapterInstaller {
             throw Failure.installFailed("Aere couldn't make its folder for agent add-ons.")
         }
         progress("Installing \(package.displayName)… this can take a minute.")
+        if kind == .claude {
+            let path = try await installClaude(npm: npm, environment: env, timeout: timeout)
+            progress("\(package.displayName) is set up.")
+            return path
+        }
         let result = await AgentDetector.run(npm, ["install", "--prefix", folder.path, "--ignore-scripts", "--no-audit", "--no-fund",
                                                    "--loglevel=error", "--before=\(packagesReviewed)", "\(package.name)@\(package.version)"],
                                              environment: env, timeout: timeout, keepsTail: true, includeErrors: true)
-        if let launchError = result.launchError { throw Failure.installFailed("npm couldn't start (\(launchError)).") }
-        if result.timedOut { throw Failure.installFailed("npm took too long. Check your connection and try again.") }
-        guard result.status == 0 else { throw Failure.installFailed(summarize(result.output)) }
+        try check(result)
         guard let path = installedProgram(package.program) else {
             throw Failure.installFailed("npm finished, but \(package.displayName) wasn't where it should be.")
         }
         progress("\(package.displayName) is set up.")
+        return path
+    }
+
+    private static func check(_ npm: AgentDetector.RunResult) throws {
+        if let launchError = npm.launchError { throw Failure.installFailed("npm couldn't start (\(launchError)).") }
+        if npm.timedOut { throw Failure.installFailed("npm took too long. Check your connection and try again.") }
+        guard npm.status == 0 else { throw Failure.installFailed(summarize(npm.output)) }
+    }
+
+    /// Claude Code's adapter goes beside the copy that is there, which chats may be running, and takes over once it has answered.
+    private static func installClaude(npm: String, environment: [String: String], timeout: TimeInterval) async throws -> String {
+        let copies = claudeCopies
+        guard let staging = try? copies.staging() else { throw Failure.installFailed("Aere couldn't make its folder for agent add-ons.") }
+        defer { try? FileManager.default.removeItem(at: staging) }
+        try check(await AgentDetector.run(npm, copies.npmArguments(into: staging), environment: environment, timeout: timeout,
+                                          keepsTail: true, includeErrors: true))
+        guard let new = AgentAdapterCopies.program(inStaging: staging),
+              await AgentDetector.run(new, AgentAdapterCopies.checkArguments, environment: environment, timeout: 60).status == 0,
+              let path = try? copies.keep(staging) else {
+            throw Failure.installFailed("Claude Code arrived, but it didn't start. Try again.")
+        }
         return path
     }
 }
