@@ -55,8 +55,13 @@ public nonisolated enum PhoneLookScript {
               /// A logo in dark ink with a color in it: the ink turns, the color stays. (The Mac's filter can't do one without the other.)
               const MIXED = 'hue';
               /// The filter is there at once, and until its colors are too they are wrong: while a page comes, few long steps are better than many short ones.
-              let turnedAt = 0;
-              const slice = () => (performance.now() - turnedAt < 4000 ? 45 : 10);
+              /// (`waited`: in the middle of it the page let nobody do anything for that long.)
+              let turnedAt = 0, slicedAt = 0;
+              const slice = () => {
+                const now = performance.now(), waited = stack.length ? now - slicedAt : 0;
+                slicedAt = now;
+                return Math.max(now - turnedAt < 4000 ? 45 : 10, waited > 100 ? Math.min(250, waited / 2) : 0);
+              };
         """#,
         "parse": #"""
               /// What the page said before a color of ours stood there.
@@ -95,7 +100,8 @@ public nonisolated enum PhoneLookScript {
                   // An open dialog or menu of the browser's own kind lies over the page, outside of its filter (`showModal()`, `popover`).
                   [':modal', ':popover-open'].map((open) => open + '{filter:' + over() + '!important}' + PICTURES + open + '{filter:none!important}').join('') +
                   // (A color of ours is there at once, and one of the page's can be read at once.)
-                  '[' + DYE + ']{transition:none!important}' +
+                  // What it moves, it still moves: `motion`.
+                  '[' + DYE + ']{transition-property:none!important}' +
                   '[' + AWAY + ']{clip-path:inset(50%)!important}';
               };
         """#,
@@ -121,7 +127,7 @@ public nonisolated enum PhoneLookScript {
               /// `words`: a rule's text to its name. `known`: a color to what stands for it.
               const words = new Map(), known = new Map(), met = new Set();
               let fresh = [];
-              const clearDyes = () => { for (const all of [undressed, dyed, words, known, met, said]) { all.clear(); } fresh = []; };
+              const clearDyes = () => { for (const all of [undressed, dyed, words, known, met, said]) { all.clear(); } fresh = []; moving = new WeakMap(); };
               const wordFor = (kind, on, text) => {
                 const rule = on + '{' + text + '}';
                 let word = words.get(rule);
@@ -203,13 +209,32 @@ public nonisolated enum PhoneLookScript {
                 for (let node = el.firstChild; node; node = node.nextSibling) { if (node.nodeType === 3 && /\S/.test(node.data)) { return true; } }
                 return false;
               };
+              let moving = new WeakMap();
+              const MOVES = 'transform,translate,rotate,scale,opacity,top,right,bottom,left,width,height,max-width,max-height,min-height,margin,padding,visibility,clip-path,grid-template-rows,flex-grow,border-radius';
+              /// The word that leaves an element its fades, but for those of colors. The page's own can only be read before it has any of our words.
+              const motion = (el, style) => {
+                if (!moving.has(el)) { moving.set(el, el.hasAttribute(DYE) ? '' : motionIn(style)); }
+                return moving.get(el);
+              };
+              const motionIn = (style) => {
+                const own = style.transitionProperty;
+                if (own === 'none' || !/[1-9]/.test(style.transitionDuration)) { return ''; }
+                // (One for one, or the others would get its times.)
+                const kept = own === 'all' ? MOVES : own.split(', ').map((one) => (one === 'all' ? 'transform' : /color|background|shadow|border|outline|filter|fill|stroke/.test(one) ? '--none' : one)).join();
+                return /^[-,none]*$/.test(kept) ? '' : wordFor('t', '', 'transition-property:' + kept + '!important');
+              };
+              /// A cross or a menu's three lines, drawn with thin boxes: ink, not a ground.
+              const isLine = (style) => {
+                const w = parseFloat(style.width), h = parseFloat(style.height);
+                return Math.min(w, h) > 0 && Math.min(w, h) <= 5 && Math.max(w, h) <= 64;
+              };
               /// Its words for the sheet. `under`: something around it has another color for its words, which it may have from there.
               const dyes = (el, style, keep, under) => {
                 const all = [];
                 const paint = (style, on, writes, keep) => {
                   const color = undyed(style.color), ink = colorFor(color, 'ink', keep);
                   if (writes && (ink || under)) { all.push(wordFor('c', on, 'color:' + (ink || color) + '!important')); }
-                  const isInk = isMaskOf(style), kind = isInk ? 'ink' : 'ground', ground = undyed(style.backgroundColor), g = colorFor(ground, kind, keep);
+                  const isInk = isMaskOf(style) || isLine(style), kind = isInk ? 'ink' : 'ground', ground = undyed(style.backgroundColor), g = colorFor(ground, kind, keep);
                   if (!on && !isInk && isBar(el, style)) {
                     all.push(wordFor('b', on, barFor(g || ground, ground)));
                   } else if (g || (isInk && under && ground === color)) { all.push(wordFor('b', on, 'background-color:' + (g || ground) + '!important')); }
@@ -238,8 +263,9 @@ public nonisolated enum PhoneLookScript {
                   const style = getComputedStyle(el, part), content = style.content;
                   if (content === 'none' || content === 'normal') { continue; }
                   if (keep && (style.backgroundImage + content).includes('url(')) { all.push(wordFor('p', part, 'filter:' + back() + '!important')); continue; }
-                  paint(style, part, content !== '""', isMaskOf(style) ? keep : groundState(style.backgroundColor) ?? keep);
+                  paint(style, part, content !== '""', isMaskOf(style) || isLine(style) ? keep : groundState(style.backgroundColor) ?? keep);
                 }
+                if (all.length) { all.push(motion(el, style)); }
                 return all.filter(Boolean).join(' ');
               };
               /// The picture behind a whole page, in a block of its own. It stays as a faint pattern (`veil`): a filter there would move what the page pins to its edges.
@@ -317,9 +343,16 @@ public nonisolated enum PhoneLookScript {
               };
               /// What dims a page behind a dialog: dark in both looks. (Turned over it would be a fog.)
               const isShade = (el, style) => {
-                if (!/fixed|absolute/.test(style.position)) { return false; }
+                // (A frame laid over the page for a question can have it anywhere.)
+                if (window === top && !/fixed|absolute/.test(style.position)) { return false; }
                 const c = parse(style.backgroundColor);
                 return !!c && c.a > 0.15 && c.a < 0.95 && lightness(c) < 0.25 && el.offsetWidth >= innerWidth * 0.95 && el.offsetHeight >= innerHeight * 0.6;
+              };
+              /// A button in plain black on a white page, or the other way round: it is to stand out, so it turns with the page.
+              const isLoud = (el, style) => {
+                const c = parse(style.backgroundColor);
+                return !!c && c.a > 0.9 && chroma(c) < 0.1 && (target === 'dark' ? lightness(c) < 0.25 : lightness(c) > 0.92) &&
+                  el.offsetHeight <= 72 && el.offsetWidth < innerWidth && !!el.closest('button,a,[role=button],input') && !/fixed|sticky/.test(style.position);
               };
               const judge = (el, style, color, kept, ink) => {
                 if (isMask(el, style)) { return null; }
@@ -336,6 +369,7 @@ public nonisolated enum PhoneLookScript {
                   if (kept || isEmpty || ((isCovered(style) || hasPhoto(style)) && !isWallpaper(el, style))) { return 'picture'; }
                   if (isWallpaper(el, style)) { return null; }
                 }
+                if (!isRoot && ((!el.childElementCount && isLine(style)) || (!kept && isLoud(el, style)))) { return null; }
                 const keep = keeps(el, style, color, kept, ink);
                 return keep === kept ? null : keep ? 'keep' : 'turn';
               };
@@ -370,7 +404,8 @@ public nonisolated enum PhoneLookScript {
               };
               const bareNow = (el) => {
                 dyed.delete(el);
-                el.setAttribute(DYE, 'check');
+                // (What it moves right now goes on.)
+                el.setAttribute(DYE, ('check ' + (moving.get(el) || '')).trim());
                 undressed.add(el);
               };
               /// (A part of an svg: all of it.)
@@ -382,7 +417,11 @@ public nonisolated enum PhoneLookScript {
                 undressed.clear();
                 // A few, a button mostly: also those without a color of ours, or one that fades into another would be read halfway.
                 const all = el.getElementsByTagName('*');
-                if (all.length < 40) { for (const each of [el, ...all]) { if (!(each instanceof SVGElement && each.ownerSVGElement) && !SKIP.test(each.tagName)) { bareNow(each); } } }
+                if (all.length < 40) {
+                  const some = [el, ...all].filter((each) => !(each instanceof SVGElement && each.ownerSVGElement) && !SKIP.test(each.tagName));
+                  for (const each of some) { motion(each, getComputedStyle(each)); }
+                  some.forEach(bareNow);
+                }
                 return place(el);
               };
               const styled = new WeakMap(), NONE = ',,,,,,,';
