@@ -3,7 +3,7 @@
 //  Aere Agents
 //
 //  The sidebar, the page and the threads beside it, and the buttons that lie over them (docs/features/iphone-look.md, "Aere Agents"). On an
-//  iPhone the page is pushed aside by the sidebar. On an open iPhone Duo two of the three are beside each other. With iOS's strip at the
+//  iPhone the page is pushed aside by the sidebar. On an open iPhone Duo on its side two of the three are beside each other. With iOS's strip at the
 //  side the buttons are in there, below the clock.
 //
 
@@ -69,7 +69,7 @@ struct Shell: View {
                 TabPages(tab: app.tab)
                     .environment(\.rowButtons, buttons(ofPanel: false, on: plan.page.width, lead, acts))
                     .environment(\.barLift, hasTabs ? TabMarks.room : 0)
-                    .environment(\.barWidest, isWide ? 560 : Floating.widest)
+                    .environment(\.barWidest, width == .regular ? 560 : Floating.widest)
                     // To the edge of the screen, below iOS's strip too: pushed aside, away from that edge, iOS would take the strip's width off it a second time,
                     // and all of it be laid out anew on the way.
                     .frame(width: plan.page.width + (isWide ? 0 : space.safeAreaInsets.trailing))
@@ -113,22 +113,22 @@ struct Shell: View {
             .animation(Feel.page.moving(isCalm) ?? .fade, value: panel == nil)
             // Folded or opened.
             .animation(Feel.page.moving(isCalm), value: isWide)
+            .onChange(of: width == .regular && space.size.width >= Panes.leastWidth && !app.shown.links.isEmpty, initial: true) { _, isWide in
+                // The threads go to the other side, or over the page: made anew there. (Their search doesn't go along.)
+                let moves = app.isWide != isWide && app.path.contains(where: \.isThreads)
+                if moves {
+                    Keyboard.putAway()
+                    app.searchesThreads = false
+                }
+                // And at once: iOS's own way of bringing a page in stops half way when the screen changes its size in it.
+                var now = Transaction()
+                now.disablesAnimations = moves
+                withTransaction(now) { app.isWide = isWide }
+                app.isSideOut = false
+            }
         }
         // Seen in the bend of a half open phone.
         .background(Color.paper.ignoresSafeArea())
-        .onChange(of: width == .regular && !app.shown.links.isEmpty, initial: true) { _, isWide in
-            // The threads go to the other side, or over the page: made anew there. (Their search doesn't go along.)
-            let moves = app.isWide != isWide && app.path.contains(where: \.isThreads)
-            if moves {
-                Keyboard.putAway()
-                app.searchesThreads = false
-            }
-            // And at once: iOS's own way of bringing a page in stops half way when the screen changes its size in it.
-            var now = Transaction()
-            now.disablesAnimations = moves
-            withTransaction(now) { app.isWide = isWide }
-            app.isSideOut = false
-        }
         .onChange(of: app.shown.needs, initial: true) { app.deck.look(at: app.shown.needs) }
     }
 
