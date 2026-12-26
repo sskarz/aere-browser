@@ -32,6 +32,8 @@ public final class PhoneMacs {
     public init(file: URL?, world: PhoneWorld) {
         self.file = file
         self.world = world
+        // (What was opened or played last time goes now, not when something is opened again.)
+        _ = PhoneMedia.folder
         readFile()
     }
 
@@ -176,6 +178,7 @@ public final class PhoneMacs {
         link.onKeep = nil
         link.sleep()
         link.stopUploads()
+        link.media.forget()
         link.forgetAlerts()
         world.keys.remove(link.mac.keyName)
     }

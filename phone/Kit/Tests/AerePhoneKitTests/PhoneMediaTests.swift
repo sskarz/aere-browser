@@ -440,4 +440,28 @@ final class PhoneMediaTests: XCTestCase {
         XCTAssertEqual(PhoneBlock.read("**bold", isStreaming: true), [.paragraph("**bold**")])
         XCTAssertEqual(PhoneBlock.read("**bold"), [.paragraph("**bold")])
     }
+
+    func testWhatIsCopiedHasNoAddressOnlyTheChatKnows() {
+        XCTAssertEqual(PhoneText.shared("Here it is ![](<aere-media:3fa.png>)"), "Here it is")
+        XCTAssertEqual(PhoneText.shared("![A boat](data:image/png;base64,AAAA) and **more**"), "A boat and **more**")
+        XCTAssertEqual(PhoneText.shared("[![A boat](aere-media:1.png)](https://a.example/)"), "[A boat](https://a.example/)")
+        for text in ["![A boat](https://a.example/1.png)", "```\n![x](aere-media:1.png)\n```", "No picture", "![half", "![A boat](out/boat.png)"] { XCTAssertEqual(PhoneText.shared(text), text) }
+    }
+
+    @MainActor func testADeletedChatLeavesNothingOfItsPictures() async throws {
+        let mac = FakeMac(), sound = "aere-media:s.mp3"
+        mac[\.media] = [sound: here(.mp3, nil, nil, bytes: 4_000)]
+        mac[\.data] = [sound: Data(repeating: 1, count: 4_000)]
+        let link = await known(mac), name = PhoneMediaName(target: sound), one = link.media.item(name, in: chat)
+        one.look()
+        await wait("here") { one.state == .known(.here) }
+        let came = await one.whole(), file = try XCTUnwrap(came)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        link.media.forget(UUID())
+        XCTAssertTrue(link.media.item(name, in: chat) === one, "another chat was deleted")
+        let problem = await link.edit(chat, .delete)
+        XCTAssertNil(problem)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertFalse(link.media.item(name, in: chat) === one)
+    }
 }

@@ -87,8 +87,9 @@ private struct MediaTile: View {
     let name: PhoneMediaName
     let item: PhoneMediaItem
     let mac: String
-    /// As large as a pen mark in a line gets.
-    @ScaledMetric(relativeTo: .body) private var mark = 22.0
+    /// As large as a pen mark in a line gets. (Not with the largest letters: names and websites need the room.)
+    @ScaledMetric(relativeTo: .body) private var letters = 22.0
+    private var mark: CGFloat { min(letters, 34) }
     /// How far it is from what the person sees.
     nonisolated private enum Place { case seen, near, far }
     @State private var id = UUID()
@@ -190,14 +191,14 @@ private struct MediaTile: View {
             Group {
                 if place != .far, item.isWaiting || item.state == .looking { LoopMark(side: mark * 0.73) }
                 else if opens != nil { MediaWait(progress: item.progress, side: mark * 0.82) }
-                else { PenMark(icon, side: 19) }
+                else { PenMark(icon, side: 19).dynamicTypeSize(...DynamicTypeSize.accessibility1) }
             }
             .frame(width: mark)
             let lines = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 12))
             lines {
-                Text(verbatim: title.isEmpty ? kindName : title).strikethrough(known == .missing).lineLimit(textSize.isAccessibilitySize ? 2 : 1).frame(minWidth: 90, maxWidth: .infinity, alignment: .leading)
+                Text(verbatim: title.isEmpty ? kindName : title).strikethrough(known == .missing).lineLimit(textSize.isAccessibilitySize ? 2 : 1).minimumScaleFactor(textSize.isAccessibilitySize ? 0.6 : 1).frame(minWidth: 90, maxWidth: .infinity, alignment: .leading)
                 // Its own words in a place of their own: the agent's could say any website. (Its end counts most.)
-                if let host = known == .there ? "Only on \(mac)" : host { Text(verbatim: host).font(.small).soft().lineLimit(1).truncationMode(known == .there ? .tail : .head).layoutPriority(1) }
+                if let host = known == .there ? "Only on \(mac)" : host { Text(verbatim: host).font(.small).soft().lineLimit(1).truncationMode(known == .there ? .tail : .head).minimumScaleFactor(textSize.isAccessibilitySize ? 0.4 : 1).layoutPriority(1) }
             }
         }
         .foregroundStyle(known == .missing || known == .there ? Color.inkSoft : .ink)
@@ -221,9 +222,9 @@ private struct MediaTile: View {
     private var icon: PenIcon {
         switch known {
         case .offline: .reload
-        case .link: .open
-        case .missing: name.address == nil ? .picture : .open
-        default: item.cantPlay ? .open : item.kind == .picture ? .picture : item.kind == .audio ? .speaker : .play
+        case .link: .out
+        case .missing: name.address == nil ? .picture : .out
+        default: item.cantPlay ? .out : item.kind == .picture ? .picture : item.kind == .audio ? .speaker : .play
         }
     }
 

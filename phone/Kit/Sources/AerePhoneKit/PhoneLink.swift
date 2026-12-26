@@ -763,6 +763,7 @@ public final class PhoneLink: Identifiable {
             // Opened here before that Mac has started it: it comes by itself then.
             guard !outgoing.contains(where: { $0.startsChat == true && $0.chat == key }), unstarted[key.uuidString] == nil else { return }
             gone.insert(key)
+            media.forget(key)
         case .done(let id, let problem): finish(id, problem)
         case .alerts(let offer): take(offer)
         case .options(let new):
@@ -956,6 +957,7 @@ public final class PhoneLink: Identifiable {
             return problem
         }
         if what == .delete {
+            media.forget(chat)
             drafts[chat.uuidString] = nil
             if let written = draftFiles.removeValue(forKey: chat.uuidString) { files.remove(written) }
             letGo { $0.chat == chat }

@@ -370,7 +370,8 @@ extension AppModel {
 
     /// Of a message, or an answer.
     func acts(for text: String) -> [HoldAct] {
-        [HoldAct(name: "Copy", icon: .copy, ticks: true) { UIPasteboard.general.string = text }, HoldAct(name: "Share", icon: .share) { self.share(text) }]
+        let text = PhoneText.shared(text)
+        return [HoldAct(name: "Copy", icon: .copy, ticks: true) { UIPasteboard.general.string = text }, HoldAct(name: "Share", icon: .share) { self.share(text) }]
     }
 
     /// iOS's own sheet. (A `ShareLink` would go with the card it is in.)
