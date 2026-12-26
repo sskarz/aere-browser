@@ -154,15 +154,15 @@ still pointer is not that window, so the first gestures went to the page behind,
 - A scroll `.mayBegin` alone starts nothing (#1081). Events addressed to the panel go straight to its handlers, because the
   video under the pointer returns nil from `hitTest` (#1082).
 
-**Pointer, as in Arc.** Hidden at once when it enters the panel, when the panel appears under it, and on any gesture. A move
-shows it (not in the first 0.3 s after entering), and it hides again after 1.2 s without a move. A click shows it, and it stays shown while the
-button is held (#972: a drag sends no `mouseMoved`, so the dwell hid the pointer under the hand). Leaving, closing and the app
-losing focus always give it back. One Bool keeps hide and show balanced. `CGSSetConnectionProperty` (`SetsCursorInBackground`, guarded) lets it hide while
-another app is in front.
+**Pointer** (#2458). It stays while it hovers, while two fingers rest on the trackpad and through a click. It is hidden once two fingers
+have travelled 3 pt (`twoFingerMoveThreshold`; until then the panel stays too, and the travel is not lost), and comes back when the panel has
+settled in its corner. Dragging with the button never hides it. A click, leaving, closing and the app losing focus always give it back,
+and so does a mouse move from 0.3 s after the last two-finger one, should a gesture's end never come. One Bool keeps hide and show
+balanced. `CGSSetConnectionProperty` (`SetsCursorInBackground`, guarded) lets it hide while another app is in front.
 
-**Gesture mode** (#1080). While the pointer is hidden over the panel and no button is held, every frame change carries the pointer along
-inside the card (`CGWarpMouseCursorPosition`), so the rest of the gesture still reaches the panel. Without
-`CGAssociateMouseAndMouseCursorPosition(1)` after it, macOS freezes the mouse for about 0.25 s. A normal move or a click ends the mode.
+**Gesture mode** (#1080). While the pointer is hidden, every frame change carries it along inside the card
+(`CGWarpMouseCursorPosition`), so the rest of the gesture still reaches the panel. Without
+`CGAssociateMouseAndMouseCursorPosition(1)` after it, macOS freezes the mouse for about 0.25 s.
 
 ## Size, resize, layout
 
