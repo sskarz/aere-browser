@@ -623,8 +623,9 @@ case "scroll":
     Thread.sleep(forTimeInterval: 0.05)
     for _ in 0..<max(steps, 0) {
         checkFront()
-        CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -px, wheel2: 0, wheel3: 0)?
-            .post(tap: .cghidEventTap)
+        let wheel = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -px, wheel2: 0, wheel3: 0)
+        wheel?.flags = []       // else it carries the Command of the last tab key, and Ardia zooms the page
+        wheel?.post(tap: .cghidEventTap)
         Thread.sleep(forTimeInterval: ms / 1000)
     }
     emit(["ok": true])
