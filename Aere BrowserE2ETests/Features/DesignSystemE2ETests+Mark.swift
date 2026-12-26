@@ -1,6 +1,7 @@
 @testable import Aere_Browser
 import AppKit
 import Foundation
+import QuartzCore
 import XCTest
 
 /// M2: custom logo, app icon, Scribble theme, Space tinting and motion rules — verified in the real app
@@ -150,6 +151,66 @@ extension DesignSystemE2ETests {
         try await Task.sleep(for: .milliseconds(450))
         let b = try XCTUnwrap(driver.captureBitmap(for: still))
         XCTAssertEqual(driver.pixelDiffRatio(between: a, and: b), 0, "Reduce Motion should draw one static frame")
+    }
+
+    /// Behind another app the start page's mark finishes its drawing and stands still, with nothing ticking; in front it goes
+    /// on, for two rounds in all.
+    func heroRests() async throws {
+        let window = try await locateMainWindow()
+        let browser = try browser
+        let mark = try XCTUnwrap(driver.findView(identifier: "aere.heroMark", in: window) as? AereBrowserMarkView)
+        let drawing = await waitUntil { mark.hasDisplayLink }
+        XCTAssertTrue(drawing, "The start page's mark is alive")
+
+        let isAppActive = AereBrowserMarkView.isAppActive
+        defer { AereBrowserMarkView.isAppActive = isAppActive }
+        AereBrowserMarkView.isAppActive = { false }
+        // The cursor is on its way home, 0.6 s before the drawing stands finished.
+        mark.startTime = CACurrentMediaTime() - 7.8
+        NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+        XCTAssertFalse(mark.isResting)
+        XCTAssertTrue(mark.hasDisplayLink, "It finishes the drawing first")
+        let rests = await waitUntil { mark.isResting && !mark.hasDisplayLink }
+        XCTAssertTrue(rests, "It rests")
+        let first = try XCTUnwrap(driver.captureBitmap(for: mark))
+        try await Task.sleep(for: .milliseconds(900))
+        let second = try XCTUnwrap(driver.captureBitmap(for: mark))
+        XCTAssertEqual(driver.pixelDiffRatio(between: first, and: second), 0, "Nothing moves, the cursor doesn't blink")
+
+        AereBrowserMarkView.isAppActive = { true }
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        XCTAssertFalse(mark.isResting)
+        XCTAssertTrue(mark.hasDisplayLink, "It goes on at once")
+        let resumed = try XCTUnwrap(driver.captureBitmap(for: mark))
+        XCTAssertEqual(driver.pixelDiffRatio(between: second, and: resumed), 0, "From the finished drawing, without a jump")
+        let moves = await waitUntil { self.driver.captureBitmap(for: mark).map { self.driver.pixelDiffRatio(between: second, and: $0) > 0.005 } ?? false }
+        XCTAssertTrue(moves)
+
+        // Its rounds done, it rests in front too, also when another app comes and goes.
+        mark.startTime = CACurrentMediaTime() - AereBrowserMarkView.heroEnd + 0.3
+        XCTAssertFalse(mark.isResting)
+        let done = await waitUntil { mark.isResting && !mark.hasDisplayLink }
+        XCTAssertTrue(done, "It rests after its rounds")
+        let end = try XCTUnwrap(driver.captureBitmap(for: mark))
+        XCTAssertEqual(driver.pixelDiffRatio(between: second, and: end), 0, "On the finished drawing")
+        for active in [false, true] {
+            AereBrowserMarkView.isAppActive = { active }
+            NotificationCenter.default.post(name: active ? NSApplication.didBecomeActiveNotification : NSApplication.didResignActiveNotification, object: NSApp)
+            XCTAssertTrue(mark.isResting)
+            XCTAssertFalse(mark.hasDisplayLink)
+        }
+
+        // The next empty start page draws it again.
+        let tab = browser.openTab(url: fixtureURL("/page-a"))
+        let away = await waitUntil { mark.window == nil }
+        XCTAssertTrue(away)
+        // Left halfway through a round, faded out by now: it still comes back on the finished drawing, with both rounds to go.
+        mark.startTime = CACurrentMediaTime() - 10
+        try await Task.sleep(for: .milliseconds(400))
+        browser.closeTab(id: tab.id)
+        let again = await waitUntil { mark.window != nil && mark.hasDisplayLink }
+        XCTAssertTrue(again, "It draws again")
+        XCTAssertLessThan(CACurrentMediaTime() - mark.startTime, 6)
     }
 
     func markGeometryKeepsBrandRules() {
