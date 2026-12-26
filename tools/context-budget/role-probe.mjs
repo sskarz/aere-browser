@@ -186,11 +186,11 @@ export function installSkill(dir, skillText) {
   }
 }
 
-async function runClaude(dir, prompt, mcp, timeout, subagents) {
+async function runClaude(dir, prompt, mcp, timeout, allowed = '') {
   writeFileSync(join(dir, 'mcp.json'), JSON.stringify({ mcpServers: { aere: mcp } }));
   const args = ['-p', prompt, '--output-format', 'stream-json', '--verbose', '--strict-mcp-config', '--mcp-config', join(dir, 'mcp.json'),
-    '--setting-sources', 'project,local', '--permission-mode', 'acceptEdits', '--allowedTools', `Skill,ToolSearch,mcp__aere,Read,Glob,Grep${subagents ? ',Agent' : ''}`,
-    '--disallowedTools', `WebFetch,WebSearch${subagents ? '' : ',Task,Agent'}`];
+    '--setting-sources', 'project,local', '--permission-mode', 'acceptEdits', '--allowedTools', `Skill,ToolSearch,mcp__aere,Read,Glob,Grep${allowed}`,
+    '--disallowedTools', ['WebFetch', 'WebSearch', 'Task', 'Agent'].filter((name) => !allowed.includes(name)).join(',')];
   const child = spawn('claude', args, { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
   const out = { answer: '', tools: [] };
   lines(child, (e) => {
@@ -305,7 +305,7 @@ async function runACP(command, commandArgs, dir, prompt, mcp, timeout) {
 }
 
 const HARNESSES = {
-  claude: (d, p, m, t, subagents) => runClaude(d, p, m, t, subagents),
+  claude: (d, p, m, t, allowed) => runClaude(d, p, m, t, allowed),
   codex: (d, p, m, t) => runCodex(d, p, m, t),
   opencode: (d, p, m, t) => runACP('opencode', ['acp'], d, p, m, t),
   antigravity: (d, p, m, t) => runACP('agy', ['acp'], d, p, m, t),
@@ -342,6 +342,9 @@ const ACT_PROMPT = 'I want you to make a mockup for this feature (UI/UX) in the 
   + '### Plan\n1. Install v86, @xterm/xterm, @xterm/addon-fit; put the VM assets in public/vm/.\n'
   + '2. Create components/TerminalPlayground.tsx: top bar with status (Idle/Booting/Ready), Reset, Clear; quick-command chips.\n'
   + '3. Add it to App.tsx as a section with id="playground" and a Navbar link.\n4. Document it in README.md.';
+
+// (2026-12-26) Claude Code's own ways around a thread stay open: the role now names subagents, so a pass means it chose threads.
+const CLAUDE_ALSO = { act: ',Task,Agent', lookups: ',Task,Agent', sites: ',Task,Agent,WebFetch,WebSearch' };
 
 const LOOKUPS_PROMPT = 'Three quick questions about this code: how many projects does the home page show at most, how long does the '
   + 'menu animation take, and which address does the contact form send to?';
@@ -413,7 +416,7 @@ async function one(harness, kind, variant, timeout) {
     const mcp = { command: process.execPath, args: [self, '--stub', configPath] };
     const prompt = kind === 'see' ? SEE_PROMPT : kind === 'quote' ? QUOTE_PROMPT : { act: ACT_PROMPT, lookups: LOOKUPS_PROMPT, sites: SITES_PROMPT }[kind];
     const started = Date.now();
-    const result = await HARNESSES[harness](dir, prompt, mcp, timeout, kind === 'lookups' || kind === 'sites');
+    const result = await HARNESSES[harness](dir, prompt, mcp, timeout, CLAUDE_ALSO[kind]);
     const calls = existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
     const stubTools = calls.map((c) => c.tool);
     const words = [...new Set((result.answer.match(/\b[A-Z]{3,}(?:-[A-Z]{3,}){1,2}\b/g) ?? []))];

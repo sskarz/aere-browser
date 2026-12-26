@@ -182,7 +182,7 @@ enum ProjectMemoryTidy {
         } else if let at = tally.lastTidyAt {
             status.line = tally.last?.undone == true && tally.last?.at == at
                 ? "Tidied \(when(at)), then put back as it was."
-                : "Last tidied \(when(at))." + (tally.chats.count < minimumChats ? " " + nextLine(chats: tally.chats.count) : "")
+                : "Last tidied \(when(at))."
         }
         return status
     }
@@ -190,10 +190,6 @@ enum ProjectMemoryTidy {
     /// "Tidies itself in the background after a day and 5 chats (2 so far)." (Not "Tidied": it hasn't been yet.)
     private static func introLine(chats: Int) -> String {
         "Tidies itself in the background after \(trigger) (\(min(chats, minimumChats)) so far)."
-    }
-
-    private static func nextLine(chats: Int) -> String {
-        "Next after \(trigger) (\(min(chats, minimumChats)) so far)."
     }
 
     private static var trigger: String {
@@ -613,12 +609,15 @@ enum ProjectMemoryTidy {
     static func undoLast(_ project: UUID) async -> String? {
         guard current?.project != project else { return "Wait until the tidy finishes." }
         guard let snapshot = tallies[project]?.last?.snapshot else { return "There's no tidy to undo." }
+        let folder = tidyFolder(project)
+        // Taken before the set goes back: a save right after it counts as new.
+        let restored = await Task.detached(priority: .utility) {
+            ProjectMemoryTidyStore.fingerprint(of: ProjectMemoryTidyStore.snapshotsFolder(folder).appendingPathComponent(snapshot, isDirectory: true))
+        }.value
         let result = await restore(snapshot, in: project)
         if result == nil {
-            let folder = tidyFolder(project), memory = ProjectMemoryTool.folder(for: project)
             tallies[project] = await Task.detached(priority: .utility) {
-                let restored = ProjectMemoryTidyStore.fingerprint(of: memory)
-                return ProjectMemoryTidyStore.updateTally(in: folder) { tally in
+                ProjectMemoryTidyStore.updateTally(in: folder) { tally in
                     tally.last?.undone = true
                     tally.tidiedFingerprint = restored
                     // (Play-test) The next tidy waits for 5 new chats, and its prompt says what was undone.

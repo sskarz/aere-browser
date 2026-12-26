@@ -19,7 +19,7 @@ alone would, beyond Aere's tools themselves, and never breaks the harness's prom
 | Project memory index | one `memory view /memories` call per chat (a tool result) | ≤ 25 KB index + the note list | appended, never in a prompt |
 | Background memory tidy (its own hidden session) | at most once a day per busy project, once a week while nobody saves to its memory (2026-12-26), ≤ 15 minutes | only `memory`, `list_chats`, `search_chats` and a one-line role (no browser tools) | a session of its own: no other chat's cache is touched |
 | `aere-projects` skill description | every session of that agent on the Mac, in Aere or not | ≤ 320 characters | changes only when Aere updates |
-| `aere-projects` skill, whole | once in every coordinator and thread (the role tells them to open it) | ≤ 7,500 characters (`ProjectSkill.maxCharacters`; 6,862 on 2026-12-26, ≈ 1,700 tokens. It had grown from 6.9 KB to 13.8 KB in ten days while this line still said ≈ 1,500 tokens and nothing checked it) | the agent's own skill loading |
+| `aere-projects` skill, whole | once in every coordinator and thread (the role tells them to open it) | ≤ 7,500 characters (`ProjectSkill.maxCharacters`; 7,109 on 2026-12-26, ≈ 1,800 tokens. It had grown from 6.9 KB to 13.8 KB in ten days while this line still said ≈ 1,500 tokens and nothing checked it) | the agent's own skill loading |
 | Thread notes to the coordinator | one appended user turn per batch | six notes ≤ 800 tokens | appended at the end, never edits earlier text |
 | Messages between agents | appended user turns ("From thread t2 (an agent, not the person):") | the sender's words | appended |
 | Tool results (list_threads, read_thread …) | after the call, in the conversation | read_thread ≤ 12,000 characters | appended |
