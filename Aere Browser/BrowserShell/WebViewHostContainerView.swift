@@ -487,16 +487,17 @@ final class WebViewHostContainerView: NSView {
     /// Pushes that brought a borrowed view in (tests).
     private(set) var spacePreviewsBorrowed = 0
 
-    /// The start page for the push to an empty Space. `creating`: build it if it never was
-    /// (neighbour warming does, for an empty Space beside this one; a window that never goes near one never builds it).
-    func startPageForPush(creating: Bool) -> NSView? {
-        guard let page = creating ? primaryPane.makePlaceholderIfNeeded() : primaryPane.placeholder else { return nil }
+    /// The start page for the push to an empty Space, built if it never was: by neighbour warming, for an empty Space
+    /// beside this one, or by the slide itself when it comes first (landing would build it anyway, after a blank card).
+    /// A window that never goes near an empty Space never builds it.
+    func startPageForPush() -> NSView? {
+        guard let page = primaryPane.makePlaceholderIfNeeded() else { return nil }
         if page.superview == nil { return page }
         // (2026-12-17) Under a Sketchbook, a note or a chat the primary pane keeps it attached though nothing shows it:
         // it can come in with the push, and landing puts it back.
         if page.superview === primaryPane, hostedEasel != nil { return page }
         // The card shows it: another empty Space brings in the spare.
-        if creating, spareStartPage == nil { spareStartPage = makeStartPage?() }
+        if spareStartPage == nil { spareStartPage = makeStartPage?() }
         return spareStartPage
     }
 

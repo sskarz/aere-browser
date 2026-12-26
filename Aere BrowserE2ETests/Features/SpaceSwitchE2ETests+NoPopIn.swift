@@ -300,13 +300,17 @@ extension SpaceSwitchE2ETests {
         let second = try workspace.createSpace(name: "Empty", theme: .paper)
         browser.switchToSpace(first.id)
         XCTAssertTrue(workspace.todayItems(in: first).isEmpty)
-        browser.warmNeighboursNow()
+        // Nothing is warmed first: right after a launch the slide builds the second start page itself.
         let card = browser.rootView.container
         for (target, label) in [(second, "empty-to-empty"), (first, "empty-and-back")] {
             let left = try XCTUnwrap(heroMarks(in: card).first)
             assertNoPopIn(try await popInCheck(browser, window, to: target, label) {
                 browser.spaceSlide.advance(toFraction: 0.12)  // about half of the way: the slide starts fast
                 XCTAssertEqual(self.heroMarks(in: card).filter { !$0.visibleRect.isEmpty }.count, 2, "\(label): both start pages in the slide")
+                // Held there, the one that comes in waits on its finished drawing.
+                try? await self.quietPeriod(0.7)
+                let incoming = self.heroMarks(in: card).first { $0 !== left }
+                XCTAssertLessThan(incoming?.elapsed ?? 9, 0.5, "\(label): the drawing waits for the landing")
             }, label)
             let marks = heroMarks(in: card)
             XCTAssertEqual(marks.count, 1, "\(label): one start page after it")
