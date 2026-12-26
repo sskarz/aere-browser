@@ -111,11 +111,13 @@ public nonisolated enum PhoneLookScript {
                 all.clear();
               };
               const writeMarks = () => {
+                const bars = [...dyed.keys()].filter((el) => barred.has(el));
                 // (What the app knows of a header's color may be another one now.)
                 if (dyed.size && window === top) { window.aereCorner?.look?.(); }
                 writeRules();
                 write(marked, MARK);
                 write(dyed, DYE);
+                bars.forEach(heirsOf);
               };
               const writeRules = () => {
                 for (const rule of fresh) { for (const each of [sheet, markSheet]) { each.insertRule('@media screen{' + rule + '}', each.cssRules.length); } }
@@ -198,18 +200,32 @@ public nonisolated enum PhoneLookScript {
                 }
                 return rule;
               };
-              /// The color for the page's edges of something that has none of its own. It isn't drawn, or only under the words. `c`: what is drawn there.
+              /// The color for the page's edges of something that has none of its own. It is drawn only where a border would be, and there is none: nowhere.
+              /// `c`: what is drawn there.
               const edgeColor = (c) => 'background-color:' + ours([c.r, c.g, c.b].map((v) => soft() - slope() * v), 1, 'rgba(0, 0, 0, 0)') +
-                '!important;-webkit-background-clip:border-box,text!important;background-clip:border-box,text!important';
-              /// The color that a gradient ends in, if it is a single one that covers. (Bars that fade into the page.)
+                '!important;-webkit-background-clip:border-box,border-area!important;background-clip:border-box,border-area!important';
+              const canEdge = CSS.supports('background-clip', 'border-area');
+              const isEdgeless = (style) => canEdge && !/[1-9]/.test(style.borderWidth);
+              /// The color that a gradient ends in, if it is a single one that covers a thing without a ground of its own. (Bars that fade into the page.)
               const solidStop = (style) => {
                 const image = style.backgroundImage;
-                if (image.split('gradient(').length !== 2 || image.includes('url(')) { return null; }
+                if (image.split('gradient(').length !== 2 || image.includes('url(') || !/^(auto|cover|100% 100%)$/.test(style.backgroundSize)) { return null; }
+                if (parse(undyed(style.backgroundColor))?.a > 0.05) { return null; }
                 return (image.match(COLOR) || []).map(undyed).reverse().find((one) => read(one)?.a > 0.9) || null;
               };
-              /// Something clear that is pinned to the page: WebKit would look for a color in what is drawn there, without the filter.
-              const isClearBar = (el, style) => style.position === 'fixed' && style.backgroundImage === 'none' && !(parse(style.backgroundColor)?.a > 0.25) &&
-                el.offsetWidth >= innerWidth * 0.9 && el.getElementsByTagName('*').length < 80;
+              /// Something clear that is pinned to the page's lower edge: WebKit would look for a color in what is drawn there, without the filter.
+              const isClearBar = (el, style) => style.position === 'fixed' && isEdgeless(style) && style.backgroundImage === 'none' &&
+                !(parse(style.backgroundColor)?.a > 0.25) && el !== document.body && el.offsetWidth >= innerWidth * 0.9 && el.offsetHeight < innerHeight / 3 &&
+                el.getBoundingClientRect().bottom > innerHeight - 4;
+              /// Whether a clear one has got a ground since. (Our color hides it: off for a moment.)
+              const isFilled = (el) => {
+                if (!clearBars.has(el) || !el.hasAttribute(DYE)) { return false; }
+                const words = el.getAttribute(DYE);
+                el.removeAttribute(DYE);
+                const style = getComputedStyle(el), is = style.backgroundImage !== 'none' || parse(style.backgroundColor)?.a > 0.25;
+                el.setAttribute(DYE, words);
+                return is;
+              };
               /// The page's ground as it is drawn once it has its colors.
               const canvasDrawn = () => {
                 for (const el of [document.documentElement, document.body]) {
@@ -272,13 +288,21 @@ public nonisolated enum PhoneLookScript {
                 return Math.min(w, h) > 0 && Math.min(w, h) <= 5 && Math.max(w, h) <= 64;
               };
               /// Its words for the sheet. `under`: something around it has another color for its words, which it may have from there.
-              const barred = new WeakSet();
+              /// Bars whose color is only for WebKit; the clear ones; and what has `inherit` in one that has no color of its own.
+              const barred = new WeakSet(), flat = new WeakSet(), clearBars = new WeakSet(), heirs = new WeakSet();
+              const heirsOf = (el) => {
+                const color = getComputedStyle(el).backgroundColor;
+                if (!barred.has(el) || undyed(color) !== 'rgba(0, 0, 0, 0)') { return; }
+                for (const child of el.children) { if (!heirs.has(child) && getComputedStyle(child).backgroundColor === color) { heirs.add(child); queue.add(child); } }
+              };
               const isBareGround = (style) => style.backgroundImage === 'none' && !(parse(style.backgroundColor)?.a > 0);
               const dyes = (el, style, keep, under) => {
                 const all = [], up = el.parentElement;
                 barred.delete(el);
+                flat.delete(el);
+                clearBars.delete(el);
                 // (`inherit`: a bar's color is only for WebKit.)
-                const isFromBar = (ground) => barred.has(up) && undyed(getComputedStyle(up).backgroundColor) === ground;
+                const isFromBar = (ground) => barred.has(up) && (heirs.has(el) || parse(ground)?.a > 0) && undyed(getComputedStyle(up).backgroundColor) === ground;
                 const paint = (style, on, writes, keep) => {
                   const color = undyed(style.color), ink = colorFor(color, 'ink', keep);
                   if (writes && (ink || under)) { all.push(wordFor('c', on, 'color:' + (ink || color) + '!important')); }
@@ -286,9 +310,13 @@ public nonisolated enum PhoneLookScript {
                   if (!on && !isInk && isClearBar(el, style)) {
                     const page = canvasDrawn();
                     barred.add(el);
+                    clearBars.add(el);
+                    flat.add(el);
+                    floating.add(el);
                     all.push(wordFor('b', on, 'background-image:linear-gradient(' + (g || ground) + ',' + (g || ground) + '),none!important;' + edgeColor({ r: page[0], g: page[1], b: page[2] })));
                   } else if (!on && !isInk && isBar(el, style)) {
                     barred.add(el);
+                    flat.add(el);
                     all.push(wordFor('b', on, barFor(g || ground, ground)));
                   } else if (g || (isInk && under && ground === color) || (!on && isFromBar(ground))) { all.push(wordFor('b', on, 'background-color:' + (g || ground) + '!important')); }
                   if (/[1-9]/.test(style.borderWidth) && style.borderStyle !== 'none') {
@@ -297,7 +325,10 @@ public nonisolated enum PhoneLookScript {
                       all.push(wordFor('e', on, 'border-color:' + edges.map((edge) => colorFor(edge, 'edge', keep) || undyed(edge)).join(' ') + '!important'));
                     }
                   }
-                  const image = style.backgroundImage, behind = !on && !keep && isWallpaper(el, style) && (parse(style.backgroundColor)?.a ? parse(style.backgroundColor) : pageGround());
+                  // (`background: inherit`: what our layer in a bar is, too.)
+                  const isCopy = !on && flat.has(up) && style.backgroundImage !== 'none' && style.backgroundImage === getComputedStyle(up).backgroundImage;
+                  if (isCopy) { all.push(wordFor('g', on, 'background-image:none!important')); }
+                  const image = isCopy ? 'none' : style.backgroundImage, behind = !on && !keep && isWallpaper(el, style) && (parse(style.backgroundColor)?.a ? parse(style.backgroundColor) : pageGround());
                   if (behind) {
                     const own = written([behind.r, behind.g, behind.b].map((v) => Math.round(v * 255)), 1), drawn = read(colorFor(own, 'ground', false) || own);
                     const veil = 'rgba(' + [drawn.r, drawn.g, drawn.b].map((v) => Math.round(v * 255)).join(',') + ',.9)';
@@ -305,7 +336,7 @@ public nonisolated enum PhoneLookScript {
                   } else if (image.includes('gradient(') && !image.includes('url(')) {
                     const kind = /text/.test(style.webkitBackgroundClip) ? 'ink' : 'ground';
                     const text = image.replace(COLOR, (one) => colorFor(one, kind, keep) || undyed(one));
-                    const stop = !on && kind === 'ground' && isPinned(el) && el.offsetWidth >= innerWidth * 0.9 && solidStop(style);
+                    const stop = !on && kind === 'ground' && isPinned(el) && el.offsetWidth >= innerWidth * 0.9 && isEdgeless(style) && solidStop(style);
                     if (stop) {
                       barred.add(el);
                       all.push(wordFor('g', on, 'background-image:' + text + ',none!important;' + edgeColor(read(colorFor(stop, 'ground', keep) || stop))));
@@ -355,7 +386,9 @@ public nonisolated enum PhoneLookScript {
                     if (el.tagName === 'CANVAS') { mark(el, !kept && isGlow(el) ? 'bare' : null); }
                     if (el.tagName !== 'PICTURE') { continue; }
                   }
-                  const style = getComputedStyle(el), color = undyed(style.color);
+                  const style = getComputedStyle(el);
+                  endFades(el, style);
+                  const color = undyed(style.color);
                   if (style.position === 'fixed') { edges.observe(el); }
                   if (el instanceof SVGElement) {
                     const how = drawing(el, kept);
@@ -380,6 +413,11 @@ public nonisolated enum PhoneLookScript {
                 // (Those it had nothing to say about.)
                 for (const el of undressed) { dye(el, ''); }
                 undressed.clear();
+              };
+              /// Something seen for the first time while its colors fade (many sites do as they come in): they are at their end, or half a color would stay.
+              const endFades = (el, style) => {
+                if (dyeOf(el) || !/[1-9]/.test(style.transitionDuration)) { return; }
+                for (const one of el.getAnimations()) { if (/color/.test(one.transitionProperty || '')) { one.finish(); } }
               };
               /// Nothing in it has marks (any more).
               const bare = (el) => {
@@ -414,11 +452,13 @@ public nonisolated enum PhoneLookScript {
                 return !!c && c.a > 0.15 && c.a < 0.95 && lightness(c) < 0.25 && el.offsetWidth >= innerWidth * 0.95 && el.offsetHeight >= innerHeight * 0.6;
               };
               /// What makes a photo dark enough for the words on it.
+              /// (Its picture may still be on its way: looked at again once one is there.)
+              const late = (el) => { if (floating.size < 200) { floating.add(el); } return false; };
               const isPhotoShade = (el, style) => {
                 const image = style.backgroundImage;
                 if (style.position !== 'absolute' || el.childElementCount || !image.includes('gradient(') || image.includes('url(') || el.textContent.trim()) { return false; }
                 const all = (image.match(COLOR) || []).map((one) => read(undyed(one)));
-                return all.some((c) => c && c.a > 0.15) && all.every((c) => c && (c.a === 0 || lightness(c) < 0.25)) && overPicture(el, style);
+                return all.some((c) => c && c.a > 0.15) && all.every((c) => c && (c.a === 0 || lightness(c) < 0.25)) && (overPicture(el, style) || late(el));
               };
               /// A button in plain black on a white page, or the other way round: it is to stand out, so it turns with the page.
               const isLoud = (el, style) => {
@@ -515,7 +555,7 @@ public nonisolated enum PhoneLookScript {
                 if (isNew) { queue.add(el); return; }
                 if (el instanceof SVGElement || isInPicture(el)) { return; }
                 const [, kept, ink] = place(el), style = getComputedStyle(el);
-                if (markOf(el) !== judge(el, style, undyed(style.color), kept, ink)) { queue.add(el); }
+                if (isFilled(el) || markOf(el) !== judge(el, style, undyed(style.color), kept, ink)) { queue.add(el); }
               };
         """#,
         "judged": #"""
