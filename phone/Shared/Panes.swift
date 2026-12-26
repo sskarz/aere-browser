@@ -11,10 +11,10 @@ import SwiftUI
 import UIKit
 
 extension GeometryProxy {
-    /// The bend of a phone that is half open, where it runs from top to bottom.
+    /// The bend of a phone that is half open, where it runs from top to bottom. Beside another app it is at this one's edge: nothing to give way to.
     var upright: CGRect? {
         guard #available(iOS 27.1, *) else { return nil }
-        return reservedRegions(kind: .division).map(\.frame).first { $0.height > $0.width && $0.minX > 0 }
+        return reservedRegions(kind: .division).map(\.frame).first { $0.height > $0.width && $0.minX > 0 && $0.maxX < size.width - 1 }
     }
 }
 
@@ -49,8 +49,8 @@ nonisolated private extension GeometryProxy {
         let frames = reservedRegions(kind: .occlusion).map(\.frame).filter { $0.minY < 4 }
         guard let first = frames.first else { return nil }
         let all = frames.reduce(first) { $0.union($1) }, isLeading = all.minX < 4
-        // In the middle, as on other iPhones: that is no corner.
-        guard isLeading || all.maxX > size.width - 4, all.width < size.width / 2 else { return nil }
+        // In the middle, as on other iPhones: that is no corner. Nor is the clock's whole row: while an iPhone turns, iOS still names it as it was upright, on a screen that is wide already.
+        guard isLeading || all.maxX > size.width - 4, max(all.width, all.height) < min(size.width, size.height) / 2 else { return nil }
         return ClockCorner(size: CGSize(width: isLeading ? all.maxX : size.width - all.minX, height: all.maxY), isLeading: isLeading)
     }
 

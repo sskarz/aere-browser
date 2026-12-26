@@ -15,7 +15,7 @@
 //  - the web view (`ArtifactWebView.configuration`) has a non-persistent data store and no bridge the page can reach,
 //    refuses navigation, popups and downloads, and gives no camera, microphone or location. A CSP doesn't cover WebRTC,
 //    preconnect or WebTransport (tried 2026-12-14: both of the first reached a local server), so those WebKit features
-//    are off.
+//    are off. Content rules (`siteRules`) keep every site but the CDNs away once more, also where neither has a say.
 //  - docs, diagrams and images are shown by Aere's own HTML (`ArtifactRender`), served here under dot names.
 //
 
@@ -31,6 +31,14 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
         + "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net aere-artifact://kit; "
         + "font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' data: blob:; "
         + "connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'"
+
+    /// The CSP's sites again as WebKit's content rules: everything else is blocked.
+    nonisolated static let siteRules: String = {
+        let open = ["cdn.jsdelivr.net", "unpkg.com", "cdnjs.cloudflare.com", "fonts.googleapis.com", "fonts.gstatic.com"]
+        let rules = ["^https?:", "^wss?:"].map { ["trigger": ["url-filter": $0], "action": ["type": "block"]] }
+            + open.map { ["trigger": ["url-filter": "^https://" + $0.replacingOccurrences(of: ".", with: "\\.") + "/"], "action": ["type": "ignore-previous-rules"]] }
+        return (try? JSONEncoder().encode(rules)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
+    }()
 
     let artifactID: UUID
     let version: Int
@@ -264,6 +272,28 @@ enum ArtifactWebView {
         configuration.allowsAirPlayForMediaPlayback = false
         shutOffSideChannels(configuration)
         return configuration
+    }
+
+    private static var rules: WKContentRuleList?
+
+    /// Loads `url` once `ArtifactSchemeHandler.siteRules` are on `view`. (If they can't be made, on a full disk, it shows with the
+    /// CSP and the switches alone, and the next load tries again. Nothing in a page can bring that about.)
+    static func load(_ url: URL, in view: WKWebView) {
+        func go(_ view: WKWebView) {
+            // (One that was let go meanwhile stays empty.)
+            guard view.navigationDelegate != nil else { return }
+            if let rules { view.configuration.userContentController.add(rules) }
+            view.load(URLRequest(url: url))
+        }
+        guard rules == nil else { return go(view) }
+        Task { @MainActor [weak view] in
+            let root = AereAppController.shared.launchOptions.isolatedStorageRoot.appendingPathComponent("ArtifactRules", isDirectory: true)
+            try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            if let made = try? await WKContentRuleListStore(url: root)?.compileContentRuleList(forIdentifier: "aere-artifacts", encodedContentRuleList: ArtifactSchemeHandler.siteRules) {
+                rules = made
+            }
+            if let view { go(view) }
+        }
     }
 
     /// WebKit features that reach the network without asking the CSP.

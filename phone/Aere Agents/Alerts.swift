@@ -26,6 +26,16 @@ final class Alerts: NSObject {
         case problem(String)
     }
 
+    /// A released app talks to iCloud's Production side, which doesn't know alerts yet (docs/features/iphone-app.md, "Alerts",
+    /// "Before a release"). Until it does, only Debug builds offer them: turning them on would fail each time.
+    static let areOut: Bool = {
+        #if DEBUG
+        true
+        #else
+        false
+        #endif
+    }()
+
     private var center: UNUserNotificationCenter { .current() }
     private var database: CKDatabase { CKContainer(identifier: RemoteAlertAccount.container).privateCloudDatabase }
 

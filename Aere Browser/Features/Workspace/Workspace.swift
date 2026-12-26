@@ -2409,6 +2409,7 @@ final class Workspace {
         if !isIncognito { WebAppCenter.shared.profileWasDeleted(id) }  // (Apps 2026-12-10) its web apps' icons and launchers
         if !isIncognito { ReadingList.profileWasDeleted(id) }  // (#1402) its Reading List saved copies, even when unused this launch
         if !isIncognito { AereArtifacts.profileWasDeleted(id) }  // (Agent experience PR C) its artifacts, files included
+        if !isIncognito { ChatMemory.profileWasDeleted(id) }  // what its chats outside projects remember
         engine.downloads.profileWasDeleted(id)  // (Separate profiles) its entries leave the Downloads list
         // (M12e) Its site settings (notification permissions included) go from memory as the store cascades them,
         // and its delivered notifications are removed from Notification Center.
@@ -2490,28 +2491,7 @@ final class Workspace {
     // MARK: History and browsing data (M12a)
 
     /// How far back "Clear Browsing Data" goes.
-    enum ClearRange: String, CaseIterable, Sendable {
-        case lastHour, today, todayAndYesterday, all
-
-        var title: String {
-            switch self {
-            case .lastHour: "Last Hour"
-            case .today: "Today"
-            case .todayAndYesterday: "Today and Yesterday"
-            case .all: "All History"
-            }
-        }
-
-        /// The earliest moment cleared (nil: everything).
-        func since(now: Date = Date(), calendar: Calendar = .current) -> Date? {
-            switch self {
-            case .lastHour: now.addingTimeInterval(-3600)
-            case .today: calendar.startOfDay(for: now)
-            case .todayAndYesterday: calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: now))
-            case .all: nil
-            }
-        }
-    }
+    typealias ClearRange = BrowsingDataRange
 
     /// The profile's history for the History card, newest first (incognito keeps none).
     func historyEntries(profileID: UUID, text: String = "", limit: Int = 200) async -> [HistoryHit] {

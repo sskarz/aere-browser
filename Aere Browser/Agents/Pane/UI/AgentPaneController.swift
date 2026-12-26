@@ -531,6 +531,7 @@ final class AgentPaneController {
         }
         let pane = view ?? makeView()
         view = pane
+        shownProfileID = browser.currentSpace.profileID
         AgentPaneButton.noteOpened()
         startObserving()
         if !asDesk { openedBeside = (browser.currentSpaceID, DeskChat(chat: chat)) }
@@ -2157,6 +2158,9 @@ final class AgentPaneController {
     func projectContextChanged() {
         guard view != nil else { return }
         refreshWorkplace()
+        let profile = browser?.currentSpace.profileID, isOtherProfile = profile != shownProfileID
+        shownProfileID = profile
+        if isOtherProfile { refreshRecent() }
         // (Agents redesign PR 2) A new chat box started for another Space starts again for this one (a project's thread,
         // or an ordinary chat).
         if let chat, chat.isDisposableWhenEmpty, chat.projectSpaceID != currentProjectSpaceID {
@@ -2167,7 +2171,22 @@ final class AgentPaneController {
             } else {
                 restartNewChat()
             }
+        } else if isOtherProfile, let chat, chat.isNewChat, chat.projectSpaceID == nil, chat.profileID != profile {
+            // (2026-12-25) For another profile's too, as it was set: it would go on with that one's sign-ins and memory.
+            restartNewChatAsSet()
         }
+    }
+
+    /// The new chat box starts again with the model, mode and thinking picked in it, and takes the keyboard only if it had it.
+    private func restartNewChatAsSet() {
+        guard let chat else { return }
+        let picks = chat.shownPicks, mode = chat.modeOfFirstMessage
+        leavesKeyboard = !hasFocus
+        defer { leavesKeyboard = false }
+        restartNewChat()
+        guard let next = self.chat, next !== chat else { return }
+        next.carryPicks(picks)
+        if let mode { next.mustStart(in: mode) }
     }
 
     var workplacePickerIsChecking: Bool { nextWorkplace.folder != nil && nextFolderKind == nil }
@@ -2201,20 +2220,48 @@ final class AgentPaneController {
     private var folderQuery = ""
     private var foundFolders: [URL] = []
     private var foundNoFolder = false
+    /// The folders of this profile's projects and earlier chats, read once for a menu's search.
+    private var seenFolders: [URL]?
+    /// The number a found folder's row keeps while the menu is open: the arrow keys' choice stays on it when more are found.
+    private var foundNumbers: [String: Int] = [:]
     private let folderFinder = AgentFolderFinder()
 
     private func searchFolders(_ words: String) {
         folderQuery = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        let seen = seenFolders ?? foldersSeen(), home = NSHomeDirectory(), words = folderQuery
+        seenFolders = seen
+        let known = AgentFolderFinder.known(seen, for: words, home: home)
+        func best(with others: [URL]) -> [URL] {
+            guard !known.isEmpty else { return others }
+            return AgentFolderFinder.joined(known, others.map(\.standardizedFileURL.path), for: words, home: home)
+                .map { URL(fileURLWithPath: $0, isDirectory: true) }
+        }
         // Until the answer comes, only what still fits: Return picks the first row.
-        foundFolders.removeAll { !$0.lastPathComponent.localizedStandardContains(folderQuery) }
+        foundFolders = best(with: foundFolders.filter { $0.lastPathComponent.localizedStandardContains(words) })
         foundNoFolder = false
-        folderFinder.find(folderQuery) { [weak self] found in
+        folderFinder.find(words) { [weak self] found in
             guard let self, self.openMenuName == "workIn" else { return }
-            self.foundFolders = found
-            self.foundNoFolder = found.isEmpty && self.folderQuery.count > 1
+            let chosen = self.view?.popUpMenu?.keyedID.flatMap { self.folderRows[$0] }
+            self.foundFolders = best(with: found)
+            if let chosen, !self.foundFolders.contains(chosen) { self.foundFolders.append(chosen) }
+            self.foundNoFolder = self.foundFolders.isEmpty && words.count > 1
             self.reopenMenu("workIn")
+            if let menu = self.view?.popUpMenu, let id = menu.keyedID, menu.row(id)?.isKeyed == false { menu.setKeyed(id) }
         }
         reopenMenu("workIn")
+    }
+
+    /// Of this profile only, as its chats and projects are; a chat in an own copy counts for the folder the copy is of.
+    private func foldersSeen() -> [URL] {
+        guard let profile = chat?.profileID ?? browser?.currentSpace.profileID else { return [] }
+        // (Most chats have a folder of their own, or share one: each is looked up once.)
+        let gone = AgentChatRemoval.gone
+        let places = Set(AgentPaneRecentChats.load().filter {
+            $0.profileID == profile && $0.spaceID == nil && !gone.contains(.init(kind: $0.kind, id: $0.sessionID))
+        }.compactMap(\.cwd))
+        let chats = places.map { URL(fileURLWithPath: $0, isDirectory: true) }.filter { !AgentChatFolders.isOurs($0) }
+            .map { AgentWorkplaceMemory.project(ofCopy: $0) ?? $0 }
+        return AgentWorkplaceMemory.recentFolders + AereProjects.list(profileID: profile).flatMap { $0.folders.map(\.url) } + chats
     }
 
     /// Where a new chat works: "No folder", the folders used last (with words typed: every folder with that name), a panel.
@@ -2226,11 +2273,17 @@ final class AgentPaneController {
         var folders = recents.enumerated().map { (id: "aere.agentPane.workIn.recent.\($0.offset)", url: $0.element) }
         if isSearching {
             folders = folders.filter { $0.url.lastPathComponent.localizedStandardContains(folderQuery) }
-            let known = Set(folders.map { $0.url.standardizedFileURL.path })
-            folders += foundFolders.filter { !known.contains($0.standardizedFileURL.path) }.enumerated()
-                .map { (id: "aere.agentPane.workIn.found.\($0.offset)", url: $0.element) }
+            let known = Set(folders.map(\.url.standardizedFileURL.path).flatMap { [$0, AgentFolderFinder.real($0, home: NSHomeDirectory())] })
+            for folder in foundFolders where !known.contains(folder.standardizedFileURL.path) {
+                let number = foundNumbers[folder.path] ?? foundNumbers.count
+                foundNumbers[folder.path] = number
+                folders.append((id: "aere.agentPane.workIn.found.\(number)", url: folder))
+            }
             // ("Open a Folder…" stays in sight under them.)
+            let more = folders.dropFirst(AgentFolderFinder.maxFound)
             folders = Array(folders.prefix(AgentFolderFinder.maxFound))
+            // (The one the arrow keys are on stays when nearer ones are found.)
+            if let keyed = view?.popUpMenu?.keyedID, let chosen = more.first(where: { $0.id == keyed }) { folders[folders.count - 1] = chosen }
         }
         var items: [AgentPaneMenuItem] = []
         if !isSearching {
@@ -2960,7 +3013,7 @@ final class AgentPaneController {
         guard let pane = view, chat != nil else { return }
         let items: [AgentPaneMenuItem]
         let anchor: NSView
-        if name == "workIn", openMenuName != name { folderQuery = ""; foundFolders = []; foundNoFolder = false }
+        if name == "workIn", openMenuName != name { folderQuery = ""; foundFolders = []; foundNoFolder = false; seenFolders = nil; foundNumbers = [:] }
         switch name {
         case "agent": items = agentMenuItems(); anchor = pane.composerCard.agentButton
         case "workIn": items = workInMenuItems(); anchor = pane.folderLine.folderButton
@@ -3009,6 +3062,7 @@ final class AgentPaneController {
     }
 
     static let projectModelID = "aere.agentPane.option.projectModel"
+    static let updateForModelsID = "aere.agentPane.model.update"
 
     private func modelMenuItems() -> [AgentPaneMenuItem] {
         menuChoices = [:]
@@ -3018,6 +3072,12 @@ final class AgentPaneController {
             return [.heading("Model"), .note("\(name) lists its models once it has started. Until then it uses its default.")]
         }
         var items: [AgentPaneMenuItem] = [.heading(option.name.isEmpty ? "Model" : option.name)]
+        // A new model may need a newer version of the agent. On top: a long list hides its end.
+        if let chat, let note = Self.updateNote(chat) {
+            items.append(.note(note))
+        } else if let chat, AgentPaneServices.launcher?.hasOwnProgram(chat.choice.kind) == true {
+            items.append(AgentPaneMenuItem(kind: .action, id: Self.updateForModelsID, title: "Update \(chat.choice.displayName)"))
+        }
         var group: String?
         for (index, choice) in option.choices.enumerated() {
             if let g = choice.group, g != group { items.append(.heading(g)); group = g }
@@ -3036,6 +3096,28 @@ final class AgentPaneController {
                            : chat?.isCoordinator == true ? "Your pick is kept for this project's coordinator (Context ▸ Models)."
                            : "Only for this thread. The project's threads: Context ▸ Models."))
         return items
+    }
+
+    /// The agent's own updater, from the model menu. A new chat starts again with what it lists now; one that has begun keeps its agent.
+    private func updateAgentForModels() {
+        guard let chat, let update = AgentUpdates.start(chat.choice.kind, name: chat.choice.displayName) else { return }
+        reopenMenu("model")
+        Task { @MainActor [weak self, weak chat] in
+            do {
+                let line = try await update.value
+                chat?.agentUpdateNote = "\(line)\(line.last?.isPunctuation == true ? "" : ".") New chats use it."
+                // The thread pane shows chats of the page's, which alone starts them.
+                if let self, let chat, chat === self.chat, !self.isThreadPane, chat.isNewChat || chat.isNewCoordinatorBox {
+                    let showsMenu = self.openMenuName == "model"
+                    self.restartNewChatAsSet()
+                    if self.chat !== chat { self.chat?.agentUpdateNote = line }
+                    if showsMenu { self.reopenMenu("model") }
+                }
+            } catch {
+                chat?.appendAereNotice("Aere couldn't update \(chat?.choice.displayName ?? "the agent"). \(error.localizedDescription)")
+            }
+            if self?.openMenuName == "model" { self?.reopenMenu("model") }
+        }
     }
 
     // MARK: The agent chip (Agents redesign PR 2)
@@ -3103,6 +3185,8 @@ final class AgentPaneController {
     /// An agent was picked in the agent menu: before the first message the new chat starts again with it; after, the
     /// chat continues in a new chat with it.
     func agentPicked(_ kind: AgentPaneAgentKind) {
+        // Its own agent again: a switch that waits doesn't go on.
+        if kind == chat?.choice.kind { switchWait?.cancel() }
         guard let chat, kind != chat.choice.kind,
               let choice = readyChoices.first(where: { $0.kind == kind })
                 ?? (host?.knownChoices ?? knownChoices).first(where: { $0.kind == kind && $0.isAvailable })
@@ -3179,59 +3263,92 @@ final class AgentPaneController {
 
     /// Chats continued with another agent (tests).
     private(set) var agentSwitches = 0
+    /// An agent was picked while the chat was still being opened: the switch goes on once it is. The latest pick counts.
+    private(set) var switchWait: Task<Void, Never>?
+
+    /// Where a chat works that goes on from `chat` with another agent. `chat` rests when the two share a copy.
+    static func placeToGoOn(from chat: AgentPaneChat) async -> AgentChatWorkplace {
+        let source = chat.workplace
+        var place: AgentChatWorkplace = .none
+        if let folder = source.workingFolder, AgentWorkplaceMemory.isFolder(folder.path),
+           !AgentChatResumeFolder.isAereChatFolder(folder.standardizedFileURL) {
+            place = .sameFolder(folder)
+        }
+        // (PR 2 review) From an own copy: a copy of its own, started from the earlier chat's branch, so the two
+        // never edit the same files. Changes not committed yet can't be carried over: then the two share the copy
+        // and the earlier chat rests (the last of them to end cleans the copy up).
+        // (Nightly review B6) A workbench is shared as it is, so the earlier chat rests (as with a shared copy).
+        if source.mode == .workbench, source.workbench != nil {
+            place = source
+            chat.rest()
+        }
+        if source.mode == .ownCopy, let project = source.folder, let branch = source.branch, source.copy != nil {
+            let state = await AgentWorktrees.state(of: source)
+            if state.exists, !state.hasUncommittedChanges {
+                place = .ownCopy(of: project)
+                place.copyStartPoint = branch
+            } else {
+                place = source
+                chat.rest()
+            }
+        }
+        return place
+    }
 
     /// (Agents redesign PR 2) "Switch agent": a new chat with `choice`, in the same folder, whose first message is a
     /// short summary of `chat` (Hand to's note: what it was asked, where it works, where it got to), shown in the
     /// transcript as Aere's message. Nothing is added to how the agent runs. The old chat stays in the strip.
     func switchAgent(of chat: AgentPaneChat, to choice: AgentPaneAgentChoice) {
+        switchWait?.cancel()
+        switchWait = nil
+        guard chat.isBeingReopened else { return goOn(from: chat, with: choice) }
+        // (Mini, 2026-12-25) Its agent still brings back what was said: without it there is nothing to pass on.
+        switchWait = Task { [weak self, weak chat] in
+            let end = Date().addingTimeInterval(30)
+            while let chat, chat.isBeingReopened, Date() < end {
+                do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+            }
+            // The person went elsewhere meanwhile: no sheet over what they do now.
+            guard let self, let chat, !Task.isCancelled, chat.phase != .closed, self.chat === chat else { return }
+            self.switchWait = nil
+            guard !chat.isBeingReopened else {
+                self.browser?.rootView.pageNotice.show("That chat is still being opened. Try again in a moment.", kind: .problem)
+                return
+            }
+            self.goOn(from: chat, with: choice)
+        }
+    }
+
+    private func goOn(from chat: AgentPaneChat, with choice: AgentPaneAgentChoice) {
         guard let browser else { return }
         // The transcript puts "From " in front of `from` itself (it read "From From your chat with …").
-        let from = "your chat with \(chat.choice.displayName)"
+        let from = EarlierChats.switchSource + chat.choice.displayName
         // (PR 2 review) As Hand to: the note can be edited first, and the first time it says where the note goes.
         let told = chat.projectSpaceID.map { ProjectSpaces.hasToldAboutHandOff($0) }
             ?? AereSettings.shared.defaults.bool(forKey: Self.toldAboutSwitchKey)
-        let privacy = told ? nil : "The note goes to \(choice.displayName), and so to its provider, like anything you send it."
+        // Nothing of the chat goes along then, so nothing is told yet.
+        let isEmpty = chat.isUnread && !EarlierChats.hasWords(chat.projectKey), unreadBy = chat.isUnread ? chat.choice.displayName : nil
+        let privacy = told || isEmpty ? nil : BrowserWindowController.handOffPrivacyLine(choice)
         Self.lastSwitchPrivacyLine = privacy
         Task { [weak self] in
             guard let note = await browser.askForHandOffNote(BrowserWindowController.handOffNote(for: chat), to: choice,
-                                                             privacy: privacy, switching: true),
+                                                             privacy: privacy, switching: true, unreadBy: unreadBy),
                   let self, !browser.isClosingWindow else { return }
             if let spaceID = chat.projectSpaceID {
                 ProjectSpaces.noteToldAboutHandOff(spaceID)
-            } else {
+            } else if !isEmpty {
                 AereSettings.shared.defaults.set(true, forKey: Self.toldAboutSwitchKey)
             }
-            let source = chat.workplace
-            var place: AgentChatWorkplace = .none
-            if let folder = source.workingFolder, AgentWorkplaceMemory.isFolder(folder.path),
-               !AgentChatResumeFolder.isAereChatFolder(folder.standardizedFileURL) {
-                place = .sameFolder(folder)
-            }
-            // (PR 2 review) From an own copy: a copy of its own, started from the earlier chat's branch, so the two
-            // never edit the same files. Changes not committed yet can't be carried over: then the two share the copy
-            // and the earlier chat rests (the last of them to end cleans the copy up).
-            // (Nightly review B6) A workbench is shared as it is, so the earlier chat rests (as with a shared copy).
-            if source.mode == .workbench, source.workbench != nil {
-                place = source
-                chat.rest()
-            }
-            if source.mode == .ownCopy, let project = source.folder, let branch = source.branch, source.copy != nil {
-                let state = await AgentWorktrees.state(of: source)
-                if state.exists, !state.hasUncommittedChanges {
-                    place = .ownCopy(of: project)
-                    place.copyStartPoint = branch
-                } else {
-                    place = source
-                    chat.rest()
-                }
-            }
+            let place = await Self.placeToGoOn(from: chat)
             self.agentSwitches += 1
             if chat.isCoordinator, let spaceID = chat.projectSpaceID {
                 // (PR 4) One coordinator per project: the new agent carries on with the chat so far shown and the note
                 // as its first message; the earlier coordinator ends.
                 let earlier = ProjectChatStore.stored(chat.entries)
+                let said = ProjectChatStore.stored(chat.entriesToSave, limit: AgentPaneChat.maxEntries), title = ProjectSpaces.title(of: chat)
                 let oldKey = chat.projectKey
                 let afar = chat.takeWaitingFromAfar()
+                let files = chat.attachments.handOverPending()  // (closing removes its folder)
                 self.closeChat(chat, ask: false, reselect: false)  // (its record is saved with its session)
                 let sessions = ProjectChatStore.record(oldKey)?.allSessions ?? []
                 AereProjects.edit(spaceID) { $0.coordinator = choice.kind }
@@ -3240,16 +3357,20 @@ final class AgentPaneController {
                 // (Review) The earlier chat's record goes only once the new one is there (else the project page
                 // carries it on from a summary next time).
                 if let next {
+                    EarlierChats.carry(said, key: oldKey, kind: chat.choice.kind, title: title, isInProject: true, to: next.projectKey)
+                    EarlierChats.drop(oldKey)
                     next.restoredEntries = ProjectChatStore.kinds(earlier)
                     next.earlierSessions = sessions
                     _ = next.takeFromAfar(afar, afterNote: true)
                     ProjectChatStore.remove(oldKey)
                     AgentPaneMediaDesk.move(from: oldKey, to: next.projectKey)
-                }
+                    if let files { next.attachments.adopt(files) }
+                    self.refreshChips()
+                } else { files?.discard() }
                 return
             }
-            // (2026-12-22) The conversation goes on in the new chat, and so does what was typed for it.
-            let typed = self.takeDraft(of: chat)
+            // (2026-12-22) The conversation goes on in the new chat, and so does what was typed for it, with its files.
+            let typed = self.takeDraft(of: chat), files = chat.attachments.handOverPending()
             let next: AgentPaneChat?
             if let spaceID = chat.projectSpaceID {
                 // (Review) The thread is still the one its starter made: who started it carries over.
@@ -3259,7 +3380,12 @@ final class AgentPaneController {
             } else {
                 next = self.startChat(choice, workplace: place, firstMessage: (note, from), profileID: chat.profileID)
             }
+            if let next { EarlierChats.carry(from: chat, to: next) }
             if let typed { self.giveDraft(typed, to: next ?? chat) }
+            if let files {
+                (next ?? chat).attachments.adopt(files)
+                self.refreshChips()
+            }
         }
     }
 
@@ -3349,6 +3475,8 @@ final class AgentPaneController {
            !AgentChatResumeFolder.isAereChatFolder(folder.standardizedFileURL) {
             place = failed.workplace.mode == .ownCopy ? failed.workplace.folder.map { .ownCopy(of: $0) } ?? .sameFolder(folder)
                 : .sameFolder(folder)
+            // (iPhone) A new copy begins where that one did.
+            if place.mode == .ownCopy { place.copyStartPoint = failed.workplace.copyStartPoint }
         }
         retries += 1
         // The files move out before the chat closes (closing removes its folder).
@@ -3397,7 +3525,10 @@ final class AgentPaneController {
             next = startChat(choice, model: failed.model, resume: resume, workplace: resume == nil ? place : nil, shows: shows,
                              profileID: failed.profileID)
             // Another device goes on showing it under the same key. If its session can't be loaded, that may stay the key of the earlier one.
-            if resume == nil { next?.keepGivenKey(key) } else {
+            if resume == nil {
+                next?.keepGivenKey(key)
+                next?.keepName(of: failed)
+            } else {
                 next?.savedKey = key
                 next?.keepsSavedKey = true
             }
@@ -3417,13 +3548,14 @@ final class AgentPaneController {
         if failed.projectSpaceID != nil { next.setPickedModel(failed.pickedModel) }
         next.carryPicks(picks)
         if let mode { next.mustStart(in: mode) }
+        next.openingNote = failed.openingNote
         if let files { next.attachments.adopt(files) }
         return next
     }
     /// Try again presses (tests).
     private(set) var retries = 0
 
-    static let toldAboutSwitchKey = "aere.agentPane.toldAboutSwitch"
+    static let toldAboutSwitchKey = "aere.agentPane.toldAboutSwitch.wholeChat"
     /// The provider line the last switch sheet showed (tests).
     private(set) static var lastSwitchPrivacyLine: String?
 
@@ -3447,6 +3579,14 @@ final class AgentPaneController {
 
     // MARK: Recent (Agents redesign PR 2)
 
+    /// The profile the pane was last on screen with.
+    private var shownProfileID: UUID?
+
+    /// The window's Space was deleted (another one shows), or belongs to another profile now.
+    func followProfile() {
+        if view != nil, browser?.currentSpace.profileID != shownProfileID { projectContextChanged() }
+    }
+
     /// (Managing things) A chat was renamed or deleted: the lists on screen follow.
     func chatListChanged() {
         refreshRecent()
@@ -3456,11 +3596,13 @@ final class AgentPaneController {
 
     /// "Recent" under the new chat box: this window's other chats with their state, then saved chats (this project's on
     /// its page) whose agent is ready, the one used last first; five at most (up to eight when more are open).
+    /// (2026-12-25) Outside projects only those of the window's profile, as in the sidebar: it named every profile's chats.
     private func refreshRecent() {
-        guard let pane = view else { return }
+        guard let pane = view, let profile = browser?.currentSpace.profileID else { return }
         var items: [AgentPaneRecentItem] = []
         let project = currentProjectSpaceID
         for open in chats.sorted(by: { $0.lastUsedAt > $1.lastUsedAt }) where open !== chat && open.projectSpaceID == project && !open.isNewChat {
+            guard project != nil || (open.profileID ?? profile) == profile else { continue }
             var state = status(of: open).line
             if open.hasUnseenFinish { state = "Ready to review ✓" }
             items.append(AgentPaneRecentItem(kind: open.choice.kind, title: chatName(of: open), state: state,
@@ -3469,6 +3611,7 @@ final class AgentPaneController {
         let rows = min(max(5, items.count), 8), ready = Set(readyChoices.map(\.kind))
         for saved in AgentPaneRecentChats.load() where saved.spaceID == project && ready.contains(saved.kind) {
             if items.count >= rows { break }
+            guard project != nil || saved.profileID == profile else { continue }
             // (Review) `chatHolding`: a chat opened only to read has no agent session yet, but holds this one.
             if chatHolding(saved.sessionID) != nil || ProjectDeletion.isHidden(saved) { continue }
             items.append(AgentPaneRecentItem(kind: saved.kind, title: ProjectSpaces.recentTitle(saved), state: AgentPaneRecentItem.day(saved.savedAt),
@@ -3864,6 +4007,8 @@ final class AgentPaneController {
         case AgentInkwell.updateAgentID:
             pane.closeMenu()
             updateAgentForLimits()
+        case Self.updateForModelsID:
+            updateAgentForModels()
         case "aere.agentPane.add.files":
             pane.closeMenu()
             chooseFiles()
@@ -4415,6 +4560,9 @@ enum AgentPaneFeature {
                 await ProjectKit.finishForgetting()
                 await ProjectSkills.tidyCopies()
                 ProjectPlugins.tidy()
+                await ProjectChatStore.waitUntilLoaded()
+                EarlierChats.tidy(listed: ProjectChatStore.keys.union(AgentPaneRecentChats.load().map(\.wireKey))
+                    .union(ProjectSpaces.allChats.map(\.projectKey)))
             }
         }
         ProjectSpaces.install()

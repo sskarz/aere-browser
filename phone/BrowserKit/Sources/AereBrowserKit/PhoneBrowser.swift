@@ -14,26 +14,40 @@ public final class PhoneBrowser {
     public let sync: PhoneSync
     public let feeds: PhoneFeeds
     public let icons: PhoneIcons
+    #if !os(Linux)
+    public let blocking: PhoneBlocking
+    #endif
     @ObservationIgnored public let store: PhoneStore
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var saving: Task<Void, Never>?
 
-    /// `cloud`: nil is the person's iCloud. `folder`: nil keeps nothing.
+    /// `cloud`: nil is the person's iCloud. `folder`: nil keeps nothing. `rules`: where those against ads are, nil blocks none.
     init(folder: URL?, transport: any SyncTransport, phoneName: String, machine: @escaping () -> String, defaults: UserDefaults = .standard,
-         feeds: PhoneFeeds? = nil, icons: PhoneIcons? = nil) {
+         feeds: PhoneFeeds? = nil, icons: PhoneIcons? = nil, rules: URL? = nil) {
         store = PhoneStore(folder: folder)
+        #if !os(Linux)
+        blocking = PhoneBlocking(folder: rules == nil ? nil : folder?.appending(path: "Blocking", directoryHint: .isDirectory), store: store, defaults: defaults, source: rules ?? Self.adRules)
+        #endif
         self.defaults = defaults
         let kept = store.kept()
-        sidebar = kept?.sidebar ?? PhoneSidebar()
+        // (Private tabs are never in there. If they were, they would go now.)
+        sidebar = kept?.sidebar.kept ?? PhoneSidebar()
         sync = PhoneSync(transport: transport, store: store, phoneName: phoneName, machine: machine)
         self.feeds = feeds ?? PhoneFeeds()
         self.icons = icons ?? PhoneIcons(folder: nil)
         engine = defaults.string(forKey: Self.engineKey).flatMap(SearchEngine.init(rawValue:)) ?? .google
         suggests = defaults.object(forKey: Self.suggestsKey) as? Bool ?? true
+        archiveAfter = defaults.string(forKey: Self.archiveKey).flatMap(TodayArchiveAfter.init(rawValue:)) ?? .twelveHours
+        // (The first time: what is open already gets the whole time from now.)
+        if let start = defaults.object(forKey: Self.archiveStartKey) as? Double { archiveStart = Date(timeIntervalSinceReferenceDate: start) } else {
+            archiveStart = Date()
+            defaults.set(archiveStart.timeIntervalSinceReferenceDate, forKey: Self.archiveStartKey)
+        }
         openDevices = Set(defaults.stringArray(forKey: Self.openDevicesKey) ?? [])
         // (Never an empty one instead: sync would take it for tabs the person deleted.)
-        sync.sidebar = { [unowned self] in sidebar }
-        sync.setSidebar = { [unowned self] in sidebar = $0 }
+        // Nor private tabs (`PhonePrivate`).
+        sync.sidebar = { [unowned self] in sidebar.kept }
+        sync.setSidebar = { [unowned self] in sidebar = $0.withPrivate(of: sidebar) }
         sync.resume(kept)
         self.feeds.browser = self
     }
@@ -42,9 +56,12 @@ public final class PhoneBrowser {
     #if os(iOS)
     public convenience init(folder: URL, phoneName: String, machine: @escaping () -> String) {
         self.init(folder: folder, transport: CloudKitSyncTransport(), phoneName: phoneName, machine: machine,
-                  icons: PhoneIcons(folder: URL.cachesDirectory.appending(path: "Site Icons", directoryHint: .isDirectory)))
+                  icons: PhoneIcons(folder: URL.cachesDirectory.appending(path: "Site Icons", directoryHint: .isDirectory)), rules: Self.adRules)
     }
     #endif
+
+    /// Where phone/FilterRules puts the rules against ads, finished for WebKit. "1": its `format`.
+    nonisolated static let adRules = URL(string: "https://raw.githubusercontent.com/sskarz/aere-browser/filter-rules/1/")!
 
     /// What its pages say they are, for what is asked beside them: some servers refuse the system's own name.
     nonisolated static var userAgent: String {
@@ -59,20 +76,30 @@ public final class PhoneBrowser {
             let kept = store.kept()
             if let kept {
                 // What was opened meanwhile comes along.
-                let meanwhile = sidebar.allOfToday(in: sidebar.current)
-                sidebar = kept.sidebar
-                sidebar.putBack(meanwhile)
+                let old = sidebar, meanwhile = old.kept.allOfToday(in: old.kept.current)
+                var new = kept.sidebar.kept
+                new.putBack(meanwhile)
+                sidebar = new.withPrivate(of: old)
             }
-            store.keep(sidebar)
+            store.keep(sidebar.kept)
             sync.resume(kept)
+            #if !os(Linux)
+            blocking.readAgain()
+            #endif
         }
         sync.wake()
         feeds.wake()
+        #if !os(Linux)
+        blocking.wake()
+        #endif
     }
 
     /// Before the app is stopped.
     public func sleep() async {
         saveNow()
+        #if !os(Linux)
+        blocking.sleep()
+        #endif
         await sync.sleep()
         store.finish()
     }
@@ -84,8 +111,12 @@ public final class PhoneBrowser {
     public func change<Answer>(_ body: (inout PhoneSidebar) -> Answer) -> Answer {
         var new = sidebar
         let answer = body(&new)
+        new.tidyPrivate(before: sidebar)
         guard new != sidebar else { return answer }
         sidebar = new
+        #if !os(Linux)
+        blocking.hidden = new.hidden?.profile
+        #endif
         sync.sidebarChanged()
         if saving == nil {
             saving = Task { [weak self] in
@@ -99,7 +130,7 @@ public final class PhoneBrowser {
     private func saveNow() {
         saving?.cancel()
         saving = nil
-        store.keep(sidebar)
+        store.keep(sidebar.kept)
     }
 
     // MARK: Other devices (`PhoneOpenTabs`)
@@ -107,6 +138,28 @@ public final class PhoneBrowser {
     private static let openDevicesKey = "browser.openDevices"
     /// Those whose tabs are unfolded, by id.
     public var openDevices: Set<String> { didSet { defaults.set(openDevices.sorted(), forKey: Self.openDevicesKey) } }
+
+    // MARK: Old tabs (`PhoneClosed`)
+
+    private static let archiveKey = "browser.archiveAfter", archiveStartKey = "browser.archiveStart"
+    private(set) var archiveAfter: TodayArchiveAfter
+    /// Tabs used before then count from then.
+    @ObservationIgnored private(set) var archiveStart: Date
+
+    /// One of `archiveChoices`. A shorter time counts from now, as on the Mac: it never closes a pile of tabs at once.
+    public var archiveID: String {
+        get { archiveAfter.rawValue }
+        set { setArchive(TodayArchiveAfter(rawValue: newValue) ?? archiveAfter) }
+    }
+
+    func setArchive(_ choice: TodayArchiveAfter, now: Date = Date()) {
+        if choice.seconds ?? .infinity < archiveAfter.seconds ?? .infinity {
+            archiveStart = now
+            defaults.set(now.timeIntervalSinceReferenceDate, forKey: Self.archiveStartKey)
+        }
+        archiveAfter = choice
+        defaults.set(choice.rawValue, forKey: Self.archiveKey)
+    }
 
     // MARK: Search
 
@@ -130,15 +183,23 @@ public final class PhoneBrowser {
 
     /// At once, from what the phone knows. `suggestions` as `suggest` answered for this text or the start of it.
     public func rows(for text: String, suggestions: [String] = []) async -> [PhoneSearchRow] {
+        // Private: only what is open there, and where the text itself leads.
+        guard !sidebar.isPrivate else { return PhoneSearch.rows(for: text, in: sidebar, hits: [], sites: sync.searches, engine: engine) }
         let hits = await store.search(text, profile: sidebar.space.profile, limit: HistorySuggestions.fetchLimit)
-        return PhoneSearch.rows(for: text, in: sidebar, hits: hits, suggestions: suggestions, others: sync.others, engine: engine)
+        return PhoneSearch.rows(for: text, in: sidebar, hits: hits, suggestions: suggestions, others: sync.others, sites: sync.searches, engine: engine)
     }
+
+    /// The same for a site that was chosen with its word. Nothing of that is asked anywhere before the person goes there.
+    public func rows(for text: String, in site: PhoneSiteSearch) -> [PhoneSearchRow] { PhoneSearch.rows(for: text, in: site, engine: engine) }
+
+    /// "yt"
+    public func site(for word: String) -> PhoneSiteSearch? { PhoneSearch.site(for: word, in: sync.searches) }
 
     #if !os(Linux)
     /// Asks the search engine, when what is typed may go there.
     public func suggest(for text: String) async -> [String] {
         let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard suggests, SearchSuggestionPolicy.verdict(for: query) == .send, let template = engine.suggestionTemplate,
+        guard suggests, !sidebar.isPrivate, SearchSuggestionPolicy.verdict(for: query) == .send, let template = engine.suggestionTemplate,
               let url = AddressResolver.searchURL(for: query, template: template), case .suggestions(let list) = await SearchSuggestionFetcher.fetch(url, for: query, userAgent: Self.userAgent) else { return [] }
         return list
     }

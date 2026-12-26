@@ -21,6 +21,9 @@ final class RemoteWireUnitTests: XCTestCase {
             .port(stream: 3, .shut(problem: nil)), .port(stream: 3, .shut(problem: .nothingThere)),
             .offersBrowser(true), .browseWaits(id: "s", true), .browsed(id: "s", result: "{\"tabs\":[]}", error: nil, mayRead: true),
             .browsed(id: "s", result: nil, error: "{}", mayRead: false),
+            .notes(true), .note(id: "8", owner: project, file: "units.md"), .changeNote(id: "9", .save(owner: project, file: nil, name: "", text: "Metric.")),
+            .changeNote(id: "10", .delete(owner: project, file: "units.md")), .changeNote(id: "11", .putBack(owner: project, file: "units.md")), .changeNote(id: "12", .remember(false)),
+            .newChat(id: "13", chat: chat, folder: nil, agent: "codex", text: "Go on", setup: RemoteChatSetup(goesOnFrom: UUID())),
             .project(id: "5", .add(folder: "~/code/app", name: nil, agent: "codex")), .project(id: "6", .rename(project: project, name: "Site")), .project(id: "7", .remove(project: project)),
         ]
         for request in requests {
@@ -35,7 +38,9 @@ final class RemoteWireUnitTests: XCTestCase {
         let sent = RemoteNumbered(n: 7, event: .chat(RemoteChat(id: chat, project: project, revision: 1, state: state,
                                                                  entries: [RemoteEntry(id: 1, kind: "user", text: "é 👩‍👩‍👧")])))
         XCTAssertEqual(RemoteWire.read(RemoteNumbered.self, from: RemoteWire.line(sent)), sent)
-        for event in [RemoteEvent.browse(id: "s", chat: chat, agent: "Claude Code", step: "{\"tool\":\"tabs\"}"), .stopBrowsing(id: "s"), .browsingDone(chat: chat), .browsingOpen(chats: [chat])] {
+        for event in [RemoteEvent.browse(id: "s", chat: chat, agent: "Claude Code", step: "{\"tool\":\"tabs\"}"), .stopBrowsing(id: "s"), .browsingDone(chat: chat), .browsingOpen(chats: [chat]),
+                      .notes(RemoteNotes(isOn: true, groups: [.init(id: project, name: "Work", notes: [RemoteNote(file: "units.md", name: "Units", line: "Metric.", by: "Saved by Codex", changed: Date(timeIntervalSince1970: 1_798_000_000))])])),
+                      .note(id: "8", text: nil), .note(id: "8", text: "Metric.")] {
             let sent = RemoteNumbered(n: 8, event: event)
             XCTAssertEqual(RemoteWire.read(RemoteNumbered.self, from: RemoteWire.line(sent)), sent)
         }
@@ -496,7 +501,49 @@ final class RemoteHandshakeUnitTests: XCTestCase {
         let chat = UUID()
         XCTAssertEqual(RemoteWire.read(RemoteRequest.self, from: Data(#"{"newChat":{"id":"1","chat":"\#(chat.uuidString)","text":"Hello"}}"#.utf8)),
                        .newChat(id: "1", chat: chat, folder: nil, agent: nil, text: "Hello"))
-        XCTAssertNil(RemoteWire.read(RemoteProjects.self, from: Data(#"{"projects":[]}"#.utf8))?.takesPicks)
+        let old = RemoteWire.read(RemoteProjects.self, from: Data(#"{"projects":[]}"#.utf8))
+        XCTAssertNotNil(old)
+        XCTAssertNil(old?.takesPicks)
+        XCTAssertNil(old?.keepsNotes)
+        XCTAssertNil(old?.switchesAgents)
+    }
+
+    func testUsageInWords() {
+        XCTAssertEqual([0, 0.004, 0.314, 0.9949, 0.999, 1].map(RemoteUsageText.percent), ["0%", "<1%", "31%", "99%", "99%", "100%"])
+        XCTAssertEqual([0, 0.004, 0.314, 0.9949, 0.999, 1].map { RemoteUsageText.percent(RemoteUsageText.inSteps($0)) }, ["0%", "<1%", "31%", "99%", "99%", "100%"])
+        XCTAssertEqual([0.79, 0.8, 0.95].map { RemoteUsageText.tone($0) }, [.calm, .low, .out])
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func meter(_ used: Double?, _ text: String? = nil, resets: Double? = nil, isReached: Bool? = nil) -> RemoteUsage.Meter {
+            RemoteUsage.Meter(id: "m", name: "Limit", used: used, text: text, resetsAt: resets.map { now.addingTimeInterval($0) }, isReached: isReached)
+        }
+        XCTAssertEqual(meter(0.31).line(now), "31% used")
+        XCTAssertEqual(meter(0.31, "$12.40 of $40.00").line(now), "31% used \u{B7} $12.40 of $40.00")
+        XCTAssertEqual(meter(nil, isReached: true).line(now), "limit reached")
+        XCTAssertNotNil(meter(0.9, resets: 60).resets(now))
+        // It has begun anew: what was used of the one before says nothing, and isn't guessed.
+        let over = meter(0.97, resets: -60)
+        XCTAssertEqual(over.line(now), "")
+        XCTAssertNil(over.resets(now))
+        XCTAssertEqual(over.tone(now), .calm)
+        func usage(_ meters: RemoteUsage.Meter...) -> RemoteUsage { RemoteUsage(agent: "claude", limits: [.init(id: "plan", meters: meters)]) }
+        XCTAssertEqual(usage(meter(0.1), meter(0.85), over).tone(now), .low)
+        XCTAssertEqual(usage(meter(0.1), meter(0.2, isReached: true)).tone(now), .out)
+        XCTAssertEqual(usage().tone(now), .calm)
+        // Over the line and back, also from an Aere that says less.
+        let whole = RemoteEvent.usage(RemoteUsage(agent: "codex", plan: "Plus", limits: [.init(id: "plan", name: "Plan", meters: [meter(0.5, resets: 60)])]))
+        XCTAssertEqual(RemoteWire.read(RemoteEvent.self, from: RemoteWire.line(whole)), whole)
+        XCTAssertEqual(RemoteWire.read(RemoteRequest.self, from: RemoteWire.line(RemoteRequest.usage)), .usage)
+        XCTAssertNil(RemoteWire.read(RemoteProjects.self, from: Data(#"{"projects":[]}"#.utf8))?.saysUsage)
+    }
+
+    func testAChatIsRenamedResolvedAndDeletedOverTheWire() {
+        let chat = UUID()
+        for edit in [RemoteChatEdit.rename("Fix the build"), .resolve, .reopen, .close, .delete] {
+            let ask = RemoteRequest.edit(id: "1", chat: chat, edit)
+            XCTAssertEqual(ask.pressID, "1")
+            XCTAssertEqual(RemoteWire.read(RemoteRequest.self, from: RemoteWire.line(ask)), ask)
+        }
+        XCTAssertNil(RemoteWire.read(RemoteProjects.self, from: Data(#"{"projects":[]}"#.utf8))?.takesEdits, "an older Aere, or a Linux machine")
     }
 
     /// A phone on the road hears of the chats that changed, not of all of them again.

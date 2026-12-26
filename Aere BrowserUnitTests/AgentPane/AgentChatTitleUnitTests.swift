@@ -162,6 +162,25 @@ final class AgentChatTitleUnitTests: AereUnitTestCase {
         XCTAssertTrue(AgentChatFolders.isOurs(made), "a chat of another folder gets one of its own here")
     }
 
+    /// Claude Code keeps a folder for every folder it was started in: the chats nobody sees share one, and nobody else gets it.
+    func testChatsNobodySeesShareAFolderThatStays() throws {
+        _ = try chatsRoot()
+        let one = try XCTUnwrap(AgentChatFolders.folder(for: nil, isUnseen: true)), other = try XCTUnwrap(AgentChatFolders.folder(for: nil, isUnseen: true))
+        XCTAssertEqual(one.path, other.path)
+        XCTAssertTrue(isThere(one) && AgentChatFolders.isOurs(one))
+        XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: one.path)[.posixPermissions] as? Int, 0o700)
+        // The first closes while the other still works there.
+        AgentChatFolders.closed(one)
+        AgentChatFolders.deleted([one.path])
+        XCTAssertTrue(isThere(one))
+        for cwd in [nil, one.path] {
+            let own = try XCTUnwrap(AgentChatFolders.folder(for: cwd))
+            XCTAssertNotEqual(own.lastPathComponent, one.lastPathComponent, "a chat somebody talks in has one of its own")
+            AgentChatFolders.closed(own)
+            XCTAssertFalse(isThere(own))
+        }
+    }
+
     func testAPickedFolderIsListedAsRecent() throws {
         AgentWorkplaceMemory.resetForTests()
         addTeardownBlock { MainActor.assumeIsolated { AgentWorkplaceMemory.resetForTests() } }
@@ -169,6 +188,32 @@ final class AgentChatTitleUnitTests: AereUnitTestCase {
         try FileManager.default.createDirectory(at: site, withIntermediateDirectories: true)
         AgentWorkplaceMemory.remember(folder: site, mode: nil)
         XCTAssertEqual(AgentWorkplaceMemory.recentFolders.map(\.lastPathComponent), ["site"])
+    }
+
+    /// (Hand check of beta 51: Spotlight's answer left out everything in Documents.)
+    func testTheFolderSearchKnowsTheFoldersItHasSeen() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("aere-seen-\(UUID().uuidString)", isDirectory: true).standardizedFileURL
+        addTeardownBlock { try? FileManager.default.removeItem(at: home) }
+        let site = home.appendingPathComponent("Documents/GitHub/aere-site", isDirectory: true)
+        try FileManager.default.createDirectory(at: site, withIntermediateDirectories: true)
+        let gone = home.appendingPathComponent("Documents/GitHub/aere-gone", isDirectory: true)
+        let book = home.appendingPathComponent("Library/Mobile Documents/novel", isDirectory: true)
+        let hidden = home.appendingPathComponent(".aere/worktrees/aere-copy", isDirectory: true)
+        for folder in [book, hidden] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        let drafts = book.appendingPathComponent("drafts", isDirectory: true)
+        let seen = [site, gone, site, drafts, book, hidden, URL(fileURLWithPath: "/Applications/aere", isDirectory: true)]
+        func names(_ words: String) -> [String] {
+            AgentFolderFinder.known(seen, for: words, home: home.path).map { ($0 as NSString).lastPathComponent }
+        }
+        XCTAssertEqual(names("AERE"), ["aere-site"], "once, still there, in the home folder")
+        XCTAssertEqual(names("github"), ["GitHub"], "also the folder it is in")
+        XCTAssertEqual(names("novel"), ["novel"], "one in iCloud Drive that was worked in")
+        XCTAssertEqual(names("library"), [], "but not the Library it is in")
+        XCTAssertEqual(names("nowhere"), [])
+        let known = AgentFolderFinder.known(seen, for: "novel", home: home.path)
+        XCTAssertEqual(AgentFolderFinder.joined(known, known + [home.path + "/novels", home.path + "/Library/novel"], for: "novel", home: home.path),
+                       known + [home.path + "/novels"], "each once, and Spotlight's without what programs keep")
+        XCTAssertEqual(names(""), [])
     }
 
     func testTheFolderSearchPutsTheLikeliestFirst() {

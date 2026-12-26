@@ -20,7 +20,9 @@ struct AlertSwitch: View {
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
-        if link.canAlert == false {
+        if !Alerts.areOut, !link.hasAlerts {
+            Text("Alerts aren\u{2019}t in this test version yet.").font(.subheadline).soft()
+        } else if link.canAlert == false {
             Text("Alerts need a newer Aere on \(link.name).").font(.subheadline).soft()
         } else if link.canAlert == true || link.hasAlerts {
             VStack(alignment: .leading, spacing: 10) {
@@ -75,7 +77,7 @@ struct AlertOffer: View {
     @AppStorage(AlertOffer.key) private var wasOffered = false
 
     var body: some View {
-        if !wasOffered, app.demo == nil, app.macs.links.contains(where: { $0.canAlert == true }), !app.macs.links.contains(where: \.hasAlerts) {
+        if Alerts.areOut, !wasOffered, app.demo == nil, app.macs.links.contains(where: { $0.canAlert == true }), !app.macs.links.contains(where: \.hasAlerts) {
             HStack(spacing: 11) {
                 PenMark(.bell, side: 26)
                 Button { wasOffered = true; app.sheet = .macs } label: { Text("Hear from your agents").bold().multilineTextAlignment(.leading).frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(.rect) }.buttonStyle(.pressRow)

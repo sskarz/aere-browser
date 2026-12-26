@@ -35,7 +35,7 @@ nonisolated struct AgentToolsSkill: Sendable, Equatable, Identifiable {
 
 nonisolated enum AgentToolsSkills {
     /// Aere's own skills' folder names.
-    static let aereNames: Set<String> = ["aere", ProjectSkill.folderName]
+    static let aereNames: Set<String> = ["aere", ProjectSkill.folderName, ArtifactSkill.folderName, ChatMemorySkill.folderName]
 
     /// Where `kind` reads skills, most specific first (the first of a scope is where new ones go).
     /// `claudeDir`: Claude Code's config folder when CLAUDE_CONFIG_DIR moves it (else ~/.claude).

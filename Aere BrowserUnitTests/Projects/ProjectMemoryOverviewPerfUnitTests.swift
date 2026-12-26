@@ -58,8 +58,9 @@ final class ProjectMemoryOverviewPerfUnitTests: AereUnitTestCase {
                                line: overview.index == nil ? "Not written yet" : lines, isIndex: true))
         }
         for note in overview.notes {
-            items.append(.init(file: note.file, name: note.name, detail: note.description,
-                               line: ProjectMemoryTool.personLine(note), isRule: note.isRule))
+            let line = ProjectMemoryTool.personLine(note)
+            items.append(.init(file: note.file, name: note.name, detail: note.description, line: line, isRule: note.isRule,
+                               who: line.components(separatedBy: " · ")[0], changed: note.at == .distantPast ? nil : note.at))
         }
         return items
     }

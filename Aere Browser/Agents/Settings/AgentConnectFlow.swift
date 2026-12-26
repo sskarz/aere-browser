@@ -88,9 +88,11 @@ enum AgentConnectFlow {
     @discardableResult
     static func addChatSkills(for kind: AgentPaneAgentKind, inProject: Bool) -> Task<Void, Never>? {
         if let target = AereAgent.allCases.first(where: { $0.paneKind == kind })?.connectTarget, disconnected.contains(target) { return nil }
+        let remembers = !inProject && AereSettings.shared.agentsRemember
         return Task.detached(priority: .utility) {
-            ArtifactSkill.install(for: kind)
+            ArtifactSkill.file.install(for: kind)
             if inProject { ProjectSkill.install(for: kind) }
+            if remembers { ChatMemorySkill.file.install(for: kind) }
         }
     }
 

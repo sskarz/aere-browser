@@ -33,6 +33,14 @@ struct ContrastTests {
         }
     }
 
+    /// The icons in Settings, cut out of their stamps.
+    @Test(arguments: [false, true]) func paperOnStamps(dark: Bool) throws {
+        for stamp in ["Ink", "Web", "Moss"] {
+            let contrast = try Self.color("Card", dark: dark).contrast(with: Self.color(stamp, dark: dark))
+            #expect(contrast >= 4.5, "Card on \(stamp), dark \(dark): \(contrast)")
+        }
+    }
+
     /// A Space can have any color. (`softOnSpace` in BrowserRoot.swift. Grey and red are too weak there: red stands on a card.)
     @Test(arguments: [false, true]) func wordsOnEverySpace(dark: Bool) throws {
         let stops = stride(from: 0.0, to: 360, by: 15).flatMap { hue in [0.25, 0.6, 1].map { SpaceColor.Stop(hue: hue, saturation: $0) } }
