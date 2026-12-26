@@ -115,7 +115,7 @@ struct AgentLimits: View {
         // A limit may begin anew while this is on screen.
         TimelineView(.everyMinute) { time in
             VStack(alignment: .leading, spacing: 14) {
-                if rows.isEmpty { nothing(isKnown: usage != nil) } else {
+                if rows.isEmpty || link.needsSignIn(agent) || link.signIn(of: agent) != nil { nothing(isKnown: usage != nil) } else {
                     ForEach(rows) { row in
                         VStack(alignment: .leading, spacing: 8) {
                             if let heading = row.heading { Text(verbatim: heading).font(.small).soft().accessibilityAddTraits(.isHeader) }

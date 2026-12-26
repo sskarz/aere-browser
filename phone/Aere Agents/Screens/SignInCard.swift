@@ -30,6 +30,8 @@ struct SignInCard: View {
     @State private var problem: String?
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var isCalm
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.colorScheme) private var scheme
 
     private var run: PhoneSignIn? { link.signIn(of: agent) }
     private var name: String { link.signInOffer(agent)?.name ?? app.name(of: .agent(mac: link.id, agent)) }
@@ -41,8 +43,12 @@ struct SignInCard: View {
             if !isFlat {
                 HStack(spacing: 9) {
                     AgentMark(kind: agent, side: 22).frame(minWidth: 28)
-                    Text(verbatim: name).font(.subheadline.weight(.heavy)).lineLimit(1)
-                    Text(verbatim: link.name).font(.small).soft().lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                    let row = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 9))
+                    row {
+                        Text(verbatim: name).font(.subheadline.weight(.heavy)).lineLimit(textSize.isAccessibilitySize ? 2 : 1)
+                        Text(verbatim: link.name).font(.small).soft().lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     if isOn { leave.transition(.opacity) }
                 }
             }
@@ -161,7 +167,8 @@ struct SignInCard: View {
                     Task { @MainActor in if let text = texts.first { problem = link.give(code: text, for: agent) ? nil : "That isn\u{2019}t a code." } }
                 }
                 .buttonBorderShape(.roundedRectangle(radius: 13))
-                .tint(.ink)
+                // Its words are always white.
+                .tint(scheme == .dark ? Color(white: 0.34) : .ink)
                 .controlSize(.large)
                 .frame(maxWidth: .infinity, minHeight: 50)
                 .accessibilityHint("Pastes the code")
@@ -226,12 +233,23 @@ struct SignInCard: View {
     static let shared = SignInPage()
     private var open: (session: ASWebAuthenticationSession, over: Over, agent: String)?
     private var number = 0
+    /// A page that was named while something of the system's was still in front.
+    private var waiting: (agent: String, task: Task<Void, Never>)?
+
+    private static var scene: UIWindowScene? { UIApplication.shared.connectedScenes.lazy.compactMap { $0 as? UIWindowScene }.first { $0.activationState == .foregroundActive } }
 
     /// `closed`: by the person.
     func open(_ url: URL, for agent: String, closed: @escaping @MainActor () -> Void) {
         close()
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first else { return }
+        // iOS refuses a page while the app isn't the active one: Face ID's own picture stays a moment longer than the question.
+        guard let scene = Self.scene else {
+            waiting = (agent, Task {
+                while Self.scene == nil { guard (try? await Task.sleep(for: .milliseconds(100))) != nil else { return } }
+                guard !Task.isCancelled else { return }
+                open(url, for: agent, closed: closed)
+            })
+            return
+        }
         let over = Over(scene.keyWindow ?? UIWindow(windowScene: scene))
         // (Nothing comes back by an address: that Mac's agent hears of it itself, or the person brings a code.)
         number += 1
@@ -250,6 +268,10 @@ struct SignInCard: View {
     }
 
     func close(for agent: String? = nil) {
+        if let now = waiting, agent == nil || now.agent == agent {
+            now.task.cancel()
+            waiting = nil
+        }
         guard let now = open, agent == nil || now.agent == agent else { return }
         open = nil
         now.session.cancel()
