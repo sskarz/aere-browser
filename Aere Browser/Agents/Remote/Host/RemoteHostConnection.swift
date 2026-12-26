@@ -46,6 +46,10 @@ final class RemoteHostConnection {
     /// What this phone was told can be picked, by agent and by chat.
     private var saidOptions: [String: [AgentChatConfigOption]] = [:]
     private var saidComing: Set<String> = []
+    /// Pictures it asked for that are on their way.
+    private var lookings = 0
+    /// A phone asks for up to 14 at once, those pressed aside, and leaves some behind when it goes to another chat.
+    static let maxLookings = 32
     /// And of usage, the same way.
     private var saidUsage: [String: RemoteUsage] = [:]
     /// It asked for it, so it hears of every agent, also that there is nothing to say.
@@ -131,6 +135,15 @@ final class RemoteHostConnection {
             Task { @MainActor [weak self] in
                 let folders = await RemoteHostProjects.folders(path)
                 self?.send(.folders(id: id, folders))
+            }
+        case .media(let id, let key, let ask):
+            guard isPhone, id.count <= 100 else { return }
+            guard watched.contains(key), lookings < Self.maxLookings else { return send(.media(id: id, RemoteMedia(.offline))) }
+            lookings += 1
+            Task { @MainActor [weak self] in
+                let media = await RemoteHostMedia.shared.answer(ask, in: key)
+                self?.lookings -= 1
+                self?.send(.media(id: id, media))
             }
         case .usage:
             guard isPhone else { return }
@@ -296,7 +309,11 @@ final class RemoteHostConnection {
         sayLimits()
     }
     /// All of a chat, or its end where the device asked for that.
-    func send(chat: RemoteChat) { send(.chat(ends[chat.id].map { chat.ending($0) } ?? chat)) }
+    func send(chat: RemoteChat) {
+        var chat = ends[chat.id].map { chat.ending($0) } ?? chat
+        if isPhone { chat.sizes = RemoteHostMedia.shared.sizes(in: chat) }
+        send(.chat(chat))
+    }
 
     /// What can be picked for a chat it looks at.
     func sayOptions(of key: UUID) {

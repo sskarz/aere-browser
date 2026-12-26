@@ -4,7 +4,7 @@
 //
 //  (Your Machines, step 1, 2026-12-22) Between the app's chat types and the wire's (`RemoteWire`, docs/features/
 //  your-machines.md). Out: only what the person's own screen would show. A coordinator's private note to a thread, folder
-//  paths of a project and files stay on this Mac. In: the same types the transcript and the cards already draw, so another
+//  paths of a project and files stay on this Mac (a phone may ask for the pictures a chat shows: `RemoteHostMedia`). In: the same types the transcript and the cards already draw, so another
 //  Mac's chat looks like one here.
 //
 
@@ -21,7 +21,10 @@ enum RemoteOut {
             var out = RemoteEntry(id: entry.id, kind: "user", text: text)
             out.context = context
             out.from = entry.from
-            if !entry.attachments.isEmpty { out.files = entry.attachments.map(\.name) }
+            if !entry.attachments.isEmpty {
+                out.files = entry.attachments.map(\.name)
+                out.media = RemoteHostMedia.names(of: entry.attachments)
+            }
             return out
         case .agent(let text):
             var out = RemoteEntry(id: entry.id, kind: "agent", text: text)
@@ -83,6 +86,7 @@ enum RemoteOut {
         tool.plan = call.plan
         tool.words = ProjectToolNames.words(for: call)
         if !call.paths.isEmpty { tool.paths = call.paths }
+        tool.media = RemoteHostMedia.names(of: call)
         if !call.diffs.isEmpty { tool.changes = call.diffs.map { .init(path: $0.path, old: $0.oldText, new: $0.newText, isPatch: $0.isPatch ? true : nil) } }
         return tool
     }

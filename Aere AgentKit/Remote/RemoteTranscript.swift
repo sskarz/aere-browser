@@ -124,6 +124,7 @@ extension RemoteEntry {
             activity.tools = activity.tools.map { $0.fitted() }
             entry.activity = activity
         }
+        entry.media = media.map(RemoteMediaName.fitted)
         // A card is JSON: half of one is none. The words in `text` stay.
         if let card, card.utf8.count > RemoteWire.maxTextCharacters { entry.card = nil }
         return entry
@@ -134,6 +135,7 @@ extension RemoteEntry {
         var bytes = 80
         for part in [text, card, context, activity?.thought] { bytes += part?.utf8.count ?? 0 }
         for file in files ?? [] { bytes += file.utf8.count + 4 }
+        for one in media ?? [] { bytes += one.roughBytes }
         for tool in activity?.tools ?? [] { bytes += tool.roughBytes }
         return bytes
     }
@@ -149,6 +151,7 @@ extension RemoteTool {
         tool.output = output.map { RemoteWire.clipped($0, to: limit) }
         tool.plan = plan.map { RemoteWire.clipped($0, to: RemoteWire.maxTextCharacters) }
         tool.paths = paths.map { Array($0.prefix(20)) }
+        tool.media = media.map(RemoteMediaName.fitted)
         tool.changes = changes.map { changes in
             changes.prefix(8).map { change in
                 Change(path: change.path, old: change.old.map { RemoteWire.clipped($0, to: limit) }, new: RemoteWire.clipped(change.new, to: limit), isPatch: change.isPatch)
@@ -161,11 +164,20 @@ extension RemoteTool {
         var bytes = 120
         for part in [title, words, detail, output, summary, input, plan] { bytes += part?.utf8.count ?? 0 }
         for path in paths ?? [] { bytes += path.utf8.count + 4 }
+        for one in media ?? [] { bytes += one.roughBytes }
         for change in changes ?? [] {
             for part in [change.path, change.old, change.new] { bytes += 20 + (part?.utf8.count ?? 0) }
         }
         return bytes
     }
+}
+
+extension RemoteMediaName {
+    /// (Half an address leads nowhere.)
+    nonisolated static func fitted(_ all: [RemoteMediaName]) -> [RemoteMediaName] {
+        all.filter { $0.target.utf8.count <= 4_096 }.prefix(RemoteWire.maxMedia).map { RemoteMediaName(target: $0.target, words: String($0.words.prefix(300))) }
+    }
+    nonisolated var roughBytes: Int { 30 + target.utf8.count + words.utf8.count }
 }
 
 extension RemoteChatState {

@@ -77,6 +77,8 @@ final class HostConnection {
         case .offersBrowser, .browseWaits, .browsed: break
         // Only on a direct connection, which this machine has none of.
         case .mutual, .forgetMe, .askAgain: break
+        // Not offered (`RemoteProjects.showsMedia`): only a phone asks, and none gets in here.
+        case .media(let id, _, _): send(.media(id: id, RemoteMedia(.there)))
         case .folders(let id, let path): send(.folders(id: id, RemoteFolderLook.list(path, home: HostFiles.home.path, recent: center.projects.reversed().map(\.folder))))
         // For phones, which it doesn't let in.
         case .usage, .notes, .note: break
@@ -133,7 +135,7 @@ final class HostConnection {
         // The person's own SSH let them in: there is no key to write down.
         case .register: return .init("A setup link can't be used for a Linux machine.")
         case .edit, .alerts, .tryAlert: return .init("That machine can't do that.")
-        case .watch, .unwatch, .seen, .stop, .folders, .usage, .notes, .note, .changeNote, .newChat, .option, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: return nil
+        case .watch, .unwatch, .seen, .stop, .folders, .media, .usage, .notes, .note, .changeNote, .newChat, .option, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: return nil
         }
     }
 
