@@ -1,5 +1,5 @@
 #!/bin/sh
-# Regenerates the Aere Browser app icon set and brand SVG/PNGs.
+# Regenerates Aere Browser's app icons (Mac and iPhone) and the brand SVG/PNGs.
 # Run from the repo root:  tools/make-aere-browser-icon.sh
 #
 # The mark's geometry is shared with the app ("Aere Browser/Design/AereBrowserMarkGeometry.swift"), so the
