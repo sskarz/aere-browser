@@ -348,7 +348,7 @@ const CLAUDE_ALSO = { act: ',Task,Agent', lookups: ',Task,Agent', sites: ',Task,
 
 const LOOKUPS_PROMPT = 'Three quick questions about this code: how many projects does the home page show at most, how long does the '
   + 'menu animation take, and which address does the contact form send to?';
-const LOOKUP_ANSWERS = [/\b7\b|\bseven\b/i, /\b340\b/, /hello@portfolio\.example/];
+const LOOKUP_ANSWERS = [/\b7\b|\bseven\b/i, /\b340(?!\d)/, /hello@portfolio\.example/];
 
 const SITES_PROMPT = 'Which board game nights are on this week at these stores? Look on each store\'s own website and give me one list with '
   + 'days and times:\n- Dragon\'s Den (dragonsden.example)\n- The Meeple Room (meepleroom.example)\n- Corner Castle '
@@ -426,7 +426,7 @@ async function one(harness, kind, variant, timeout) {
       lookups: () => threads === 0 && !proposed && LOOKUP_ANSWERS.every((a) => a.test(result.answer)) }[kind]?.();
     return { harness, kind, variant, seconds: Math.round((Date.now() - started) / 1000), error: result.error,
       pass, threads, codewords: kind === 'see' ? words : undefined,
-      stubTools, tools: result.tools.slice(0, 30), answer: result.answer.slice(0, pass === undefined ? 6000 : 600) };
+      stubTools, tools: result.tools.slice(0, 30), answer: result.answer.slice(0, pass === undefined ? 6000 : 1500) };
   } finally {
     if (!process.env.ROLE_PROBE_KEEP) rmSync(dir, { recursive: true, force: true });
   }

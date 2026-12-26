@@ -75,6 +75,21 @@ an agent's instructions. Switching it costs a Codex coordinator one uncached req
   as threads, as subagents and by the coordinator itself, and adds up every request (Claude Code and Codex only: the
   others don't say what a subagent used).
 
+  Measured on 2026-12-26 with an empty coordinator, three lookups, every answer right. Weighted tokens (cached input
+  counts a tenth, output five times), the mean of 2 runs (3 for the last row):
+
+  | Who looks it up | Claude Code | Codex |
+  |---|---|---|
+  | Before the change | 50,744 (itself) | 67,918 (three threads) |
+  | A thread each | 191,856 | 60,203 |
+  | A subagent each | 121,814 | 72,677 |
+  | The coordinator, told to | 45,813 | 18,962 |
+  | **Now: the coordinator, by the role and skill** | **51,491** | **16,928** |
+
+  With 50,000 tokens already in the chat: Claude Code 91,553 before, 63,109 now; Codex 106,947 before, 42,134 now.
+  Two runs of the same case differed by up to 72 %, so read only the large gaps. A first version sent the lookups to subagents: in Codex that cost
+  more than the threads. Work with parts and several sites still started threads in all 12 runs.
+
 ## 2026-12-17: two browser tools
 
 The 21 one-command browser tools (≈ 1,800 tokens) gave way to `browser_script` and `browser_act` (docs/features/agent-script.md); the two plus the base instructions are budgeted at 650 tokens (`ContextBudgetUnitTests.Budget.browserTools`). The old names still answer `tools/call` for one release but are not listed, so they cost nothing in the prompt.
