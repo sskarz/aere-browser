@@ -1927,6 +1927,69 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(AgentPaneLastAgent.load(), .claude)
     }
 
+    /// (iPhone, 2026-12-25) OpenCode starts with the keys saved in Aere, and reading one asks for Touch ID on this Mac. A look from a phone
+    /// doesn't start it then; a message does.
+    func testALookFromThePhoneNeverAsksForTouchID() async throws {
+        let records = FileManager.default.temporaryDirectory.appendingPathComponent("earlier-key-\(UUID().uuidString)", isDirectory: true)
+        EarlierChats.resetForTests()
+        EarlierChats.folderOverride = records
+        addTeardownBlock {
+            MainActor.assumeIsolated { EarlierChats.resetForTests(); EarlierChats.folderOverride = nil }
+            try? FileManager.default.removeItem(at: records)
+        }
+        let (rig, controller, _, _, _, _) = try await machinesRig()
+        let panes = controller.agentPaneController, profile = controller.currentSpace.profileID
+        rig.launcher.historyByKind[.opencode] = ["old", "older", "oldest"].map { AgentChatSessionSummary(id: $0, title: "", cwd: nil, updatedAt: nil) }
+        rig.launcher.replay["old"] = [("Water the ferns", "Done")]
+        rig.launcher.replay["older"] = [("Feed the cat", "Fed")]
+        rig.launcher.replay["oldest"] = [("Two days in Porto", "Start in Ribeira.")]
+        rig.launcher.choiceList = rig.launcher.choiceList.filter { $0.kind != .opencode }
+            + [AgentPaneAgentChoice(kind: .opencode, displayName: "OpenCode", isAvailable: true, unavailableReason: nil, models: [])]
+        panes.forgetChoicesForTests()
+        _ = await panes.findAgents(within: 5)
+        AgentCredentials.shared.resetForTests()
+        addTeardownBlock { @MainActor in AgentCredentials.shared.resetForTests() }
+        func save(_ secret: String, expires: Date?) async {
+            let isSaved = await AgentCredentials.shared.store.save(AgentCredential(secret: secret, expiresAt: expires), provider: .openrouter, account: AgentAccountCatalog.keyAccounts(for: .openrouter)[0], profileID: profile)
+            XCTAssertTrue(isSaved)
+        }
+        func chat(_ session: String) -> UUID {
+            var old = AgentPaneLastChat(kind: .opencode, sessionID: session, cwd: nil, title: session)
+            old.profileID = profile
+            old.savedAt = Date(timeIntervalSinceNow: -86_400)
+            AgentPaneRecentChats.record(old)
+            return old.wireKey
+        }
+        let key = chat("old"), older = chat("older"), oldest = chat("oldest"), phone = try await allowedPhone()
+
+        // A key that has expired isn't read.
+        await save("sk-test-0000", expires: Date(timeIntervalSinceNow: -60))
+        phone.ask(.watch(chat: older, have: nil, most: 10))
+        _ = await waitUntil(timeout: 8) { phone.chatNow?.entries.contains { $0.text.contains("Fed") } == true }
+        XCTAssertEqual(phone.chatNow?.entries.contains { $0.text.contains("Fed") }, true, "a look opens it")
+        phone.ask(.unwatch(chat: older))
+
+        await save("sk-test-1234", expires: nil)
+        let before = rig.launcher.clients.count
+        phone.ask(.watch(chat: key, have: nil, most: 10))
+        _ = await waitUntil(timeout: 8) { phone.chatNow?.entries.first?.text.contains("Touch ID") == true }
+        XCTAssertEqual(phone.chatNow?.entries.first?.text.contains("Touch ID"), true, phone.chatNow?.entries.first?.text ?? "nothing")
+        XCTAssertEqual(rig.launcher.clients.count, before, "its agent wasn't started")
+
+        phone.ask(.send(id: "go", project: RemoteWire.noProject, chat: key, text: "And the roses"))
+        _ = await waitUntil(timeout: 8) { phone.chatNow?.entries.contains { $0.text.contains("You said: And the roses") } == true }
+        XCTAssertEqual(phone.answer(to: "go"), .some(nil))
+        XCTAssertEqual(rig.launcher.clients.count, before + 1)
+        XCTAssertEqual(rig.launcher.profiles.last, profile)
+
+        // So does one that goes on from it with another agent, also right after a look.
+        phone.ask(.watch(chat: oldest, have: nil, most: 10))
+        _ = await waitUntil(timeout: 8) { phone.chatNow?.id == oldest && phone.chatNow?.entries.first?.text.contains("Touch ID") == true }
+        phone.ask(.newChat(id: "on", chat: UUID(), folder: nil, agent: "claude", text: "And with rain?", setup: RemoteChatSetup(goesOnFrom: oldest)))
+        _ = await waitUntil(timeout: 12) { phone.answer(to: "on") != nil }
+        XCTAssertEqual(phone.answer(to: "on"), .some(nil))
+    }
+
     /// (iPhone, 2026-12-25) Model, mode, thinking and folder are picked on the phone: the agent's own lists, and never the mode that asks nobody.
     func testThePhonePicksHowAChatWorks() async throws {
         let (rig, controller, _, _, _, _) = try await machinesRig()
