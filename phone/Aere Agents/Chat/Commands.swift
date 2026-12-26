@@ -127,7 +127,7 @@ extension AppModel {
             setWords("/" + words.prefix { !$0.isWhitespace }.drop { $0 == "/" }, in: box)
             open(.commands)
         case .newChat:
-            Keyboard.putAway()
+            // (The keyboard goes with the page.)
             bringMessageBack()
             let new = project == RemoteWire.noProject ? MessageBox.new : .thread(mac: link.id, project: project)
             if new == .new { newChat(on: link, like: chat) } else {

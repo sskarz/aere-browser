@@ -256,6 +256,12 @@ struct SetupCard: View {
     private var wanted: String { words.trimmingCharacters(in: .whitespaces) }
     private func isWanted(_ name: String) -> Bool { wanted.isEmpty || name.localizedStandardContains(wanted) }
 
+    /// A long list of steps opens at the one that is worked on.
+    private var start: UnitPoint? {
+        guard asks == .steps, let chat, let steps = link?.chats[chat]?.state.steps, steps.count > 1, let now = steps.firstIndex(where: { $0.state != RemoteStep.done }) else { return nil }
+        return UnitPoint(x: 0, y: Double(now) / Double(steps.count - 1))
+    }
+
     var body: some View {
         let away: CGFloat = isCalm ? 0 : isGoingBack ? -50 : 50
         VStack(spacing: 0) {
@@ -269,6 +275,7 @@ struct SetupCard: View {
                         .padding(7)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [deep] new in if deep == self.deep { tall = new } }
                 }
+                .defaultScrollAnchor(start)
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollDismissesKeyboard(.interactively)
                 .id(deep)

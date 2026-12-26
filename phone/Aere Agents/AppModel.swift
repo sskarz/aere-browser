@@ -112,20 +112,31 @@ final class AppModel {
     // out right then, with the old value, and nobody hears of the new one.
     var tab: Tab {
         get { tabNow }
-        set { if newValue != tabNow { Keyboard.putAway() }; tabNow = newValue }
+        set {
+            guard newValue != tabNow else { return }
+            tabNow = newValue
+            pagesChanged()
+        }
     }
     private var tabNow = Tab.chats
     private var paths: [Tab: [Page]] {
         get { pathsNow }
-        // Here the pages go first, tried on 12-25: iOS lays them out while the keyboard goes, and with the old ones the buttons over them often
-        // stayed those of the page that was left. (After the change, not in it: nobody misses that.)
         set {
-            let isNew = newValue != pathsNow
+            guard newValue != pathsNow else { return }
             pathsNow = newValue
-            if isNew { Keyboard.putAway() }
+            pagesChanged()
         }
     }
     private var pathsNow: [Tab: [Page]] = [:]
+    /// Here the pages go first, tried on 12-25: iOS lays them out while the keyboard goes, and what changed after it in the same press was often
+    /// missed. The buttons over them stayed those of the page that was left.
+    private func pagesChanged() {
+        Keyboard.putAway()
+        // And once more, for whatever changes both.
+        Task { turns += 1 }
+    }
+    /// Counts the times that other pages came. `Shell` looks at it.
+    private(set) var turns = 0
     /// Of the tab on screen.
     var path: [Page] {
         get { paths[tab] ?? [] }
@@ -745,10 +756,12 @@ final class AppModel {
 
     /// From anywhere: in the tab where such pages are, with nothing behind them but its first page.
     func show(_ pages: [Page]) {
-        stopWriting()
         held = nil
-        tab = pages.first.map { $0.project == RemoteWire.noProject ? .chats : .projects } ?? tab
-        path = pages
+        let new = pages.first.map { $0.project == RemoteWire.noProject ? .chats : .projects } ?? tab
+        // (All of it, before the keyboard goes.)
+        (tabNow, pathsNow[new]) = (new, pages)
+        pagesChanged()
+        stopWriting()
         isSideOut = false
         setup = nil
         searchesThreads = false
@@ -756,9 +769,10 @@ final class AppModel {
 
     /// The one that is on screen goes back to its first page.
     func pick(_ new: Tab) {
+        if tab == new { pathsNow[new] = [] }
+        tabNow = new
+        pagesChanged()
         stopWriting()
-        if tab == new { path = [] }
-        tab = new
         isSideOut = false
         setup = nil
         searchesThreads = false
@@ -766,7 +780,7 @@ final class AppModel {
 
     /// Its first page.
     func show(_ new: Tab) {
-        paths[new] = []
+        pathsNow[new] = []
         pick(new)
     }
 
