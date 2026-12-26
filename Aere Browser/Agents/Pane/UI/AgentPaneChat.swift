@@ -775,6 +775,10 @@ final class AgentPaneChat {
     /// again, and never lands in this Mac's box.
     /// Its files are in a folder of their own by now: this chat may be closed before another one goes on with it.
     private(set) var unsentFromAfar: [AgentPaneAfar] = []
+    /// When the last of them came to wait.
+    private var unsentFromAfarAt = Date.distantPast
+    /// They don't hold an update up for good, on a Mac nobody visits say.
+    var holdsUnsentFromAfar: Bool { !unsentFromAfar.isEmpty && -unsentFromAfarAt.timeIntervalSinceNow < 24 * 3600 }
     /// Those of them that are in `contentAfterWake`.
     private var afarAfterWake: [AgentPaneAfar] = []
     /// A message from another device: sent now, or queued. What waits in the box here stays there. False: this chat has nothing of it.
@@ -827,6 +831,7 @@ final class AgentPaneChat {
     private func holdFromAfar(_ messages: [AgentPaneAfar]) {
         guard !messages.isEmpty else { return }
         unsentFromAfar += messages
+        unsentFromAfarAt = Date()
         appendEntry(.notice(text: Self.unsentFromAfarNotice, isProblem: true))
         unsentNoticeID = entries.last?.id
         onChange?(.queue)

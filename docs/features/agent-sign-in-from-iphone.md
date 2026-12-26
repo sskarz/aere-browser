@@ -58,7 +58,7 @@ Face ID is asked by the app. The Mac gets no proof of it, as with "Allow Once".
 - That Claude Code's sign-in ended is only known from the first message it refuses, not before.
 - A refused message with files isn't sent again by itself. Nor is one whose refusal came with the phone app ended.
 - A message from the phone behind a refused one that was typed on the Mac waits there for the next message, as any held one.
-- What the Mac itself keeps (a second message, one for Codex, Antigravity or OpenCode) is gone when Aere there starts again.
+- What the Mac itself keeps (a second message, one for Codex, Antigravity or OpenCode) is gone when Aere there starts again. For a day it keeps Aere from restarting by itself for an update.
 - An agent that was signed in again in Terminal, and not in Aere, counts as signed out until it answers a message.
 - Copilot is signed in on the Mac.
 
