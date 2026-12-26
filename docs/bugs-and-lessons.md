@@ -6896,3 +6896,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** A spare start page comes in and stays; the one that left is the next spare. It is built in the claim when warming hasn't yet. The logo stands finished until the slide lands.
 - **Verification:** `NoPopIn.emptySpaces` in `SpaceSwitchE2ETests`.
 - **Lesson:** Anything that comes in with a gesture has to look right for as long as fingers hold it, not only for the length of the animation.
+
+### 2456. "Needs you" lay in a box over the agent card's own line (2026-12-26)
+- **Area:** Agent monitor (floating card)
+- **Symptom:** While an agent without a tab asked to open a site, a second box with "Needs you: allow …?" lay inside its small card, with the first letters of "Opening …" sticking out beside it. The red loop around the card began with a straight stub past its corner.
+- **Root Cause:** The note card is made to lie over the agent's page. A card without a page put it over the caption, which stayed visible, and the note is only as wide as its text. The loop's start took `ScribblePen.jitter` for 0...1; it is -1...1, so with this seed the loop began before the top edge's start.
+- **Files / Symbols:** `AgentMonitorCardView.message(for:)`, `AgentAttentionOverlayView.showsNote`, `AgentAttentionStrokeView.scribbledRing`.
+- **Fix / Mitigation:** Without a page there is no note card: the caption line itself says what is needed, or why it failed. The loop starts on the top edge.
+- **Verification:** `testMonitorCardWithoutATabSaysWhatItNeedsInItsOwnLine`, `testTheRedLoopStaysCloseToTheCard`.
+- **Lesson:** Something drawn to cover one thing needs its own look where that thing is missing; moving it over the next thing makes two texts in one place.
