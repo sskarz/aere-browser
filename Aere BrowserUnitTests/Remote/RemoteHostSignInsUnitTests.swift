@@ -9,7 +9,7 @@ final class RemoteHostSignInsUnitTests: AereUnitTestCase {
     private let signIns = RemoteHostSignIns.shared, phone = "phone"
     private var scratch: AgentPaneScratch!
     private var script: String { get throws { try AgentChatScripts.url("AgentSignInFakeAgent").path } }
-    private static let page = "https://claude.ai/oauth/authorize?state=x"
+    private nonisolated static let page = "https://claude.ai/oauth/authorize?state=x"
 
     override func setUp() async throws {
         try await super.setUp()
