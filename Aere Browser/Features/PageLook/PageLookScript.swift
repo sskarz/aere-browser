@@ -61,6 +61,7 @@ nonisolated enum PageLookScript {
       //<filters>
       const TURN = { dark: 'apple-invert-lightness() contrast(1.25)', light: 'apple-invert-lightness() contrast(1.1)' };
       const HALO = { dark: 'drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff)', light: 'drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000)' };
+      const MIXED = 'halo';
       //</filters>
       const SLICE = 6;
       let target = 'off', mode = 'off', sheet = null, markSheet = null, veiled = null, watcher = null, watched = '', frame = 0;
@@ -227,7 +228,7 @@ nonisolated enum PageLookScript {
             if (chroma(c) > 0.3) { strong += 1; }
             if (target === 'dark' ? lightness(c) < 0.4 : lightness(c) > 0.75) { lost += 1; }
           }
-          if (clear > 40 && drawn && lost / drawn > 0.5) { result = strong / drawn < 0.25 ? 'invert' : 'halo'; }
+          if (clear > 40 && drawn && lost / drawn > 0.5) { result = strong / drawn < 0.25 ? 'invert' : MIXED; }
         } catch (e) { result = /svg|png|logo|icon/i.test(src) ? 'halo' : null; }
         if (logos.size > 500) { logos.clear(); }
         logos.set(src, result);

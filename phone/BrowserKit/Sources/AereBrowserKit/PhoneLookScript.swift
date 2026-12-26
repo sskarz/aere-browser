@@ -46,12 +46,14 @@ public nonisolated enum PhoneLookScript {
 
     private static let swaps = [
         "filters": #"""
-              const DYE = MARK + '-dye';
+              const DYE = MARK + '-dye', AWAY = MARK + '-away';
               const soft = () => (target === 'dark' ? \#(soft) : 1);
               const slope = () => 2 * soft() - 1;
               /// The page's, and the one that takes it back.
               const over = () => 'invert(' + soft() + ')';
               const back = () => (slope() < 1 ? 'contrast(' + 1 / slope() + ') ' : '') + 'invert(1)';
+              /// A logo in dark ink with a color in it: the ink turns, the color stays. (The Mac's filter can't do one without the other.)
+              const MIXED = 'hue';
         """#,
         "parse": #"""
               /// What the page said before a color of ours stood there.
@@ -87,8 +89,11 @@ public nonisolated enum PhoneLookScript {
                   ':where(input[type=checkbox],input[type=radio],input[type=range],progress,meter){filter:hue-rotate(180deg)}' +
                   is('halo') + '{filter:' + back() + line + line + line + '!important}' +
                   is('faint') + '{filter:opacity(.1)!important}' +
+                  // An open dialog or menu of the browser's own kind lies over the page, outside of its filter (`showModal()`, `popover`).
+                  [':modal', ':popover-open'].map((open) => open + '{filter:' + over() + '!important}' + PICTURES + open + '{filter:none!important}').join('') +
                   // (A color of ours is there at once, and one of the page's can be read at once.)
-                  '[' + DYE + ']{transition:none!important}';
+                  '[' + DYE + ']{transition:none!important}' +
+                  '[' + AWAY + ']{clip-path:inset(50%)!important}';
               };
         """#,
         "marks": #"""
@@ -230,6 +235,7 @@ public nonisolated enum PhoneLookScript {
                     if (el.tagName !== 'PICTURE') { continue; }
                   }
                   const style = getComputedStyle(el), color = undyed(style.color);
+                  if (style.position === 'fixed') { edges.observe(el); }
                   if (el instanceof SVGElement) {
                     const how = drawing(el, kept);
                     mark(el, how);
@@ -279,15 +285,24 @@ public nonisolated enum PhoneLookScript {
                 const one = strongs.size === 1 && parse([...strongs][0]);
                 return plain || (one && (target === 'dark' ? lightness(one) < 0.5 : lightness(one) > 0.65)) ? 'hue' : 'picture';
               };
+              /// What dims a page behind a dialog: dark in both looks. (Turned over it would be a fog.)
+              const isShade = (el, style) => {
+                if (!/fixed|absolute/.test(style.position)) { return false; }
+                const c = parse(style.backgroundColor);
+                return !!c && c.a > 0.15 && c.a < 0.95 && lightness(c) < 0.25 && el.offsetWidth >= innerWidth * 0.95 && el.offsetHeight >= innerHeight * 0.6;
+              };
               const judge = (el, style, color, kept, ink) => {
                 if (isMask(el, style)) { return null; }
                 const isRoot = el === document.body || el === document.documentElement;
+                if (isShade(el, style)) { return kept ? null : 'keep'; }
                 if (!isRoot && style.backgroundImage.includes('url(')) {
                   const isEmpty = el.childElementCount === 0 && !el.textContent.trim();
                   if (!kept && isEmpty && isBackdrop(el, style)) { return 'faint'; }
                   // A button's icon turns with the page.
                   if (!kept && isEmpty && isIcon(el, style)) { return null; }
                   // (A small one beside words, an arrow mostly, too.)
+                  // (Its pixels can't be read: a line around it, in case its ink is the page's color.)
+                  if (!kept && isEmpty && el.offsetHeight <= 120 && el.offsetWidth <= 300 && /logo|brand/i.test(el.className + el.id + el.ariaLabel)) { return 'halo'; }
                   if (kept || isEmpty || ((isCovered(style) || hasPhoto(style)) && !isWallpaper(el, style))) { return 'picture'; }
                   if (isWallpaper(el, style)) { return null; }
                 }
@@ -382,9 +397,11 @@ public nonisolated enum PhoneLookScript {
         """#,
         "cleared": #"""
                   for (const el of root.querySelectorAll('[' + DYE + ']')) { el.removeAttribute(DYE); }
+                  for (const el of root.querySelectorAll('[' + AWAY + ']')) { el.removeAttribute(AWAY); }
         """#,
         "stopped": #"""
                 clearDyes();
+                edges.disconnect();
                 tellPaint();
                 if (window === top) { window.aereCorner?.look?.(); }
         """#,
@@ -396,6 +413,16 @@ public nonisolated enum PhoneLookScript {
               const links = new Set(), shades = new Set(), TOUCHES = ['click', 'change'];
               let fading = 0, rootColors = '', rootsRead = 0;
               const help = () => {}, lift = () => {};
+              /// Bars and sheets that wait right outside the page's edges. The page goes on behind the clock and the app's bar, and with a filter on the root
+              /// WebKit draws them there. (Without one it leaves out what is outside.)
+              const edges = new IntersectionObserver((all) => {
+                for (const { target: el, boundingClientRect: box } of all) {
+                  const isOut = (r) => r.bottom < 0.5 || r.top > innerHeight - 0.5 || r.right < 0.5 || r.left > innerWidth - 0.5;
+                  const isAway = mode === 'turned' && box.width > 0 && box.height > 0 && isOut(box) &&
+                    [...el.getElementsByTagName('*')].slice(0, 300).every((each) => { const r = each.getBoundingClientRect(); return !r.width || !r.height || isOut(r); });
+                  if (isAway !== el.hasAttribute(AWAY)) { el.toggleAttribute(AWAY, isAway); }
+                }
+              }, { threshold: [0, 0.001] });
               /// Its color has faded into another one. (`faded`)
               const lookAtIcons = (el) => { if (mode === 'turned' && isElement(el) && !inEditor(el)) { queue.add(el); plan(); } };
               /// A switch that was ticked: it is mostly something beside it that has the color. (`:checked` is no attribute.)
