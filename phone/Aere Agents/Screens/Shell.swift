@@ -36,6 +36,7 @@ struct Shell: View {
     @State private var held: CGFloat?
     /// With a real keyboard iOS shows only a small bar, which stays.
     @State private var hasSmallBar = false
+    @State private var turning: Task<Void, Never>?
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.dynamicTypeSize) private var textSize
@@ -119,11 +120,16 @@ struct Shell: View {
                 }
                 // Behind the page nobody sees what is written.
                 if !isWide, app.naming?.place == .side { Keyboard.putAway() }
-                // And at once: iOS's own way of bringing a page in stops half way when the screen changes its size in it.
-                var now = Transaction()
-                now.disablesAnimations = moves
-                withTransaction(now) { app.isWide = isWide }
-                app.isSideOut = false
+                @MainActor func change() {
+                    // At once: iOS's own way of bringing a page in stops half way when the screen changes its size in it.
+                    var now = Transaction()
+                    now.disablesAnimations = moves
+                    withTransaction(now) { app.isWide = isWide }
+                    app.isSideOut = false
+                }
+                turning?.cancel()
+                // While iOS turns the screen it would also move what is made anew into its place, from nothing: a moment later it doesn't.
+                if moves, width == .regular { turning = Task { if !Task.isCancelled { change() } } } else { change() }
             }
         }
         // Seen in the bend of a half open phone.

@@ -556,6 +556,7 @@ private struct Watching: ViewModifier {
         watched = new
         // The new one first: a page of the same chat may be taking over.
         if let new { link.watch(new) }
-        if let old { link.unwatch(old) }
+        // And the old one a moment later: when the phone is turned, this page goes before the one that takes over comes.
+        if let old { Task { link.unwatch(old) } }
     }
 }
