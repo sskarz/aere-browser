@@ -60,7 +60,8 @@ public nonisolated struct PhonePull: Equatable, Sendable {
     public mutating func grab(rubber: Double) {
         switch phase {
         case .rest: isReady = rubber <= 1
-        case .held, .loading: base = phase == .loading ? rubber : nil
+        case .held: break
+        case .loading: base = min(base ?? rubber, rubber)
         case .back, .leaving:
             // (With less motion the page is where iOS has it.)
             let at = place(rubber: rubber)
@@ -88,7 +89,7 @@ public nonisolated struct PhonePull: Equatable, Sendable {
         }
         guard phase == .held else { return }
         step(to: time)
-        let reach = reach(rubber), pulled = give(reach), left = extra * max(0, 1 - abs(reach - caught) / 60), at = pulled + left
+        let reach = reach(rubber), pulled = give(reach), left = extra * max(0, 1 - (abs(reach - caught) + scrolled) / 60), at = pulled + left
         if rubber <= 0, abs(left) < 0.5 {
             // Up again: the page scrolls on.
             clear()
@@ -98,7 +99,8 @@ public nonisolated struct PhonePull: Equatable, Sendable {
         // The line gives way under the finger, wherever that is.
         if let x { finger += (inside(x) - finger) * 0.35 }
         down.follow(isCalm ? rubber : at, time: time)
-        let isFar = at >= far
+        // (Caught far down, it has to be pulled on: a finger that only stops it, or reads on, asks for nothing.)
+        let isFar = at >= far && (extra == 0 || reach > caught + 20)
         if !isCalm {
             bow.set(min(15, max(0, at) * 0.19))
             curl.set(Self.part((at - far * 0.3) / (far * 0.7)))

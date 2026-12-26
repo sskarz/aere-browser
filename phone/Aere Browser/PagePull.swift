@@ -24,7 +24,8 @@ final class PagePull {
     /// What the clock takes at the top.
     @ObservationIgnored private var clock: CGFloat = 0
     @ObservationIgnored private var pull = PhonePull()
-    @ObservationIgnored private var rubber: CGFloat = 0
+    /// How far iOS has the page down that says why there is none. Nil: that isn't on screen.
+    @ObservationIgnored private var problem: CGFloat?
     /// Decided when the finger comes.
     @ObservationIgnored private var isAllowed = false
     @ObservationIgnored private var isSitesOwn = false
@@ -35,29 +36,45 @@ final class PagePull {
 
     // MARK: The finger
 
-    /// `height`: of what is scrolled.
-    func began(rubber: CGFloat, height: CGFloat) {
+    /// How far iOS has it below its beginning, by its own rubber.
+    private var rubber: CGFloat {
+        guard let page else { return 0 }
+        if page.problem != nil, let problem { return problem }
+        let scroll = page.web.scrollView
+        return max(0, -scroll.contentOffset.y - scroll.contentInset.top)
+    }
+
+    /// `height`: of what is scrolled. `isScrolled`: it is past its beginning.
+    func began(height: CGFloat, isScrolled: Bool) {
+        isAllowed = false
         guard let page, let line, line.bounds.width > 0 else { return }
-        self.rubber = max(0, rubber)
         // What lies over a pinned tab goes when it is pulled down. And what the bar is busy with would be lost.
         isAllowed = !page.isFold && !page.isHiding && page.asking == nil && !page.isFinding && !isSitesOwn
         guard isAllowed || pull.phase == .loading else { return }
         if pull.phase == .rest {
-            (pull.width, pull.height, pull.gap) = (line.bounds.width, height, max(70, clock + 33))
+            (pull.width, pull.height, pull.gap) = (line.bounds.width, height, max(70, Double(clock) + 33))
             pull.isCalm = UIAccessibility.isReduceMotionEnabled
-            tap.prepare()
         }
-        pull.grab(rubber: self.rubber)
+        // (On its way home it goes on, under a finger that only reads.)
+        if !isScrolled || pull.phase == .rest || pull.phase == .loading { pull.grab(rubber: rubber) }
     }
 
-    /// `rubber`: how far iOS has it below its beginning; less than 0: scrolled on. `x`: where the finger is, nil: nobody knows.
-    func moved(rubber: CGFloat, x: CGFloat?, isHeld: Bool) {
-        self.rubber = max(0, rubber)
+    /// `scrolled`: how far it is past its beginning. `x`: where the finger is, nil: nobody knows.
+    func moved(scrolled: CGFloat, x: CGFloat?, isHeld: Bool) {
         let isPull = isHeld && (isAllowed || pull.phase == .loading)
         guard isPull || pull.phase != .rest else { return }
-        let now = CACurrentMediaTime(), wasArmed = pull.isArmed
-        if isPull { pull.hold(rubber: self.rubber, scrolled: max(0, -rubber), x: x, time: now) } else { pull.step(to: now) }
+        let now = CACurrentMediaTime(), wasArmed = pull.isArmed, wasHeld = pull.phase == .held
+        if isPull { pull.hold(rubber: rubber, scrolled: max(0, scrolled), x: x.map { Double($0) }, time: now) } else { pull.step(to: now) }
+        if pull.phase == .held, !wasHeld { tap.prepare() }
         if pull.isArmed, !wasArmed { tap.impactOccurred() }
+        show()
+    }
+
+    /// The finger is still there, and wants something else: a second one makes the page larger, or the website does it itself.
+    func giveWay() {
+        isAllowed = false
+        guard pull.phase == .held else { return }
+        pull.giveWay(rubber: rubber, time: CACurrentMediaTime())
         show()
     }
 
@@ -83,14 +100,17 @@ final class PagePull {
         page.web.callAsyncJavaScript(Self.asks, in: nil, in: .corner) { [weak self] answer in
             guard let self, let page = self.page, page.commits == commit, let isOwn = try? answer.get() as? Bool, isOwn != isSitesOwn else { return }
             isSitesOwn = isOwn
-            guard isOwn, pull.phase == .held else { return }
-            isAllowed = false
-            pull.giveWay(rubber: rubber, time: CACurrentMediaTime())
-            show()
+            if isOwn { giveWay() }
         }
     }
 
     private static let asks = "return [document.documentElement, document.body].some(one => one && /contain|none/.test(getComputedStyle(one).overscrollBehaviorY))"
+
+    /// Of the page that says why there is none: nil once it has gone.
+    func problemMoved(_ rubber: CGFloat?) {
+        problem = rubber.map { max(0, $0) }
+        if rubber == nil, shift != 0 { shift = 0 }
+    }
 
     // MARK: On screen
 
@@ -123,14 +143,24 @@ final class PagePull {
     }
 
     private func show() {
+        let rubber = rubber
         pull.settle(rubber: rubber)
-        let isOn = pull.phase != .rest, place = pull.place(rubber: rubber), by = isOn ? place - rubber : 0
+        let isOn = pull.phase != .rest, place = pull.place(rubber: rubber)
         if let page {
             // (What is in the scroll view, not the view itself: iOS measures the finger in that, and it would run away from under it.)
-            let layer = page.web.scrollView.layer, move = by == 0 ? CATransform3DIdentity : CATransform3DMakeTranslation(0, by, 0)
-            if !CATransform3DEqualToTransform(layer.sublayerTransform, move) { layer.sublayerTransform = move }
-            let new = page.problem == nil ? 0 : by
-            if shift != new { shift = new }
+            // (Under what says that there is no page, WebKit's stays where it is.)
+            let by = isOn && page.problem == nil ? place - rubber : 0, layer = page.web.scrollView.layer
+            let move = by == 0 ? CATransform3DIdentity : CATransform3DMakeTranslation(0, by, 0)
+            if !CATransform3DEqualToTransform(layer.sublayerTransform, move) {
+                layer.sublayerTransform = move
+                // WebKit works out from where its view is how much of the page can be seen, and isn't told of this.
+                if by == 0 { page.web.setNeedsLayout() }
+            }
+            // (While that fades, it still moves with the line.)
+            if let problem {
+                let new = isOn ? place - problem : 0
+                if shift != new { shift = new }
+            }
         }
         let isUnder = isOn && place > 34
         if isUnderClock != isUnder { isUnderClock = isUnder }

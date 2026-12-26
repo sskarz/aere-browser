@@ -25,6 +25,12 @@
   document.title = `Loaded ${times}, ${kind}`;
   document.getElementById('head').textContent = `${kind}: loaded ${times} times`;
   document.getElementById('list').innerHTML = Array.from({ length: kind === 'short' ? 2 : 60 }, (_, i) => `<p>Line ${i + 1}</p>`).join('');
+  // What it was told about its height when it was loaded, and how often since.
+  const first = innerHeight;
+  let told = 0;
+  const say = () => { document.getElementById('list').firstChild.textContent = `Height ${first} at first, ${innerHeight} now, told ${told} times, at ${Math.round(scrollY)}`; };
+  addEventListener('resize', () => { told += 1; });
+  setInterval(say, 250);
   if (kind === 'own') {
     // As a web app does it: it takes the finger, and says what it did.
     let from = 0, by = 0;

@@ -144,6 +144,45 @@ struct PullTests {
         #expect(before > 20 && abs(pull.place(rubber: left) - before) < 0.5)
     }
 
+    @Test(arguments: [0.02, 0.1, 0.2]) mutating func readingOnRightAfterItLetsThePageGoHome(after: Double) {
+        pull.grab(rubber: 0)
+        drag(to: 160)
+        _ = pull.letGo(time: time)
+        pull.arrive()
+        wait(0.92 + after)
+        pull.grab(rubber: 0)
+        drag(to: -120)
+        #expect(!pull.isArmed && pull.place(rubber: 0) == 0)
+        let loads = letGo()
+        #expect(!loads, "it was loaded already")
+    }
+
+    @Test mutating func onlyStoppedItLoadsNothing() {
+        pull.grab(rubber: 0)
+        drag(to: 160)
+        _ = pull.letGo(time: time)
+        pull.arrive()
+        wait(0.95)
+        pull.grab(rubber: 0)
+        pull.hold(rubber: rubber(5), x: 240, time: time)
+        #expect(!pull.isArmed)
+        drag(from: 5, to: 160)
+        #expect(pull.isArmed)
+    }
+
+    @Test mutating func touchedAgainWhileItWaitsItDoesNotJump() {
+        pull.grab(rubber: 0)
+        drag(to: 160)
+        _ = pull.letGo(time: time)
+        wait(0.4)
+        pull.grab(rubber: 0)
+        pull.hold(rubber: 26, time: time)
+        _ = pull.letGo(time: time)
+        let before = pull.place(rubber: 26)
+        pull.grab(rubber: 26)
+        #expect(pull.place(rubber: 26) == before)
+    }
+
     @Test mutating func aSiteThatDoesItItselfKeepsItsPull() {
         pull.grab(rubber: 0)
         drag(to: 160)

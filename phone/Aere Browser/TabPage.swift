@@ -869,8 +869,8 @@ extension TabPage: UIScrollViewDelegate {
             return
         }
         // (With two fingers it is made larger or smaller.)
-        let isHeld = scroll.isTracking && scroll.panGestureRecognizer.numberOfTouches == 1 && !scroll.isZooming
-        pulling.moved(rubber: -scroll.contentOffset.y - scroll.contentInset.top, x: isHeld ? scroll.panGestureRecognizer.location(in: web).x : nil, isHeld: isHeld)
+        if scroll.isZooming || scroll.panGestureRecognizer.numberOfTouches > 1 { pulling.giveWay() }
+        pulling.moved(scrolled: scroll.contentOffset.y + scroll.contentInset.top, x: scroll.isTracking ? scroll.panGestureRecognizer.location(in: web).x : nil, isHeld: scroll.isTracking)
         let isUp = scroll.contentOffset.y < -scroll.contentInset.top / 2 + 1
         if isAtTop != isUp { isAtTop = isUp }
         // (Under Reader the page may still move by itself.)
@@ -887,9 +887,9 @@ extension TabPage: UIScrollViewDelegate {
 extension TabPage {
     func scrollViewWillBeginDragging(_ scroll: UIScrollView) {
         model?.touched(self)
-        let rubber = -scroll.contentOffset.y - scroll.contentInset.top
-        pulling.began(rubber: rubber, height: scroll.bounds.height)
-        if rubber > -600 { pulling.askSite() }
+        let scrolled = scroll.contentOffset.y + scroll.contentInset.top
+        pulling.began(height: scroll.bounds.height, isScrolled: scrolled > 1)
+        if scrolled < 600 { pulling.askSite() }
     }
 
     /// Pulled down from its top, a page that lies over a pinned tab goes.
