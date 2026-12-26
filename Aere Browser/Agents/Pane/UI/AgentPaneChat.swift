@@ -2332,7 +2332,8 @@ final class AgentPaneChat {
                     await waitForQuietEvents()
                     endReplay()
                     // Signed out, and Aere can show the chat: the session is still there for later, so no new one.
-                    if projectSpaceID == nil, case .notSignedIn(let said)? = error as? AgentChatError, Self.saysSignedOut(said),
+                    // (Codex's client says it only for words about signing in, the others also for a bare code.)
+                    if projectSpaceID == nil, case .notSignedIn(let said)? = error as? AgentChatError, choice.kind == .codex || Self.saysSignedOut(said),
                        ChatCopies.has(projectKey, profile: profileID) { throw error }
                     guard !isOnlyRead || hasMessageWaiting else {
                         throw AgentChatError.notReady("Couldn\u{2019}t open this chat: \(Self.reopenReason(error, agent: choice.displayName)).")
@@ -2398,7 +2399,7 @@ final class AgentPaneChat {
             guard phase == .starting else { return }
             agentSessionID = id
             keepKey(of: id)
-            keepName()
+            if standsInFor == nil { keepName() }  // (Else with its first message: `remember`.)
             sessionOnDisk = reopened
             if reopened { AgentChatProfiles.set(profileID, of: id, kind: choice.kind) }
             // (2026-12-16) A closed chat opened again is one of the sidebar's Chats again.
@@ -2926,12 +2927,13 @@ final class AgentPaneChat {
                 if reason != .cancelled { await self?.waitForReveal() }
                 self?.turnEnded(reason)
             } catch {
-                // (Some agents say only now that nobody is signed in: they didn't take it.)
-                if let note, case .notSignedIn? = error as? AgentChatError {
-                    self?.openingNote = note
-                    if let replaced { self?.forget(replaced.by, for: replaced.session, replaced.record) }
-                }
                 await self?.drainEvents(expectTurnEnd: false, turnEndsBefore: turnEndsBefore)
+                // (Some agents say only now that nobody is signed in: they didn't take it. Not when it stops them half way.)
+                if replaced != nil { await self?.waitForQuietEvents() }
+                if let chat = self, chat.phase == .running, case .notSignedIn? = error as? AgentChatError, !chat.hasAnswerToLastMessage {
+                    if let note { chat.openingNote = note }
+                    if let replaced { chat.forget(replaced.by, for: replaced.session, replaced.record) }
+                }
                 self?.turnFailed(error)
             }
         }
@@ -3455,6 +3457,11 @@ final class AgentPaneChat {
     ]
     static func isHousekeepingCommand(_ name: String) -> Bool { housekeepingCommands.contains(name.lowercased()) }
 
+    /// The agent did or said something after the last message.
+    private var hasAnswerToLastMessage: Bool {
+        pendingRevealCharacters > 0 || entries.reversed().prefix { if case .user = $0.kind { false } else { true } }.contains(where: Self.showsOutput)
+    }
+
     /// A row that shows something the agent did or said (not the person's message, not Aere's own line).
     private static func showsOutput(_ entry: AgentPaneEntry) -> Bool {
         switch entry.kind {
@@ -3490,7 +3497,7 @@ final class AgentPaneChat {
             // and Settings link as a start that failed for it. Only Claude Code (seen doing it), and only when its words
             // are about signing in: a bare -32000 or another service's 401 keeps the agent's own words.
             AgentPaneSignInMemory.messageNeedsSignIn(choice.kind)
-            text = Self.signedOutLine(choice.displayName)
+            text = Self.signedOutLine(choice.displayName, goesOn: notesItself)
         } else {
             text = Self.describe(error, agent: choice.displayName)
         }
