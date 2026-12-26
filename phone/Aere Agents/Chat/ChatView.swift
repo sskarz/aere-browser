@@ -422,7 +422,7 @@ private struct WriteBox: View {
                     .animation(.fade, value: canStop)
                 }
             }
-            .setupCard(asks, link: link, chat: chat, box: box)
+            .setupCard(asks, link: link, chat: chat, box: box, isBelowTitle: true)
             .offersCommands(in: box, isWriting: isWriting, setup: $setup)
             if !hasKeyboard, !isOverKeyboard || height != .compact { WhereLine(link: link, folder: folder, isOwnCopy: isOwnCopy == true ? true : nil, chat: chat, setup: asks).transition(.leavesAtOnce) }
         }

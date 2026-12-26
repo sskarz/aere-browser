@@ -79,12 +79,17 @@ struct SetupChips<Mark: View>: View {
         let model = options.first { $0.kind == "model" }?.choice, mode = options.first { $0.kind == "mode" }?.choice
         let think = options.first { $0.kind == "thought_level" }
         // Long names and large letters need the room: the marks that it opens go first, then how much it thinks.
-        ViewThatFits(in: .horizontal) {
-            ForEach([2, 1, 0], id: \.self) { room in
-                HStack(spacing: 0) { chips(model, think, mode, room: room) }
+        ZStack(alignment: .leading) {
+            ViewThatFits(in: .horizontal) {
+                ForEach([2, 1, 0], id: \.self) { room in
+                    HStack(spacing: 0) { chips(model, think, mode, room: room) }
+                }
+                // Side by side the largest leave "G…" of a name.
+                if textSize.isAccessibilitySize { VStack(alignment: .leading, spacing: 0) { chips(model, think, mode, room: 0) } }
             }
-            // Side by side the largest leave "G…" of a name.
-            if textSize.isAccessibilitySize { VStack(alignment: .leading, spacing: 0) { chips(model, think, mode, room: 0) } }
+            // Made anew for another agent: one that didn't fit for a while came back as wide as what it had said before, with its mark over "Auto".
+            .id([name] + options.map(\.id))
+            .transition(.inTurn)
         }
         .animation(.fade, value: options)
         .animation(.fade, value: name)
@@ -217,8 +222,9 @@ struct SetupCard: View {
     var chat: UUID?
     /// The one it stands on.
     let box: MessageBox
-    /// How high it can be.
+    /// How high it can be: never more than `most`.
     let room: CGFloat
+    static let most: CGFloat = 380
 
     /// A page further in: the choices of an option with many, or a folder.
     private enum Deep: Hashable {
@@ -237,6 +243,8 @@ struct SetupCard: View {
     @State private var headTall: CGFloat = 0
     /// The agent that was pressed for a chat that runs, the first time.
     @State private var asked: Addressee?
+    /// Whether there was a folder to go without when one was taken: the list stays as it is until the card is gone.
+    @State private var hadFolder: Bool?
     @FocusState private var hasKeyboard: Bool
     @Environment(AppModel.self) private var app
     @Environment(\.dynamicTypeSize) private var textSize
@@ -251,7 +259,8 @@ struct SetupCard: View {
     var body: some View {
         let away: CGFloat = isCalm ? 0 : isGoingBack ? -50 : 50
         VStack(spacing: 0) {
-            head.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headTall = $0 }
+            // One piece: what is typed, the name and Choose each moved by themselves when the card got higher or lower.
+            head.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headTall = $0 }.geometryGroup()
             // As high as what is in it. A long list scrolls, each page on its own.
             ZStack(alignment: .top) {
                 ScrollView {
@@ -265,17 +274,26 @@ struct SetupCard: View {
                 .id(deep)
                 .transition(.asymmetric(insertion: .offset(x: away).combined(with: .opacity), removal: .offset(x: -away).combined(with: .opacity)))
             }
-            .frame(height: min(tall, max(80, room - headTall)))
+            .frame(height: min(tall, max(44, room - headTall)))
+            // The page that goes stays below the top, which moves meanwhile.
+            .geometryGroup()
+            .clipped()
         }
         .clipShape(.rect(cornerRadius: 19, style: .continuous))
         .onInk(corner: 19, shadow: 5)
-        // It stands on the box in here: placed from outside, its top jumped while its bottom still moved.
-        .frame(height: room, alignment: .bottom)
+        // It stands on the box in here, in a frame that never changes: with the room's height the card leapt when the keyboard went.
+        .frame(height: Self.most, alignment: .bottom)
         .animation(Feel.quiet.moving(isCalm) ?? .fade, value: deep)
         .animation(Feel.quiet.moving(isCalm), value: tall)
         .animation(Feel.quiet.moving(isCalm), value: room)
+        // With the box it stands on, not at its own pace.
+        .geometryGroup()
         // Of the whole card: a page that goes while it is asked for would take the answer with it.
         .onChange(of: next) { (words, deep) = ("", next) }
+        // A list that got short meanwhile has nothing to change them with.
+        .onChange(of: hasSearch) { if !hasSearch { words = "" } }
+        // Asked for again before it was gone.
+        .onChange(of: setup) { if setup == asks { hadFolder = nil } }
         .background {
             Color.clear.alert("Go on with \(app.name(of: asked))?", isPresented: Binding { asked != nil } set: { if !$0 { asked = nil } }, presenting: asked) { to in
                 Button("Go On") {
@@ -295,32 +313,43 @@ struct SetupCard: View {
 
     // MARK: Its top
 
-    @ViewBuilder private var head: some View {
-        if let page = deep.last {
-            HStack(spacing: 4) {
-                Button { back() } label: { PenMark(.back, side: 19).frame(width: 44, height: 46).contentShape(.rect) }.buttonStyle(.press).accessibilityLabel("Back")
-                Text(verbatim: name(of: page)).font(.system(.callout, design: .rounded, weight: .heavy)).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader)
-                if case .folder(let path?, let name) = page {
-                    Button("Choose") { take(RemoteFolders.Folder(path: path, name: name, isGit: isGit(path))) }.buttonStyle(.inkSmall)
+    /// One row: a search field says itself what is searched, so it stands where the page's name would.
+    private var head: some View {
+        VStack(spacing: 0) {
+            if !deep.isEmpty || hasSearch {
+                HStack(spacing: 4) {
+                    if !deep.isEmpty { Button { back() } label: { PenMark(.back, side: 19).frame(width: 44, height: 46).contentShape(.rect) }.buttonStyle(.press).accessibilityLabel("Back").transition(.inTurn) }
+                    ZStack(alignment: .leading) {
+                        if hasSearch { search.transition(.inTurn) } else if let page = deep.last {
+                            Text(verbatim: name(of: page)).font(.system(.callout, design: .rounded, weight: .heavy)).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader).id(page).transition(.inTurn)
+                        }
+                    }
+                    // Not beside what is typed: that would read as if it took the one that was found.
+                    if case .folder(let path?, let name)? = deep.last, wanted.isEmpty {
+                        Button("Choose") { take(RemoteFolders.Folder(path: path, name: name, isGit: isGit(path))) }.buttonStyle(.inkSmall).accessibilityLabel("Choose \(name)").transition(.inTurn)
+                    }
                 }
+                .padding(.leading, deep.isEmpty ? 16 : 5)
+                .padding(.trailing, 10)
+                .frame(height: 52)
+                .overlay(alignment: .bottom) { if hasSearch { Rectangle().fill(Color.line).frame(height: 1.5).transition(.opacity) } }
+                .transition(.inTurn)
             }
-            .padding(.leading, 5)
-            .padding(.trailing, 10)
-            .padding(.top, 5)
-            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         }
-        if hasSearch {
-            HStack(spacing: 8) {
-                PenMark(.search, side: 17).soft()
-                TextField("Search", text: $words, prompt: Text(asks == .folder ? "Search folders" : "Search").foregroundStyle(Color.inkSoft)).focused($hasKeyboard).accessibilityLabel(asks == .folder ? "Search folders" : "Search").submitLabel(.search).autocorrectionDisabled().textInputAutocapitalization(.never)
-            }
-            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-            .padding(.horizontal, 16)
-            .frame(height: 48)
-            .contentShape(.rect)
-            .onTapGesture { hasKeyboard = true }
-            .overlay(alignment: .bottom) { Rectangle().fill(Color.line).frame(height: 1.5) }
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+    }
+
+    private var search: some View {
+        let isModel = if case .option(let id)? = deep.last { options.first { $0.id == id }?.kind == "model" } else { false }
+        // A folder's name needs the room, and the mark says the rest.
+        let here = deep.last.map(name(of:)), hint = isModel ? "Search models" : here ?? "Search folders", said = isModel ? hint : here.map { "Search \($0)" } ?? hint
+        return HStack(spacing: 8) {
+            PenMark(.search, side: 17).soft()
+            TextField(hint, text: $words, prompt: Text(verbatim: hint).foregroundStyle(Color.inkSoft)).focused($hasKeyboard).accessibilityLabel(said).submitLabel(.search).autocorrectionDisabled().textInputAutocapitalization(.never)
         }
+        .frame(maxHeight: .infinity)
+        .contentShape(.rect)
+        .onTapGesture { hasKeyboard = true }
     }
 
     private var hasSearch: Bool {
@@ -589,7 +618,7 @@ struct SetupCard: View {
     @ViewBuilder private var places: some View {
         let start = looks[""] ?? nil, recent = start?.recent ?? []
         if wanted.isEmpty {
-            if app.folder(in: box) != nil { row("No folder", isPicked: false) { PenMark(.none, side: 21) } action: { take(nil) } }
+            if hadFolder ?? (app.folder(in: box) != nil) { row("No folder", isPicked: false) { PenMark(.none, side: 21) } action: { take(nil) } }
             if recent.isEmpty { folders(in: nil) } else {
                 ForEach(recent.prefix(6)) { folder in
                     row(folder.name, isPicked: app.folder(in: box)?.path == folder.path) { PenMark(.folder, side: 21) } action: { take(folder) }
@@ -647,6 +676,7 @@ struct SetupCard: View {
     }
 
     private func take(_ folder: RemoteFolders.Folder?) {
+        hadFolder = hadFolder ?? (app.folder(in: box) != nil)
         if let link { app.take(folder, on: link.id, in: box) }
         Keyboard.putAway()
         close()
@@ -801,7 +831,9 @@ struct ModeLine: View {
 
 extension View {
     /// The card over a message box. It grows out of where it was pressed.
-    func setupCard(_ setup: Binding<Setup?>, link: PhoneLink?, chat: UUID? = nil, box: MessageBox = .new) -> some View { modifier(WithSetupCard(setup: setup, link: link, chat: chat, box: box)) }
+    func setupCard(_ setup: Binding<Setup?>, link: PhoneLink?, chat: UUID? = nil, box: MessageBox = .new, isBelowTitle: Bool = false) -> some View {
+        modifier(WithSetupCard(setup: setup, link: link, chat: chat, message: box, isBelowTitle: isBelowTitle))
+    }
 }
 
 extension EnvironmentValues {
@@ -813,25 +845,37 @@ private struct WithSetupCard: ViewModifier {
     @Binding var setup: Setup?
     let link: PhoneLink?
     let chat: UUID?
-    let box: MessageBox
-    /// Where the box begins, on the screen.
-    @State private var top: CGFloat = 0
+    let message: MessageBox
+    /// The page has its name at the top, also where the buttons are in the strip.
+    let isBelowTitle: Bool
+    /// Where the box is on the screen: only up and down, so that a sidebar that moves it says nothing.
+    @State private var box = CGRect.zero
+    /// The card is, or was last, what "/" finds: the person sees what they type for it.
+    @State private var isTyped = false
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.clockStrip) private var strip
     @Environment(\.clockRoom) private var clock
 
+    /// The clock and the buttons at the top end here, or the page's name where those are in the strip at the side.
+    private var edge: CGFloat { strip == nil ? clock + AtTop.height : isBelowTitle ? AtTop.height + 10 : 12 }
+    /// Not even one row fits between them and the box, as on a phone on its side with the keyboard up: then the card lies over the box. Higher up
+    /// its Back would be under the buttons' row, where a press closes the card.
+    private var isOver: Bool { !isTyped && box.minY - 11 - edge < 96 }
+    private var room: CGFloat { min(SetupCard.most, max(96, isOver ? box.maxY - edge : box.minY - 11 - edge)) }
+
     func body(content: Content) -> some View {
         content
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { top = $0 }
+            .onGeometryChange(for: CGRect.self) { CGRect(x: 0, y: $0.frame(in: .global).minY, width: 0, height: $0.size.height) } action: { box = $0 }
+            .onChange(of: setup, initial: true) { if let setup { isTyped = setup == .commands } }
             .overlay(alignment: .topLeading) {
                 ZStack {
                     if let asks = setup {
-                        // Below the clock and the buttons at the top, where they are not in the strip at the side.
-                        SetupCard(asks: asks, setup: $setup, link: link, chat: chat, box: box, room: min(380, max(130, top - 11 - (strip == nil ? clock + 52 : 12)))).id("\(asks) \(link?.id.uuidString ?? "")")
+                        SetupCard(asks: asks, setup: $setup, link: link, chat: chat, box: message, room: room).id("\(asks) \(link?.id.uuidString ?? "")")
                             .transition(isCalm ? .opacity : .scale(scale: 0.3, anchor: UnitPoint(x: start(of: asks), y: 1)).combined(with: .opacity))
                     }
                 }
-                .alignmentGuide(.top) { $0[.bottom] + 11 }
+                .alignmentGuide(.top) { [gap = isOver ? -box.height : 11] in $0[.bottom] + gap }
+                .animation(Feel.quiet.moving(isCalm), value: isOver)
             }
             // Not of the whole box: where that stands moves with the keyboard.
             .animation(Feel.panel.moving(isCalm) ?? .fade, value: setup)
