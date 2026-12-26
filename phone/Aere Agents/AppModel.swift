@@ -117,7 +117,13 @@ final class AppModel {
     private var tabNow = Tab.chats
     private var paths: [Tab: [Page]] {
         get { pathsNow }
-        set { if newValue != pathsNow { Keyboard.putAway() }; pathsNow = newValue }
+        // Here the pages go first, tried on 12-25: iOS lays them out while the keyboard goes, and with the old ones the buttons over them often
+        // stayed those of the page that was left. (After the change, not in it: nobody misses that.)
+        set {
+            let isNew = newValue != pathsNow
+            pathsNow = newValue
+            if isNew { Keyboard.putAway() }
+        }
     }
     private var pathsNow: [Tab: [Page]] = [:]
     /// Of the tab on screen.

@@ -49,8 +49,7 @@ struct Shell: View {
 
     var body: some View {
         let isWide = app.isWide, hasSide = app.hasSide, panel = app.panel
-        // Read here, not in the page's own room below: that is worked out right in the moment that the keyboard goes, and what changed after it in
-        // the same press was never heard of there. The buttons stayed those of the page before.
+        // Read here, not in the room of the page below, which is worked out again in the moment that the keyboard goes.
         let lead = app.lead, acts = app.acts
         let out = isWide ? 0 : held ?? (app.isSideOut ? 1 : 0), shift = isCalm ? 0 : out
         GeometryReader { space in
