@@ -153,6 +153,10 @@ final class OnboardingDemoRecorder {
         }
         try await click(controller.bar.nextButton, travel: 0.7, dwell: 0.15)
 
+        // Where the tabs go: as they are.
+        try await hold(OnboardingTimeline.wipeDuration + 1.6)
+        try await click(controller.bar.nextButton, travel: 0.5, dwell: 0.15)
+
         // Customize: rename the Space, give it a colour, pick a search engine (the Chrome import already switched it
         // to the DuckDuckGo it found). The preview follows live.
         try await hold(OnboardingTimeline.wipeDuration + 0.9)

@@ -102,7 +102,7 @@ final class SidebarKeyboard: NSView {
 
     /// Everything with a mark, from top to bottom.
     private var stops: [SidebarMenuTarget] { tiles + rows + dots }
-    private var tiles: [SidebarMenuTarget] { sidebar.favoritesGrid.isHidden ? [] : sidebar.favoritesGrid.tiles.map { .item($0.dragItemID) } }
+    private var tiles: [SidebarMenuTarget] { sidebar.favoritesGrid.isHidden ? [] : sidebar.favoritesGrid.tiles.filter { !$0.isHidden }.map { .item($0.dragItemID) } }
     private var rows: [SidebarMenuTarget] {
         sidebar.projectSection.targets + (sidebar.pinnedRows + sidebar.todayRows).filter { !$0.isHiddenOrHasHiddenAncestor }
             .compactMap { ($0 as? SidebarDraggable).map { .item($0.dragItemID) } }
@@ -168,6 +168,28 @@ final class SidebarKeyboard: NSView {
         let columns = FavoritesGridView.columns
         func at(_ list: [SidebarMenuTarget], _ index: Int) -> SidebarMenuTarget? { list.indices.contains(index) ? list[index] : nil }
         let isFolder = sidebar.view(for: target) is FolderRowView
+        if sidebar.isAcross {
+            // First line, second line, the agents' column: → and ← along a line, ↓ and ↑ from one to the next.
+            let column = sidebar.projectSection.targets
+            let lines = [dots + tiles, sidebar.lineTargets, column]
+            guard let line = lines.firstIndex(where: { $0.contains(target) }), let place = lines[line].firstIndex(of: target) else { return nil }
+            if line == 2 {
+                switch keyCode {
+                case 125: return at(column, place + 1)
+                case 126: return at(column, place - 1) ?? lines[1].first ?? currentDot
+                default: return nil
+                }
+            }
+            switch keyCode {
+            case 123: return at(lines[line], place - 1)
+            case 124: return at(lines[line], place + 1)
+            case 126: return line == 1 ? currentDot : nil
+            case 125:
+                if line == 1 { return isFolder ? target : column.first }
+                return selectedInLine ?? lines[1].first ?? column.first
+            default: return nil
+            }
+        }
         if let column = tiles.firstIndex(of: target) {
             switch keyCode {
             case 123: return at(tiles, column - 1)
@@ -194,7 +216,12 @@ final class SidebarKeyboard: NSView {
         }
     }
 
+    private var selectedInLine: SidebarMenuTarget? {
+        sidebar.content.selectedID.map(SidebarMenuTarget.item).flatMap { sidebar.lineTargets.contains($0) ? $0 : nil }
+    }
+
     private func fold(_ keyCode: UInt16) {
+        if sidebar.isAcross, let target { return sidebar.press(target) }
         guard let target, let folder = sidebar.view(for: target) as? FolderRowView, folder.isExpanded == (keyCode == 123) else { return }
         sidebar.press(target)
     }

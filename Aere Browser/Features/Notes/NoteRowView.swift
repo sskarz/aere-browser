@@ -142,7 +142,11 @@ class GlyphItemRowView: ScribbleDrawnView, SidebarRenamableRow {
         if layoutChanged { needsLayout = true }
     }
 
-    private func updateCloseVisibility() { closeButton.isHidden = !(isSelected || isHovering) }
+    private func updateCloseVisibility() {
+        let shows = !isIcon && (isSelected || isHovering)
+        if divider != nil, closeButton.isHidden == shows { needsLayout = true }
+        closeButton.isHidden = !shows
+    }
 
     @objc private func closeClicked() { onClose?() }
 
@@ -157,11 +161,40 @@ class GlyphItemRowView: ScribbleDrawnView, SidebarRenamableRow {
         if event.buttonNumber == 2 { onClose?() }
     }
 
-    private var indent: CGFloat { CGFloat(depth) * 14 }
+    private var indent: CGFloat { divider == nil ? CGFloat(depth) * 14 : 0 }
+
+    /// (Tabs on top) It stands in the line across the top (nil: a row of the list).
+    var divider: DividerLook? {
+        didSet {
+            guard divider != oldValue else { return }
+            updateCloseVisibility()
+            needsLayout = true
+            needsDisplay = true
+        }
+    }
+    private var isIcon: Bool { divider != nil && bounds.width < DividerFace.iconOnly }
+    var isRenaming: Bool { rename.isActive }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let wasIcon = isIcon
+        super.setFrameSize(newSize)
+        guard wasIcon != isIcon else { return }
+        updateCloseVisibility()
+        needsLayout = true
+        needsDisplay = true
+    }
 
     override func layout() {
         super.layout()
         let labelHeight = titleLabel.fittingSize.height
+        titleLabel.isHidden = isIcon || rename.isActive
+        if divider != nil {
+            let middle = (bounds.height - TopTabs.join) / 2 + 1
+            closeButton.frame = NSRect(x: bounds.width - 27, y: middle - 11, width: 22, height: 22)
+            titleLabel.frame = NSRect(x: 32, y: middle - labelHeight / 2, width: max(0, bounds.width - 32 - (closeButton.isHidden ? 7 : 28)), height: labelHeight)
+            rename.box?.frame = NSRect(x: 26, y: middle - 12.5, width: max(60, bounds.width - 30), height: 25)
+            return
+        }
         closeButton.frame = NSRect(x: bounds.width - 30, y: (bounds.height - 24) / 2 - 1, width: 24, height: 24)
         titleLabel.frame = NSRect(x: 38 + indent, y: (bounds.height - AereTheme.compactShadowOffset - labelHeight) / 2,
                                   width: bounds.width - 38 - 34 - indent, height: labelHeight)
@@ -195,7 +228,9 @@ class GlyphItemRowView: ScribbleDrawnView, SidebarRenamableRow {
         let seed = AereTheme.seed(for: itemID.uuidString)
         let off = AereTheme.compactShadowOffset
         let face = CGRect(x: 1 + indent, y: 1, width: bounds.width - off - 2 - indent, height: bounds.height - off - 2)
-        if isSelected {
+        if let divider {
+            DividerFace.draw(ctx, in: bounds, look: divider, state: isSelected ? .open : isHovering ? .hovered : .rest, seed: seed, dark: dark)
+        } else if isSelected {
             ScribbleCardPainter.drawCard(ctx, rect: face, seed: seed, dark: dark, radius: 9, offset: off,
                                          lineWidth: AereTheme.line * 0.85, wobble: 0.5)
         } else if isHovering {
@@ -204,7 +239,8 @@ class GlyphItemRowView: ScribbleDrawnView, SidebarRenamableRow {
             ctx.setFillColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark).copy(alpha: 0.35)!)
             ctx.fillPath()
         }
-        ctx.addPath(glyph.path(in: CGRect(x: 10 + indent, y: face.midY - 10, width: 20, height: 20), seed: seed))
+        ctx.addPath(glyph.path(in: CGRect(x: isIcon ? (bounds.width - 20) / 2 : 9 + indent + (divider == nil ? 1 : 0),
+                                              y: divider == nil ? face.midY - 10 : (bounds.height - TopTabs.join) / 2 - 9, width: 20, height: 20), seed: seed))
         ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
         ctx.setLineWidth(1.4)
         ctx.setLineCap(.round)
