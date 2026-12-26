@@ -108,10 +108,10 @@ Hiding it was rejected: the owner may want to try the Dev build as the default f
 ### Telling the apps apart
 
 - The menu bar, Dock, Finder, Spotlight, About panel and Activity Monitor say "Aere Browser Dev".
-- The icon has an ink sash across the bottom-right corner with "DEV" written on it in paper, followed by a small red text cursor (the mark's one red). At 16 and 32 px only the sash is drawn, because letters would be unreadable.
+- The icon has an ink sash across the bottom-right corner with "DEV" written on it in paper, followed by a small red text cursor (the mark's one red).
 - Settings shows a small grey label to the right of the title: "Dev build · com.sanskarthapa.Aere-Browser.dev" (`aere.settings.buildLabel`). It is hidden in Release.
 
-The icon is drawn by `tools/make-aere-browser-icon.swift` (`devSash(small:tile:)`), which now writes both `AppIcon.appiconset` (byte-identical to before) and `AppIconDev.appiconset`, plus `brand/logo-dev-1024.png` for reference. Never hand-edit either set; rerun `tools/make-aere-browser-icon.sh`.
+The icon is drawn by `tools/make-aere-browser-icon.swift` (`devSash(tile:)`), which writes both `AppIcon.icon` and `AppIconDev.icon`, plus `brand/logo-dev-1024.png` for reference. Never hand-edit either; rerun `tools/make-aere-browser-icon.sh`.
 
 ---
 

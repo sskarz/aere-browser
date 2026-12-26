@@ -172,7 +172,7 @@ xcodebuild test \
 ```
 
 ```bash
-# Regenerate both app icon sets (AppIcon, AppIconDev) + brand/ after changing AereBrowserMarkGeometry.swift or the DEV sash
+# Regenerate the Mac's icons (AppIcon.icon, AppIconDev.icon), the iPhone browser's and brand/ after changing AereBrowserMarkGeometry.swift or the DEV sash
 tools/make-aere-browser-icon.sh
 ```
 

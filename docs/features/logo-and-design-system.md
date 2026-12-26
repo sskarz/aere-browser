@@ -73,10 +73,18 @@ It writes:
 
 | Output | Notes |
 |---|---|
-| `Aere Browser/Assets.xcassets/AppIcon.appiconset/icon_{16,32,128,256,512}x…[@2x].png` + `Contents.json` | All 10 macOS slots. 16 px / 32 px slots use the small cut; 64 px and up use the full art. |
+| `Aere Browser/AppIcon.icon`, `AppIconDev.icon` | The Mac's icon in Icon Composer's format, with a light, a dark and a tinted look (see below). |
+| `phone/Aere Browser/Assets.xcassets/AppIcon.appiconset/AppIcon{,-Dark,-Tinted}.png` | The iPhone's icon. Dark and tinted have clear paper, because iOS puts its own dark behind them. |
 | `brand/logo.svg`, `brand/logo-1024.png` | Full icon: macOS squircle tile (824 × 824 at inset 100, corner radius 185.4) on transparent corners, dot-grid paper, 14-unit ink rim (so the paper tile doesn't vanish on light wallpapers), and its own hard checker shadow (+18, +18). |
 | `brand/logo-mark.svg/.png`, `brand/logo-mark-dark.png` | Mark alone with its checker shadow (light ink / dark chalk). |
 | `brand/logo-mark-small.svg` | Small cut that follows `prefers-color-scheme` (for a future website/README). |
+
+**Light, dark, tinted.** The dark icon is the same mark in chalk with the lighter red (`markDark`'s colors), without the
+dot grid, on iOS's own dark. A Mac app can only have one in an `.icon` file: an asset catalog's Mac icon set is always
+light. macOS cuts out the tile itself there, so the app's icon has no ink rim and no shadow under the tile any more
+(`brand/logo*` keep both), and there is no small cut for 16 and 32 px. Glass, shine and blur are off in `icon.json`.
+On an iPhone the icon follows the Home Screen's look. On a Mac it follows System Settings › Appearance › Icon & widget
+style: Dark with Auto goes with light and dark mode, and Default always shows the light one.
 
 The renderer (PNG via CoreGraphics + ImageIO, SVG by walking `CGPath` elements) is adapted from Aere's
 `make-icon.swift`. Checkerboard cells smaller than 2.5 device pixels are painted as their 50 % average,
