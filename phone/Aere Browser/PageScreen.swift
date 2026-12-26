@@ -128,7 +128,7 @@ private struct OpenPage: View {
                 }
             }
             .animation(.easeInOut(duration: 0.24), value: page.reader == nil)
-            .overlay { if let problem = page.problem { ProblemView(problem: problem, top: room.safe.top, again: { page.reload() }, back: model.canGoBack(page) ? {
+            .overlay { if let problem = page.problem { ProblemView(problem: problem, pull: page.pulling, top: room.safe.top, again: { page.reload() }, back: model.canGoBack(page) ? {
                 model.touched(page)
                 model.back()
             } : nil).simultaneousGesture(touch).transition(.opacity) } }
@@ -136,6 +136,7 @@ private struct OpenPage: View {
             .overlay(alignment: .top) {
                 if page.problem == nil, room.safe.top > 0, room.row == nil { TopFade(color: page.clockGround(inCorner: false).color, height: room.safe.top) }
             }
+            .overlay { PullTop(page: page, isIts: isOver == (model.folds[page.id] != nil), clock: room.row == nil ? room.safe.top : 0, look: model.sidebar.space.look).allowsHitTesting(false).accessibilityHidden(true) }
             .modifier(PageTranslation.Download(translation: page.translation))
             .modifier(Questions(page: page))
     }
@@ -285,9 +286,19 @@ private final class WebRoom: UIView {
 
 private struct ProblemView: View {
     let problem: PhonePageRules.Problem
+    let pull: PagePull
     let top: CGFloat
     let again: () -> Void
     let back: (() -> Void)?
+    @State private var id = UUID()
+    @State private var isHeld = false
+    @State private var place = Place(rubber: 0, height: 0)
+
+    private struct Place: Equatable {
+        /// How far it is pulled below its beginning.
+        let rubber: CGFloat
+        let height: CGFloat
+    }
 
     var body: some View {
         ScrollView {
@@ -302,7 +313,20 @@ private struct ProblemView: View {
             .padding(24)
             .padding(.top, 40 + top)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .offset(y: pull.shift)
         }
+        // Pulled down it tries again, as a page does.
+        .onScrollPhaseChange { _, phase in
+            guard problem.canRetry, isHeld != (phase == .interacting) else { return }
+            isHeld.toggle()
+            pull.problemHeld(isHeld, rubber: place.rubber, height: place.height)
+        }
+        .onScrollGeometryChange(for: Place.self) { Place(rubber: -$0.contentOffset.y - $0.contentInsets.top, height: $0.containerSize.height) } action: { _, new in
+            place = new
+            pull.problemMoved(new.rubber, height: new.height, isHeld: isHeld, in: id)
+        }
+        .onAppear { pull.problemMoved(place.rubber, height: place.height, isHeld: false, in: id) }
+        .onDisappear { pull.problemGone(id, isHeld: isHeld) }
         .background(Color.paper)
     }
 }

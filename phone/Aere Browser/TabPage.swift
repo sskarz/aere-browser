@@ -24,13 +24,9 @@ final class TabPage: NSObject {
     /// The tab whose page opened this one.
     @ObservationIgnored var opener: UUID?
     /// It lies over a pinned tab: pulled down it goes, so it isn't reloaded by that, and its bar stays.
-    @ObservationIgnored var isFold = false {
-        didSet {
-            web.scrollView.refreshControl = isFold ? nil : pull
-            stopReading()
-        }
-    }
-    @ObservationIgnored private let pull = UIRefreshControl()
+    @ObservationIgnored var isFold = false { didSet { stopReading() } }
+    /// Pulled down from its beginning it is loaded again.
+    @ObservationIgnored private(set) lazy var pulling = PagePull(page: self)
 
     private(set) var url: URL?
     private(set) var progress = 0.0
@@ -217,8 +213,6 @@ final class TabPage: NSObject {
         #if DEBUG
         web.isInspectable = true
         #endif
-        pull.addAction(UIAction { [weak self] _ in self?.reload() }, for: .valueChanged)
-        web.scrollView.refreshControl = pull
         // (Above the page's beginning, and it goes up with the page.)
         band.frame = CGRect(x: 0, y: -1000, width: web.scrollView.bounds.width, height: 1000)
         band.autoresizingMask = .flexibleWidth
@@ -234,6 +228,7 @@ final class TabPage: NSObject {
         edge.addTarget(self, action: #selector(swiped))
         web.addGestureRecognizer(edge)
         web.scrollView.panGestureRecognizer.require(toFail: edge)
+        web.scrollView.panGestureRecognizer.addTarget(self, action: #selector(panned))
         tap.cancelsTouchesInView = false
         tap.delegate = self
         tap.addTarget(self, action: #selector(pressed))
@@ -258,7 +253,7 @@ final class TabPage: NSObject {
         canGoForward = web.canGoForward
         edge.isEnabled = !canGoBack && opener != nil
         paint()
-        if !isLoading { web.scrollView.refreshControl?.endRefreshing() }
+        if !isLoading { pulling.arrived() }
         // The address of the page that is there, never of one that was only asked for (`web.url` says that one at once): a page could
         // otherwise show itself under an address that never answers.
         guard !isOnItsWay, let item = web.backForwardList.currentItem else { return }
@@ -411,6 +406,13 @@ final class TabPage: NSObject {
         topGround = new
         band.backgroundColor = new.map { UIColor($0.color) }
         band.isHidden = new == nil
+    }
+
+    /// The color it begins with, for as long as it is pulled down. (Where it starts below the clock that is there already.)
+    func goesOnAbove(_ color: UIColor?) {
+        guard topGround == nil else { return }
+        band.backgroundColor = color
+        band.isHidden = color == nil
     }
 
     /// The script's answer is on its way when it has asked. When not, or when it takes too long, the page takes its place without it.
@@ -792,7 +794,7 @@ final class TabPage: NSObject {
         isLoading = web.isLoading
         canGoBack = web.canGoBack
         canGoForward = web.canGoForward
-        web.scrollView.refreshControl?.endRefreshing()
+        pulling.arrived()
     }
 }
 
@@ -862,6 +864,8 @@ extension TabPage: UIScrollViewDelegate {
     }
 
     func scrollViewDidScroll(_ scroll: UIScrollView) {
+        // (Which calls this again.)
+        if pulling.keep(scroll) { return }
         // When the room above a page goes while it is still growing, WebKit scrolls it on once, by hundreds of points (Amazon on an open iPhone Duo, iOS 27.3).
         if scroll.isTracking || scroll.isDecelerating { holdsTopUntil = .distantPast; nudgedUntil = .distantPast }
         // Some old phone pages scroll on by a point once they are there, to hide the address bar (cart.microcenter.com). That is still the top.
@@ -888,12 +892,22 @@ extension TabPage: UIScrollViewDelegate {
 }
 
 extension TabPage {
-    func scrollViewWillBeginDragging(_ scroll: UIScrollView) { model?.touched(self) }
+    func scrollViewWillBeginDragging(_ scroll: UIScrollView) {
+        model?.touched(self)
+        pulling.began(scroll)
+    }
 
     /// Pulled down from its top, a page that lies over a pinned tab goes.
     func scrollViewDidEndDragging(_ scroll: UIScrollView, willDecelerate: Bool) {
         if isFold, scroll.contentOffset.y < -scroll.contentInset.top - 70 { model?.closeFold() }
+        pulling.ended(scroll, rolls: willDecelerate)
     }
+
+    func scrollViewWillEndDragging(_ scroll: UIScrollView, withVelocity velocity: CGPoint, targetContentOffset target: UnsafeMutablePointer<CGPoint>) { pulling.willEnd(scroll, target: target) }
+
+    func scrollViewDidEndDecelerating(_ scroll: UIScrollView) { pulling.rested() }
+
+    @objc fileprivate func panned() { pulling.panned(web.scrollView) }
 }
 
 extension TabPage: UIGestureRecognizerDelegate {
@@ -1019,6 +1033,8 @@ extension TabPage: WKNavigationDelegate {
         nudgedUntil = startsAtTop ? Date(timeIntervalSinceNow: 10) : .distantPast
         isDrawn = true
         commits += 1
+        pulling.forgetSite()
+        whenLaidOut { [weak self] in self?.pulling.drawn() }
         (reader, hasArticle) = (nil, false)
         translation.reset()
         findText()

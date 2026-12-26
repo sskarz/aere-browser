@@ -84,6 +84,10 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
   another site is loaded by Aere itself (`isLeft`), since iOS would open that site's app. `file:` never opens.
 - **The address in the bar is the page's that is there**, never one that was only asked for (`TabPage.refresh`), and it never goes away: while the person
   reads, the bar shrinks to it, and another page brings the whole bar back. The page can draw behind it but not over it.
+- **Pulled down from its beginning, a page is loaded again** (`PagePull`; [how it looks](iphone-look.md#aere-browser)). WebKit's scroll view does the pulling, so whatever takes a finger for itself keeps it: a list inside the page, a map, a website's own way of doing this. One that says `overscroll-behavior: contain` or `none` is left alone.
+  iOS's own refresh control was there before, and nobody noticed: it needs about 300 points of finger, more than a third of the screen (measured 2026-12-25, also without any of our code). This one needs about 150.
+  While it is pulled the page stays at its beginning for WebKit and is only drawn lower (`sublayerTransform`), so a header that is pinned to the top comes along and the site's scripts hear nothing. A page whose whole content is a list that scrolls inside it (many web apps) keeps the finger: only that list springs back.
+  A page over a pinned tab goes when it is pulled down, so it isn't loaded again. Neither is one while a part is being hidden, a question about it is open, or Find in Page is. A page that couldn't be loaded tries again the same way. Reader doesn't have it, and VoiceOver has Reload in "…".
 - **What a page pins to its edges stays clear of the clock and the bar** (`TabPage.keepClear`: WebKit's `obscuredContentInsets` and the scroll view's own inset, always both).
 - **The whole screen on an iPhone Duo.** iOS would keep a strip beside the page for the clock, Wi-Fi and battery. Sanskar wants that width for the page (2026-12-24), so the app turns the strip off (`withoutStrip`) and hides the
   clock while a page is there (`BrowserStageView.wantsClock`). Both are needed: without the clock only, the strip stays and is empty, without the strip only, the clock has a row of 82 points above the page. Closed, the clock comes back with the tabs. Pulling down from the top opens iOS's own things as ever.
@@ -168,6 +172,8 @@ and `-smallvideo made-up` stand in for iOS's.
 
 Sync without iCloud (Debug builds): `-sync-practice-cloud <folder>`, the same folder as a Dev Aere on the Mac with `--sync-practice-cloud=<folder>`, or a second
 simulator. Files with these names in it switch it while the app runs: `offline`, `signedout`, `full`; and from the next start on `account2`, another Apple Account with a copy of its own. A folder `rules` in it, made with the next command, takes the place of the ad rules everybody gets. What is practiced with has a folder of its own on the phone.
+
+Pulling down: the same server's `pull.html` counts how often it was loaded, in its title too. `?kind=` makes it `short`, `inner` (a list that scrolls inside), `contain`, `own` (does it itself), `fixed` (a header that stays) or `wide` (made for computers), and `&wait=3` lets it take three seconds.
 
 A page whose parts get their size from a script, as old portals do: `tools/phone-pages/serve.py`, then `http://127.0.0.1:8737/sizes.html` in the simulator. It says "Fits" or "Wrong size" as its title, and the server prints every size it heard about.
 
