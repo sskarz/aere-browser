@@ -157,17 +157,42 @@ public nonisolated enum PhoneLookScript {
                 color = null;
                 if (c && c.a > 0 && (keep || chroma(c) >= (kind === 'ink' ? 0.03 : 0.004))) {
                   const o = keep ? c : wanted(c, kind);
-                  const n = [o.r, o.g, o.b].map((v) => Math.round(Math.min(1, Math.max(0, (soft() - v) / slope())) * 255));
-                  // A hair beside it, so that it can't be taken for a color of the page's own.
-                  for (let k = 1; k < 60; k += 1) {
-                    const m = [k % 4, (k >> 2) % 4, k >> 4].map((by, i) => (n[i] > 127 ? n[i] - by : n[i] + by));
-                    color = written(m, c.a);
-                    if (!met.has(color) && (said.get(color) ?? own) === own) { break; }
-                  }
-                  said.set(color, own);
+                  color = ours([o.r, o.g, o.b].map((v) => Math.min(1, Math.max(0, (soft() - v) / slope()))), c.a, own);
                 }
                 known.set(key, color);
                 return color;
+              };
+              /// Written down, a hair beside it, so that it can't be taken for a color of the page's own.
+              const ours = (parts, a, own) => {
+                const n = parts.map((v) => Math.round(v * 255));
+                let color = '';
+                for (let k = 1; k < 60; k += 1) {
+                  const m = [k % 4, (k >> 2) % 4, k >> 4].map((by, i) => (n[i] > 127 ? n[i] - by : n[i] + by));
+                  color = written(m, a);
+                  if (!met.has(color) && (said.get(color) ?? own) === own) { break; }
+                }
+                said.set(color, own);
+                return color;
+              };
+              /// A bar from side to side that stays in its place: WebKit goes on in its color behind the clock and the app's bar, and knows nothing of the
+              /// filter there. So its color is the one that is seen, and the one to be drawn lies over it. `value`: the color to be drawn.
+              const barFor = (value, own) => {
+                const key = 'bar' + value;
+                let rule = known.get(key);
+                if (rule === undefined) {
+                  const c = read(value), color = written([c.r, c.g, c.b].map((v) => Math.round(v * 255)), 1);
+                  met.add(own);
+                  rule = 'background:linear-gradient(' + color + ',' + color + ') ' + ours([c.r, c.g, c.b].map((v) => soft() - slope() * v), 1, own) + '!important';
+                  known.set(key, rule);
+                }
+                return rule;
+              };
+              const isBar = (el, style) => {
+                if (style.backgroundImage !== 'none' || !((parse(style.backgroundColor)?.a ?? 0) > 0.5) || el.offsetWidth < innerWidth * 0.9 || el === document.body || el === document.documentElement) { return false; }
+                for (let one = el, css = style, k = 0; one && one !== document.body && k < 12; one = above(one), css = one && getComputedStyle(one), k += 1) {
+                  if (/fixed|sticky/.test(css.position)) { return true; }
+                }
+                return false;
               };
               const COLOR = /(?:rgba?|hsla?|color|lab|lch|oklab|oklch)\([^()]*\)/g;
               const hasWords = (el) => {
@@ -182,7 +207,9 @@ public nonisolated enum PhoneLookScript {
                   const color = undyed(style.color), ink = colorFor(color, 'ink', keep);
                   if (writes && (ink || under)) { all.push(wordFor('c', on, 'color:' + (ink || color) + '!important')); }
                   const isInk = isMaskOf(style), kind = isInk ? 'ink' : 'ground', ground = undyed(style.backgroundColor), g = colorFor(ground, kind, keep);
-                  if (g || (isInk && under && ground === color)) { all.push(wordFor('b', on, 'background-color:' + (g || ground) + '!important')); }
+                  if (!on && !isInk && isBar(el, style)) {
+                    all.push(wordFor('b', on, barFor(g || ground, ground)));
+                  } else if (g || (isInk && under && ground === color)) { all.push(wordFor('b', on, 'background-color:' + (g || ground) + '!important')); }
                   if (/[1-9]/.test(style.borderWidth) && style.borderStyle !== 'none') {
                     const edges = style.borderColor.match(COLOR) || [];
                     if (edges.some((edge) => colorFor(edge, 'edge', keep) || (under && undyed(edge) === color))) {
@@ -454,6 +481,11 @@ public nonisolated enum PhoneLookScript {
                 if (text === told) { return; }
                 told = text;
                 try { window.webkit.messageHandlers.aere.postMessage(news); } catch (e) {}
+              };
+              /// For the app's other scripts: what is drawn there. (`barFor`)
+              window.__aereDrawn = (style) => {
+                const plain = said.has(style.backgroundColor) && /^linear-gradient\((rgba?\([^()]*\)), \1\)$/.exec(style.backgroundImage);
+                return plain ? { backgroundColor: plain[1], backgroundImage: 'none', opacity: style.opacity } : style;
               };
               /// Back to a page that was only put aside.
               window.__aereLookTell = () => { told = ''; tellPaint(); };

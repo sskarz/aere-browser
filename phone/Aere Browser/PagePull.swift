@@ -203,7 +203,7 @@ final class PagePull {
     const isAtTop = window.scrollY <= 2;
     let color = null;
     if (isAtTop) for (const one of document.elementsFromPoint(innerWidth / 2, 2)) {
-      const style = getComputedStyle(one), parts = (style.backgroundColor.match(/^rgba?\\(([^)]+)\\)$/)?.[1] ?? "").split(/[ ,/]+/).map(Number);
+      const css = getComputedStyle(one), style = window.__aereDrawn?.(css) ?? css, parts = (style.backgroundColor.match(/^rgba?\\(([^)]+)\\)$/)?.[1] ?? "").split(/[ ,/]+/).map(Number);
       if (style.backgroundImage !== "none" || ["IMG", "VIDEO", "CANVAS"].includes(one.tagName)) break;
       if (parts.length < 3 || (parts[3] ?? 1) < 0.9) { if ((parts[3] ?? 1) > 0.1) break; continue; }
       color = parts.slice(0, 3);
