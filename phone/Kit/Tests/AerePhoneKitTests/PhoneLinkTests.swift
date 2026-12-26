@@ -1253,6 +1253,21 @@ final class PhoneLinkTests: XCTestCase {
         XCTAssertEqual(link.shownNotes?.count, 2)
     }
 
+    /// An agent that is signed out isn't in that Mac's list. Another one is enough to go on from its chat.
+    @MainActor func testAChatOfASignedOutAgentGoesOnWithTheOnlyOtherOne() async {
+        for (only, may) in [("codex", true), ("claude", false)] {
+            let mac = FakeMac(), link = known(mac), old = plain("Trip")
+            mac[\.plain] = [old]
+            mac[\.agents] = [RemoteAgent(kind: only, name: only)]
+            mac[\.switchesAgents] = true
+            mac[\.chats] = [old.id: RemoteChat(id: old.id, project: RemoteWire.noProject, revision: 1, state: RemoteChatState(title: "Trip", agent: "claude", agentName: "Claude Code", status: "resting"), entries: [])]
+            link.wake()
+            link.watch(old.id)
+            await wait("the chat") { link.chats[old.id] != nil && link.isFresh && link.agents?.count == 1 }
+            XCTAssertEqual(link.mayGoOn(from: old.id), may, only)
+        }
+    }
+
     /// Only where that Mac can, and while nothing runs there. How it was to start is kept like the rest of a new chat's.
     @MainActor func testAChatGoesOnWithAnotherAgent() async {
         let mac = FakeMac(), link = known(mac), old = plain("Trip")

@@ -506,7 +506,9 @@ struct SetupCard: View {
         guard let link else { return [] }
         guard let chat else { return box == .new || box == .newProject ? app.addressees(on: link) : app.addressees(in: box) }
         guard link.mayGoOn(from: chat) || app.nextAgent(of: chat) != nil else { return [] }
-        return app.addressees(on: link)
+        // Its own is missing there while it is signed out, and it can be picked again after another one.
+        let all = app.addressees(on: link)
+        return ownAgent.map { all.contains($0) ? all : [$0] + all } ?? all
     }
 
     /// The agent of a chat that runs.

@@ -1313,7 +1313,9 @@ public final class PhoneLink: Identifiable {
 
     /// Whether another agent can take over this chat now: it is there, awake, and its agent isn't in the middle of something.
     public func mayGoOn(from chat: UUID) -> Bool {
-        guard isOn, switchesAgents, (agents?.count ?? 0) > 1, let there = chats[chat], there.project == RemoteWire.noProject, there.state.closed == nil else { return false }
+        // (One that is signed out isn't among them: then a single other one is enough.)
+        guard isOn, switchesAgents, let there = chats[chat], there.project == RemoteWire.noProject, there.state.closed == nil,
+              agents?.contains(where: { $0.kind != there.state.agent }) == true else { return false }
         return there.state.ask == nil && !PhoneText.canStop(there.state) && !["starting", "working", "waiting", "needsYou"].contains(there.state.status) && !outgoing.contains { $0.chat == chat }
     }
 
