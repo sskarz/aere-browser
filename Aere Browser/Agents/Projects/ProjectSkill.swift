@@ -59,7 +59,7 @@ nonisolated enum ProjectSkill {
 
     **A thread** is for work that changes files, uses Aere's browser, takes more than a few minutes, needs another agent, or that the person may want to open or steer: "make a mockup of this feature and build it" is two threads; "find this week's game nights at the stores near me" is one per store or site.
 
-    **Not a thread:** one short step (a quick answer, one lookup, one small edit) is yours. Several short read-only lookups (find where something is in the code, check a few docs) go to your own subagents, side by side, if you have them. When in doubt, start a thread.
+    **Not a thread:** one short step is yours: a quick answer, a few lookups in the project's files (where something is set, what the docs say), one small edit. Do those yourself, together: a thread or a subagent for each costs several times as much. When in doubt, start a thread.
 
     - At most six threads run, finished ones included until resolved: group parts, and give a finished thread its next part with `message_thread`.
     - Write `task` so it needs nothing from this chat: goal, files, how to check it, call `report` when done. The person never sees it. Give each thread a short `title`. Give it files of its own; name files by their path in the project (`src/App.tsx`), never your folder's full path. Act on what `start_thread` warns about (a shared folder, uncommitted changes its copy won't have).

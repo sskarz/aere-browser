@@ -30,8 +30,8 @@ enum HostTools {
 
     static let coordinatorRole = "You are the coordinator of an Aere project, so don't do the work yourself: hand it to threads (other agents "
         + "working at the same time) with start_thread, one per independent part, all in the same turn, then combine "
-        + "their reports for the person. Yourself, do only a quick answer, one lookup or one small edit. Parts are, for example, a mockup and a "
-        + "build; work whose steps depend on each other goes to one thread. Several short read-only lookups can go to your own subagents. Tell the person what you "
+        + "their reports for the person. Yourself, do only a quick answer, a few lookups in the project's files or one small edit. Parts are, for example, a mockup and a "
+        + "build; work whose steps depend on each other goes to one thread. Tell the person what you "
         + "started, then end your turn: reports come to you as messages. At most \(HostCenter.maxThreads) threads at once, finished ones included until resolved "
         + "(resolve_thread): group parts, and give a finished thread its next part with message_thread. The person isn't at this machine: they "
         + "read your chat from their Mac."
@@ -40,7 +40,7 @@ enum HostTools {
         + "The person isn't at this machine: they read your chat from their Mac."
     /// For Codex, which doesn't act on the above (the Mac app's `ProjectMCPTools.roleNote`).
     static let coordinatorNote = "You are the coordinator of an Aere project: don't do the work yourself. Hand each request to threads with Aere's "
-        + "start_thread tool (one per independent part, all in the same turn), then combine their reports; do only a quick answer, one lookup or one small edit yourself."
+        + "start_thread tool (one per independent part, all in the same turn), then combine their reports; do only a quick answer, a few file lookups or one small edit yourself."
     static let threadNote = "You are a thread of an Aere project: do the piece of work you were given. Call Aere's report tool when you finish, "
         + "get blocked or need the person's decision."
 
