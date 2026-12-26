@@ -1563,11 +1563,10 @@ final class AgentPaneChat {
             switch part {
             case .told(let rows): add(Array(told[rows]))
             case .copy(let rows):
-                let start = entries.count
                 restoredEntries = ProjectChatStore.kinds(Array(copy.entries[rows]))
                 installRestoredEntries()
                 // What the person typed and what they pasted isn't told apart any more.
-                for index in entries.indices.dropFirst(start) { if case .user = entries[index].kind { entries[index].isReplayed = true } }
+                for index in entries.indices { if case .user = entries[index].kind { entries[index].isReplayed = true } }
             }
         }
         add(own)
@@ -1579,6 +1578,11 @@ final class AgentPaneChat {
         guard let resume else { return }
         keepGivenKey(projectKey)
         standsInFor = resume.id
+        // The chat stays the one it was: the new session doesn't name it anew.
+        if title?.isEmpty == false, !isNamedByWords {
+            titleSource = .person
+            endNaming()
+        }
         sessionsBefore.append(resume.id)
         openingNote = (BrowserWindowController.handOffNote(for: self, messageFollows: true), EarlierChats.switchSource + choice.displayName)
         keepEarlierSession()
@@ -1591,6 +1595,13 @@ final class AgentPaneChat {
         earlier.map(AgentPaneRecentChats.remove)
         AgentPaneLastChat.save(last)
         if earlier != nil { keepName() }
+    }
+
+    /// The agent didn't take the message that `remember` was for: the lists know the chat by its old session again.
+    private func forget(_ last: AgentPaneLastChat, for earlier: String, _ record: AgentPaneLastChat?) {
+        (standsInFor, unsavedLastChat, sessionOnDisk) = (earlier, last, false)
+        forgetLastChat(last.sessionID)
+        if let record { AgentPaneLastChat.save(record, usedAt: record.savedAt ?? Date()) }
     }
 
     /// (Managing things) The sessions of the coordinator this one took over from (another agent was picked): they go when
@@ -2320,6 +2331,9 @@ final class AgentPaneChat {
                     if case .closed = error as? AgentChatError { throw error }
                     await waitForQuietEvents()
                     endReplay()
+                    // Signed out, and Aere can show the chat: the session is still there for later, so no new one.
+                    if projectSpaceID == nil, case .notSignedIn(let said)? = error as? AgentChatError, Self.saysSignedOut(said),
+                       ChatCopies.has(projectKey, profile: profileID) { throw error }
                     guard !isOnlyRead || hasMessageWaiting else {
                         throw AgentChatError.notReady("Couldn\u{2019}t open this chat: \(Self.reopenReason(error, agent: choice.displayName)).")
                     }
@@ -2427,7 +2441,7 @@ final class AgentPaneChat {
             ProjectCoordinator.persist(self)
         } catch {
             guard phase == .starting else { return }
-            _ = await showCopy()
+            let hasCopy = await showCopy()
             guard phase == .starting else { return }
             if let why = exitedWhileStarting, error as? AgentChatError == .closed || error as? AgentChatError == .launchFailed(why) {
                 // The program ended and nothing better says why: as before, the exit is the reason.
@@ -2442,7 +2456,7 @@ final class AgentPaneChat {
             let why: String
             if case .notSignedIn = error as? AgentChatError {
                 if isOnlyRead, resume == nil, !hasMessageWaiting { AgentPaneSignInMemory.foundSignedOut(choice.kind) } else { AgentPaneSignInMemory.set(choice.kind, needsSignIn: true) }
-                why = Self.signedOutLine(choice.displayName)
+                why = Self.signedOutLine(choice.displayName, goesOn: hasCopy)
             } else {
                 why = Self.describe(error, agent: choice.displayName)
             }
@@ -2555,8 +2569,8 @@ final class AgentPaneChat {
             .contains { lower.contains($0) }
     }
 
-    static func signedOutLine(_ agent: String) -> String {
-        "\(agent) isn't signed in. Sign in from \(settingsPlace), then start a new chat."
+    static func signedOutLine(_ agent: String, goesOn: Bool = false) -> String {
+        "\(agent) isn't signed in. Sign in from \(settingsPlace), then \(goesOn ? "go on here" : "start a new chat")."
     }
 
     /// Where agents are set up and signed in; a notice naming it links there.
@@ -2875,6 +2889,7 @@ final class AgentPaneChat {
         if client.sendsTurnEnded { clientSendsTurnEnded = true }
         Task { [weak self] in
             var note: (text: String, from: String)?
+            var replaced: (session: String, by: AgentPaneLastChat, record: AgentPaneLastChat?)?
             do {
                 // (Instant agent switch) The chips may show picks the agent hasn't taken yet (the permission mode, a
                 // model picked while it started): the message waits for them, so it never runs on the agent's defaults.
@@ -2897,7 +2912,8 @@ final class AgentPaneChat {
                 chat.sessionOnDisk = true
                 note = chat.noteOnItsWay
                 chat.noteOnItsWay = nil
-                if chat.standsInFor != nil, let last = chat.unsavedLastChat {
+                if let earlier = chat.standsInFor, let last = chat.unsavedLastChat {
+                    replaced = (earlier, last, AgentPaneRecentChats.load().first { $0.sessionID == earlier && $0.kind == last.kind })
                     chat.unsavedLastChat = nil
                     chat.remember(last)
                 }
@@ -2911,7 +2927,10 @@ final class AgentPaneChat {
                 self?.turnEnded(reason)
             } catch {
                 // (Some agents say only now that nobody is signed in: they didn't take it.)
-                if let note, case .notSignedIn? = error as? AgentChatError { self?.openingNote = note }
+                if let note, case .notSignedIn? = error as? AgentChatError {
+                    self?.openingNote = note
+                    if let replaced { self?.forget(replaced.by, for: replaced.session, replaced.record) }
+                }
                 await self?.drainEvents(expectTurnEnd: false, turnEndsBefore: turnEndsBefore)
                 self?.turnFailed(error)
             }

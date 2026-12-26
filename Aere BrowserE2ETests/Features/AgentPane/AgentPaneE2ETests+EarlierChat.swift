@@ -223,7 +223,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(signedOut.hasFailed)
         XCTAssertFalse(signedOut.isUnread)
         XCTAssertEqual(said(signedOut), rows)
-        XCTAssertEqual(notices(signedOut).last, AgentPaneChat.signedOutLine("Claude Code"))
+        XCTAssertEqual(notices(signedOut).last, AgentPaneChat.signedOutLine("Claude Code", goesOn: true))
         XCTAssertEqual(signedOut.projectKey, saved.wireKey)
         XCTAssertFalse(ProjectSpaces.savedChats().contains { $0.wireKey == saved.wireKey }, "listed once")
 
@@ -276,7 +276,7 @@ extension AgentPaneE2ETests {
         // (The stand-in agent knows every session it made: this is one it never heard of.)
         AgentPaneRecentChats.remove(closed.sessionID)
         var saved = closed
-        (saved.key, saved.sessionID) = (closed.wireKey, "cleaned-up")
+        (saved.key, saved.sessionID, saved.title) = (closed.wireKey, "cleaned-up", "Export button")
         AgentPaneRecentChats.record(saved)
 
         // Only looked at: it is still the chat in the list, to look at again.
@@ -296,9 +296,11 @@ extension AgentPaneE2ETests {
         try await paneSend("and make it blue", controller: controller, window: window)
         _ = await paneWaitTurn(controller)
         XCTAssertEqual(chat.projectKey, saved.wireKey, "the same chat")
-        XCTAssertEqual(Array(said(chat).prefix(rows.count + 2)), rows + ["your chat with Claude Code: Picking up from \"rename the export button\" (Claude Code).",
+        XCTAssertEqual(Array(said(chat).prefix(rows.count + 2)), rows + ["your chat with Claude Code: Picking up from \"Export button\" (Claude Code).",
                                                                        "person: and make it blue"])
         XCTAssertEqual(rig.launcher.clients.last?.prompts.count, 1, "the note and the message in one turn")
+        chat.handle(.title("Make it blue"))
+        XCTAssertEqual(chat.title, "Export button", "the new session doesn't name it anew")
         let read = await projectCall(try projectMCP(chat), EarlierChatTool.name)
         XCTAssertTrue(read.text.contains("1. The person: rename the export button"), read.text)
         let list = AgentPaneRecentChats.load()
