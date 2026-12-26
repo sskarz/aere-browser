@@ -240,7 +240,7 @@ struct SetupCard: View {
                 .id(deep)
                 .transition(.asymmetric(insertion: .offset(x: away).combined(with: .opacity), removal: .offset(x: -away).combined(with: .opacity)))
             }
-            .frame(height: min(tall, max(80, room - headTall)))
+            .frame(height: min(tall, max(44, room - headTall)))
         }
         .clipShape(.rect(cornerRadius: 19, style: .continuous))
         .onInk(corner: 19, shadow: 5)
@@ -757,14 +757,17 @@ private struct WithSetupCard: ViewModifier {
     @Environment(\.clockStrip) private var strip
     @Environment(\.clockRoom) private var clock
 
+    /// Below the clock and the buttons at the top, where they are not in the strip at the side. On a phone on its side with the keyboard up there is
+    /// less than that: then over the buttons, but never over the edge.
+    private var room: CGFloat { min(380, max(96, min(130, top - 23), top - 11 - (strip == nil ? clock + 52 : 12))) }
+
     func body(content: Content) -> some View {
         content
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { top = $0 }
             .overlay(alignment: .topLeading) {
                 ZStack {
                     if let asks = setup {
-                        // Below the clock and the buttons at the top, where they are not in the strip at the side.
-                        SetupCard(asks: asks, setup: $setup, link: link, chat: chat, room: min(380, max(130, top - 11 - (strip == nil ? clock + 52 : 12)))).id("\(asks) \(link?.id.uuidString ?? "")")
+                        SetupCard(asks: asks, setup: $setup, link: link, chat: chat, room: room).id("\(asks) \(link?.id.uuidString ?? "")")
                             .transition(isCalm ? .opacity : .scale(scale: 0.3, anchor: UnitPoint(x: start(of: asks), y: 1)).combined(with: .opacity))
                     }
                 }
