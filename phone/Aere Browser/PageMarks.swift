@@ -20,7 +20,8 @@ final class PageMark {
     let id: UUID
     /// Written down when the person is done, or stops for a moment. What another device writes meanwhile stands here too, until somebody types.
     var note: String { didSet { if note != oldValue, !isFollowing { keepSoon() } } }
-    @ObservationIgnored private var isChanged = false, isFollowing = false
+    @ObservationIgnored private var isChanged = false
+    @ObservationIgnored private var isFollowing = false
     /// As it was read or written last: what is kept has no space at its end, the one being typed may.
     @ObservationIgnored private var kept: String
     @ObservationIgnored private weak var model: BrowserModel?
@@ -135,7 +136,10 @@ extension TabPage {
 
     var canBeReadLater: Bool { problem == nil && !isFile && marksOf != nil && PhonePageRules.isSite(site) }
     /// It is in the Reading List, and not read yet.
-    var later: ShelfPage? { marksOf.flatMap { model?.browser.shelf.page(at: site, of: $0) }.flatMap { $0.read == nil ? $0 : nil } }
+    var later: ShelfPage? {
+        guard let profile = marksOf, let listed = model?.browser.shelf.page(at: site, of: profile), listed.read == nil else { return nil }
+        return listed
+    }
 
     /// Into the list, or out of it again.
     func readLater() {

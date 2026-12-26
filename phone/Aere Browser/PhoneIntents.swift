@@ -9,6 +9,7 @@
 import AereBrowserKit
 import AppIntents
 import Foundation
+import WebKit
 
 nonisolated struct SpaceEntity: AppEntity {
     static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Space")

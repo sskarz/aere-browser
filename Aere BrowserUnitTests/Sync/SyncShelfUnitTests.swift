@@ -249,7 +249,7 @@ final class SyncShelfUnitTests: SyncMacsTestCase {
         XCTAssertEqual(there, [])
         let notice = try XCTUnwrap(b.notices.last)
         XCTAssertEqual(notice.message, "1 note went with it.")
-        b.center.putBack(notice.recordName)
+        b.center.putBack(try XCTUnwrap(notice.recordName))
         await allRounds()
         for mac in [a, b] {
             there = await notes(mac)
