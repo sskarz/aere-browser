@@ -452,13 +452,19 @@ public nonisolated enum PhoneLookScript {
                 return !!c && c.a > 0.15 && c.a < 0.95 && lightness(c) < 0.25 && el.offsetWidth >= innerWidth * 0.95 && el.offsetHeight >= innerHeight * 0.6;
               };
               /// What makes a photo dark enough for the words on it.
+              const isAfterPicture = (el) => {
+                for (let one = el.previousElementSibling, n = 0; one && n < 6; one = one.previousElementSibling, n += 1) {
+                  if (markOf(one) === 'picture' && one.offsetHeight > 60) { return true; }
+                }
+                return false;
+              };
               /// (Its picture may still be on its way: looked at again once one is there.)
               const late = (el) => { if (floating.size < 200) { floating.add(el); } return false; };
               const isPhotoShade = (el, style) => {
                 const image = style.backgroundImage;
                 if (style.position !== 'absolute' || el.childElementCount || !image.includes('gradient(') || image.includes('url(') || el.textContent.trim()) { return false; }
                 const all = (image.match(COLOR) || []).map((one) => read(undyed(one)));
-                return all.some((c) => c && c.a > 0.15) && all.every((c) => c && (c.a === 0 || lightness(c) < 0.25)) && (overPicture(el, style) || late(el));
+                return all.some((c) => c && c.a > 0.15) && all.every((c) => c && (c.a === 0 || lightness(c) < 0.25)) && (overPicture(el, style) || isAfterPicture(el) || late(el));
               };
               /// A button in plain black on a white page, or the other way round: it is to stand out, so it turns with the page.
               const isLoud = (el, style) => {
