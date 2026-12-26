@@ -56,12 +56,17 @@ struct SetupChips<Mark: View>: View {
         let model = options.first { $0.kind == "model" }?.choice, mode = options.first { $0.kind == "mode" }?.choice
         let think = options.first { $0.kind == "thought_level" }
         // Long names and large letters need the room: the marks that it opens go first, then how much it thinks.
-        ViewThatFits(in: .horizontal) {
-            ForEach([2, 1, 0], id: \.self) { room in
-                HStack(spacing: 0) { chips(model, think, mode, room: room) }
+        ZStack(alignment: .leading) {
+            ViewThatFits(in: .horizontal) {
+                ForEach([2, 1, 0], id: \.self) { room in
+                    HStack(spacing: 0) { chips(model, think, mode, room: room) }
+                }
+                // Side by side the largest leave "G…" of a name.
+                if textSize.isAccessibilitySize { VStack(alignment: .leading, spacing: 0) { chips(model, think, mode, room: 0) } }
             }
-            // Side by side the largest leave "G…" of a name.
-            if textSize.isAccessibilitySize { VStack(alignment: .leading, spacing: 0) { chips(model, think, mode, room: 0) } }
+            // Made anew for another agent: one that didn't fit for a while came back as wide as what it had said before, with its mark over "Auto".
+            .id([name] + options.map(\.id))
+            .transition(.inTurn)
         }
         .animation(.fade, value: options)
         .animation(.fade, value: name)
@@ -192,8 +197,9 @@ struct SetupCard: View {
     let link: PhoneLink?
     /// Nil: the next new chat.
     var chat: UUID?
-    /// How high it can be.
+    /// How high it can be: never more than `most`.
     let room: CGFloat
+    static let most: CGFloat = 380
 
     /// A page further in: the choices of an option with many, or a folder.
     private enum Deep: Hashable {
@@ -212,6 +218,8 @@ struct SetupCard: View {
     @State private var headTall: CGFloat = 0
     /// The agent that was pressed for a chat that runs, the first time.
     @State private var asked: Addressee?
+    /// Whether there was a folder to go without when one was taken: the list stays as it is until the card is gone.
+    @State private var hadFolder: Bool?
     @FocusState private var hasKeyboard: Bool
     @Environment(AppModel.self) private var app
     @Environment(\.dynamicTypeSize) private var textSize
@@ -226,7 +234,8 @@ struct SetupCard: View {
     var body: some View {
         let away: CGFloat = isCalm ? 0 : isGoingBack ? -50 : 50
         VStack(spacing: 0) {
-            head.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headTall = $0 }
+            // One piece: what is typed, the name and Choose each moved by themselves when the card got higher or lower.
+            head.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headTall = $0 }.geometryGroup()
             // As high as what is in it. A long list scrolls, each page on its own.
             ZStack(alignment: .top) {
                 ScrollView {
@@ -241,14 +250,19 @@ struct SetupCard: View {
                 .transition(.asymmetric(insertion: .offset(x: away).combined(with: .opacity), removal: .offset(x: -away).combined(with: .opacity)))
             }
             .frame(height: min(tall, max(44, room - headTall)))
+            // The page that goes stays below the top, which moves meanwhile.
+            .geometryGroup()
+            .clipped()
         }
         .clipShape(.rect(cornerRadius: 19, style: .continuous))
         .onInk(corner: 19, shadow: 5)
-        // It stands on the box in here: placed from outside, its top jumped while its bottom still moved.
-        .frame(height: room, alignment: .bottom)
+        // It stands on the box in here, in a frame that never changes: with the room's height the card leapt when the keyboard went.
+        .frame(height: Self.most, alignment: .bottom)
         .animation(Feel.quiet.moving(isCalm) ?? .fade, value: deep)
         .animation(Feel.quiet.moving(isCalm), value: tall)
         .animation(Feel.quiet.moving(isCalm), value: room)
+        // With the box it stands on, not at its own pace.
+        .geometryGroup()
         // Of the whole card: a page that goes while it is asked for would take the answer with it.
         .onChange(of: next) { (words, deep) = ("", next) }
         // A list that got short meanwhile has nothing to change them with.
@@ -279,7 +293,7 @@ struct SetupCard: View {
                     if !deep.isEmpty { Button { back() } label: { PenMark(.back, side: 19).frame(width: 44, height: 46).contentShape(.rect) }.buttonStyle(.press).accessibilityLabel("Back").transition(.inTurn) }
                     ZStack(alignment: .leading) {
                         if hasSearch { search.transition(.inTurn) } else if let page = deep.last {
-                            Text(verbatim: name(of: page)).font(.system(.callout, design: .rounded, weight: .heavy)).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader).transition(.inTurn)
+                            Text(verbatim: name(of: page)).font(.system(.callout, design: .rounded, weight: .heavy)).lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading).accessibilityAddTraits(.isHeader).id(page).transition(.inTurn)
                         }
                     }
                     // Not beside what is typed: that would read as if it took the one that was found.
@@ -295,7 +309,6 @@ struct SetupCard: View {
             }
         }
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .animation(.fade, value: wanted.isEmpty)
     }
 
     private var search: some View {
@@ -527,7 +540,7 @@ struct SetupCard: View {
     @ViewBuilder private var places: some View {
         let start = looks[""] ?? nil, recent = start?.recent ?? []
         if wanted.isEmpty {
-            if app.folder != nil { row("No folder", isPicked: false) { PenMark(.none, side: 21) } action: { take(nil) } }
+            if hadFolder ?? (app.folder != nil) { row("No folder", isPicked: false) { PenMark(.none, side: 21) } action: { take(nil) } }
             if recent.isEmpty { folders(in: nil) } else {
                 ForEach(recent.prefix(6)) { folder in
                     row(folder.name, isPicked: app.folder?.path == folder.path) { PenMark(.folder, side: 21) } action: { take(folder) }
@@ -585,6 +598,7 @@ struct SetupCard: View {
     }
 
     private func take(_ folder: RemoteFolders.Folder?) {
+        hadFolder = hadFolder ?? (app.folder != nil)
         if let link { app.take(folder, on: link.id) }
         Keyboard.putAway()
         close()
@@ -751,19 +765,22 @@ private struct WithSetupCard: ViewModifier {
     @Binding var setup: Setup?
     let link: PhoneLink?
     let chat: UUID?
-    /// Where the box begins, on the screen.
-    @State private var top: CGFloat = 0
+    /// Where the box is, on the screen.
+    @State private var box = CGRect.zero
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.clockStrip) private var strip
     @Environment(\.clockRoom) private var clock
 
-    /// Below the clock and the buttons at the top, where they are not in the strip at the side. On a phone on its side with the keyboard up there is
-    /// less than that: then over the buttons, but never over the edge.
-    private var room: CGFloat { min(380, max(96, min(130, top - 23), top - 11 - (strip == nil ? clock + 52 : 12))) }
+    /// The clock and the buttons at the top end here, where they are not in the strip at the side.
+    private var edge: CGFloat { strip == nil ? clock + 52 : 12 }
+    /// Not even one row fits between them and the box, as on a phone on its side with the keyboard up: then the card lies over the box. Higher up
+    /// its Back would be under the buttons' row, where a press closes the card.
+    private var isOver: Bool { box.minY - 11 - edge < 96 }
+    private var room: CGFloat { min(SetupCard.most, max(96, isOver ? box.maxY - edge : box.minY - 11 - edge)) }
 
     func body(content: Content) -> some View {
         content
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).minY } action: { top = $0 }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { box = $0 }
             .overlay(alignment: .topLeading) {
                 ZStack {
                     if let asks = setup {
@@ -771,7 +788,8 @@ private struct WithSetupCard: ViewModifier {
                             .transition(isCalm ? .opacity : .scale(scale: 0.3, anchor: UnitPoint(x: start(of: asks), y: 1)).combined(with: .opacity))
                     }
                 }
-                .alignmentGuide(.top) { $0[.bottom] + 11 }
+                .alignmentGuide(.top) { [gap = isOver ? -box.height : 11] in $0[.bottom] + gap }
+                .animation(Feel.quiet.moving(isCalm), value: isOver)
             }
             // Not of the whole box: where that stands moves with the keyboard.
             .animation(Feel.panel.moving(isCalm) ?? .fade, value: setup)

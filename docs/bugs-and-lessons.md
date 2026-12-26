@@ -6855,5 +6855,6 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Root Cause:** `SetupCard.head` was a `@ViewBuilder` with two views in it, and `.onGeometryChange` was put on it. That makes one layer of the two instead of leaving them to the `VStack` around it. It also kept the last height when there was nothing in it.
 - **Files / Symbols:** `SetupCard.head`.
 - **Fix / Mitigation:** The head is a stack of its own, and one row: beside the back button stands the search field ("Search models") or the page's name.
+- **Also found there:** the card leapt when the keyboard went (its frame had the changing height of the room; now a fixed one, with `geometryGroup()`), ran off the top on a phone on its side, and "Auto" stood there twice after a switch to another agent at large text (`ViewThatFits` brought a candidate back as wide as its old text; now it's made anew).
 - **Verification:** By hand in simulators with twelve models and twelve folders. The app's practice Mac has short lists only, so nobody had seen it.
 - **Lesson:** A builder that can hold more than one view gets a stack before a modifier that measures it. Try every list also with more in it than the practice data has.
