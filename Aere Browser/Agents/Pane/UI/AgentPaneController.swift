@@ -252,6 +252,8 @@ final class AgentPaneController {
     // MARK: What is typed and not sent (2026-12-22, `AgentPaneDrafts`; the thread pane has its own, above)
 
     private let kept = AgentPaneDrafts()
+    /// Words or files that wait for a box to come back.
+    var keepsUnsentWords: Bool { !kept.isEmpty || threadPane?.drafts.isEmpty == false }
     /// Whose words the box holds now.
     private var draftPlace = AgentPaneDraftPlace.box(.newChat(project: nil))
     /// Try again is starting a chat its own words go to: it isn't the new chat box, whose waiting words and files stay put.

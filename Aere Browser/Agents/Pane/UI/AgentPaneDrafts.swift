@@ -51,6 +51,7 @@ final class AgentPaneDrafts {
     var folder: (url: URL, mode: AgentChatWorkplace.Mode)?
 
     func hasDraft(in box: Box) -> Bool { words[box] != nil || files[box]?.isEmpty == false }
+    var isEmpty: Bool { words.isEmpty && files.values.allSatisfy(\.isEmpty) }
 
     /// `text` as a draft: nil when there is nothing in it.
     nonisolated static func draft(_ text: String) -> String? {
@@ -96,6 +97,20 @@ final class AgentPaneDrafts {
         files = [:]
         words = [:]
         folder = nil
+    }
+
+    // MARK: Before Aere restarts by itself
+
+    /// Something somebody typed or attached for an agent is only in memory: put by here, or in a box on or off the screen (another
+    /// Mac's chat has the same box).
+    static func somethingIsUnsent(in windows: [NSWindow], controllers: [AgentPaneController]) -> Bool {
+        if !closed.isEmpty || ProjectSpaces.allChats.contains(where: { $0.unsentDraft != nil || !$0.attachments.pending.isEmpty }) { return true }
+        if controllers.contains(where: \.keepsUnsentWords) { return true }
+        func isTyped(_ view: NSView) -> Bool {
+            if let box = view as? AgentPaneComposerTextView { return draft(box.string) != nil }
+            return view.subviews.contains(where: isTyped)
+        }
+        return windows.contains { $0.contentView.map(isTyped) ?? false }
     }
 
     // MARK: Closed chats

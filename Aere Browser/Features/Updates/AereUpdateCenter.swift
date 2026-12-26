@@ -12,6 +12,11 @@
 //  automatic downloads on (the default) goes straight to `ready` when the download is in
 //  (`updater(_:willInstallUpdateOnQuit:…)`): Restart installs now, Later leaves it for the next quit.
 //
+//  (2026-12-26) A downloaded update waits (`waitingOffer`) until it is installed: after Later, Check for Updates… shows it again,
+//  and when a page or a sheet keeps Aere open (`quitWasRefused`) the card offers Restart again. Sparkle looks for nothing
+//  newer meanwhile, so one that waited and couldn't be started again would have held back every later one.
+//  `QuietUpdate` installs it when nobody is at a Mac that stays reachable.
+//
 //  Tests and the Dev build's "Preview Update Card" command drive the same phases with `present(_:offer:)` /
 //  `startPreview()`; then nothing reaches Sparkle and the button presses are recorded in `actions`.
 //
@@ -160,6 +165,14 @@ final class AereUpdateCenter {
     @ObservationIgnored private var cancellation: (() -> Void)?
     @ObservationIgnored private var acknowledgement: (() -> Void)?
     @ObservationIgnored private var immediateInstall: (() -> Void)?
+    /// Sparkle's way to ask Aere to quit once more, after a quit that didn't happen.
+    @ObservationIgnored private var retryQuit: (() -> Void)?
+    /// A downloaded update that only needs a restart.
+    private(set) var waitingOffer: Offer?
+    /// Counts the restarts asked for: a late look at one that didn't happen leaves the next alone.
+    @ObservationIgnored private var restarts = 0
+    /// How long Aere may take to quit for an update before the card offers Restart again.
+    static var quitSeconds: TimeInterval = 90
     /// The user pressed Restart on an update that still had to be prepared: install as soon as Sparkle asks.
     @ObservationIgnored private var installWhenReady = false
     /// The pending reply is Sparkle's "install and relaunch now?" (not "download / install this update?").
@@ -219,6 +232,7 @@ final class AereUpdateCenter {
         finishPending(choice: .dismiss)
         self.offer = offer
         immediateInstall = install
+        wait(for: offer)
         set(.ready)
         celebrationRequest += 1
     }
@@ -253,8 +267,7 @@ final class AereUpdateCenter {
     func showReadyToRelaunch(reply: @escaping (Choice) -> Void) {
         if installWhenReady {
             installWhenReady = false
-            set(.installing)
-            reply(.install)
+            startRestart { reply(.install) }
             return
         }
         choiceReply = reply
@@ -262,8 +275,38 @@ final class AereUpdateCenter {
         set(.ready)
     }
 
-    func showInstalling() {
+    /// `retry`: asks Aere to quit once more; nil when it has.
+    func showInstalling(retry: (() -> Void)? = nil) {
+        retryQuit = retry
         set(.installing)
+    }
+
+    /// Aere stays open though it was to quit for the update: a page's person chose Stay, or a sheet was in the way.
+    func quitWasRefused() {
+        guard phase == .installing, !isSimulated else { return }
+        QuietUpdate.shared.wasRefused()
+        guard immediateInstall != nil || retryQuit != nil else { return }
+        if waitingOffer == nil { wait(for: offer) }
+        offer = waitingOffer
+        set(.ready)
+    }
+
+    /// Shows the update that waits (Check for Updates… after Later). False: none does.
+    func showWaiting() -> Bool {
+        guard let waitingOffer, phase == .hidden || phase == .ready else { return false }
+        offer = waitingOffer
+        isUserInitiated = true
+        set(.ready)
+        celebrationRequest += 1
+        return true
+    }
+
+    /// Restarts for the update that waits, also after Later.
+    func installWaiting() {
+        guard let waitingOffer, phase == .hidden || phase == .ready else { return }
+        offer = waitingOffer
+        set(.ready)
+        primary()
     }
 
     func showUpToDate(acknowledgement: @escaping () -> Void) {
@@ -325,6 +368,7 @@ final class AereUpdateCenter {
         choiceReply = nil; replyRelaunches = false
         cancellation = nil
         installWhenReady = false
+        forgetWaiting()
         guard retry == nil else { return }
         isRetrying = false
         isRetryCancelled = false
@@ -346,13 +390,11 @@ final class AereUpdateCenter {
             takeChoice()?(.install)
         case .ready:
             if isSimulated { set(.installing); return }
-            if let install = immediateInstall {
-                immediateInstall = nil
-                set(.installing)
-                install()
+            // (Both can be asked again: they stay until Aere has quit.)
+            if let again = retryQuit ?? immediateInstall {
+                startRestart(again)
             } else if replyRelaunches, let reply = takeChoice() {
-                set(.installing)
-                reply(.install)
+                startRestart { reply(.install) }
             } else if let reply = takeChoice() {
                 // A downloaded update offered by a scheduled check (stage .downloaded / .installing): install it,
                 // then relaunch without asking again.
@@ -367,7 +409,6 @@ final class AereUpdateCenter {
     /// "Later": hide the card; a ready update still installs when Aere quits.
     func later() {
         record("later:\(phase.id)")
-        immediateInstall = nil
         if !isSimulated { takeChoice()?(.dismiss) }
         set(.hidden)
     }
@@ -454,6 +495,33 @@ final class AereUpdateCenter {
         if isSimulated { actions.append(action) }
     }
 
+    private func startRestart(_ ask: () -> Void) {
+        set(.installing)
+        restarts += 1
+        let restart = restarts
+        ask()
+        // A window with a sheet refuses to quit without a word.
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.quitSeconds) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.restarts == restart, !AereAppController.shared.isAskingPagesBeforeQuitting else { return }
+                self.quitWasRefused()
+            }
+        }
+    }
+
+    private func forgetWaiting() {
+        immediateInstall = nil
+        retryQuit = nil
+        wait(for: nil)
+        restarts += 1
+    }
+
+    private func wait(for offer: Offer?) {
+        guard waitingOffer != offer else { return }
+        waitingOffer = offer
+        QuietUpdate.shared.follow()
+    }
+
     private func takeChoice() -> ((Choice) -> Void)? {
         let reply = choiceReply
         choiceReply = nil
@@ -467,7 +535,7 @@ final class AereUpdateCenter {
         takeChoice()?(choice)
         acknowledgement?()
         acknowledgement = nil
-        immediateInstall = nil
+        forgetWaiting()
         installWhenReady = false
     }
 
@@ -481,7 +549,7 @@ final class AereUpdateCenter {
         choiceReply = nil; replyRelaunches = false
         cancellation = nil
         acknowledgement = nil
-        immediateInstall = nil
+        forgetWaiting()
         installWhenReady = false
         isSimulated = false
         offer = nil

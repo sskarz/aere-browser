@@ -80,8 +80,23 @@ final class KeepWorking {
         // Asked for while the person is here: "Your agents are done" comes when they aren't.
         if on, !isQuiet { SystemNotificationSink.shared.requestAuthorizationIfNeeded() }
         RemoteHost.shared.changed()
+        OpensAtLogin.follow()
         look()
     }
+
+    // MARK: Starting
+
+    /// This launch shows no window: macOS opened Aere at login, or it was put away when it restarted for an update. Decided
+    /// once (`decideHowToComeUp`), and over as soon as the person asks for a window.
+    private(set) var comesUpAway = false
+
+    func decideHowToComeUp() {
+        let returnsAway = QuietUpdate.shared.takeReturnsAway()
+        comesUpAway = isOn && AereSettings.shared.agentsEnabled && (returnsAway || OpensAtLogin.isThisLaunch && OpensAtLogin.isPossible)
+    }
+
+    /// The person wants to see Aere before it is up.
+    func comesUpInSight() { comesUpAway = false }
 
     // MARK: Closing and quitting
 

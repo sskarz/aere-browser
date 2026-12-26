@@ -563,6 +563,18 @@ final class PageSafetyE2ETests: AereE2ETestCase {
         let windowCardGone = await waitUntil(timeout: 3) { self.driver.findView(identifier: "aere.leavePagePrompt", in: window) == nil }
         XCTAssertTrue(windowCardGone, "The question goes after Stay")
 
+        // Aere restarts for an update with nobody there: no question, and the page stays.
+        replies.removeAll()
+        LeavePageGate.nobodyIsThere = true
+        defer { LeavePageGate.nobodyIsThere = false }
+        _ = AereAppController.shared.askPagesBeforeQuitting { replies.append($0) }
+        let keptOpen = await waitUntil(timeout: 5) { replies == [false] }
+        XCTAssertTrue(keptOpen, "Never Leave without the person")
+        XCTAssertNil(driver.findView(identifier: "aere.leavePagePrompt", in: window))
+        XCTAssertFalse(tab.isClosed)
+        LeavePageGate.nobodyIsThere = false
+        _ = await waitUntil(timeout: 3) { !tab.awaitingTryClose }
+
         // Quitting again: Leave lets it go.
         replies.removeAll()
         _ = AereAppController.shared.askPagesBeforeQuitting { replies.append($0) }

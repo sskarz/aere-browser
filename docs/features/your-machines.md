@@ -5,7 +5,7 @@ to them, answer what agents ask, and start new projects and chats there. The age
 is copied or synced. There is no Aere account and no Aere server: two Macs talk to each other directly, encrypted, and Tailscale is
 only a way to reach a Mac from elsewhere. Machines with Linux, servers, and Macs that were connected before beta 48 are reached over the person's SSH.
 
-Both Macs run Aere, and Aere has to be open on the one that has the project (or closed with "Keep agents working" on). A machine
+Both Macs run Aere, and Aere has to be open on the one that has the project (or closed with "Stay reachable" on). A machine
 with Linux can be the home of projects too ([linux-host.md](linux-host.md); written, not offered yet). An iPhone opens it too, with
 an app of its own and less it may do: [iphone-app.md](iphone-app.md). Not there yet: the list of machines in iCloud.
 
@@ -109,7 +109,11 @@ Settings ▸ Your Machines ▸ **Stay reachable** (`KeepWorking`). Off at first,
 - **Three minutes**, because a project's coordinator reads its threads' reports up to two minutes later (`ProjectInbox.maxHold`).
 - **These quit for real:** the Dock's Quit, logging out, a restart, an update (each asks with an Apple event), Quit and Stop Agents,
   and the move to Applications.
-- **Limits.** After a restart of the Mac nothing works until Aere is opened. The Mac may sleep as always, unless Stay reachable
+- **After a restart of the Mac** macOS opens Aere when the person logs in (`OpensAtLogin`, a login item Aere asks for once each time
+  the switch goes on), put away, without a window (`KeepWorking.comesUpAway`). Turned off in System Settings ▸ Login Items, it stays off.
+- **Updates.** A Mac where ⌘Q only puts Aere away would never get one, so Aere restarts for a downloaded update by itself when nobody
+  would notice: [how](updates-and-releases.md#a-mac-that-stays-reachable).
+- **Limits.** Until somebody has logged in after a restart nothing works. The Mac may sleep as always, unless Stay reachable
   is on and it has no battery. A device that asks to be let in for the first time waits until a window is open.
 
 ## Pages from the other Mac

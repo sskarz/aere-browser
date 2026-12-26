@@ -69,6 +69,7 @@ final class AereUpdater {
         self.updater = updater
         do {
             try updater.start()
+            lookAgainAfterUpdate(updater, build: info["CFBundleVersion"] as? String)
         } catch {
             NSLog("Aere: the updater didn't start: %@", error.localizedDescription)
         }
@@ -89,9 +90,23 @@ final class AereUpdater {
 
     /// "Check for Updates…": the update card shows the check and its result. A no-op when inert.
     func checkForUpdates() {
-        guard let updater, canCheckForUpdates else { return }
+        // One that is downloaded waits for a restart: Sparkle looks for nothing newer until then.
+        guard let updater, !AereUpdateCenter.shared.showWaiting(), canCheckForUpdates else { return }
         checkRequestCount += 1
         updater.checkForUpdates()
+    }
+
+    /// Whether "Check for Updates…" has something to do.
+    var hasSomethingToShow: Bool { canCheckForUpdates || isActive && AereUpdateCenter.shared.waitingOffer != nil }
+
+    static let lastBuildKey = "aere.updates.lastBuild"
+
+    /// An update that waited a while may not be the newest any more. Sparkle would look again only a day after its last check.
+    private func lookAgainAfterUpdate(_ updater: SPUUpdater, build: String?, defaults: UserDefaults = .standard) {
+        let last = defaults.string(forKey: Self.lastBuildKey)
+        defaults.set(build, forKey: Self.lastBuildKey)
+        guard let last, last != build, updater.automaticallyChecksForUpdates else { return }
+        updater.checkForUpdatesInBackground()
     }
 
     /// Sparkle's saved choice ("Check for updates automatically"); false and ignored when inert.
@@ -174,7 +189,7 @@ extension AereUpdateDriver: SPUUserDriver {
 
     func showInstallingUpdate(withApplicationTerminated applicationTerminated: Bool,
                               retryTerminatingApplication: @escaping () -> Void) {
-        center.showInstalling()
+        center.showInstalling(retry: applicationTerminated ? nil : retryTerminatingApplication)
     }
 
     func showUpdateInstalledAndRelaunched(_ relaunched: Bool, acknowledgement: @escaping () -> Void) {
