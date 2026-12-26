@@ -32,7 +32,7 @@ enum RemoteHostChats {
                 return thread
             }, threadModels: threadModels(in: project.id), isMuted: ProjectSpaces.isMuted(project.id) ? true : nil)
         }, opensPorts: true, agents: RemoteHostProjects.agents ?? [], looksForAgents: RemoteHostProjects.agents == nil ? true : nil,
-           about: RemoteDirectCenter.shared.about, chats: plain(), takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true, startsThreads: true, makesProjects: true, changesProjects: true, showsArtifacts: true)
+           about: RemoteDirectCenter.shared.about, chats: plain(), takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true, startsThreads: true, makesProjects: true, changesProjects: true, showsArtifacts: true, signIns: RemoteHostSignIns.shared.offers)
     }
 
     /// As the New thread card here would start one with each agent that is ready.
@@ -172,7 +172,7 @@ enum RemoteHostChats {
         guard case .notice(let text, let isProblem) = entry.kind, text == AgentPaneChat.unsentNotice || text == AgentPaneChat.unsentFromAfarNotice else { return entry }
         var entry = entry
         let isWaiting = text == AgentPaneChat.unsentFromAfarNotice && !chat.unsentFromAfar.isEmpty
-        entry.kind = .notice(text: isWaiting ? "Your message wasn't sent yet. It goes with your next one." : "Your message wasn't sent.", isProblem: isProblem)
+        entry.kind = .notice(text: isWaiting ? "Your message wasn't sent yet. It goes \(chat.waitsForSignIn ? "once \(chat.choice.displayName) is signed in" : "with your next one")." : "Your message wasn't sent.", isProblem: isProblem)
         return entry
     }
 

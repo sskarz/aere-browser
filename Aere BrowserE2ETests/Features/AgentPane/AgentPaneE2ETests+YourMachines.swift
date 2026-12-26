@@ -2662,6 +2662,41 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(refused.entries.contains { if case .notice(let text, _) = $0.kind { text.contains("didn't switch to this chat's mode") } else { false } }, "\(refused.entries.map(\.kind))")
     }
 
+    /// (iPhone, 2026-12-26) What was written on the phone for an agent that turned out to be signed out goes once it is signed in, and before
+    /// what was written after it.
+    func testWhatThePhoneWroteGoesOnceItsAgentIsSignedIn() async throws {
+        let (rig, controller, _, _, _, _) = try await machinesRig(hasCodex: true)
+        let panes = controller.agentPaneController
+        let phone = try await allowedPhone()
+        addTeardownBlock { @MainActor in for kind in [AgentPaneAgentKind.claude, .codex] { AgentPaneSignInMemory.set(kind, needsSignIn: false) } }
+        func live(_ key: UUID) -> AgentPaneChat? { panes.chats.first { $0.projectKey == key } }
+        func said(_ key: UUID) -> [String] { live(key)?.entries.compactMap { if case .user(let text, _) = $0.kind { text } else { nil } } ?? [] }
+
+        // Codex says so before the chat starts.
+        let key = UUID()
+        rig.launcher.startErrorsByKind[.codex] = .notSignedIn("")
+        phone.ask(.newChat(id: "n1", chat: key, folder: nil, agent: "codex", text: "Water the ferns", setup: nil))
+        _ = await waitUntil(timeout: 8) { live(key)?.waitsForSignIn == true }
+        XCTAssertEqual(live(key)?.waitsForSignIn, true, "\(String(describing: live(key)?.entries.map(\.kind)))")
+        XCTAssertTrue(AgentPaneSignInMemory.signedOutInSettings.contains(.codex))
+        rig.launcher.startErrorsByKind = [:]
+        AgentPaneSignInMemory.set(.codex, needsSignIn: false)
+        _ = await waitUntil(timeout: 8) { live(key)?.phase == .ready && !said(key).isEmpty }
+        XCTAssertEqual(said(key), ["Water the ferns"])
+
+        // Claude Code at the message, and another one waits behind it. The phone sends the first one again.
+        let two = UUID(), first = "[signed-out] Feed the cat"
+        phone.ask(.newChat(id: "n2", chat: two, folder: nil, agent: "claude", text: "Hello", setup: nil))
+        _ = await waitUntil(timeout: 8) { live(two)?.phase == .ready && said(two) == ["Hello"] }
+        phone.ask(.send(id: "s1", project: RemoteWire.noProject, chat: two, text: first))
+        phone.ask(.send(id: "s2", project: RemoteWire.noProject, chat: two, text: "And the dog"))
+        _ = await waitUntil(timeout: 8) { live(two)?.phase == .ready && live(two)?.personQueue.items.map(\.text) == ["And the dog"] }
+        XCTAssertEqual(said(two), ["Hello", first])
+        phone.ask(.send(id: "s3", project: RemoteWire.noProject, chat: two, text: first))
+        _ = await waitUntil(timeout: 8) { said(two).count == 3 }
+        XCTAssertEqual(said(two).last, first + "\n\nAnd the dog")
+    }
+
     /// (iPhone, 2026-12-25) What was written on the phone and didn't go is never in this Mac's box, and nothing done at this Mac loses it.
     func testWhatThePhoneWroteWaitsForItsAgent() async throws {
         let (rig, controller, window, _, coordinator, _) = try await machinesRig()

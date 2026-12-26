@@ -447,6 +447,13 @@ extension AppModel {
         return [act("Send Now", .send, .sendNow)] + (link.mayTakeBack(waiting, as: message) ? [act("Edit", .pencil, .takeBack)] : []) + acts(for: waiting.text) + [act("Remove", .bin, .remove)]
     }
 
+    /// Of a message that waits here until its agent is signed in.
+    func acts(forWaiting message: PhoneLink.Outgoing, on link: PhoneLink) -> [HoldAct] {
+        (link.isOn ? [HoldAct(name: "Send Now", icon: .send) { link.sendNow(message.id) }] : [])
+            + [HoldAct(name: "Edit", icon: .pencil) { self.takeBack(message, on: link, edits: true) }] + acts(for: message.text)
+            + [HoldAct(name: "Remove", icon: .bin) { self.takeBack(message, on: link) }]
+    }
+
     /// iOS's own sheet. (A `ShareLink` would go with the card it is in.)
     private func share(_ text: String) { share([text]) }
 

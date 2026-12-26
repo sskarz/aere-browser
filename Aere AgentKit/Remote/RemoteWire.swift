@@ -137,6 +137,9 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
     /// (A phone) The text of one. Answered once with `RemoteEvent.note`.
     case note(id: String, owner: UUID, file: String)
     case changeNote(id: String, RemoteNoteChange)
+    /// (A phone) One step of signing an agent in again. `run`: made by the phone at the start, the same for all its steps. Answered as soon as
+    /// that Mac has it; how it goes on is `RemoteEvent.signIn`. Only where `RemoteProjects.signIns` is said.
+    case signIn(id: String, run: UUID, RemoteSignInAsk)
     /// A page here loads from a server there (RemotePort.swift). Only where `RemoteProjects.opensPorts` says so.
     case port(stream: Int, RemotePortMessage)
     /// Whether the agents there may use this Mac's browser (`RemoteEvent.browse`). Said after every welcome and when it changed.
@@ -161,7 +164,7 @@ nonisolated public enum RemoteRequest: Codable, Equatable, Sendable {
         switch self {
         case .send(let id, _, _, _, _), .stop(let id, _), .answer(let id, _, _, _, _), .card(let id, _, _, _, _), .move(let id, _, _, _),
              .register(let id, _), .project(let id, _), .newChat(let id, _, _, _, _, _, _, _), .option(let id, _, _, _), .edit(let id, _, _), .queue(let id, _, _, _, _), .alerts(let id, _, _), .tryAlert(let id),
-             .changeNote(let id, _): id
+             .changeNote(let id, _), .signIn(let id, _, _): id
         case .watch, .unwatch, .seen, .folders, .projectSettings, .media, .artifact, .file, .usage, .notes, .note, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: nil
         }
     }
@@ -408,6 +411,8 @@ nonisolated public enum RemoteEvent: Codable, Equatable, Sendable {
     case notes(RemoteNotes)
     /// `text` nil: there is none by that name any more.
     case note(id: String, text: String?)
+    /// (To the phone that started it) How far signing in an agent is.
+    case signIn(RemoteSignIn)
     case port(stream: Int, RemotePortMessage)
     case alerts(RemoteAlertOffer)
     /// An agent of `chat` wants something done in the client's browser: one of the app's steps, as JSON. Only to a device that said
@@ -530,10 +535,14 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     public var keepsNotes: Bool?
     /// A chat outside projects can go on with another agent (`RemoteChatSetup.goesOnFrom`).
     public var switchesAgents: Bool?
+    /// The agents that are signed out there, or soon will be, and can be signed in again from a phone (`RemoteRequest.signIn`). Nil: an Aere
+    /// from before that, where it is done at the Mac.
+    public var signIns: [RemoteSignInOffer]?
     public init(_ projects: [RemoteProject], opensPorts: Bool? = nil, agents: [RemoteAgent]? = nil, linuxProgram: String? = nil, looksForAgents: Bool? = nil,
                 about: RemoteAbout? = nil, chats: [RemoteThread]? = nil, addresses: [String]? = nil, takesPicks: Bool? = nil, showsMedia: Bool? = nil, saysUsage: Bool? = nil,
                 keepsNotes: Bool? = nil, switchesAgents: Bool? = nil, takesEdits: Bool? = nil, takesFiles: Bool? = nil, startsThreads: Bool? = nil, makesProjects: Bool? = nil, changesProjects: Bool? = nil,
-                showsArtifacts: Bool? = nil) {
+                showsArtifacts: Bool? = nil, signIns: [RemoteSignInOffer]? = nil) {
+        self.signIns = signIns
         self.showsArtifacts = showsArtifacts
         self.changesProjects = changesProjects
         self.startsThreads = startsThreads

@@ -48,11 +48,16 @@ public final class PhoneDemo: @unchecked Sendable {
     private var answers = 0
     #endif
     private var files: [UUID: (name: String, data: Data)] = [:]
+    /// Those that have to be signed in again, and since when the others end.
+    private var signedOut: [RemoteSignInOffer] = []
+    private var signIn: RemoteSignIn?
 
     /// `everyKind`: with the chat that has every picture, video and sound there can be (`PhoneDemoKinds`, only in Debug builds).
-    @MainActor public static func macs(everyKind: Bool = false) -> PhoneMacs {
+    /// `signedOut`: with agents whose sign-in ended (only in Debug builds).
+    @MainActor public static func macs(everyKind: Bool = false, signedOut: [RemoteSignInOffer] = []) -> PhoneMacs {
         let demo = PhoneDemo(), keys = InMemoryPhoneKeys(), key = RemoteSSHKey()
         #if DEBUG
+        demo.signedOut = signedOut
         if everyKind {
             demo.streams[PhoneDemoKinds.chat] = RemoteStream(PhoneDemoKinds.talk())
             demo.plain.insert((PhoneDemoKinds.chat, Date()), at: 0)
@@ -212,7 +217,47 @@ public final class PhoneDemo: @unchecked Sendable {
             guard let state = streams[one.id]?.chat.state, var row = thread(one.id, state.title, minutes: 0) else { return nil }
             (row.agent, row.agentName, row.since) = (state.agent, state.agentName, one.since)
             return row
-        }, takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true, startsThreads: true, makesProjects: true, changesProjects: true, showsArtifacts: true)
+        }, takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true, startsThreads: true, makesProjects: true, changesProjects: true, showsArtifacts: true, signIns: signedOut)
+    }
+
+    // MARK: Signing in
+
+    private func take(_ ask: RemoteSignInAsk, run: UUID) {
+        func say(_ step: RemoteSignIn.Step, after seconds: Double = 0) {
+            queue.asyncAfter(deadline: .now() + seconds) { [weak self] in
+                guard let self, let now = signIn, now.run == run else { return }
+                signIn?.step = step
+                line?.send(.signIn(RemoteSignIn(run: run, agent: now.agent, step: step)))
+                guard case .done = step else { return }
+                signedOut.removeAll { $0.agent == now.agent }
+                sayProjects()
+            }
+        }
+        switch ask {
+        case .start(let agent):
+            signIn = RemoteSignIn(run: run, agent: agent, step: .starting)
+            say(.starting)
+            switch agent {
+            case "codex": say(.page(.init(address: URL(string: "https://auth.openai.com/codex/device")!, code: "8F3C-2D91")), after: 0.8)
+            case "opencode": say(.choose([.init(id: "openai", name: "OpenAI"), .init(id: "github-copilot", name: "GitHub Copilot")]), after: 0.8)
+            case "antigravity": say(.page(.init(address: URL(string: "https://accounts.google.com/")!, takesCode: true)), after: 0.8)
+            default: say(.page(.init(address: URL(string: "https://claude.ai/")!, takesCode: true)), after: 0.8)
+            }
+        case .pick(let one):
+            say(.starting)
+            say(.page(.init(address: URL(string: one == "openai" ? "https://auth.openai.com/codex/device" : "https://github.com/login/device")!, code: "5B7E-90AC")), after: 0.8)
+        // What a test can write to see the other ends.
+        case .code("other"): say(.otherAccount(was: "sa\u{2026}@example.com", now: "sam.work@example.com"), after: 0.8)
+        case .code("wrong"):
+            guard case .page(var page)? = signIn?.step else { return }
+            say(.checking)
+            page.said = "Invalid code. Please make sure the full code was copied."
+            say(.page(page), after: 0.8)
+        case .code:
+            say(.checking)
+            say(.done(account: "sam@example.com"), after: 1)
+        case .stop: signIn = nil
+        }
     }
 
     // MARK: Notes
@@ -292,6 +337,9 @@ public final class PhoneDemo: @unchecked Sendable {
     private func take(_ request: RemoteRequest) {
         switch request {
         case .ping: line?.send(.pong)
+        case .signIn(let press, let run, let ask):
+            done(press)
+            take(ask, run: run)
         case .watch(let id, _, let most):
             guard let chat = streams[id]?.chat else { line?.send(.gone(chat: id)); return }
             line?.send(.chat(most.map { chat.ending($0) } ?? chat))

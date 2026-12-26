@@ -92,7 +92,7 @@ final class HostConnection {
             // Not behind a message that is still waking an agent.
             center.chats[chat]?.stop()
             send(.done(id: id, problem: nil))
-        case .send, .answer, .card, .move, .register, .project, .edit, .queue, .alerts, .tryAlert:
+        case .send, .answer, .card, .move, .register, .project, .edit, .queue, .alerts, .tryAlert, .signIn:
             guard let id = request.pressID, id.count <= 100, let device else { return }
             let devices = center.devices, center = center
             // Outer nil: not done yet.
@@ -138,7 +138,7 @@ final class HostConnection {
             }
         // The person's own SSH let them in: there is no key to write down.
         case .register: return .init("A setup link can't be used for a Linux machine.")
-        case .edit, .queue, .alerts, .tryAlert: return .init("That machine can't do that.")
+        case .edit, .queue, .alerts, .tryAlert, .signIn: return .init("That machine can't do that.")
         case .watch, .unwatch, .seen, .stop, .folders, .projectSettings, .media, .artifact, .file, .usage, .notes, .note, .changeNote, .newChat, .option, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: return nil
         }
     }

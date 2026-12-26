@@ -73,7 +73,7 @@ extension AppModel {
 
     func name(of to: Addressee?) -> String {
         switch to {
-        case .agent(let mac, let kind)?: shown[mac]?.agents?.first { $0.kind == kind }?.name ?? AgentBrandMark.forAgent(kind).map(\.name) ?? kind
+        case .agent(let mac, let kind)?: shown[mac]?.agentsAndSignedOut?.first { $0.kind == kind }?.name ?? AgentBrandMark.forAgent(kind).map(\.name) ?? kind
         case .project(let mac, let id)?: shown[mac]?.project(id)?.name ?? ""
         case nil: ""
         }

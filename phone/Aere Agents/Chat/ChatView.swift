@@ -25,7 +25,17 @@ struct ChatView: View {
 
     private var box: MessageBox { .chat(mac: link.id, project: project, chat == link.project(project)?.coordinator?.id ? nil : chat) }
 
-    private var entries: [RemoteEntry] { PhoneText.shown(shown?.entries ?? []) }
+    private var entries: [RemoteEntry] {
+        let all = PhoneText.shown(shown.map(link.entries) ?? [])
+        // The card says so, and here it isn't done in that Mac's Settings.
+        return signsIn == nil ? all : all.filter { !PhoneText.saysSignedOut($0) }
+    }
+
+    /// Its agent has to be signed in first, or somebody does it right now. (Not where another one was picked to go on.)
+    private var signsIn: String? {
+        guard let agent = chat.flatMap(link.agent(of:)) ?? link.project(project)?.coordinator?.agent, app.nextAgent(of: chat) == nil, shown?.state.closed == nil else { return nil }
+        return link.needsSignIn(agent) || link.signIn(of: agent) != nil ? agent : nil
+    }
 
     private static let all = "all", place = "place"
     /// How far down the reader was when earlier messages came in above. `number`: the same place may be meant twice.
@@ -81,9 +91,11 @@ struct ChatView: View {
                         }
                         if entries.isEmpty, let chat { from(chat) }
                         ForEach(outgoing) { OutgoingView(link: link, message: $0) }
+                        if let signsIn { SignInCard(link: link, agent: signsIn, chat: chat).id("sign in \(signsIn)").transition(.opacity) }
                         // At the end: a chat opens at its newest line, and what is above that isn't on screen.
                         if let trouble = link.troubleText { TroubleView(link: link, text: trouble) }
                     }
+                    .motion(value: signsIn)
                     .modifier(OnThePage())
                     .background { ScrollFinder { seen.scroll = $0 } }
                     .background(alignment: .top) { Color.clear.frame(height: 1).id(Self.place).padding(.top, place.y).accessibilityHidden(true) }
@@ -294,6 +306,18 @@ private struct OnThePage: ViewModifier {
     }
 }
 
+/// It goes out once the agent is signed in.
+private struct Waits: View {
+    var body: some View {
+        HStack(spacing: 5) {
+            PenMark(.clock, side: 14)
+            Text("Waits")
+        }
+        .font(.small).soft()
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// A message that isn't on the Mac yet.
 private struct OutgoingView: View {
     let link: PhoneLink
@@ -308,6 +332,7 @@ private struct OutgoingView: View {
             VStack(alignment: .trailing, spacing: 8) {
                 if !shown.isEmpty { SentPictures(files: shown, copies: link.files).padding(.leading, 50) }
                 Bubble(text: message.text, note: others.map(\.name).joined(separator: ", "), acts: {
+                    if message.waits == true, message.problem == nil { return app.acts(forWaiting: message, on: link) }
                     guard let one = link.waiting(as: message), let chat = (message.chat ?? link.project(message.project)?.coordinator?.id).flatMap({ link.chats[$0] }) else { return [] }
                     return app.acts(for: one, in: chat, on: link, as: message.id)
                 })
@@ -320,6 +345,8 @@ private struct OutgoingView: View {
                     HStack(spacing: 9) { buttons }
                     VStack(alignment: .trailing, spacing: 9) { buttons }
                 }
+            } else if message.waits == true {
+                Waits()
             } else if link.isInLine(message) {
                 Text("Next in line").font(.small).soft()
             } else {

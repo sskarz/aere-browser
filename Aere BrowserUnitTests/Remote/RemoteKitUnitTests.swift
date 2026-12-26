@@ -27,6 +27,7 @@ final class RemoteWireUnitTests: XCTestCase {
             .project(id: "5", .add(folder: "~/code/app", name: nil, agent: "codex")), .project(id: "6", .rename(project: project, name: "Site")), .project(id: "7", .remove(project: project)),
             .send(id: "8", project: project, chat: chat, text: "Look", files: [chat, project]),
             .file(id: "9", RemoteFilePart(file: chat, name: "a b.jpg", total: 5, from: 2, data: Data([0, 10, 255]))),
+            .signIn(id: "10", run: chat, .start(agent: "claude")), .signIn(id: "11", run: chat, .pick("openai")), .signIn(id: "12", run: chat, .code("a#b")), .signIn(id: "13", run: chat, .stop),
         ]
         for request in requests {
             let line = RemoteWire.line(request)
@@ -40,9 +41,11 @@ final class RemoteWireUnitTests: XCTestCase {
         let sent = RemoteNumbered(n: 7, event: .chat(RemoteChat(id: chat, project: project, revision: 1, state: state,
                                                                  entries: [RemoteEntry(id: 1, kind: "user", text: "é 👩‍👩‍👧")])))
         XCTAssertEqual(RemoteWire.read(RemoteNumbered.self, from: RemoteWire.line(sent)), sent)
+        let signInSteps: [RemoteSignIn.Step] = [.starting, .choose([.init(id: "openai", name: "ChatGPT")]), .page(.init(address: URL(fileURLWithPath: "/"), code: "ABCD-1234")),
+                                                .page(.init(address: URL(fileURLWithPath: "/"), takesCode: true, said: "No")), .checking, .done(account: nil), .otherAccount(was: nil, now: "b"), .failed("Why")]
         for event in [RemoteEvent.browse(id: "s", chat: chat, agent: "Claude Code", step: "{\"tool\":\"tabs\"}"), .stopBrowsing(id: "s"), .browsingDone(chat: chat), .browsingOpen(chats: [chat]), .file(id: "9", RemoteFileState(have: 5)), .file(id: "9", RemoteFileState(have: 0, problem: "Full")),
                       .notes(RemoteNotes(isOn: true, groups: [.init(id: project, name: "Work", notes: [RemoteNote(file: "units.md", name: "Units", line: "Metric.", by: "Saved by Codex", changed: Date(timeIntervalSince1970: 1_798_000_000))])])),
-                      .note(id: "8", text: nil), .note(id: "8", text: "Metric.")] {
+                      .note(id: "8", text: nil), .note(id: "8", text: "Metric.")] + signInSteps.map({ .signIn(RemoteSignIn(run: chat, agent: "claude", step: $0)) }) {
             let sent = RemoteNumbered(n: 8, event: event)
             XCTAssertEqual(RemoteWire.read(RemoteNumbered.self, from: RemoteWire.line(sent)), sent)
         }
@@ -508,6 +511,23 @@ final class RemoteHandshakeUnitTests: XCTestCase {
         XCTAssertNil(old?.takesPicks)
         XCTAssertNil(old?.keepsNotes)
         XCTAssertNil(old?.switchesAgents)
+        XCTAssertNil(old?.signIns)
+    }
+
+    /// A phone opens nothing else for an agent on a Mac, whatever that names.
+    func testOnlyTheAgentsOwnSignInPagesOpen() throws {
+        func may(_ address: String, _ agent: String) throws -> Bool { RemoteSignInPages.mayOpen(try XCTUnwrap(URL(string: address)), for: agent) }
+        for (address, agent) in [("https://claude.ai/oauth/authorize?code=true", "claude"), ("https://CLAUDE.com/x", "claude"), ("https://claude.ai:443/", "claude"),
+                                 ("https://auth.openai.com/codex/device", "codex"), ("https://accounts.google.com/o/oauth2/auth", "antigravity"), ("https://github.com/login/device", "opencode")] {
+            XCTAssertTrue(try may(address, agent), address)
+        }
+        for (address, agent) in [("http://claude.ai/", "claude"), ("https://claude.ai.example.com/", "claude"), ("https://a.claude.ai/", "claude"), ("https://claude.ai@example.com/", "claude"), ("https://me@claude.ai/", "claude"),
+                                 ("https://claude.ai:8443/", "claude"), ("https://github.com/login/device", "claude"), ("javascript:alert(1)", "claude"), ("claude://x", "claude"), ("https://claude.ai/", "copilot")] {
+            XCTAssertFalse(try may(address, agent), address)
+        }
+        XCTAssertEqual(RemoteSignInPages.shortened("sam@example.com"), "sa\u{2026}@example.com")
+        XCTAssertEqual(RemoteSignInPages.shortened("s@example.com"), "s\u{2026}@example.com")
+        XCTAssertEqual(RemoteSignInPages.shortened("sam"), "sa\u{2026}")
     }
 
     func testUsageInWords() {

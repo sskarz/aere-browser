@@ -137,6 +137,15 @@ nonisolated public enum AgentACPSignIn {
         }
     }
 
+    /// Signs the agent out, where it offers that (ACP `logout`). Throws when it doesn't, or couldn't.
+    public static func signOut(launch: AgentChatLaunch) async throws {
+        try await withConnection(launch) { connection in
+            let offer = offer(initializeResult: try await connection.initialize(), launch: launch)
+            guard offer.canSignOut else { throw AgentSignInError.badResponse("The agent can't be signed out from Aere.") }
+            _ = try await connection.call("logout", [:], timeout: requestTimeout)
+        }
+    }
+
     // MARK: Reading the answers
 
     /// The methods of an `initialize` answer. `launch` is the agent's own launch (a terminal method runs its program).
@@ -341,12 +350,15 @@ nonisolated public final class AgentLoginCommand: @unchecked Sendable {
     /// Set by `send` until the next line it prints: what its stderr held then (older lines aren't an answer).
     private var stderrAtSend: String?
     private var exitStatus: Int32??
+    private let accepts: @Sendable (URL) -> Bool
     private var exitWaiters: [CheckedContinuation<Int32?, Never>] = []
     private var pump: Task<Void, Never>?
     private var stderrWatch: Task<Void, Never>?
 
-    /// `executable` + `arguments` with `base`'s environment and working folder (the agent's own launch).
-    public init(executable: URL, arguments: [String], base: AgentChatLaunch) {
+    /// `executable` + `arguments` with `base`'s environment and working folder (the agent's own launch). `accepts`: which of the addresses it
+    /// prints can be the sign-in page; the first of those is.
+    public init(executable: URL, arguments: [String], base: AgentChatLaunch, accepts: @escaping @Sendable (URL) -> Bool = { _ in true }) {
+        self.accepts = accepts
         launch = AgentChatLaunch(protocolKind: base.protocolKind, executable: executable, arguments: arguments,
                                  environment: base.environment, workingDirectory: base.workingDirectory)
         var captured: AsyncStream<AgentLoginCommandUpdate>.Continuation!
@@ -461,7 +473,7 @@ nonisolated public final class AgentLoginCommand: @unchecked Sendable {
         var report: [AgentLoginCommandUpdate] = []
         lock.withLock {
             if keepLine { lastLine = line }
-            if address == nil, let found = Self.address(in: line) {
+            if address == nil, let found = Self.address(in: line), accepts(found) {
                 address = found
                 report.append(.address(found))
             }

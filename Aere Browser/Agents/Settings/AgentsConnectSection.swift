@@ -394,7 +394,10 @@ final class AgentsConnectSection: AgentsSectionView {
         AgentSignInSheetController.present(agent.paneKind, in: window) { [weak self] signedIn in
             guard let self else { return }
             // Only a finished sign-in clears "Signed out": closing the sheet early leaves the row as it was.
-            if signedIn { AgentPaneSignInMemory.set(agent.paneKind, needsSignIn: false) }
+            if signedIn {
+                AgentPaneSignInMemory.set(agent.paneKind, needsSignIn: false)
+                RemoteHostSignIns.shared.signedInHere(agent.paneKind)
+            }
             self.setMessage(signedIn ? "You're signed in to \(agent.displayName). Start a new chat with it." : "")
             self.render()
         }
