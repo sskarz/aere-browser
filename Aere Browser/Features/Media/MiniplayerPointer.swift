@@ -3,7 +3,7 @@
 //  Aere Browser
 //
 //  (PiP build 2026-12-08, lessons #964–#969; docs/features/miniplayer.md) What makes the floating
-//  miniplayer answer two-finger gestures on first contact and hide the pointer the way Arc's picture in picture does:
+//  miniplayer answer two-finger gestures on first contact, and hide the pointer while two fingers move it:
 //
 //  - `MiniplayerEventRouter`: an app-local event monitor, installed only while the panel is shown. A scroll, pinch,
 //    smart zoom, rotate or swipe whose SCREEN location is inside the panel's card goes to the panel and is consumed
@@ -12,10 +12,9 @@
 //    pointer, and a scroll stays latched to the window it began in: a panel that appeared under a still pointer is
 //    not that window, so before this the first gestures scrolled / zoomed the page behind and never reached the
 //    panel (#964). A phased gesture belongs to whoever owned its beginning until it ends (and its momentum with it).
-//  - `MiniplayerCursorAutoHide`: over the panel the pointer is hidden at once (entering, appearing under a still
-//    pointer, any gesture); a mouse move after a short grace or a click shows it, and it hides again after a dwell;
-//    leaving the panel, closing it, the app resigning active and teardown always show it. Hide / show are balanced
-//    by one Bool.
+//  - `MiniplayerCursorAutoHide`: the pointer is hidden from the moment two fingers really move the panel until it has
+//    settled, never for hovering, resting fingers or a click (#2458). Leaving the panel, closing it, a click, the app
+//    resigning active and teardown always show it. Hide / show are balanced by one Bool.
 //  - `MiniplayerCursorSink`: the only place the real `NSCursor` is touched. Under the XCTest host (or --ui-testing)
 //    hides and shows are COUNTED, never performed: the suite runs on the owner's Mac while they work (as `AereSound`).
 //  - `MiniplayerPointer.locationProvider`: where the pointer is (NSEvent.mouseLocation in the app; nothing under the
@@ -75,24 +74,19 @@ enum MiniplayerPointer {
     }
 }
 
-// MARK: - Cursor policy (dwells, not transitions)
+// MARK: - Cursor policy
 
-/// How long the pointer stays shown / ignored over the panel. These are dwells (how long nothing happens), not
-/// transition lengths, so they are not `AereMotion.Timing` tokens.
 @MainActor
 enum MiniplayerCursorPolicy {
-    /// Shown pointer over the panel hides again after this long without moving.
-    static let defaultIdleDwell: TimeInterval = 1.2
-    /// Moves within this long after the pointer entered are the entering motion itself: they don't bring it back.
-    static let defaultEnterGrace: TimeInterval = 0.3
+    /// Mouse moves within this long after two fingers last moved the panel come from the panel sliding under the
+    /// pointer, not from the person: they don't bring the pointer back. (Not a transition, so no `AereMotion.Timing`.)
+    static let defaultMoveGrace: TimeInterval = 0.3
 
-    /// (Tests) Shorter values; reset in tearDown.
-    static var idleDwell = defaultIdleDwell
-    static var enterGrace = defaultEnterGrace
+    /// (Tests) A shorter value; reset in tearDown.
+    static var moveGrace = defaultMoveGrace
 
     static func resetForTests() {
-        idleDwell = defaultIdleDwell
-        enterGrace = defaultEnterGrace
+        moveGrace = defaultMoveGrace
     }
 }
 
@@ -100,19 +94,20 @@ enum MiniplayerCursorPolicy {
 
 @MainActor
 protocol MiniplayerCursorSink: AnyObject {
+    /// The panel is shown: it may set the cursor (arrow, resize, hidden) while another app is in front.
+    func allowInBackground()
     func hideCursor()
     func showCursor()
 }
 
 /// The app: the real cursor. `NSCursor.hide` only applies while the app is frontmost unless the connection may set
-/// the cursor in the background (Arc's picture in picture hides it over the video whatever app is in front); that
-/// property is set once, guarded, the first time the panel hides the pointer. Untested on a real desktop.
+/// the cursor in the background (the panel can be moved while another app is in front); that
+/// property is set once, guarded, the first time the panel is shown. Untested on a real desktop.
 @MainActor
 final class SystemCursorSink: MiniplayerCursorSink {
     private var allowedInBackground = false
 
     func hideCursor() {
-        allowBackgroundCursorChangesOnce()
         NSCursor.hide()
     }
 
@@ -120,7 +115,7 @@ final class SystemCursorSink: MiniplayerCursorSink {
         NSCursor.unhide()
     }
 
-    private func allowBackgroundCursorChangesOnce() {
+    func allowInBackground() {
         guard !allowedInBackground else { return }
         allowedInBackground = true
         typealias DefaultConnection = @convention(c) () -> Int32
@@ -141,11 +136,12 @@ final class RecordingCursorSink: MiniplayerCursorSink {
     private(set) var shows = 0
     var isHidden: Bool { hides > shows }
 
+    func allowInBackground() {}
     func hideCursor() { hides += 1 }
     func showCursor() { shows += 1 }
 }
 
-// MARK: - Arc-style pointer hiding
+// MARK: - Pointer hiding while two fingers move the panel
 
 @MainActor
 final class MiniplayerCursorAutoHide {
@@ -153,16 +149,13 @@ final class MiniplayerCursorAutoHide {
     static let sink: MiniplayerCursorSink = MiniplayerPointer.isTestHost ? RecordingCursorSink() : SystemCursorSink()
     static var recording: RecordingCursorSink? { sink as? RecordingCursorSink }
 
-    /// True while THIS panel has the pointer hidden (one Bool: hides and shows are always balanced).
+    /// True while THIS panel has the pointer hidden (one Bool: hides and shows are always balanced). (Gesture mode)
+    /// The hidden pointer travels with the panel.
     private(set) var hidesCursor = false
-    private(set) var isPointerInside = false
-    /// (PiP QA) A mouse button is held on the panel (dragging it, scrubbing): the pointer is not hidden by the dwell.
-    private(set) var isButtonDown = false
     /// Per-panel counts (tests).
     private(set) var hideCount = 0
     private(set) var showCount = 0
-    private var enteredAt: TimeInterval = -.infinity
-    private var idleTimer: Timer?
+    private var lastMoveAt: TimeInterval = -.infinity
     private var leaveMonitor: Any?
     /// Where the panel's card is on screen (for the leave check while the pointer is hidden).
     var cardRectOnScreen: (() -> NSRect?)?
@@ -172,7 +165,7 @@ final class MiniplayerCursorAutoHide {
         resignObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reset() }
+            MainActor.assumeIsolated { self?.show() }
         }
     }
 
@@ -180,78 +173,11 @@ final class MiniplayerCursorAutoHide {
         if let resignObserver { NotificationCenter.default.removeObserver(resignObserver) }
     }
 
-    var isIdleTimerArmed: Bool { idleTimer?.isValid == true }
-
-    /// (Gesture mode) The pointer is hidden over the panel and no button is held: two-finger gestures drive the panel,
-    /// and the hidden pointer travels with it, until a normal mouse move or click brings the pointer back.
-    var isInGestureMode: Bool { hidesCursor && isPointerInside && !isButtonDown }
-
     private var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
-    /// The pointer came over the panel (tracking area, appearing under a still pointer): hide it at once.
-    func pointerEntered() {
-        isPointerInside = true
-        enteredAt = now
-        cancelIdle()
-        if !isButtonDown { hide() }
-    }
-
-    /// The pointer moved over the panel: show it (not while still entering) and hide again after the dwell.
-    func pointerMoved() {
-        guard isPointerInside else {
-            pointerEntered()
-            return
-        }
-        guard now - enteredAt >= MiniplayerCursorPolicy.enterGrace else { return }
-        show()
-        if !isButtonDown { armIdle() }
-    }
-
-    /// A click on the panel always shows the pointer, and keeps it shown while the button is held.
-    func clicked() {
-        if !isPointerInside {
-            isPointerInside = true
-            enteredAt = now
-        }
-        isButtonDown = true
-        show()
-        cancelIdle()
-    }
-
-    /// The button went up: the dwell starts now.
-    func released() {
-        guard isButtonDown else { return }
-        isButtonDown = false
-        guard isPointerInside else { return }
-        armIdle()
-    }
-
-    /// A two-finger gesture (or a wheel) over the panel: it is under the pointer, so the pointer goes.
-    func gestureContact() {
-        if !isPointerInside {
-            isPointerInside = true
-            enteredAt = now
-        }
-        cancelIdle()
-        hide()
-    }
-
-    func pointerExited() {
-        isPointerInside = false
-        cancelIdle()
-        show()
-    }
-
-    /// Panel closed, torn down, app resigned active: the pointer is always given back.
-    func reset() {
-        isPointerInside = false
-        isButtonDown = false
-        enteredAt = -.infinity
-        cancelIdle()
-        show()
-    }
-
-    private func hide() {
+    /// Two fingers move the panel (recognized as a move, not a touch or a click): the pointer goes.
+    func twoFingersMovedPanel() {
+        lastMoveAt = now
         guard !hidesCursor else { return }
         hidesCursor = true
         hideCount += 1
@@ -259,7 +185,14 @@ final class MiniplayerCursorAutoHide {
         installLeaveMonitor()
     }
 
-    private func show() {
+    /// A normal mouse move brings the pointer back, should the end of the gesture never have come.
+    func pointerMoved() {
+        guard now - lastMoveAt >= MiniplayerCursorPolicy.moveGrace else { return }
+        show()
+    }
+
+    /// The panel settled, was clicked, closed or torn down, or the app resigned active: the pointer is given back.
+    func show() {
         guard hidesCursor else { return }
         hidesCursor = false
         showCount += 1
@@ -267,19 +200,11 @@ final class MiniplayerCursorAutoHide {
         removeLeaveMonitor()
     }
 
-    private func armIdle() {
-        cancelIdle()
-        idleTimer = Timer.scheduledTimer(withTimeInterval: MiniplayerCursorPolicy.idleDwell, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, self.isPointerInside, !self.isButtonDown else { return }
-                self.hide()
-            }
-        }
-    }
-
-    private func cancelIdle() {
-        idleTimer?.invalidate()
-        idleTimer = nil
+    /// The pointer is no longer over the card (a warp that failed, or a move outside): show it. A panel moving under
+    /// the pointer also reports leaving; then the pointer has already been carried back onto the card.
+    func checkStillInside() {
+        if let point = MiniplayerPointer.location(), let card = cardRectOnScreen?(), card.contains(point) { return }
+        show()
     }
 
     /// While the pointer is hidden, a move that ends outside the card (also over another app, where our windows get
@@ -294,12 +219,6 @@ final class MiniplayerCursorAutoHide {
     private func removeLeaveMonitor() {
         if let leaveMonitor { NSEvent.removeMonitor(leaveMonitor) }
         leaveMonitor = nil
-    }
-
-    /// The pointer is no longer over the card (the panel snapped away under it, or a move outside): show it.
-    func checkStillInside() {
-        guard isPointerInside, let point = MiniplayerPointer.location(), let card = cardRectOnScreen?() else { return }
-        if !card.contains(point) { pointerExited() }
     }
 }
 
@@ -372,7 +291,7 @@ final class MiniplayerEventRouter {
     /// the page under it keeps its scroll.
     private func claimsNewGesture(_ event: NSEvent) -> Bool {
         if isOverCard(event) { return true }
-        guard let panel, panel.cursorAutoHide.isInGestureMode, let card = panel.cardRectOnScreen else { return false }
+        guard let panel, panel.cursorAutoHide.hidesCursor, let card = panel.cardRectOnScreen else { return false }
         return card.insetBy(dx: -Self.gestureModeSlack, dy: -Self.gestureModeSlack).contains(Self.screenLocation(of: event))
     }
 

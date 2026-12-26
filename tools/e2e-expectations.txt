@@ -24,7 +24,7 @@
 # Measured on the Mac mini 2026-12-12: each failed with 2 or 3 workers (another host moved the shared pointer or
 # took the screen) and passed alone.
 MediaE2ETests/testMiniplayerGestureModeMinimizeAndButtons | 2026-12-12 | - | another worker moves the shared pointer
-MediaE2ETests/testMiniplayerPointerHidesOverThePanelLikeArc | 2026-12-12 | - | hover over the panel needs the real pointer
+MediaE2ETests/testMiniplayerPointerHidesOnlyWhileTwoFingersMoveThePanel | 2026-12-12 | - | hover over the panel needs the real pointer
 MediaE2ETests/testMiniplayerQAAWindowAboveThePanelKeepsItsOwnGestures | 2026-12-12 | - | needs the key window and the pointer
 MediaE2ETests/testMiniplayerQAVideoElementChangesWhilePresented | 2026-12-12 | - | failed with 2-3 workers, passes alone
 MediaE2ETests/testMiniplayerScribbleHoverHUDAndPlaybackControls | 2026-12-12 | - | hover HUD needs the real pointer
