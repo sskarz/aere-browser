@@ -66,7 +66,7 @@ extension TabPage {
     private func getPaper() {
         guard !web.isOpaque else { return }
         web.isOpaque = true
-        web.backgroundColor = nil
+        web.backgroundColor = isDark(turning.look) ? PageTurning.dark : nil
     }
 
     /// It has answered, and is read now: a site with both looks asks for the right one from its first line on.
@@ -127,6 +127,16 @@ extension TabPage {
         paint()
     }
 
+    /// It has the look already, and is about to be drawn. (Until then WebKit has no color for it but white.)
+    private func isRight() {
+        guard isDark(turning.look) else { return show(nil, behind: nil) }
+        let commit = commits
+        show(nil, behind: web.underPageBackgroundColor)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            if let self, commits == commit, turn == nil { show(nil, behind: nil) }
+        }
+    }
+
     /// Something was chosen in Settings or for the site.
     func followLook() {
         let old = turning.look
@@ -161,7 +171,7 @@ extension TabPage {
         case "paint":
             guard frame.isMainFrame, turning.look.isTurned, !turning.isOff else { return }
             turning.isDue = false
-            guard news["turned"] as? Bool == true, let soft = news["soft"] as? Double, let ground = Tone(news["ground"] as? [Double], most: 1) else { return show(nil, behind: nil) }
+            guard news["turned"] as? Bool == true, let soft = news["soft"] as? Double, let ground = Tone(news["ground"] as? [Double], most: 1) else { return isRight() }
             let new = PageTurn(soft: soft)
             show(new, behind: UIColor(ground.ground(new).color))
         default: break
