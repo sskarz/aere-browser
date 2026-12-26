@@ -366,7 +366,7 @@ public final class PhoneMedia {
     static let maxBytes = 40 * 1024 * 1024
     static let maxFiles = 6
 
-    /// Empty at every start of the app.
+    /// Empty at every start of the app (`PhoneMacs`).
     static let folder: URL = {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("chat-media", isDirectory: true)
         try? FileManager.default.removeItem(at: folder)
@@ -417,6 +417,19 @@ public final class PhoneMedia {
             item.leaves()
         }
         trim()
+    }
+
+    /// The chat is gone for good. Nil: the Mac is.
+    func forget(_ chat: UUID? = nil) {
+        func isGone(_ one: UUID) -> Bool { chat == nil || one == chat }
+        for (key, item) in items where isGone(key.chat) {
+            item.leaves()
+            item.forgetPicture()
+            item.forgetFile()
+        }
+        items = items.filter { !isGone($0.key.chat) }
+        sizes = sizes.filter { !isGone($0.key.chat) }
+        files.removeAll { isGone($0.chat) }
     }
 
     var second: Double { link?.second ?? 1 }

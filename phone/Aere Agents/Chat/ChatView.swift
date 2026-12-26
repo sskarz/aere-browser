@@ -100,7 +100,7 @@ struct ChatView: View {
                 // (The room at the bottom is left out: for a moment it is wrong while the keyboard comes and goes.)
                 .onScrollGeometryChange(for: ScrollGeometry.self) { $0 } action: { was, now in
                     let before = abs(was.contentSize.height - now.contentSize.height) < 1 ? now : was
-                    seen.isAtEnd = before.contentSize.height - before.contentOffset.y - before.contentInsets.top - before.containerSize.height < 1
+                    seen.isAtEnd = before.contentSize.height + before.contentInsets.bottom - before.contentOffset.y - before.containerSize.height < 1
                     seen.isFar = now.contentSize.height - now.contentOffset.y - now.contentInsets.top - now.containerSize.height > 260
                     // Once iOS is done: a chat that opens is at its top for a moment, and the button stayed.
                     if isAway != seen.isFar { Task { if isAway != seen.isFar { isAway = seen.isFar } } }

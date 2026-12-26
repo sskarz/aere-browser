@@ -298,12 +298,16 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
 
     /// A drawing as a big picture: Quick Look shows the file itself as small as it says it is.
     private var large: URL?
+    private var isDrawing = false
 
     private func look() {
         guard large == nil, case .file(let file, .svg) = found else { return showPanel() }
+        guard !isDrawing else { return }
+        isDrawing = true
         Task { [weak self] in
             let large = await AgentPanePicture.large(file)
             guard let self else { return AgentPanePicture.forget(large) }
+            self.isDrawing = false
             self.large = large
             self.showPanel()
         }

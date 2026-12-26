@@ -147,6 +147,35 @@ nonisolated enum AgentPaneMediaText {
         return (String(out).trimmingCharacters(in: .whitespacesAndNewlines), items)
     }
 
+    /// An answer as the person copies or shares it: a picture that only its chat has an address for is left as its words.
+    static func shared(_ text: String) -> String {
+        guard text.contains("![") else { return text }
+        let all = Array(text)
+        var out: [Character] = []
+        var misses = 0, i = 0
+        while i < all.count {
+            if all[i] == "\\", i + 1 < all.count { out += all[i...i + 1]; i += 2; continue }
+            if all[i] == "`" {
+                let run = all[i...].prefix { $0 == "`" }.count, end = closingTicks(all, from: i + run, run: run) ?? i + run
+                out += all[i..<end]
+                i = end
+                continue
+            }
+            if misses < 8, all[i] == "!", i + 1 < all.count, all[i + 1] == "[" {
+                if let found = picture(all, at: i) {
+                    let isOwn = found.item.target.hasPrefix(AgentPaneMediaItem.keptScheme) || found.item.target.prefix(5).lowercased() == "data:"
+                    out += isOwn ? Array(found.item.words) : Array(all[i..<found.end])
+                    i = found.end
+                    continue
+                }
+                misses += 1
+            }
+            out.append(all[i])
+            i += 1
+        }
+        return String(out).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private static func closingTicks(_ all: [Character], from start: Int, run: Int) -> Int? {
         var i = start
         while i < all.count {

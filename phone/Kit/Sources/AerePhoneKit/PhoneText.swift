@@ -60,6 +60,9 @@ public enum PhoneText {
         RemoteAskText.visible(text)
     }
 
+    /// What Copy and Share give of a message or an answer.
+    public static func shared(_ text: String) -> String { AgentPaneMediaText.shared(text) }
+
     /// The names of a message's files that aren't shown themselves.
     public static func files(of entry: RemoteEntry, showsMedia: Bool) -> [String] {
         var names = entry.files ?? []
