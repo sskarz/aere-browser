@@ -2665,7 +2665,7 @@ extension AgentPaneE2ETests {
     /// (iPhone, 2026-12-26) What was written on the phone for an agent that turned out to be signed out goes once it is signed in, and before
     /// what was written after it.
     func testWhatThePhoneWroteGoesOnceItsAgentIsSignedIn() async throws {
-        let (rig, controller, _, _, _, _) = try await machinesRig()
+        let (rig, controller, _, _, _, _) = try await machinesRig(hasCodex: true)
         let panes = controller.agentPaneController
         let phone = try await allowedPhone()
         addTeardownBlock { @MainActor in for kind in [AgentPaneAgentKind.claude, .codex] { AgentPaneSignInMemory.set(kind, needsSignIn: false) } }
