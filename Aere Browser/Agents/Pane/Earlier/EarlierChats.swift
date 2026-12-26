@@ -136,15 +136,12 @@ enum EarlierChats {
         let old = file(of: key), new = file(of: to), folder = folder
         queue.async {
             let gone = deleted.withLock { $0 }
-            guard !gone.contains(to) else { return ended([to]) }
+            guard !gone.contains(to) else { return }
             var parts = read(old)?.parts ?? []
             // The agent didn't start the last time, and this is the same chat again.
             if let last = parts.last, last.key == key, isAgain(part.rows, last.rows) { parts.removeLast() }
             if !part.rows.isEmpty || isUnread { parts.append(part) }
-            parts.removeAll { gone.contains($0.key) }
-            write(EarlierChatRecord(parts: parts).trimmed(), to: new, in: folder)
-            // The chat it was to carry on from was deleted before this was written.
-            if parts.isEmpty { ended([to]) }
+            write(EarlierChatRecord(parts: parts.filter { !gone.contains($0.key) }).trimmed(), to: new, in: folder)
         }
     }
 
@@ -244,15 +241,11 @@ enum EarlierChats {
                     if kept.parts.isEmpty { without.insert(key) }
                 }
             }
-            ended(without)
-        }
-    }
-
-    /// These have no record any more.
-    private nonisolated static func ended(_ keys: Set<UUID>) {
-        Task { @MainActor in
-            carryingOn.subtract(keys)
-            words = [:]
+            let ended = without
+            Task { @MainActor in
+                carryingOn.subtract(ended)
+                words = [:]
+            }
         }
     }
 

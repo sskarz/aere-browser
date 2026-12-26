@@ -164,12 +164,9 @@ final class EarlierChatUnitTests: AereUnitTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: file(second).path))
         let emptied = await waitUntil(timeout: 10) { !EarlierChats.has(self.second) }
         XCTAssertTrue(emptied)
-        // A late write doesn't bring it back, and the chat it was for doesn't count as one with a record.
-        let late = UUID()
-        EarlierChats.carry([Entry(type: "user", text: "Fix the export button")], key: first, kind: .claude, title: "Late", isInProject: false, to: late)
+        // A late write doesn't bring it back.
+        EarlierChats.carry([Entry(type: "user", text: "Fix the export button")], key: first, kind: .claude, title: "Late", isInProject: false, to: UUID())
         EarlierChats.flushNow()
-        let isForgotten = await waitUntil(timeout: 10) { !EarlierChats.has(late) }
-        XCTAssertTrue(isForgotten)
         let left = try FileManager.default.contentsOfDirectory(atPath: root.path)
         XCTAssertEqual(left, ["\(third.uuidString).json"])
         EarlierChats.forget([third])
