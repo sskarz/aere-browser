@@ -145,6 +145,12 @@ enum AgentUpdates {
         }
         let line = try await AgentUpdater.update(kind, name: name, program: program, loginPath: nil, reinstall: reinstall, progress: progress)
         AgentPaneServices.launcher?.forgetDetection()
+        // Found again before anybody hears of it: until then no chat can start.
+        _ = await AgentPaneServices.launcher?.choices()
+        if kind == .claude {
+            AgentPaneLauncher.shared.forgetOwnClaudeCode()
+            await AgentPaneLauncher.shared.ownClaudeCode()
+        }
         return line
     }
 }

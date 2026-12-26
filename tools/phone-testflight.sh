@@ -11,7 +11,7 @@
 #
 # The build number is the time (UTC, 20261225.0042 as 20261225.42), since Apple only takes numbers that go up and a branch counts other
 # commits than main. AERE_PHONE_BUILD sets another. Everything goes to $AERE_PHONE_OUT (default: dist/phone), logs too; builds.txt
-# there says which commit a build is.
+# there says which commit a build is. AERE_JOBS=2 runs at most two build tasks at once, for a build Mac that has other work.
 set -euo pipefail
 
 ROOT="${0:A:h:h}"
@@ -43,6 +43,12 @@ AUTH=()
 if [[ -n "${ASC_KEY_PATH:-}${ASC_KEY_ID:-}${ASC_ISSUER_ID:-}" ]]; then
   [[ -f "${ASC_KEY_PATH:-}" && -n "${ASC_KEY_ID:-}" && -n "${ASC_ISSUER_ID:-}" ]] || { echo "error: set ASC_KEY_PATH, ASC_KEY_ID and ASC_ISSUER_ID, or none of them" >&2; exit 1; }
   AUTH=(-authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+fi
+
+JOBS=()
+if [[ -n "${AERE_JOBS:-}" ]]; then
+  [[ "$AERE_JOBS" =~ '^[1-9][0-9]*$' ]] || { echo "error: AERE_JOBS is '$AERE_JOBS', not a whole number above 0" >&2; exit 1; }
+  JOBS=(-jobs "$AERE_JOBS")
 fi
 
 OPTIONS="$OUT/ExportOptions.plist"
@@ -107,7 +113,7 @@ for name in $APPS; do
   rm -rf "$archive" "$export"
   run "$OUT/$name-archive.log" xcodebuild archive -project "phone/$app.xcodeproj" -scheme "$app" -configuration Release \
     -destination 'generic/platform=iOS' -archivePath "$archive" -derivedDataPath "$OUT/DerivedData-$name" \
-    -allowProvisioningUpdates $AUTH CURRENT_PROJECT_VERSION="$BUILD"
+    -allowProvisioningUpdates $AUTH $JOBS CURRENT_PROJECT_VERSION="$BUILD"
   run "$OUT/$name-export.log" xcodebuild -exportArchive -archivePath "$archive" -exportPath "$export" \
     -exportOptionsPlist "$OPTIONS" -allowProvisioningUpdates $AUTH
   ipa=("$export"/*.ipa)
