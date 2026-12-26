@@ -348,12 +348,19 @@ final class AereUpdateCenter {
         primary()
     }
 
-    static let lastOfferKey = "aere.updates.lastOffer"
+    /// What the running build and the one that is offered are called, by build.
+    static let namesKey = "aere.updates.names"
 
     /// "Beta 54" for the running app, if it came as an update: a build doesn't know what people call it.
     static func runningName(build: String) -> String? {
-        guard let last = AereSettings.shared.defaults.dictionary(forKey: lastOfferKey) as? [String: String], last["build"] == build else { return nil }
-        return last["name"]
+        AereSettings.shared.defaults.dictionary(forKey: namesKey)?[build] as? String
+    }
+
+    /// The running one keeps its name beside it.
+    static func remember(_ offer: Offer, running build: String? = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String) {
+        var names = [offer.build: offer.name]
+        if let build, build != offer.build { names[build] = runningName(build: build) }
+        AereSettings.shared.defaults.set(names, forKey: namesKey)
     }
 
     func showUpToDate(acknowledgement: @escaping () -> Void) {
@@ -593,7 +600,7 @@ final class AereUpdateCenter {
     private func wait(for offer: Offer?) {
         guard waitingOffer != offer else { return }
         waitingOffer = offer
-        if let offer { AereSettings.shared.defaults.set(["build": offer.build, "name": offer.name], forKey: Self.lastOfferKey) }
+        if let offer { Self.remember(offer) }
         QuietUpdate.shared.follow()
         RemoteHostUpdates.shared.changed()
     }

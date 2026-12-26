@@ -32,6 +32,7 @@ final class RemoteHostUpdates {
     }
 
     static let changedMeanwhile = "Something else began there meanwhile."
+    static let aPageHolds = "An open page there would lose something."
     static let notThatOne = "That update isn\u{2019}t the newest any more."
     static let isUpdating = "Aere is updating there."
     static let hasASheet = "Something open on that Mac has to be closed there first."
@@ -185,7 +186,7 @@ final class RemoteHostUpdates {
             if !others.contains(RemoteUpdate.Other.page.rawValue) {
                 let mayGo = await pagesMayGo()
                 pageHolds = !mayGo
-                guard mayGo else { return Self.changedMeanwhile }
+                guard mayGo else { return Self.aPageHolds }
                 // The pages took a moment.
                 if let problem = self.problem(with: build) { return problem.words }
                 if let problem = whatCame(besides: stopping, others) { return problem }
@@ -308,7 +309,7 @@ final class RemoteHostUpdates {
             let page = pageHolds
             drop()
             pageHolds = page
-            problem = page ? Self.changedMeanwhile : Self.didNotQuit
+            problem = page ? Self.aPageHolds : Self.didNotQuit
         }
         stays()
     }

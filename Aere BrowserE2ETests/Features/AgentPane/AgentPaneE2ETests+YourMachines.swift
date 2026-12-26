@@ -2746,7 +2746,7 @@ extension AgentPaneE2ETests {
         addTeardownBlock { @MainActor in
             QuietUpdate.shared.wasRefused()
             center.resetForTests()
-            [AereUpdateCenter.lastOfferKey, QuietUpdate.lastKey].forEach { AereSettings.shared.defaults.removeObject(forKey: $0) }
+            [AereUpdateCenter.namesKey, QuietUpdate.lastKey].forEach { AereSettings.shared.defaults.removeObject(forKey: $0) }
         }
         let phone = try await allowedPhone()
         func said() -> RemoteUpdate? { phone.events.reversed().lazy.compactMap { if case .update(let update) = $0 { update } else { nil } }.first }

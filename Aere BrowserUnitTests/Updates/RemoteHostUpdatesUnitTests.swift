@@ -84,7 +84,7 @@ final class RemoteHostUpdatesUnitTests: AereUnitTestCase {
             QuietUpdate.shared.wasRefused()
             center.resetForTests()
             updates.resetForTests()
-            [AereUpdateCenter.lastOfferKey, QuietUpdate.lastKey].forEach { AereSettings.shared.defaults.removeObject(forKey: $0) }
+            [AereUpdateCenter.namesKey, QuietUpdate.lastKey].forEach { AereSettings.shared.defaults.removeObject(forKey: $0) }
         }
         return (center, updates, .preview)
     }
@@ -139,7 +139,7 @@ final class RemoteHostUpdatesUnitTests: AereUnitTestCase {
         XCTAssertEqual(updates.now()?.others?.contains("page"), true)
         _ = await updates.take(.look)
         XCTAssertEqual(updates.now()?.others?.contains("page"), true)
-        XCTAssertEqual(updates.now()?.problem, RemoteHostUpdates.changedMeanwhile)
+        XCTAssertEqual(updates.now()?.problem, RemoteHostUpdates.aPageHolds)
 
         // Told of it, it goes.
         _ = await updates.take(.now(build: offer.build, stopping: [], others: updates.now()?.others ?? []))
@@ -187,9 +187,9 @@ final class RemoteHostUpdatesUnitTests: AereUnitTestCase {
         center.resetForTests()
         defer {
             center.resetForTests()
-            defaults.removeObject(forKey: AereUpdateCenter.lastOfferKey)
+            defaults.removeObject(forKey: AereUpdateCenter.namesKey)
         }
-        defaults.removeObject(forKey: AereUpdateCenter.lastOfferKey)
+        defaults.removeObject(forKey: AereUpdateCenter.namesKey)
         let offer = AereUpdateCenter.Offer.preview
         XCTAssertNil(AereUpdateCenter.runningName(build: offer.build))
         XCTAssertNil(center.newer)
@@ -201,5 +201,13 @@ final class RemoteHostUpdatesUnitTests: AereUnitTestCase {
         XCTAssertEqual(center.newer, offer, "and after Later")
         XCTAssertEqual(AereUpdateCenter.runningName(build: offer.build), offer.name)
         XCTAssertNil(AereUpdateCenter.runningName(build: "1"))
+        // The next one is offered: the running one is still called what it was.
+        let next = AereUpdateCenter.Offer(name: "Beta 99", build: "99", note: "")
+        AereUpdateCenter.remember(next, running: offer.build)
+        XCTAssertEqual(AereUpdateCenter.runningName(build: offer.build), offer.name)
+        XCTAssertEqual(AereUpdateCenter.runningName(build: "99"), "Beta 99")
+        AereUpdateCenter.remember(offer, running: "99")
+        AereUpdateCenter.remember(next, running: "1")
+        XCTAssertNil(AereUpdateCenter.runningName(build: offer.build), "older ones are forgotten")
     }
 }
