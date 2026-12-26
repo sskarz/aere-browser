@@ -6849,6 +6849,16 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `EarlierChatUnitTests`, `ChatMemoryUnitTests`, `AgentPaneE2ETests+EarlierChat`.
 - **Lesson:** What belongs to the person is kept by Aere, never only by a harness. For anything new, ask what is left of it when the next chat runs another agent.
 
+### 2451. "Search" was drawn over "Model" on the iPhone (2026-12-25)
+- **Area:** Aere Agents, the card over the message box
+- **Symptom:** With more than nine models to pick, the search field lay on top of the back button and the page's name. A folder with more than nine others in it had the same.
+- **Root Cause:** `SetupCard.head` was a `@ViewBuilder` with two views in it, and `.onGeometryChange` was put on it. That makes one layer of the two instead of leaving them to the `VStack` around it. It also kept the last height when there was nothing in it.
+- **Files / Symbols:** `SetupCard.head`.
+- **Fix / Mitigation:** The head is a stack of its own, and one row: beside the back button stands the search field ("Search models") or the page's name.
+- **Also found there:** the card leapt when the keyboard went (its frame had the changing height of the room; now a fixed one, with `geometryGroup()`), ran off the top on a phone on its side, and "Auto" stood there twice after a switch to another agent at large text (`ViewThatFits` brought a candidate back as wide as its old text; now it's made anew).
+- **Verification:** By hand in simulators with twelve models and twelve folders. The app's practice Mac has short lists only, so nobody had seen it.
+- **Lesson:** A builder that can hold more than one view gets a stack before a modifier that measures it. Try every list also with more in it than the practice data has.
+
 ### 2452. A newer Claude Code never reached a Mac that already had one (2026-12-25)
 - **Area:** Agent chats, Claude Code, models
 - **Symptom:** Opus 5.6 wasn't in the model list days after it came out, on the Mac and in Aere Agents. The docs said that Aere's copy "moves with Aere's own updates".
