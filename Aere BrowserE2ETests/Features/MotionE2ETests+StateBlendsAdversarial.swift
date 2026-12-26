@@ -134,6 +134,10 @@ extension MotionE2ETests {
         AereMotion.finishAll()
         XCTAssertEqual(browser.selectedTab?.id, a.id)
         _ = await waitForLoad(of: a)
+        // Painted too: else a cover comes back with it below, and its fade stands still under the held clock.
+        let painted = await waitUntil(timeout: 8) { container.primaryPane.wakeCover == nil }
+        XCTAssertTrue(painted)
+        AereMotion.finishAll()
 
         // Memory pressure: C (older) is the ghost, B and C are candidates; the unloader may unload C mid-blend.
         browser.selectTab(id: c.id)
@@ -149,7 +153,8 @@ extension MotionE2ETests {
         XCTAssertEqual(opacity(container.incomingPageLayer), 1)
         XCTAssertEqual(browser.selectedTab?.id, a.id)
         pressure.simulate(.normal)
-        XCTAssertEqual(AereMotion.activeCount, 0)
+        XCTAssertEqual(container.tabBlendsStarted, container.tabBlendsFinished)
+        XCTAssertEqual(AereMotion.activeCount, 0, "\(AereMotion.active.map(\.kind.rawValue)) \(AereMotion.choreographies.map { type(of: $0) })")
     }
 
     func theOutgoingPageCrashingMidBlendDoesNotWedgeAnything() async throws {
