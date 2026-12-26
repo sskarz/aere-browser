@@ -174,16 +174,19 @@ enum ChatCopies {
         }
     }
 
-    /// Its chats leave Aere's lists too, and what any of them kept of an earlier one goes.
+    /// Its chats leave Aere's lists too, and their pictures and what any of them kept of an earlier one go.
     static func profileWasDeleted(_ id: UUID) {
         deleted.withLock { _ = $0.insert(id) }
         let folder = folder.appendingPathComponent(id.uuidString, isDirectory: true)
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         let listed = AgentPaneRecentChats.load().filter { $0.spaceID == nil && $0.profileID == id }.map(\.wireKey)
         let open = ProjectSpaces.allChats.filter { $0.projectSpaceID == nil && $0.profileID == id }.map(\.projectKey)
-        EarlierChats.forget(names.compactMap { key(of: URL(fileURLWithPath: $0)) } + listed + open)
+        let keys = names.compactMap { key(of: URL(fileURLWithPath: $0)) } + listed + open
+        EarlierChats.forget(keys)
+        AgentPaneMediaDesk.forget(keys)
         AgentPaneRecentChats.forget { $0.spaceID == nil && $0.profileID == id }
         queue.async { try? FileManager.default.removeItem(at: folder) }
+        ProjectSpaces.changed()
     }
 
     nonisolated static let keptFor: TimeInterval = 90 * 24 * 60 * 60

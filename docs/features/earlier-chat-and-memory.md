@@ -61,7 +61,7 @@ their agent, and went with it: signed out, taken off this Mac, or its session cl
   message of the person's that both have. An agent that tells the first message told everything (files, spacing and marks that don't show aside).
   What the copy shows counts as told again: pasted words aren't the person's own for a memory rule.
 - **A chat that failed, with what was said in it on screen,** takes the next message: it is opened again for it (`takesMessageAgain`).
-- **It goes with its chat** (once Undo is over) **and with its profile,** as does what those chats kept of earlier ones. A profile reads only its
+- **It goes with its chat** (once Undo is over) **and with its profile,** as do their pictures and what they kept of earlier ones. A profile reads only its
   own folder. Private windows have no agents.
 - **Limits:** the 400 to 500 rows a chat shows and 2 million characters each; chats that Aere doesn't list any more, 90 days; all together 200 MB, the
   oldest go first (looked at once a launch).

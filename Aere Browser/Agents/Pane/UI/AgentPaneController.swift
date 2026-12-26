@@ -3624,8 +3624,8 @@ final class AgentPaneController {
             guard project != nil || saved.profileID == profile else { continue }
             // One whose agent isn't there has Aere's copy.
             guard ready.contains(saved.kind) || ChatCopies.has(saved.wireKey, profile: saved.profileID) else { continue }
-            // (Review) `chatHolding`: a chat opened only to read has no agent session yet, but holds this one.
-            if chatHolding(saved.sessionID) != nil || ProjectDeletion.isHidden(saved) { continue }
+            // (Review) A chat opened only to read has no agent session yet, but is this one. So is one that failed: it is listed above.
+            if chats.contains(where: { $0.phase != .closed && $0.listedSessionID == saved.sessionID }) || ProjectDeletion.isHidden(saved) { continue }
             items.append(AgentPaneRecentItem(kind: saved.kind, title: ProjectSpaces.recentTitle(saved), state: AgentPaneRecentItem.day(saved.savedAt),
                                              target: .saved(saved)))
         }
