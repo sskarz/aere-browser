@@ -136,8 +136,8 @@ struct Shell: View {
 
     private var edge: some View { Color.ink.frame(width: Ink.line).ignoresSafeArea().accessibilityHidden(true) }
 
-    /// In a row below the page. With iOS's strip on a phone that isn't wide they are in there, and beside the sidebar it has the same.
-    private var hasTabs: Bool { app.isWide ? !app.hasSide : strip == nil }
+    /// In a row below the page. With iOS's strip they are always in there, in the same place closed and open, and on a wide phone without it the sidebar has the same.
+    private var hasTabs: Bool { strip == nil && !app.hasSide }
 
     /// What `ShellMarks` puts over each of them, and the clock.
     private func buttons(ofPanel: Bool, on width: CGFloat, _ lead: ShellAct?, _ acts: [ShellAct]) -> RowButtons {
@@ -390,7 +390,7 @@ private struct ShellMarks: View {
             Pill(acts: lead.map { [$0] } ?? [], isUpright: true, isGoneWhenEmpty: true)
             Pill(acts: acts, isUpright: true)
             Spacer(minLength: 0)
-            if !app.isWide { TabMarks(isUpright: true) }
+            TabMarks(isUpright: true)
         }
         .dynamicTypeSize(.large)
         .frame(width: StripBar.width)
