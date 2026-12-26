@@ -1265,6 +1265,14 @@ final class PhoneLinkTests: XCTestCase {
             link.watch(old.id)
             await wait("the chat") { link.chats[old.id] != nil && link.isFresh && link.agents?.count == 1 }
             XCTAssertEqual(link.mayGoOn(from: old.id), may, only)
+            mac[\.refusal] = "Claude Code isn't set up on that Mac any more."
+            link.send("Go on", project: RemoteWire.noProject, chat: old.id)
+            XCTAssertFalse(link.mayGoOn(from: old.id), "a message is on its way")
+            await wait("refused") { link.undelivered.count == 1 }
+            XCTAssertEqual(link.mayGoOn(from: old.id), may, only)
+            link.sleep()
+            XCTAssertFalse(link.mayGoOn(from: old.id))
+            XCTAssertEqual(link.couldGoOn(from: old.id), may, "the box stays as it is while the line is down")
         }
     }
 

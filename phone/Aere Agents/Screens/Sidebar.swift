@@ -188,7 +188,7 @@ private struct SideRow<Mark: View, End: View>: View {
         // (A field in a button would press it.)
         if let rename { row { NameField(name: title, done: rename) } } else {
             // (One word gets smaller before it breaks.)
-            let isWord = !title.contains(" ")
+            let isWord = title.count <= 12 && !title.contains(" ")
             Button(action: action) { row { Text(verbatim: title).lineLimit(textSize.isAccessibilitySize && !isWord ? 2 : 1).minimumScaleFactor(isWord ? 0.7 : 1).multilineTextAlignment(.leading) } }
                 .buttonStyle(.pressRow)
                 .accessibilityAddTraits(isShown ? .isSelected : [])

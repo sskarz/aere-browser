@@ -131,7 +131,7 @@ struct ChatView: View {
                             }
                         } else if was.contentSize.height <= was.containerSize.height + 1, now.contentSize.height > was.contentSize.height, now.contentSize.height > now.containerSize.height + 1 {
                             // iOS keeps the end of a chat that is longer than the page. This one only now got longer. (Not by steps that were opened.)
-                            if seen.came.timeIntervalSinceNow > -1 { Task { rises += 1 } }
+                            Task { if seen.came.timeIntervalSinceNow > -1 { rises += 1 } }
                         }
                     }
                     // Once iOS is done: a chat that opens is at its top for a moment, and the button stayed.
@@ -139,6 +139,8 @@ struct ChatView: View {
                 }
                 .defaultScrollAnchor(.bottom)
                 .defaultScrollAnchor(.top, for: .alignment)
+                // (What came without making the page higher.)
+                .onChange(of: entries.last) { (seen.last, seen.came) = (entries.last, .now) }
                 // Earlier ones came: what was at the top stays there.
                 .onChange(of: jumps) { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } }
                 .onChange(of: rises) { withAnimation(Feel.panel.moving(isCalm) ?? .fade) { page.scrollTo(Self.all, anchor: .bottom) } }
@@ -208,6 +210,8 @@ struct ChatView: View {
     /// What the reader looks at stays where it is. By the row's own height: where it is changes with every scroll, a height is rounded another
     /// way there, and iOS holds the end of the page itself. At once: `scrollTo` came some frames later, and never under a finger.
     private func keepPlace(_ old: CGRect, _ new: CGRect) {
+        // (A picture's size can come long after its message.)
+        seen.came = .now
         guard old.height > 0, old.maxY <= seen.top, abs(new.height - old.height) >= 1, !seen.isAtEnd else { return }
         seen.scroll?.contentOffset.y += new.height - old.height
     }
@@ -382,11 +386,11 @@ private struct WriteBox: View {
         let isTight = height == .compact && isOverKeyboard && app.hasFiles(in: box)
         // How it works, once there is something to send, or it was asked for. An agent that was picked for the next message stays in sight.
         // Another agent can take over, or was picked to. That's all there is to pick where its own can't open the chat.
-        let mayGoOn = chat.map { link.mayGoOn(from: $0) } == true
-        let hasKeyboard = isOverKeyboard && isMine, hasChips = !isTight && (next != nil || after == nil && (!options.isEmpty || mayGoOn) && ((isMine && keyboard > 0) || !isEmpty || setup == .who))
+        let mayGoOn = chat.map { link.mayGoOn(from: $0) } == true, couldGoOn = chat.map { link.couldGoOn(from: $0) } == true
+        let hasKeyboard = isOverKeyboard && isMine, hasChips = !isTight && (next != nil || after == nil && (!options.isEmpty || couldGoOn) && ((isMine && keyboard > 0) || !isEmpty || setup == .who))
         let name = next == nil ? state?.agentName ?? "" : app.name(of: next)
         // An Aere there that takes no files: only who it is, and how it works.
-        let hasAdd = link.takesFiles || !options.isEmpty || next != nil || mayGoOn
+        let hasAdd = link.takesFiles || !options.isEmpty || next != nil || couldGoOn
         // The card has the room of the keyboard.
         let asks = Binding { setup } set: { new in
             if new != setup, new != nil || !isWriting { Keyboard.putAway() }

@@ -505,7 +505,7 @@ struct SetupCard: View {
     private func everyone(for chat: UUID?) -> [Addressee] {
         guard let link else { return [] }
         guard let chat else { return box == .new || box == .newProject ? app.addressees(on: link) : app.addressees(in: box) }
-        guard link.mayGoOn(from: chat) || app.nextAgent(of: chat) != nil else { return [] }
+        guard link.couldGoOn(from: chat) || app.nextAgent(of: chat) != nil else { return [] }
         // Its own is missing there while it is signed out, and it can be picked again after another one.
         let all = app.addressees(on: link)
         return ownAgent.map { all.contains($0) ? all : [$0] + all } ?? all
