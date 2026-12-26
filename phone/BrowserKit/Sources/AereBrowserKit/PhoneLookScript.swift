@@ -253,7 +253,7 @@ public nonisolated enum PhoneLookScript {
                 let n = 0;
                 while (stack.length) {
                   // (What was undressed is dressed again before a frame is drawn.)
-                  if ((++n & 15) === 0 && performance.now() > until && (!undressed.size || performance.now() > until + 20)) { return; }
+                  if ((++n & 15) === 0 && performance.now() > until && (!undressed.size || performance.now() > until + 60)) { return; }
                   const [el, kept, ink, under] = stack.pop();
                   queue.delete(el);
                   if (kept === null || SKIP.test(el.tagName)) { continue; }

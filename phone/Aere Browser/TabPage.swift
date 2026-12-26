@@ -219,6 +219,11 @@ final class TabPage: NSObject {
         scripts.addUserScript(WKUserScript(source: PageTranslation.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .corner))
         configuration.userContentController = scripts
         web = WKWebView(frame: .zero, configuration: configuration)
+        // (Before WebKit has drawn its first, empty page in white. `prepareLook`. A window that a page opened may never load anything.)
+        if given == nil, model.isDark {
+            web.backgroundColor = PageTurning.dark
+            web.isOpaque = false
+        }
         super.init()
         scripts.addScriptMessageHandler(CornerMessages(page: self), contentWorld: .corner, name: PhoneCornerScript.name)
         scripts.add(IconMessages(page: self), contentWorld: .corner, name: PhoneIcons.name)

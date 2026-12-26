@@ -57,12 +57,9 @@ extension TabPage {
         guard commits == 0 else { return }
         wear(turning.next)
         // (Nothing is there yet: WebKit's white would be.)
-        guard isDark(turning.next) else { return }
+        guard isDark(turning.next) else { return getPaper() }
         web.underPageBackgroundColor = PageTurning.dark
-        if turning.next.isTurned {
-            web.backgroundColor = PageTurning.dark
-            web.isOpaque = false
-        }
+        if !turning.next.isTurned { getPaper() }
     }
 
     /// The page is drawn on WebKit's own paper again, white or black.
