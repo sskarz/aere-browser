@@ -111,6 +111,7 @@ final class AgentCredentials {
         guard let launch = await codexLaunch() else { return "Codex isn't set up yet." }
         do {
             try await CodexAccount.signOut(launch: launch)
+            RemoteHostSignIns.shared.signedOutHere(.codex)
             return nil
         } catch {
             return "Codex couldn't sign out. Try again."
@@ -168,6 +169,7 @@ final class AgentCredentials {
                 } catch AgentSignInError.badResponse(let text) {
                     return "Codex couldn't finish the sign-in: \(text)"
                 }
+                RemoteHostSignIns.shared.signedInHere(.codex)
                 return Task.isCancelled ? Self.message(for: .cancelled) : nil
             case .connectOpenRouter:
                 var minted = try await AgentOpenRouterConnect.connect(config: openRouterConfig, openURL: opener)

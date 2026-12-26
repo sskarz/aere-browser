@@ -175,6 +175,7 @@ final class RemoteHost {
         setDevices(devices.filter { $0.id != device })
         RemoteSetupHost.shared.forget(device: device)
         RemoteHostFiles.shared.forget(device: device)
+        RemoteHostSignIns.shared.stopAll(of: device)
     }
 
     func changed() {
@@ -311,6 +312,7 @@ final class RemoteHost {
     }
 
     func endAll(_ why: RemoteEnding) {
+        RemoteHostSignIns.shared.stopAll()
         for connection in connections { connection.end(why) }
     }
 
@@ -558,6 +560,14 @@ final class RemoteHost {
         }
     }
 
+    /// At once.
+    func sayProjects() {
+        let open = connections.filter { $0.device != nil }
+        guard !open.isEmpty else { return }
+        let projects = RemoteHostChats.projects()
+        open.forEach { $0.show(projects) }
+    }
+
     func projectsChanged() {
         guard !listScheduled, connections.contains(where: { $0.device != nil }) else { return }
         listScheduled = true
@@ -596,6 +606,7 @@ final class RemoteHost {
 
     private func observe() {
         guard observers.isEmpty else { return }
+        RemoteHostSignIns.shared.recall()
         let center = NotificationCenter.default
         observers = [
             center.addObserver(forName: ProjectSpaces.didChangeNotification, object: nil, queue: .main) { _ in
@@ -622,7 +633,7 @@ final class RemoteHost {
                 MainActor.assumeIsolated { RemoteHost.shared.connections.forEach { $0.artifactChanged(id) } }
             },
         ] + [AgentPaneSignInMemory.didChange, AgentPaneSignInMemory.didOfferAgain].map { name in
-            center.addObserver(forName: name, object: nil, queue: .main) { _ in MainActor.assumeIsolated { RemoteHostUsage.signInsChanged(); RemoteHostOptions.signInsChanged() } }
+            center.addObserver(forName: name, object: nil, queue: .main) { _ in MainActor.assumeIsolated { RemoteHostSignIns.shared.remember(); RemoteHostUsage.signInsChanged(); RemoteHostOptions.signInsChanged() } }
         }
     }
 
@@ -643,6 +654,7 @@ final class RemoteHost {
         RemoteHostArtifacts.resetForTests()
         RemoteHostUsage.resetForTests()
         RemoteHostUpdates.shared.resetForTests()
+        RemoteHostSignIns.shared.resetForTests()
         refusals = 0
         tries = []
         unaskedNos = 0

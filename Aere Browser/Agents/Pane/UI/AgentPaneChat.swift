@@ -1272,6 +1272,8 @@ final class AgentPaneChat {
     @discardableResult
     func sendFromPerson(_ text: String, context: [AgentChatContent], contextNames: String?, takesFiles: Bool = true, afar: [AgentPaneAttachment]? = nil) -> Bool {
         holdQueueForNextMessage = false
+        let refused = refusedSignedOut
+        refusedSignedOut = nil
         guard !personQueue.isEmpty else {
             return send(text, context: context, contextNames: contextNames, takesFiles: takesFiles, queuedFiles: afar ?? [], fromAfar: afar.map { [AgentPaneAfar(text, files: $0)] } ?? [])
         }
@@ -1282,6 +1284,8 @@ final class AgentPaneChat {
             attachments.putBack(pending)
             return false
         }
+        // It was refused, and those that wait were written after it.
+        if afar != nil, text == refused, let id = personQueue.items.last?.id { personQueue.moveToFront(id) }
         sendPersonQueue()
         return true
     }
@@ -3435,6 +3439,7 @@ final class AgentPaneChat {
         switch reason {
         case .endTurn:
             AgentPaneSignInMemory.set(choice.kind, needsSignIn: false)   // It answered, so it's signed in.
+            RemoteHostSignIns.shared.worked(choice.kind)
             if let command, silent {
                 appendEntry(.notice(text: Self.commandRanLine(agent: choice.displayName, command: command.name,
                                                               contextBefore: command.contextBefore, contextAfter: usage.contextUsed,
@@ -3512,6 +3517,14 @@ final class AgentPaneChat {
     /// (Coordinator inbox) How a turn ended, for the coordinator's card and note.
     enum TurnOutcome: Equatable { case finished, stopped, failed(String) }
 
+    /// The message its agent refused because it isn't signed in. The phone it is from sends it again.
+    private var refusedSignedOut: String?
+
+    /// What was written on another device waits here because its agent couldn't start signed out.
+    var waitsForSignIn: Bool {
+        !unsentFromAfar.isEmpty && entries.suffix(6).contains { if case .notice(let text, _) = $0.kind { text.hasPrefix("\(choice.displayName) isn't signed in.") } else { false } }
+    }
+
     private func turnFailed(_ error: Error) {
         guard phase == .running else { return }
         finishActivity()
@@ -3522,6 +3535,7 @@ final class AgentPaneChat {
             // and Settings link as a start that failed for it. Only Claude Code (seen doing it), and only when its words
             // are about signing in: a bare -32000 or another service's 401 keeps the agent's own words.
             AgentPaneSignInMemory.messageNeedsSignIn(choice.kind)
+            refusedSignedOut = entries.last { if case .user = $0.kind { $0.from == nil } else { false } }.flatMap { if case .user(let text, _) = $0.kind { text } else { nil } }
             text = Self.signedOutLine(choice.displayName, goesOn: entries.contains(where: Self.showsOutput))
         } else {
             text = Self.describe(error, agent: choice.displayName)
