@@ -119,10 +119,10 @@ final class AgentPaneMediaUnitTests: AereUnitTestCase {
         XCTAssertEqual(found.count, 3, text)
         guard found.count == 3, case .media(let items) = found[1], let target = items.first?.target else { return XCTFail(text) }
         XCTAssertEqual(items.first?.words, "A dot")
-        XCTAssertTrue(target.hasPrefix(AgentPaneMediaDesk.scheme))
+        XCTAssertTrue(target.hasPrefix(AgentPaneMediaItem.keptScheme))
         let kept = AgentPaneMediaDesk.folder(of: chat.projectKey)
         await chat.media.writeAll()
-        XCTAssertEqual(try Data(contentsOf: kept.appendingPathComponent(String(target.dropFirst(AgentPaneMediaDesk.scheme.count)))), png)
+        XCTAssertEqual(try Data(contentsOf: kept.appendingPathComponent(String(target.dropFirst(AgentPaneMediaItem.keptScheme.count)))), png)
         XCTAssertEqual(chat.media.knownSize(of: items[0]), NSSize(width: 2, height: 1), "its row has its height before it is drawn")
         chat.handle(.media(AgentChatMedia(source: .data(png), type: .png)))
         await chat.media.writeAll()
@@ -377,7 +377,7 @@ final class AgentPaneMediaUnitTests: AereUnitTestCase {
     }
 
     func testOpenHostsNeitherFetchForOthersNorCount() {
-        for address in ["https://m.media-amazon.com/images/I/1.jpg", "https://encrypted-tbn0.gstatic.com/images?q=tbn:x"] {
+        for address in ["https://m.media-amazon.com/images/I/1.jpg", "https://thumb.wikimedia.org/wikipedia/commons/thumb/e/e6/a.jpg/250px-a.jpg", "https://encrypted-tbn0.gstatic.com/images?q=tbn:x"] {
             XCTAssertTrue(AgentPaneMediaDesk.isOpen(URL(string: address)!), address)
         }
         for address in ["https://camo.githubusercontent.com/x", "https://i0.wp.com/a.example/b.png", "https://wsrv.nl/?url=a", "https://images.unsplash.com/a", "https://i.imgur.com/a.png",
@@ -427,14 +427,63 @@ final class AgentPaneMediaUnitTests: AereUnitTestCase {
         chat.handle(.toolCallUpdate(step))
         let named = await chat.media.find(item("/Library/Private/shown.png"))
         XCTAssertEqual(named, .asks)
-        for bad in [AgentPaneMediaDesk.folder(of: chat.projectKey).path + "/../../x.png", AgentPaneMediaDesk.scheme + "../x.png", "/bin/ls"] {
+        for bad in [AgentPaneMediaDesk.folder(of: chat.projectKey).path + "/../../x.png", AgentPaneMediaItem.keptScheme + "../x.png", "/bin/ls"] {
             XCTAssertNil(chat.media.knownSize(of: item(bad)), bad)
         }
-        let climbing = await chat.media.find(item(AgentPaneMediaDesk.scheme + "../x.png"))
+        let climbing = await chat.media.find(item(AgentPaneMediaItem.keptScheme + "../x.png"))
         XCTAssertEqual(climbing, .missing)
         chat.media.allow(item("/Library/Private/secret.png"))
         let allowed = await chat.media.find(item("/Library/Private/secret.png"))
         XCTAssertEqual(allowed, .missing, "looked for once the person pressed it")
+    }
+
+    /// A press on a phone must never bring up macOS's question about a folder: nobody may be at this Mac.
+    func testAPhonesPressOpensNothingMacOSAsksAbout() throws {
+        let home = folder.appendingPathComponent("home", isDirectory: true), files = FileManager.default
+        for name in ["Documents", "work"] { try files.createDirectory(at: home.appendingPathComponent(name), withIntermediateDirectories: true) }
+        try png.write(to: home.appendingPathComponent("work/a.png"))
+        try files.createSymbolicLink(at: home.appendingPathComponent("work/there"), withDestinationURL: home.appendingPathComponent("Documents"))
+        try files.createSymbolicLink(atPath: home.appendingPathComponent("work/round").path, withDestinationPath: "round")
+        for path in ["Documents/a.png", "work/../Documents/a.png", "Library/a.png", "Downloads/x/a.png", "Desktop%2Fa.png", "documents/a.png", "work/there/a.png", "work/there/b/c.png", "work/round/a.png"] {
+            XCTAssertTrue(AgentPaneMediaPlaces.needsItsMac(home.path + "/" + path, home: home), path)
+        }
+        XCTAssertTrue(AgentPaneMediaPlaces.needsItsMac("/Volumes/Disk/a.png", home: home))
+        for path in ["work/a.png", "work/none.png", "documents-of-mine/a.png"] { XCTAssertFalse(AgentPaneMediaPlaces.needsItsMac(home.path + "/" + path, home: home), path) }
+    }
+
+    /// What goes to a phone: a small jpeg, unless one can see through the picture.
+    func testAPhonesPictureIsAJpegUnlessItIsSeeThrough() async throws {
+        func picture(alpha: CGFloat) async throws -> RemoteHostPicture {
+            let context = try XCTUnwrap(CGContext(data: nil, width: 40, height: 20, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: alpha))
+            context.fill(CGRect(x: 0, y: 0, width: 40, height: 20))
+            let file = folder.appendingPathComponent("\(alpha).png")
+            try XCTUnwrap(NSBitmapImageRep(cgImage: XCTUnwrap(context.makeImage())).representation(using: .png, properties: [:])).write(to: file)
+            let read = await AgentPanePicture.read(file, .png)
+            return try XCTUnwrap(RemoteHostPicture(XCTUnwrap(read), mark: "1"))
+        }
+        let whole = try await picture(alpha: 1), clear = try await picture(alpha: 0.4)
+        XCTAssertEqual(whole.type, .jpeg)
+        XCTAssertEqual(AgentMediaType.sniffed(whole.data), .jpeg)
+        XCTAssertEqual(clear.type, .png)
+        XCTAssertEqual(AgentMediaType.sniffed(clear.data), .png)
+        let end = whole.part(from: whole.data.count - 3)
+        XCTAssertEqual(end.data, whole.data.suffix(3))
+        XCTAssertEqual(end.total, whole.data.count)
+        XCTAssertEqual(whole.part(from: .max).data, Data(), "past its end")
+    }
+
+    func testAPhoneIsToldWhichFilesOfAMessageAreMedia() {
+        func file(_ name: String, _ mime: String, lines: Int? = nil) -> AgentPaneAttachment {
+            var file = AgentPaneAttachment(id: UUID(), name: name, mimeType: mime, byteCount: 1, fileURL: folder.appendingPathComponent(name))
+            file.pastedLines = lines
+            return file
+        }
+        let photo = file("photo.heic", "image/heic")
+        XCTAssertEqual(RemoteHostMedia.names(of: [photo, file("notes.pdf", "application/pdf"), file("song.mp3", "", lines: 3)])?.map(\.words), ["photo.heic"])
+        XCTAssertEqual(RemoteHostMedia.names(of: [photo])?.first?.target, RemoteMediaName.sentScheme + photo.id.uuidString)
+        XCTAssertNil(RemoteHostMedia.names(of: [file("notes.pdf", "application/pdf")]))
     }
 
     func testTheHomeFolderIsNotAChatsFolder() {
@@ -529,6 +578,32 @@ final class AgentPaneMediaUnitTests: AereUnitTestCase {
             XCTAssertFalse(isFine(unwanted), unwanted)
         }
         XCTAssertFalse(isFine(String(repeating: "<g>", count: 400) + String(repeating: "</g>", count: 400)))
+    }
+
+    /// WebKit keeps the wheel to itself, and the chat stood still under a playing video.
+    func testTheWheelOverAPlayerScrollsTheChat() throws {
+        final class Chat: NSView {
+            var scrolls = 0
+            override func scrollWheel(with event: NSEvent) { scrolls += 1 }
+        }
+        let chat = Chat(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        let player = AgentPaneMediaPlayer(folder.appendingPathComponent("none.mp4"), type: .mp4, dark: false)
+        chat.addSubview(player)
+        let page = try XCTUnwrap(player.subviews.first)
+        let wheel = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: -40, wheel2: 0, wheel3: 0).flatMap(NSEvent.init(cgEvent:)))
+        page.scrollWheel(with: wheel)
+        XCTAssertEqual(chat.scrolls, 1)
+    }
+
+    func testASmallDrawingOpensLarge() async throws {
+        let file = folder.appendingPathComponent("boat.svg")
+        try Data(#"<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><circle cx="50" cy="50" r="40"/></svg>"#.utf8).write(to: file)
+        let made = await AgentPanePicture.large(file), large = try XCTUnwrap(made)
+        XCTAssertEqual(AgentPanePicture.size(of: large), NSSize(width: 2400, height: 1200))
+        AgentPanePicture.forget(large)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: large.deletingLastPathComponent().path))
+        let none = await AgentPanePicture.large(folder.appendingPathComponent("none.svg"))
+        XCTAssertNil(none)
     }
 
     func testThePlayersPageHoldsOnlyThePlayer() {

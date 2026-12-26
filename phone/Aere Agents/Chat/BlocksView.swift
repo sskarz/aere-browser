@@ -15,6 +15,8 @@ struct BlocksView: View {
     var isStreaming = false
     /// For what the person is asked to approve: nothing is left out, and nothing stands beside the screen.
     var showsAll = false
+    /// Where the pictures named in it come from. Nil: they stay text.
+    var media: ChatMedia?
     /// What pressing and holding any of its paragraphs offers (`holds`). Nil: iOS's own menu for text.
     var acts: (() -> [HoldAct])?
 
@@ -23,9 +25,12 @@ struct BlocksView: View {
     }
 
     private var blocks: some View {
-        VStack(alignment: .leading, spacing: 11) {
-            ForEach(Array(PhoneBlock.read(text, isStreaming: isStreaming, showsAll: showsAll).enumerated()), id: \.offset) { item in
-                if let acts { BlockView(block: item.element, showsAll: showsAll, isHeld: true).holds(acts) } else { BlockView(block: item.element, showsAll: showsAll) }
+        let blocks = PhoneBlock.read(text, isStreaming: isStreaming, showsAll: showsAll, findsMedia: media?.isShown == true)
+        return VStack(alignment: .leading, spacing: 11) {
+            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+                if case .media(let names) = block, let media { MediaView(names: names, from: media) }
+                else if let acts { BlockView(block: block, showsAll: showsAll, isHeld: true).holds(acts) }
+                else { BlockView(block: block, showsAll: showsAll) }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -97,6 +102,8 @@ private struct BlockView: View {
                 .font(.subheadline)
                 .padding(.vertical, 4)
             }
+        // (`BlocksView` shows them.)
+        case .media: EmptyView()
         case .rule:
             Rectangle().fill(Color.line).frame(height: 1.5)
         }

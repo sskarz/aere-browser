@@ -19,7 +19,6 @@ final class AgentPaneMediaView: FlippedView {
     /// Its height changed by itself (a picture came).
     var onHeightChange: (() -> Void)?
     var onOpenLink: ((URL) -> Void)?
-    static let gap: CGFloat = 8
 
     func show(_ items: [AgentPaneMediaItem]) {
         guard items != tiles.map(\.item) else { return }
@@ -52,42 +51,9 @@ final class AgentPaneMediaView: FlippedView {
 
     // MARK: Layout
 
-    /// How a tile stands: a picture of this size, or a line this wide.
-    enum Shape: Equatable {
-        case picture(NSSize)
-        case line(CGFloat)
-    }
-
-    static let lineHeight: CGFloat = 44
-
-    static func frames(_ shapes: [Shape], width: CGFloat) -> [NSRect] {
-        let width = max(40, width)
-        let pictures = shapes.filter { if case .picture = $0 { true } else { false } }.count
-        let row: CGFloat = width < 420 ? 130 : 180
-        var frames: [NSRect] = []
-        var x: CGFloat = 0, y: CGFloat = 0, tallest: CGFloat = 0
-        for shape in shapes {
-            let size: NSSize
-            switch shape {
-            case .line(let wide): size = NSSize(width: min(width, max(120, wide)), height: lineHeight)
-            case .picture(let own):
-                let own = NSSize(width: max(1, own.width), height: max(1, own.height))
-                if pictures == 1 {
-                    let scale = min(1, min(width, 520) / own.width, 400 / own.height)
-                    size = NSSize(width: max(28, (own.width * scale).rounded()), height: max(28, (own.height * scale).rounded()))
-                } else {
-                    // (Cut at the sides rather than a sliver or a banner.)
-                    let height = min(row, max(28, own.height))
-                    size = NSSize(width: min(width, 360, max(height * 0.6, (own.width / own.height * height).rounded())), height: height)
-                }
-            }
-            if x > 0, x + size.width > width { x = 0; y += tallest + gap; tallest = 0 }
-            frames.append(NSRect(origin: NSPoint(x: x, y: y), size: size))
-            x += size.width + gap
-            tallest = max(tallest, size.height)
-        }
-        return frames
-    }
+    typealias Shape = AgentPaneMediaRows.Shape
+    static let lineHeight = AgentPaneMediaRows().lineHeight
+    static func frames(_ shapes: [Shape], width: CGFloat) -> [NSRect] { AgentPaneMediaRows().frames(shapes, width: width) }
 
     func height(forWidth width: CGFloat) -> CGFloat { Self.frames(tiles.map(\.shape), width: width).map(\.maxY).max() ?? 0 }
 
@@ -174,8 +140,8 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
     init(item: AgentPaneMediaItem, desk: AgentPaneMediaDesk?) {
         self.item = item
         self.desk = desk
-        kind = AgentPaneMediaDesk.kind(of: item.target)
-        name = AgentPaneMediaDesk.name(of: item)
+        kind = item.kind
+        name = item.name
         super.init(frame: .zero)
         wantsLayer = true
         addSubview(face)
@@ -209,7 +175,7 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
             // (No desk, another Mac's chat: its files aren't here, and nothing is asked of the web for it.)
             guard let desk else {
                 self?.loading = nil
-                self?.take(AgentPaneMediaDesk.webAddress(item.target).map(AgentPaneMediaFound.link) ?? .missing, nil)
+                self?.take(item.webAddress.map(AgentPaneMediaFound.link) ?? .missing, nil)
                 return
             }
             let found = await desk.find(item)
@@ -272,7 +238,7 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
     // MARK: Pressing
 
     override func activate(byPointer pointer: Bool) {
-        if let link = item.link.flatMap(AgentPaneMediaDesk.webAddress), found != .asks { onOpenLink?(link); return }
+        if let link = item.link.flatMap(AgentPaneMediaItem.webAddress), found != .asks { onOpenLink?(link); return }
         switch found {
         case .asks:
             tryAgain()
@@ -290,7 +256,7 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
 
     override func passesClick(to view: NSView) -> Bool { player.map { view.isDescendant(of: $0) } ?? false }
 
-    private var webAddress: URL? { AgentPaneMediaDesk.webAddress(item.target) }
+    private var webAddress: URL? { item.webAddress }
 
     private func play(_ source: URL, _ type: AgentMediaType) {
         guard player == nil else { return }
@@ -330,8 +296,27 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
 
     private var file: URL? { if case .file(let url, _) = found { url } else { nil } }
 
+    /// A drawing as a big picture: Quick Look shows the file itself as small as it says it is.
+    private var large: URL?
+    private var isDrawing = false
+
     private func look() {
-        guard file != nil, let panel = QLPreviewPanel.shared() else { return }
+        guard large == nil, case .file(let file, .svg) = found else { return showPanel() }
+        guard !isDrawing else { return }
+        isDrawing = true
+        Task { [weak self] in
+            let large = await AgentPanePicture.large(file)
+            guard let self else { return AgentPanePicture.forget(large) }
+            self.isDrawing = false
+            self.large = large
+            self.showPanel()
+        }
+    }
+
+    isolated deinit { AgentPanePicture.forget(large) }
+
+    private func showPanel() {
+        guard file != nil, window != nil, let panel = QLPreviewPanel.shared() else { return }
         window?.makeFirstResponder(self)
         if panel.isVisible { panel.orderOut(nil) } else { panel.makeKeyAndOrderFront(nil) }
     }
@@ -352,7 +337,7 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
     func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { file == nil ? 0 : 1 }
 
     func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
-        file.map { AgentPaneQuickLookItem($0, title: name) }
+        (large ?? file).map { AgentPaneQuickLookItem($0, title: name) }
     }
 
     func previewPanel(_ panel: QLPreviewPanel!, sourceFrameOnScreenFor item: (any QLPreviewItem)!) -> NSRect {
@@ -484,7 +469,7 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
         default: nil
         }
         // (Where a press leads: the host it asks, or the page the picture is a link to.)
-        let place = (found == .asks ? nil : item.link.flatMap(AgentPaneMediaDesk.webAddress)?.host()) ?? hostName
+        let place = (found == .asks ? nil : item.link.flatMap(AgentPaneMediaItem.webAddress)?.host()) ?? hostName
         let tip = [name.isEmpty ? nil : name, place].compactMap { $0 }.joined(separator: "\n")
         toolTip = tip.isEmpty ? nil : tip
         setAccessibilityLabel([what, place].compactMap { $0 }.joined(separator: ", "))

@@ -512,6 +512,15 @@ final class RemoteHost {
         watching.forEach { $0.send(.changed(change)) }
     }
 
+    /// A picture of a chat was pressed, or a step made a file: what a phone shows of it as waiting may be there now.
+    private func mediaChanged(on desk: ObjectIdentifier) {
+        for connection in connections where connection.isPhone {
+            for key in connection.watched where RemoteHostMedia.shared.desk(of: key).map(ObjectIdentifier.init) == desk { connection.send(.mediaChanged(chat: key)) }
+        }
+    }
+
+    var watchedOnPhones: Set<UUID> { connections.reduce(into: []) { if $1.isPhone { $0.formUnion($1.watched) } } }
+
     private static func wasSaid(_ entry: RemoteEntry) -> Bool { entry.kind != "notice" }
 
     /// `connection` looks at `key` from now on. `mark`: what it has of it already.
@@ -593,6 +602,10 @@ final class RemoteHost {
                 let on = note.userInfo?["enabled"] as? Bool ?? false
                 MainActor.assumeIsolated { if !on { RemoteHost.shared.endAll(.agentsOff) } }
             },
+            center.addObserver(forName: AgentPaneMediaDesk.didAllowNotification, object: nil, queue: .main) { note in
+                guard let desk = (note.object as? AgentPaneMediaDesk).map(ObjectIdentifier.init) else { return }
+                MainActor.assumeIsolated { RemoteHost.shared.mediaChanged(on: desk) }
+            },
             // Whether chats remember.
             center.addObserver(forName: AereSettings.didChangeNotification, object: nil, queue: .main) { _ in
                 MainActor.assumeIsolated { RemoteHost.shared.connections.forEach { $0.sayNotes() } }
@@ -615,6 +628,7 @@ final class RemoteHost {
         mayRegister = []
         RemoteHostProjects.resetForTests()
         RemoteHostOptions.resetForTests()
+        RemoteHostMedia.shared.resetForTests()
         RemoteHostUsage.resetForTests()
         refusals = 0
         tries = []
