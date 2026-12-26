@@ -97,7 +97,7 @@ public enum PhoneCornerScript {
         for (const element of root.elementsFromPoint(x, y)) {
           found.add(element);
           if (element.shadowRoot && !roots.has(element.shadowRoot)) under(element.shadowRoot, x, y, found, roots.add(element.shadowRoot));
-          const style = getComputedStyle(element);
+          const style = drawnOn(element);
           if (alpha(style.backgroundColor) > 0.95 && Number(style.opacity) > 0.95) return;
         }
       }
@@ -413,13 +413,18 @@ public enum PhoneCornerScript {
         dot.fillRect(0, 0, 1, 1);
         return [...dot.getImageData(0, 0, 1, 1).data].slice(0, 3);
       }
+      /** A page that is turned draws the color of a bar in another way (`PhoneLookScript`). */
+      function drawnOn(element) {
+        const style = getComputedStyle(element);
+        return window.__aereDrawn?.(style) ?? style;
+      }
       function color(x, y, isOut = () => false) {
         // From the top down: a page under a dialog is seen through something dark.
         const mixed = [0, 0, 0];
         let left = 1;
         for (const element of document.elementsFromPoint(x, y)) {
           if (isOut(element)) continue;
-          const style = getComputedStyle(element);
+          const style = drawnOn(element);
           if (["IMG", "VIDEO", "CANVAS"].includes(element.tagName) || style.backgroundImage !== "none") return null;
           const covers = alpha(style.backgroundColor) * Number(style.opacity), parts = covers > 0 ? rgb(style.backgroundColor) : null;
           if (!parts) continue;
@@ -435,10 +440,11 @@ public enum PhoneCornerScript {
         for (const x of [area.slack * 2, area.page - area.slack * 2, area.page / 2]) {
           const found = color(x, area.slack);
           if (found) return found;
-          isPicture ||= document.elementsFromPoint(x, area.slack).some(each => ["IMG", "VIDEO", "CANVAS"].includes(each.tagName) || getComputedStyle(each).backgroundImage !== "none");
+          isPicture ||= document.elementsFromPoint(x, area.slack).some(each => ["IMG", "VIDEO", "CANVAS"].includes(each.tagName) || drawnOn(each).backgroundImage !== "none");
         }
         // (Nothing is drawn there: that is the page's own ground, which the app knows.)
-        if (!isPicture) return null;
+        // (And on a turned page its makers' color for the browser is of the look it doesn't have.)
+        if (!isPicture || window.__aereLook?.mode === "turned") return null;
         // A picture or something that fades: what the page itself says for the browser around it.
         const said = [...document.querySelectorAll("meta[name=theme-color]")].find(each => !each.media || matchMedia(each.media).matches)?.content;
         return said && CSS.supports("color", said) ? rgb(said) : null;
@@ -518,7 +524,8 @@ public enum PhoneCornerScript {
       }
       function ask() { Promise.resolve(app.postMessage("corner")).then(value => { if (value || corner) start(value ?? null); }, () => {}); }
 
-      window.aereCorner = { start };
+      // (`look`: `PhoneLookScript` gave something another color.)
+      window.aereCorner = { start, look: () => { if (corner) lookIn(150); } };
       let isListening = false;
       function listen() {
         if (isListening) return;

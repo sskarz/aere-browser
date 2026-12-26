@@ -417,6 +417,7 @@ final class BrowserModel {
         guard cover == nil, sidebar.isPrivate || file.map(downloads.files.isPrivate) == true, let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
         let window = UIWindow(windowScene: scene)
         window.windowLevel = .alert + 1
+        window.overrideUserInterfaceStyle = scene.keyWindow?.overrideUserInterfaceStyle ?? .unspecified
         window.rootViewController = UIHostingController(rootView: PrivateCover(look: sidebar.space.look))
         window.isHidden = false
         window.layoutIfNeeded()
@@ -1192,6 +1193,27 @@ final class BrowserModel {
         browser.blocking.setRejectsBanners(rejects, on: page.url, profile: profile)
         page.reloadByItself()
     }
+
+    /// Whether the app is dark now.
+    var isDark: Bool {
+        switch browser.look {
+        case .system: (UIApplication.shared.connectedScenes.first as? UIWindowScene)?.traitCollection.userInterfaceStyle == .dark
+        case .light: false
+        case .dark: true
+        }
+    }
+
+    func look(of url: URL?, on page: TabPage) -> SiteLook { browser.look(of: url, profile: profile(of: page)) }
+    func isDark(_ page: TabPage) -> Bool { look(of: page.url, on: page).isDark(app: isDark) }
+
+    func setDark(_ dark: Bool, on page: TabPage) {
+        guard let profile = profile(of: page) else { return }
+        browser.setDark(dark, on: page.url, profile: profile, app: isDark)
+        followLook()
+    }
+
+    /// Something about it was chosen: the pages that are ready change where they are.
+    func followLook() { pages.values.forEach { $0.followLook() } }
 
     private func profile(of page: TabPage) -> UUID? { sidebar[page.id].flatMap { sidebar.profile(of: $0) }?.id }
 

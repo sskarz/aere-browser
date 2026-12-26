@@ -37,9 +37,24 @@ final class TabPage: NSObject {
     /// What is behind the page, in its own color.
     private(set) var ground = Ground(color: .card, isDark: false)
     /// The same behind a Duo's camera, in a corner of the page. Nil: a picture, or nobody knows yet.
-    private(set) var cornerGround: Ground?
+    var cornerGround: Ground? { cornerTone?.ground(toneTurn) }
+    private var cornerTone: Tone?
     /// What the page starts with where it starts below the clock or the camera: its color goes on up to the edge.
-    private(set) var topGround: Ground?
+    var topGround: Ground? { topTone?.ground(toneTurn) }
+    private var topTone: Tone?
+    /// The page there was made in one look and is shown in the other (`PageTurning.swift`). Nil: as it was made.
+    var turn: PageTurn? {
+        didSet {
+            // (What is known of the page before stays as it was seen, until the new one says something.)
+            guard turn != oldValue, toneCommit == commits else { return }
+            toneTurn = turn
+            if topTone != nil { paintTop(topTone) }
+        }
+    }
+    /// The one that `cornerTone` and `topTone` were seen with, and the page they are of.
+    private var toneTurn: PageTurn?
+    @ObservationIgnored private var toneCommit = 0
+    @ObservationIgnored var turning = PageTurning()
     /// That is to be seen, not scrolled on.
     private(set) var isAtTop = true
     /// The page's header makes room for that corner. Or it can't, and the page starts below it.
@@ -92,6 +107,23 @@ final class TabPage: NSObject {
         init(red: Double, green: Double, blue: Double) {
             color = Color(.sRGB, red: red, green: green, blue: blue)
             isDark = PhonePageRules.isDark(red: red, green: green, blue: blue)
+        }
+    }
+
+    /// A color as the page says it. Turned, it is seen as another one.
+    struct Tone: Equatable {
+        let red: Double, green: Double, blue: Double
+
+        /// `parts`: red, green and blue. `most`: what the largest of them can be.
+        init?(_ parts: [Double]?, most: Double) {
+            guard let parts, parts.count == 3 else { return nil }
+            (red, green, blue) = (parts[0] / most, parts[1] / most, parts[2] / most)
+        }
+
+        func ground(_ turn: PageTurn?) -> Ground {
+            guard let turn else { return Ground(red: red, green: green, blue: blue) }
+            let seen = PhoneLookScript.seen(red: red, green: green, blue: blue, soft: turn.soft)
+            return Ground(red: seen.red, green: seen.green, blue: seen.blue)
         }
     }
 
@@ -198,13 +230,20 @@ final class TabPage: NSObject {
         configuration.userContentController = scripts
         web = WKWebView(frame: .zero, configuration: configuration)
         super.init()
+        // (Before WebKit has drawn its first, empty page in white. `prepareLook`. A window that a page opened may never load anything.)
+        if given == nil, model.isDark {
+            turning.paper = .some(web.backgroundColor)
+            web.backgroundColor = PageTurning.dark
+            web.isOpaque = false
+        }
         scripts.addScriptMessageHandler(CornerMessages(page: self), contentWorld: .corner, name: PhoneCornerScript.name)
         scripts.add(IconMessages(page: self), contentWorld: .corner, name: PhoneIcons.name)
         scripts.add(VideoMessages(page: self), contentWorld: .corner, name: PhoneVideoScript.name)
         scripts.add(PageTranslation.Messages(translation), contentWorld: .corner, name: PageTranslation.name)
         scripts.add(PartMessages(page: self), contentWorld: .corner, name: PhoneParts.messageName)
+        scripts.add(TurnMessages(page: self), contentWorld: .corner, name: PhoneLookScript.name)
         translation.page = self
-        blocking = PhonePageBlocking(model.browser.blocking, controller: scripts, more: { [weak self] url in self.flatMap { $0.partsScript(for: url) } }) { [weak model] in model?.sidebar[id].flatMap { model?.sidebar.profile(of: $0) }?.id }
+        blocking = PhonePageBlocking(model.browser.blocking, controller: scripts, more: { [weak self] url in [self?.partsScript(for: url), self?.lookScript].compactMap { $0 } }) { [weak model] in model?.sidebar[id].flatMap { model?.sidebar.profile(of: $0) }?.id }
         web.navigationDelegate = self
         web.uiDelegate = self
         web.allowsBackForwardNavigationGestures = true
@@ -318,14 +357,14 @@ final class TabPage: NSObject {
     }
 
     /// What is behind the clock where that lies on the page.
-    func clockGround(inCorner: Bool) -> Ground { reader != nil ? Ground(color: .paper, isDark: web.traitCollection.userInterfaceStyle == .dark) : (inCorner && isCornerFree ? cornerGround : isAtTop ? topGround : nil) ?? ground }
+    func clockGround(inCorner: Bool) -> Ground { reader != nil ? Ground(color: .paper, isDark: model?.isDark == true) : (inCorner && isCornerFree ? cornerGround : isAtTop ? topGround : nil) ?? ground }
 
     func stopReading() {
         reading.show()
         if isReading { isReading = false }
     }
 
-    private func paint() {
+    func paint() {
         let color = web.underPageBackgroundColor ?? .systemBackground
         var red: CGFloat = 1, green: CGFloat = 1, blue: CGFloat = 1
         color.resolvedColor(with: web.traitCollection).getRed(&red, green: &green, blue: &blue, alpha: nil)
@@ -336,7 +375,7 @@ final class TabPage: NSObject {
     // MARK: The corner
 
     /// Pages whose header couldn't make room, for as long as the app runs: they start below the corner at once.
-    private static var crowded: [String: Ground?] = [:]
+    private static var crowded: [String: Tone?] = [:]
     /// PDFs and pictures, and which they are: no header, and no script to ask.
     private static var files: [String: String] = [:]
     /// Private pages were among them. (Of the others it is found out again.)
@@ -380,13 +419,14 @@ final class TabPage: NSObject {
     }
 
     private func startCorner() {
-        cornerGround = nil
+        (toneTurn, toneCommit) = (turn, commits)
+        cornerTone = nil
         isCornerFree = known == nil
         paintTop(known ?? nil)
     }
 
     /// What was found out about this page before: it starts below the corner, with that color. Nil: nothing, so its script is asked.
-    private var known: Ground?? {
+    private var known: Tone?? {
         guard let corner else { return nil }
         let url = web.backForwardList.currentItem?.url
         if Self.files[pageName(of: url)] != nil { return .some(nil) }
@@ -402,17 +442,17 @@ final class TabPage: NSObject {
         startCorner()
     }
 
-    private func paintTop(_ new: Ground?) {
-        topGround = new
-        band.backgroundColor = new.map { UIColor($0.color) }
+    private func paintTop(_ new: Tone?) {
+        topTone = new
+        band.backgroundColor = topGround.map { UIColor($0.color) }
         band.isHidden = new == nil
     }
 
     /// The color it begins with, for as long as it is pulled down. (Where it starts below the clock that is there already.)
-    func goesOnAbove(_ color: UIColor?) {
-        guard topGround == nil else { return }
-        band.backgroundColor = color
-        band.isHidden = color == nil
+    func goesOnAbove(_ tone: Tone?) {
+        guard topTone == nil else { return }
+        band.backgroundColor = tone.map { UIColor($0.ground(turn).color) }
+        band.isHidden = tone == nil
     }
 
     /// The script's answer is on its way when it has asked. When not, or when it takes too long, the page takes its place without it.
@@ -433,14 +473,15 @@ final class TabPage: NSObject {
         // Said about the page before, or before the phone was folded.
         let url = web.backForwardList.currentItem?.url, name = crowdedName(of: url)
         guard let corner, abs(corner.page - width) < 1, let there = URL(string: address), pageName(of: there) == pageName(of: url) else { return }
-        let new = color.flatMap { $0.count == 3 ? Ground(red: $0[0] / 255, green: $0[1] / 255, blue: $0[2] / 255) : nil }
+        let new = Tone(color, most: 255)
         let wasArriving = isArriving
         isArriving = false
+        (toneTurn, toneCommit) = (turn, commits)
         if isFree {
             Self.crowded.removeValue(forKey: name)
             if !isCornerFree { isCornerFree = true }
-            if topGround != nil { paintTop(nil) }
-            cornerGround = new
+            if topTone != nil { paintTop(nil) }
+            cornerTone = new
         } else {
             // (Scrolled on, its beginning can't be asked for its color.)
             let kept = isAtTop ? new : new ?? Self.crowded[name] ?? nil
@@ -788,7 +829,11 @@ final class TabPage: NSObject {
     }
 
     /// What was on its way didn't come. (Unless the next is already: that one has its rules.)
-    fileprivate func settle() { if !web.isLoading { blocking?.settle(at: web.backForwardList.currentItem?.url) } }
+    fileprivate func settle() {
+        guard !web.isLoading else { return }
+        blocking?.settle(at: web.backForwardList.currentItem?.url)
+        settleLook()
+    }
 
     private func refreshStateOnly() {
         isLoading = web.isLoading
@@ -960,6 +1005,7 @@ extension TabPage: WKNavigationDelegate {
                     webView.load(request)
                     return (.cancel, preferences)
                 }
+                prepareLook(for: request.url, isBack: action.navigationType == .backForward)
                 blocking.prepare(for: request.url)
             }
             return (.allow, preferences)
@@ -996,6 +1042,7 @@ extension TabPage: WKNavigationDelegate {
         let isFile = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")?.lowercased().hasPrefix("attachment") ?? false
         guard !isFile, response.canShowMIMEType else { return .download }
         // A PDF or a picture has no header, and no script runs in it.
+        if response.isForMainFrame { lookIsNext() }
         if response.isForMainFrame { fileKind = response.response.mimeType.flatMap { ["text/html", "application/xhtml+xml"].contains($0) ? nil : $0 } }
         return .allow
     }
@@ -1054,6 +1101,7 @@ extension TabPage: WKNavigationDelegate {
         isArriving = true
         hasAsked = false
         if isFile { arrive(isLate: true) }
+        lookArrived(isFile: isFile)
         blocking?.arrived(at: web.url)
         // (What a form led to: the page it is over is signed in by now.)
         if isFold, let url = web.url { model?.cameBack(to: url, from: self) }
@@ -1070,6 +1118,7 @@ extension TabPage: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         arriveSoon()
+        lookIsDue()
         refresh()
         lookForArticle()
         translation.look()

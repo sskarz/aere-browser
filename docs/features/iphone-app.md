@@ -48,10 +48,13 @@ Aere Browser the tabs beside the web page when the person asks for them. The rul
   list for all. A view that exists only in one of the two forgets what was written in it.
 - **Aere Agents: the clock, Wi-Fi and battery stand in iOS's strip at the side**, one below the other, closed and open on its side (Sanskar on a real one, 2026-12-25).
   iOS keeps every screen clear of the strip (`clockStrip` in `Panes.swift` says on which side it is), so the app paints what is behind it and puts the page's buttons below the clock and, closed, the tabs at its end (`ShellMarks`).
+  Where exactly, iOS says: `UIView.layoutGuide(for: .bar(onEdge:extent:))`, Apple's way for a bar of an app's own (`StripBar`). It ends above the home
+  bar, stands below the clock and in line with it, and moves down when a call or another Live Activity makes the clock's part longer (174 to 259 pt,
+  closed and upright, iOS 27.3). iOS moves it in one step: the animation is the app's. Never work that place out from the safe area or the reserved regions.
   Open and upright there is no strip: the clock has a corner at the top (`clockCorner`).
 - **Beside another app (Split View, only open and on its side, always half and half) the strip is at the outer edge**: on the left for the left app, which has no
   clock. There iOS says `toolbarVerticalEdge == .leading` but the scene's safe area is 0: only a `NavigationStack` keeps 84 pt clear, and only while it is at the edge
-  of the screen (measured on iOS 27.3). `stripRoom` is what is missing. Whatever lies over the pages adds it (`ShellMarks`, `AskStage`, `Lessons`), and every page adds
+  of the screen (measured on iOS 27.3). `stripRoom` is what is missing. Whatever lies over the pages adds it (`AskStage`, `HoldCard`, `Lessons`), and every page adds
   it inside its stack (`KeepsStripFree`), or it would be laid out anew when the sidebar pushes it aside. `toolbarVerticalBehavior(.disabled)` is no way out: it takes
   `toolbarVerticalEdge` away from the whole app.
   In Aere Browser nothing is in that strip, so the pages of Settings use its room and start where their heading does (`StartsAtHeading`).
