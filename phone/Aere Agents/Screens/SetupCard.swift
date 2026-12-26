@@ -267,6 +267,8 @@ struct SetupCard: View {
         .onChange(of: next) { (words, deep) = ("", next) }
         // A list that got short meanwhile has nothing to change them with.
         .onChange(of: hasSearch) { if !hasSearch { words = "" } }
+        // Asked for again before it was gone.
+        .onChange(of: setup) { if setup == asks { hadFolder = nil } }
         .background {
             Color.clear.alert("Go on with \(app.name(of: asked))?", isPresented: Binding { asked != nil } set: { if !$0 { asked = nil } }, presenting: asked) { to in
                 Button("Go On") {
@@ -765,7 +767,7 @@ private struct WithSetupCard: ViewModifier {
     @Binding var setup: Setup?
     let link: PhoneLink?
     let chat: UUID?
-    /// Where the box is, on the screen.
+    /// Where the box is on the screen: only up and down, so that a sidebar that moves it says nothing.
     @State private var box = CGRect.zero
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.clockStrip) private var strip
@@ -780,7 +782,7 @@ private struct WithSetupCard: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { box = $0 }
+            .onGeometryChange(for: CGRect.self) { CGRect(x: 0, y: $0.frame(in: .global).minY, width: 0, height: $0.size.height) } action: { box = $0 }
             .overlay(alignment: .topLeading) {
                 ZStack {
                     if let asks = setup {
