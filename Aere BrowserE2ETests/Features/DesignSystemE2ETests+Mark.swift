@@ -12,31 +12,41 @@ extension DesignSystemE2ETests {
     private static var snapshotDir: URL { E2EPaths.snapshotDirectory }
 
     func appIconIsBundledAtFullResolutionWithInkAndCursorRed() throws {
-        // The asset catalog (Assets.car) carries every macOS slot. (Debug builds also emit a thinned
-        // AppIcon.icns that stops at 256 px, so the .icns is not the place to check.)
-        // The test host is the Dev app, whose icon set is AppIconDev (the Release AppIcon + a "DEV" sash); only the
-        // build's own icon set is compiled at every size (#184).
+        // Assets.car is the place to check: AppIcon.icns stops at 256 px.
+        // The test host is the Dev app, whose icon is AppIconDev (the Release AppIcon + a "DEV" sash) (#184).
         let iconName = try XCTUnwrap(Bundle.main.infoDictionary?["CFBundleIconName"] as? String)
         XCTAssertEqual(iconName, AereBuildIdentity.current.isDev ? "AppIconDev" : "AppIcon")
         let icon = try XCTUnwrap(NSImage(named: iconName), "\(iconName) should be compiled into Assets.car")
         let widths = Set(icon.representations.map(\.pixelsWide))
-        XCTAssertTrue(widths.isSuperset(of: [16, 32, 64, 128, 256, 512, 1024]), "Missing icon slots: \(widths.sorted())")
+        XCTAssertTrue(widths.contains(1024), "No full-size icon: \(widths.sorted())")
 
-        // Render the 1024 px slot into a bitmap and check the brand colours.
+        let light = try drawnIcon(icon)
+        let stats = colorStats(light)
+        XCTAssertGreaterThan(stats.inkFraction, 0.04, "Icon should carry heavy ink strokes")
+        XCTAssertGreaterThan(stats.redFraction, 0.003, "Icon should carry the red cursor")
+        XCTAssertGreaterThan(stats.paperFraction, 0.25, "Icon should sit on warm paper")
+        save(light, "app-icon-1024")
+
+        // The dark look. NSImage always draws the light icon, so this checks the layer that AppIcon.icon names for dark:
+        // actool compiles it as "<icon>_Assets/<file>". `paperFraction` finds the chalk line here, its paper is clear.
+        let darkMark = try XCTUnwrap(NSImage(named: "\(iconName)_Assets/mark-dark"), "\(iconName) has no dark look")
+        let dark = try drawnIcon(darkMark)
+        let darkStats = colorStats(dark)
+        XCTAssertGreaterThan(darkStats.paperFraction, 0.04, "The dark icon should carry heavy chalk strokes")
+        XCTAssertGreaterThan(darkStats.lightRedFraction, 0.003, "The dark icon should carry the lighter red cursor")
+        save(dark, "app-icon-dark-mark-1024")
+    }
+
+    private func drawnIcon(_ image: NSImage) throws -> NSBitmapImageRep {
         let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1024, pixelsHigh: 1024,
                                                  bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                                                  colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
         rep.size = NSSize(width: 1024, height: 1024)
         NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-        icon.draw(in: NSRect(x: 0, y: 0, width: 1024, height: 1024))
-        NSGraphicsContext.restoreGraphicsState()
-
-        let stats = colorStats(rep)
-        XCTAssertGreaterThan(stats.inkFraction, 0.04, "Icon should carry heavy ink strokes")
-        XCTAssertGreaterThan(stats.redFraction, 0.003, "Icon should carry the red cursor")
-        XCTAssertGreaterThan(stats.paperFraction, 0.25, "Icon should sit on warm paper")
-        save(rep, "app-icon-1024")
+        image.draw(in: NSRect(x: 0, y: 0, width: 1024, height: 1024))
+        return rep
     }
 
     func logoMarkAndChromeIdentifiersRenderInTheMainWindow() async throws {

@@ -106,7 +106,7 @@ Direct inspection of `WebKit.swiftinterface` and `_WebKit_SwiftUI.swiftinterface
 
 Full write-up: `docs/features/logo-and-design-system.md`.
 
-- **One geometry for icon and app:** `AereBrowserMarkGeometry.swift` (CoreGraphics only, `nonisolated`) is compiled into the app and into `tools/make-aere-browser-icon.swift`, which renders the 10 macOS `AppIcon` slots and `brand/*.svg|png`.
+- **One geometry for icon and app:** `AereBrowserMarkGeometry.swift` (CoreGraphics only, `nonisolated`) is compiled into the app and into `tools/make-aere-browser-icon.swift`, which renders the Mac's `AppIcon.icon` and the iPhone's `AppIcon` set (light, dark, tinted) and `brand/*.svg|png`.
 - **Tokens → three colour forms:** `AereTheme.Swatch` resolves to a dynamic `NSColor` (AppKit views follow `effectiveAppearance`), a SwiftUI `Color`, or a fixed `CGColor` for a known appearance (CoreGraphics drawing in `draw(_:)`).
 - **Testable chrome is AppKit:** anything E2E tests find, press or capture (`AereBrowserMarkView`, `ScribbleNSButton`, `SpaceBezelView`, `AccessibilityAnchor`) is an `NSView` wrapped for SwiftUI with `NSViewRepresentable`. SwiftUI is used for layout, text and non-interactive decoration.
 - **Motion budget:** SwiftUI motion goes through `ScribbleTimeline` (≤ 30 fps, paused off screen/background, static under Reduce Motion). AppKit motion (`AereBrowserMarkView`) uses an occlusion-aware `NSView.displayLink` capped at 24/30 fps that only invalidates; frame time is sampled in `draw(_:)`. Reduce Motion = `NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || --reduce-motion`.
@@ -422,7 +422,7 @@ Details: `docs/features/build-flavors-and-parallel-testing.md`.
 | Test defaults suite / test pasteboards | — | `<bundle id>.uitest.<id>`, `<bundle id>.test-passwords.<id>`, `<bundle id>.test.<uuid>` |
 
   Separated by the bundle id alone: UserDefaults, `~/Library/WebKit/<bundle id>/` (data stores and WebKit's default rule lists), caches, saved window state, notification permission, TCC grants and Now Playing. Left shared on purpose: `os.Logger` subsystems (logs only), the sidebar drag type (it carries a UUID the other app can't resolve), `~/Downloads`, and the http/https URL types (macOS keeps one default browser).
-- **Visible marks.** The `AppIconDev` icon set (a "DEV" sash, drawn by `tools/make-aere-browser-icon.swift`). "Aere Browser Dev" in the menu bar, About panel and Finder. `aere.settings.buildLabel` in Settings. Default-browser buttons that name "Aere Browser Dev".
+- **Visible marks.** The `AppIconDev` icon (a "DEV" sash, drawn by `tools/make-aere-browser-icon.swift`). "Aere Browser Dev" in the menu bar, About panel and Finder. `aere.settings.buildLabel` in Settings. Default-browser buttons that name "Aere Browser Dev".
 - **Parallel test slots.** `tools/e2e.sh --slot N` builds with `AERE_BUNDLE_SUFFIX=.slotN` into `/tmp/aere-dd-slotN`. Each slot therefore has its own WebKit folder, defaults domain and ledger. Snapshots go to `/tmp/aere-e2e-snapshots-slotN/` (`E2EPaths`).
 - **Ledger.** `TestDataStoreLedger` (`Engine/WebKitTabEngine.swift`) replaces the shared `/tmp/aere-test-datastores.txt` with `/tmp/aere-test-datastores-<bundle id>.txt`.
   - Each line is `<UUID> <pid>`, and every read-modify-write holds an exclusive `flock`.
