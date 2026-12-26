@@ -238,6 +238,8 @@ final class QuietUpdate {
         quietLog.notice("installing an update while nobody is here")
         defaults.set(Date(), forKey: Self.lastKey)
         LeavePageGate.answersForPerson = {
+            // Called off, and somebody quits Aere there: they are asked as always.
+            guard AereUpdateCenter.shared.phase == .installing else { return nil }
             guard let answer else { return QuietUpdate.shared.nobodyIsHere ? .stay : nil }
             if !answer.mayGo { RemoteHostUpdates.shared.wasHeldUp() }
             return answer
@@ -255,6 +257,13 @@ final class QuietUpdate {
     private func pageHeldItUp() {
         RemoteHostUpdates.shared.wasHeldUp()
         wasRefused()
+    }
+
+    /// Sparkle had to open it first, and has. Whether Aere restarts now is looked at anew.
+    func waitsAgain() {
+        guard LeavePageGate.answersForPerson != nil else { return }
+        LeavePageGate.answersForPerson = nil
+        defaults.removeObject(forKey: Self.lastKey)
     }
 
     /// The restart didn't happen (`AereUpdateCenter.quitWasRefused`), or isn't tried.
