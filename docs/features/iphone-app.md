@@ -39,15 +39,15 @@ Both use the iCloud container of the Mac app, each a zone of its own.
 
 ## iPhone Duo
 
-An iPhone Duo shows one page at a time while it is closed. Open, the sidebar stands beside the project or chat, or a project's threads do (`Shell`), and in
-Aere Browser the tabs beside the web page when the person asks for them. The rules, for every new page of both apps:
+An iPhone Duo shows one page at a time while it is closed, and in Aere Agents also while it is open and upright: a sidebar beside the page was too
+cramped there (Sanskar, 2026-12-26), so it comes out from behind the page. Open and on its side, the sidebar stands beside the project or chat, or a project's threads do (`Shell`), and in Aere Browser the tabs beside the web page when the person asks for them. The rules, for every new page of both apps:
 
-- **Layout follows the room there is** (`horizontalSizeClass`), never the device, the screen's size or its orientation. A large iPhone on its
-  side gets the same two panes.
-- **Opening, closing and folding keep the page, what is written in it and how far it is scrolled** (a list starts at its top again, and a thread beside its project's chat at its newest line). `Shell` keeps the page the same view with and without the others, and the pages' path is one
+- **Layout follows the room there is** (`horizontalSizeClass`, and for two panes in Aere Agents `Panes.leastWidth`, 700 pt: upright an open iPhone Duo has 669), never
+  the device or its orientation. A large iPhone on its side gets the same two panes.
+- **Opening, closing, folding and turning keep the page, what is written in it and how far it is scrolled** (a list starts at its top again, and a thread beside its project's chat at its newest line). `Shell` keeps the page the same view with and without the others, and the pages' path is one
   list for all. A view that exists only in one of the two forgets what was written in it.
 - **Aere Agents: the clock, Wi-Fi and battery stand in iOS's strip at the side**, one below the other, closed and open on its side (Sanskar on a real one, 2026-12-25).
-  iOS keeps every screen clear of the strip (`clockStrip` in `Panes.swift` says on which side it is), so the app paints what is behind it and puts the page's buttons below the clock and, closed, the tabs at its end (`ShellMarks`).
+  iOS keeps every screen clear of the strip (`clockStrip` in `Panes.swift` says on which side it is), so the app paints what is behind it and puts the page's buttons below the clock and the tabs at its end, closed and open alike (Sanskar's pick over Apple's own bars, 2026-12-26) (`ShellMarks`).
   Where exactly, iOS says: `UIView.layoutGuide(for: .bar(onEdge:extent:))`, Apple's way for a bar of an app's own (`StripBar`). It ends above the home
   bar, stands below the clock and in line with it, and moves down when a call or another Live Activity makes the clock's part longer (174 to 259 pt,
   closed and upright, iOS 27.3). iOS moves it in one step: the animation is the app's. Never work that place out from the safe area or the reserved regions.

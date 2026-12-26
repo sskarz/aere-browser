@@ -3,7 +3,7 @@
 //  Aere Agents
 //
 //  The sidebar, the page and the threads beside it, and the buttons that lie over them (docs/features/iphone-look.md, "Aere Agents"). On an
-//  iPhone the page is pushed aside by the sidebar. On an open iPhone Duo two of the three are beside each other. With iOS's strip at the
+//  iPhone the page is pushed aside by the sidebar. On an open iPhone Duo on its side two of the three are beside each other. With iOS's strip at the
 //  side the buttons are in there, below the clock.
 //
 
@@ -17,8 +17,6 @@ private struct ShellPlan: Equatable {
     var side: CGFloat
     var page: (x: CGFloat, width: CGFloat)
     var panel: (x: CGFloat, width: CGFloat)
-    /// The tabs are in its middle.
-    var tabs: CGFloat
 
     init(width all: CGFloat, bend: CGRect?, isWide: Bool, hasSide: Bool, hasPanel: Bool, isLarge: Bool) {
         // Half open like a book: one on each half, and nothing in the bend.
@@ -28,10 +26,9 @@ private struct ShellPlan: Equatable {
         side = across
         page = (start, (hasPanel ? middle : all) - start)
         panel = (after, all - after)
-        tabs = hasSide || hasPanel ? page.width : bend?.minX ?? all
     }
 
-    static func == (a: ShellPlan, b: ShellPlan) -> Bool { a.side == b.side && a.page == b.page && a.panel == b.panel && a.tabs == b.tabs }
+    static func == (a: ShellPlan, b: ShellPlan) -> Bool { a.side == b.side && a.page == b.page && a.panel == b.panel }
 }
 
 struct Shell: View {
@@ -69,7 +66,7 @@ struct Shell: View {
                 TabPages(tab: app.tab)
                     .environment(\.rowButtons, buttons(ofPanel: false, on: plan.page.width, lead, acts))
                     .environment(\.barLift, hasTabs ? TabMarks.room : 0)
-                    .environment(\.barWidest, isWide ? 560 : Floating.widest)
+                    .environment(\.barWidest, width == .regular ? 560 : Floating.widest)
                     // To the edge of the screen, below iOS's strip too: pushed aside, away from that edge, iOS would take the strip's width off it a second time,
                     // and all of it be laid out anew on the way.
                     .frame(width: plan.page.width + (isWide ? 0 : space.safeAreaInsets.trailing))
@@ -113,29 +110,31 @@ struct Shell: View {
             .animation(Feel.page.moving(isCalm) ?? .fade, value: panel == nil)
             // Folded or opened.
             .animation(Feel.page.moving(isCalm), value: isWide)
+            .onChange(of: width == .regular && space.size.width >= Panes.leastWidth && !app.shown.links.isEmpty, initial: true) { _, isWide in
+                // The threads go to the other side, or over the page: made anew there. (Their search doesn't go along.)
+                let moves = app.isWide != isWide && app.path.contains(where: \.isThreads)
+                if moves {
+                    Keyboard.putAway()
+                    app.searchesPage = false
+                }
+                // Behind the page nobody sees what is written.
+                if !isWide, app.naming?.place == .side { Keyboard.putAway() }
+                // And at once: iOS's own way of bringing a page in stops half way when the screen changes its size in it.
+                var now = Transaction()
+                now.disablesAnimations = moves
+                withTransaction(now) { app.isWide = isWide }
+                app.isSideOut = false
+            }
         }
         // Seen in the bend of a half open phone.
         .background(Color.paper.ignoresSafeArea())
-        .onChange(of: width == .regular && !app.shown.links.isEmpty, initial: true) { _, isWide in
-            // The threads go to the other side, or over the page: made anew there. (Their search doesn't go along.)
-            let moves = app.isWide != isWide && app.path.contains(where: \.isThreads)
-            if moves {
-                Keyboard.putAway()
-                app.searchesPage = false
-            }
-            // And at once: iOS's own way of bringing a page in stops half way when the screen changes its size in it.
-            var now = Transaction()
-            now.disablesAnimations = moves
-            withTransaction(now) { app.isWide = isWide }
-            app.isSideOut = false
-        }
         .onChange(of: app.shown.needs, initial: true) { app.deck.look(at: app.shown.needs) }
     }
 
     private var edge: some View { Color.ink.frame(width: Ink.line).ignoresSafeArea().accessibilityHidden(true) }
 
-    /// In a row below the page. With iOS's strip on a phone that isn't wide they are in there, and beside the sidebar it has the same.
-    private var hasTabs: Bool { app.isWide ? !app.hasSide : strip == nil }
+    /// In a row below the page. With iOS's strip they are always in there, in the same place closed and open, and on a wide phone without it the sidebar has the same.
+    private var hasTabs: Bool { strip == nil && !app.hasSide }
 
     /// What `ShellMarks` puts over each of them, and the clock.
     private func buttons(ofPanel: Bool, on width: CGFloat, _ lead: ShellAct?, _ acts: [ShellAct]) -> RowButtons {
@@ -362,7 +361,7 @@ private struct ShellMarks: View {
                     .offset(x: shift)
                 }
                 TabMarks(isUpright: false)
-                    .frame(width: plan.tabs)
+                    .frame(width: plan.page.width)
                     .offset(x: plan.page.x + shift, y: space.size.height + safe.bottom - Floating.belowBar(safe.bottom) - TabMarks.height + (hasTabs || isCalm ? 0 : 70))
                     .opacity(hasTabs ? 1 : 0)
                     .allowsHitTesting(hasTabs)
@@ -390,7 +389,7 @@ private struct ShellMarks: View {
             Pill(acts: lead.map { [$0] } ?? [], isUpright: true, isGoneWhenEmpty: true)
             Pill(acts: acts, isUpright: true)
             Spacer(minLength: 0)
-            if !app.isWide { TabMarks(isUpright: true) }
+            TabMarks(isUpright: true)
         }
         .dynamicTypeSize(.large)
         .frame(width: StripBar.width)

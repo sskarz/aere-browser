@@ -148,7 +148,7 @@ final class AppModel {
         get { paths[tab] ?? [] }
         set { paths[tab] = newValue }
     }
-    /// An open iPhone Duo: the sidebar and a project's threads have room beside the page.
+    /// An open iPhone Duo on its side: the sidebar and a project's threads have room beside the page.
     var isWide = false
     /// The sidebar beside the page, where there is room for both.
     private(set) var keepsSide = UserDefaults.standard.object(forKey: AppModel.sideKey) as? Bool ?? true

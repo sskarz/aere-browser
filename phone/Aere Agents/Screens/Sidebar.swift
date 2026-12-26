@@ -2,7 +2,7 @@
 //  Sidebar.swift
 //  Aere Agents
 //
-//  Everything there is on the person's Macs, and the search over it. It is beside the page on an open iPhone Duo, and behind it anywhere else
+//  Everything there is on the person's Macs, and the search over it. It is beside the page on an open iPhone Duo on its side, and behind it anywhere else
 //  (`Shell`).
 //
 
