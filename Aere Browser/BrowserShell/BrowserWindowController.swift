@@ -203,7 +203,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         // A full-screen window is saved with its windowed frame where AppKit still knows it.
         let frame = isFullScreen ? (restoredWindowedFrame ?? window.frame) : window.frame
         return WindowRecord(id: windowRecordID, spaceID: currentSpaceID, frame: frame, selectedItemID: selectedItemID,
-                            isSidebarCollapsed: isSidebarCollapsed, isFullScreen: isFullScreen)
+                            isSidebarCollapsed: isSidebarCollapsed, isFullScreen: isFullScreen || returnsFullScreen)
     }
 
     /// The frame before entering full screen (for `windowRecord`).
@@ -638,6 +638,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     /// (Your Machines, step 3) The window is off the screen though it isn't closed: its agents work on (`KeepWorking`).
     var putAway: KeepWorking.PutAway?
+    /// It was made put away and was in full screen when it was saved: it is again once it is on the screen.
+    var returnsFullScreen = false
 
     /// (Pages 2026-12-13) Set once every page agreed: the window closes without asking again.
     private var leavingPagesConfirmed = false
