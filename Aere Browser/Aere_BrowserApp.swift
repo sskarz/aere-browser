@@ -1769,7 +1769,11 @@ final class AereAppDelegate: NSObject, NSApplicationDelegate {
     /// (2026-12-10) Spotlight results (and other activities the system area understands) open here.
     func application(_ application: NSApplication, continue userActivity: NSUserActivity,
                      restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void) -> Bool {
-        SystemServices.continueUserActivity(userActivity)
+        if let page = HandoffPolicy.page(from: userActivity) {
+            AereAppController.shared.handleExternalURLs([page])
+            return true
+        }
+        return SystemServices.continueUserActivity(userActivity)
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {

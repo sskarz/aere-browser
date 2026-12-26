@@ -29,7 +29,7 @@ extension PhoneSidebar {
         }
         for space in spaces { walk(space.id, nil) }
         for profile in profiles { for item in favorites(of: profile.id) { result.append(entity(item, list: "favorite|\(profile.id.uuidString)")) } }
-        return result
+        return result + choices.syncEntities()
     }
 
     private nonisolated func entity(_ item: PhoneItem, list: String) -> SyncEntity {
@@ -79,6 +79,8 @@ extension PhoneSidebar {
             default: break  // a profile stays: its sign-ins are only on this phone
             }
         }
+        // (After the Spaces, which Flight Paths name.)
+        choices.apply(plan)
     }
 }
 

@@ -9,7 +9,7 @@ Spaces, pinned tabs, folders, Favorites and the choices made in Settings, the sa
 | Syncs | Stays on each Mac |
 |---|---|
 | Profiles (their names), Spaces (name, theme, colour, icon, order), pinned tabs, the names given to them, folders, Favorites | Website sign-ins, passwords, addresses, history, private windows, downloads, what a site may do |
-| Search engine, search keywords, changed shortcuts, Flight Paths | Agents: chats, projects, permissions, keys. The Agent profile and its tabs |
+| Search engine, who "Ask AI" asks (2026-12-26), search keywords, changed shortcuts, Flight Paths. An iPhone has and changes all of them but the shortcuts | Agents: chats, projects, permissions, keys. The Agent profile and its tabs |
 | The names of the person's Macs and when each was last used | Notes, Sketchbooks, Live Folders, Boosts (some may come later) |
 | What is open in Today, as a list for the other devices ("Open tabs" below) | The Today tabs themselves: nothing done on one device opens or closes one on another |
 

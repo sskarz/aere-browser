@@ -257,6 +257,23 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
         XCTAssertEqual(b.settings.searchEngine, .google)
     }
 
+    func testWhoIsAskedFollows() async throws {
+        let (a, b) = try await pair()
+        rounds()
+        a.settings.setAskProvider(.claude)
+        rounds()
+        XCTAssertEqual(b.settings.askProvider, .claude)
+        a.settings.setAskCustomTemplate("https://me:secret@ai.example/?q=%s")
+        a.settings.setAskProvider(.custom)
+        rounds()
+        XCTAssertEqual(b.settings.askProvider, .custom)
+        XCTAssertEqual(b.settings.askCustomTemplate, "https://ai.example/?q=%s", "a password stays where it was written")
+        XCTAssertEqual(a.settings.askCustomTemplate, "https://me:secret@ai.example/?q=%s")
+        b.settings.setAskProvider(.none)
+        rounds()
+        XCTAssertEqual(a.settings.askProvider, .none)
+    }
+
     func testTurningOffRemovingAndDeletingKeepEverythingHere() async throws {
         let (a, b) = try await pair()
         a.pin("bread")

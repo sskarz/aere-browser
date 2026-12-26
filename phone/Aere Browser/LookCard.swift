@@ -15,10 +15,12 @@ struct LookCard: View {
 
     var body: some View {
         @Bindable var browser = model.browser
+        @Bindable var languages = model.languages
         SettingsCard("Look") {
             MarkPicker(label: "Look", choices: AppLook.allCases.map { .init(id: $0, name: $0.name) },
                        chosen: Binding { browser.look } set: { browser.look = $0; show.play(.look($0, websites: browser.websitesMatch)) }) { LookMark(look: $0) }
             SettingsSwitch(.reader, "Websites Match", stamp: .web, isOn: $browser.websitesMatch) { .look(browser.look, websites: $0) }
+            SettingsMenu(.translate, "Translate Into", stamp: .web, choices: languages.choices, chosen: $languages.target) { _ in .translate }
         }
     }
 }

@@ -1169,7 +1169,9 @@ extension TabPage {
 extension TabPage: WKUIDelegate {
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         switch PhonePageRules.answer(for: action.request.url ?? URL(string: "about:blank"), isTouched: isTouched(action)) {
-        case .load: return model?.makePage(for: configuration, from: self)?.web
+        case .load:
+            if action.navigationType == .linkActivated, action.request.httpMethod ?? "GET" == "GET", let url = action.request.url, model?.takePath(url, from: self) == true { return nil }
+            return model?.makePage(for: configuration, from: self)?.web
         case .refuse: return nil
         case .ask(let url):
             Task { await self.leave(to: url) }
@@ -1199,7 +1201,10 @@ extension TabPage: WKUIDelegate {
     func webView(_ webView: WKWebView, contextMenuConfigurationForElement element: WKContextMenuElementInfo, completionHandler: @escaping @MainActor @Sendable (UIContextMenuConfiguration?) -> Void) {
         guard let url = element.linkURL, PhonePageRules.answer(for: url, isTouched: false) == .load else { return completionHandler(nil) }
         completionHandler(UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] suggested in
-            let open = UIAction(title: "Open in New Tab", image: UIImage(systemName: "plus.square.on.square")) { _ in self?.model?.open(url, behind: true) }
+            let open = UIAction(title: "Open in New Tab", image: UIImage(systemName: "plus.square.on.square")) { _ in
+                guard let self, let model = self.model else { return }
+                if !model.takePath(url, from: self, behind: true) { model.open(url, behind: true) }
+            }
             return UIMenu(children: [open] + suggested)
         })
     }
