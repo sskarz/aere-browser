@@ -74,6 +74,7 @@ What is new in iOS 27.1 is behind `#available`, and needs Xcode 27.1 to build. A
 The Mac holds it to this, whatever the app shows (`RemotePhoneLimits`, `RemoteHostActions`):
 
 - It reads and writes in every chat, also outside projects, starts new ones there in any folder or none, picks their model, thinking and mode, stops a turn, answers questions, starts what a plan proposes, and allows something **once**.
+- It renames, resolves, reopens and deletes a project's threads, and renames, closes and deletes chats outside projects (`RemoteHostEdits`). A project's own chat goes with its project, which only the Mac deletes.
 - It reads, writes, deletes and puts back the notes chats outside projects share, and turns them on and off ([more](earlier-chat-and-memory.md#aere-agents-on-iphone)). Never a project's.
 - "Always allow", a rule for a whole project, tools an agent didn't have, a mode that isn't known to ask (`RemoteOption.Choice.onlyThere`), any other option of an agent's, making projects or folders, sign-ins and letting devices in: only at the Mac.
 - A device says in the handshake what it is (`RemoteDeviceKind`), under its signature. Once let in as a phone it stays one.
@@ -121,6 +122,9 @@ And in the app:
   One whose agent fails before that message goes is in the list too, under "Needs you", with the message as waiting (`AgentPaneChat.unsentFromAfar`). The next
   one starts the agent again and takes it along, in the mode and on the model picked for the first.
   The same goes for any message from there that waits when a chat's agent fails; what was typed at the Mac stays in the Mac's box.
+- **Changing a thread or chat** (`RemoteRequest.edit`, `RemoteChatEdit`) does what its menu on the Mac does, through the same code. It shows on the phone at once and goes
+  back if the Mac refuses (`PhoneLink.edit`). Deleting is asked on the phone, not on the Mac: nobody may be there, so a thread's own copy with work nobody committed is always
+  kept, and there is no Undo. A Mac says that it takes such changes (`RemoteProjects.takesEdits`); for one that doesn't, an older Aere or a Linux machine, the phone offers none.
 - **What can be picked** is each agent's own list, never one of Aere's (`RemoteHostOptions`): for a new chat the one the agent sent last, with the
   person's defaults applied (`AgentPaneOptionsMemory.predicted`), for a chat that is there what its chips show on the Mac. It travels apart from the
   chat (`RemoteEvent.options`) and only when it changed, since some agents list hundreds of models. A pick shows at once and goes back if the Mac

@@ -38,7 +38,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(first.choices[0].isRecommended)
         XCTAssertEqual(first.choices[0].detail, "Only release news")
         XCTAssertGreaterThanOrEqual(first.frame.minY, 0)
-        XCTAssertLessThanOrEqual(pane.transcript.frame.maxY, first.frame.minY, "below the chat, never over it")
+        XCTAssertLessThanOrEqual(pane.transcript.restingEnd, first.frame.minY, "below the chat, never over it")
         XCTAssertNotNil(driver.findView(identifier: "aere.agentPane.question.skip", in: window))
         await paneSnapshot(window, "agent-pane-question-one")
         paneClick(first.choices[0], in: window)
