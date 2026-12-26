@@ -173,7 +173,7 @@ extension DesignSystemE2ETests {
         let rests = await waitUntil { mark.isResting && !mark.hasDisplayLink }
         XCTAssertTrue(rests, "It rests")
         let first = try XCTUnwrap(driver.captureBitmap(for: mark))
-        try await Task.sleep(for: .milliseconds(900))
+        try await quietPeriod(0.7)  // longer than a blink (0.53 s)
         let second = try XCTUnwrap(driver.captureBitmap(for: mark))
         XCTAssertEqual(driver.pixelDiffRatio(between: first, and: second), 0, "Nothing moves, the cursor doesn't blink")
 
@@ -206,7 +206,7 @@ extension DesignSystemE2ETests {
         XCTAssertTrue(away)
         // Left halfway through a round, faded out by now: it still comes back on the finished drawing, with both rounds to go.
         mark.startTime = CACurrentMediaTime() - 10
-        try await Task.sleep(for: .milliseconds(400))
+        try await quietPeriod()  // longer than a slide's moment out of the window (0.25 s)
         browser.closeTab(id: tab.id)
         let again = await waitUntil { mark.window != nil && mark.hasDisplayLink }
         XCTAssertTrue(again, "It draws again")

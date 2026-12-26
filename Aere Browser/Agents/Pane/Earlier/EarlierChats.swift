@@ -225,8 +225,13 @@ enum EarlierChats {
         parts.removeLast()
         words[key] = nil
         if parts.isEmpty { return drop(key) }
-        let kept = EarlierChatRecord(parts: parts), file = file(of: key), folder = folder
-        queue.async { write(kept, to: file, in: folder) }
+        let file = file(of: key), folder = folder, kept = parts
+        queue.async {
+            // (Review) Deleted since it was read, or a chat in it.
+            let gone = deleted.withLock { $0 }
+            guard !gone.contains(key) else { return }
+            write(EarlierChatRecord(parts: kept.filter { !gone.contains($0.key) }), to: file, in: folder)
+        }
     }
 
     /// Another chat has taken this one's place and has all of it (a coordinator with a new agent).

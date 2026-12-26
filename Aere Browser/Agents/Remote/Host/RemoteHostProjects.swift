@@ -150,8 +150,9 @@ enum RemoteHostProjects {
         if let earlier = setup?.goesOnFrom { needed.insert(earlier) }
         defer {
             if let earlier = setup?.goesOnFrom { needed.remove(earlier) }
-            // Opened only for this, and its agent couldn't: it sleeps again. (Not one whose copy of the project the next one may need.)
-            if let source, source.hasFailed, source.isOnlyRead, [.none, .sameFolder].contains(source.workplace.mode), let its = ProjectSpaces.controller(of: source), its.chat !== source {
+            // Opened only for this, and its agent couldn't: it sleeps again. (Not one whose copy of the project the next one may need,
+            // nor one that still holds a message.)
+            if let source, source.hasFailed, source.isOnlyRead, !source.hasMessageWaiting, source.unsentFromAfar.isEmpty, [.none, .sameFolder].contains(source.workplace.mode), let its = ProjectSpaces.controller(of: source), its.chat !== source {
                 its.closeChat(source, ask: false, reselect: false)
             }
         }
