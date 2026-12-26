@@ -24,6 +24,8 @@ Aere Browser and Aere Agents are drawn with the same pen (`phone/Shared/Ink.swif
 One stage (`BrowserStage`) has everything on it, and one number says how far the page is lifted. So a finger can stop anywhere between the page and the tabs.
 
 - **The Space's color fills the screen.** The page is a card on it that takes the height the tabs leave, and grows to the whole screen when it is opened. It is drawn at full size and only scaled: WebKit lays nothing out while it moves.
+- **The page's upper edge is a line** when it is pulled down (`PagePull`, the numbers in `PhonePull`; Sanskar picked it from [three playable ones](https://claude.ai/artifact/EehGv1vCoAyRcmxgMtwRVc)). It bends under the finger and curls into a loop there. The red begins in the loop and runs out to both ends: from then on letting go loads the page again, with a light tap, and pushing back takes it back.
+  Loops run along the line while the page comes, then it snaps straight and the page goes home on it. It waits at most 1.7 s down there; the bar says the rest. With less motion the page only follows the finger, and the line turns red.
 - **One bar** (`StageBar`) is the address, the row of Spaces, the search, the menu and what a Space looks like, one after the other. Pulled up, it brings the tabs. A drawn `Grip` on the bar and on the lifted page's lower edge says that they can be pulled, and moves a little until it was done once.
   What a page alone needs takes its place too, and ends by itself with that page: a link over a pinned tab, hiding a part, asking about it.
 - **Every Space is a tile in its own color**, the one the person is in has an outline and its name. No button stands for "the next one" without saying so.

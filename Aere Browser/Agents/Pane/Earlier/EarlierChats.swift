@@ -133,15 +133,36 @@ enum EarlierChats {
         carryingOn.insert(to)
         before[to] = key == to ? before[key] : key
         let part = EarlierChatRecord.Part(key: key, agent: agent, title: title, until: Date(), rows: rows)
-        let old = file(of: key), new = file(of: to), folder = folder
+        let old = file(of: key), new = file(of: to), folder = folder, turn = nextTurn(of: to)
         queue.async {
+            done.withLock { $0[to] = turn }
             let gone = deleted.withLock { $0 }
-            guard !gone.contains(to) else { return }
+            guard !gone.contains(to) else { return hasNone(to, turn: turn) }
             var parts = read(old)?.parts ?? []
             // The agent didn't start the last time, and this is the same chat again.
             if let last = parts.last, last.key == key, isAgain(part.rows, last.rows) { parts.removeLast() }
             if !part.rows.isEmpty || isUnread { parts.append(part) }
-            write(EarlierChatRecord(parts: parts.filter { !gone.contains($0.key) }).trimmed(), to: new, in: folder)
+            parts.removeAll { gone.contains($0.key) }
+            write(EarlierChatRecord(parts: parts).trimmed(), to: new, in: folder)
+            if parts.isEmpty { hasNone(to, turn: turn) }
+        }
+    }
+
+    /// The last write asked for each chat's record, and the last one done.
+    private static var turns: [UUID: Int] = [:]
+    private nonisolated static let done = OSAllocatedUnfairLock(initialState: [UUID: Int]())
+    private static func nextTurn(of key: UUID) -> Int {
+        turns[key, default: 0] += 1
+        return turns[key, default: 0]
+    }
+
+    /// The chat before `key` was deleted before its words were written: `key` carries on from nothing, unless it does again by now.
+    private nonisolated static func hasNone(_ key: UUID, turn: Int) {
+        Task { @MainActor in
+            guard turns[key, default: 0] == turn else { return }
+            carryingOn.remove(key)
+            words[key] = nil
+            before[key] = nil
         }
     }
 
@@ -168,9 +189,9 @@ enum EarlierChats {
     }
 
     /// How a note ends that the person's message follows in the same turn (`AgentPaneChat.openingNote`).
-    static let messageFollows = "What the person writes next comes right after this note."
-    static func endOfOpeningNote(in text: String) -> String.Index? { text.hasPrefix(noteStart) ? text.range(of: messageFollows)?.upperBound : nil }
-    static func isWholeOpeningNote(_ text: String) -> Bool { endOfOpeningNote(in: text) == text.endIndex }
+    nonisolated static let messageFollows = "What the person writes next comes right after this note."
+    nonisolated static func endOfOpeningNote(in text: String) -> String.Index? { text.hasPrefix(noteStart) ? text.range(of: messageFollows)?.upperBound : nil }
+    nonisolated static func isWholeOpeningNote(_ text: String) -> Bool { endOfOpeningNote(in: text) == text.endIndex }
 
     /// Whether a message from `from` is the note a chat that carries on begins with.
     static func isNote(from: String?) -> Bool {
@@ -189,10 +210,27 @@ enum EarlierChats {
         carryingOn.insert(new)
         before[new] = before.removeValue(forKey: old)
         words[new] = words.removeValue(forKey: old)
-        let from = file(of: old), to = file(of: new)
+        let from = file(of: old), to = file(of: new), turn = nextTurn(of: new)
         queue.async {
+            done.withLock { $0[new] = turn }
             try? FileManager.default.removeItem(at: to)
             try? FileManager.default.moveItem(at: from, to: to)
+            if !FileManager.default.fileExists(atPath: to.path) { hasNone(new, turn: turn) }
+        }
+    }
+
+    /// The chat was to go on in a new session (`carry` to itself), and didn't: its own session has all of it.
+    static func dropOwnPart(of key: UUID) async {
+        guard var parts = await record(key)?.parts, parts.last?.key == key else { return }
+        parts.removeLast()
+        words[key] = nil
+        if parts.isEmpty { return drop(key) }
+        let file = file(of: key), folder = folder, kept = parts
+        queue.async {
+            // (Review) Deleted since it was read, or a chat in it.
+            let gone = deleted.withLock { $0 }
+            guard !gone.contains(key) else { return }
+            write(EarlierChatRecord(parts: kept.filter { !gone.contains($0.key) }), to: file, in: folder)
         }
     }
 
@@ -218,7 +256,6 @@ enum EarlierChats {
         deleted.withLock { $0.formUnion(gone) }
         guard let folder else { return }
         queue.async {
-            var without = gone
             for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] {
                 guard name.hasSuffix(".json"), let key = UUID(uuidString: String(name.dropLast(5))) else { continue }
                 let file = folder.appendingPathComponent(name)
@@ -228,12 +265,11 @@ enum EarlierChats {
                     let kept = EarlierChatRecord(parts: record.parts.filter { !gone.contains($0.key) })
                     guard kept != record else { continue }
                     write(kept, to: file, in: folder)
-                    if kept.parts.isEmpty { without.insert(key) }
+                    if kept.parts.isEmpty { hasNone(key, turn: done.withLock { $0[key, default: 0] }) }
                 }
             }
-            let ended = without
             Task { @MainActor in
-                carryingOn.subtract(ended)
+                carryingOn.subtract(gone)
                 words = [:]
             }
         }
@@ -275,6 +311,8 @@ enum EarlierChats {
         found = nil
         before = [:]
         words = [:]
+        turns = [:]
+        done.withLock { $0 = [:] }
         deleted.withLock { $0 = [] }
     }
 

@@ -88,7 +88,7 @@ final class SyncE2ETests: AereE2ETestCase {
 
     private func shoot(_ name: String, _ window: NSWindow) throws {
         let old = window.appearance
-        // The start page's drawing loops and begins empty: pictures show its still pose.
+        // The start page's drawing moves: pictures show its still pose.
         let mark = driver.findView(identifier: "aere.heroMark", in: window) as? AereBrowserMarkView
         mark?.reduceMotionOverride = true
         defer {

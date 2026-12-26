@@ -91,7 +91,7 @@ enum RemoteHostEdits {
         case .resolve, .reopen, .bringIn: return onlyThreads
         case .close: AgentChatRemoval.close(chat, in: owner, from: owner.browser, ask: false)
         case .delete:
-            AgentChatRemoval.begin(kind: chat.choice.kind, sessionID: chat.agentSessionID ?? chat.resume?.id, title: ProjectSpaces.title(of: chat),
+            AgentChatRemoval.begin(kind: chat.choice.kind, sessionID: chat.listedSessionID, title: ProjectSpaces.title(of: chat),
                                    profileID: chat.profileID ?? owner.browser?.currentSpace.profileID, open: chat, in: nil)
             listsChanged()
         }

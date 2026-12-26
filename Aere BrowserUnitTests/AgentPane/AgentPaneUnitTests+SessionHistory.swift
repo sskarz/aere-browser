@@ -149,6 +149,9 @@ extension AgentPaneUnitTests {
         _ = await waitUntil { log.events.contains(.historyLoaded) }
         XCTAssertEqual(log.text, "I'll ask.\n\nSun or rain?\n\n- Sun\n- Rain\n\nOKBye\n\n# Go out",
                        "the person's words stand between OK and Bye; a plan made in Plan mode is there too")
+        // (2026-12-26) Without an answer in between, two of the person's messages would be one.
+        let after = zip(log.events, log.events.dropFirst()).compactMap { if case .userMessageChunk = $0 { $1 } else { nil } }
+        XCTAssertEqual(after, [.messageEnded, .messageEnded])
         await client.close()
     }
 

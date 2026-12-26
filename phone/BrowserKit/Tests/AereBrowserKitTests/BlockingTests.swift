@@ -154,7 +154,8 @@ private actor Server {
     return FilterListConverter.plan(output, genericHiding: false)
 }
 
-@MainActor struct BlockingTests {
+/// One after the other: each has WebKit make its rules, and all at once a test took up to forty times as long (measured on a busy Mac).
+@MainActor @Suite(.serialized) struct BlockingTests {
     @Test func blocksAndFindsTheRulesAgainAtTheNextStart() async throws {
         let phone = Phone(), rules = plan("ads.example")
         try await phone.server.put(rules)
@@ -409,12 +410,15 @@ private actor Server {
     @Test func withoutRulesItAsksAgainWhileTheAppIsOpen() async throws {
         let phone = Phone()
         try FileManager.default.createDirectory(at: phone.kept, withIntermediateDirectories: true)
-        try JSONEncoder().encode(PhoneBlocking.Asked(failed: Date(timeIntervalSinceNow: -59), failures: 4)).write(to: phone.kept.appending(path: "asked.json"))
+        try JSONEncoder().encode(PhoneBlocking.Asked(failed: Date(), failures: 4)).write(to: phone.kept.appending(path: "asked.json"))
         try await phone.server.put(plan("ads.example"))
         let blocking = phone.start(again: .milliseconds(100))
         blocking.wake()
         #expect(await eventually { blocking.isMissing })
         #expect(await phone.server.take().isEmpty)
+        // A minute later. (Only the clock changes: nobody opens the app or tells it to look.)
+        try phone.age { $0.failed = Date(timeIntervalSinceNow: -61) }
+        blocking.readAgain()
         #expect(await eventually { blocking.rules != nil })
         #expect(await eventually { !blocking.isMissing })
     }

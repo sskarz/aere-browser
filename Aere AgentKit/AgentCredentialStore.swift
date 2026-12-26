@@ -288,7 +288,8 @@ nonisolated public final class LocalAuthenticationAuthorizer: AgentSecretAuthori
         let context = LAContext()
         var error: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else { return false }
-        let ok = (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Aere wants to \(reason).")) ?? false
+        // macOS writes "Aere is trying to" before it and a full stop after it.
+        let ok = (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
         if ok { lock.withLock { $0 = Date() } }
         return ok
     }

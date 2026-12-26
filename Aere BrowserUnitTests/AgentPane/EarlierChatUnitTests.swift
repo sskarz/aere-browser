@@ -174,6 +174,27 @@ final class EarlierChatUnitTests: AereUnitTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), [])
     }
 
+    /// (2026-12-25) The chat was deleted before its words were on disk (a busy Mac): the one after it went on offering its agent
+    /// something to look up, with nothing there.
+    func testAChatDeletedBeforeItsRecordIsWrittenLeavesNothing() async throws {
+        let moved = UUID()
+        EarlierChats.forget([first])
+        carryTwice()
+        EarlierChats.move(from: second, to: moved)
+        let settled = await waitUntil(timeout: 10) { !EarlierChats.has(moved) }
+        XCTAssertTrue(settled)
+        XCTAssertFalse(EarlierChats.has(second))
+        let kept = await texts(third)
+        XCTAssertEqual(kept, [["Picking up from…", "I looked it up"]])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.path), ["\(third.uuidString).json"])
+
+        // It carries on from another one at once: that one's words stay.
+        EarlierChats.carry([], key: first, kind: .claude, title: "Late", isInProject: false, isUnread: true, to: second)
+        EarlierChats.carry([Entry(type: "user", text: "Rename the button")], key: third, kind: .codex, title: "Next", isInProject: false, to: second)
+        let again = await texts(second)
+        XCTAssertEqual(again?.last, ["Rename the button"])
+    }
+
     func testOnlyOldRecordsOfUnlistedChatsAreTidied() async throws {
         carryTwice()
         EarlierChats.flushNow()
