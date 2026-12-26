@@ -431,4 +431,13 @@ final class PhoneMediaTests: XCTestCase {
         await wait("the second") { items[1].picture != nil }
         XCTAssertEqual(AgentMediaType.sniffed(try XCTUnwrap(items[1].picture)), .png)
     }
+
+    func testNothingHalfWrittenIsSeenWhileAnAnswerStreams() {
+        for text in ["Look: ![The c", "Look: ![The chart](out/ch", "Look: ![one](https://late.exam"] {
+            guard case .paragraph(let shown)? = PhoneBlock.read(text, isStreaming: true, findsMedia: true).first else { return XCTFail(text) }
+            XCTAssertEqual(shown.trimmingCharacters(in: .whitespaces), "Look:", text)
+        }
+        XCTAssertEqual(PhoneBlock.read("**bold", isStreaming: true), [.paragraph("**bold**")])
+        XCTAssertEqual(PhoneBlock.read("**bold"), [.paragraph("**bold")])
+    }
 }

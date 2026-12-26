@@ -87,6 +87,8 @@ private struct MediaTile: View {
     let name: PhoneMediaName
     let item: PhoneMediaItem
     let mac: String
+    /// As large as a pen mark in a line gets.
+    @ScaledMetric(relativeTo: .body) private var mark = 22.0
     /// How far it is from what the person sees.
     nonisolated private enum Place { case seen, near, far }
     @State private var id = UUID()
@@ -115,8 +117,13 @@ private struct MediaTile: View {
                     .accessibilityLabel(label).accessibilityValue(value).accessibilityHint(hint)
                     .accessibilityRemoveTraits(leads ? [] : .isButton).accessibilityAddTraits(item.kind == .picture && known == .here ? .isImage : [])
             } else if let source {
-                HStack(spacing: 10) {
-                    if isLine, !title.isEmpty, !textSize.isAccessibilitySize { Text(verbatim: title).lineLimit(1).soft().frame(maxWidth: 110, alignment: .leading).fixedSize(horizontal: true, vertical: false).padding(.leading, 14) }
+                // Its name stands above it where the letters are very large.
+                let beside = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0)) : AnyLayout(HStackLayout(spacing: 10))
+                beside {
+                    if isLine, !title.isEmpty {
+                        if textSize.isAccessibilitySize { Text(verbatim: title).lineLimit(1).soft().padding([.top, .horizontal], 14) }
+                        else { Text(verbatim: title).lineLimit(1).soft().frame(maxWidth: 110, alignment: .leading).fixedSize(horizontal: true, vertical: false).padding(.leading, 14) }
+                    }
                     MediaPlayer(source: source, kind: item.kind) { stop(); item.cantPlay = true }
                 }
                 .background(isLine ? Color.codeBack : .black)
@@ -172,7 +179,7 @@ private struct MediaTile: View {
             // (Far away nothing is drawn, and a mark that turns there would cost all the same.)
             else if image == nil, place != .far { LoopMark(side: 24).transition(.opacity) }
         }
-        .overlay(alignment: .bottomLeading) { if known == .web, let host { Text(verbatim: host).font(.small).soft().lineLimit(1).truncationMode(.head).padding(12) } }
+        .overlay(alignment: .bottomLeading) { if known == .web, let host { Text(verbatim: host).font(.small).soft().lineLimit(1).truncationMode(.head).padding(12).dynamicTypeSize(...DynamicTypeSize.xxxLarge) } }
         .clipShape(.rect(cornerRadius: 12))
         .animation(.fade, value: image != nil)
         .animation(.fade, value: opens != nil)
@@ -181,14 +188,14 @@ private struct MediaTile: View {
     private var row: some View {
         HStack(spacing: 11) {
             Group {
-                if place != .far, item.isWaiting || item.state == .looking { LoopMark(side: 16) }
-                else if opens != nil { MediaWait(progress: item.progress, side: 18) }
-                else { PenMark(mark, side: 19) }
+                if place != .far, item.isWaiting || item.state == .looking { LoopMark(side: mark * 0.73) }
+                else if opens != nil { MediaWait(progress: item.progress, side: mark * 0.82) }
+                else { PenMark(icon, side: 19) }
             }
-            .frame(width: 22)
+            .frame(width: mark)
             let lines = textSize.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2)) : AnyLayout(HStackLayout(spacing: 12))
             lines {
-                Text(verbatim: title.isEmpty ? kindName : title).strikethrough(known == .missing).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                Text(verbatim: title.isEmpty ? kindName : title).strikethrough(known == .missing).lineLimit(textSize.isAccessibilitySize ? 2 : 1).frame(minWidth: 90, maxWidth: .infinity, alignment: .leading)
                 // Its own words in a place of their own: the agent's could say any website. (Its end counts most.)
                 if let host = known == .there ? "Only on \(mac)" : host { Text(verbatim: host).font(.small).soft().lineLimit(1).truncationMode(known == .there ? .tail : .head).layoutPriority(1) }
             }
@@ -211,7 +218,7 @@ private struct MediaTile: View {
     /// Where it comes from, while nothing of it is here: a press asks there.
     private var host: String? { known == .here || item.state == .looking ? nil : name.address?.host() }
 
-    private var mark: PenIcon {
+    private var icon: PenIcon {
         switch known {
         case .offline: .reload
         case .link: .open

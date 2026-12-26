@@ -30,9 +30,9 @@ public enum PhoneBlock: Equatable, Sendable {
     case media([PhoneMediaName])
 
     /// `showsAll`: for what the person is asked to approve (`AgentPaneMarkdownParser.parse`). `findsMedia`: otherwise a picture stays the
-    /// text it is written as.
+    /// text it is written as. While it streams, nothing half written is seen (`AgentPaneStreamingMarkdown`).
     public static func read(_ text: String, isStreaming: Bool = false, showsAll: Bool = false, findsMedia: Bool = false) -> [PhoneBlock] {
-        let blocks = AgentPaneMarkdownParser.parse(text, finished: !isStreaming, showsAll: showsAll)
+        let blocks = AgentPaneMarkdownParser.parse(isStreaming ? AgentPaneStreamingMarkdown.settled(text) : text, finished: !isStreaming, showsAll: showsAll)
         return (findsMedia && !showsAll ? AgentPaneMediaText.pieces(blocks) : blocks.map(AgentPaneMediaText.Piece.block)).map { piece in
             guard case .block(let block) = piece else {
                 if case .media(let items) = piece { return .media(items.map(PhoneMediaName.init)) }
