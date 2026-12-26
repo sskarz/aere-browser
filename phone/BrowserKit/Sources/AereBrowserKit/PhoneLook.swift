@@ -31,6 +31,9 @@ public nonisolated struct PhoneLook: Equatable, Sendable {
     /// Whether this Space is dark, given what the phone is.
     public func isDark(_ systemDark: Bool) -> Bool { isPrivate || color?.isDark(systemDark: systemDark) ?? systemDark }
 
+    /// Nobody gave it a color: it is the phone's own paper.
+    public var isPlain: Bool { color == nil && !isPrivate }
+
     /// Behind everything: one tone, or two or three from the top to the bottom. Ink stays readable on each.
     public func page(dark: Bool) -> [Tone] {
         if isPrivate { return Self.privateTones }
