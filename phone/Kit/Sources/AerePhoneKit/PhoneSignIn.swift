@@ -54,7 +54,7 @@ extension PhoneLink {
         guard isOn, signInOffer(agent) != nil, signIns[agent].map({ $0.step.isOver }) ?? true else { return }
         let run = UUID()
         signIns[agent] = PhoneSignIn(run: run, step: .starting)
-        if let chat { waitWithSaid(in: chat) }
+        if let chat { waitWithLast(in: chat) }
         say(.start(agent: agent), run, agent)
     }
 
@@ -117,7 +117,7 @@ extension PhoneLink {
             signIns[agent] = nil
             offers?.removeAll { $0.agent == agent && $0.endsAt == nil }
             // Also in the other chats on screen.
-            for chat in chats.values where chat.state.agent == agent && !outgoing.contains(where: { chatOf($0) == chat.id }) { waitWithSaid(in: chat.id) }
+            for chat in chats.values where chat.state.agent == agent && !outgoing.contains(where: { chatOf($0) == chat.id }) { waitWithLast(in: chat.id) }
             waitingMayGo()
         }
     }
@@ -151,43 +151,66 @@ extension PhoneLink {
 
     // MARK: What was said in vain
 
-    /// The last message there got no other answer than that the agent isn't signed in. (One with files isn't said again by itself: they aren't here.)
-    private func saidInVain(in chat: UUID) -> RemoteEntry? {
-        guard let there = chats[chat], there.state.waiting.isEmpty, let last = there.entries.lastIndex(where: PhoneText.isMine) else { return nil }
-        let entry = there.entries[last], after = there.entries[(last + 1)...]
-        guard entry.files?.isEmpty != false, entry.media?.isEmpty != false, !entry.text.isEmpty, after.contains(where: PhoneText.saysSignedOut), after.allSatisfy({ $0.kind == "notice" }) else { return nil }
-        return entry
+    /// The last messages there that got no other answer than that the agent isn't signed in, oldest first.
+    private func saidInVain(in chat: UUID) -> [RemoteEntry] {
+        guard let there = chats[chat] else { return [] }
+        // (What still waits in line there goes by itself.)
+        return PhoneText.lastInVain(there.entries).filter { !there.state.waiting.contains(RemoteWire.inLine($0.text)) }
     }
-    func inVain(in chat: UUID) -> Int? { saidInVain(in: chat)?.id }
+    func inVain(in chat: UUID) -> Set<Int> { Set(chats[chat].map { PhoneText.inVain($0.entries).map(\.id) } ?? []) }
+
+    private func isBusy(_ chat: RemoteChat) -> Bool { ["starting", "working", "waiting", "needsYou"].contains(chat.state.status) }
 
     /// What was said there in vain waits here from now on, as what is written while the agent is signed out does: that Mac forgets it when Aere
     /// starts again.
-    private func waitWithSaid(in chat: UUID) {
-        guard let there = chats[chat], let entry = saidInVain(in: chat), inVainHere[chat] != entry.id, !outgoing.contains(where: { $0.refused != nil && chatOf($0) == chat }) else { return }
-        inVainHere[chat] = entry.id
-        let before = there.entries.last { PhoneText.isMine($0) && $0.id != entry.id }?.text
-        wait(Outgoing(id: UUID(), project: there.project, chat: chat, text: entry.text, waits: true, refused: .init(entry: entry.id, before: before)))
+    private func wait(with entry: RemoteEntry, of chat: RemoteChat) {
+        guard inVainHere[chat.id]?.contains(entry.id) != true, !outgoing.contains(where: { $0.refused != nil && $0.problem == nil && $0.chat == chat.id && $0.text == entry.text }) else { return }
+        inVainHere[chat.id, default: []].insert(entry.id)
+        let before = chat.entries.prefix { $0.id != entry.id }.last(where: PhoneText.isMine)?.text
+        wait(Outgoing(id: UUID(), project: chat.project, chat: chat.id, text: entry.text, waits: true, refused: .init(before: before)))
     }
+    private func waitWithLast(in chat: UUID) { if let there = chats[chat], let last = saidInVain(in: chat).last { wait(with: last, of: there) } }
 
-    /// One from here that was answered so. (Only from here: with two phones each would say it again.)
+    /// Those from here that were answered so. (Only from here: with two phones each would say it again.)
     func waitWithRefused() {
-        for (chat, one) in saidHere {
-            guard let there = chats[chat], let last = there.entries.lastIndex(where: PhoneText.isMine) else { continue }
-            let entry = there.entries[last]
-            guard entry.id != one.inVain, entry.text == one.text else { continue }
-            guard saidInVain(in: chat) != nil else {
-                // It has its answer.
-                if there.entries[(last + 1)...].contains(where: { $0.kind != "notice" }) { saidHere[chat] = nil }
+        for (chat, all) in saidHere {
+            guard heardOf.contains(chat), let there = chats[chat] else {
+                // Its page was left before the answer came.
+                if agent(of: chat).map(needsSignIn) == true { lookInto(chat) }
                 continue
             }
-            guard needsSignIn(there.state.agent) else { continue }
-            saidHere[chat] = nil
-            inVainHere[chat] = nil
-            letGo { $0.id == one.message }
-            waitWithSaid(in: chat)
+            let inVain = saidInVain(in: chat)
+            var left = all, refused: [RemoteEntry] = []
+            if needsSignIn(there.state.agent) {
+                for entry in inVain {
+                    guard let index = left.firstIndex(where: { $0.text == entry.text && !$0.inVain.contains(entry.id) }) else { continue }
+                    let message = left.remove(at: index).message
+                    letGo { $0.id == message }
+                    refused.append(entry)
+                }
+            }
+            // The others: until there is an answer.
+            left.removeAll { one in
+                guard let index = there.entries.lastIndex(where: { PhoneText.isMine($0) && $0.text == one.text && !one.inVain.contains($0.id) }) else {
+                    // (Looked into for it, and it isn't there.)
+                    return lookedInto.contains(chat) && !isBusy(there) && !outgoing.contains { $0.id == one.message }
+                }
+                guard !inVain.contains(there.entries[index]) else { return false }
+                let after = there.entries[(index + 1)...]
+                return after.contains { $0.kind != "notice" } || !after.isEmpty && !isBusy(there)
+            }
+            saidHere[chat] = left.isEmpty ? nil : left
+            refused.forEach { wait(with: $0, of: there) }
         }
-        for (chat, entry) in inVainHere where chats[chat] != nil && inVain(in: chat) != entry { inVainHere[chat] = nil }
+        for (chat, entries) in inVainHere where chats[chat] != nil {
+            let still = entries.intersection(inVain(in: chat))
+            if still != entries { inVainHere[chat] = still.isEmpty ? nil : still }
+        }
+        lookAway()
     }
+
+    /// Nothing is awaited from that chat any more.
+    func isLookedThrough(_ chat: UUID) -> Bool { saidHere[chat] == nil || heardOf.contains(chat) && chats[chat].map(isBusy) == false }
 
     enum Turn: Equatable { case notYet, now, saidAlready, wentOn }
 
@@ -195,38 +218,55 @@ extension PhoneLink {
     func turn(of refused: Outgoing.Refused, _ text: String, in chat: UUID) -> Turn {
         // It isn't there any more: the answer says so.
         if gone.contains(chat) { return .now }
-        guard heardOf.contains(chat), let there = chats[chat] else { return .notYet }
-        guard let last = there.entries.last(where: PhoneText.isMine) else { return there.state.status == "starting" ? .notYet : .now }
-        if last.text == text { return saidInVain(in: chat) != nil || refused.before == text ? .now : .saidAlready }
-        // That Mac started again, and only what had an answer is there.
-        return last.text == refused.before ? .now : .wentOn
+        guard heardOf.contains(chat), let there = chats[chat], there.state.status != "starting" else { return .notYet }
+        guard let last = there.entries.lastIndex(where: PhoneText.isMine), !saidInVain(in: chat).contains(where: { $0.text == text }) else { return .now }
+        guard PhoneText.says(there.entries[last].text, text) else {
+            // That Mac started again, and only what had an answer is there. Or the one before it has just gone again.
+            return there.entries[last].text == refused.before ? .now : .wentOn
+        }
+        if isBusy(there) { return .saidAlready }
+        // Without an answer it is the refused one: an agent may bring back only the words.
+        return there.entries[(last + 1)...].contains { !PhoneText.isNoAnswer($0) } && refused.before != text ? .saidAlready : .now
     }
 
     /// A chat's entries, without what was said in vain and stands below as a message that waits, or was said again since.
     public func entries(of chat: RemoteChat) -> [RemoteEntry] {
-        var all = PhoneText.withoutRepeats(chat.entries)
-        guard let entry = saidInVain(in: chat.id), inVainHere[chat.id] == entry.id || outgoing.contains(where: { $0.refused != nil && $0.text == entry.text && chatOf($0) == chat.id }),
-              let first = all.lastIndex(where: { $0.id == entry.id }) else { return all }
-        all.removeSubrange(first...)
-        return all
+        let waiting = outgoing.filter { $0.refused != nil && $0.chat == chat.id }.map(\.text), here = inVainHere[chat.id] ?? []
+        guard !waiting.isEmpty || !here.isEmpty || chat.entries.contains(where: PhoneText.saysSignedOut) else { return chat.entries }
+        var hidden = Set(PhoneText.inVain(chat.entries).filter { entry in
+            here.contains(entry.id) || waiting.contains(entry.text) || chat.entries.contains { PhoneText.isMine($0) && $0.id > entry.id && PhoneText.says($0.text, entry.text) }
+        }.map(\.id))
+        if !isBusy(chat), let last = chat.entries.lastIndex(where: PhoneText.isMine), waiting.contains(chat.entries[last].text), chat.entries[(last + 1)...].allSatisfy(PhoneText.isNoAnswer) { hidden.insert(chat.entries[last].id) }
+        var isHidden = false
+        return chat.entries.filter { entry in
+            // With the lines below it.
+            if PhoneText.isMine(entry) { isHidden = hidden.contains(entry.id) }
+            return !isHidden
+        }
     }
 }
 
 extension PhoneText {
     static func isMine(_ entry: RemoteEntry) -> Bool { entry.kind == "user" && entry.from == nil }
+    /// The steps of a saved chat come back as notices, and Claude Code's own history may have the refusal as its words.
+    static func isNoAnswer(_ entry: RemoteEntry) -> Bool {
+        entry.kind == "notice" ? !entry.text.hasPrefix("Earlier: ") : entry.kind == "agent" && entry.text.count < 100 && entry.text.contains("run /login")
+    }
+    /// Those that waited with it go in the same message.
+    static func says(_ all: String, _ text: String) -> Bool { all == text || all.hasPrefix(text + "\n\n") }
 
-    /// A message that was only answered with that line, and then said again: once is enough.
-    static func withoutRepeats(_ entries: [RemoteEntry]) -> [RemoteEntry] {
-        guard entries.contains(where: saysSignedOut) else { return entries }
-        var left: [RemoteEntry] = []
-        for entry in entries {
-            if isMine(entry), let last = left.lastIndex(where: isMine), left[last].text == entry.text {
-                let after = left[(last + 1)...]
-                if after.contains(where: saysSignedOut), after.allSatisfy({ $0.kind == "notice" }) { left.removeSubrange(last...) }
-            }
-            left.append(entry)
+    /// The messages that got no other answer than that the agent isn't signed in. (Not those with files: they aren't here, so they can't be said again.)
+    static func inVain(_ entries: [RemoteEntry]) -> [RemoteEntry] { answers(entries).filter(\.isInVain).map(\.entry) }
+    /// Those with nothing after them.
+    static func lastInVain(_ entries: [RemoteEntry]) -> [RemoteEntry] { answers(entries).reversed().prefix(while: \.isInVain).reversed().map(\.entry) }
+
+    private static func answers(_ entries: [RemoteEntry]) -> [(entry: RemoteEntry, isInVain: Bool)] {
+        guard entries.contains(where: saysSignedOut) else { return [] }
+        let mine = entries.indices.filter { isMine(entries[$0]) }
+        return mine.enumerated().map { place, index in
+            let entry = entries[index], after = entries[(index + 1)..<(place + 1 < mine.count ? mine[place + 1] : entries.endIndex)]
+            return (entry, entry.files?.isEmpty != false && entry.media?.isEmpty != false && !entry.text.isEmpty && after.contains(where: saysSignedOut) && after.allSatisfy(isNoAnswer))
         }
-        return left
     }
 
     /// The line with which a chat there ends when its agent isn't signed in. It leads to that Mac's Settings.

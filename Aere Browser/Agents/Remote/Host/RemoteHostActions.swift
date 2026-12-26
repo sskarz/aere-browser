@@ -133,6 +133,14 @@ enum RemoteHostActions {
         return chat.takeFromAfar(message) ? nil : isQueued ? "Too many messages wait for this agent already." : cantTake
     }
 
+    /// Agents are signed in again. What a device wrote and they couldn't start for goes now.
+    static func sendWhatWaited(for kinds: Set<AgentPaneAgentKind>) {
+        for chat in ProjectSpaces.allChats where kinds.contains(chat.choice.kind) && chat.waitsForSignIn {
+            if case .failed = chat.phase, let first = chat.unsentFromAfar.first { _ = ProjectSpaces.controller(of: chat)?.startAgain(chat, forRemote: first) }
+            else if chat.phase == .resting || chat.phase == .ready { chat.goOnFromAfar(chat.takeUnsentFromAfar()) }
+        }
+    }
+
     static let noProject = "This project is archived, or was removed."
     static let cantTake = "This chat can't take a message right now."
 

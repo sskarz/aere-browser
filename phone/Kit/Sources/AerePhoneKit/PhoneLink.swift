@@ -91,8 +91,6 @@ public final class PhoneLink: Identifiable {
         var refused: Refused?
 
         struct Refused: Codable, Equatable, Sendable {
-            /// Where it stands in the chat, until that Mac starts again.
-            var entry: Int
             /// What the person had said there before it.
             var before: String?
         }
@@ -292,12 +290,12 @@ public final class PhoneLink: Identifiable {
     /// The chats that Mac has said something of over this line.
     @ObservationIgnored private(set) var heardOf: Set<UUID> = []
     /// Those that are watched only until a refused message has gone (`turn`).
-    @ObservationIgnored private var lookedInto: Set<UUID> = []
-    struct Said { var message: UUID, text: String, inVain: Int? }
-    /// The last message from here in each chat, until it has an answer. `inVain`: what had been said there in vain before.
-    @ObservationIgnored var saidHere: [UUID: Said] = [:]
-    /// The entry whose text waits here instead, or was taken away here.
-    var inVainHere: [UUID: Int] = [:]
+    @ObservationIgnored private(set) var lookedInto: Set<UUID> = []
+    struct Said { var message: UUID, text: String, inVain: Set<Int> }
+    /// The last messages from here in each chat, until they have an answer. `inVain`: what had been said there in vain before.
+    @ObservationIgnored var saidHere: [UUID: [Said]] = [:]
+    /// The entries whose text waits here instead, or was taken away here.
+    var inVainHere: [UUID: Set<Int>] = [:]
     /// How many of a chat's newest entries are asked for.
     @ObservationIgnored private var most: [UUID: Int] = [:]
     /// Those whose earlier entries were asked for and haven't come yet.
@@ -577,7 +575,7 @@ public final class PhoneLink: Identifiable {
             state = .on
             if meeting != nil { meet(host) } else if !isAdded { register() }
             // Earlier entries that didn't come are only sent with all of it.
-            for key in watching.keys { ask(.watch(chat: key, have: fetching.contains(key) || holdsRefused(key) ? nil : chats[key]?.mark, most: most[key])) }
+            for key in watching.keys { ask(.watch(chat: key, have: fetching.contains(key) || lookedInto.contains(key) || holdsRefused(key) ? nil : chats[key]?.mark, most: most[key])) }
             for key in watching.keys {
                 media.lookAgain(key)
                 artifacts.lookAgain(key)
@@ -1421,10 +1419,25 @@ public final class PhoneLink: Identifiable {
 
     /// One that was refused, before what was written there since.
     func wait(_ message: Outgoing) {
-        let next = outgoing.first { $0.chat == message.chat }?.id
-        outgoing.insert(message, at: outgoing.firstIndex { $0.id == next } ?? outgoing.endIndex)
-        queue.insert(message.id, at: queue.firstIndex { $0 == next } ?? queue.endIndex)
+        let since = Set(outgoing.filter { $0.refused == nil && chatOf($0) == message.chat }.map(\.id))
+        outgoing.insert(message, at: outgoing.firstIndex { since.contains($0.id) } ?? outgoing.endIndex)
+        queue.insert(message.id, at: queue.firstIndex(where: since.contains) ?? queue.endIndex)
         goOn()
+    }
+
+    /// All of that chat has to come (again), whether it is on screen or not.
+    func lookInto(_ chat: UUID) {
+        guard lookedInto.insert(chat).inserted else { return }
+        let isShown = watching[chat] != nil
+        watch(chat)
+        if isShown { ask(.watch(chat: chat, have: nil, most: most[chat])) }
+    }
+
+    func lookAway() {
+        for chat in lookedInto where !holdsRefused(chat) && isLookedThrough(chat) {
+            lookedInto.remove(chat)
+            unwatch(chat)
+        }
     }
 
     func chatOf(_ message: Outgoing) -> UUID? { message.chat ?? project(message.project)?.coordinator?.id }
@@ -1434,7 +1447,7 @@ public final class PhoneLink: Identifiable {
         heardOf.insert(chat.id)
         tidy(after: chat)
         waitWithRefused()
-        if holdsRefused(chat.id) || lookedInto.contains(chat.id) { goOn() }
+        if holdsRefused(chat.id) { goOn() }
     }
 
     /// Nil: that chat has to be looked into first. Else whether it goes; one that is needless goes away.
@@ -1443,7 +1456,7 @@ public final class PhoneLink: Identifiable {
         switch turn(of: refused, message.text, in: chat) {
         case .now: return true
         case .notYet:
-            if lookedInto.insert(chat).inserted { watch(chat) }
+            lookInto(chat)
             return nil
         case .saidAlready: letGo { $0.id == message.id }
         case .wentOn: note("Somebody went on in this chat meanwhile. Send it again if it\u{2019}s still needed.", for: message.id)
@@ -1506,10 +1519,7 @@ public final class PhoneLink: Identifiable {
                 say(message)
             }
         }
-        for chat in lookedInto where !holdsRefused(chat) {
-            lookedInto.remove(chat)
-            unwatch(chat)
-        }
+        lookAway()
     }
 
     /// Its agent has to be signed in first. While that Mac can't be asked, one that waits goes on waiting.
@@ -1566,7 +1576,7 @@ public final class PhoneLink: Identifiable {
             given.remove(message.id)
             return note("Aere on \(name) is too old to start threads from here.", for: message.id)
         }
-        let files = message.files?.map(\.id), chat = chatOf(message), said = Said(message: message.id, text: message.text, inVain: chat.flatMap(inVain))
+        let files = message.files?.map(\.id), chat = chatOf(message), said = Said(message: message.id, text: message.text, inVain: chat.map(inVain) ?? [])
         press({ id in
             if message.startsChat == true, let chat = message.chat { return .newChat(id: id, chat: chat, folder: message.start?.folder, agent: message.start?.agent, text: message.text, setup: message.start?.setup, files: files, project: message.start?.project) }
             return .send(id: id, project: message.project, chat: message.chat, text: message.text, files: files)
@@ -1575,7 +1585,7 @@ public final class PhoneLink: Identifiable {
             given.remove(message.id)
             guard let problem else {
                 arrived(message.id)
-                if files == nil, let chat = chat ?? chatOf(message) { saidHere[chat] = said }
+                if files == nil, let chat = chat ?? chatOf(message) { saidHere[chat] = (saidHere[chat] ?? []).suffix(4) + [said] }
                 return waitWithRefused()
             }
             note(problem, for: message.id)
@@ -1823,11 +1833,11 @@ public final class PhoneLink: Identifiable {
             for (form, one) in kept where Date().timeIntervalSince(one.asked) > 5 * 60 { answers[chat.id]?[form] = nil }
         }
         guard outgoing.contains(where: \.isThere) else { return }
-        let all = chat.entries.suffix(6).filter { $0.kind == "user" }, inVain = inVain(in: chat.id)
+        let all = chat.entries.suffix(6).filter { $0.kind == "user" }, inVain = inVain(in: chat.id), said = saidHere[chat.id] ?? []
         letGo { message in
             guard message.isThere, message.project == chat.project, belongs(message, to: chat.id) else { return false }
             // (Not where it was said in vain.)
-            let last = all.filter { message.refused == nil || $0.id != message.refused?.entry || $0.id != inVain }
+            let before = inVain.intersection(said.first { $0.message == message.id }?.inVain ?? []), last = all.filter { !before.contains($0.id) }
             let files = message.files ?? []
             func name(of file: PhoneFile) -> RemoteMediaName? {
                 last.lazy.flatMap { $0.media ?? [] }.first { $0.target.lowercased() == (RemoteMediaName.sentScheme + file.id.uuidString).lowercased() }
@@ -1861,12 +1871,14 @@ public final class PhoneLink: Identifiable {
         setDraft((said + [draft(project: old.project, chat: old.chat)].filter { !$0.isEmpty }).joined(separator: "\n\n"), project: old.project, chat: old.chat)
         setDraftFiles(mine + draftFiles(project: old.project, chat: old.chat), project: old.project, chat: old.chat)
         outgoing.removeAll { $0.id == message }
+        lookAway()
         if !passOn(old), let chat = old.chat, old.startsChat == true { unstarted[chat.uuidString] = old.start ?? Start() }
     }
 
     public func discard(_ message: UUID) {
         guard let old = outgoing.first(where: { $0.id == message }) else { return }
         letGo { $0.id == message }
+        lookAway()
         if old.problem != nil || old.waits == true { passOn(old) }
     }
 

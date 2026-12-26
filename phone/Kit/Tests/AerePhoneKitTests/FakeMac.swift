@@ -118,7 +118,9 @@ final class FakeMac: @unchecked Sendable {
             heard.append(request)
             switch request {
             case .ping: if !kept.isMute { line.send(.pong) }
-            case .watch(let id, _, let most): if let chat = kept.chats[id] {
+            case .watch(let id, let have, let most): if let chat = kept.chats[id] {
+                // Nothing was missed.
+                if let have, have == chat.mark { return }
                 line.send(.chat(most.map { chat.ending($0) } ?? chat))
                 kept.chatOptions[id].map { line.send(.options(RemoteOptions(agent: chat.state.agent, chat: id, options: $0))) }
             } else { line.send(.gone(chat: id)) }

@@ -117,8 +117,14 @@ final class RemoteHostSignIns {
         remember()
     }
 
+    private var signedOut: Set<AgentPaneAgentKind> = []
+
     /// Who is signed in changed on this Mac.
     func remember() {
+        let now = AgentPaneSignInMemory.signedOutInSettings, back = signedOut.subtracting(now)
+        signedOut = now
+        // (Not from within a chat that has just answered.)
+        if !back.isEmpty { Task { RemoteHostActions.sendWhatWaited(for: back) } }
         for kind in AgentPaneAgentKind.allCases where known[kind.rawValue] != nil { known[kind.rawValue]?.isOut = AgentPaneSignInMemory.signedOutInSettings.contains(kind) ? true : nil }
     }
 
@@ -565,6 +571,7 @@ final class RemoteHostSignIns {
         looking?.cancel()
         looking = nil
         loaded = nil
+        signedOut = []
         (Self.longest, Self.longestStart) = (900, 60)
         defaults.removeObject(forKey: Self.knownKey)
     }

@@ -192,6 +192,123 @@ final class PhoneSignInTests: XCTestCase {
         again.sleep()
     }
 
+    /// An agent's own history may bring back the message without the refusal, or with it in the agent's words.
+    @MainActor func testARefusedMessageGoesWhereOnlyItsWordsAreLeft() async throws {
+        let mine = RemoteEntry(id: 2, kind: "user", text: "Fix it")
+        for left in [[mine], [mine, RemoteEntry(id: 3, kind: "agent", text: "Not logged in \u{00B7} Please run /login")]] {
+            let mac = FakeMac(), link = known(mac, offers: [])
+            await refused(mac, link, before: earlier)
+            mac[\.chats] = [chat: talk(earlier + left)]
+            mac.drop()
+            await wait("back") { mac.connections == 2 && link.isFresh && link.chats[self.chat]?.entries.count == 2 + left.count }
+            XCTAssertEqual(shown(link), ["Hello", "Hi."], "it stands below")
+            mac[\.signIns] = []
+            mac.send(projects([]))
+            await wait("said again") { self.messages(mac) == ["Fix it", "Fix it"] && link.outgoing.isEmpty }
+            link.sleep()
+        }
+    }
+
+    /// Nothing was missed while the line was gone, so that Mac says nothing by itself.
+    @MainActor func testWhatWasSaidInVainGoesAfterABreak() async throws {
+        let mac = FakeMac(), link = known(mac, offers: [claude])
+        mac[\.chats] = [chat: talk(inVain)]
+        link.wake()
+        link.watch(chat)
+        await wait("chat") { link.chats[self.chat] != nil && link.isFresh }
+        mac.drop()
+        await wait("again") { mac.connections == 2 && link.isOn && link.isFresh }
+        link.signIn("claude", from: chat)
+        mac[\.signIns] = []
+        mac.send(projects([]))
+        await wait("said again") { self.messages(mac) == ["Fix it"] && link.outgoing.isEmpty }
+        XCTAssertTrue(link.isWatching(chat), "its page is on screen")
+    }
+
+    /// The person leaves the page before the answer comes.
+    @MainActor func testARefusedMessageWaitsWithoutItsPage() async throws {
+        let mac = FakeMac(), link = known(mac, offers: [])
+        link.wake()
+        link.watch(chat)
+        await wait("chat") { link.chats[self.chat] != nil && link.isFresh }
+        link.send("Fix it", project: project, chat: chat)
+        await wait("sent") { link.saidHere[self.chat] != nil }
+        link.unwatch(chat)
+        mac[\.chats] = [chat: talk(inVain)]
+        mac.send(projects([claude]))
+        await wait("waits") { link.outgoing.map(\.waits) == [true] }
+        mac.send(projects([]))
+        await wait("said again") { self.messages(mac) == ["Fix it", "Fix it"] }
+        mac.send(.chat(talk(inVain + [RemoteEntry(id: 2, kind: "user", text: "Fix it"), RemoteEntry(id: 3, kind: "agent", text: "Done.")])))
+        await wait("looks no longer") { link.outgoing.isEmpty && !link.isWatching(self.chat) }
+    }
+
+    /// The second one waits in line on that Mac, which sends it along with the first (`AgentPaneChat.sendFromPerson`).
+    @MainActor func testTwoInARow() async throws {
+        let mac = FakeMac(), link = known(mac, offers: [])
+        link.wake()
+        link.watch(chat)
+        await wait("chat") { link.chats[self.chat] != nil && link.isFresh }
+        for text in ["Fix it", "Also the footer"] { link.send(text, project: project, chat: chat) }
+        await wait("sent") { self.messages(mac).count == 2 && link.saidHere[self.chat]?.count == 2 }
+        var all = talk(inVain)
+        all.state.waiting = ["Also the footer"]
+        mac.send(.chat(all))
+        mac.send(projects([claude]))
+        await wait("waits") { link.outgoing.filter { $0.waits == true }.map(\.text) == ["Fix it"] }
+        mac.send(projects([]))
+        await wait("said again") { self.messages(mac) == ["Fix it", "Also the footer", "Fix it"] }
+        mac.send(.chat(talk(inVain + [RemoteEntry(id: 2, kind: "user", text: "Fix it\n\nAlso the footer")])))
+        await wait("once on the page") { self.shown(link) == ["Fix it\n\nAlso the footer"] && link.outgoing.isEmpty }
+    }
+
+    /// Both were refused, one after the other.
+    @MainActor func testTwoRefused() async throws {
+        let mac = FakeMac(), link = known(mac, offers: [])
+        link.wake()
+        link.watch(chat)
+        await wait("chat") { link.chats[self.chat] != nil && link.isFresh }
+        for text in ["One", "Two"] { link.send(text, project: project, chat: chat) }
+        await wait("sent") { self.messages(mac).count == 2 && link.saidHere[self.chat]?.count == 2 }
+        func vain(_ text: String, _ id: Int) -> [RemoteEntry] { [RemoteEntry(id: id, kind: "user", text: text), RemoteEntry(id: id + 1, kind: "notice", text: inVain[1].text)] }
+        mac.send(.chat(talk(vain("One", 0) + vain("Two", 2))))
+        mac.send(projects([claude]))
+        await wait("both wait") { link.outgoing.map(\.text) == ["One", "Two"] && link.outgoing.allSatisfy { $0.waits == true } }
+        XCTAssertEqual(shown(link), [])
+        mac.send(projects([]))
+        await wait("both go") { self.messages(mac) == ["One", "Two", "One", "Two"] && link.outgoing.isEmpty }
+    }
+
+    /// One that somebody went on from still stands there.
+    @MainActor func testTheNextOneWaitsBesideAnOldOne() async throws {
+        let mac = FakeMac(), link = known(mac, offers: [])
+        await refused(mac, link)
+        let on = inVain + [RemoteEntry(id: 2, kind: "user", text: "Never mind"), RemoteEntry(id: 3, kind: "agent", text: "Done.")]
+        mac.send(.chat(talk(on)))
+        mac.send(projects([]))
+        await wait("asks") { link.outgoing.first?.problem != nil }
+        link.send("Next", project: project, chat: chat)
+        await wait("sent") { self.messages(mac) == ["Fix it", "Next"] }
+        mac.send(.chat(talk(on + [RemoteEntry(id: 4, kind: "user", text: "Next"), RemoteEntry(id: 5, kind: "notice", text: inVain[1].text)])))
+        mac.send(projects([claude]))
+        await wait("waits") { link.outgoing.contains { $0.text == "Next" && $0.waits == true } }
+        mac.send(projects([]))
+        await wait("goes") { self.messages(mac) == ["Fix it", "Next", "Next"] }
+    }
+
+    @MainActor func testAChatIsntLookedIntoForAMessageThatWasRemoved() async throws {
+        let mac = FakeMac(), link = known(mac, offers: [])
+        await refused(mac, link)
+        link.unwatch(chat)
+        var opening = talk([])
+        opening.state.status = "starting"
+        mac[\.chats] = [chat: opening]
+        mac.send(projects([]))
+        await wait("looks") { link.isWatching(self.chat) }
+        link.discard(link.outgoing[0].id)
+        XCTAssertFalse(link.isWatching(chat))
+    }
+
     /// Taken away, it doesn't come back.
     @MainActor func testARefusedMessageCanBeTakenAway() async throws {
         let mac = FakeMac(), link = known(mac, offers: [])

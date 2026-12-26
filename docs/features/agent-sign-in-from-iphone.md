@@ -46,7 +46,9 @@ Face ID is asked by the app. The Mac gets no proof of it, as with "Allow Once".
 - **When a sign-in ends:** when a phone connects, at most once an hour, Claude Code is asked for `loginExpiresAt` (from 2.1.318). It is the latest date; it can end before.
 - **Waiting messages** are `PhoneLink.Outgoing.waits`, kept with the app closed.
 - **A refused message** (`Outgoing.refused`) becomes one, because the Mac forgets it when Aere starts again. The chat's page leaves out the refused one. Before it goes, the phone looks into the chat (`PhoneLink.turn`):
-  where the same was said meanwhile it goes away, and where something else was, the person decides. Only messages from this phone, or in the chat where Sign In was pressed: two phones would send it twice.
+  where the same was answered meanwhile it goes away, and where something else was said, the person decides. Only messages from this phone, or in the chat where Sign In was pressed: two phones would send it twice.
+  One written right after it waits on the Mac and goes along with it.
+- **Codex, Antigravity and OpenCode** say so before the chat starts: that Mac keeps the message and sends it once they are signed in (`RemoteHostActions.sendWhatWaited`).
 - **After Aere was started again** the Mac still knows who was signed out (`Known.isOut`, `recall`), so the card stays and Try Again works.
 - **The localhost ways** (the usual ChatGPT page, OpenCode's newer one) come back to an address on the machine that opened them, so they can't end on a phone and aren't offered.
 
@@ -54,7 +56,9 @@ Face ID is asked by the app. The Mac gets no proof of it, as with "Allow Once".
 
 - The Mac must be on, awake, reachable, and past its login screen with Aere running.
 - That Claude Code's sign-in ended is only known from the first message it refuses, not before.
-- A refused message with files isn't sent again by itself.
+- A refused message with files isn't sent again by itself. Nor is one whose refusal came with the phone app ended.
+- What the Mac itself keeps (a second message, one for Codex, Antigravity or OpenCode) is gone when Aere there starts again.
+- An agent that was signed in again in Terminal, and not in Aere, counts as signed out until it answers a message.
 - Copilot is signed in on the Mac.
 
 ## Looking at it without a Mac
