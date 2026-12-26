@@ -37,7 +37,9 @@ final class RemoteHostMedia {
     func desk(of chat: UUID) -> AgentPaneMediaDesk? {
         switch RemoteHostChats.find(chat) {
         case .live(let chat): return chat.media
-        case .saved:
+        case .asleep where RemoteHostProjects.copy(of: chat) == nil: return nil
+        // (`.asleep`: its agent can't open it, and Aere's copy of what was said stands in.)
+        case .saved, .asleep:
             if let desk = savedDesks[chat] { return desk }
             if savedDesks.count >= 8 {
                 let watched = RemoteHost.shared.watchedOnPhones
@@ -46,7 +48,7 @@ final class RemoteHostMedia {
             let desk = AgentPaneMediaDesk.ofSaved(chat)
             savedDesks[chat] = desk
             return desk
-        case .asleep, nil: return nil
+        case nil: return nil
         }
     }
 
@@ -58,7 +60,9 @@ final class RemoteHostMedia {
         let entries: [AgentPaneEntry] = switch RemoteHostChats.find(chat) {
         case .live(let chat): chat.entries
         case .saved(let record): ProjectChatStore.kinds(record.entries).enumerated().map { AgentPaneEntry(id: $0.offset, kind: $0.element.kind) }
-        case .asleep, nil: []
+        // (A copy has no steps' pictures and none that went with a message, only those the answers name.)
+        case .asleep: (RemoteHostProjects.copy(of: chat) ?? []).filter { $0.kind == "agent" }.map { AgentPaneEntry(id: $0.id, kind: .agent(text: $0.text)) }
+        case nil: []
         }
         makeRoom(for: chat)
         for entry in entries.reversed() {
@@ -89,7 +93,7 @@ final class RemoteHostMedia {
     /// The chat is being opened, so what it names isn't here yet.
     private static func isComing(_ chat: UUID) -> Bool {
         switch RemoteHostChats.find(chat) {
-        case .asleep: true
+        case .asleep: RemoteHostProjects.copy(of: chat) == nil
         case .live(let chat): chat.phase == .starting
         case .saved, nil: false
         }
