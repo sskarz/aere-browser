@@ -26,6 +26,9 @@ public final class PhoneDemo: @unchecked Sendable {
     /// Those outside projects, the one used last first, and since when.
     private var plain: [(id: UUID, since: Date)] = [(trip, 25.0), (taxes, 1_560), (fonts, 8_640)].map { ($0.0, Date().addingTimeInterval(-60 * $0.1)) }
     private var said: RemoteProjects?
+    /// What the person did to them.
+    private var names: [UUID: String] = [:]
+    private var resolved: Set<UUID> = []
     /// What a new chat with each agent starts with, and what the chats are on.
     private var usual = ["claude": PhoneDemo.claude, "codex": PhoneDemo.codex]
     private var picked: [UUID: [RemoteOption]] = [:]
@@ -171,7 +174,8 @@ public final class PhoneDemo: @unchecked Sendable {
             guard let chat = streams[id]?.chat else { return nil }
             let isWorking = chat.state.status == "working"
             let line = chat.state.ask != nil ? asks : isWorking ? chat.entries.last?.activity?.tools.last?.title ?? "" : chat.entries.last { $0.kind == "agent" }.map { RemoteNames.oneLine($0.text, limit: 90) } ?? ""
-            return RemoteThread(id: id, label: label, title: title, agent: "claude", agentName: "Claude Code", group: chat.state.ask != nil ? "needsYou" : isWorking ? "working" : rests,
+            return RemoteThread(id: id, label: label, title: names[id] ?? title, agent: "claude", agentName: "Claude Code",
+                                group: resolved.contains(id) ? "resolved" : chat.state.ask != nil ? "needsYou" : isWorking ? "working" : rests,
                                 line: line, since: start.addingTimeInterval(-60 * minutes), question: chat.state.ask.map { "\(id.uuidString)|\($0.id)" })
         }
         func project(_ id: UUID, _ name: String, _ icon: String, _ folder: String, _ lead: RemoteThread?, _ threads: [RemoteThread?] = []) -> RemoteProject {
@@ -187,7 +191,7 @@ public final class PhoneDemo: @unchecked Sendable {
             guard let state = streams[one.id]?.chat.state, var row = thread(one.id, state.title, minutes: 0) else { return nil }
             (row.agent, row.agentName, row.since) = (state.agent, state.agentName, one.since)
             return row
-        }, takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true)
+        }, takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true)
     }
 
     // MARK: Notes
@@ -300,6 +304,7 @@ public final class PhoneDemo: @unchecked Sendable {
                 plain.remove(at: index)
                 plain.insert((chat, Date()), at: 0)
             }
+            if let chat { resolved.remove(chat) }
             let key = chat ?? [Self.project: Self.lead, Self.bakery: Self.bakeryLead][project] ?? Self.serverLead
             if streams[key] == nil {
                 streams[key] = RemoteStream(RemoteChat(id: key, project: project, revision: 1, state: RemoteChatState(title: "Home server", agent: "claude", agentName: "Claude Code", isCoordinator: true), entries: []))
@@ -349,6 +354,24 @@ public final class PhoneDemo: @unchecked Sendable {
             if chat == Self.bakeryLead { work(in: chat, step: "Building the order page", then: "Thanks. The order page follows your answer now.") }
             else if isInstalled { work(in: chat, step: "Installing sharp", then: "Installed. Making 214 small photos now.") }
             else { work(in: chat, step: "Looking for another way", then: "Fine, without the package. I\u{2019}ll make them with a small script of our own.") }
+        case .edit(let press, let chat, let edit):
+            done(press)
+            switch edit {
+            case .rename(let name):
+                names[chat] = name
+                change(chat) { $0.state.title = name }
+            case .resolve:
+                resolved.insert(chat)
+                change(chat) { $0.state.ask = nil; $0.state.status = "resting" }
+            case .reopen:
+                resolved.remove(chat)
+                sayProjects()
+            case .close, .delete:
+                streams[chat] = nil
+                plain.removeAll { $0.id == chat }
+                line?.send(.gone(chat: chat))
+                sayProjects()
+            }
         case .stop(let press, let chat):
             done(press)
             // What it asked goes with the turn.

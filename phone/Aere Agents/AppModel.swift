@@ -130,9 +130,19 @@ final class AppModel {
     var sheet: Sheet?
     var asking: Asking? {
         get { askingNow }
-        set { if newValue != askingNow { Keyboard.putAway() }; askingNow = newValue }
+        set { if newValue != askingNow { Keyboard.putAway(); held = nil }; askingNow = newValue }
     }
     private var askingNow: Asking?
+    /// What a finger rests on offers this (`HoldCard`).
+    var held: Held?
+    var naming: Naming?
+    /// What is typed there.
+    var newName = ""
+    @ObservationIgnored var nameWas = ""
+    /// And in which field.
+    @ObservationIgnored var nameField: NamedField?
+    /// Why a thread or chat couldn't be renamed, resolved, closed or deleted.
+    var editProblem: String?
     /// The box of a new chat has the keyboard.
     private(set) var isWriting = false
     /// The box of a chat that has it: two stand beside each other on a wide phone.
@@ -520,6 +530,7 @@ final class AppModel {
     /// From anywhere: in the tab where such pages are, with nothing behind them but its first page.
     func show(_ pages: [Page]) {
         stopWriting()
+        held = nil
         tab = pages.first.map { $0.project == RemoteWire.noProject ? .chats : .projects } ?? tab
         path = pages
         isSideOut = false
@@ -547,6 +558,13 @@ final class AppModel {
 
     /// The pretend one isn't one of them: there, the way to a real one.
     func showMacs() { if demo == nil { sheet = .macs } else { AgentsFirstRun.shared.connect(self) } }
+
+    /// It goes, and so do its pages.
+    func leave(_ chat: UUID) {
+        func isIts(_ page: Page) -> Bool { if case .chat(_, _, chat) = page { true } else { false } }
+        guard paths.values.contains(where: { $0.contains(where: isIts) }) else { return }
+        paths = paths.mapValues { path in path.firstIndex(where: isIts).map { Array(path[..<$0]) } ?? path }
+    }
 
     func goBack() {
         // Back at the threads their search is as it was left.

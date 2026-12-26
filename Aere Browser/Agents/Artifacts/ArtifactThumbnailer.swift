@@ -91,7 +91,7 @@ private final class ArtifactThumbnailJob: NSObject, WKNavigationDelegate {
             try? await Task.sleep(for: limit)
             if !Task.isCancelled { self?.finish(nil) }
         }
-        view.load(URLRequest(url: handler.viewURL))
+        ArtifactWebView.load(handler.viewURL, in: view)
     }
 
     private func finish(_ png: Data?) {

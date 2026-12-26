@@ -30,8 +30,12 @@ him with it.
 | done | happy eyes, red check, 2.4 s |
 | can't go on (its agent stopped) | tilted, red "?" |
 | another chat is picked | goes down and comes up again |
+| the pointer is on him, words are behind him | goes down until it has left for 0.35 s |
 
-- `AgentPaneView.layout` says where (`cueLedge`) and keeps `CuePerchView.room` free over the box; `settleParts` passes on how the
+- There is no bar behind him (2026-12-25, the owner's ask): the chat goes on behind him down to the edge he looks over, and is read
+  and selected there. The room he needs is kept free under the last line instead (`AgentPaneTranscriptView.foot`), so at the end of a
+  chat nothing is behind him. Another Mac's chat ends above the line of what waits, which has no paper of its own.
+- `AgentPaneView.layout` says where he stands (`cueLedge`); `settleParts` passes on how the
   box moves, so both go on the same spring. Where the chat would get too low, and in a thread's panel, an archived project or
   the off note, he isn't there. In a new chat the gap over the box closes point by point as the box grows
   (`CuePerchView.gap`), and he goes where he no longer fits.
@@ -63,5 +67,5 @@ From the play-test of 2026-12-24, real agents on a test copy: [docs/pr-screensho
 
 ## Tests
 
-`CueFigureUnitTests` (states and faces), `AgentPaneE2ETests+Cue` (a real turn: new chat, work, a question),
+`CueFigureUnitTests` (states and faces), `AgentPaneE2ETests+Cue` (a real turn: new chat, work, a question; the chat behind him),
 `HighlightsE2ETests+AgentMark`, `AgentPaneE2ETests+ProjectPage`.

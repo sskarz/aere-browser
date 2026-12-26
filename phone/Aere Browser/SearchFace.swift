@@ -8,6 +8,7 @@
 import AereBrowserKit
 import Foundation
 import SwiftUI
+import UIKit
 
 struct SearchFace: View {
     /// As high as it may be.
@@ -16,6 +17,8 @@ struct SearchFace: View {
     @Environment(BrowserStage.self) private var stage
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @State private var text = ""
+    /// What is written is searched there ("yt" and a space).
+    @State private var site: PhoneSiteSearch?
     @State private var rows: [PhoneSearchRow] = []
     @State private var suggestions: [String] = []
     /// The first rows come one after the other, from the field up.
@@ -24,6 +27,12 @@ struct SearchFace: View {
     @State private var fieldHeight: CGFloat = 60
     @FocusState private var isWriting: Bool
 
+    /// Before what is written for a site. iOS doesn't say that ⌫ was pressed in an empty field: this one goes then.
+    private static let mark = "\u{200B}"
+    private var written: String { site == nil ? text : text.replacingOccurrences(of: Self.mark, with: "") }
+    /// What the rows are for.
+    private struct Asked: Equatable { let text: String, site: UUID? }
+
     var body: some View {
         VStack(spacing: 0) {
             answers.frame(height: max(0, min(rowsHeight, most - fieldHeight)))
@@ -31,7 +40,8 @@ struct SearchFace: View {
         }
         .onAppear { isWriting = true }
         .onChange(of: rowsHeight + fieldHeight, initial: true) { stage.searchHeight = rowsHeight + fieldHeight }
-        .task(id: text) { await look() }
+        .task(id: Asked(text: written, site: site?.id)) { await look() }
+        .onChange(of: text) { old, new in typed(new, after: old) }
         .task { try? await Task.sleep(for: .milliseconds(400)); hasCome = true }
     }
 
@@ -40,7 +50,7 @@ struct SearchFace: View {
             VStack(alignment: .leading, spacing: 0) {
                 // Read from the best on, whatever the eye sees first.
                 ForEach(Array(rows.enumerated().reversed()), id: \.element.id) { index, row in
-                    RowView(row: row, isFirst: index == 0 && !text.isEmpty) { model.perform(row.action) }
+                    RowView(row: row, isFirst: index == 0 && !written.isEmpty) { if case .search(let site) = row.action { choose(site) } else { model.perform(row.action) } }
                         .accessibilitySortPriority(Double(rows.count - index))
                         .modifier(ComesUp(wait: hasCome ? nil : 0.05 + Double(index) * 0.026))
                 }
@@ -58,20 +68,21 @@ struct SearchFace: View {
 
     private var field: some View {
         HStack(spacing: 11) {
-            PenMark(.search)
-            TextField("Search or enter an address", text: $text, prompt: Text("Search or address").foregroundStyle(Color.inkSoft))
+            if let site { SiteChip(site: site) { leaveSite() }.transition(isCalm ? .opacity : .scale(scale: 0.6, anchor: .leading).combined(with: .opacity)) } else { PenMark(.search).transition(.opacity) }
+            TextField(site.map { "Search \($0.name)" } ?? "Search or enter an address", text: $text, prompt: Text("Search or address").foregroundStyle(Color.inkSoft))
                 .font(.title3.weight(.semibold))
                 .keyboardType(.webSearch).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.go)
                 .focused($isWriting)
                 .onSubmit { Task { await go() } }
                 .frame(minHeight: 58)
-            if !text.isEmpty {
-                Button { text = "" } label: { PenMark(.close, side: 17).opacity(0.7).frame(width: 40, height: 52) }.buttonStyle(.press).accessibilityLabel("Clear").transition(isCalm ? .opacity : .scale(scale: 0.4).combined(with: .opacity))
-            } else if model.searchesIn != nil, let url = model.page?.url {
+            if !written.isEmpty {
+                Button { text = site == nil ? "" : Self.mark } label: { PenMark(.close, side: 17).opacity(0.7).frame(width: 40, height: 52) }.buttonStyle(.press).accessibilityLabel("Clear").transition(isCalm ? .opacity : .scale(scale: 0.4).combined(with: .opacity))
+            } else if site == nil, model.searchesIn != nil, let url = model.page?.url {
                 Button("Edit") { text = url.absoluteString }.buttonStyle(.word).accessibilityLabel("Edit Address").transition(.opacity)
             }
         }
-        .motion(value: text.isEmpty)
+        .motion(value: written.isEmpty)
+        .motion(value: site)
         .padding(.leading, 16)
         .padding(.trailing, 10)
         .overlay(alignment: .top) {
@@ -79,7 +90,36 @@ struct SearchFace: View {
         }
     }
 
+    /// "yt" and then a space. (Not what was pasted, or is changed further in.)
+    private func typed(_ new: String, after old: String) {
+        if site != nil {
+            // ⌫ before the first letter: the word is there again.
+            guard !new.hasPrefix(Self.mark) else { return }
+            if old == Self.mark + new { leaveSite() } else { text = Self.mark + written }
+        } else if new == old + " ", let found = model.browser.site(for: old), old.lowercased() == found.keyword { choose(found) }
+    }
+
+    private func choose(_ new: PhoneSiteSearch) {
+        site = new
+        text = Self.mark
+        isWriting = true
+        UIAccessibility.post(notification: .announcement, argument: "Search \(new.name)")
+    }
+
+    private func leaveSite() {
+        guard let old = site else { return }
+        let words = written
+        site = nil
+        text = words.isEmpty ? old.keyword : "\(old.keyword) \(words)"
+    }
+
     private func look() async {
+        let text = written
+        if let site {
+            suggestions = []
+            withAnimation(Feel.quiet.moving(isCalm)) { rows = model.browser.rows(for: text, in: site) }
+            return
+        }
         // Suggestions for what was typed a moment ago stay until the new ones are there, as far as they still fit.
         let start = text.lowercased()
         suggestions = start.isEmpty ? [] : suggestions.filter { $0.lowercased().hasPrefix(start) }
@@ -97,9 +137,38 @@ struct SearchFace: View {
 
     /// What Return does is decided for what is written now, not for the rows of a letter ago.
     private func go() async {
-        let written = text
+        let written = written
+        if let site {
+            if let first = model.browser.rows(for: written, in: site).first { model.perform(first.action) } else { isWriting = true }
+            return
+        }
         guard !written.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return model.leaveSearch() }
         if let first = await model.browser.rows(for: written).first { model.perform(first.action) }
+    }
+}
+
+/// The site that is searched. Pressed, it goes again.
+private struct SiteChip: View {
+    let site: PhoneSiteSearch
+    let leave: () -> Void
+    @Environment(\.dynamicTypeSize) private var textSize
+    var body: some View {
+        Button(action: leave) {
+            HStack(spacing: 7) {
+                SitePicture(url: site.page, letter: PhonePageRules.letter(for: site.page, title: site.name), size: 14, picture: 20, mayAsk: false).frame(width: 22, height: 22)
+                // (With the largest letters the words that are written need the room. The row above says the name.)
+                if !textSize.isAccessibilitySize { Text(site.name).font(.subheadline.weight(.heavy)).lineLimit(1) }
+            }
+            .padding(.leading, 7).padding(.trailing, textSize.isAccessibilitySize ? 7 : 11)
+            .frame(minHeight: 36)
+            .background(Color.ink.opacity(0.09), in: .rect(cornerRadius: 11, style: .continuous))
+            .frame(minHeight: 48)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.press)
+        .frame(maxWidth: 170, alignment: .leading)
+        .fixedSize(horizontal: true, vertical: false)
+        .accessibilityLabel("Stop Searching \(site.name)")
     }
 }
 
@@ -111,7 +180,7 @@ private struct RowView: View {
     @Environment(\.dynamicTypeSize) private var textSize
 
     // (What tells suggestions apart is often their end.)
-    private var title: some View { Text(row.title).fontWeight(.semibold).lineLimit(row.kind == .suggestion ? 2 : 1) }
+    private var title: some View { Text(row.title).fontWeight(.semibold).lineLimit(row.kind == .suggestion || textSize.isAccessibilitySize ? 2 : 1) }
     @ViewBuilder private var detail: some View { if row.kind != .suggestion { Text(row.detail).font(.footnote).soft().lineLimit(textSize.isAccessibilitySize ? 2 : 1).truncationMode(row.kind == .tab || row.kind == .elsewhere ? .tail : .head) } }
 
     var body: some View {
@@ -121,7 +190,7 @@ private struct RowView: View {
                     switch row.kind {
                     case .search, .suggestion: PenMark(.search, side: 20).soft()
                     case .history: PenMark(.clock, side: 20).soft()
-                    case .address, .site, .tab, .elsewhere: SiteMark(url: row.page, title: row.title, paper: .line, isTab: row.kind == .tab)
+                    case .address, .site, .tab, .elsewhere, .inSite, .siteSearch: SiteMark(url: row.page, title: row.title, paper: .line, isTab: row.kind == .tab)
                     }
                 }
                 .frame(width: side)
@@ -138,7 +207,7 @@ private struct RowView: View {
             .background { RoundedRectangle(cornerRadius: 12, style: .continuous).fill(Color.ink.opacity(0.07)).animation(.fade) { $0.opacity(isFirst ? 1 : 0) } }
         }
         .buttonStyle(.pressRow)
-        .accessibilityLabel(row.kind == .suggestion ? row.title : "\(row.title), \(row.detail)")
+        .accessibilityLabel(row.kind == .suggestion || row.kind == .siteSearch ? row.title : row.kind == .inSite ? "Search \(row.detail) for \(row.title)" : "\(row.title), \(row.detail)")
     }
 }
 
