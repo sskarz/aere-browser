@@ -126,7 +126,7 @@ final class PagePull {
         isAllowed = false
         guard let page, let line, line.bounds.width > 0 else { return }
         // What lies over a pinned tab goes when it is pulled down. And what the bar is busy with would be lost.
-        isAllowed = !page.isFold && !page.isHiding && page.asking == nil && !page.isFinding && (!isSitesOwn || page.problem != nil)
+        isAllowed = !page.isFold && !page.isHiding && page.asking == nil && page.marking == nil && !page.isFinding && (!isSitesOwn || page.problem != nil)
         guard isAllowed else { return }
         if pull.phase == .rest {
             (pull.width, pull.height, pull.gap) = (line.bounds.width, height, max(70, Double(clock) + 33))

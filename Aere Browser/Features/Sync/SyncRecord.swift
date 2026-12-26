@@ -12,6 +12,8 @@ import Foundation
 /// What a record is. The raw value is the start of its name, so it never changes.
 nonisolated enum SyncKind: String, CaseIterable, Sendable {
     case profile, space, item
+    /// A page of the Reading List, a highlight, a note (`SyncShelf`).
+    case page, mark, note
     case choice, keyword, shortcut, route
     /// One of the person's Macs.
     case mac
@@ -21,6 +23,7 @@ nonisolated enum SyncKind: String, CaseIterable, Sendable {
         switch self {
         case .space: ["profile": .profile]
         case .item: ["space": .space, "profile": .profile, "parent": .item]
+        case .page, .mark, .note: ["profile": .profile]
         case .route, .choice: ["space": .space]
         case .profile, .keyword, .shortcut, .mac: [:]
         }
@@ -32,6 +35,10 @@ nonisolated enum SyncKind: String, CaseIterable, Sendable {
         case .profile: ["name"]
         case .space: ["name", "profile", "theme", "color", "icon"]
         case .item: ["type", "section", "space", "profile", "parent", "url", "title", "name"]
+        case .page: ["profile", "url", "title", "excerpt", "added", "read"]
+        case .mark: ["profile", "url", "title", "text", "before", "after", "color", "note", "made"]
+        // (The parts of its text are written together with their count.)
+        case .note: ["profile", "made", SyncShelf.countField]
         case .choice: ["value", "space"]
         case .keyword: ["keyword", "name", "template"]
         case .shortcut: ["keys"]
@@ -52,7 +59,7 @@ nonisolated enum SyncKind: String, CaseIterable, Sendable {
     /// Which switch in Settings turns it on.
     var part: SyncPart? {
         switch self {
-        case .profile, .space, .item: .sidebar
+        case .profile, .space, .item, .page, .mark, .note: .sidebar
         case .choice, .keyword, .shortcut, .route: .choices
         case .mac: nil
         }
@@ -70,7 +77,7 @@ nonisolated enum SyncKind: String, CaseIterable, Sendable {
 
 /// The two switches on the Sync page.
 nonisolated enum SyncPart: String, CaseIterable, Codable, Sendable {
-    /// Profiles, Spaces, pinned tabs, folders and Favorites.
+    /// Profiles, Spaces, pinned tabs, folders and Favorites, the Reading List, highlights and notes.
     case sidebar
     /// Search engine, keywords, shortcuts and Flight Paths.
     case choices
@@ -164,7 +171,7 @@ nonisolated struct SyncPayload: Equatable, Sendable {
     mutating func delete(_ stamp: SyncStamp) { gone = Gone(seen: lastStamp, at: stamp) }
 
     /// What a deleted thing said.
-    static let words = ["url", "title", "name", "keyword", "template", "pattern"]
+    static let words = ["url", "title", "name", "keyword", "template", "pattern", "excerpt", "text", "before", "after", "note"] + SyncShelf.partFields
     var hasWords: Bool { Self.words.contains { self[$0] != nil } }
 
     /// Only that it was deleted stays. After this an older change on a Mac that was away doesn't bring it back.

@@ -71,8 +71,12 @@ public nonisolated struct PhoneItem: Codable, Equatable, Identifiable, Sendable 
         if !title.isEmpty { return title }
         return kind == .folder ? "Folder" : url.map { URLDisplay.host(of: $0) } ?? "New Tab"
     }
+    /// Of a pinned tab or Favorite: what it is called at its own address, wherever it is now.
+    var pinnedTitle: String { name ?? (title.isEmpty ? url.map { URLDisplay.host(of: $0) } ?? "" : title) }
     /// What it shows, or would show when opened.
     public var address: URL? { page ?? url }
+    /// The same for others to see: without a name and password in it.
+    public var plainAddress: URL? { address.map(URLDisplay.withoutCredentials) }
     /// It has gone somewhere else than where it was pinned.
     public var isAway: Bool { section != .today && PinnedHome.isAway(current: page, initial: pageStart, home: url) }
 }
@@ -543,7 +547,7 @@ extension PhoneSidebar {
     nonisolated func isOfFeed(_ item: PhoneItem) -> Bool { item.feed != nil || self[item.parent]?.feed != nil }
 
     nonisolated static func unique(_ raw: String?, or fallback: String, taken: [String]) -> String {
-        let cleaned = String(SharedSpaceText.cleaned(raw ?? "").prefix(maxName))
+        let cleaned = SharedSpaceText.line(raw ?? "", limit: maxName)
         let name = cleaned.isEmpty ? fallback : cleaned
         let taken = Set(taken.map { $0.lowercased() })
         guard taken.contains(name.lowercased()) else { return name }

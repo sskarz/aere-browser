@@ -21,9 +21,17 @@ final class BrowserModel {
 
     /// The search, the menu and what a Space looks like (`editing`) come up over one of the other two (`isLifted`).
     enum Screen: Equatable { case page, tabs, search, menu, space }
-    enum Sheet: String, Identifiable {
-        case settings, history, downloads, join, feed
-        var id: Self { self }
+    enum Sheet: Hashable, Identifiable {
+        case settings, join, feed, library(LibraryPlace)
+        /// From one place of the Library to another it is the same sheet.
+        var id: String {
+            switch self {
+            case .settings: "settings"
+            case .join: "join"
+            case .feed: "feed"
+            case .library: "library"
+            }
+        }
     }
 
     /// Said at the bottom of the page for a few seconds.
@@ -54,13 +62,27 @@ final class BrowserModel {
     /// What the search or the menu is over, and goes back to.
     private var under = Screen.page
     /// During a search only the list beside it opens Settings: the search is over then.
-    var sheet: Sheet? { didSet { if sheet == .settings, screen == .search || screen == .space { leaveSearch() } } }
+    var sheet: Sheet? {
+        didSet {
+            if sheet == .settings, screen == .search || screen == .space { leaveSearch() }
+            if case .library(let place) = sheet { library = place }
+        }
+    }
+    /// Where the Library was last. It opens there again.
+    private(set) var library = LibraryPlace.reading
     /// A file that arrived and is on screen.
     private(set) var file: UUID?
     /// A pinned tab, Favorite or folder, while the person is asked whether it may go from the Macs too.
     var deleting: PhoneItem?
     /// The same with a Space.
     var deletingSpace: PhoneSpace?
+    /// A Space or folder from somebody else (`SpaceSharing.swift`).
+    var adding: PhoneShare?
+    /// One that waits until nothing else is in front.
+    @ObservationIgnored var arrived: PhoneShare?
+    @ObservationIgnored var isWaitingToAdd = false
+    /// The note the Library opens with.
+    var wantedNote: UUID?
     /// The Space that gets another name, color or icon. Its name is written down when the person is done.
     private(set) var editing: UUID?
     var editingName = ""
@@ -83,6 +105,7 @@ final class BrowserModel {
     @ObservationIgnored var isAsking = false
     let languages = PageLanguages()
     @ObservationIgnored let handoff = PageHandoff()
+    let systemSearch = SystemSearch()
     /// The tab what is searched opens in. Nil: a new one.
     private(set) var searchesIn: UUID?
     /// Their pages are ready: pressing one shows it as it was left.
@@ -108,10 +131,12 @@ final class BrowserModel {
     @ObservationIgnored let textSizes: TextSizes
     @ObservationIgnored let parts: HiddenParts
     @ObservationIgnored private var showing: Task<Void, Never>?
+    /// The highlight a page is opened for (`PageMarks.swift`).
+    @ObservationIgnored var wantedMark: (id: UUID, since: Date)?
     /// A page's own box would be seen: it is on screen with nothing before it.
     var canAsk: Bool { !isBusy && !isOnTabs }
     /// The person writes, or has something open. (A page's own box: `isFree`.)
-    private var isBusy: Bool { screen == .search || screen == .menu || screen == .space || sheet != nil || file != nil || deleting != nil || deletingSpace != nil || renaming != nil }
+    private var isBusy: Bool { screen == .search || screen == .menu || screen == .space || sheet != nil || file != nil || deleting != nil || deletingSpace != nil || renaming != nil || adding != nil }
     /// The box that a page on screen has open.
     var asked: UUID? { onScreen.lazy.compactMap { self.pages[$0]?.question?.id }.first }
     /// Something new may come up by itself.
@@ -268,6 +293,7 @@ final class BrowserModel {
         // (Its time would go on while the app sleeps.)
         if note?.comesAgain == true { dismissNote() }
         if screen == .space { keepSpaceName() }
+        page?.marking?.keep()
         endExtraTime()
         let time = UIApplication.shared.beginBackgroundTask { [weak self] in self?.endExtraTime() }
         extraTime = time
@@ -789,7 +815,8 @@ final class BrowserModel {
     /// Another device deleted a Space that had pinned tabs here.
     func offerDeletedSpace() {
         guard let gone = browser.sync.deletedSpaces.first, isFree, note == nil, cover == nil, UIApplication.shared.applicationState == .active else { return }
-        say("\(gone.name) was deleted on your \(gone.device)", detail: gone.tabs == 1 ? "It had 1 pinned tab" : "It had \(gone.tabs) pinned tabs", button: "Put It Back", isSeen: { [weak self] in self?.browser.sync.leave(gone) }) { [weak self] in
+        let had = [(gone.tabs, "pinned tab"), (gone.notes ?? 0, "note")].filter { $0.0 > 0 }.map { "\($0.0) \($0.1)\($0.0 == 1 ? "" : "s")" }
+        say("\(gone.name) was deleted on your \(gone.device)", detail: "It had \(had.joined(separator: " and "))", button: "Put It Back", isSeen: { [weak self] in self?.browser.sync.leave(gone) }) { [weak self] in
             self?.browser.sync.putBack(gone)
             self?.dismissNote()
         }
@@ -834,7 +861,7 @@ final class BrowserModel {
         // (Unlocked, it comes up.)
         if isPrivateLocked, downloads.files.isPrivate(file.id) { return }
         // (The list that is open shows it.)
-        if sheet == .downloads, !downloads.files.isPrivate(file.id) { return announce("\(PhonePageRules.title(file.name)) is here") }
+        if sheet == .library(.downloads), !downloads.files.isPrivate(file.id) { return announce("\(PhonePageRules.title(file.name)) is here") }
         showWaitingFile()
         // It comes up by itself, as soon as nothing is in front.
         if isFree { dismissNote() } else {
@@ -862,7 +889,8 @@ final class BrowserModel {
                     say("\(listed.count) files are here", button: "Show") { [weak self] in self?.showDownloads() }
                 } else {
                     downloads.files.seen(first.id)
-                    file = first.id
+                    // A Space somebody shared: iOS would only show its links.
+                    if let url = downloads.files.url(of: first.id), !downloads.files.isPrivate(first.id), PhoneShare.canBe(url), case .success(let share) = await Self.read(url) { offer(share) } else { file = first.id }
                 }
             }
             self?.showing = nil
@@ -882,7 +910,7 @@ final class BrowserModel {
 
     func showDownloads() {
         if screen == .search || screen == .menu || screen == .space { leaveSearch() }
-        sheet = .downloads
+        sheet = .library(.downloads)
     }
 
     /// Those that stopped by themselves.
@@ -890,7 +918,7 @@ final class BrowserModel {
 
     /// iOS's own sheet, over the page. (A `ShareLink` would go with the menu it is in.)
     func share(_ url: URL) {
-        guard let window = page?.web.window, let root = window.rootViewController else { return }
+        guard let window = page?.web.window ?? UIApplication.shared.connectedScenes.lazy.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first, let root = window.rootViewController else { return }
         let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
         sheet.popoverPresentationController?.sourceView = root.view
         sheet.popoverPresentationController?.sourceRect = CGRect(x: root.view.bounds.midX, y: root.view.bounds.maxY - 60, width: 1, height: 1)
@@ -1368,6 +1396,21 @@ final class BrowserModel {
     // MARK: For pictures
 
     #if DEBUG
+    private func showShelfDemo() {
+        let profile = sidebar.keptSpace.profile, day = 86_400.0, map = URL(string: "https://en.wikipedia.org/wiki/Cartography")!
+        browser.changeShelf { shelf in
+            for (index, page) in [("Paper", "Paper"), ("Kettle", "Kettle"), ("Sourdough", "Sourdough"), ("Teapot", "Teapot")].enumerated() {
+                shelf.readLater(URL(string: "https://en.wikipedia.org/wiki/\(page.0)"), title: page.1, profile: profile, now: Date() - Double(index) * day)
+            }
+            for page in shelf.pages(of: profile).suffix(2) { shelf.setRead(true, page.id) }
+            if case .success(let mark) = shelf.mark("the study and practice of making and using maps", before: "Cartography is ", after: "", on: map, title: "Cartography", profile: profile) { shelf.change(mark.id, note: "For the talk") }
+            _ = shelf.mark("Maps have been one of the most important human inventions", before: "", after: "", color: "pink", on: map, title: "Cartography", profile: profile)
+            let trip = NoteDocument(blocks: [.init(kind: .h1, runs: [.init(text: "Lisbon in March")]), .init(kind: .check, checked: true, runs: [.init(text: "Passport")]), .init(kind: .check, checked: true, runs: [.init(text: "Window seats")]), .init(kind: .check, runs: [.init(text: "Book the tram tour")]), .init(runs: [.init(text: "Ask Mara about the place with the tiles.")])])
+            let talk = NoteDocument(blocks: [.init(kind: .h1, runs: [.init(text: "Talk about maps")]), .init(runs: [.init(text: "Start with the one that is wrong on purpose.")]), .init(kind: .bullet, runs: [.init(text: "What you leave out")]), .init(kind: .bullet, runs: [.init(text: "Who it is for")])])
+            for note in [talk, trip] { shelf.write(note.encoded(), to: UUID(), profile: profile) }
+        }
+    }
+
     /// `-demo YES -page tabs`: straight to a screen, with a pretend iCloud.
     private func showDemo(_ name: String) async {
         _ = await browser.sync.look()
@@ -1398,8 +1441,9 @@ final class BrowserModel {
         case "feed": screen = .tabs; sheet = .feed
         case "search": screen = .search
         case "settings": screen = .tabs; sheet = .settings
-        case "history": screen = .tabs; sheet = .history
-        case "downloads": screen = .tabs; downloads.showDemo(); sheet = .downloads
+        case "history": screen = .tabs; sheet = .library(.history)
+        case "downloads": screen = .tabs; downloads.showDemo(); sheet = .library(.downloads)
+        case "reading", "marks", "notes": screen = .tabs; showShelfDemo(); sheet = .library(LibraryPlace(rawValue: name) ?? .reading)
         case "ask":
             screen = .page
             // (A page that is only on its way ends the questions about the last one.)

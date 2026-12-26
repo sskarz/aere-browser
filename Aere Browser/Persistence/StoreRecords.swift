@@ -59,6 +59,8 @@ nonisolated struct ArchivedTabRecord: Sendable, Equatable {
     /// (v16) "tab" or "easel" (an Easel's document stays in `easels` while it is archived). (v17) Or "note" (the same
     /// for a Note's text in `notes`).
     var kind: String = "tab"
+    /// (Sync) A note of another device, or one that stays because sync was on: it was never in a Space here.
+    var isFromSync: Bool { kind == "note" && spaceID == nil }
 }
 
 /// A Split View group (M5): 2–4 tab items of one Space shown side by side, in pane order.

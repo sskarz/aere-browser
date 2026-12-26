@@ -12,7 +12,6 @@
 //  page whose markup changes but whose words don't, and a page whose words changed reports it as not found.
 //
 
-import AppKit
 import Foundation
 
 /// The four marker colours. The raw value is what is stored (`highlights.color`) and the id suffix
@@ -37,16 +36,6 @@ nonisolated enum HighlightColor: String, CaseIterable, Sendable {
         case .green: "rgba(64, 200, 96, 0.34)"
         case .blue: "rgba(70, 150, 255, 0.34)"
         case .pink: "rgba(255, 90, 170, 0.34)"
-        }
-    }
-
-    /// The same marker for Aere's own cards (swatches, Library dots).
-    @MainActor var swatch: AereTheme.Swatch {
-        switch self {
-        case .yellow: AereTheme.Swatch(light: 0xF5C400, dark: 0xD9AE00)
-        case .green: AereTheme.Swatch(light: 0x3FAE5A, dark: 0x4CC46A)
-        case .blue: AereTheme.Swatch(light: 0x3F86E0, dark: 0x5B9CF0)
-        case .pink: AereTheme.Swatch(light: 0xE0559A, dark: 0xF06AAE)
         }
     }
 

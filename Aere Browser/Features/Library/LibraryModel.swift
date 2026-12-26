@@ -90,15 +90,17 @@ nonisolated enum LibraryHistoryFilter: String, CaseIterable, Sendable {
     }
 }
 
-/// Where an Easel or Note is: in this Space's Today list, pinned, or archived (restored when opened).
+/// Where an Easel or Note is: in this Space's Today list, pinned, archived (restored when opened), or, for a note sync brought,
+/// in no Space yet.
 nonisolated enum LibraryPlace: String, Sendable {
-    case today, pinned, archived
+    case today, pinned, archived, elsewhere
 
     var title: String {
         switch self {
         case .today: "Today"
         case .pinned: "Pinned"
         case .archived: "Archived"
+        case .elsewhere: "In no Space"
         }
     }
 }

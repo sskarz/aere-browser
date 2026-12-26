@@ -6,6 +6,7 @@
 //
 
 import AereBrowserKit
+import CoreSpotlight
 import Foundation
 import QuickLook
 import SwiftUI
@@ -28,12 +29,19 @@ struct BrowserRoot: View {
             .onChange(of: model.sidebar.items.map(\.id)) { model.tidyPages() }
             .onChange(of: model.sidebar.spaces) { model.tidyPages() }
             .background { AppLookHolder(look: model.browser.look).accessibilityHidden(true) }
+            .onChange(of: model.browser.shelf.marks) { model.writeMarks() }
             .onChange(of: model.browser.look) { model.followLook() }
             .onChange(of: model.browser.websitesMatch) { model.followLook() }
-            .onChange(of: model.isFree, initial: true) { model.showWaitingFile(); model.offerDeletedSpace() }
+            .onChange(of: model.isFree, initial: true) { model.askToAdd(); model.showWaitingFile(); model.offerDeletedSpace() }
             .onChange(of: model.browser.sync.deletedSpaces) { model.offerDeletedSpace() }
             .onChange(of: model.note == nil) { model.offerDeletedSpace() }
             .onChange(of: model.offered, initial: true) { model.handoff.offer(model.offered) }
+            .onContinueUserActivity(CSSearchableItemActionType) { model.opensFound($0) }
+            .onOpenURL { model.opens($0) }
+            .onChange(of: model.browser.shelf.notes, initial: true) { model.tellSystemSearch() }
+            .onChange(of: model.sidebar) { model.tellSystemSearch() }
+            // Siri knows the Spaces by name.
+            .onChange(of: model.sidebar.keptSpaces.map { [$0.id.uuidString, $0.name] }, initial: true) { if !model.isDemo { AereShortcuts.updateAppShortcutParameters() } }
             .onContinueUserActivity(PageHandoff.type) { model.continues($0) }
             .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { model.continues($0) }
             .onChange(of: phase, initial: true) { _, phase in
@@ -127,14 +135,20 @@ private struct BrowserView: View {
             }
             .inkButtons()
         }
+        .background {
+            Color.clear.alert(model.adding.map { model.question(about: $0) } ?? "", isPresented: Binding { model.adding != nil } set: { if !$0 { model.adding = nil } }, presenting: model.adding) { share in
+                Button("Add") { model.add(share) }
+                Button("Cancel", role: .cancel) {}
+            }
+            .inkButtons()
+        }
         .modifier(Renaming())
         .quickLookPreview(Binding { model.file.flatMap { model.downloads.files.url(of: $0) } } set: { if $0 == nil { model.closeFile() } })
         .sheet(item: $model.sheet) { sheet in
             Group {
                 switch sheet {
                 case .settings: BrowserSettings()
-                case .history: HistoryScreen()
-                case .downloads: DownloadsScreen()
+                case .library: LibraryScreen()
                 case .join: JoinScreen()
                 case .feed: FeedScreen()
                 }

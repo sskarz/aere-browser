@@ -17,6 +17,8 @@ public nonisolated final class PhoneStore: @unchecked Sendable {
     /// What was kept, or nil the first time and when it can't be read.
     struct Kept {
         var sidebar: PhoneSidebar
+        /// Nil: there was none, or it can't be read.
+        var shelf: PhoneShelf?
         var records: [SyncRecord]
         var state: [String: Data]
         var isWhole = true
@@ -25,6 +27,7 @@ public nonisolated final class PhoneStore: @unchecked Sendable {
     /// What couldn't be written, the phone was full: it goes with the next. (Only on the queue.)
     private struct Unwritten {
         var sidebar: PhoneSidebar?
+        var shelf: PhoneShelf?
         var records: [String: SyncRecord] = [:]
         var state: [String: Data?] = [:]
         var startsOver = false
@@ -124,7 +127,7 @@ public nonisolated final class PhoneStore: @unchecked Sendable {
 
     // MARK: The sidebar and sync
 
-    private static let sidebarKey = "sidebar", statePrefix = "sync."
+    private static let sidebarKey = "sidebar", shelfKey = "shelf", statePrefix = "sync."
 
     /// Read once, before the first screen. When not all of it can be read, what sync knew is forgotten on the disk too: beside a new sidebar it
     /// would say that the person deleted everything else. The phone then joins again, which deletes nothing anywhere.
@@ -134,8 +137,19 @@ public nonisolated final class PhoneStore: @unchecked Sendable {
         return kept
     }
 
-    private func readKept() -> Kept? {
+    /// The Reading List, highlights and notes alone. Nil: there are none, or they can't be read. Then what is there is put aside before something takes its place.
+    func keptShelf() -> PhoneShelf? {
         queue.sync {
+            guard let database, let data = (try? database.rows("SELECT value FROM kept WHERE key = ?", [.text(Self.shelfKey)]) { $0.data(0) })?.first else { return nil }
+            if let shelf = try? JSONDecoder().decode(PhoneShelf.self, from: data) { return shelf }
+            try? database.run("INSERT OR REPLACE INTO kept(key, value) VALUES (?, ?)", [.text(Self.shelfKey + ".unreadable"), .blob(data)])
+            return nil
+        }
+    }
+
+    private func readKept() -> Kept? {
+        let shelf = keptShelf()
+        return queue.sync {
             guard let database, let data = try? database.rows("SELECT value FROM kept WHERE key = ?", [.text(Self.sidebarKey)], { $0.data(0) }).first,
                   let sidebar = try? JSONDecoder().decode(PhoneSidebar.self, from: data), sidebar.isSound else { return nil }
             var state: [String: Data] = [:]
@@ -156,16 +170,17 @@ public nonisolated final class PhoneStore: @unchecked Sendable {
                 record.needsUpload = row.bool(6)
                 return record
             }
-            guard let records, isWhole, hasState != nil else { return Kept(sidebar: sidebar, records: [], state: [:], isWhole: false) }
-            return Kept(sidebar: sidebar, records: records, state: state)
+            guard let records, isWhole, hasState != nil else { return Kept(sidebar: sidebar, shelf: shelf, records: [], state: [:], isWhole: false) }
+            return Kept(sidebar: sidebar, shelf: shelf, records: records, state: state)
         }
     }
 
     /// `state`: nil forgets that one. `startsOver`: sync knows nothing any more except what is in this call.
-    func keep(_ sidebar: PhoneSidebar?, records: [SyncRecord] = [], state: [String: Data?] = [:], startsOver: Bool = false) {
+    func keep(_ sidebar: PhoneSidebar?, shelf: PhoneShelf? = nil, records: [SyncRecord] = [], state: [String: Data?] = [:], startsOver: Bool = false) {
         queue.async { [self] in
-            if startsOver { unwritten = Unwritten(sidebar: unwritten.sidebar, startsOver: true) }
+            if startsOver { unwritten = Unwritten(sidebar: unwritten.sidebar, shelf: unwritten.shelf, startsOver: true) }
             if let sidebar { unwritten.sidebar = sidebar }
+            if let shelf { unwritten.shelf = shelf }
             for record in records { unwritten.records[record.name] = record }
             unwritten.state.merge(state) { $1 }
             guard let database, (try? Self.write(unwritten, to: database)) != nil else { return }
@@ -180,6 +195,7 @@ public nonisolated final class PhoneStore: @unchecked Sendable {
                 try db.run("DELETE FROM kept WHERE key LIKE 'sync.%'")
             }
             if let sidebar = new.sidebar { try db.run("INSERT OR REPLACE INTO kept(key, value) VALUES (?, ?)", [.text(sidebarKey), .blob(try JSONEncoder().encode(sidebar))]) }
+            if let shelf = new.shelf { try db.run("INSERT OR REPLACE INTO kept(key, value) VALUES (?, ?)", [.text(shelfKey), .blob(try JSONEncoder().encode(shelf))]) }
             for record in new.records.values {
                 try db.run("""
                     INSERT OR REPLACE INTO sync_records(name, local_id, payload, applied, is_here, server, needs_upload) VALUES (?, ?, ?, ?, ?, ?, ?)

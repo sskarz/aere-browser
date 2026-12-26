@@ -23,6 +23,8 @@ nonisolated struct SyncEntity: Equatable, Sendable {
     var list: String?
     /// Came with Aere and nobody touched it: not worth keeping when iCloud has things already.
     var isShipped = false
+    /// It is here, but what it says can't be told (a note that is too long): nothing is said about it.
+    var isSilent = false
 
     subscript(field: String) -> String? { fields[field] ?? nil }
 }
@@ -86,11 +88,19 @@ nonisolated struct SyncLedger: Sendable {
     private(set) var dropped: Set<String> = []
     /// Goes up with every change of a record.
     private(set) var revision = 0
+    /// The other version of a note that was changed on two devices at once. It is kept as a note of its own.
+    private(set) var spared: [ShelfNote] = []
     var clock: SyncClock
+    /// What couldn't be read on this device at the moment: nothing is said about it, and nothing of it changed.
+    var unread: Set<SyncKind> = []
 
     init(mac: String, records: [SyncRecord] = []) {
         clock = SyncClock(mac: mac)
-        for record in records { put(record, saving: false) }
+        for var record in records {
+            // An older Aere kept what it didn't know under its whole name.
+            if record.localID == record.name, record.kind != nil { record.localID = record.syncID }
+            put(record, saving: false)
+        }
     }
 
     // MARK: Records
@@ -161,6 +171,8 @@ nonisolated struct SyncLedger: Sendable {
             .map { (rank($0), $0.name) }.sorted { $0 < $1 }.map(\.1)
     }
 
+    private func syncs(_ kind: SyncKind, _ parts: Set<SyncPart>) -> Bool { kind.part.map(parts.contains) == true && !unread.contains(kind) }
+
     // MARK: What changed here
 
     /// Compares `entities` (everything of `parts` on this Mac) with what was agreed on, and notes the differences as changes
@@ -171,8 +183,13 @@ nonisolated struct SyncLedger: Sendable {
         let profilesInUse = Set(entities.lazy.filter { $0.kind == .space }.compactMap { $0["profile"] })
         var seen = Set<String>()
         var listed: [SyncEntity] = []
+        var twins: [SyncKind: [String: String]]?
+        func freeTwins() -> [SyncKind: [String: String]] {
+            if twins == nil { twins = self.freeTwins() }
+            return twins!
+        }
         // Records first, so that what names another finds it.
-        for entity in entities where entity.kind.part.map(parts.contains) ?? false {
+        for entity in entities where syncs(entity.kind, parts) {
             if var record = record(entity.kind, id: entity.id) {
                 seen.insert(record.name)
                 if !record.isHere {
@@ -188,12 +205,24 @@ nonisolated struct SyncLedger: Sendable {
                             record.payload.set(field, value, stamp)
                             record.applied[field] = .init(stamp: stamp, value: value)
                         }
+                        // (Reading List, highlights, notes) As it is here is how it comes back.
+                        if SyncShelf.kinds.contains(entity.kind) {
+                            for (field, shared) in record.payload.fields where record.applied[field] == nil {
+                                record.applied[field] = .init(stamp: shared.stamp, value: shared.value.map { value in entity.kind.references[field].map { localID($0, value) } ?? value })
+                            }
+                        }
                         record.needsUpload = true
                     }
                     record.isHere = true
                     put(record)
                 }
             } else {
+                if entity.isSilent { continue }
+                if adoptTwin(of: entity, freeTwins()), let twin = record(entity.kind, id: entity.id) {
+                    seen.insert(twin.name)
+                    listed.append(entity)
+                    continue
+                }
                 var record = SyncRecord(name: entity.kind.recordName(entity.id), localID: entity.id, payload: SyncPayload())
                 if records[record.name] != nil {
                     // Its id is another thing's name in iCloud (that one was matched with something else here).
@@ -209,7 +238,7 @@ nonisolated struct SyncLedger: Sendable {
         for entity in listed { observeFields(of: entity, now: now) }
         observeOrder(listed, now: now)
         for record in records.values where record.isHere && !seen.contains(record.name) {
-            guard let part = record.kind?.part, parts.contains(part) else { continue }
+            guard let kind = record.kind, syncs(kind, parts) else { continue }
             var record = record
             if record.isAlive {
                 record.payload.delete(clock.stamp(after: record.payload, now: now))
@@ -223,7 +252,8 @@ nonisolated struct SyncLedger: Sendable {
 
     private mutating func observeFields(of entity: SyncEntity, now: Date) {
         guard var record = record(entity.kind, id: entity.id), !record.payload.needsNewerAere else { return }
-        for (field, value) in entity.fields {
+        if entity.kind == .note, !entity.isSilent { observeText(of: entity, &record, now: now) }
+        for (field, value) in entity.fields where entity.kind != .note || !SyncShelf.isOfText(field) {
             if let applied = record.applied[field] {
                 guard applied.value != value else { continue }
             } else if let shared = record.payload.fields[field], shared.value != nil || value == nil || !entity.kind.given.contains(field) {
@@ -232,12 +262,134 @@ nonisolated struct SyncLedger: Sendable {
                 continue
             }
             let stamp = clock.stamp(after: record.payload, now: now)
-            let shared = value.map { value in entity.kind.references[field].map { syncID($0, value) } ?? value }
+            // (One that is too long would make the whole record unreadable for every device, this one too.)
+            let shared = value.map { value in entity.kind.references[field].map { syncID($0, value) } ?? SharedSpaceText.cut(value, bytes: SyncPayload.maxValueLength) }
             record.payload.set(field, shared, stamp)
             record.applied[field] = .init(stamp: stamp, value: value)
             record.needsUpload = true
         }
         put(record)
+    }
+
+    /// A note's text: when any part of it changed, all of it is written, with one stamp. Two versions are never mixed.
+    private mutating func observeText(of entity: SyncEntity, _ record: inout SyncRecord, now: Date) {
+        let parts = entity.fields.filter { SyncShelf.isOfText($0.key) }
+        if record.applied[SyncShelf.countField] == nil, record.payload[SyncShelf.countField] != nil {
+            // iCloud's never got here: it comes with the next plan. What this one said, if that is something else, stays as a note of its own.
+            if let own = ShelfNote(entity), SyncShelf.body({ record.payload[$0] }).map({ SyncShelf.isSame($0, own.body) }) == false {
+                spared.append(ShelfNote(profile: own.profile, body: own.body, made: own.made, changed: own.changed))
+            }
+            for (field, value) in parts { record.applied[field] = .init(stamp: .zero, value: value) }
+            return
+        }
+        guard parts.contains(where: { $0.key != "changed" && record.applied[$0.key]?.value != $0.value }) else { return }
+        let theirs = record.payload, isTheirsHere = record.applied[SyncShelf.countField]?.stamp == theirs.fields[SyncShelf.countField]?.stamp
+        let stamp = clock.stamp(after: record.payload, now: now)
+        for field in SyncShelf.partFields where parts[field] == nil && record.payload[field] != nil { record.payload.set(field, nil, stamp) }
+        for (field, value) in parts {
+            record.payload.set(field, value, stamp)
+            record.applied[field] = .init(stamp: stamp, value: value)
+        }
+        // Another device's text had come in and wasn't shown here yet when this one was written: it isn't lost.
+        if !isTheirsHere, theirs.fields[SyncShelf.countField]?.stamp.mac != clock.mac { spare(theirs, unless: record.payload) }
+        record.needsUpload = true
+    }
+
+    // MARK: The same thing twice
+
+    private func twinKey(_ record: SyncRecord) -> String? { record.kind.flatMap { SyncShelf.twinKey($0, profile: record.payload["profile"]) { record.payload[$0] } } }
+
+    /// Pages and highlights iCloud has and this device doesn't, by what they are.
+    private func freeTwins() -> [SyncKind: [String: String]] {
+        var twins: [SyncKind: [String: String]] = [:]
+        for record in records.values where (record.kind == .page || record.kind == .mark) && record.isAlive && !record.isHere {
+            if let kind = record.kind, let key = twinKey(record) { twins[kind, default: [:]][key] = min(twins[kind]?[key] ?? record.name, record.name) }
+        }
+        return twins
+    }
+
+    /// The same page or words, added on another device before this one said that it has them too: they are one. iCloud's version wins.
+    private mutating func adoptTwin(of entity: SyncEntity, _ twins: [SyncKind: [String: String]]) -> Bool {
+        guard let mine = twins[entity.kind], let key = SyncShelf.twinKey(entity.kind, profile: entity["profile"].map({ syncID(.profile, $0) }), { entity[$0] }),
+              let name = mine[key], records[name]?.isHere == false else { return false }
+        match(entity, with: name)
+        return true
+    }
+
+    /// (`SyncJoin`) Answers whether iCloud has it.
+    mutating func adoptTwins(of entities: [SyncEntity]) -> Set<String> {
+        let twins = freeTwins()
+        return twins.isEmpty ? [] : Set(entities.filter { adoptTwin(of: $0, twins) }.map(\.id))
+    }
+
+    /// Two devices added the same page or marked the same words while neither knew of the other. One stays, the same one everywhere.
+    private mutating func joinTwins(now: Date) {
+        var found: [String: [SyncRecord]] = [:]
+        for record in records.values where (record.kind == .page || record.kind == .mark) && record.isAlive {
+            if let key = twinKey(record) { found["\(record.kind!.rawValue)\n\(key)", default: []].append(record) }
+        }
+        for twins in found.values where twins.count > 1 {
+            let sorted = twins.sorted { $0.name < $1.name }
+            var stays = sorted[0]
+            for var goes in sorted.dropFirst() {
+                let localID = goes.localID, isHere = goes.isHere, applied = goes.applied
+                keepRemark(goes.payload["note"], in: &stays, now: now)
+                goes.payload.delete(clock.stamp(after: goes.payload, now: now))
+                goes.needsUpload = true
+                if isHere, !stays.isHere {
+                    // What stands here already is the one that stays.
+                    (goes.localID, goes.isHere) = (UUID().uuidString, false)
+                    put(goes)
+                    (stays.localID, stays.isHere) = (localID, true)
+                    stays.applied = applied.mapValues { .init(stamp: .zero, value: $0.value) }
+                } else {
+                    put(goes)
+                }
+            }
+            put(stays)
+        }
+    }
+
+    /// Two remarks on the same words: neither is lost.
+    private mutating func keepRemark(_ own: String?, in record: inout SyncRecord, now: Date) {
+        guard record.kind == .mark, !record.payload.needsNewerAere, let own, !own.isEmpty else { return }
+        let old = record.payload["note"] ?? "", both = SyncShelf.together(old, own)
+        guard both != old else { return }
+        record.payload.set("note", both, clock.stamp(after: record.payload, now: now))
+        record.needsUpload = true
+    }
+
+    // MARK: Two versions of a note
+
+    /// The version of the text iCloud is known to have.
+    private static let seenField = "seen"
+
+    /// Both sides changed the text since they last agreed: the later one counts, and the other isn't lost.
+    private mutating func spareText(_ record: inout SyncRecord, _ incoming: SyncPayload) {
+        guard record.kind == .note, let theirs = incoming.fields[SyncShelf.countField]?.stamp else { return }
+        let seen = record.applied[Self.seenField]?.stamp, mine = record.payload.fields[SyncShelf.countField]?.stamp
+        record.applied[Self.seenField] = .init(stamp: theirs, value: nil)
+        if record.payload.merged(with: incoming).isDeleted {
+            // Who deletes a note takes the text they saw. What this device wrote and never sent isn't that one, and neither is what another one had
+            // sent before this device's deleting got there.
+            if let mine, let seen, record.isHere, mine != seen, mine != theirs { spare(record.payload, unless: SyncPayload()) }
+            if !incoming.isDeleted, record.payload.isDeleted, theirs != seen, theirs.mac != clock.mac { spare(incoming, unless: SyncPayload()) }
+            return
+        }
+        // (This device's own, on its way when the connection was lost: it isn't another version.)
+        guard theirs.mac != clock.mac else { return }
+        guard let mine, let seen, mine != seen, theirs != seen, mine != theirs, record.isHere, !incoming.isDeleted else { return }
+        spare(mine < theirs ? record.payload : incoming, unless: mine < theirs ? incoming : record.payload)
+    }
+
+    private mutating func spare(_ old: SyncPayload, unless new: SyncPayload) {
+        guard let text = SyncShelf.body({ old[$0] }), SyncShelf.body({ new[$0] }).map({ SyncShelf.isSame(text, $0) }) != true, let profile = (new["profile"] ?? old["profile"]).flatMap({ UUID(uuidString: localID(.profile, $0)) }) else { return }
+        spared.append(ShelfNote(profile: profile, body: text, made: SyncShelf.date(old["made"]) ?? .distantPast, changed: SyncShelf.date(old["changed"]) ?? .distantPast))
+    }
+
+    mutating func takeSpared() -> [ShelfNote] {
+        defer { spared = [] }
+        return spared
     }
 
     private mutating func observeOrder(_ entities: [SyncEntity], now: Date) {
@@ -267,7 +419,7 @@ nonisolated struct SyncLedger: Sendable {
         guard name.utf8.count <= 200 else { return false }
         if let (kind, id) = SyncKind.parse(name) {
             switch kind {
-            case .profile, .space, .item, .keyword, .route: guard UUID(uuidString: id)?.uuidString == id else { return false }
+            case .profile, .space, .item, .page, .mark, .note, .keyword, .route: guard UUID(uuidString: id)?.uuidString == id else { return false }
             case .choice, .shortcut, .mac: break
             }
         }
@@ -288,6 +440,7 @@ nonisolated struct SyncLedger: Sendable {
             let isTaken = own.map { names[$0.kind]?[$0.id] != nil } ?? false
             record = SyncRecord(name: name, localID: isTaken ? UUID().uuidString : own?.id ?? name, payload: SyncPayload(version: payload.version))
         }
+        spareText(&record, payload)
         record.payload = record.payload.merged(with: payload)
         record.server = server
         // What was changed here and iCloud doesn't have goes out again.
@@ -301,6 +454,7 @@ nonisolated struct SyncLedger: Sendable {
         guard var record = records[name] else { return }
         record.server = server
         if record.payload == sent { record.needsUpload = false }
+        if record.kind == .note, let text = sent.fields[SyncShelf.countField] { record.applied[Self.seenField] = .init(stamp: text.stamp, value: nil) }
         put(record)
     }
 
@@ -373,8 +527,12 @@ nonisolated struct SyncLedger: Sendable {
             }
             if !isAnyBack { break }
         }
+        joinTwins(now: now)
         let folders = aliveFolders
         var spaces = Set<String>(), profiles = Set<String>()
+        for record in records.values where record.isAlive && record.kind.map({ SyncShelf.kinds.contains($0) && !unread.contains($0) }) == true {
+            if let profile = record.payload["profile"] { profiles.insert(profile) }
+        }
         for record in records.values where record.isAlive && record.kind == .item {
             if record.payload["section"] == "favorite" {
                 if let profile = record.payload["profile"] { profiles.insert(profile) }
@@ -460,7 +618,7 @@ nonisolated struct SyncLedger: Sendable {
     /// How things should be on this Mac, with this Mac's ids. Leaves out what can't be shown yet (a tab whose Space hasn't
     /// arrived).
     private func wanted(_ parts: Set<SyncPart>) -> [SyncEntity] {
-        let alive = records.values.filter { $0.isAlive && ($0.kind?.part.map(parts.contains) ?? false) }
+        let alive = records.values.filter { $0.isAlive && ($0.kind.map { syncs($0, parts) } ?? false) }
         let folders = aliveFolders
         var result: [(entity: SyncEntity, depth: Int, place: String, name: String)] = []
         for record in alive {
@@ -490,6 +648,7 @@ nonisolated struct SyncLedger: Sendable {
                     depth = around.count
                     list = "pinned|\(localID(.space, space))|\(around.first?.localID ?? "")"
                 }
+            case .page, .mark, .note: guard isAlive(.profile, record.payload["profile"]) else { continue }
             case .choice, .shortcut: break
             case .mac: continue
             }
@@ -528,7 +687,7 @@ nonisolated struct SyncLedger: Sendable {
         for entity in wanted { if let list = entity.list, plan.lists[list] != nil { plan.lists[list]!.append(entity.id) } }
 
         let gone = records.values.filter { record in
-            record.isHere && record.payload.isDeleted && !record.payload.needsNewerAere && (record.kind?.part.map(parts.contains) ?? false)
+            record.isHere && record.payload.isDeleted && !record.payload.needsNewerAere && (record.kind.map { syncs($0, parts) } ?? false)
         }
         func depth(_ record: SyncRecord) -> Int {
             switch record.kind {
@@ -549,7 +708,7 @@ nonisolated struct SyncLedger: Sendable {
     mutating func didApply(_ entities: [SyncEntity], parts: Set<SyncPart>) {
         let here = Dictionary(entities.map { ($0.kind.recordName($0.id), $0) }, uniquingKeysWith: { a, _ in a })
         for var record in records.values {
-            guard let kind = record.kind, let part = kind.part, parts.contains(part), !record.payload.needsNewerAere else { continue }
+            guard let kind = record.kind, syncs(kind, parts), !record.payload.needsNewerAere else { continue }
             guard let entity = here[kind.recordName(record.localID)] else {
                 record.isHere = false
                 put(record)
@@ -557,7 +716,8 @@ nonisolated struct SyncLedger: Sendable {
             }
             if record.payload.isDeleted {
                 // It couldn't be deleted yet (the last Space): next time. A profile stays for good.
-                record.isHere = kind != .profile
+                // A note, page or highlight that wasn't known to be here (this device joins) is wanted: the next `observe` says so.
+                record.isHere = kind != .profile && (record.isHere || !SyncShelf.kinds.contains(kind))
             } else {
                 record.isHere = true
                 for (field, value) in entity.fields {
@@ -587,8 +747,9 @@ nonisolated struct SyncLedger: Sendable {
     /// What was deleted together with a Space, by the same Mac at about the same time, and the Space.
     func deletedTogether(with spaceName: String) -> [String] {
         guard let space = records[spaceName], space.kind == .space, let gone = space.payload.gone else { return [] }
+        // (Nobody but the Mac that deleted it knows which notes were in it.)
         let items = records.values.filter { record in
-            guard record.kind == .item, record.payload["space"] == space.syncID, record.payload.isDeleted, let own = record.payload.gone else { return false }
+            guard record.kind == .note || record.kind == .item && record.payload["space"] == space.syncID, record.payload.isDeleted, let own = record.payload.gone else { return false }
             return own.at.mac == gone.at.mac && abs(own.at.ms - gone.at.ms) < 60_000
         }
         return [spaceName] + items.map(\.name).sorted()
@@ -615,6 +776,15 @@ nonisolated struct SyncLedger: Sendable {
         record.localID = entity.id
         record.isHere = true
         record.applied = entity.fields.mapValues { .init(stamp: .zero, value: $0) }
+        if entity.kind == .note, let text = record.payload.fields[SyncShelf.countField] {
+            // Nobody knows which of the two is the later one: both stay.
+            if let own = ShelfNote(entity), let theirs = SyncShelf.body({ record.payload[$0] }), !SyncShelf.isSame(theirs, own.body) {
+                spared.append(ShelfNote(profile: own.profile, body: own.body, made: own.made, changed: own.changed))
+            }
+            record.applied[Self.seenField] = .init(stamp: text.stamp, value: nil)
+        }
+        // (Its remark may have been written while sync was off.)
+        keepRemark(entity["note"], in: &record, now: now ?? Date())
         for field in entity.kind.given where !record.payload.needsNewerAere {
             guard let now, record.payload[field] == nil, let own = entity[field] else { continue }
             record.payload.set(field, own, clock.stamp(after: record.payload, now: now))

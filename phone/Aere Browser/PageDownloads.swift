@@ -73,7 +73,7 @@ final class PageDownloads: NSObject, WKDownloadDelegate {
         }
         runs[ObjectIdentifier(download)]?.id = id
         watch()
-        if model?.sheet != .downloads, !(run.isPrivate && model?.isPrivateLocked == true) {
+        if model?.sheet != .library(.downloads), !(run.isPrivate && model?.isPrivateLocked == true) {
             let text = "Getting \(PhonePageRules.title(files[id]?.name))"
             if run.isPrivate { model?.say(text) } else { model?.say(text, button: "Show") { [weak self] in self?.model?.showDownloads() } }
         }
@@ -153,7 +153,7 @@ final class PageDownloads: NSObject, WKDownloadDelegate {
 
     /// In the list its row says so already.
     private func tell(_ text: String, _ detail: String?, _ button: String? = nil, _ action: @escaping () -> Void = {}) {
-        if model?.sheet == .downloads { model?.announce(text) } else { model?.say(text, detail: detail, button: button, action: action) }
+        if model?.sheet == .library(.downloads) { model?.announce(text) } else { model?.say(text, detail: detail, button: button, action: action) }
     }
 
     // MARK: How far it is

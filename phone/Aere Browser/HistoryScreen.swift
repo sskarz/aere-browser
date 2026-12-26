@@ -2,17 +2,12 @@
 //  HistoryScreen.swift
 //  Aere Browser (iPhone)
 //
-//  What was open in this profile, by day. A page of Settings, and a sheet of its own from the menu.
+//  What was open in this profile, by day. A page of Settings, and a place in the Library.
 //
 
 import AereBrowserKit
 import Foundation
 import SwiftUI
-
-/// By itself, from the menu.
-struct HistoryScreen: View {
-    var body: some View { SettingsSheet(title: "History", scene: .history) {} root: { _ in HistoryList() } }
-}
 
 struct HistoryList: View {
     @Environment(BrowserModel.self) private var model

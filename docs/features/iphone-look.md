@@ -51,6 +51,14 @@ From a [playable mockup](https://claude.ai/artifact/Gj4sctq7Njt8X4WFn2eQvS) (202
   Words below a row's name (`SettingsRow.note`) are only for what isn't as the switch says: "Not blocking yet".
 - Search engines are told apart by marks the app draws itself (`EngineMark`). None of them is asked for its icon.
 
+### The Library
+
+From a [mockup](https://claude.ai/artifact/Y1BzbDKRh4JZEGbUpY12JQ) (2026-12-26). It is a sheet like Settings, with five places in one row (`LibraryTabs`), and opens at the one that was open last.
+
+- **Marked words look marked** in the list too (`MarkedLines`): the marker's color runs along each line of them. They stand below the page they are from.
+- **A note is only its words.** Dots, numbers and boxes are drawn (`NoteMarker`); what is ticked gets a tick and a line through it in red pen. The tools stand on the keyboard, and the picture of the sheet gives way to them.
+- **The card for marked words** grows out of the bar, and the page moves only as far as the words need to stay in sight.
+
 ## Aere Agents
 
 - **Three tabs** (`TabMarks`): Chats, Projects, Needs you. Each keeps the pages opened from it (`AppModel.path`), pages slide over each other, and tabs fade. A blot of ink runs to the one on screen.

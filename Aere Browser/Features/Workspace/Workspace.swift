@@ -311,6 +311,12 @@ protocol WorkspaceObserver: AnyObject {
     func workspace(_ workspace: Workspace, easelDidChange id: UUID)
     /// (M14) A note's title changed while it was edited (the sidebar row follows; nothing else is rebuilt).
     func workspace(_ workspace: Workspace, noteTitleDidChange id: UUID)
+    /// (Sync) A note's text came from another device: an editor of it shows that.
+    func workspace(_ workspace: Workspace, noteDidChangeElsewhere id: UUID)
+    /// (Sync) The notes put away, or their texts, changed.
+    func workspaceNotesPutAwayDidChange(_ workspace: Workspace)
+    /// (Sync) What was typed in a note a moment ago is saved now.
+    func saveNotesNow(of workspace: Workspace)
 }
 
 extension WorkspaceObserver {
@@ -320,6 +326,9 @@ extension WorkspaceObserver {
     func workspace(_ workspace: Workspace, previewLink url: URL, from itemID: UUID) {}
     func workspace(_ workspace: Workspace, easelDidChange id: UUID) {}
     func workspace(_ workspace: Workspace, noteTitleDidChange id: UUID) {}
+    func workspace(_ workspace: Workspace, noteDidChangeElsewhere id: UUID) {}
+    func workspaceNotesPutAwayDidChange(_ workspace: Workspace) {}
+    func saveNotesNow(of workspace: Workspace) {}
 }
 
 /// How long the archive keeps things. Archived tabs and Easels expire this long after `archived_at`.
@@ -1362,6 +1371,30 @@ final class Workspace {
             save([item])
             for window in windows { window.workspace(self, noteTitleDidChange: id) }
         }
+    }
+
+    /// (Sync) A note another device wrote, already in the store. One that isn't in the sidebar is in the Library.
+    func syncPutNote(_ note: ShelfNote) {
+        guard let item = items[note.id], item.kind == .note else { return }
+        let title = NoteDocument.decode(note.body)?.title ?? item.title, changedTitle = item.title != title
+        item.title = title
+        noteDocuments[note.id] = nil
+        noteStored[note.id] = NoteRecord(id: note.id, profileID: item.profileID, title: title, body: note.body, createdAt: note.made, updatedAt: note.changed)
+        if changedTitle { save([item]) }
+        for window in windows {
+            if changedTitle { window.workspace(self, noteTitleDidChange: note.id) }
+            window.workspace(self, noteDidChangeElsewhere: note.id)
+        }
+    }
+
+    /// (Sync) A note deleted on another device leaves the sidebar, and an Undo that was still up has nothing to bring back.
+    func syncRemoveNote(_ id: UUID) {
+        deletions.cancel(id)
+        if items[id]?.kind == .note { delete(id) }
+    }
+
+    func syncNotesDidChange(_ didChange: Bool) {
+        if didChange { for window in windows { window.workspaceNotesPutAwayDidChange(self) } }
     }
 
     /// Lets go of an Easel's or Note's content in memory (the store keeps, archives or cascades its own rows).

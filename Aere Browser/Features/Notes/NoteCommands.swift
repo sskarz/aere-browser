@@ -105,4 +105,10 @@ extension BrowserWindowController {
         guard let title = workspace.items[id]?.title else { return }
         rootView.sidebar.setNoteTitle(title, for: id)
     }
+
+    func workspace(_ workspace: Workspace, noteDidChangeElsewhere id: UUID) { noteEditors[id]?.reloadIfStale(workspace.noteDocument(id)) }
+
+    func workspaceNotesPutAwayDidChange(_ workspace: Workspace) { libraryNotesDidChange() }
+
+    func saveNotesNow(of workspace: Workspace) { flushNoteEdits() }
 }

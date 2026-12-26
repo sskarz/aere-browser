@@ -158,7 +158,7 @@ private struct OpenPage: View {
     var body: some View {
         let isMirrored = direction == .rightToLeft
         // What the questions take more than the bar: the end of the page isn't to stay behind them.
-        let card = page.asking == nil ? 0 : max(0, stage.askHeight - room.bar)
+        let card = page.asking != nil ? max(0, stage.askHeight - room.bar) : page.marking != nil ? max(0, stage.markHeight - room.bar) : 0
         let insets = { room.insets(isReading: $0, isCornerFree: page.isCornerFree, isMirrored: isMirrored) }
         WebHolder(page: page, isIts: isOver == (model.folds[page.id] != nil), hasTabsBeside: model.isWide, insets: insets(page.isReading), least: insets(true), most: insets(false),
                   card: card, corner: corner(isMirrored: isMirrored))
@@ -182,6 +182,11 @@ private struct OpenPage: View {
             .overlay { PullTop(page: page, isIts: isOver == (model.folds[page.id] != nil), clock: room.row == nil ? room.safe.top : 0, look: model.sidebar.space.look).allowsHitTesting(false).accessibilityHidden(true) }
             .modifier(PageTranslation.Download(translation: page.translation))
             .modifier(Questions(page: page))
+            .task(id: page.marking?.id) {
+                // (Once the card is as high as it gets.)
+                guard page.marking != nil, (try? await Task.sleep(for: .milliseconds(350))) != nil else { return }
+                page.keepMarkInSight(over: room.low + stage.markHeight)
+            }
     }
 }
 

@@ -66,7 +66,7 @@ final class CoreSpotlightSink: SpotlightIndexSink {
             let attributes = CSSearchableItemAttributeSet(contentType: item.kind == .note ? .text : .url)
             attributes.title = item.title
             attributes.contentDescription = item.detail
-            attributes.contentURL = item.url
+            attributes.contentURL = item.url.map(URLDisplay.withoutCredentials)
             let item = CSSearchableItem(uniqueIdentifier: item.identifier, domainIdentifier: item.domain,
                                         attributeSet: attributes)
             item.expirationDate = .distantFuture
