@@ -465,7 +465,7 @@ extension AgentPaneE2ETests {
         let chat = try await open(saved, in: panes)
         XCTAssertEqual(chat.phase, .ready)
         for message in ["[signed-out] and make it blue", "/review [signed-out]"] {
-            chat.send(message, context: [], contextNames: nil)
+            _ = chat.send(message, context: [], contextNames: nil)
             let isOver = await paneWaitTurn(controller)
             XCTAssertTrue(isOver)
             XCTAssertEqual(notices(chat).last, line)
@@ -473,7 +473,7 @@ extension AgentPaneE2ETests {
             XCTAssertEqual(AgentPaneRecentChats.load().map(\.sessionID), [saved.sessionID])
             XCTAssertNotNil(chat.openingNote, "it goes with the next one")
         }
-        chat.send("[signed-out half way]", context: [], contextNames: nil)
+        _ = chat.send("[signed-out half way]", context: [], contextNames: nil)
         _ = await paneWaitTurn(controller)
         let went = try XCTUnwrap(chat.agentSessionID)
         XCTAssertNotEqual(went, saved.sessionID)

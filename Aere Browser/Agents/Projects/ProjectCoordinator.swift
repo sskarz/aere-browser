@@ -358,7 +358,7 @@ enum ProjectChatStore {
     }
 
     /// What the line of a saved tool trail starts with.
-    static let savedStepsPrefix = "Earlier: "
+    nonisolated static let savedStepsPrefix = "Earlier: "
 
     /// Saved entries as transcript rows (a tool trail comes back as its one-line summary).
     static func kinds(_ stored: [ProjectChatRecord.Entry]) -> [(kind: AgentPaneEntry.Kind, from: String?, note: String?, typed: String?)] {
