@@ -3,7 +3,7 @@
 //  Aere Agents
 //
 //  What pressing and holding something offers: a small card that grows out from under the finger. A thread or a chat is renamed, resolved,
-//  closed or deleted with it, a message is copied or shared. Deleting is asked for in the card itself.
+//  closed or deleted with it, a project renamed, muted or put away, a message is copied or shared. Deleting is asked for in the card itself.
 //
 
 import AereAgentKit
@@ -20,6 +20,10 @@ struct HoldAct: Identifiable {
     var question: String?
     /// The card shows a tick before it goes: nothing else on screen says that it was done.
     var ticks = false
+    /// What it asks isn't a loss.
+    var isMild = false
+    /// Takes a while: the card stays, shows that it is under way, and ticks when it is done. Returns false when it wasn't.
+    var works: (() async -> Bool)?
     let run: () -> Void
     var id: String { name }
 }
@@ -37,9 +41,9 @@ struct Held {
     let now: () -> [HoldAct]
 }
 
-/// A thread or chat whose name is typed over, and where: the same one can be on screen twice.
+/// A thread, chat or project whose name is typed over, and where: the same one can be on screen twice.
 struct Naming: Equatable {
-    enum Place { case side, threads, top }
+    enum Place { case side, projects, threads, top }
     let chat: UUID
     let place: Place
 }
@@ -123,6 +127,7 @@ struct HoldCard: View {
     @State private var isOpen = false
     @State private var asks: HoldAct?
     @State private var done: String?
+    @State private var isUnderWay = false
     @State private var size = CGSize.zero
     /// Below or above, as it opened: with other words in it, it doesn't change sides.
     @State private var opensBelow: Bool?
@@ -139,7 +144,7 @@ struct HoldCard: View {
     var body: some View {
         let now = held.now()
         // What it is about is gone, or something else was done to it meanwhile.
-        let isPast = !(asks.map { [$0] } ?? held.acts).allSatisfy { act in now.contains { $0.name == act.name } }
+        let isPast = !isUnderWay && done == nil && !(asks.map { [$0] } ?? held.acts).allSatisfy { act in now.contains { $0.name == act.name } }
         GeometryReader { space in
             let all = space.frame(in: .global), finger = CGPoint(x: held.finger.x - all.minX, y: held.finger.y - all.minY)
             // Something small stays in sight, above or below the card. Of a long answer that is where the finger is.
@@ -183,12 +188,13 @@ struct HoldCard: View {
     private var card: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let asks {
-                Text(held.now().first { $0.name == asks.name }?.question ?? asks.question ?? "").font(.subheadline).soft().fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12).padding(.top, 9).padding(.bottom, 4)
-                row(asks.icon, asks.name, isRed: true) { close(); asks.run() }
-                row(.back, "Keep") { close() }
+                // (What is merged is what was shown.)
+                Text((asks.works == nil ? held.now().first { $0.name == asks.name }?.question : nil) ?? asks.question ?? "").font(.subheadline).soft().fixedSize(horizontal: false, vertical: true).padding(.horizontal, 12).padding(.top, 9).padding(.bottom, 4)
+                row(done == asks.id ? .check : asks.icon, asks.name, isRed: !asks.isMild, isUnderWay: isUnderWay) { go(asks) }
+                if asks.works == nil { row(.back, "Keep") { close() } } else { row(.back, isUnderWay || done != nil ? "Close" : "Not Now") { close() } }
             } else {
                 ForEach(held.acts) { act in
-                    row(done == act.id ? .check : act.icon, act.name, isRed: act.question != nil) { press(act) }
+                    row(done == act.id ? .check : act.icon, act.name, isRed: act.question != nil && !act.isMild) { press(act) }
                 }
             }
         }
@@ -202,10 +208,10 @@ struct HoldCard: View {
         .animation(.fade, value: asks?.id)
     }
 
-    private func row(_ icon: PenIcon, _ name: String, isRed: Bool = false, _ action: @escaping () -> Void) -> some View {
+    private func row(_ icon: PenIcon, _ name: String, isRed: Bool = false, isUnderWay: Bool = false, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
-                PenMark(icon, side: 20).id(icon).transition(.opacity)
+                if isUnderWay { LoopMark(side: 20).accessibilityLabel("Under way").transition(.opacity) } else { PenMark(icon, side: 20).id(icon).transition(.opacity) }
                 Text(name).bold()
             }
             .foregroundStyle(isRed ? Color.signal : .ink)
@@ -225,11 +231,27 @@ struct HoldCard: View {
         }
         (held.now().first { $0.name == act.name } ?? act).run()
         guard act.ticks else { return close() }
-        withAnimation(.fade) { done = act.id }
+        tick(act)
+    }
+
+    private func tick(_ act: HoldAct) {
+        withAnimation(.fade) { (isUnderWay, done) = (false, act.id) }
         Task {
             try? await Task.sleep(for: .milliseconds(550))
             close()
         }
+    }
+
+    /// What was asked first.
+    private func go(_ act: HoldAct) {
+        guard done == nil, !isUnderWay else { return }
+        guard let works = act.works else {
+            close()
+            return act.run()
+        }
+        withAnimation(.fade) { isUnderWay = true }
+        // (It goes on when the card is closed meanwhile.)
+        Task { if await works() { tick(act) } else { close() } }
     }
 
     private func close() {
@@ -330,9 +352,28 @@ extension AppModel {
             : now.group == "resolved" ? HoldAct(name: "Reopen", icon: .reload) { self.edit(id, .reopen, on: link) }
             : HoldAct(name: "Resolve", icon: .check) { self.edit(id, .resolve, on: link) }
         // By its name: its row may be somewhere else by the time that it is answered.
-        let name = now.title.count > 40 ? now.title.prefix(40).trimmingCharacters(in: .whitespaces) + "\u{2026}" : now.title, asks = "Delete \u{201C}\(name)\u{201D} for good?"
-        return [HoldAct(name: "Rename", icon: .pencil) { self.startNaming(Naming(chat: id, place: place), now.title) }, settle,
+        let name = short(now.title), asks = "Delete \u{201C}\(name)\u{201D} for good?"
+        return [HoldAct(name: "Rename", icon: .pencil) { self.startNaming(Naming(chat: id, place: place), now.title) }] + (now.merge.map { [bring($0, of: now, of: project, on: link, in: place)] } ?? []) + [settle,
                 HoldAct(name: "Delete", icon: .bin, question: ["working", "needsYou"].contains(now.group) ? "It isn\u{2019}t finished. \(asks)" : asks) { self.edit(id, .delete, on: link) }]
+    }
+
+    private func short(_ name: String) -> String { name.count > 40 ? name.prefix(40).trimmingCharacters(in: .whitespaces) + "\u{2026}" : name }
+
+    /// Its work into the project's folder, or what it is asked for first.
+    private func bring(_ merge: RemoteMerge, of thread: RemoteThread, of project: UUID, on link: PhoneLink, in place: Naming.Place) -> HoldAct {
+        if let asks = merge.asks {
+            return HoldAct(name: "Fix Conflicts", icon: .twig) {
+                link.suggest(asks, project: project, chat: thread.id)
+                // (From the sidebar its project isn't below it yet.)
+                if place == .side { self.show([.project(mac: link.id, project), .chat(mac: link.id, project: project, thread.id)]) } else { self.openThread(thread.id, of: project, on: link.id) }
+            }
+        }
+        let commits = merge.commits == 1 ? "1 commit" : "\(merge.commits) commits"
+        return HoldAct(name: "Bring In", icon: .twig, question: "Merge \(commits) into \(merge.into) on \(link.name)?", isMild: true, works: {
+            let problem = await link.bringIn(thread.id, merge)
+            if let problem { self.editProblem = problem }
+            return problem == nil
+        }) {}
     }
 
     func edit(_ chat: UUID, _ edit: RemoteChatEdit, on link: PhoneLink) {
@@ -340,7 +381,7 @@ extension AppModel {
         Task { if let problem = await link.edit(chat, edit) { editProblem = problem } }
     }
 
-    private func startNaming(_ new: Naming, _ name: String) {
+    func startNaming(_ new: Naming, _ name: String) {
         if nameField != nil {
             Keyboard.putAway()
             endNaming()
@@ -368,21 +409,78 @@ extension AppModel {
         edit(chat, .rename(name), on: link)
     }
 
+    /// Of a project. Empty: as for a thread.
+    func acts(for project: RemoteProject, on link: PhoneLink, in place: Naming.Place) -> [HoldAct] {
+        // (As for a thread.)
+        let id = project.id, now = link.project(id) ?? project
+        guard link.mayChange(project: id), naming?.chat != id else { return [] }
+        func change(_ what: PhoneLink.ProjectChange) { Task { if let problem = await link.change(project: id, what) { editProblem = problem } } }
+        return [HoldAct(name: "Rename", icon: .pencil) { self.startNaming(Naming(chat: id, place: place), now.name) },
+                now.isMuted == true ? HoldAct(name: "Unmute", icon: .bell) { change(.mute(false)) } : HoldAct(name: "Mute", icon: .mute) { change(.mute(true)) },
+                HoldAct(name: "Settings", icon: .gear) { self.showSettings(of: id, on: link.id) },
+                // (There is no way back to it from here.)
+                HoldAct(name: "Archive", icon: .stack, question: "Archive \u{201C}\(short(now.name))\u{201D}? You can bring it back on \(link.name).") {
+                    self.leave(project: id)
+                    change(.archive)
+                }]
+    }
+
+    /// Typed over in place, as a thread's.
+    func rename(project: UUID, _ name: String, on link: PhoneLink) {
+        if naming?.chat == project { naming = nil }
+        guard name != nameWas else { return }
+        Task { if let problem = await link.change(project: project, .rename(name)) { editProblem = problem } }
+    }
+
     /// Of a message, or an answer.
     func acts(for text: String) -> [HoldAct] {
         let text = PhoneText.shared(text)
         return [HoldAct(name: "Copy", icon: .copy, ticks: true) { UIPasteboard.general.string = text }, HoldAct(name: "Share", icon: .share) { self.share(text) }]
     }
 
+    /// Of a message that waits in line on its Mac.
+    func acts(for waiting: PhoneLink.Waiting, in chat: RemoteChat, on link: PhoneLink, as message: UUID? = nil) -> [HoldAct] {
+        guard link.isOn, waiting.held != nil else { return [] }
+        func act(_ name: String, _ icon: PenIcon, _ edit: RemoteQueueEdit) -> HoldAct {
+            HoldAct(name: name, icon: icon) { withAnimation(.fade) { link.change(waiting, in: chat, edit, as: message) { if let problem = $0 { self.editProblem = problem } } } }
+        }
+        return [act("Send Now", .send, .sendNow)] + (link.mayTakeBack(waiting, as: message) ? [act("Edit", .pencil, .takeBack)] : []) + acts(for: waiting.text) + [act("Remove", .bin, .remove)]
+    }
+
     /// iOS's own sheet. (A `ShareLink` would go with the card it is in.)
-    private func share(_ text: String) {
+    private func share(_ text: String) { share([text]) }
+
+    /// As a file of that name, which is there until the sheet is gone. False: it can't be written.
+    func share(_ data: Data, named name: String) -> Bool {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("shared-" + UUID().uuidString, isDirectory: true), file = folder.appendingPathComponent(name)
+        do {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try data.write(to: file)
+        } catch { return false }
+        return share([file]) { try? FileManager.default.removeItem(at: folder) }
+    }
+
+    /// The app was ended while one was shared, or iOS never said that the sheet was gone.
+    nonisolated static func tidyShared() {
+        let files = FileManager.default, all = (try? files.contentsOfDirectory(at: files.temporaryDirectory, includingPropertiesForKeys: nil)) ?? []
+        for folder in all where folder.lastPathComponent.hasPrefix("shared-") { try? files.removeItem(at: folder) }
+    }
+
+    @discardableResult
+    private func share(_ items: [Any], done: @escaping () -> Void = {}) -> Bool {
         let window = UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
-        guard let root = window?.rootViewController else { return }
-        let sheet = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+        // (Over an alert or another sheet it would never come.)
+        guard let root = window?.rootViewController, root.presentedViewController == nil else {
+            done()
+            return false
+        }
+        let sheet = UIActivityViewController(activityItems: items, applicationActivities: nil)
+        sheet.completionWithItemsHandler = { _, _, _, _ in done() }
         sheet.popoverPresentationController?.sourceView = root.view
         // (VoiceOver has no finger there.)
         let from = held?.finger ?? CGPoint(x: root.view.bounds.midX, y: root.view.bounds.midY)
         sheet.popoverPresentationController?.sourceRect = CGRect(origin: from, size: CGSize(width: 1, height: 1))
         root.present(sheet, animated: true)
+        return true
     }
 }

@@ -214,6 +214,15 @@ enum AereProjects {
 
     static func project(_ id: UUID?) -> AereProject? { id.flatMap { hidden.contains($0) ? nil : all[$0] } }
 
+    /// Also one that is archived, or being deleted.
+    static func isTaken(_ id: UUID) -> Bool { all[id] != nil }
+
+    /// Before one is added by its id or its folder: what is stored must be known.
+    static func waitUntilLoaded() async {
+        let end = Date().addingTimeInterval(10)
+        while store != nil, !isLoaded, Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
+    }
+
     /// (Agent experience PR B) Projects deleted in the last 8 s (Undo): in memory only, out of every list and page.
     private(set) static var hidden: Set<UUID> = []
 

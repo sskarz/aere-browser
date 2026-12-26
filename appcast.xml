@@ -5,6 +5,19 @@
         <link>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</link>
         <language>en</language>
         <item>
+            <title>Aere Browser 1.0.0 (v1.0.0-beta.52)</title>
+            <pubDate>Sat, 26 Dec 2026 05:42:24 +0000</pubDate>
+            <sparkle:version>1728</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.52</link>
+            <description sparkle:format="markdown"><![CDATA[Aere keeps its own copy of your agent chats, your agents share a memory, and Opus 5.6 is in Claude Code's list.
+
+Chat text runs behind Cue down to the message box, the start page's logo comes to rest, and Aere is ready for the new iPhone apps.
+]]></description>
+            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.52/Aere-Browser-1.0.0-1728.dmg" length="41868516" type="application/octet-stream" sparkle:edSignature="qdISQvY6YxVPMg3gOyOKs9ZFB7Qv0XQa/bctreNPbmlOag7F2neSvPABEUd43zZ5fqpEBADRs+6HJmlAZiyvDg=="/>
+        </item>
+        <item>
             <title>Aere Browser 1.0.0 (v1.0.0-beta.51)</title>
             <pubDate>Fri, 25 Dec 2026 13:14:34 +0000</pubDate>
             <sparkle:version>1696</sparkle:version>
@@ -112,17 +125,6 @@ With Your Machines, agents can keep working while Aere is closed, and another Ma
             <description sparkle:format="markdown"><![CDATA[Import open tabs and tab groups from other browsers; Report a Bug after a crash or error; update any agent from Settings; a chat no longer waits forever for memory; safer tab lending for agents.
 ]]></description>
             <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.43/Aere-Browser-1.0.0-998.dmg" length="29287050" type="application/octet-stream" sparkle:edSignature="f6/wrXIgBFH8LLcm6kO61Z6GtXnERRXK2C6Y7nSrOOAFS5uBn/hSNFz0S6AOy5a42cjgPnuiy/Rqd0xQU3v/DA=="/>
-        </item>
-        <item>
-            <title>Aere Browser 1.0.0 (v1.0.0-beta.42)</title>
-            <pubDate>Sat, 19 Dec 2026 01:37:29 +0000</pubDate>
-            <sparkle:version>991</sparkle:version>
-            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.42</link>
-            <description sparkle:format="markdown"><![CDATA[First Ink, the first-launch welcome, now runs smoothly (drawn by the graphics card, up to 120 fps on ProMotion).
-]]></description>
-            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.42/Aere-Browser-1.0.0-991.dmg" length="29118402" type="application/octet-stream" sparkle:edSignature="/YjQe+fRWG8TOwvyh80DFp9EU+P6g2e9qws5Gw79ORGUPnPuXVNvqLHhvbsKdcqQ4KPihImRLsc38Ls9ZtGpDA=="/>
         </item>
     </channel>
 </rss>

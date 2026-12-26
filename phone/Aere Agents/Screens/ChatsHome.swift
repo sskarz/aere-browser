@@ -47,7 +47,7 @@ struct ChatsHome: View {
 }
 
 /// Where the buttons are that lie over a page without a name.
-private struct TopRoom: View {
+struct TopRoom: View {
     @Environment(\.rowButtons) private var buttons
     var body: some View { Color.clear.modifier(AtTop(isOver: buttons.isEmpty)).allowsHitTesting(false).accessibilityHidden(true) }
 }

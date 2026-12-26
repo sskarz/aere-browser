@@ -4,7 +4,7 @@ The person reads, writes to and answers the agents that work in Aere on their Ma
 line as another Mac does ([Your Machines](your-machines.md)), with Tailscale's own app for use away from home
 and on a Wi-Fi that keeps devices apart.
 
-**State:** on TestFlight for Sanskar only. Alerts are written, but have never reached a real phone. Not there yet: sending photos and files, alerts from chats outside projects, an iPad layout.
+**State:** on TestFlight for Sanskar only. Alerts are written, but have never reached a real phone. Not there yet: an iPad layout.
 
 ## Two apps
 
@@ -29,8 +29,8 @@ Both use the iCloud container of the Mac app, each a zone of its own.
 | The first page (`ChatsHome`) | How things stand, or what is wrong with a Mac, and the box for a new chat: which agent, on which Mac (`Composer`) |
 | The sidebar (`Sidebar`) | All projects and chats, and a search over them and the threads |
 | Projects, Needs you (`ProjectsScreen`, `NeedsScreen`) | The other two tabs. What needs them is answered right there where it is short |
-| A project (`ProjectScreen`, `ThreadsScreen`) | Its coordinator's chat, and its threads in the Mac's groups |
-| A chat (`ChatView`) | The newest 40 entries, "Show earlier", steps that open, a message box. Stop asks first |
+| A project (`ProjectScreen`, `ThreadsScreen`) | Its coordinator's chat, and its threads in the Mac's groups. + starts a new one (`NewThreadScreen`), beside the project's chat where there is room |
+| A chat (`ChatView`) | The newest 40 entries, "Show earlier", steps that open, a message box that takes photos and files. Stop asks first |
 | A question (`AskStage`, `AskScreen`) | Over the page it was opened from: the exact command or change, where and why. Allow Once needs Face ID or the passcode |
 | An alert (`Alerts`, `AlertService`) | On the locked phone: which thread, and what it wants or asks. Don't Allow is there too; a tap opens the question |
 | The first run, and another Mac (`AgentsFirstRunView`, `SetUpScreen`) | The Mac shows up by itself; the same six digits on both; Allow on the Mac. Or its code ([more](iphone-first-run.md)) |
@@ -73,10 +73,11 @@ What is new in iOS 27.1 is behind `#available`, and needs Xcode 27.1 to build. A
 
 The Mac holds it to this, whatever the app shows (`RemotePhoneLimits`, `RemoteHostActions`):
 
-- It reads and writes in every chat, also outside projects, starts new ones there in any folder or none, picks their model, thinking and mode, stops a turn, answers questions, starts what a plan proposes, and allows something **once**.
+- It reads and writes in every chat, also outside projects, starts new ones there in any folder or none, and new threads of a project where that project's threads work (`RemoteRequest.newChat`), picks their model, thinking and mode, stops a turn, answers questions, starts what a plan proposes, and allows something **once**.
+- It sends files with a message, which only that message's chat gets ([limits](chat-media.md#from-the-iphone)). It can't say where on the Mac they go.
 - It renames, resolves, reopens and deletes a project's threads, and renames, closes and deletes chats outside projects (`RemoteHostEdits`). A project's own chat goes with its project, which only the Mac deletes.
 - It reads, writes, deletes and puts back the notes chats outside projects share, and turns them on and off ([more](earlier-chat-and-memory.md#aere-agents-on-iphone)). Never a project's.
-- "Always allow", a rule for a whole project, tools an agent didn't have, a mode that isn't known to ask (`RemoteOption.Choice.onlyThere`), any other option of an agent's, making projects or folders, sign-ins and letting devices in: only at the Mac.
+- "Always allow", a rule for a whole project, tools an agent didn't have, a mode that isn't known to ask (`RemoteOption.Choice.onlyThere`), any other option of an agent's, changing or removing projects, making folders, sign-ins and letting devices in: only at the Mac.
 - A device says in the handshake what it is (`RemoteDeviceKind`), under its signature. Once let in as a phone it stays one.
 - It gets no sites of the Mac (`RemoteProjects.opensPorts` is nil for it).
 - It is no browser for the Mac's agents (`RemoteHostBrowsers.macs`), also when it offers one.
@@ -141,6 +142,24 @@ And in the app:
   (`RemoteAgent.isSignedOut`): Settings ▸ AI Agents says so, the phone's chip reads "Sign in to Codex", and it is asked again once it is signed
   in. That can be out of date, so Send stays on. OpenCode isn't asked where a key for it is saved in Aere: reading that would put macOS'
   Touch ID question on a Mac where nobody may be. A chat never starts with another agent than the one picked.
+- **What waits in line** can be sent now, changed or removed from the phone too (`RemoteRequest.queue`), as with its row above the Mac's box. Only what the Mac still
+  holds (`RemoteChatState.held`): the agent may have read the rest. Edit puts it in the phone's box at once, so that it is never nowhere, and takes it out again if the Mac says
+  that it is too late (`PhoneLink.change`). One with files, or with something of a page, that only the Mac has can't be changed from here.
+- **A new project** (`RemoteProjectChange.add`, + in Projects): a name, the agent that leads it and, if there is one, a folder. The Mac
+  decides about the folder: one its own list shows a phone (`RemoteFolderLook.isOffered`: in the home folder wherever links lead, nothing hidden, no app's own), or one used there
+  already. The phone picks the project's id, so that one asked for twice is made once.
+- **Bringing a thread's work in** (`RemoteThread.merge`, `RemoteChatEdit.bringIn`): once git says that a thread's branch fits, its menu has Bring In, as on the Mac. The phone says how
+  many commits go into which branch, and the Mac merges only that: the folder is still on the branch, and the thread did nothing since (`ProjectThreadMerge`). Where it doesn't fit, Fix Conflicts puts the words
+  that ask for it into the thread's box; the person sends them.
+- **A project's menu** (press and hold it, or its name over its chat): Rename, Mute, Settings, Archive (`RemoteProjectChange`, `RemoteHostProjectSettings`). Settings has the
+  instructions its new chats start with and the models of its coordinator and threads, as in the Context tab. Instructions that were changed on the Mac meanwhile aren't
+  written over: the phone says so, and a second Save does it. An archived project comes back on the Mac. Deleting one, its folders, tools and sign-ins stay there too.
+- **The agent's to-do list** (`RemoteChatState.steps`, what the pane on the Mac shows as Plan): the step it is at stands above the box, and a press opens all of them. It stays
+  until the next turn, and not over the keyboard.
+- **"/" commands and skills** (`RemoteEvent.commands`, `RemoteHostCommands`) are what the Mac lists for a chat, also skills that came since. For a new chat: what its
+  agent listed last in a chat without a folder (`AgentPaneCommandsMemory`), since a folder can have skills of its own; one of those still works when it is typed.
+  A command of the agent's terminal that is [Aere's control](m18-agent-pane.md) on the Mac travels with what it does (`RemoteAgentCommand.Act`), and the phone does it
+  itself (`AppModel.runsCommand`): sent, it would reach the model as a message. What only the Mac can do, signing in or Tools & skills, isn't listed, and says so when typed.
 - **Usage and limits** are the Mac's Inkwell on the phone: [how it works](inkwell.md#on-the-iphone).
 - **Only what Aere understands can be picked from a phone**: model, thinking and mode. Another option of an agent's may be a permission too
   (Copilot has one that allows everything), so the Mac doesn't send those. Of the modes, those whose name says that they ask, and the one new
@@ -158,6 +177,7 @@ And in the app:
   (the Mac refuses at once), another machine at the address, Aere closed.
 - **A long file's change** travels as the lines that change with three around them (`AgentChatDiff.fitting`), so it isn't cut and can be allowed.
 - **Links in a chat** (web and mail, nothing else) open the way iOS opens any. The app takes no links itself, so nothing from outside can put something into it.
+- **What the agents made** opens from its card in the chat, beside a project's chat where there is room (`ArtifactScreen`): [how](artifacts.md#on-the-iphone).
 - **Aere's cards** come as JSON of the Mac app's own type; `RemoteCard` reads the kinds a phone draws, and the words stand in for
   any other.
 
@@ -165,7 +185,7 @@ And in the app:
 
     Mac: an agent waits ─▶ sealed record in the person's own iCloud ─▶ Apple's push ─▶ the phone's extension opens it
 
-- **When** (`RemoteAlertPlan`): a question in a project waited 10 seconds; 2 minutes when the person is at that Mac or has the chat open on
+- **When** (`RemoteAlertPlan`): a question, in a project or outside, waited 10 seconds; 2 minutes when the person is at that Mac or has the chat open on
   another device. Once for each question, at most 40 an hour, none from a muted project. One that doesn't get out is tried again each minute.
 - **What travels** (`RemoteAlert`): the thread, what it wants, the ids to answer it with. It is sealed for each phone with a key that phone got
   over its own line (`RemoteAlertKey`), and addressed to that key, so each phone rings for its own only. iCloud holds bytes and a random name. The push itself only says "An agent needs you"; the
@@ -232,6 +252,8 @@ Wi-Fi keeps devices apart: `defaults write com.sanskarthapa.Aere-Browser aere.ma
 | The line, the state, the texts (no screens; builds on Linux) | `phone/Kit/Sources/AerePhoneKit/` |
 | Protocol and handshake, shared with the Mac | `Aere AgentKit/Remote/` and `AgentChatQuestion.swift`, linked into `phone/Kit/Sources/AereAgentKit/` |
 | Pictures, videos and sounds of a chat ([how](chat-media.md#on-the-iphone)) | `Chat/MediaView.swift`, `PhoneMedia`; on the Mac `RemoteHostMedia` |
+| Photos and files with a message ([how](chat-media.md#from-the-iphone)) | `Chat/MessageFiles.swift`, `PhoneFiles`; on the Mac `RemoteHostFiles` |
+| "/" in a message box: the agent's commands and skills | `Chat/Commands.swift`, `PhoneCommands`; on the Mac `RemoteHostCommands` |
 | Markdown of a chat, shared | `Aere Browser/Agents/Pane/UI/AgentPaneMarkdownParser.swift`, linked too |
 
 A file is shared by a relative link in `phone/Kit/Sources`, never by a copy. A shared file may import only Foundation and
@@ -248,4 +270,4 @@ digits, a wrong machine at the Mac's address, large chats, new session keys in t
 setup keys. The Mac's side: `RemoteHostUnitTests`, `RemoteKitUnitTests`, `RemoteSetupUnitTests`, `RemoteCardUnitTests`.
 
 Pictures of one page without touching the screen (Debug builds): `xcrun simctl launch <device> com.sanskarthapa.Aere-Agents -demo YES -page
-ask`; also `projects`, `needs`, `side`, `search`, `who`, `mac`, `folder`, `project`, `threads`, `thread`, `chat`, `media` (a chat with every picture, video and sound there can be, `PhoneDemoKinds`), `question`, `write`, `usage`, `setUp`, `macs`.
+ask`; also `projects`, `needs`, `side`, `search`, `add`, `who`, `mac`, `folder`, `project`, `threads`, `newThread`, `thread`, `chat`, `media` (a chat with every picture, video and sound there can be, `PhoneDemoKinds`), `question`, `write`, `usage`, `setUp`, `macs`.

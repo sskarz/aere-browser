@@ -1417,6 +1417,9 @@ extension AgentPaneE2ETests {
             }
             return now
         }
+        var settings: [String: RemoteProjectSettings?] {
+            events.reduce(into: [:]) { all, event in if case .projectSettings(let id, let settings) = event { all.updateValue(settings, forKey: id) } }
+        }
         var projects: [RemoteProjects] { events.compactMap { if case .projects(let projects) = $0 { projects } else { nil } } }
     }
 
@@ -2068,6 +2071,254 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(chat.permissionOption?.currentValue, other)
     }
 
+    /// (iPhone, 2026-12-25) What "/" offers here travels to the phone, and with Aere's own controls what they do.
+    func testThePhoneHasTheAgentsCommands() async throws {
+        let (rig, controller, _, _, _, _) = try await machinesRig()
+        let panes = controller.agentPaneController, phone = try await allowedPhone()
+        rig.launcher.commandsByKind[.claude] = [AgentChatCommand(name: "compact", description: "Make it shorter", hint: "[what to keep]"), AgentChatCommand(name: "model", description: "Its own")]
+        func said(_ chat: UUID?) -> [RemoteAgentCommand]? {
+            phone.events.reversed().lazy.compactMap { if case .commands(let said) = $0, said.agent == "claude", said.chat == chat { said.commands } else { nil } }.first
+        }
+        let new = UUID()
+        phone.ask(.watch(chat: new, have: nil, most: 40))
+        phone.ask(.newChat(id: "n1", chat: new, folder: nil, agent: "claude", text: "Hello"))
+        _ = await waitUntil(timeout: 8) { said(new)?.first?.name == "compact" }
+        let all = try XCTUnwrap(said(new))
+        XCTAssertEqual(all.prefix(2), [RemoteAgentCommand(name: "compact", line: "Make it shorter", hint: "[what to keep]"), RemoteAgentCommand(name: "model", line: "Its own")])
+        XCTAssertEqual(all.filter { $0.name == "model" }.count, 1, "the agent's own wins")
+        let clear = try XCTUnwrap(all.first { $0.name == "clear" })
+        XCTAssertEqual(clear.act, "newChat")
+        XCTAssertEqual(clear.aliases, ["reset", "new"])
+        XCTAssertEqual(all.first { $0.name == "mcp" }?.act, "tools")
+
+        // A skill that came since. A new chat has only what the agent listed itself, outside any folder.
+        let chat = try XCTUnwrap(panes.chats.first { $0.projectKey == new })
+        chat.skillsOnDisk([("water-plants", "Every morning")], inNewChat: true)
+        _ = await waitUntil(timeout: 5) { said(new)?.contains { $0.name == "water-plants" && $0.inNewChat == true } == true }
+        XCTAssertEqual(said(new)?.first { $0.name == "water-plants" }?.line, "Every morning")
+        RemoteHost.shared.projectsChanged()
+        _ = await waitUntil(timeout: 5) { said(nil)?.contains { $0.name == "compact" } == true }
+        XCTAssertEqual(said(nil)?.first?.name, "compact")
+        XCTAssertNotEqual(said(nil)?.contains { $0.name == "water-plants" }, true)
+
+        // One of Aere's own never reaches the agent, from a phone that didn't know it yet.
+        _ = await waitUntil(timeout: 5) { chat.phase == .ready }
+        phone.ask(.send(id: "s1", project: RemoteWire.noProject, chat: new, text: "/clear"))
+        phone.ask(.send(id: "s2", project: RemoteWire.noProject, chat: new, text: "/compact the plan"))
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "s2") != nil }
+        XCTAssertNotNil(phone.answer(to: "s1") ?? nil)
+        XCTAssertEqual(phone.answer(to: "s2"), .some(nil))
+        XCTAssertEqual(chat.entries.compactMap { if case .user(let text, _) = $0.kind { text } else { nil } }, ["Hello", "/compact the plan"])
+    }
+
+    /// (iPhone, 2026-12-25) A phone makes a project, once, only in a folder it is shown, and does nothing else to projects.
+    func testThePhoneMakesAProject() async throws {
+        let (_, _, _, space, _, _) = try await machinesRig()
+        let phone = try await allowedPhone(), home = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent("aere-phone-home-\(UUID().uuidString)")
+        for name in ["site", ".keys"] { try FileManager.default.createDirectory(at: home.appendingPathComponent(name), withIntermediateDirectories: true) }
+        RemoteHostProjects.homeOverride = home.path
+        addTeardownBlock { @MainActor in
+            RemoteHostProjects.homeOverride = nil
+            try? FileManager.default.removeItem(at: home)
+        }
+        XCTAssertEqual(phone.projects.last?.makesProjects, true)
+        let count = AereProjects.allOpen().count, id = UUID()
+        phone.ask(.project(id: "p1", .add(folder: "~/.keys", name: "Keys", agent: "claude", id: UUID())))
+        phone.ask(.project(id: "p2", .add(folder: "/", name: "All", agent: "claude", id: UUID())))
+        phone.ask(.project(id: "p3", .add(folder: "~/site", name: nil, agent: "claude", id: id)))
+        phone.ask(.project(id: "p4", .add(folder: "~/site", name: nil, agent: "claude", id: id)))
+        phone.ask(.project(id: "p6", .remove(project: space)))
+        phone.ask(.project(id: "p7", .makeFolder(path: "~/new")))
+        _ = await waitUntil(timeout: 10) { phone.answer(to: "p7") != nil && phone.projects.last?.projects.contains { $0.id == id } == true }
+        for refused in ["p1", "p2", "p6", "p7"] { XCTAssertNotNil(phone.answer(to: refused) ?? nil, refused) }
+        XCTAssertEqual(phone.answer(to: "p3"), .some(nil))
+        XCTAssertEqual(phone.answer(to: "p4"), .some(nil), "the same one")
+        XCTAssertEqual(AereProjects.allOpen().count, count + 1)
+        XCTAssertEqual(AereProjects.project(id)?.name, "site")
+        // A chat may work in a folder it isn't shown, but that doesn't make it one for a project.
+        phone.ask(.newChat(id: "n1", chat: UUID(), folder: "~/.keys", agent: "claude", text: "Hello"))
+        phone.ask(.project(id: "p8", .add(folder: "~/.keys", name: "Keys", agent: "claude", id: UUID())))
+        _ = await waitUntil(timeout: 8) { phone.answer(to: "p8") != nil }
+        XCTAssertEqual(phone.answer(to: "n1"), .some(nil))
+        XCTAssertNotNil(phone.answer(to: "p8") ?? nil)
+        XCTAssertEqual(AereProjects.project(id)?.folders.map(\.path), [home.path + "/site"])
+        XCTAssertNotNil(AereProjects.project(space))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: home.path + "/new"))
+    }
+
+    /// (iPhone, 2026-12-25) A project's menu and its settings, from a phone.
+    func testThePhoneChangesAProject() async throws {
+        let (rig, controller, _, space, coordinator, _) = try await machinesRig()
+        let phone = try await allowedPhone(), old = try XCTUnwrap(AereProjects.project(space))
+        // (An agent that hasn't said its models yet has none to pick.)
+        AgentPaneOptionsMemory.remember(FakePaneChatClient.sampleOptions, for: .claude)
+        addTeardownBlock { @MainActor in
+            AgentPaneOptionsMemory.clear()
+            _ = ProjectInstructions.save("", in: space)
+            ProjectModels.resetForTests()
+            ProjectSpaces.setMuted(space, false)
+        }
+        XCTAssertEqual(phone.projects.last?.changesProjects, true)
+        func done(_ id: String) async -> String? {
+            _ = await waitUntil(timeout: 8) { phone.answer(to: id) != nil }
+            return phone.answer(to: id) ?? "no answer"
+        }
+        func now() -> RemoteProject? { phone.projects.last?.projects.first { $0.id == space } }
+
+        phone.ask(.project(id: "r1", .rename(project: space, name: " The\n garden ")))
+        phone.ask(.project(id: "r2", .rename(project: space, name: " \n ")))
+        phone.ask(.project(id: "m1", .mute(project: space, true)))
+        let empty = await done("r2"), muted = await done("m1")
+        XCTAssertNotNil(empty)
+        XCTAssertNil(muted)
+        _ = await waitUntil(timeout: 5) { now()?.isMuted == true && now()?.name == "The garden" }
+        XCTAssertEqual(now()?.name, "The garden")
+        XCTAssertTrue(ProjectSpaces.isMuted(space))
+        XCTAssertEqual(AereProjects.project(space)?.folders, old.folders)
+        phone.ask(.project(id: "m2", .mute(project: space, false)))
+        _ = await waitUntil(timeout: 5) { now()?.isMuted == nil }
+        XCTAssertFalse(ProjectSpaces.isMuted(space))
+
+        // Its instructions: never over words that were written here meanwhile.
+        XCTAssertTrue(ProjectInstructions.save("Metric.", in: space))
+        phone.ask(.projectSettings(id: "s1", project: space))
+        _ = await waitUntil(timeout: 5) { phone.settings["s1"] != nil }
+        let settings = try XCTUnwrap(phone.settings["s1"] ?? nil)
+        XCTAssertEqual(settings.instructions, "Metric.")
+        XCTAssertTrue(ProjectInstructions.save("Metric. No emoji.", in: space))
+        phone.ask(.project(id: "i1", .instruct(project: space, "Metric units.", before: "Metric.")))
+        let over = await done("i1")
+        XCTAssertNotNil(over)
+        XCTAssertEqual(ProjectInstructions.text(in: space), "Metric. No emoji.")
+        phone.ask(.project(id: "i2", .instruct(project: space, String(repeating: "x", count: settings.most + 1), before: "Metric. No emoji.")))
+        phone.ask(.project(id: "i3", .instruct(project: space, "Metric units.", before: "Metric. No emoji.")))
+        let long = await done("i2"), saved = await done("i3")
+        XCTAssertNotNil(long)
+        XCTAssertNil(saved)
+        XCTAssertEqual(ProjectInstructions.text(in: space), "Metric units.")
+
+        // Its models: what this Mac's own menu offers, and nothing else.
+        let model = try XCTUnwrap(settings.models.first { $0.id == "thread.\(coordinator.choice.kind.rawValue)" }, "\(settings.models.map(\.id))"), other = try XCTUnwrap(model.choices.last)
+        XCTAssertEqual(model.value, "")
+        phone.ask(.project(id: "o1", .model(project: space, option: model.id, value: "no such model")))
+        phone.ask(.project(id: "o2", .model(project: space, option: "thread.nobody", value: "")))
+        phone.ask(.project(id: "o3", .model(project: space, option: model.id, value: other.value)))
+        let unknown = await done("o1"), nobody = await done("o2"), taken = await done("o3")
+        XCTAssertNotNil(unknown)
+        XCTAssertNotNil(nobody)
+        XCTAssertNil(taken)
+        XCTAssertEqual(ProjectModels.picked(.thread, coordinator.choice.kind, in: space), other.value)
+        phone.ask(.project(id: "o4", .model(project: space, option: model.id, value: "")))
+        let automatic = await done("o4")
+        XCTAssertNil(automatic)
+        XCTAssertNil(ProjectModels.picked(.thread, coordinator.choice.kind, in: space))
+
+        // Put away: out of the phone's list, and all of it still here.
+        phone.ask(.project(id: "a1", .archive(project: space)))
+        phone.ask(.project(id: "a2", .archive(project: space)))
+        phone.ask(.project(id: "m3", .mute(project: space, true)))
+        phone.ask(.projectSettings(id: "s2", project: space))
+        let away = await done("a1"), again = await done("a2"), late = await done("m3")
+        XCTAssertNil(away)
+        XCTAssertNil(again)
+        XCTAssertNotNil(late)
+        _ = await waitUntil(timeout: 5) { phone.settings["s2"] != nil && now() == nil }
+        XCTAssertEqual(phone.settings["s2"], .some(nil))
+        XCTAssertNil(now())
+        XCTAssertEqual(AereProjects.project(space)?.isArchived, true)
+        XCTAssertNotEqual(coordinator.phase, .closed)
+        AereProjects.edit(space) { $0.isArchived = false }
+        _ = await waitUntil(timeout: 5) { now() != nil }
+        XCTAssertNotNil(now())
+        _ = (rig, controller)
+    }
+
+    /// (iPhone, 2026-12-25) The buttons of a message in line: only of one that Aere still holds, and only of that one.
+    func testThePhoneChangesWhatWaits() async throws {
+        let (rig, controller, _, _, _, _) = try await machinesRig()
+        let panes = controller.agentPaneController, phone = try await allowedPhone(), key = UUID()
+        phone.ask(.newChat(id: "n1", chat: key, folder: nil, agent: "claude", text: "[slow] go"))
+        phone.ask(.watch(chat: key, have: nil, most: 40))
+        _ = await waitUntil(timeout: 8) { panes.chats.first { $0.projectKey == key }?.isRunning == true }
+        let chat = try XCTUnwrap(panes.chats.first { $0.projectKey == key }), client = try XCTUnwrap(rig.launcher.clients.last)
+        let long = String(repeating: "Water. ", count: 1_000)
+        ["One", "Two", "Three", long].forEach { chat.queue($0, delivery: .afterTurn) }
+        func now() -> RemoteChatState? { phone.chatNow?.state }
+        _ = await waitUntil(timeout: 5) { now()?.waiting.count == 4 }
+        XCTAssertEqual(now()?.waiting.prefix(3), ["One", "Two", "Three"])
+        let held = try XCTUnwrap(now()?.held).compactMap { $0 }
+        XCTAssertEqual(held.map(\.hasMore), [nil, nil, nil, true], "the end of the long one is only here")
+
+        // The agent's to-do list comes along, and goes with the next turn.
+        XCTAssertNil(now()?.steps)
+        client.emitForTests(.plan([.init(content: "Measure\nthe beds", status: .completed), .init(content: "Draw them", status: .inProgress), .init(content: "Buy seeds", status: .pending)]))
+        _ = await waitUntil(timeout: 5) { now()?.steps != nil }
+        XCTAssertEqual(now()?.steps, [RemoteStep("Measure the beds", state: RemoteStep.done), RemoteStep("Draw them", state: RemoteStep.now), RemoteStep("Buy seeds")])
+
+        phone.ask(.queue(id: "q1", chat: key, item: held[0].id, text: "One", .takeBack))
+        // (An id that belongs to another message by now.)
+        phone.ask(.queue(id: "q2", chat: key, item: held[1].id, text: "One", .remove))
+        phone.ask(.queue(id: "q3", chat: key, item: held[3].id, text: try XCTUnwrap(now()?.waiting.last), .remove))
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "q3") != nil && now()?.waiting.count == 2 }
+        XCTAssertEqual(phone.answer(to: "q1"), .some(nil))
+        XCTAssertNotNil(phone.answer(to: "q2") ?? nil)
+        XCTAssertEqual(phone.answer(to: "q3"), .some(nil))
+        XCTAssertEqual(now()?.waiting, ["Two", "Three"])
+        XCTAssertNil(chat.draftToRestore?.text, "nothing in this Mac's box")
+
+        phone.ask(.queue(id: "q4", chat: key, item: held[2].id, text: "Three", .sendNow))
+        _ = await waitUntil(timeout: 8) { phone.answer(to: "q4") != nil && client.prompts.count > 1 }
+        XCTAssertEqual(phone.answer(to: "q4"), .some(nil))
+        XCTAssertEqual(chat.entries.compactMap { if case .user(let text, _) = $0.kind { text } else { nil } }.dropFirst().first?.hasPrefix("Three"), true)
+        _ = await waitUntil(timeout: 5) { now()?.steps == nil }
+        XCTAssertNil(now()?.steps)
+        phone.ask(.queue(id: "q5", chat: key, item: held[2].id, text: "Three", .remove))
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "q5") != nil }
+        XCTAssertNotNil(phone.answer(to: "q5") ?? nil, "the agent has it")
+    }
+
+    /// (iPhone, 2026-12-25) A thread that is started on the phone: as Start on the New thread card here, under the id it has there.
+    func testThePhoneStartsAThread() async throws {
+        let (_, controller, window, space, coordinator, _) = try await machinesRig()
+        let panes = controller.agentPaneController, phone = try await allowedPhone(), first = window.firstResponder
+        func rows() -> [RemoteThread] { phone.projects.last?.projects.first { $0.id == space }?.threads ?? [] }
+        XCTAssertEqual(phone.projects.last?.startsThreads, true)
+
+        let key = UUID(), file = Data("Water at six".utf8), id = UUID()
+        phone.ask(.file(id: "f1", RemoteFilePart(file: id, name: "Notes.txt", total: file.count, from: 0, data: file)))
+        phone.ask(.watch(chat: key, have: nil, most: 40))
+        phone.ask(.newChat(id: "t1", chat: key, folder: nil, agent: "claude", text: "Write the docs", files: [id], project: space))
+        // Sent again after a line that broke.
+        phone.ask(.newChat(id: "t1", chat: key, folder: nil, agent: "claude", text: "Write the docs", files: [id], project: space))
+        func said() -> [String] {
+            ProjectSpaces.threads(in: space).first?.entries.compactMap { if case .user(let text, _) = $0.kind { text } else { nil } } ?? []
+        }
+        // (While its agent starts, what follows would join the first message.)
+        _ = await waitUntil(timeout: 8) { said().count == 1 && ProjectSpaces.threads(in: space).first?.phase == .ready }
+        phone.ask(.send(id: "s1", project: space, chat: key, text: "And the notes"))
+        _ = await waitUntil(timeout: 8) { phone.answer(to: "s1") != nil && said().count == 2 && rows().first { $0.id == key }?.title == "Write the docs" }
+        XCTAssertEqual(phone.answer(to: "t1"), .some(nil))
+        XCTAssertEqual(phone.answer(to: "s1"), .some(nil))
+        let threads = ProjectSpaces.threads(in: space), thread = try XCTUnwrap(threads.first)
+        XCTAssertEqual(threads.count, 1, "started once")
+        XCTAssertEqual(thread.projectKey, key)
+        XCTAssertEqual(ProjectSpaces.threadID(of: thread), "t1")
+        XCTAssertEqual(thread.threadOrigin, .person)
+        XCTAssertEqual(said(), ["Write the docs", "And the notes"])
+        XCTAssertEqual(thread.entries.first { if case .user = $0.kind { true } else { false } }?.attachments.map(\.name), ["Notes.txt"])
+        XCTAssertEqual(rows().first { $0.id == key }?.title, "Write the docs")
+        XCTAssertTrue(panes.chat === coordinator && window.firstResponder === first, "nothing comes forward here")
+        _ = await waitUntil(timeout: 5) { coordinator.entries.contains { if case .card(let card) = $0.kind, case .threadStarted(key, "t1", _, "Write the docs") = card.kind { true } else { false } } }
+        XCTAssertTrue(coordinator.entries.contains { if case .card(let card) = $0.kind, case .threadStarted(key, "t1", _, "Write the docs") = card.kind { true } else { false } }, "its coordinator's chat says so")
+
+        // Not in a project that is archived.
+        AereProjects.edit(space) { $0.isArchived = true }
+        phone.ask(.newChat(id: "t3", chat: UUID(), folder: nil, agent: "claude", text: "One more", project: space))
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "t3") != nil }
+        XCTAssertEqual(phone.answer(to: "t3"), .some(RemoteHostActions.noProject))
+        XCTAssertEqual(ProjectSpaces.threads(in: space).count, 1)
+    }
+
     /// (iPhone, 2026-12-25) On a Mac where nobody had chatted yet the phone had no model and no mode to pick, whatever the agent. Now each is
     /// asked once, out of sight. One that is signed out stays in the lists and is asked again once it is signed in.
     func testAPhoneHasWhatAnAgentOffersBeforeItsFirstChatHere() async throws {
@@ -2198,6 +2449,86 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(phone.events.contains { if case .mediaChanged(key) = $0 { true } else { false } }, "others that wait beside it may be there now")
         let here = await coordinator.media.find(items[2])
         guard case .file = here else { return XCTFail("a press there counts here: \(here)") }
+    }
+
+    /// (iPhone, 2026-12-25) A phone opens what the agents made: each file as the view here gets it, of the artifacts a chat's cards name and no others.
+    func testThePhoneOpensWhatAnAgentMade() async throws {
+        let storage = FileManager.default.temporaryDirectory.appendingPathComponent("aere-artifacts-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true)
+        AereArtifacts.resetForTests()
+        AereArtifacts.storageOverride = storage
+        addTeardownBlock { @MainActor in
+            AereArtifacts.resetForTests()
+            AereArtifacts.storageOverride = nil
+            try? FileManager.default.removeItem(at: storage)
+        }
+        let (_, _, _, _, coordinator, _) = try await machinesRig()
+        let key = coordinator.projectKey, maker = try XCTUnwrap(ArtifactMCPTools.maker(of: coordinator))
+        func make(_ title: String, _ kind: ArtifactKind, _ content: String) async throws -> AereArtifact {
+            try await AereArtifacts.create(title: title, kind: kind, summary: "", payload: ArtifactFiles.payload(content: content, kind: kind), by: maker)
+        }
+        let long = "<!doctype html><h1>Garden</h1>" + String(repeating: "<p>Beds and paths.</p>", count: 20_000)
+        let page = try await make("Garden plan", .page, long), doc = try await make("Seeds", .doc, "# Seeds\n\n<script>x()</script>"), other = try await make("Not in a chat", .page, "<p>x</p>")
+        for one in [page, doc] {
+            ArtifactCardTicket(coordinator, tool: "create_artifact", arguments: ["title": one.title], card: ArtifactCard(state: .making, title: one.title, kind: one.kind)).saved(one, version: 1, isUpdate: false, note: "")
+        }
+
+        let phone = try await allowedPhone()
+        XCTAssertEqual(phone.projects.last?.showsArtifacts, true)
+        func ask(_ artifact: UUID, _ file: String? = nil, version: Int = 1, from: Int = 0) async -> RemoteArtifact? {
+            let id = UUID().uuidString
+            phone.ask(.artifact(id: id, chat: key, RemoteArtifactAsk(artifact, part: file.map { .init(version: version, file: $0, from: from) })))
+            func answer() -> RemoteArtifact? { phone.events.lazy.compactMap { if case .artifact(id, let one) = $0 { one } else { nil } }.first }
+            _ = await waitUntil(timeout: 10, pollIntervalMilliseconds: 20) { answer() != nil }
+            return answer()
+        }
+        let early = await ask(page.id)
+        XCTAssertEqual(early?.state, .later, "only of a chat it looks at")
+        phone.ask(.watch(chat: key, have: nil, most: nil))
+        _ = await waitUntil(timeout: 5) { phone.chat != nil }
+        let cards = try XCTUnwrap(phone.chat).entries.compactMap(RemoteCard.init).compactMap { if case .artifact(let one) = $0.kind { one } else { nil } }
+        XCTAssertEqual(cards.map(\.artifact), [page.id, doc.id])
+
+        let about = await ask(page.id)
+        XCTAssertEqual([about?.title, about?.kind, about?.view, about?.file], ["Garden plan", "page", "index.html", "index.html"])
+        XCTAssertEqual(about?.version, 1)
+        XCTAssertEqual(about?.isAlone, true)
+        var whole = Data()
+        while true {
+            let answer = await ask(page.id, "index.html", from: whole.count), part = try XCTUnwrap(answer?.part)
+            XCTAssertLessThanOrEqual(part.data.count, RemoteWire.maxPartBytes)
+            whole.append(part.data)
+            guard whole.count < part.total, !part.data.isEmpty else { break }
+        }
+        XCTAssertEqual(whole, ArtifactSchemeHandler.withCSPMeta(Data(long.utf8)), "with the rules in it")
+        let shown = await ask(doc.id), name = try XCTUnwrap(shown?.view), view = await ask(doc.id, name), html = String(decoding: view?.part?.data ?? Data(), as: UTF8.self)
+        XCTAssertTrue(html.contains("Content-Security-Policy") && html.contains("&lt;script&gt;") && !html.contains("<script>x()"), html)
+        for file in [ArtifactRules.kitName, ArtifactRender.scriptFile, ArtifactRules.mermaidFile] {
+            let own = await ask(doc.id, file)
+            XCTAssertGreaterThan(own?.part?.total ?? 0, 100, file)
+        }
+
+        // Nothing else, however it is asked for.
+        for (artifact, file, version) in [(other.id, "index.html", 1), (page.id, "../../\(other.id.uuidString.lowercased())/v1/index.html", 1), (page.id, "/etc/hosts", 1), (page.id, "index.html", 2), (UUID(), "index.html", 1)] {
+            let found = await ask(artifact, file, version: version)
+            XCTAssertEqual(found?.state, .missing, file)
+            XCTAssertNil(found?.part)
+        }
+        let unnamed = await ask(other.id)
+        XCTAssertEqual(unnamed?.state, .missing)
+
+        func changes(_ id: UUID) -> Int { phone.events.count { $0 == .artifactChanged(id) } }
+        let before = changes(page.id)
+        _ = try await AereArtifacts.update(page.id, payload: ArtifactFiles.payload(content: "<p>Smaller</p>", kind: .page), note: "Smaller", title: nil, summary: nil, by: maker)
+        _ = await waitUntil(timeout: 5) { changes(page.id) > before }
+        let new = await ask(page.id)
+        XCTAssertEqual(new?.version, 2)
+        XCTAssertEqual(changes(other.id), 0)
+        let deleted = changes(page.id)
+        AereArtifacts.delete(page.id)
+        _ = await waitUntil(timeout: 5) { changes(page.id) > deleted }
+        let gone = await ask(page.id), file = await ask(page.id, "index.html")
+        XCTAssertEqual([gone?.state, file?.state], [.gone, .gone])
     }
 
     nonisolated private final class MediaAskLog: @unchecked Sendable {
@@ -2337,7 +2668,7 @@ extension AgentPaneE2ETests {
         let panes = controller.agentPaneController
         let phone = try await allowedPhone()
         func live(_ key: UUID) -> AgentPaneChat? { panes.chats.first { $0.projectKey == key } }
-        func waiting(_ key: UUID) -> String? { live(key).flatMap { $0.hasFailed ? $0.unsentFromAfar.joined(separator: "\n\n") : nil } }
+        func waiting(_ key: UUID) -> String? { live(key).flatMap { $0.hasFailed ? $0.unsentFromAfar.map(\.text).joined(separator: "\n\n") : nil } }
         func said(_ key: UUID) -> [String] { live(key)?.entries.compactMap { if case .user(let text, _) = $0.kind { text } else { nil } } ?? [] }
 
         // Two messages before the agent fails: the second one waits in the chat's own queue.
@@ -2454,9 +2785,9 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { coordinator.hasFailed }
         rig.launcher.startErrorsByKind[.claude] = .timedOut("session/load")
         phone.ask(.send(id: "p1", project: space, chat: coordinator.projectKey, text: "Add a map"))
-        _ = await waitUntil(timeout: 8) { ProjectSpaces.coordinator(in: space)?.unsentFromAfar == ["Add a map"] }
+        _ = await waitUntil(timeout: 8) { ProjectSpaces.coordinator(in: space)?.unsentFromAfar.map(\.text) == ["Add a map"] }
         let failed = try XCTUnwrap(ProjectSpaces.coordinator(in: space))
-        XCTAssertEqual(failed.unsentFromAfar, ["Add a map"])
+        XCTAssertEqual(failed.unsentFromAfar.map(\.text), ["Add a map"])
         rig.launcher.startErrorsByKind = [:]
         let again = try XCTUnwrap(rig.launcher.choiceList.first { $0.kind == .claude })
         panes.switchAgent(of: failed, to: again)
@@ -2601,13 +2932,30 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { coordinator.pendingPermission == nil && !carrier.taken.isEmpty }
         XCTAssertEqual(carrier.taken, [id])
 
+        // From a chat outside projects too.
+        let plain = UUID()
+        phone.ask(.newChat(id: "plain", chat: plain, folder: nil, agent: "claude", text: "[ask]"))
+        func chat() -> AgentPaneChat? { ProjectSpaces.allChats.first { $0.projectKey == plain } }
+        _ = await waitUntil(timeout: 8) { chat()?.pendingPermission != nil }
+        for seconds in [0.0, 200] {
+            alerts.look(now: Date().addingTimeInterval(seconds))
+            await alerts.settled()
+        }
+        XCTAssertEqual(carrier.sent.count, 2)
+        let second = try XCTUnwrap(carrier.sent.first { $0.key != id }), other = try XCTUnwrap(key.open(second.value.sealed, id: second.key))
+        XCTAssertEqual(other.project, RemoteWire.noProject)
+        XCTAssertEqual(other.chat, plain)
+        phone.ask(.answer(id: "no2", chat: plain, request: try XCTUnwrap(other.ask), option: try XCTUnwrap(other.deny), words: nil))
+        _ = await waitUntil(timeout: 5) { chat()?.pendingPermission == nil && carrier.taken.count == 2 }
+        XCTAssertEqual(carrier.taken.count, 2)
+
         // Removed here: nothing more goes to it.
         RemoteHost.shared.remove(try XCTUnwrap(RemoteHost.shared.devices.first).id)
         XCTAssertTrue(coordinator.send("[ask]", context: [], contextNames: nil))
         _ = await waitUntil(timeout: 5) { coordinator.pendingPermission != nil }
         alerts.look(now: Date().addingTimeInterval(1000))
         await alerts.settled()
-        XCTAssertEqual(carrier.sent.count, 1)
+        XCTAssertEqual(carrier.sent.count, 2)
     }
 
     /// Projects and chats stand under the machine they are on, this Mac's too: the four chats used last, the others behind

@@ -60,6 +60,7 @@ struct CardView: View {
             .padding(15)
             .frame(maxWidth: .infinity, alignment: .leading)
             .paperCard()
+        case .artifact(let artifact): ArtifactRow(card: artifact, words: words, link: link, project: project, chat: chat)
         case .other: NoticeView(text: words)
         }
     }

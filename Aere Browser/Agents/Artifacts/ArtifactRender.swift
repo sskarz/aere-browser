@@ -11,13 +11,14 @@
 //  Mermaid (bundled, Mermaid/mermaid.min.js, no network) draws diagrams and ```mermaid blocks with its "strict" level.
 //
 
+import AereAgentKit
 import AppKit
 import Foundation
 
 nonisolated enum ArtifactRender {
     static let viewFile = ".aere-view.html"
     static let scriptFile = ".aere-view.js"
-    static let mermaidFile = ".aere-mermaid.js"
+    static let mermaidFile = ArtifactRules.mermaidFile
 
     /// The address that shows a version: the page itself, or Aere's view of a doc, diagram or image.
     static func viewURL(_ artifactID: UUID, version: Int, kind: ArtifactKind, entry: String) -> URL {
@@ -42,7 +43,7 @@ nonisolated enum ArtifactRender {
     private static func document(_ body: String, kind: String) -> String {
         let mermaid = body.contains("class=\"aere-mermaid\"") ? "<script src=\"/\(mermaidFile)\"></script>" : ""
         return """
-        <!doctype html><html><head><meta charset="utf-8">
+        <!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
         <link rel="stylesheet" href="aere-artifact://kit/notebook.css"><style>\(css)</style></head>
         <body class="\(kind)">\(body)\(mermaid)<script src="/\(scriptFile)"></script></body></html>
         """
@@ -297,6 +298,7 @@ nonisolated enum ArtifactRender {
     .problem { color: var(--aere-accent); text-align: left; white-space: pre-wrap; font: 12.5px/1.5 var(--aere-mono); }
     .source { text-align: left; }
     body.diagram { box-sizing: border-box; min-height: 100vh; padding: 28px; display: grid; align-items: center; } body.diagram .aere-mermaid { margin: 0; }
+    @media (max-width: 500px) { main.doc { padding: 18px 20px 60px; } body.diagram { padding: 16px; } }
     body.picture { display: grid; place-items: center; min-height: 100vh; }
     img.picture { display: block; max-width: 100%; max-height: 100vh; cursor: zoom-in; }
     img.picture.actual { max-width: none; max-height: none; cursor: zoom-out; }

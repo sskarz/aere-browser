@@ -853,6 +853,7 @@ extension AgentPaneE2ETests {
                 AgentPaneSignInMemory.clear()
                 AgentPaneRecentChats.clear()
                 AgentPaneOptionsMemory.clear()
+                AgentPaneCommandsMemory.clear()
             }
         }
         // (2026-12-13) The agent used last, "Signed out" and (PR 2) Recent start from nothing in every test.
@@ -860,6 +861,7 @@ extension AgentPaneE2ETests {
         AgentPaneSignInMemory.clear()
         AgentPaneRecentChats.clear()
         AgentPaneOptionsMemory.clear()
+        AgentPaneCommandsMemory.clear()
         AereSettings.shared.setAgentsEnabled(agentsOn)
         return PaneRig(launcher: launcher, keys: keys, agentRig: agentRig)
     }

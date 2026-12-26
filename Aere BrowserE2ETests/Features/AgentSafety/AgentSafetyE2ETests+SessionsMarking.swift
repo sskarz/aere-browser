@@ -90,7 +90,9 @@ extension AgentSafetyE2ETests {
         var click = AgentStep(tool: .click)
         click.ref = "b7"
         _ = try await session.perform(click)
-        XCTAssertEqual(tab.state.title, "Clicked", "the driver clicked in the real page")
+        // (WebKit tells the new title a moment after the click.)
+        let clicked = await waitUntil { tab.state.title == "Clicked" }
+        XCTAssertTrue(clicked, "the driver clicked in the real page")
         XCTAssertEqual(tab.state.agentControl?.isPaused, false, "the driver's own events aren't the user's")
         XCTAssertEqual(rig.driver.completedCalls, ["click b7"])
 
@@ -275,7 +277,8 @@ extension AgentSafetyE2ETests {
         batch.steps = [read, click]
         _ = try await session.perform(batch)
         XCTAssertTrue(rig.driver.calls.contains("batch read,click"))
-        XCTAssertEqual(tab.state.title, "Clicked")
+        let clicked = await waitUntil { tab.state.title == "Clicked" }
+        XCTAssertTrue(clicked)
         XCTAssertEqual(rig.checker.audits.suffix(2).map(\.decision), ["allowed", "allowed"])
 
         var nested = AgentStep(tool: .batch)

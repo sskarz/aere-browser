@@ -98,6 +98,7 @@ def prompt(id, params):
         say(session, (out.stdout + out.stderr).strip() or "nothing")
     elif word == "wait":
         update(session, {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": "thinking"}})
+        update(session, {"sessionUpdate": "plan", "entries": [{"content": "Look", "priority": "high", "status": "completed"}, {"content": "Wait", "priority": "high", "status": "in_progress"}]})
         stopped.wait()
         reason = "cancelled"
     elif word == "die":

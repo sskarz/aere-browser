@@ -82,6 +82,15 @@ public final class PhoneMacs {
     public subscript(_ id: UUID) -> PhoneLink? { links.first { $0.id == id } }
     public var needs: [PhoneNeed] { links.flatMap(\.needs) }
 
+    // MARK: Files
+
+    public nonisolated var files: PhoneFiles { PhoneFiles(folder: world.files) }
+    /// Files no message needs any more go. `also`: those of the message that isn't for a chat yet.
+    public func tidyFiles(but also: [PhoneFile]) {
+        guard !isUnread, newcomer == nil else { return }
+        files.keepOnly(Set((links.flatMap(\.keptFiles) + also).map(\.id)))
+    }
+
     // MARK: The app comes and goes
 
     public func wake() {
@@ -168,6 +177,7 @@ public final class PhoneMacs {
     private func forget(_ link: PhoneLink) {
         link.onKeep = nil
         link.sleep()
+        link.stopUploads()
         link.media.forget()
         link.forgetAlerts()
         world.keys.remove(link.mac.keyName)

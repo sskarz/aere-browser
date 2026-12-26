@@ -79,17 +79,20 @@ final class HostConnection {
         case .mutual, .forgetMe, .askAgain: break
         // Not offered (`RemoteProjects.showsMedia`): only a phone asks, and none gets in here.
         case .media(let id, _, _): send(.media(id: id, RemoteMedia(.there)))
+        case .artifact(let id, _, _): send(.artifact(id: id, RemoteArtifact(.missing)))
+        case .projectSettings(let id, _): send(.projectSettings(id: id, nil))
+        case .file(let id, _): send(.file(id: id, RemoteFileState(have: 0, problem: "That machine takes no files from a phone.")))
         case .folders(let id, let path): send(.folders(id: id, RemoteFolderLook.list(path, home: HostFiles.home.path, recent: center.projects.reversed().map(\.folder))))
         // For phones, which it doesn't let in.
         case .usage, .notes, .note: break
         case .changeNote(let id, _): send(.done(id: id, problem: "That machine keeps no notes."))
         // Not offered (`RemoteProjects.chats`): every chat here is a project's.
-        case .newChat(let id, _, _, _, _, _), .option(let id, _, _, _): send(.done(id: id, problem: "Chats on that machine belong to a project."))
+        case .newChat(let id, _, _, _, _, _, _, _), .option(let id, _, _, _): send(.done(id: id, problem: "Chats on that machine belong to a project."))
         case .stop(let id, let chat):
             // Not behind a message that is still waking an agent.
             center.chats[chat]?.stop()
             send(.done(id: id, problem: nil))
-        case .send, .answer, .card, .move, .register, .project, .edit, .alerts, .tryAlert:
+        case .send, .answer, .card, .move, .register, .project, .edit, .queue, .alerts, .tryAlert:
             guard let id = request.pressID, id.count <= 100, let device else { return }
             let devices = center.devices, center = center
             // Outer nil: not done yet.
@@ -111,7 +114,7 @@ final class HostConnection {
     /// Nil: done.
     private static func perform(_ request: RemoteRequest, center: HostCenter) async -> HostRefusal? {
         switch request {
-        case .send(_, let project, let chat, let text): return await center.send(text, to: chat, in: project)
+        case .send(_, let project, let chat, let text, _): return await center.send(text, to: chat, in: project)
         case .answer(_, let key, let request, let option, let words):
             guard let chat = center.chats[key] else { return .goneChat }
             guard words?.allSatisfy({ $0.count <= RemoteWire.maxMessageCharacters }) ?? true else { return .init("That answer is too long.") }
@@ -122,7 +125,7 @@ final class HostConnection {
         case .card(_, _, let card, let action, let words): return center.press(card: card, action: action, words: words)
         case .project(_, let change):
             switch change {
-            case .add(let folder, let name, let agent, _):
+            case .add(let folder, let name, let agent, _, _):
                 if case .failure(let why) = center.addProject(folder: folder, name: name, agent: agent.flatMap(HostAgentKind.init)) { return why }
                 return nil
             case .rename(let id, let name): return center.rename(id, to: name)
@@ -131,11 +134,12 @@ final class HostConnection {
             case .lookForAgents:
                 await center.lookForAgents()
                 return nil
+            case .mute, .archive, .instruct, .model: return .init("That machine can't do that.")
             }
         // The person's own SSH let them in: there is no key to write down.
         case .register: return .init("A setup link can't be used for a Linux machine.")
-        case .edit, .alerts, .tryAlert: return .init("That machine can't do that.")
-        case .watch, .unwatch, .seen, .stop, .folders, .media, .usage, .notes, .note, .changeNote, .newChat, .option, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: return nil
+        case .edit, .queue, .alerts, .tryAlert: return .init("That machine can't do that.")
+        case .watch, .unwatch, .seen, .stop, .folders, .projectSettings, .media, .artifact, .file, .usage, .notes, .note, .changeNote, .newChat, .option, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: return nil
         }
     }
 

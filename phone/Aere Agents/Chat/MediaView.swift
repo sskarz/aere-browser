@@ -50,7 +50,7 @@ struct MediaView: View {
     }
 }
 
-private struct MediaRows: Layout {
+nonisolated struct MediaRows: Layout {
     let shapes: [PhoneMediaRows.Shape]
     let lineHeight: CGFloat
     let isTrailing: Bool
@@ -307,7 +307,7 @@ private struct MediaTile: View {
 }
 
 /// A file on its way: how much of it is here.
-private struct MediaWait: View {
+struct MediaWait: View {
     let progress: Double?
     var side: CGFloat = 30
 

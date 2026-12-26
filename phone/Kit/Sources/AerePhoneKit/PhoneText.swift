@@ -63,6 +63,25 @@ public enum PhoneText {
     /// What Copy and Share give of a message or an answer.
     public static func shared(_ text: String) -> String { AgentPaneMediaText.shared(text) }
 
+    /// A link without the name and password that may stand before its site: "https://bank.example@evil.example" looks like the bank's.
+    public static func withoutName(_ url: URL) -> URL? {
+        guard url.scheme?.lowercased() != "mailto" else { return url }
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: true) else { return nil }
+        (parts.user, parts.password) = (nil, nil)
+        return parts.url
+    }
+
+    /// Where a link leads that somebody else wrote, as a question.
+    public static func site(_ url: URL) -> String {
+        url.scheme?.lowercased() == "mailto" ? "Write an email?" : "Open \(visible(url.host() ?? "this link"))?"
+    }
+
+    /// All of it, as far as it fits.
+    public static func address(_ url: URL) -> String {
+        let whole = url.absoluteString
+        return visible(whole.count > 300 ? whole.prefix(300) + "\u{2026}" : whole)
+    }
+
     /// The names of a message's files that aren't shown themselves.
     public static func files(of entry: RemoteEntry, showsMedia: Bool) -> [String] {
         var names = entry.files ?? []

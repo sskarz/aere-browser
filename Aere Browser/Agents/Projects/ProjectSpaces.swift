@@ -680,6 +680,8 @@ struct AgentProjectStart {
     var firstMessage: (text: String, from: String?)? = nil
     /// (2026-12-17) The first message is the person's own, forwarded by the coordinator: its note and files.
     var firstForward: AgentPaneForward? = nil
+    /// The key it already has on the phone that starts it.
+    var key: UUID? = nil
 }
 
 /// What a project Space's sidebar section draws.

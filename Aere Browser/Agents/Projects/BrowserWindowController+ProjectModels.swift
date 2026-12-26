@@ -18,16 +18,10 @@ extension BrowserWindowController {
         }
     }
 
-    /// The agent a project's rows are about: its coordinator's (its threads use it too unless told otherwise).
-    private func modelAgent(of project: AereProject) -> AgentPaneAgentKind? {
-        ProjectSpaces.coordinator(in: project.id)?.choice.kind ?? project.coordinator ?? AgentPaneLastAgent.load()
-            ?? AgentPaneAgentKind.allCases.first { ProjectSpaces.availableKinds?.contains($0) ?? false }
-    }
-
     func projectModelRows(for project: AereProject) -> [ProjectModelsView.Row] {
         // The Threads menu lists the agents set up here: look once if nobody has yet.
         if ProjectSpaces.availableKinds == nil, ProjectSpaces.availableKindsCheckedAt == nil { lookForAvailableAgents() }
-        guard let kind = modelAgent(of: project) else { return [] }
+        guard let kind = ProjectModels.agent(of: project) else { return [] }
         return ProjectModelRole.allCases.map { ProjectModels.row($0, kind, in: project.id) }
     }
 
@@ -36,7 +30,7 @@ extension BrowserWindowController {
     func projectModelMenu(_ role: ProjectModelRole, for project: AereProject) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        guard let main = modelAgent(of: project) else { return menu }
+        guard let main = ProjectModels.agent(of: project) else { return menu }
         addModels(of: main, role, project.id, to: menu)
         guard role == .thread else { return menu }
         let others = AgentPaneAgentKind.allCases.filter { $0 != main && ProjectSpaces.availableKinds?.contains($0) ?? false }
@@ -80,12 +74,7 @@ extension BrowserWindowController {
     }
 
     func pickProjectModel(_ value: String?, for role: ProjectModelRole, _ kind: AgentPaneAgentKind, in project: UUID) {
-        let before = ProjectModels.picked(role, kind, in: project)
-        ProjectModels.pick(value, for: role, kind, in: project)
-        // The coordinator takes it at once; threads when they start or wake.
-        if role == .coordinator, let chat = ProjectSpaces.coordinator(in: project), chat.choice.kind == kind {
-            chat.takeProjectModel { ProjectModels.putBack(before, insteadOf: value, for: role, kind, in: project) }
-        }
+        ProjectModels.use(value, for: role, kind, in: project)
         refreshProjectDesk()
     }
 }

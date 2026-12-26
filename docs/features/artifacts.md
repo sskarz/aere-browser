@@ -69,7 +69,20 @@ Offered to every Agent pane chat: `create_artifact`, `update_artifact`, `edit_ar
 - Content rules (`ArtifactSchemeHandler.siteRules`) block every site but those CDNs once more, also where neither of the two has a say.
 - Each view has its own non-persistent store. It doesn't navigate, open windows or download, and camera, microphone and location are refused. A link the person clicks opens in a normal tab; a script's own `click()` doesn't.
 - Aere's script (page errors, the link under the pointer) runs in a content world of its own. The page can't see it or its message handler.
+- Content rules (`ArtifactRules.siteRules`) block every site but those CDNs once more, also where neither of the two has a say. A phone shows nothing without them.
 - **What is left:** a page can put text in the address of a request to one of the allowed CDNs.
+
+## On the iPhone
+
+A card in a chat on Aere Agents opens the artifact too ([the app](iphone-app.md)). The page and its files stay on the Mac.
+
+- **What a phone gets** (`RemoteHostArtifacts`): the artifacts that a card in a chat it looks at names, and each file as the view on the Mac gets it (`ArtifactSchemeHandler.served`), in parts of 256 KB. It changes and deletes none. A Mac says that it can (`RemoteProjects.showsArtifacts`); with an older one the card is only its words.
+- **It follows the Mac** (`RemoteEvent.artifactChanged`): a rename, a new version and a delete with its Undo show at once. A new version is made ready behind the one on screen and fades in. When the line drops while a file comes, it goes on where it was.
+- **The same rules** (`ArtifactRules`, used by both apps): the scheme with one origin for each version, the Content-Security-Policy, the script that takes WebRTC away, a store that keeps nothing, no navigation, windows, downloads, camera, microphone or motion.
+- **Two differences**, because iOS has no public switches for single features: the phone's view runs in Lockdown Mode, which turns WebRTC off (and with it 3D graphics and fast scripts), and it has a proxy that goes nowhere for every site but the allowed CDNs. No file picker either: iOS would offer the camera.
+- A link asks first and names its site, without a name or password before it (`PhoneText.site`), and only after a touch: a page can press its own links.
+- **Share:** PDF, and the agent's own file (with the rules in it) when it is the only one.
+- Not on the phone: comments, older versions, the project's shelf and grid, Library.
 
 ## Comments
 
@@ -155,4 +168,5 @@ Drawn offscreen in the same sandbox, always light, 1200 × 750 scaled to a 480 �
 - Unit: `ArtifactFilesUnitTests` (files, paths, limits), `ArtifactListsUnitTests` (order, search, chip, fold, tick, grid, Library groups, Command Bar rows).
 - Unit: `ArtifactRenderUnitTests` (CSP, escaping), `ArtifactToolsUnitTests` (tools, cards, loading, skill, size of the tool definitions), `ArtifactViewerUnitTests`.
 - E2E: `ArtifactSandboxE2ETests` (a hostile page, with a control that does get through), `ArtifactViewerE2ETests` and `AgentPaneE2ETests+ArtifactViewer` (viewer, tab, relaunch, delete), `AgentPaneE2ETests+ArtifactTools` (a real process calling the tools; a project's thread and coordinator).
+- The iPhone: `PhoneArtifactTests` (phone/Kit), and `testThePhoneOpensWhatAnAgentMade` in `AgentPaneE2ETests+YourMachines` (parts, only what the chat names, changes).
 - E2E: `ArtifactListsE2ETests.swift` (an extension of `AgentPaneE2ETests`): shelf, search, chip, grid and About; Library; Command Bar with Return and ⌥Return.

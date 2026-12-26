@@ -2,7 +2,7 @@
 //  RemoteHostAlerts.swift
 //  Aere Browser
 //
-//  (iPhone, 2026-12-23) Tells the phones that asked for it when an agent in a project waits for the person
+//  (iPhone, 2026-12-23) Tells the phones that asked for it when an agent waits for the person
 //  (docs/features/iphone-app.md, "Alerts"). `RemoteAlertPlan` says which questions and when; here is what waits on this Mac,
 //  whether the person is at it, the words, and the way out through their own iCloud (`RemoteAlertCloud`).
 //
@@ -107,8 +107,9 @@ final class RemoteHostAlerts {
         guard var plans, let identity else { return }
         var waiting: [String: AgentPaneChat] = [:]
         for chat in ProjectSpaces.allChats {
-            guard let project = chat.projectSpaceID, let request = chat.pendingPermission, chat.phase != .closed, RemoteHostChats.isOpen(project),
-                  !ProjectDeletion.isHidden(thread: chat.projectKey), !ProjectSpaces.isMuted(project) else { continue }
+            // (Of a private window, or an archived project, no phone hears.)
+            guard let request = chat.pendingPermission, case .live(let shown) = RemoteHostChats.find(chat.projectKey), shown === chat,
+                  chat.projectSpaceID.map(ProjectSpaces.isMuted) != true else { continue }
             waiting["\(chat.projectKey.uuidString)|\(request.id)"] = chat
         }
         let isHere = !waiting.isEmpty && isPersonHere()
@@ -185,11 +186,11 @@ final class RemoteHostAlerts {
     // MARK: The words
 
     static func alert(_ chat: AgentPaneChat) -> RemoteAlert? {
-        guard let request = chat.pendingPermission, let project = chat.projectSpaceID else { return nil }
+        guard let request = chat.pendingPermission else { return nil }
         let name = [ProjectSpaces.threadID(of: chat), ProjectSpaces.title(of: chat)].compactMap { $0 }.joined(separator: ", ")
         return RemoteAlert(title: AgentAttentionCaption.singleLine(name, limit: RemoteAlert.maxTitleCharacters),
                            line: AgentAttentionCaption.singleLine(words(request), limit: RemoteAlert.maxLineCharacters),
-                           project: project, chat: chat.projectKey, ask: request.id,
+                           project: chat.projectSpaceID ?? RemoteWire.noProject, chat: chat.projectKey, ask: request.id,
                            deny: request.question == nil ? request.options.first { $0.kind == "reject_once" }?.id : nil)
     }
 
