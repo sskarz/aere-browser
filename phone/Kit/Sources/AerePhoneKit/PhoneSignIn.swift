@@ -171,33 +171,35 @@ extension PhoneLink {
     }
     private func waitWithLast(in chat: UUID) { if let there = chats[chat], let last = saidInVain(in: chat).last { wait(with: last, of: there) } }
 
-    /// Those from here that were answered so. (Only from here: with two phones each would say it again.)
-    func waitWithRefused() {
+    /// Those from here that were answered so. (Only from here: with two phones each would say it again.) `anew`: a chat that has just come for
+    /// the first time over this line, after the list. An agent that isn't signed out there by now was signed in while this phone was away.
+    func waitWithRefused(anew: UUID? = nil) {
         for (chat, all) in saidHere {
             guard heardOf.contains(chat), let there = chats[chat] else {
-                // Its page was left before the answer came.
-                if agent(of: chat).map(needsSignIn) == true { lookInto(chat) }
+                // Its page was left, or the phone put away, before the answer came.
+                if isFresh, agent(of: chat).map(needsSignIn) == true || anew == nil && !lineLooked && thread(chat).map({ $0.group != "working" }) == true { lookInto(chat) }
                 continue
             }
-            let inVain = saidInVain(in: chat)
+            let inVain = saidInVain(in: chat), isOut = needsSignIn(there.state.agent)
             var left = all, refused: [RemoteEntry] = []
-            if needsSignIn(there.state.agent) {
-                for entry in inVain {
-                    guard let index = left.firstIndex(where: { $0.text == entry.text && !$0.inVain.contains(entry.id) }) else { continue }
-                    let message = left.remove(at: index).message
-                    letGo { $0.id == message }
+            for (index, entry) in there.entries.enumerated() where PhoneText.isMine(entry) {
+                // That Mac may have sent several in one message.
+                guard let run = Self.run(of: left, saying: entry) else { continue }
+                if inVain.contains(entry) {
+                    guard isOut || chat == anew && !left[run].contains(where: \.isAgain) else { continue }
+                    let messages = left[run].map(\.message)
+                    letGo { messages.contains($0.id) }
                     refused.append(entry)
+                } else {
+                    // Until there is an answer.
+                    let after = there.entries[(index + 1)...]
+                    guard after.contains(where: { $0.kind != "notice" }) || !after.isEmpty && !isBusy(there) else { continue }
                 }
+                left.removeSubrange(run)
             }
-            // The others: until there is an answer.
-            left.removeAll { one in
-                guard let index = there.entries.lastIndex(where: { PhoneText.isMine($0) && $0.text == one.text && !one.inVain.contains($0.id) }) else {
-                    // (Looked into for it, and it isn't there.)
-                    return lookedInto.contains(chat) && !isBusy(there) && !outgoing.contains { $0.id == one.message }
-                }
-                guard !inVain.contains(there.entries[index]) else { return false }
-                let after = there.entries[(index + 1)...]
-                return after.contains { $0.kind != "notice" } || !after.isEmpty && !isBusy(there)
+            // (Looked into for it, and it isn't there.)
+            if lookedInto.contains(chat), !isBusy(there) {
+                left.removeAll { one in !outgoing.contains { $0.id == one.message } && !inVain.contains { !one.seen.contains($0.id) && PhoneText.says($0.text, one.text) } }
             }
             saidHere[chat] = left.isEmpty ? nil : left
             refused.forEach { wait(with: $0, of: there) }
@@ -207,6 +209,19 @@ extension PhoneLink {
             if still != entries { inVainHere[chat] = still.isEmpty ? nil : still }
         }
         lookAway()
+    }
+
+    /// Those of `all` that `entry` consists of.
+    private static func run(of all: [Said], saying entry: RemoteEntry) -> Range<Int>? {
+        for first in all.indices {
+            var text = ""
+            for last in first..<all.endIndex where !all[last].seen.contains(entry.id) {
+                text += (last == first ? "" : "\n\n") + all[last].text
+                if text == entry.text { return first..<(last + 1) }
+                guard entry.text.hasPrefix(text) else { break }
+            }
+        }
+        return nil
     }
 
     /// Nothing is awaited from that chat any more.
@@ -219,14 +234,23 @@ extension PhoneLink {
         // It isn't there any more: the answer says so.
         if gone.contains(chat) { return .now }
         guard heardOf.contains(chat), let there = chats[chat], there.state.status != "starting" else { return .notYet }
-        guard let last = there.entries.lastIndex(where: PhoneText.isMine), !saidInVain(in: chat).contains(where: { $0.text == text }) else { return .now }
-        guard PhoneText.says(there.entries[last].text, text) else {
-            // That Mac started again, and only what had an answer is there. Or the one before it has just gone again.
-            return there.entries[last].text == refused.before ? .now : .wentOn
+        let all = outgoing.filter { $0.refused != nil && $0.problem == nil && $0.chat == chat }, unanswered = unanswered(in: there, of: all.map(\.text))
+        if saidInVain(in: chat).contains(where: { $0.text == text }) || unanswered.contains(where: { $0.text == text }) { return .now }
+        guard let last = there.entries.last(where: { entry in PhoneText.isMine(entry) && !unanswered.contains { $0.id == entry.id } }) else { return .now }
+        // That Mac started again, and only what had an answer is there. Or the one before it has just gone again.
+        if !isBusy(there), all.contains(where: { $0.refused?.before == last.text }) { return .now }
+        if PhoneText.says(last.text, text) { return .saidAlready }
+        return last.text == refused.before ? .now : .wentOn
+    }
+
+    /// The last messages there without an answer that are among `texts`: an agent's own history may bring back only the words of a refused one.
+    private func unanswered(in chat: RemoteChat, of texts: [String]) -> [RemoteEntry] {
+        guard !texts.isEmpty, !isBusy(chat) else { return [] }
+        var found: [RemoteEntry] = []
+        for entry in chat.entries.reversed() {
+            if PhoneText.isMine(entry), texts.contains(entry.text) { found.append(entry) } else if !PhoneText.isNoAnswer(entry) { break }
         }
-        if isBusy(there) { return .saidAlready }
-        // Without an answer it is the refused one: an agent may bring back only the words.
-        return there.entries[(last + 1)...].contains { !PhoneText.isNoAnswer($0) } && refused.before != text ? .saidAlready : .now
+        return found
     }
 
     /// A chat's entries, without what was said in vain and stands below as a message that waits, or was said again since.
@@ -236,7 +260,7 @@ extension PhoneLink {
         var hidden = Set(PhoneText.inVain(chat.entries).filter { entry in
             here.contains(entry.id) || waiting.contains(entry.text) || chat.entries.contains { PhoneText.isMine($0) && $0.id > entry.id && PhoneText.says($0.text, entry.text) }
         }.map(\.id))
-        if !isBusy(chat), let last = chat.entries.lastIndex(where: PhoneText.isMine), waiting.contains(chat.entries[last].text), chat.entries[(last + 1)...].allSatisfy(PhoneText.isNoAnswer) { hidden.insert(chat.entries[last].id) }
+        hidden.formUnion(unanswered(in: chat, of: waiting).map(\.id))
         var isHidden = false
         return chat.entries.filter { entry in
             // With the lines below it.
@@ -253,7 +277,7 @@ extension PhoneText {
         entry.kind == "notice" ? !entry.text.hasPrefix("Earlier: ") : entry.kind == "agent" && entry.text.count < 100 && entry.text.contains("run /login")
     }
     /// Those that waited with it go in the same message.
-    static func says(_ all: String, _ text: String) -> Bool { all == text || all.hasPrefix(text + "\n\n") }
+    static func says(_ all: String, _ text: String) -> Bool { all == text || ("\n\n" + all + "\n\n").contains("\n\n" + text + "\n\n") }
 
     /// The messages that got no other answer than that the agent isn't signed in. (Not those with files: they aren't here, so they can't be said again.)
     static func inVain(_ entries: [RemoteEntry]) -> [RemoteEntry] { answers(entries).filter(\.isInVain).map(\.entry) }

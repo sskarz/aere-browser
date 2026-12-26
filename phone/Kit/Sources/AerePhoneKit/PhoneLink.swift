@@ -291,9 +291,12 @@ public final class PhoneLink: Identifiable {
     @ObservationIgnored private(set) var heardOf: Set<UUID> = []
     /// Those that are watched only until a refused message has gone (`turn`).
     @ObservationIgnored private(set) var lookedInto: Set<UUID> = []
-    struct Said { var message: UUID, text: String, inVain: Set<Int> }
-    /// The last messages from here in each chat, until they have an answer. `inVain`: what had been said there in vain before.
+    /// `seen`: what was there before it. `isAgain`: it had been refused before.
+    struct Said { var message: UUID, text: String, seen: Set<Int>, isAgain: Bool }
+    /// The last messages from here in each chat, until they have an answer.
     @ObservationIgnored var saidHere: [UUID: [Said]] = [:]
+    /// The chats of `saidHere` were looked into since this line was made.
+    @ObservationIgnored private(set) var lineLooked = false
     /// The entries whose text waits here instead, or was taken away here.
     var inVainHere: [UUID: Set<Int>] = [:]
     /// How many of a chat's newest entries are asked for.
@@ -575,7 +578,7 @@ public final class PhoneLink: Identifiable {
             state = .on
             if meeting != nil { meet(host) } else if !isAdded { register() }
             // Earlier entries that didn't come are only sent with all of it.
-            for key in watching.keys { ask(.watch(chat: key, have: fetching.contains(key) || lookedInto.contains(key) || holdsRefused(key) ? nil : chats[key]?.mark, most: most[key])) }
+            for key in watching.keys { ask(.watch(chat: key, have: fetching.contains(key) || lookedInto.contains(key) || saidHere[key] != nil || holdsRefused(key) ? nil : chats[key]?.mark, most: most[key])) }
             for key in watching.keys {
                 media.lookAgain(key)
                 artifacts.lookAgain(key)
@@ -648,6 +651,7 @@ public final class PhoneLink: Identifiable {
         guard isFresh else { return }
         isFresh = false
         heardOf = []
+        lineLooked = false
         comingOptions = []
         comingUsage = []
         mac.seen = Date()
@@ -816,6 +820,7 @@ public final class PhoneLink: Identifiable {
             onKeep?()
             signInsWereOffered()
             waitWithRefused()
+            lineLooked = true
             if isFirst { signInsAreSaidAgain() }
             if isFirst || outgoing.contains(where: { $0.waits == true }) { goOn() }
         case .signIn(let new): hear(new)
@@ -1444,9 +1449,9 @@ public final class PhoneLink: Identifiable {
     private func holdsRefused(_ chat: UUID) -> Bool { outgoing.contains { $0.refused != nil && $0.problem == nil && $0.chat == chat } }
 
     private func came(_ chat: RemoteChat) {
-        heardOf.insert(chat.id)
+        let isFirst = heardOf.insert(chat.id).inserted
         tidy(after: chat)
-        waitWithRefused()
+        waitWithRefused(anew: isFirst ? chat.id : nil)
         if holdsRefused(chat.id) { goOn() }
     }
 
@@ -1576,7 +1581,7 @@ public final class PhoneLink: Identifiable {
             given.remove(message.id)
             return note("Aere on \(name) is too old to start threads from here.", for: message.id)
         }
-        let files = message.files?.map(\.id), chat = chatOf(message), said = Said(message: message.id, text: message.text, inVain: chat.map(inVain) ?? [])
+        let files = message.files?.map(\.id), chat = chatOf(message), said = Said(message: message.id, text: message.text, seen: Set(chat.flatMap { chats[$0] }?.entries.map(\.id) ?? []), isAgain: message.refused != nil)
         press({ id in
             if message.startsChat == true, let chat = message.chat { return .newChat(id: id, chat: chat, folder: message.start?.folder, agent: message.start?.agent, text: message.text, setup: message.start?.setup, files: files, project: message.start?.project) }
             return .send(id: id, project: message.project, chat: message.chat, text: message.text, files: files)
@@ -1833,11 +1838,11 @@ public final class PhoneLink: Identifiable {
             for (form, one) in kept where Date().timeIntervalSince(one.asked) > 5 * 60 { answers[chat.id]?[form] = nil }
         }
         guard outgoing.contains(where: \.isThere) else { return }
-        let all = chat.entries.suffix(6).filter { $0.kind == "user" }, inVain = inVain(in: chat.id), said = saidHere[chat.id] ?? []
+        let all = chat.entries.suffix(6).filter { $0.kind == "user" }, said = saidHere[chat.id] ?? []
         letGo { message in
             guard message.isThere, message.project == chat.project, belongs(message, to: chat.id) else { return false }
-            // (Not where it was said in vain.)
-            let before = inVain.intersection(said.first { $0.message == message.id }?.inVain ?? []), last = all.filter { !before.contains($0.id) }
+            // (Not the same words from before.)
+            let before = said.first { $0.message == message.id }?.seen ?? [], last = all.filter { !before.contains($0.id) }
             let files = message.files ?? []
             func name(of file: PhoneFile) -> RemoteMediaName? {
                 last.lazy.flatMap { $0.media ?? [] }.first { $0.target.lowercased() == (RemoteMediaName.sentScheme + file.id.uuidString).lowercased() }

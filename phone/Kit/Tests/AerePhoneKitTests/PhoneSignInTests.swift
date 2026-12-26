@@ -279,6 +279,77 @@ final class PhoneSignInTests: XCTestCase {
         await wait("both go") { self.messages(mac) == ["One", "Two", "One", "Two"] && link.outgoing.isEmpty }
     }
 
+    /// And that Mac's Aere started again: it brings back what had an answer, or also the words of the two.
+    @MainActor func testTwoRefusedOutliveThatMacsAere() async throws {
+        func said(_ text: String, _ id: Int) -> RemoteEntry { RemoteEntry(id: id, kind: "user", text: text) }
+        for left in [[], [said("One", 2), said("Two", 3)]] {
+            let mac = FakeMac(), link = known(mac, offers: [])
+            mac[\.chats] = [chat: talk(earlier)]
+            link.wake()
+            link.watch(chat)
+            await wait("chat") { link.chats[self.chat] != nil && link.isFresh }
+            for text in ["One", "Two"] { link.send(text, project: project, chat: chat) }
+            await wait("sent") { self.messages(mac).count == 2 && link.saidHere[self.chat]?.count == 2 }
+            mac.send(.chat(talk(earlier + [said("One", 2), RemoteEntry(id: 3, kind: "notice", text: inVain[1].text), said("Two", 4), RemoteEntry(id: 5, kind: "notice", text: inVain[1].text)])))
+            mac.send(projects([claude]))
+            await wait("both wait") { link.outgoing.map(\.text) == ["One", "Two"] }
+            mac[\.chats] = [chat: talk(earlier + left)]
+            mac[\.signIns] = [claude]
+            mac.drop()
+            await wait("back") { mac.connections == 2 && link.isFresh && link.chats[self.chat]?.entries.count == 2 + left.count }
+            XCTAssertEqual(shown(link), ["Hello", "Hi."])
+            mac.send(projects([]))
+            await wait("both go") { self.messages(mac) == ["One", "Two", "One", "Two"] && link.outgoing.isEmpty }
+            link.sleep()
+        }
+    }
+
+    /// That Mac sent the two in one message, and it was refused.
+    @MainActor func testTwoRefusedAsOne() async throws {
+        let mac = FakeMac(), link = known(mac, offers: [])
+        link.wake()
+        link.watch(chat)
+        await wait("chat") { link.chats[self.chat] != nil && link.isFresh }
+        for text in ["One", "Two"] { link.send(text, project: project, chat: chat) }
+        await wait("sent") { self.messages(mac).count == 2 && link.saidHere[self.chat]?.count == 2 }
+        mac.send(.chat(talk([RemoteEntry(id: 0, kind: "user", text: "One\n\nTwo"), inVain[1]])))
+        mac.send(projects([claude]))
+        await wait("waits") { link.outgoing.map(\.text) == ["One\n\nTwo"] && link.outgoing.first?.waits == true }
+        XCTAssertNil(link.saidHere[chat])
+        mac.send(projects([]))
+        await wait("goes") { self.messages(mac) == ["One", "Two", "One\n\nTwo"] }
+    }
+
+    /// Refused, and signed in on that Mac, while the phone was in a pocket. It goes once, also where the Mac goes on refusing it.
+    @MainActor func testRefusedAndSignedInWhileAway() async throws {
+        for isOpen in [true, false] {
+            let mac = FakeMac(), link = known(mac, offers: [])
+            link.wake()
+            link.watch(chat)
+            await wait("chat") { link.chats[self.chat] != nil && link.isFresh }
+            link.send("Fix it", project: project, chat: chat)
+            await wait("sent") { link.saidHere[self.chat] != nil && link.outgoing.isEmpty }
+            if !isOpen { link.unwatch(chat) }
+            link.sleep()
+            var all = talk(inVain)
+            all.revision = 2
+            mac[\.chats] = [chat: all]
+            link.wake()
+            await wait("said again") { self.messages(mac) == ["Fix it", "Fix it"] && link.outgoing.isEmpty }
+            all.entries += inVain.map { RemoteEntry(id: $0.id + 2, kind: $0.kind, text: $0.text) }
+            all.revision = 3
+            mac[\.chats] = [chat: all]
+            mac.send(.chat(all))
+            link.sleep()
+            link.wake()
+            await wait("back") { mac.connections == 3 && link.isFresh }
+            try? await Task.sleep(for: .milliseconds(100))
+            XCTAssertEqual(messages(mac).count, 2)
+            XCTAssertEqual(link.isWatching(chat), isOpen)
+            link.sleep()
+        }
+    }
+
     /// One that somebody went on from still stands there.
     @MainActor func testTheNextOneWaitsBesideAnOldOne() async throws {
         let mac = FakeMac(), link = known(mac, offers: [])
