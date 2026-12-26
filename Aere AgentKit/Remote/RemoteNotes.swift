@@ -2,7 +2,7 @@
 //  RemoteNotes.swift
 //  AereAgentKit
 //
-//  (iPhone, 2026-12-25) What the agents on a Mac remember across chats outside projects, for the phone to read and change
+//  (iPhone, 2026-12-25) What the agents on a Mac remember, across chats outside projects and in each project, for the phone to read and change
 //  (docs/features/earlier-chat-and-memory.md). The notes stay on that Mac; the phone keeps none.
 //
 
@@ -12,7 +12,7 @@ import Foundation
 nonisolated public struct RemoteNotes: Codable, Equatable, Sendable {
     /// One profile's.
     public struct Group: Codable, Equatable, Sendable, Identifiable {
-        /// The profile's id.
+        /// The profile's id, or the project's.
         public var id: UUID
         /// Nil: that Mac has only one profile.
         public var name: String?
@@ -29,11 +29,15 @@ nonisolated public struct RemoteNotes: Codable, Equatable, Sendable {
     public var isOn: Bool
     /// The profile whose chats a phone starts comes first.
     public var groups: [Group]
-    public init(isOn: Bool, groups: [Group]) {
+    /// Each open project's own. Its chats always have them. Nil: an Aere that doesn't say them to a phone yet.
+    public var projects: [Group]?
+    public init(isOn: Bool, groups: [Group], projects: [Group]? = nil) {
         self.isOn = isOn
         self.groups = groups
+        self.projects = projects
     }
 
+    /// Outside projects.
     public var count: Int { groups.reduce(0) { $0 + $1.notes.count } }
 }
 
@@ -47,8 +51,11 @@ nonisolated public struct RemoteNote: Codable, Equatable, Sendable, Identifiable
     public var by: String
     /// Nil: it was changed outside Aere, or nothing is known.
     public var changed: Date?
+    /// The person's own rule: agents don't change it.
+    public var isRule: Bool?
     public var id: String { file }
-    public init(file: String, name: String, line: String, by: String, changed: Date? = nil) {
+    public init(file: String, name: String, line: String, by: String, changed: Date? = nil, isRule: Bool? = nil) {
+        self.isRule = isRule
         self.file = file
         self.name = name
         self.line = line

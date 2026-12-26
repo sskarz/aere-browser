@@ -119,10 +119,13 @@ struct StageLayout: Equatable {
     var hasNote = false
     /// The one of two pages that the person is in: the bar is over that.
     var focus: CGRect?
+    /// No page is open: its card has a field, and room for that.
+    var isBlank = false
     /// A page is read aloud: the address and the Spaces have the row for it above them.
     var isListening = false
 
-    static let bar: CGFloat = 52, tabsBar: CGFloat = 56, tray: CGFloat = 58, gap: CGFloat = 14, listen: CGFloat = 46
+    /// `gap`: from every card to the edge of the screen.
+    static let bar: CGFloat = 52, tabsBar: CGFloat = 56, tray: CGFloat = 60, gap: CGFloat = 16, listen: CGFloat = 46
     var address: CGFloat { Self.bar + (isListening ? Self.listen : 0) }
     private var spaces: CGFloat { Self.tabsBar + (isListening ? Self.listen : 0) }
 
@@ -160,23 +163,26 @@ struct StageLayout: Equatable {
 
     /// The page lifted, over tabs that are `tabs` high: it has what they leave.
     func card(over tabs: CGFloat) -> CGRect {
-        if isLow { return CGRect(x: self.tabs.x + self.tabs.width + 6, y: 16, width: size.width - self.tabs.width - clearLeft - clearRight - 20, height: size.height - 16 - low - 8) }
-        let top = max(Self.gap, safe.top), least: CGFloat = 150
-        let room = size.height - top - foot - trayRoom - 18
+        if isLow { return CGRect(x: self.tabs.x + self.tabs.width + 6, y: 16, width: size.width - self.tabs.width - clearLeft - clearRight - 6 - Self.gap, height: size.height - 16 - low - 8) }
+        // (A closed iPhone Duo has few rows as it is: there the page gives way.)
+        let top = max(Self.gap, safe.top), least: CGFloat = size.height < 800 && !isBlank ? 116 : 150
+        let room = size.height - top - foot - trayRoom - 16
         return CGRect(x: Self.gap, y: top, width: size.width - 2 * Self.gap, height: max(least, room - tabs))
     }
 
     func list(under card: CGRect) -> CGRect {
         let end = size.height - foot - trayRoom - 4
-        let top = side > 0 ? sideTop : isLow ? 8 : card.maxY + 8
+        let top = side > 0 ? sideTop : isLow ? 8 : card.maxY + 6
         return CGRect(x: tabs.x, y: top, width: tabs.width, height: max(40, (side > 0 ? size.height - low - 48 - 12 - trayRoom : end) - top))
     }
+    /// What a list keeps clear around its rows. More where the page is: its edge isn't to touch them.
+    var listEdges: EdgeInsets { EdgeInsets(top: side > 0 || isLow ? 8 : 14, leading: Self.gap, bottom: 14, trailing: side > 0 ? 22 : Self.gap) }
     /// Beside the page the list starts at the top, unless the clock is there.
     private var sideTop: CGFloat { safe.top > 30 ? sideClock : 12 }
     var sideClock: CGFloat = 12
 
     var trayPlace: CGRect {
-        CGRect(x: tabs.x + 12, y: (side > 0 ? size.height - low - 48 - 12 : size.height - foot) - Self.tray, width: tabs.width - 24, height: Self.tray)
+        CGRect(x: tabs.x + Self.gap, y: (side > 0 ? size.height - low - 48 - 12 : size.height - foot) - Self.tray, width: tabs.width - Self.gap - listEdges.trailing, height: Self.tray)
     }
 
     /// The Spaces under a list that stands beside the page.
@@ -201,24 +207,24 @@ struct StageLayout: Equatable {
             return CGRect(x: pane.x + (pane.width - width) / 2, y: size.height - bottom - height, width: width, height: height)
         }
         switch kind {
-        case .address, .fold: return middle(min(pane.width - 28, 460), address, low)
+        case .address, .fold: return middle(min(pane.width - 2 * Self.gap, 460), address, low)
         case .hide: return middle(268, Self.bar, low)
-        case .ask: return middle(min(pane.width - 28, 440), min(ask, mostAsk), max(low, keyboard + 8))
-        case .mark: return middle(min(pane.width - 28, 390), min(mark, mostAsk), max(low, keyboard + 8))
+        case .ask: return middle(min(pane.width - 2 * Self.gap, 440), min(ask, mostAsk), max(low, keyboard + 8))
+        case .mark: return middle(min(pane.width - 2 * Self.gap, 390), min(mark, mostAsk), max(low, keyboard + 8))
         case .name: return middle(min(max(name + 32, 96), pane.width - 60), 34, max(8, low - 6))
         case .tabs:
             let x = tabs.x + Self.gap, width = tabs.width - 2 * Self.gap
             return CGRect(x: x, y: size.height - low - spaces, width: width, height: spaces)
         case .search:
             let bottom = max(low, keyboard + 8)
-            return middle(min(pane.width - 16, 620), min(search, size.height - bottom - searchTop), bottom)
+            return middle(min(pane.width - 2 * Self.gap, 620), min(search, size.height - bottom - searchTop), bottom)
         case .space:
             let bottom = max(low, keyboard + 8)
-            return middle(min(pane.width - 28, 460), min(edit, size.height - bottom - searchTop), bottom)
+            return middle(min(pane.width - 2 * Self.gap, 460), min(edit, size.height - bottom - searchTop), bottom)
         case .menu:
-            let width = min(pane.width - 28, 300)
+            let width = min(pane.width - 2 * Self.gap, 300)
             let height = min(menu, mostMenu)
-            return CGRect(x: pane.x + pane.width - width - 14, y: size.height - low - height, width: width, height: height)
+            return CGRect(x: pane.x + pane.width - width - Self.gap, y: size.height - low - height, width: width, height: height)
         }
     }
 
@@ -271,7 +277,9 @@ struct BrowserStageView: View {
             if !Task.isCancelled { withAnimation(.easeInOut(duration: 0.2)) { hidesClock = hides } }
         }
         .onChange(of: model.isLifted, initial: true) { old, isLifted in
-            if isLifted, stage.lift < 0.02 { stage.rise() }
+            // (Back from a new tab that led nowhere, the list is as it was left.)
+            let isBack = model.takeReturn()
+            if isLifted, stage.lift < 0.02, !isBack { stage.rise() }
             settle(isLifted)
         }
         .onChange(of: model.sidebar.current, initial: true) { follow() }
@@ -330,6 +338,7 @@ struct BrowserStageView: View {
                                  hasTray: !model.sidebar.favorites(of: model.sidebar.space.profile).isEmpty)
         // An open iPhone Duo that stands upright has its clock in a corner: at the page's side the list starts at the top.
         layout.hasNote = model.note != nil
+        layout.isBlank = model.page == nil
         layout.isListening = model.listener.tab != nil
         layout.camera = camera?.isLeading == true ? camera?.size.width ?? 0 : 0
         layout.sideClock = corner.map { $0.isLeading ? $0.size.height : 12 } ?? all.top
@@ -340,6 +349,8 @@ struct BrowserStageView: View {
 extension EnvironmentValues {
     /// What the phone is, light or dark, where a Space may be the other one.
     @Entry var phoneScheme = ColorScheme.light
+    /// Where the search begins that a new tab has over it, from the top of the screen.
+    @Entry var searchEdge: CGFloat?
 }
 
 extension BrowserModel {
@@ -387,7 +398,7 @@ private struct StageParts: View {
             SpaceGround()
             // Between the parts of the tabs, and around them.
             Color.clear.contentShape(.rect).frame(width: list.width).offset(x: list.minX).allowsHitTesting(hasTabs).gesture(swipe)
-            SpaceLists(width: list.width, clip: list.height)
+            SpaceLists(width: list.width, clip: list.height, edges: place.listEdges)
                 .frame(width: list.width, height: list.height)
                 .mask(alignment: .top) {
                     // (On a phone on its side it is seen beside the search, and ends softly there.)
@@ -426,6 +437,8 @@ private struct StageParts: View {
                     .gesture(swipe)
                     .transition(.opacity)
             }
+            // A new tab beside them: the page is its own, and the tabs aren't in use.
+            Veil(isOn: model.isNewTab && isBeside) {}.allowsHitTesting(false).accessibilityHidden(true)
             ZStack(alignment: .topLeading) {
                 ForEach(places(card)) { place in
                     PageCard(layout: layout, place: place, lift: lift, isBeside: isBeside, hasTabsBeside: room > 0, drag: pull, edge: edge, foldDrag: foldPull)
@@ -435,12 +448,15 @@ private struct StageParts: View {
                 if model.canPair { HalfDrop(middle: (now.left.maxX + now.right.minX) / 2 - card.minX, model: model, stage: stage).frame(width: card.width, height: card.height).offset(x: card.minX, y: card.minY) }
                 HalfMark(frame: stage.half.map { onLeft in onLeft ? now.left : now.right })
                 if let pair = model.pair, layout.side > 0 || layout.bend == nil { Cut(x: (halves.left.maxX + halves.right.minX) / 2, height: layout.size.height, cut: pair.cut, drag: resize).opacity(1 - min(1, lift * 3)).allowsHitTesting(lift < 0.02).accessibilityHidden(model.isLifted).transition(.opacity) }
+                NewTabPage(isOn: model.isNewTab && model.base != nil, top: layout.safe.top, frame: card, lift: lift, isBeside: isBeside)
             }
+            .environment(\.searchEdge, model.isNewTab ? bar.minY : nil)
             .frame(width: layout.size.width, height: layout.size.height, alignment: .topLeading)
             .accessibilityHidden(isCovered)
-            // (The Space's new color is seen as it is.)
-            Veil(isOn: isCovered && model.screen != .space) { model.leaveSearch() }
-            Veil(isOn: model.screen == .space, dark: 0) { model.leaveSearch() }
+            // (The Space's new color is seen as it is, and a new tab is a page of its own.)
+            let isClear = model.screen == .space || model.isNewTab
+            Veil(isOn: isCovered && !isClear) { model.leaveSearch() }
+            Veil(isOn: isClear, dark: 0) { model.leaveSearch() }
             // (Over the tray too, where that is above the bar. A search from the tabs covers it.)
             Notes(bottom: layout.size.height - bar.minY + 12 + (kind == .tabs && layout.hasTray && !layout.isLow ? StageLayout.tray + 14 : 0), bar: bar, size: layout.size)
             TheBar(layout: layout, kind: kind, frame: bar)
@@ -527,7 +543,7 @@ private struct StageParts: View {
         guard model.sheet == nil, model.firstRun?.run == nil else { return nil }
         let space = model.sidebar.space.look.isDark(phone == .dark)
         // (Under a link from a pinned tab it is that tab's page.)
-        let page = model.base.flatMap { model.pages[$0] }, isEmpty = page == nil || page?.problem != nil || page?.reader != nil, isOnSpace = (side > 0 ? corner?.isLeading == true : stage.lift > 0.5) || page?.pulling.isUnderClock == true
+        let page = model.base.flatMap { model.pages[$0] }, isEmpty = page == nil || model.isNewTab || page?.problem != nil || page?.reader != nil, isOnSpace = (side > 0 ? corner?.isLeading == true : stage.lift > 0.5) || page?.pulling.isUnderClock == true
         // What stands there instead of a page is on the phone's own paper.
         if isEmpty, !isOnSpace { return nil }
         let isDark = isOnSpace ? space : page?.clockGround(inCorner: corner != nil).isDark ?? space
@@ -755,7 +771,7 @@ private struct Notes: View {
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     var body: some View {
-        let width = max(bar.width, min(size.width - 28, 330)), x = width > bar.width ? min(max(14, bar.midX - width / 2), size.width - width - 14) : bar.minX
+        let width = max(bar.width, min(size.width - 2 * StageLayout.gap, 330)), x = width > bar.width ? min(max(StageLayout.gap, bar.midX - width / 2), size.width - width - StageLayout.gap) : bar.minX
         ZStack(alignment: .bottom) {
             if let note = model.note { NoteView(note: note).id(note.id).transition(isCalm ? .opacity : .opacity.combined(with: .offset(y: 26))) }
         }
@@ -774,10 +790,10 @@ private struct Lesson: View {
     @Environment(BrowserStage.self) private var stage
 
     var body: some View {
-        let x = layout.side + 14, width = min(440, layout.size.width - layout.side - 28), top = layout.safe.top + 4
+        let room = layout.size.width - layout.side - 2 * StageLayout.gap, x = layout.side + StageLayout.gap, width = min(440, room), top = layout.safe.top + 4
         ZStack(alignment: .topLeading) {
             if let move = model.coach.move, !model.coach.isDone, model.sheet == nil, model.screen != .search, model.screen != .menu, model.screen != .space, let way = way(move.id) { DrawnFinger(from: way.from, to: way.to).id(move.id).transition(.opacity) }
-            CoachCard(coach: model.coach).frame(width: width).offset(x: x + (layout.size.width - layout.side - 28 - width) / 2, y: top)
+            CoachCard(coach: model.coach).frame(width: width).offset(x: x + (room - width) / 2, y: top)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .animation(.easeOut(duration: 0.2), value: model.coach.isDone)
@@ -795,8 +811,8 @@ private struct Lesson: View {
             if let row = today.first(where: { $0.kind == .tab && $0.id != shown && stage.rows[$0.id] != nil }).flatMap({ stage.rows[$0.id] }) { return (CGPoint(x: row.minX + 110, y: row.midY), nil) }
             guard layout.hasTray else { return nil }
             // (The tray's first icon: `Tray` gives each the same width.)
-            let each = max(39, (layout.trayPlace.width - 10) / CGFloat(max(1, sidebar.favorites(of: sidebar.space.profile).count)))
-            return (CGPoint(x: layout.trayPlace.minX + 5 + each / 2, y: layout.trayPlace.midY), nil)
+            let each = Tray.each(width: layout.trayPlace.width, count: sidebar.favorites(of: sidebar.space.profile).count)
+            return (CGPoint(x: layout.trayPlace.minX + each / 2, y: layout.trayPlace.midY), nil)
         case "pull":
             return (CGPoint(x: bar.midX, y: bar.midY), CGPoint(x: bar.midX, y: bar.midY - 214))
         case "away", "beside":
@@ -880,14 +896,14 @@ private struct PageCard: View {
             }
             // Between the tabs and the page. Without the tabs it goes with the address while the person reads.
             if page != nil, hasTabsBeside, place.isLeft {
-                let isThere = isBeside || place.isHalf || page?.isReading != true || page?.problem != nil
+                let isThere = isBeside || place.isHalf || page?.isReading != true || page?.problem != nil, isInUse = isThere && !model.isNewTab
                 Grip(way: .init(width: isBeside ? -1 : 1, height: 0)).modifier(Handle()).frame(width: 16, height: 52)
                     .onTapGesture { model.pressTabs() }
                     .gesture(edge)
                     .position(x: Self.grip(isBeside: isBeside) + (isBeside || place.isHalf ? 0 : layout.safe.leading) - (isThere ? 0 : 24), y: frame.height / 2)
-                    .opacity(isThere ? 1 : 0)
-                    .allowsHitTesting(isThere)
-                    .animation(.easeOut(duration: 0.2), value: isThere)
+                    .opacity(isInUse ? 1 : 0)
+                    .allowsHitTesting(isInUse)
+                    .animation(.easeOut(duration: 0.2), value: isInUse)
             }
         }
         .frame(width: frame.width, height: frame.height)
@@ -899,6 +915,32 @@ private struct PageCard: View {
         var half = layout
         if place.isLeft { half.safe.trailing = 0 } else { half.safe.leading = 0 }
         return half
+    }
+}
+
+/// A new tab is blank until it leads somewhere. It lies over the page before, which goes on under it and is there again when nothing was written.
+private struct NewTabPage: View {
+    let isOn: Bool
+    let top: CGFloat
+    let frame: CGRect
+    let lift: Double
+    let isBeside: Bool
+    @Environment(\.phoneScheme) private var phone
+
+    var body: some View {
+        let round = 16 * min(1, max(0, lift * 3)), left: CGFloat = isBeside ? 15 : round
+        let shape = UnevenRoundedRectangle(topLeadingRadius: left, bottomLeadingRadius: left, bottomTrailingRadius: round, topTrailingRadius: round, style: .continuous)
+        ZStack {
+            if isOn {
+                StartPage(top: top, hasField: false).environment(\.colorScheme, phone)
+                    .clipShape(shape)
+                    .overlay { shape.stroke(Color.ink, lineWidth: Ink.line).padding(-Ink.line / 2).opacity(isBeside ? 1 : min(1, lift * 3)) }
+                    .transition(.opacity)
+            }
+        }
+        .animation(.easeOut(duration: 0.18), value: isOn)
+        .frame(width: frame.width, height: frame.height)
+        .offset(x: frame.minX, y: frame.minY)
     }
 }
 

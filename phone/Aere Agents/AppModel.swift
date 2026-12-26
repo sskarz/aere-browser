@@ -25,27 +25,31 @@ enum Page: Hashable {
     case chat(mac: UUID, project: UUID, UUID)
     /// Of every agent, beginning with that Mac's.
     case usage(mac: UUID)
+    /// What the agents on all Macs made, beginning with that one's.
+    case artifacts(mac: UUID)
     /// `mac`: where it was asked for. Another one can be picked.
     case newProject(mac: UUID)
     /// What its new chats start with, and the models it uses.
     case projectSettings(mac: UUID, UUID)
-    /// Something an agent made in that chat.
+    /// Something an agent made in that chat. `chat`: or the project itself, whose list it was opened from (`isFromList`).
     case artifact(mac: UUID, project: UUID, chat: UUID, UUID)
 
     var mac: UUID {
         switch self {
-        case .project(let mac, _), .threads(let mac, _), .newThread(let mac, _), .chat(let mac, _, _), .usage(let mac), .newProject(let mac), .projectSettings(let mac, _), .artifact(let mac, _, _, _): mac
+        case .project(let mac, _), .threads(let mac, _), .newThread(let mac, _), .chat(let mac, _, _), .usage(let mac), .artifacts(let mac), .newProject(let mac), .projectSettings(let mac, _), .artifact(let mac, _, _, _): mac
         }
     }
 
     var project: UUID {
         switch self {
         case .project(_, let project), .threads(_, let project), .newThread(_, let project), .chat(_, let project, _), .projectSettings(_, let project), .artifact(_, let project, _, _): project
-        case .usage, .newProject: RemoteWire.noProject
+        case .usage, .artifacts, .newProject: RemoteWire.noProject
         }
     }
 
     var isThreads: Bool { if case .threads = self { true } else { false } }
+    /// Its list can be searched (`AppModel.searchesPage`).
+    var hasSearch: Bool { switch self { case .threads, .artifacts: true; default: false } }
 }
 
 /// What an agent asks, over whatever page the person is on.
@@ -59,6 +63,8 @@ struct Asking: Hashable {
 
 enum Sheet: Identifiable, Hashable {
     case setUp, macs
+    /// What a project's chats remember, and a folder more for it.
+    case memory(mac: UUID, project: UUID), folder(mac: UUID, project: UUID)
     var id: Self { self }
 }
 
@@ -142,7 +148,7 @@ final class AppModel {
         get { paths[tab] ?? [] }
         set { paths[tab] = newValue }
     }
-    /// An open iPhone Duo: the sidebar and a project's threads have room beside the page.
+    /// An open iPhone Duo on its side: the sidebar and a project's threads have room beside the page.
     var isWide = false
     /// The sidebar beside the page, where there is room for both.
     private(set) var keepsSide = UserDefaults.standard.object(forKey: AppModel.sideKey) as? Bool ?? true
@@ -160,15 +166,17 @@ final class AppModel {
         set { if newValue != setupNow, !isWriting || (newValue != nil && newValue != .commands) { Keyboard.putAway() }; setupNow = newValue }
     }
     private var setupNow: Setup?
-    /// The threads on screen are searched.
-    var searchesThreads: Bool {
-        get { searchesThreadsNow }
-        set { if searchesThreadsNow, !newValue { Keyboard.putAway() }; searchesThreadsNow = newValue }
+    /// The threads or artifacts on screen are searched.
+    var searchesPage: Bool {
+        get { searchesPageNow }
+        set { if searchesPageNow, !newValue { Keyboard.putAway() }; searchesPageNow = newValue }
     }
-    private var searchesThreadsNow = false
+    private var searchesPageNow = false
     var sheet: Sheet?
     /// What an artifact on screen can be shared as.
     var shares: [Page: [HoldAct]] = [:]
+    /// And its versions.
+    var versions: [Page: ArtifactVersions] = [:]
     var asking: Asking? {
         get { askingNow }
         set { if newValue != askingNow { Keyboard.putAway(); held = nil }; askingNow = newValue }
@@ -729,6 +737,7 @@ final class AppModel {
             sheet = .macs
         case "next": if let chat = link.plainChats?.first, let to = addressees(on: link).last { hand(chat.id, to: to); show([.chat(mac: link.id, project: RemoteWire.noProject, chat.id)]) }
         case "newProject": tab = .projects; newProject()
+        case "artifacts": showArtifacts()
         case "artifact":
             for chat in link.plainChats ?? [] {
                 let page = Page.chat(mac: link.id, project: RemoteWire.noProject, chat.id)
@@ -751,7 +760,7 @@ final class AppModel {
         tab = .chats
         isSideOut = false
         setup = nil
-        searchesThreads = false
+        searchesPage = false
     }
 
     /// From anywhere: in the tab where such pages are, with nothing behind them but its first page.
@@ -764,7 +773,7 @@ final class AppModel {
         stopWriting()
         isSideOut = false
         setup = nil
-        searchesThreads = false
+        searchesPage = false
     }
 
     /// The one that is on screen goes back to its first page.
@@ -775,7 +784,7 @@ final class AppModel {
         stopWriting()
         isSideOut = false
         setup = nil
-        searchesThreads = false
+        searchesPage = false
     }
 
     /// Its first page.
@@ -796,6 +805,13 @@ final class AppModel {
         paths = paths.mapValues { path in path.firstIndex(where: isIts).map { Array(path[..<$0]) } ?? path }
     }
 
+    /// The page of one that is deleted goes. What was opened after it stays closed.
+    func leave(artifact: UUID) {
+        func isIts(_ page: Page) -> Bool { if case .artifact(_, _, _, artifact) = page { true } else { false } }
+        guard paths.values.contains(where: { $0.contains(where: isIts) }) else { return }
+        paths = paths.mapValues { path in path.firstIndex(where: isIts).map { Array(path[..<$0]) } ?? path }
+    }
+
     /// The pages of one that isn't in the list any more.
     func leave(project: UUID) {
         func isIts(_ page: Page) -> Bool { page.project == project }
@@ -806,7 +822,7 @@ final class AppModel {
     func goBack() {
         setup = nil
         // Back at the threads their search is as it was left.
-        if !path.isEmpty, path.removeLast().isThreads { searchesThreads = false }
+        if !path.isEmpty, path.removeLast().hasSearch { searchesPage = false }
     }
 
     func toggleSide() {
@@ -841,7 +857,7 @@ final class AppModel {
         // With the project its threads go too.
         paths[tab] = pages
         // (Swiped back.)
-        if tab == self.tab, !pages.contains(where: \.isThreads) { searchesThreads = false }
+        if tab == self.tab, !pages.contains(where: \.hasSearch) { searchesPage = false }
     }
 
     /// `pages`: those after the threads themselves.
@@ -854,7 +870,7 @@ final class AppModel {
     func closePanel() {
         setup = nil
         if let at = threadsAt(in: tab) { path = Array(path[..<at]) }
-        searchesThreads = false
+        searchesPage = false
     }
 
     /// Those of the project on screen.

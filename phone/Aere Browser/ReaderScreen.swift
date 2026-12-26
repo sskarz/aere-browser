@@ -126,7 +126,7 @@ struct ListenRow: View {
         }
         .padding(.horizontal, 4)
         .overlay(alignment: .bottom) {
-            Line().stroke(Color.line, style: .init(lineWidth: 2, lineCap: .round, dash: [0.1, 5])).frame(height: 2).padding(.horizontal, 14).accessibilityHidden(true)
+            Line().stroke(Color.ink.opacity(0.28), style: .init(lineWidth: 2, lineCap: .round, dash: [0.1, 5])).frame(height: 2).padding(.horizontal, 14).accessibilityHidden(true)
         }
     }
 

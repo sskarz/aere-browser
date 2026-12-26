@@ -102,7 +102,7 @@ Agents run on the Mac, so a chat started on the phone has both parts already. Fr
 
 - `RemoteRequest.notes(true)` asks for the list, and the Mac sends it again after each change (`RemoteHostConnection.sayNotes`). A note's text comes when it is
   opened (`.note`). `.changeNote` is a press like any other: it has an id and is done once.
-- `RemoteHostNotes` lets a phone at the notes of the profiles that are there, never at a project's or the index, with the store's own limits. What a phone writes is signed
+- `RemoteHostNotes` lets a phone at the notes of the profiles and the open projects that are there (`RemoteNotes.projects`, shown as Memory in a project's Settings), never at the index, with the store's own limits. What a phone writes is signed
   as the person's.
 - A note is saved on the way out of its page. Until that Mac has it it stands on top of the list, and it stays there with the reason if it didn't get there, as long as the app runs
   (`PhoneLink.unsavedNotes`). When the app goes while one is open, a changed one is saved and a new one is kept for the next + (`KeptNote`).

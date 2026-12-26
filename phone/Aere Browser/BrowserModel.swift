@@ -53,7 +53,8 @@ final class BrowserModel {
             // The keyboard goes at once, in one movement: the field is still there while the search fades, and would hold it until then.
             // (Not in `willSet`: SwiftUI draws while the keyboard is let go, and would never hear that this is another screen.)
             if oldValue == .space, screen != .space { keepSpaceName() }
-            if oldValue == .search && screen != .search || oldValue == .space && screen != .space { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+            // (From a new Space's name to its first address it stays.)
+            if oldValue == .search && screen != .search || oldValue == .space && screen != .space && screen != .search { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
         }
     }
     /// What the search or the menu is over, and goes back to.
@@ -170,7 +171,9 @@ final class BrowserModel {
     /// The tabs are all there is on screen.
     var isOnTabs: Bool { screen == .tabs && !isWide }
     /// The page is a small card, with the tabs below it: also while something is searched from there.
-    var isLifted: Bool { !isWide && under == .tabs }
+    var isLifted: Bool { !isWide && under == .tabs && !isNewTab }
+    /// The person says where a tab leads that isn't there yet: it is a blank page of its own.
+    var isNewTab: Bool { screen == .search && searchesIn == nil }
     /// iOS's box for Find in Page is there: it goes from side to side at the bottom, also under the tabs beside the page.
     var isFinding: Bool { onScreen.contains { pages[$0]?.isFinding == true } }
     /// What the button for them does.
@@ -506,7 +509,21 @@ final class BrowserModel {
     }
 
     /// Back to what the search, or the menu, was over.
-    func leaveSearch() { screen = page == nil ? .tabs : under }
+    func leaveSearch() {
+        let isBack = isNewTab
+        screen = page == nil ? .tabs : under
+        returns = isBack && isLifted
+    }
+
+    /// The tabs are there again after a new tab that led nowhere.
+    @ObservationIgnored private var returns = false
+    func takeReturn() -> Bool {
+        defer { returns = false }
+        return returns
+    }
+
+    /// The Space is as it should be. In a new one the address comes next: there is nothing else in it.
+    func finishSpace() { if isNewSpace, page == nil { newTab() } else { leaveSearch() } }
 
     /// Reads the page aloud, or ends that.
     func listen() {

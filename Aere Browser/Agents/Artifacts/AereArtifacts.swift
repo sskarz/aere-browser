@@ -253,7 +253,7 @@ enum AereArtifacts {
 
     /// Saves a new artifact as version 1.
     static func create(title: String, kind: ArtifactKind, summary: String, payload: ArtifactPayload,
-                       by maker: ArtifactMaker) async throws -> AereArtifact {
+                       by maker: ArtifactMaker, id: UUID = UUID()) async throws -> AereArtifact {
         try ArtifactFiles.check(payload)
         await waitUntilLoaded()
         let scope = scopeKey(maker.projectID, maker.profileID)
@@ -281,12 +281,11 @@ enum AereArtifacts {
         let number = lastNumber(projectID: maker.projectID, profileID: maker.profileID) + 1
         setLastNumber(number, scope: scope)
         let now = Date()
-        var artifact = AereArtifact(id: UUID(), profileID: maker.profileID, projectID: maker.projectID, chatKey: maker.chatKey,
+        var artifact = AereArtifact(id: id, profileID: maker.profileID, projectID: maker.projectID, chatKey: maker.chatKey,
                                     number: number, title: cleanTitle(title), kind: kind,
                                     summary: clip(summary, ArtifactLimits.summaryCharacters), madeBy: maker.label,
                                     madeByAgent: maker.agent, at: now)
         let storage = storage
-        let id = artifact.id
         setToRemove(id, true)  // until it has its row: should Aere quit now, the files go at the next launch
         let hash: String
         do {

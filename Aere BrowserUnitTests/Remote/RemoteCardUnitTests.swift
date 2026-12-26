@@ -43,11 +43,14 @@ final class RemoteCardUnitTests: XCTestCase {
             XCTAssertEqual(try read(.artifact(ArtifactCard(state: state, artifact: artifact, title: "Plan", kind: .page, version: 2, by: "t3", note: "Shorter", isFromThread: true))),
                            .artifact(.init(state: state.rawValue, artifact: artifact, title: "Plan", kind: "page", version: 2, by: "t3", note: "Shorter", isFromThread: true)))
         }
+        XCTAssertEqual(try read(.asked(thread: thread, name: "t3 \u{00B7} Photos", text: "Make them small")), .wrote(thread: thread, name: "t3 \u{00B7} Photos", text: "Make them small"))
+        XCTAssertEqual(try read(.forwarded(thread: thread, name: "t3 \u{00B7} Photos")), .wrote(thread: thread, name: "t3 \u{00B7} Photos", text: nil))
+        let away = AwaySummary(parts: [.init(thread: thread, label: "t3", title: "Photos", phrase: "making the photos small", state: .finished), .init(thread: UUID(), label: "t4", title: "Text", state: .working)], away: "2 h")
+        XCTAssertEqual(try read(.away(away)), .away(away))
     }
 
     /// The entry's words stand in for these.
     func testACardAPhoneDoesNotKnowIsStillThere() throws {
-        XCTAssertEqual(try read(.forwarded(thread: thread, name: "t3")), .other)
         XCTAssertEqual(try read(.reportedBack(at: Date())), .other)
         XCTAssertEqual(try read(.projectServers(folder: "site", servers: [], answer: nil)), .other)
     }

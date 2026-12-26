@@ -60,9 +60,26 @@ extension PhoneLink {
     public var shownNotes: RemoteNotes? {
         notes.map { notes in
             var notes = notes
-            for index in notes.groups.indices { let owner = notes.groups[index].id; notes.groups[index].notes.removeAll { goingNotes.contains(PhoneNotePlace(owner: owner, file: $0.file)) } }
+            let going = goingNotes
+            func left(of groups: [RemoteNotes.Group]) -> [RemoteNotes.Group] {
+                groups.map { group in
+                    var group = group
+                    group.notes.removeAll { going.contains(PhoneNotePlace(owner: group.id, file: $0.file)) }
+                    return group
+                }
+            }
+            notes.groups = left(of: notes.groups)
+            notes.projects = notes.projects.map(left)
             return notes
         }
+    }
+
+    /// What a project's chats remember. Nil: that Mac hasn't said, or doesn't say it to a phone yet.
+    public func memory(of project: UUID) -> [RemoteNote]? { shownNotes?.projects?.first { $0.id == project }?.notes }
+
+    /// Those that aren't on that Mac: of a project, or (nil) of the chats outside projects.
+    public func unsavedNotes(of project: UUID?) -> [PhoneNoteDraft] {
+        unsavedNotes.filter { draft in project.map { draft.owner == $0 } ?? !projects.contains { $0.id == draft.owner } }
     }
 
     public func text(of file: String, owner: UUID) async -> PhoneNoteText {

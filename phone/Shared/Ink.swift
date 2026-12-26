@@ -87,11 +87,12 @@ enum Ink {
 
 /// The shadow of Aere's cards: small squares, as a stamp leaves them.
 struct CheckerPaper: View {
+    var color = Color.ink
     private static let tile = UIGraphicsImageRenderer(size: CGSize(width: 5, height: 5)).image { context in
         for place in [CGPoint.zero, CGPoint(x: 2.5, y: 2.5)] { context.fill(CGRect(origin: place, size: CGSize(width: 2.5, height: 2.5))) }
     }.withRenderingMode(.alwaysTemplate)
 
-    var body: some View { Image(uiImage: Self.tile).resizable(resizingMode: .tile).foregroundStyle(Color.ink).accessibilityHidden(true) }
+    var body: some View { Image(uiImage: Self.tile).resizable(resizingMode: .tile).foregroundStyle(color).accessibilityHidden(true) }
 }
 
 /// Behind whatever lies on the page: paper, its outline and its shadow.

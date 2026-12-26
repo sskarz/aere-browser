@@ -24,7 +24,7 @@ struct SearchFace: View {
     /// The first rows come one after the other, from the field up.
     @State private var hasCome = false
     @State private var rowsHeight: CGFloat = 0
-    @State private var fieldHeight: CGFloat = 60
+    @State private var fieldHeight: CGFloat = 68
     @FocusState private var isWriting: Bool
 
     /// Before what is written for a site. iOS doesn't say that ⌫ was pressed in an empty field: this one goes then.
@@ -74,20 +74,21 @@ struct SearchFace: View {
                 .keyboardType(.webSearch).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.go)
                 .focused($isWriting)
                 .onSubmit { Task { await go() } }
-                .frame(minHeight: 58)
+                .frame(minHeight: 50)
             if !written.isEmpty {
-                Button { text = site == nil ? "" : Self.mark } label: { PenMark(.close, side: 17).opacity(0.7).frame(width: 40, height: 52) }.buttonStyle(.press).accessibilityLabel("Clear").transition(isCalm ? .opacity : .scale(scale: 0.4).combined(with: .opacity))
+                Button { text = site == nil ? "" : Self.mark } label: { PenMark(.close, side: 17).opacity(0.7).frame(width: 40, height: 50) }.buttonStyle(.press).accessibilityLabel("Clear").transition(isCalm ? .opacity : .scale(scale: 0.4).combined(with: .opacity))
             } else if site == nil, model.searchesIn != nil, let url = model.page?.url {
                 Button("Edit") { text = url.absoluteString }.buttonStyle(.word).accessibilityLabel("Edit Address").transition(.opacity)
             }
         }
         .motion(value: written.isEmpty)
         .motion(value: site)
-        .padding(.leading, 16)
-        .padding(.trailing, 10)
-        .overlay(alignment: .top) {
-            Line().stroke(Color.line, style: .init(lineWidth: 2, lineCap: .round, dash: [0.1, 5])).frame(height: 2).padding(.horizontal, 14).opacity(rows.isEmpty ? 0 : 1).animation(.fade, value: rows.isEmpty).accessibilityHidden(true)
-        }
+        .padding(.leading, 13)
+        .padding(.trailing, 6)
+        .background { InkSurface(corner: 13, fill: .paper, shadow: 0) }
+        .padding(.horizontal, 10)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
     }
 
     /// "yt" and then a space. (Not what was pasted, or is changed further in.)
@@ -125,7 +126,9 @@ struct SearchFace: View {
         suggestions = start.isEmpty ? [] : suggestions.filter { $0.lowercased().hasPrefix(start) }
         let known = await model.browser.rows(for: text, suggestions: suggestions)
         guard !Task.isCancelled else { return }
-        withAnimation(hasCome ? Feel.quiet.moving(isCalm) : nil) { rows = known }
+        // (A new tab stays a blank page, not a list.)
+        let few = text.isEmpty && model.isNewTab ? Array(known.prefix(4)) : known
+        withAnimation(hasCome ? Feel.quiet.moving(isCalm) : nil) { rows = few }
         try? await Task.sleep(for: .milliseconds(120))
         guard !Task.isCancelled else { return }
         let new = await model.browser.suggest(for: text)

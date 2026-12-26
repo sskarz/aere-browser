@@ -35,14 +35,27 @@ struct BlocksView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
+}
 
-    /// Bold, italic, code and links inside a line. Only web and mail links stay links.
-    static func inline(_ text: String) -> AttributedString {
-        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
-        guard var line = try? AttributedString(markdown: text, options: options) else { return AttributedString(text) }
-        let closed = line.runs.filter { $0.link.map { !PhoneText.mayOpen($0) } ?? false }.map(\.range)
-        for range in closed { line[range].link = nil }
-        return line
+extension EnvironmentValues {
+    /// What an answer can name in this chat's project.
+    @Entry var refs = PhoneRefs(nil)
+}
+
+/// The threads and pull requests that a project's chats name can be pressed.
+struct KnowsRefs: ViewModifier {
+    let link: PhoneLink
+    let project: UUID
+    @Environment(AppModel.self) private var app
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.refs, PhoneRefs(link.project(project)))
+            .environment(\.openURL, OpenURLAction { url in
+                guard let thread = PhoneRefs.thread(in: url) else { return .systemAction }
+                app.openThread(thread, of: project, on: link.id)
+                return .handled
+            })
     }
 }
 
@@ -50,13 +63,21 @@ private struct BlockView: View {
     let block: PhoneBlock
     let showsAll: Bool
     var isHeld = false
+    @Environment(\.refs) private var refs
+
+    /// Bold, italic, code and links inside a line. Only web and mail links stay links, and those to what the project has.
+    private func inline(_ text: String) -> AttributedString {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
+        let line = (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+        return refs.linked(line, code: line.runs.filter { $0.inlinePresentationIntent?.contains(.code) == true }.map(\.range))
+    }
 
     var body: some View {
         switch block {
         case .heading(let level, let text):
-            Text(BlocksView.inline(text)).font(level <= 2 ? .title3.bold() : .headline).padding(.top, 3).accessibilityAddTraits(.isHeader)
+            Text(inline(text)).font(level <= 2 ? .title3.bold() : .headline).padding(.top, 3).accessibilityAddTraits(.isHeader)
         case .paragraph(let text):
-            Text(BlocksView.inline(text))
+            Text(inline(text))
         case .list(let items):
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
@@ -66,13 +87,13 @@ private struct BlockView: View {
                         } else {
                             Text(item.number ?? "\u{2022}").soft()
                         }
-                        Text(BlocksView.inline(item.text))
+                        Text(inline(item.text))
                     }
                     .padding(.leading, CGFloat(item.depth) * 18)
                 }
             }
         case .quote(let text):
-            Text(BlocksView.inline(text)).soft().padding(.leading, 12)
+            Text(inline(text)).soft().padding(.leading, 12)
                 .overlay(alignment: .leading) { Rectangle().fill(Color.line).frame(width: 3) }
         case .code(_, let text):
             if showsAll { CodeView(text: text) } else { CodeView(text: text, wraps: false, isHeld: isHeld, room: 32).overlay(alignment: .topTrailing) { CopyButton(text: text) } }
@@ -82,7 +103,7 @@ private struct BlockView: View {
                 ForEach(Array((rows.isEmpty ? [header.map { _ in "" }] : rows).enumerated()), id: \.offset) { _, row in
                     VStack(alignment: .leading, spacing: 3) {
                         ForEach(Array(zip(header, row).enumerated()), id: \.offset) { _, cell in
-                            Text("\(Text(BlocksView.inline(cell.0)).bold())  \(Text(BlocksView.inline(cell.1)))")
+                            Text("\(Text(inline(cell.0)).bold())  \(Text(inline(cell.1)))")
                         }
                     }
                     .padding(.leading, 12)
@@ -93,10 +114,10 @@ private struct BlockView: View {
         case .table(let header, let rows):
             ScrollView(.horizontal, showsIndicators: false) {
                 Grid(alignment: .topLeading, horizontalSpacing: 16, verticalSpacing: 7) {
-                    GridRow { ForEach(Array(header.enumerated()), id: \.offset) { Text(BlocksView.inline($0.element)).bold() } }
+                    GridRow { ForEach(Array(header.enumerated()), id: \.offset) { Text(inline($0.element)).bold() } }
                     Divider()
                     ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                        GridRow { ForEach(Array(row.enumerated()), id: \.offset) { Text(BlocksView.inline($0.element)).frame(maxWidth: 220, alignment: .leading) } }
+                        GridRow { ForEach(Array(row.enumerated()), id: \.offset) { Text(inline($0.element)).frame(maxWidth: 220, alignment: .leading) } }
                     }
                 }
                 .font(.subheadline)

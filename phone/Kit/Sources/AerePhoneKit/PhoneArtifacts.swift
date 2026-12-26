@@ -3,7 +3,8 @@
 //  AerePhoneKit
 //
 //  (iPhone, 2026-12-25) What the agents of one Mac made, as far as this phone shows it (docs/features/artifacts.md, "On the iPhone"). A card
-//  asks what it is, and the page that shows it asks for each file its view loads. Nothing is kept once nobody looks at the chat.
+//  asks what it is, and the page that shows it asks for each file its view loads. Nothing is kept once nobody looks at the chat. Of a project's list
+//  (`PhoneLink.artifacts(of:)`) those seen last stay, so that it is whole when the person comes back to it.
 //
 
 import AereAgentKit
@@ -19,6 +20,7 @@ public struct PhoneArtifactFile: Sendable {
 @MainActor @Observable
 public final class PhoneArtifact: Identifiable {
     public nonisolated let id: UUID
+    /// Or the project whose list has it.
     nonisolated let chat: UUID
     /// As that Mac last said. Nil: it hasn't yet.
     public private(set) var about: RemoteArtifact?
@@ -104,6 +106,9 @@ public final class PhoneArtifacts {
 
     private weak var link: PhoneLink?
     private var items: [UUID: [UUID: PhoneArtifact]] = [:]
+    /// Those of the lists, the one seen last at the end.
+    private var seen: [(id: UUID, project: UUID)] = []
+    static let mostSeen = 80
     private var files: [(key: Key, file: PhoneArtifactFile)] = []
     /// So that what is said comes through.
     private let lane = PhoneMedia.Lane(4)
@@ -115,10 +120,20 @@ public final class PhoneArtifacts {
     init(_ link: PhoneLink) { self.link = link }
 
     public func item(_ id: UUID, in chat: UUID) -> PhoneArtifact {
+        sees(id, in: chat)
         if let item = items[chat]?[id] { return item }
         let item = PhoneArtifact(id, in: chat, of: self)
         items[chat, default: [:]][id] = item
         return item
+    }
+
+    private func sees(_ id: UUID, in project: UUID) {
+        guard link?.artifacts(of: project).contains(where: { $0.id == id }) == true else { return }
+        seen.removeAll { $0.id == id && $0.project == project }
+        seen.append((id, project))
+        guard seen.count > Self.mostSeen else { return }
+        let old = seen.removeFirst()
+        items[old.project]?[old.id] = nil
     }
 
     /// What one that is shared is called.
@@ -131,6 +146,12 @@ public final class PhoneArtifacts {
 
     func changed(_ id: UUID) {
         for item in items.values.compactMap({ $0[id] }) { Task { await item.look() } }
+    }
+
+    /// A project's list is another one: what was seen of it is asked for again where it changed.
+    func changed(in project: UUID, from old: [RemoteArtifactItem], to new: [RemoteArtifactItem]) {
+        let had = Dictionary(old.map { ($0.id, $0) }) { $1 }, has = Dictionary(new.map { ($0.id, $0) }) { $1 }
+        for (id, item) in items[project] ?? [:] where had[id] != has[id] { Task { await item.look() } }
     }
 
     /// The line is back.
