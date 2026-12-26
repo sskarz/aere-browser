@@ -132,7 +132,7 @@ enum RemoteHostArtifacts {
         }
         switch edit {
         case .rename(let name):
-            let name = RemoteNames.oneLine(name, limit: ArtifactLimits.titleCharacters)
+            let name = AgentAttentionCaption.singleLine(name, limit: ArtifactLimits.titleCharacters)
             guard !name.isEmpty else { return "It needs a name." }
             if name != artifact.title { AereArtifacts.rename(id, to: name) }
         case .delete: AereArtifacts.delete(id)
