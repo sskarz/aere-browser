@@ -730,7 +730,7 @@ final class AgentPaneView: ScribbleDrawnView {
         setTitleSize(isInTab ? 19 : 16.5)
         if !usageButton.isHidden {
             // (In a narrow pane the ring goes without its number before the name is cut much.)
-            usageButton.isCompact = end - 10 - usageButton.preferredWidth - 16 - titleX < min(nameView.naturalWidth, 170)
+            usageButton.isCompact = end - 10 - usageButton.preferredWidth - 16 - titleX < max(20, min(nameView.naturalWidth, 170))
             let width = usageButton.isCompact ? AgentInkwellButton.compactWidth : usageButton.preferredWidth
             let x = end - (isInTab ? 10 : 4) - width
             // (2026-12-25) In a pane that a small window squeezes, first the ring and then the name leave: they lay on the logo.

@@ -3758,7 +3758,8 @@ final class AgentPaneController {
             guard let pane = view else { return }
             var anchor: NSView = pane.usageButton
             if isThreadPane, let bar = browser?.projectDeskStorage?.threadsPanel.threadBar.usageButton { anchor = bar }
-            else if pane.usageButton.isHidden, let header = browser?.projectDeskStorage?.header.usageButton, !header.isHidden { anchor = header }
+            else if pane.usageButton.isHidden, let header = browser?.projectDeskStorage?.header.usageButton,
+                    header.window != nil, !header.isHiddenOrHasHiddenAncestor { anchor = header }
             if openMenuName == "usage" { pane.closeMenu() }
             toggleUsageMenu(from: anchor)
         case .rename:
