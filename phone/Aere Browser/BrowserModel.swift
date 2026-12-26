@@ -21,9 +21,17 @@ final class BrowserModel {
 
     /// The search, the menu and what a Space looks like (`editing`) come up over one of the other two (`isLifted`).
     enum Screen: Equatable { case page, tabs, search, menu, space }
-    enum Sheet: String, Identifiable {
-        case settings, history, downloads, join, feed
-        var id: Self { self }
+    enum Sheet: Hashable, Identifiable {
+        case settings, join, feed, library(LibraryPlace)
+        /// From one place of the Library to another it is the same sheet.
+        var id: String {
+            switch self {
+            case .settings: "settings"
+            case .join: "join"
+            case .feed: "feed"
+            case .library: "library"
+            }
+        }
     }
 
     /// Said at the bottom of the page for a few seconds.
@@ -51,7 +59,14 @@ final class BrowserModel {
     /// What the search or the menu is over, and goes back to.
     private var under = Screen.page
     /// During a search only the list beside it opens Settings: the search is over then.
-    var sheet: Sheet? { didSet { if sheet == .settings, screen == .search || screen == .space { leaveSearch() } } }
+    var sheet: Sheet? {
+        didSet {
+            if sheet == .settings, screen == .search || screen == .space { leaveSearch() }
+            if case .library(let place) = sheet { library = place }
+        }
+    }
+    /// Where the Library was last. It opens there again.
+    private(set) var library = LibraryPlace.reading
     /// A file that arrived and is on screen.
     private(set) var file: UUID?
     /// A pinned tab, Favorite or folder, while the person is asked whether it may go from the Macs too.
@@ -815,7 +830,7 @@ final class BrowserModel {
         // (Unlocked, it comes up.)
         if isPrivateLocked, downloads.files.isPrivate(file.id) { return }
         // (The list that is open shows it.)
-        if sheet == .downloads, !downloads.files.isPrivate(file.id) { return announce("\(PhonePageRules.title(file.name)) is here") }
+        if sheet == .library(.downloads), !downloads.files.isPrivate(file.id) { return announce("\(PhonePageRules.title(file.name)) is here") }
         showWaitingFile()
         // It comes up by itself, as soon as nothing is in front.
         if isFree { dismissNote() } else {
@@ -863,7 +878,7 @@ final class BrowserModel {
 
     func showDownloads() {
         if screen == .search || screen == .menu || screen == .space { leaveSearch() }
-        sheet = .downloads
+        sheet = .library(.downloads)
     }
 
     /// Those that stopped by themselves.
@@ -1349,6 +1364,21 @@ final class BrowserModel {
     // MARK: For pictures
 
     #if DEBUG
+    private func showShelfDemo() {
+        let profile = sidebar.keptSpace.profile, day = 86_400.0, map = URL(string: "https://en.wikipedia.org/wiki/Cartography")!
+        browser.changeShelf { shelf in
+            for (index, page) in [("Paper", "Paper"), ("Kettle", "Kettle"), ("Sourdough", "Sourdough"), ("Teapot", "Teapot")].enumerated() {
+                shelf.readLater(URL(string: "https://en.wikipedia.org/wiki/\(page.0)"), title: page.1, profile: profile, now: Date() - Double(index) * day)
+            }
+            for page in shelf.pages(of: profile).suffix(2) { shelf.setRead(true, page.id) }
+            if case .success(let mark) = shelf.mark("the study and practice of making and using maps", before: "Cartography is ", after: "", on: map, title: "Cartography", profile: profile) { shelf.change(mark.id, note: "For the talk") }
+            _ = shelf.mark("Maps have been one of the most important human inventions", before: "", after: "", color: "pink", on: map, title: "Cartography", profile: profile)
+            let trip = NoteDocument(blocks: [.init(kind: .h1, runs: [.init(text: "Lisbon in March")]), .init(kind: .check, checked: true, runs: [.init(text: "Passport")]), .init(kind: .check, checked: true, runs: [.init(text: "Window seats")]), .init(kind: .check, runs: [.init(text: "Book the tram tour")]), .init(runs: [.init(text: "Ask Mara about the place with the tiles.")])])
+            let talk = NoteDocument(blocks: [.init(kind: .h1, runs: [.init(text: "Talk about maps")]), .init(runs: [.init(text: "Start with the one that is wrong on purpose.")]), .init(kind: .bullet, runs: [.init(text: "What you leave out")]), .init(kind: .bullet, runs: [.init(text: "Who it is for")])])
+            for note in [talk, trip] { shelf.write(note.encoded(), to: UUID(), profile: profile) }
+        }
+    }
+
     /// `-demo YES -page tabs`: straight to a screen, with a pretend iCloud.
     private func showDemo(_ name: String) async {
         _ = await browser.sync.look()
@@ -1379,8 +1409,9 @@ final class BrowserModel {
         case "feed": screen = .tabs; sheet = .feed
         case "search": screen = .search
         case "settings": screen = .tabs; sheet = .settings
-        case "history": screen = .tabs; sheet = .history
-        case "downloads": screen = .tabs; downloads.showDemo(); sheet = .downloads
+        case "history": screen = .tabs; sheet = .library(.history)
+        case "downloads": screen = .tabs; downloads.showDemo(); sheet = .library(.downloads)
+        case "reading", "marks", "notes": screen = .tabs; showShelfDemo(); sheet = .library(LibraryPlace(rawValue: name) ?? .reading)
         case "ask":
             screen = .page
             // (A page that is only on its way ends the questions about the last one.)

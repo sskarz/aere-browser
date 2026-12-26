@@ -15,6 +15,8 @@ enum SettingsPlace: Hashable {
     case history, websiteData, clearing, searchWords, flightPaths
     /// Nil: a new one.
     case searchWord(UUID?), flightPath(UUID?)
+    /// In the Library. (With the id it is going to have, where there is none yet.)
+    case note(UUID)
 
     var title: String {
         switch self {
@@ -25,6 +27,7 @@ enum SettingsPlace: Hashable {
         case .flightPaths: "Flight Paths"
         case .searchWord(let id): id == nil ? "New Site Search" : "Site Search"
         case .flightPath(let id): id == nil ? "New Flight Path" : "Flight Path"
+        case .note: "Notes"
         }
     }
 
@@ -37,8 +40,12 @@ enum SettingsPlace: Hashable {
         case .flightPaths: FlightPathsPage()
         case .searchWord(let id): SearchWordPage(id: id)
         case .flightPath(let id): FlightPathPage(id: id)
+        case .note(let id): NotePage(id: id).id(id)
         }
     }
+
+    /// What is written has the picture's room too, unless the picture stands beside it.
+    fileprivate var needsRoom: Bool { if case .note = self { true } else { false } }
 }
 
 // MARK: - The sheet
@@ -68,7 +75,7 @@ struct SettingsSheet<Beside: View, Root: View>: View {
     var body: some View {
         GeometryReader { screen in
             // (The keyboard takes from the height: the picture is what gives way.)
-            let isWide = screen.size.width >= 640, hasRoom = isWide || screen.size.height >= 480, layout = isWide ? AnyLayout(HStackLayout(alignment: .top, spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+            let isWide = screen.size.width >= 640, hasRoom = isWide || screen.size.height >= 480 && path.last?.needsRoom != true, layout = isWide ? AnyLayout(HStackLayout(alignment: .top, spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
             layout {
                 VStack(spacing: 0) {
                     heading

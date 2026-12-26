@@ -2,7 +2,7 @@
 //  DownloadsScreen.swift
 //  Aere Browser (iPhone)
 //
-//  The files that pages gave, by day, and those on their way. iOS shows a file, and saves or sends it on from there.
+//  In the Library: the files that pages gave, by day, and those on their way. iOS shows a file, and saves or sends it on from there.
 //
 
 import AereBrowserKit
@@ -10,11 +10,7 @@ import Foundation
 import QuickLook
 import SwiftUI
 
-struct DownloadsScreen: View {
-    var body: some View { SettingsSheet(title: "Downloads", scene: .files) {} root: { _ in DownloadsList() } }
-}
-
-private struct DownloadsList: View {
+struct DownloadsList: View {
     @Environment(BrowserModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @State private var shown: URL?

@@ -134,8 +134,7 @@ private struct BrowserView: View {
             Group {
                 switch sheet {
                 case .settings: BrowserSettings()
-                case .history: HistoryScreen()
-                case .downloads: DownloadsScreen()
+                case .library: LibraryScreen()
                 case .join: JoinScreen()
                 case .feed: FeedScreen()
                 }

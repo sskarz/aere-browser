@@ -211,8 +211,7 @@ struct SpacesRow: View {
         HStack(spacing: 0) {
             Menu {
                 Button("Settings", systemImage: "gearshape") { model.sheet = .settings }
-                Button("History", systemImage: "clock") { model.sheet = .history }
-                Button("Downloads", systemImage: "arrow.down.circle") { model.sheet = .downloads }
+                Button("Library", systemImage: "books.vertical") { model.sheet = .library(model.library) }
                 if model.sidebar.keptProfiles.count > 1 {
                     // (A profile is whose sign-ins it has.)
                     Menu("New Space", systemImage: "plus.square.on.square") { ForEach(model.sidebar.keptProfiles) { profile in Button("In \(profile.name)") { model.newSpace(profile: profile.id) } } }
@@ -488,6 +487,12 @@ private struct MenuFace: View {
                 }
                 row("Reload", .reload) { page.reload() }
                 if page.url != nil, page.problem == nil { row("Find in Page", .find) { model.screen = .page; page.find() } }
+                if page.canBeReadLater {
+                    let isListed = page.later != nil
+                    Button { act { page.readLater() } } label: { line(isListed ? "In Your Reading List" : "Read Later", .later).overlay(alignment: .trailing) { if isListed { PenMark(.check, side: 19).padding(.trailing, 12) } } }
+                        .buttonStyle(.pressRow)
+                        .accessibilityAddTraits(isListed ? .isSelected : [])
+                }
                 if page.problem == nil, page.hasArticle || page.reader != nil {
                     Button { act { if page.reader == nil { page.openReader() } else { page.closeReader() } } } label: { line("Reader", .reader).overlay(alignment: .trailing) { if page.reader != nil { PenMark(.check, side: 19).padding(.trailing, 12) } } }
                         .buttonStyle(.pressRow)

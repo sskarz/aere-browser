@@ -114,6 +114,27 @@ extension TabPage {
         return nil
     }
 
+    // MARK: Read later
+
+    var canBeReadLater: Bool { problem == nil && !isFile && marksOf != nil && PhonePageRules.isSite(site) }
+    /// It is in the Reading List, and not read yet.
+    var later: ShelfPage? { marksOf.flatMap { model?.browser.shelf.page(at: site, of: $0) }.flatMap { $0.read == nil ? $0 : nil } }
+
+    /// Into the list, or out of it again.
+    func readLater() {
+        guard canBeReadLater, let model, let profile = marksOf, let url = site else { return }
+        if let later { return model.removeFromShelf([later.id], saying: "Not in your Reading List any more") }
+        let title = web.title ?? "", now = Date()
+        model.browser.changeShelf { _ = $0.readLater(url, title: title, profile: profile, now: now) }
+        say("In your Reading List")
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        // (The Mac shows a few words of the page below its title.)
+        Task { [weak self] in
+            guard let words = await self?.run("return document.querySelector('meta[name=\"description\"],meta[property=\"og:description\"]')?.content ?? ''") as? String, !words.isEmpty, let model = self?.model, model.browser.shelf.page(at: url, of: profile)?.added == now else { return }
+            model.browser.changeShelf { _ = $0.readLater(url, title: title, excerpt: words, profile: profile, now: now) }
+        }
+    }
+
     // MARK: The card
 
     private func startMarking(_ id: UUID) {
@@ -179,10 +200,14 @@ extension BrowserModel {
     func removeFromShelf(_ ids: Set<UUID>, saying words: String) {
         let old = browser.shelf
         browser.changeShelf { $0.remove(ids) }
-        say(words, button: "Undo") { [weak self] in
-            self?.browser.changeShelf { $0.putBack(ids, from: old) }
-            self?.dismissNote()
-        }
+        say(words, button: "Undo") { [weak self] in self?.browser.changeShelf { $0.putBack(ids, from: old) } }
+    }
+
+    /// One of the Reading List. Opened, it counts as read.
+    func open(_ page: ShelfPage) {
+        sheet = nil
+        browser.changeShelf { $0.setRead(true, page.id) }
+        open(page.url)
     }
 
     /// The page of a highlight, at its words.

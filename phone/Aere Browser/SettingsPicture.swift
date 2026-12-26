@@ -36,14 +36,17 @@ enum SettingsScene: Hashable {
     case translate
     /// The mask, behind a lock or not.
     case lock(isOn: Bool)
+    /// The Library: pages lie down for later, the marker goes over lines, a list gets its ticks.
+    case read, marks, notes
 
     fileprivate var length: Double {
         switch self {
         case .paths, .translate: 3.2
         case .lock: 2.2
         case .sync, .history, .putAway, .smallVideo: 3.6
-        case .search, .look: 3.2
-        case .files: 3
+        case .search, .look, .marks: 3.2
+        case .files, .read: 3
+        case .notes: 3.4
         case .ads: 3.8
         case .cookies: 4
         case .sites: 3
@@ -219,6 +222,9 @@ private struct Moment: View {
         case .paths: pen.paths(t)
         case .translate: pen.translate(t)
         case let .lock(isOn): pen.lock(t, isOn: isOn)
+        case .read: pen.read(t)
+        case .marks: pen.marks(t)
+        case .notes: pen.notes(t)
         case let .sites(urls): pen.sites(t, count: min(5, urls.count))
         case let .clear(chosen, isSwept):
             var before = chosen
@@ -457,6 +463,61 @@ private extension SettingsPen {
         box(116, 96, 116, 38, .shade, corner: 8, line: 0)
         box(112, 92, 116, 38, .coral, corner: 8, line: 2.6)
         box(158, 106, 24, 7, .sheet, corner: 4)
+    }
+
+    /// Three pages lie down, and a ribbon falls into them.
+    func read(_ t: Double) {
+        for (index, color) in [Color.sky, .sun, .coral].enumerated() {
+            let come = landing(t, 0.06 + Double(index) * 0.13, 0.09)
+            at(92 + Double(index) * 52 + (1 - come) * 210, 76, turn: Double(index - 1) * 7 + (1 - come) * 30, opacity: come * 2) { pen in
+                pen.box(-20, -34, 46, 66, .shade, corner: 7, line: 0)
+                pen.box(-24, -38, 46, 66, .sheet, corner: 7, line: 2.4)
+                pen.box(-17, -31, 32, 20, color, corner: 4, line: 0)
+                for (line, width) in [32.0, 27, 30, 16].enumerated() { pen.rule(-17, -4 + Double(line) * 8, width, high: 4) }
+            }
+        }
+        at(248, mix(-30, 46, landing(t, 0.56, 0.09))) { pen in
+            let ribbon = PenDrawing.read("M-9 -24H9V20L0 11 -9 20Z")
+            pen.canvas.fill(ribbon, with: .color(.penRed))
+            pen.line(ribbon, .inkLine, 2.4)
+        }
+    }
+
+    /// The marker runs over three lines of a page, each in another color.
+    func marks(_ t: Double) {
+        box(75, 25, 200, 130, .shade, corner: 14, line: 0)
+        box(70, 20, 200, 130, .sheet, corner: 14, line: 2.6)
+        let lines: [(y: Double, width: Double, ink: Color, from: Double, to: Double)] = [(44, 168, .marker("yellow"), 0.1, 0.32), (66, 150, .marker("green"), 0.36, 0.56), (110, 96, .marker("blue"), 0.6, 0.74)]
+        for line in lines {
+            rule(84, line.y - 7, (line.width + 8) * eased(span(t, line.from, line.to)), line.ink, high: 18)
+            rule(88, line.y, line.width, .inkLine)
+        }
+        rule(88, 88, 162)
+        let now = lines.first { t < $0.to + 0.02 } ?? lines[2]
+        at(88 + (now.width + 4) * eased(span(t, now.from, now.to)), now.y + 4, turn: 28, opacity: 1 - span(t, 0.8, 0.9)) { pen in
+            pen.box(-7, -46, 14, 34, now.ink, corner: 3, line: 2.2)
+            let tip = PenDrawing.read("M-7 -12H7L3 -2H-3Z")
+            pen.canvas.fill(tip, with: .color(.sheet))
+            pen.line(tip, .inkLine, 2.2)
+        }
+    }
+
+    /// A list is written, and two of its lines are done.
+    func notes(_ t: Double) {
+        box(105, 21, 138, 130, .shade, corner: 8, line: 0)
+        box(100, 16, 138, 130, .sun, corner: 8, line: 2.6)
+        rule(114, 32, 70 * eased(span(t, 0.04, 0.16)), .inkLine, high: 7)
+        for (index, width) in [78.0, 60, 70].enumerated() {
+            let y = 54 + Double(index) * 24, start = 0.16 + Double(index) * 0.08
+            box(114, y, 15, 15, .sheet, corner: 4)
+            rule(138, y + 5, width * eased(span(t, start, start + 0.12)), .inkLine.opacity(0.34), high: 6)
+            guard index < 2 else { continue }
+            let done = span(t, 0.5 + Double(index) * 0.12, 0.58 + Double(index) * 0.12)
+            at(116, y + 7) { pen in
+                pen.line("M0 0C3 2 5 4 6.5 7 9 -2 13 -8 18 -12", .penRed, 3.2, amount: done)
+                pen.line("M21 1H\(22 + width)", .inkLine, 2.2, amount: done)
+            }
+        }
     }
 
     /// Time goes by, and the tabs go into the drawer one after the other. The one that is read stays.
