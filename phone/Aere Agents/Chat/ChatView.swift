@@ -315,7 +315,7 @@ private struct WriteBox: View {
                     .animation(.fade, value: canStop)
                 }
             }
-            .setupCard(asks, link: link, chat: chat)
+            .setupCard(asks, link: link, chat: chat, isBelowTitle: true)
             if !hasKeyboard { WhereLine(link: link, folder: folder, isOwnCopy: isOwnCopy == true ? true : nil, chat: chat, setup: asks).transition(.leavesAtOnce) }
         }
         // (What comes and goes with the keyboard has no motion of its own: it takes the keyboard's.)
