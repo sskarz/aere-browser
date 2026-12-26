@@ -234,8 +234,8 @@ struct ListPage<Content: View>: View {
         .refreshable { app.shown.wake(); try? await Task.sleep(for: .seconds(1)) }
         .safeAreaInset(edge: .top, spacing: 0) { TopLine(title: title, isAtRest: !isScrolled) }
         .overlay(alignment: .bottom) {
-            // Behind the tabs.
-            if lift > 0 { LinearGradient(colors: [.paper.opacity(0), .paper.opacity(0.94)], startPoint: .top, endPoint: .center).frame(height: lift + 44).ignoresSafeArea(.container, edges: .bottom).allowsHitTesting(false) }
+            // Behind the tabs. Not over a name that is typed there: iOS scrolls it no further than right above the keyboard.
+            if lift > 0 { LinearGradient(colors: [.paper.opacity(0), .paper.opacity(0.94)], startPoint: .top, endPoint: .center).frame(height: lift + 44).ignoresSafeArea(.container, edges: .bottom).allowsHitTesting(false).opacity(app.naming?.place == .threads ? 0 : 1).animation(.fade, value: app.naming) }
         }
         .background { PaperDots().ignoresSafeArea() }
         .onPaper()
