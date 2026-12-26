@@ -247,6 +247,7 @@ public nonisolated enum PhoneLookScript {
                 return Math.min(w, h) > 0 && Math.min(w, h) <= 5 && Math.max(w, h) <= 64;
               };
               /// Its words for the sheet. `under`: something around it has another color for its words, which it may have from there.
+              const isBareGround = (style) => style.backgroundImage === 'none' && !(parse(style.backgroundColor)?.a > 0);
               const dyes = (el, style, keep, under) => {
                 const all = [];
                 const paint = (style, on, writes, keep) => {
@@ -276,7 +277,13 @@ public nonisolated enum PhoneLookScript {
                     all.push(wordFor('s', on, 'box-shadow:' + style.boxShadow.replace(COLOR, (one) => colorFor(one, 'shade', true) || undyed(one)) + '!important'));
                   }
                 };
-                paint(style, '', hasWords(el), keep);
+                // (A link's line is drawn in its own color, also under words of another one.)
+                paint(style, '', hasWords(el) || style.textDecorationLine !== 'none', keep);
+                // WebKit's own paper isn't in the filter where it goes on behind the clock and the app's bar: a page without a ground gets one like it.
+                if (el === document.documentElement && isBareGround(style) && (!document.body || isBareGround(getComputedStyle(document.body)))) {
+                  const paper = made === 'dark' ? 0 : 1;
+                  all.push(wordFor('b', '', 'background-color:' + ours([paper, paper, paper], 1, 'rgba(0, 0, 0, 0)') + '!important'));
+                }
                 for (const part of ['::before', '::after']) {
                   const style = getComputedStyle(el, part), content = style.content;
                   if (content === 'none' || content === 'normal') { continue; }

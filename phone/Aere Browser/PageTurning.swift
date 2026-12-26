@@ -66,7 +66,7 @@ extension TabPage {
     private func getPaper() {
         guard !web.isOpaque else { return }
         web.isOpaque = true
-        web.backgroundColor = isDark(turning.look) ? PageTurning.dark : nil
+        web.backgroundColor = nil
     }
 
     /// It has answered, and is read now: a site with both looks asks for the right one from its first line on.
