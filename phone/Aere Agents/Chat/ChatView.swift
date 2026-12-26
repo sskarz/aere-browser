@@ -52,6 +52,9 @@ struct ChatView: View {
         /// Where the newest line ends.
         var newest: CGFloat = 0
         var isFar = false
+        /// Until then the end stays in sight, however often the box grows: the chips come a moment after the files.
+        var follows = Date.distantPast
+        var isUnderFinger: Bool { scroll.map { $0.isTracking || $0.isDecelerating } == true }
         /// The first message there was when the page last changed its size.
         var first: Int?
     }
@@ -96,7 +99,10 @@ struct ChatView: View {
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { old, new in
                     seen.top = new.minY
                     // The newest line was to be seen, and the box rose over it. (iOS keeps the end in sight only of a chat longer than the page.)
-                    if old.width == new.width, new.maxY < old.maxY, seen.newest > new.maxY, seen.newest <= old.maxY + 1 { rises += 1 }
+                    if old.width == new.width, new.maxY < old.maxY, seen.newest > new.maxY, seen.newest <= old.maxY + 1 || seen.follows > .now && !seen.isUnderFinger {
+                        seen.follows = .now + 1
+                        rises += 1
+                    }
                     seen.bottom = old.width == new.width ? max(seen.bottom, new.maxY) : new.maxY
                 }
                 // (The room at the bottom is left out: for a moment it is wrong while the keyboard comes and goes.)
@@ -114,11 +120,13 @@ struct ChatView: View {
                 .onChange(of: jumps) { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } }
                 .onChange(of: rises) { withAnimation(Feel.panel.moving(isCalm) ?? .fade) { page.scrollTo(Self.all, anchor: .bottom) } }
                 // Files make the box higher, and iOS's own page to pick them on was over this one: what is known of the end may be from before it.
-                .onChange(of: app.files(in: box).isEmpty && app.coming[box]?.isEmpty != false) { _, isEmpty in
-                    guard !isEmpty else { return }
+                .onChange(of: app.hasFiles(in: box)) { _, hasFiles in
+                    guard hasFiles else { return }
                     Task {
                         try? await Task.sleep(for: .milliseconds(80))
-                        if !seen.isFar { rises += 1 }
+                        guard !seen.isFar, !seen.isUnderFinger else { return }
+                        seen.follows = .now + 1
+                        rises += 1
                     }
                 }
                 .onChange(of: place) { page.scrollTo(Self.place, anchor: .top) }
@@ -338,8 +346,10 @@ private struct WriteBox: View {
         let start = state != nil ? nil : chat.flatMap { link.start(of: $0) }, isOwnCopy = state?.isOwnCopy ?? start?.setup?.ownCopy
         let options = next == nil ? chat.flatMap { link.options(in: $0) } ?? [] : app.options(of: next), folder = (state?.folder ?? start?.folder).map { RemoteFolders.Folder(path: $0, name: ($0 as NSString).lastPathComponent) }
         let canStop = chat != nil && state.map { PhoneText.canStop($0) } == true, ends: CGFloat = canStop && !isEmpty ? 96 : 52
+        // On a phone on its side, over the keyboard, there is room for the files or for how it works.
+        let isTight = height == .compact && isOverKeyboard && isMine && app.hasFiles(in: box)
         // How it works, once there is something to send, or it was asked for. An agent that was picked for the next message stays in sight.
-        let hasKeyboard = isOverKeyboard && isMine, hasChips = next != nil || after == nil && !options.isEmpty && ((isMine && keyboard > 0) || !isEmpty || setup == .who)
+        let hasKeyboard = isOverKeyboard && isMine, hasChips = next != nil || after == nil && !options.isEmpty && !isTight && ((isMine && keyboard > 0) || !isEmpty || setup == .who)
         // Another agent can take over, or was picked to.
         let mayGoOn = chat.map { link.mayGoOn(from: $0) } == true, name = next == nil ? state?.agentName ?? "" : app.name(of: next)
         // An Aere there that takes no files: only who it is, and how it works.
@@ -405,7 +415,8 @@ private struct WriteBox: View {
             // From the box beside it: the keyboard stays, and they have a motion of their own.
             if keyboard > 0, app.writer != nil, !isMine { withAnimation(Feel.quiet.moving(isCalm)) { (app.writer, setup) = (own, nil) } } else { (app.writer, setup) = (own, nil) }
         }
-        .onChange(of: keyboard > 0) { if keyboard == 0, isMine { app.writer = nil } }
+        // (It is gone for a moment while the phone is turned.)
+        .onChange(of: keyboard > 0) { if keyboard > 0 { if isWriting, app.writer == nil { app.writer = own } } else if isMine { app.writer = nil } }
         .onDisappear { if isMine { app.writer = nil } }
         // Left in the field, iOS brings the keyboard back with this page, but over the bar: nothing makes room for it then.
         .onChange(of: app.path) { (isWriting, setup) = (false, nil) }

@@ -21,14 +21,16 @@ struct Composer: View {
         @Bindable var app = app
         let to = app.addressee, link = app.addressedMac, options = app.options(of: to), folder = app.folder
         let looks = link?.looksForAgents == true || app.shown.links.allSatisfy { !$0.isFresh && $0.trouble == nil }
+        // On a phone on its side, over the keyboard, every point counts.
+        let isTight = height == .compact && isOverKeyboard && app.hasFiles(in: .new)
         VStack(alignment: .leading, spacing: 5) {
             InkBar {
                 VStack(alignment: .leading, spacing: 0) {
                     FileTiles(box: .new)
-                    TextField("Ask, or describe a job", text: $app.message.text, prompt: Text("Ask, or describe a job").foregroundStyle(Color.inkSoft), axis: .vertical).lineLimit(1...(height == .compact ? 2 : 6)).focused($isFocused).accessibilityLabel("Message")
+                    TextField("Ask, or describe a job", text: $app.message.text, prompt: Text("Ask, or describe a job").foregroundStyle(Color.inkSoft), axis: .vertical).lineLimit(1...(isTight ? 1 : height == .compact ? 2 : 6)).focused($isFocused).accessibilityLabel("Message")
                         // Made anew for another size of letters: it kept the height it had for larger ones.
                         .id(textSize)
-                        .padding(.horizontal, 17).padding(.top, 14).padding(.bottom, 6).frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 17).padding(.top, isTight ? 6 : 14).padding(.bottom, isTight ? 0 : 6).frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(.rect).onTapGesture { isFocused = true }
                     HStack(alignment: .bottom, spacing: 0) {
                         if link?.takesFiles == true { AddButton(setup: $app.setup, height: 48).transition(.opacity) }

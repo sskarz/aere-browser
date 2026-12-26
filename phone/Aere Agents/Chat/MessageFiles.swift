@@ -44,6 +44,9 @@ extension AppModel {
         }
     }
 
+    /// Also those that are still being copied.
+    func hasFiles(in box: MessageBox) -> Bool { !files(in: box).isEmpty || coming[box]?.isEmpty == false }
+
     /// How many more it takes.
     func room(in box: MessageBox) -> Int { max(0, RemoteWire.maxSentFiles - files(in: box).count - (coming[box]?.count ?? 0)) }
 
@@ -316,7 +319,7 @@ struct FileTiles: View {
                             .transition(isCalm ? .opacity : .scale(scale: 0.7).combined(with: .offset(y: 16)).combined(with: .opacity))
                     }
                 }
-                .padding(.top, isSmall ? 8 : 13)
+                .padding(.top, isSmall ? 6 : 13)
                 .padding(.bottom, isSmall ? 0 : 2)
             }
             .contentMargins(.horizontal, 14, for: .scrollContent)
@@ -343,7 +346,7 @@ private struct FileTile: View {
     @State private var preview: URL?
 
     var body: some View {
-        let side: CGFloat = isSmall ? 30 : 60, shape = RoundedRectangle(cornerRadius: isSmall ? 8 : 13, style: .continuous)
+        let side: CGFloat = isSmall ? 28 : 60, shape = RoundedRectangle(cornerRadius: isSmall ? 8 : 13, style: .continuous)
         Button {
             Keyboard.putAway()
             preview = file.map(copies.url)
