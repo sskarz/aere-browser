@@ -27,7 +27,7 @@ extension AgentPaneUnitTests {
 
     /// A tarball shaped like nodejs.org's: `<top>/bin/node` (prints a version) and `<top>/bin/npm` (records how it was
     /// run, then "installs" `program` into `--prefix`'s node_modules/.bin). Returns its file URL and SHA-256.
-    private func fakeNodeArchive(nodeVersion: String = "v26.15.0", program: String) throws -> (URL, String) {
+    private func fakeNodeArchive(nodeVersion: String = "v26.15.0", program: String, exits: Int = 0) throws -> (URL, String) {
         let work = FileManager.default.temporaryDirectory.appendingPathComponent("aere-fake-node-\(UUID().uuidString)", isDirectory: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: work) }
         let bin = work.appendingPathComponent("node-fake/bin", isDirectory: true)
@@ -45,7 +45,7 @@ extension AgentPaneUnitTests {
         printf '%s\\n' "$all" > "$prefix/npm-args.txt"
         printf '%s\\n' "$PATH" > "$prefix/npm-path.txt"
         printf '%s\\n' "$npm_config_cache" > "$prefix/npm-cache.txt"
-        printf '#!/bin/sh\\necho ok\\n' > "$prefix/node_modules/.bin/\(program)"
+        printf '#!/bin/sh\\necho ok\\nexit \(exits)\\n' > "$prefix/node_modules/.bin/\(program)"
         chmod +x "$prefix/node_modules/.bin/\(program)"
 
         """
@@ -232,18 +232,21 @@ extension AgentPaneUnitTests {
     /// One that arrives broken never takes over, and leaves nothing behind.
     func testABrokenClaudeCodeLeavesTheOldOneInPlace() async throws {
         let root = try adapterRoot(), old = try earlyClaudeCopy(in: root)
-        // npm puts another program there: Claude Code's own part is missing.
-        let (archive, hash) = try fakeNodeArchive(program: "something-else")
-        AgentNodeRuntime.sourceOverride = .init(url: archive, sha256: hash)
         addTeardownBlock { AgentNodeRuntime.sourceOverride = nil }
-        do {
-            _ = try await AgentAdapterInstaller.install(.claude, loginPath: "/nonexistent-folder")
-            XCTFail("it isn't there")
-        } catch let failure as AgentAdapterInstaller.Failure {
-            XCTAssertFalse(failure.errorDescription?.contains("npm") ?? true, failure.errorDescription ?? "")
+        // Its program is missing, then it is there but doesn't start.
+        for (program, exits) in [("something-else", 0), ("claude-agent-acp", 1)] {
+            let (archive, hash) = try fakeNodeArchive(program: program, exits: exits)
+            AgentNodeRuntime.sourceOverride = .init(url: archive, sha256: hash)
+            try? FileManager.default.removeItem(at: root.appendingPathComponent("Node"))
+            do {
+                _ = try await AgentAdapterInstaller.install(.claude, loginPath: "/nonexistent-folder")
+                XCTFail("\(program) can't be used")
+            } catch let failure as AgentAdapterInstaller.Failure {
+                XCTAssertFalse(failure.errorDescription?.contains("npm") ?? true, failure.errorDescription ?? "")
+            }
+            XCTAssertEqual(AgentAdapterInstaller.installedClaudeAdapter(), old)
+            XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Claude Code").path), [])
         }
-        XCTAssertEqual(AgentAdapterInstaller.installedClaudeAdapter(), old)
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Claude Code").path), [])
     }
 
     /// Looking for the agents moves an older copy on, once an hour at most.
@@ -263,6 +266,8 @@ extension AgentPaneUnitTests {
         _ = await launcher.choices()
         let moves = await waitUntil { !asked.all.isEmpty }
         XCTAssertTrue(moves, "the older copy moves on")
+        let gap = await waitUntil(timeout: 0.3) { launcher.plan(for: .claude) == nil }
+        XCTAssertFalse(gap, "a chat can start all the while")
         _ = await launcher.choices()
         launcher.forgetDetection()
         _ = await launcher.choices()

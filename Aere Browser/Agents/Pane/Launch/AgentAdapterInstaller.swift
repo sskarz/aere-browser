@@ -222,7 +222,7 @@ nonisolated enum AgentAdapterInstaller {
         let copies = claudeCopies
         guard let staging = try? copies.staging() else { throw Failure.installFailed("Aere couldn't make its folder for agent add-ons.") }
         defer { try? FileManager.default.removeItem(at: staging) }
-        try check(await AgentDetector.run(npm, AgentAdapterCopies.npmArguments(into: staging), environment: environment, timeout: timeout,
+        try check(await AgentDetector.run(npm, copies.npmArguments(into: staging), environment: environment, timeout: timeout,
                                           keepsTail: true, includeErrors: true))
         guard let new = AgentAdapterCopies.program(inStaging: staging),
               await AgentDetector.run(new, AgentAdapterCopies.checkArguments, environment: environment, timeout: 60).status == 0,

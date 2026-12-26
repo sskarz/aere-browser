@@ -29,6 +29,7 @@ final class AgentAdapterCopiesUnitTests: XCTestCase {
         let packages = ([AgentAdapterCopies.package] + others).map { "\"\($0)\":\"1.0.0\"" }.joined(separator: ",")
         try write("{\"dependencies\":{\(packages)}}", to: "package.json")
         try write("{}", to: "package-lock.json")
+        try write("x", to: ".npm-cache/x")
     }
 
     private func add() throws -> String {
@@ -63,16 +64,18 @@ final class AgentAdapterCopiesUnitTests: XCTestCase {
         XCTAssertTrue(copies.isBehind)
         XCTAssertTrue(copies.leftovers().isEmpty, "the only copy there is stays")
         _ = try copies.staging()
+        try write("x", to: "Claude Code/.npm-cache/x")
         XCTAssertEqual(copies.current?.version, "0.117.1", "one that isn't whole yet doesn't count")
 
         let program = try add()
         XCTAssertEqual(copies.current?.program, program)
         XCTAssertEqual(copies.current?.version, AgentAdapterCopies.version)
         XCTAssertFalse(copies.isBehind)
+        XCTAssertFalse(isThere("Claude Code/.npm-cache"), "200 MB nobody needs any more")
         XCTAssertTrue(isThere("node_modules/.bin/claude-agent-acp"), "a chat may still run it")
 
         copies.delete(copies.leftovers())
-        for gone in ["node_modules", "package.json", "package-lock.json"] { XCTAssertFalse(isThere(gone), gone) }
+        for gone in ["node_modules", "package.json", "package-lock.json", ".npm-cache"] { XCTAssertFalse(isThere(gone), gone) }
         XCTAssertEqual(copies.current?.program, program)
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: root.appendingPathComponent("Claude Code").path), [AgentAdapterCopies.version])
         XCTAssertTrue(copies.leftovers().isEmpty)
@@ -92,6 +95,18 @@ final class AgentAdapterCopiesUnitTests: XCTestCase {
         XCTAssertTrue(notes.contains("codex"), notes)
         XCTAssertFalse(notes.contains("claude-agent-acp"), "npm would bring it back with the next agent: \(notes)")
         XCTAssertTrue(copies.leftovers().isEmpty)
+    }
+
+    /// Something else at the last step, and the copy that was set aside comes back.
+    func testACopyThatCantBeKeptLeavesTheOldOne() throws {
+        let program = try add()
+        XCTAssertThrowsError(try copies.keep(root.appendingPathComponent("nothing here")))
+        XCTAssertEqual(copies.current?.program, program)
+    }
+
+    func testAFirstInstallThatStoppedHalfwayGoes() throws {
+        let half = try copies.staging()
+        XCTAssertEqual(copies.leftovers().map(\.lastPathComponent), [half.lastPathComponent])
     }
 
     func testTheSameVersionAgainTakesItsPlace() throws {

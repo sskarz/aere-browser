@@ -54,7 +54,7 @@ final class HostAgents {
     private var installing: Task<String?, Never>?
     /// `aere`'s own copies of Claude Code's adapter.
     private static var copies: AgentAdapterCopies { AgentAdapterCopies(root: HostFiles.agents) }
-    private var lastMove = Date.distantPast
+    private var nextMove = Date.distantPast
 
     /// (Tests) The agents instead of the machine's own.
     var override: [Ready]?
@@ -68,7 +68,10 @@ final class HostAgents {
             environment = await Self.loginEnvironment() ?? environment
             HostGit.environment = environment
             // The first look comes before the first chat: nothing runs the older copies yet.
-            if !hasLooked { Self.copies.delete(Self.copies.leftovers()) }
+            if !hasLooked {
+                let copies = Self.copies
+                await Task.detached { copies.delete(copies.leftovers()) }.value
+            }
             ready = Self.found(in: environment)
             keepAdapterCurrent()
         }
@@ -151,17 +154,20 @@ final class HostAgents {
 
     /// The copy decides which models a chat can pick, so it follows the version Aere has checked. Chats that run keep theirs.
     private func keepAdapterCurrent() {
-        guard Date().timeIntervalSince(lastMove) > 3600 else { return }
-        lastMove = Date()
+        guard Date() > nextMove else { return }
+        nextMove = Date(timeIntervalSinceNow: 3600)
         guard Self.program(AgentAdapterCopies.program, in: environment) == nil, Self.copies.isBehind else { return }
         Task {
-            if let problem = await installAdapter() { return HostFiles.note("Claude Code stays on its older copy: \(problem)") }
+            if let problem = await installAdapter(timeout: 3600) {
+                nextMove = Date(timeIntervalSinceNow: 86400)   // Not 160 MB every hour on a line that can't carry it.
+                return HostFiles.note("Claude Code stays on its older copy: \(problem)")
+            }
             await look(now: true)
         }
     }
 
     /// Nil: it is there now.
-    private func installAdapter() async -> String? {
+    private func installAdapter(timeout: TimeInterval = 300) async -> String? {
         if let installing { return await installing.value }
         let environment = environment
         let task = Task<String?, Never> {
@@ -173,12 +179,14 @@ final class HostAgents {
             guard major >= 22 else { return "Claude Code needs Node.js 22 or newer on this machine to work with Aere. It has \(version.trimmingCharacters(in: .whitespacesAndNewlines))." }
             guard (try? HostFiles.prepare(HostFiles.agents)) != nil, let staging = try? Self.copies.staging() else { return "Aere couldn't write to its folder on this machine." }
             defer { try? FileManager.default.removeItem(at: staging) }
-            let answer = await HostRun.run(npm, AgentAdapterCopies.npmArguments(into: staging), in: staging.path, environment: environment, timeout: 300)
+            let answer = await HostRun.run(npm, Self.copies.npmArguments(into: staging), in: staging.path, environment: environment, timeout: timeout)
             guard let answer, answer.status == 0 else {
                 return "Setting up Claude Code for Aere didn't finish: \(HostText.line(answer?.errors ?? "npm didn't start.", limit: 200))"
             }
+            // The Claude Code that came with it, not one the person points the adapter to.
+            let plain = environment.filter { $0.key != "CLAUDE_CODE_EXECUTABLE" }
             guard let new = AgentAdapterCopies.program(inStaging: staging),
-                  await HostRun.run(new, AgentAdapterCopies.checkArguments, environment: environment, timeout: 60)?.status == 0,
+                  await HostRun.run(new, AgentAdapterCopies.checkArguments, environment: plain, timeout: 60)?.status == 0,
                   (try? Self.copies.keep(staging)) != nil else { return "Claude Code arrived for Aere, but it didn't start. Write again to retry." }
             return nil
         }

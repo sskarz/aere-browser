@@ -66,9 +66,13 @@ nonisolated public struct AgentAdapterCopies: Sendable {
         return new
     }
 
+    /// npm's downloads, 200 MB a version. Kept only until the copy is whole, so that a second try needn't start over.
+    private var cache: URL { folder.appendingPathComponent(".npm-cache", isDirectory: true) }
+
     /// What npm is given to install the checked version into `staging`.
-    public static func npmArguments(into staging: URL) -> [String] {
-        ["install", "--prefix", staging.path, "--ignore-scripts", "--no-audit", "--no-fund", "--loglevel=error", "--before=\(reviewed)", "\(package)@\(version)"]
+    public func npmArguments(into staging: URL) -> [String] {
+        ["install", "--prefix", staging.path, "--cache", cache.path, "--ignore-scripts", "--no-audit", "--no-fund", "--loglevel=error",
+         "--before=\(Self.reviewed)", "\(Self.package)@\(Self.version)"]
     }
 
     /// Asks Claude Code itself for its version. npm calls an install a success even when the part with Claude Code didn't arrive.
@@ -77,11 +81,17 @@ nonisolated public struct AgentAdapterCopies: Sendable {
 
     /// `staging` becomes the copy new chats run. Returns its program.
     public func keep(_ staging: URL) throws -> String {
-        let place = folder.appendingPathComponent(Self.version, isDirectory: true)
-        if FileManager.default.fileExists(atPath: place.path) {
-            try FileManager.default.moveItem(at: place, to: folder.appendingPathComponent(".old-\(UUID().uuidString)", isDirectory: true))
+        let files = FileManager.default, place = folder.appendingPathComponent(Self.version, isDirectory: true)
+        let aside = folder.appendingPathComponent(".old-\(UUID().uuidString)", isDirectory: true)
+        let isThere = files.fileExists(atPath: place.path)
+        if isThere { try files.moveItem(at: place, to: aside) }
+        do {
+            try files.moveItem(at: staging, to: place)
+        } catch {
+            if isThere { try? files.moveItem(at: aside, to: place) }
+            throw error
         }
-        try FileManager.default.moveItem(at: staging, to: place)
+        try? files.removeItem(at: cache)
         guard let program = Self.program(in: place.appendingPathComponent("node_modules", isDirectory: true)) else { throw CocoaError(.fileNoSuchFile) }
         return program
     }
@@ -90,16 +100,16 @@ nonisolated public struct AgentAdapterCopies: Sendable {
 
     /// What `current` has replaced. Only before the first chat starts: a running one still needs its own.
     public func leftovers() -> [URL] {
-        guard let current else { return [] }
-        let all = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
-        var old = all.map { folder.appendingPathComponent($0, isDirectory: true) }.filter { !current.program.hasPrefix($0.path + "/") }
+        let all = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).map { folder.appendingPathComponent($0, isDirectory: true) }
+        guard let current else { return all }
+        var old = all.filter { !current.program.hasPrefix($0.path + "/") }
         guard !current.program.hasPrefix(early.path + "/") else { return old }
         // The early copy shares its folder with other agents. npm's own notes go too, or the next agent installed there brings it back.
         let notes = root.appendingPathComponent("package.json")
         if Self.program(in: early) != nil || Self.packages(in: notes)?[Self.package] != nil {
             let names = Self.packages(in: notes).map { Set($0.keys) }
             if names == [Self.package] {
-                old += [early, notes]
+                old += [early, notes, root.appendingPathComponent(".npm-cache", isDirectory: true)]
             } else {
                 old += [Self.package, "@anthropic-ai", ".bin/\(Self.program)", ".package-lock.json"].map { early.appendingPathComponent($0) }
             }

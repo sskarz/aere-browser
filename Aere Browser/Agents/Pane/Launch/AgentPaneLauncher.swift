@@ -105,7 +105,7 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         AgentWorktrees.loginEnvironment = nil
         detectionRuns = 0
         didClearClaudeCopies = false
-        lastClaudeLook = .distantPast
+        nextClaudeLook = .distantPast
     }
 
     // MARK: Choices
@@ -173,6 +173,12 @@ final class AgentPaneLauncher: AgentPaneLaunching {
     }
 
     func setUp(_ kind: AgentPaneAgentKind, progress: @escaping @MainActor (String) -> Void) async throws {
+        try await setUp(kind, isMove: false, progress: progress)
+    }
+
+    /// `isMove`: Aere's copy moves to another version by itself. Nobody waits, so it may take an hour, and what was detected stays: Aere's
+    /// own programs aren't part of it, and a chat can't start while it is read again.
+    private func setUp(_ kind: AgentPaneAgentKind, isMove: Bool, progress: @escaping @MainActor (String) -> Void) async throws {
         let watcher = UUID()
         progressWatchers[kind, default: [:]][watcher] = progress
         if let line = setUpProgress[kind] { progress(line) }
@@ -194,9 +200,10 @@ final class AgentPaneLauncher: AgentPaneLaunching {
                 try await override(kind)
             } else {
                 let loginPath = await self?.cachedDetection().loginPath
-                _ = try await AgentAdapterInstaller.install(kind, loginPath: loginPath, progress: report)
+                await self?.clearing?.value
+                _ = try await AgentAdapterInstaller.install(kind, loginPath: loginPath, timeout: isMove ? 3600 : 600, progress: report)
             }
-            self?.detection = nil   // Read again: the next `choices()` sees the new program.
+            if !isMove { self?.detection = nil }   // Read again: the next `choices()` sees the new program.
         }
         setUpTasks[kind] = task
         try await task.value
@@ -298,7 +305,9 @@ final class AgentPaneLauncher: AgentPaneLaunching {
     static var movesClaudeCodeInTests = false
     private static var movesClaudeCode: Bool { movesClaudeCodeInTests || !AereBuildIdentity.isTestProcess }
     private var didClearClaudeCopies = false
-    private var lastClaudeLook = Date.distantPast
+    /// npm installs into the folder it clears, so an install waits for it.
+    private var clearing: Task<Void, Never>?
+    private var nextClaudeLook = Date.distantPast
 
     /// A little after Aere started, so that an update of Aere brings the new models without an agent being opened first.
     func moveClaudeCodeOn() async {
@@ -309,16 +318,17 @@ final class AgentPaneLauncher: AgentPaneLaunching {
     /// The copy Aere installed for Claude Code's chats decides which models they can pick, so it follows the version Aere has checked. The
     /// person's own Claude Code and their own adapter are never touched. A chat that runs keeps its copy, the next one gets the new.
     private func keepClaudeCodeCurrent(_ found: AgentDetection) {
-        guard Self.movesClaudeCode, Date().timeIntervalSince(lastClaudeLook) > 3600 else { return }
-        lastClaudeLook = Date()
+        guard Self.movesClaudeCode, Date() > nextClaudeLook else { return }
+        nextClaudeLook = Date(timeIntervalSinceNow: 3600)
         guard found.program(AgentAdapterInstaller.claudeProgram)?.path == nil, AgentAdapterInstaller.claudeCopies.isBehind else { return }
         Task {
             // 160 MB nobody asked for: not over a phone's connection.
             guard await Self.isOnAnOpenConnection() else { return }
             do {
-                try await setUp(.claude)
+                try await setUp(.claude, isMove: true) { _ in }
                 await RemoteHostOptions.askAgain(.claude)
             } catch {
+                nextClaudeLook = Date(timeIntervalSinceNow: 86400)   // Not 160 MB every hour on a line that can't carry it.
                 Self.log.error("Claude Code stays on its older copy: \(error.localizedDescription, privacy: .public)")
             }
         }
@@ -337,7 +347,7 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         didClearClaudeCopies = true
         let copies = AgentAdapterInstaller.claudeCopies, old = copies.leftovers()
         guard !old.isEmpty else { return }
-        Task.detached(priority: .utility) { copies.delete(old) }
+        clearing = Task.detached(priority: .utility) { copies.delete(old) }
     }
 
     private static let log = Logger(subsystem: "com.aere.browser", category: "agent-setup")
