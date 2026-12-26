@@ -1766,8 +1766,13 @@ extension AgentPaneE2ETests {
         trip.profileID = controller.currentSpace.profileID
         trip.savedAt = Date(timeIntervalSinceNow: -86_400)
         AgentPaneRecentChats.record(trip)
-        ChatCopies.save(ChatCopy(entries: [.init(type: "user", text: "Two days in Porto"), .init(type: "agent", text: "Start in Ribeira.")]),
+        ChatCopies.save(ChatCopy(entries: [.init(type: "user", text: "Two days in Porto"), .init(type: "agent", text: "Start in Ribeira."),
+                                           .init(type: "agent", text: "![The river](aere-media:river.png)")]),
                         of: trip.wireKey, profile: controller.currentSpace.profileID)
+        let kept = AgentPaneMediaDesk.folder(of: trip.wireKey)
+        try FileManager.default.createDirectory(at: kept, withIntermediateDirectories: true)
+        for name in ["river.png", "other.png"] { try FakePaneChatClient.samplePicture.write(to: kept.appendingPathComponent(name)) }
+        addTeardownBlock { try? FileManager.default.removeItem(at: kept) }
         rig.launcher.startErrorsByKind[.claude] = .notSignedIn("Please run /login")
         let phone = try await allowedPhone()
         func now(_ id: UUID) -> RemoteChat? {
@@ -1781,9 +1786,20 @@ extension AgentPaneE2ETests {
         func live(_ id: UUID) -> AgentPaneChat? { ProjectSpaces.allChats.first { $0.projectKey == id } }
         phone.ask(.watch(chat: trip.wireKey, have: nil, most: 40))
         _ = await waitUntil(timeout: 8) { now(trip.wireKey)?.entries.contains { $0.text == "Start in Ribeira." } == true }
-        XCTAssertEqual(now(trip.wireKey)?.entries.map(\.kind), ["user", "agent", "notice"])
+        XCTAssertEqual(now(trip.wireKey)?.entries.map(\.kind), ["user", "agent", "agent", "notice"])
         XCTAssertTrue(now(trip.wireKey)?.entries.last?.text.contains("isn't signed in") == true)
         XCTAssertNil(live(trip.wireKey), "nothing stays open here for it")
+        // Its answers' pictures are there too, and nothing else is.
+        func media(_ name: String) async -> RemoteMedia? {
+            phone.ask(.media(id: name, chat: trip.wireKey, RemoteMediaAsk("aere-media:\(name)", press: nil, part: .init(of: .small))))
+            func answer() -> RemoteMedia? { phone.events.lazy.compactMap { if case .media(name, let media) = $0 { media } else { nil } }.first }
+            _ = await waitUntil(timeout: 10, pollIntervalMilliseconds: 20) { answer() != nil }
+            return answer()
+        }
+        let river = await media("river.png"), other = await media("other.png")
+        XCTAssertEqual(river?.state, .here)
+        XCTAssertNotNil(river?.part.flatMap { NSImage(data: $0.data) })
+        XCTAssertEqual(other?.state, .missing)
 
         let new = UUID()
         phone.ask(.newChat(id: "n1", chat: new, folder: nil, agent: "codex", text: "And with rain?", setup: RemoteChatSetup(goesOnFrom: trip.wireKey)))
