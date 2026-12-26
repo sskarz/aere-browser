@@ -136,8 +136,6 @@ struct HoldCard: View {
         // What it is about is gone, or something else was done to it meanwhile.
         let isPast = !(asks.map { [$0] } ?? held.acts).allSatisfy { act in now.contains { $0.name == act.name } }
         GeometryReader { space in
-            // Unfolded or turned: what it is about is somewhere else then.
-            Color.clear.onChange(of: space.size.width) { close() }
             let all = space.frame(in: .global), finger = CGPoint(x: held.finger.x - all.minX, y: held.finger.y - all.minY)
             // Something small stays in sight, above or below the card. Of a long answer that is where the finger is.
             let isTall = held.frame.height > 130, top = isTall ? finger.y - 14 : held.frame.minY - all.minY, bottom = isTall ? finger.y + 14 : held.frame.maxY - all.minY
@@ -157,6 +155,8 @@ struct HoldCard: View {
                     .opacity(isOpen ? 1 : 0)
                     .offset(x: x, y: y)
             }
+            // Unfolded or turned: what it is about is somewhere else then.
+            .onChange(of: space.size.width) { close() }
         }
         .sensoryFeedback(.impact(weight: .medium), trigger: isOpen) { _, isOpen in isOpen }
         .accessibilityElement(children: .contain)
