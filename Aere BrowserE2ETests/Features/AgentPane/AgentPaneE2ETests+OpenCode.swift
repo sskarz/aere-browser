@@ -156,4 +156,40 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(added, [:])
         XCTAssertEqual(refusing.asked.withLock { $0 }, 1, "asked once, not once per key")
     }
+
+    /// macOS' question about a saved key stands on the Mac, and the person may be looking at their phone, which shows this line. A new
+    /// chat and one that rested say so while it is up, and what they said before once it is answered.
+    func testAChatSaysThatTheMacWaitsForAConfirmation() async throws {
+        let rig = paneRig()
+        rig.launcher.claudeKeepsSessions()
+        (rig.launcher.asksToConfirm, rig.launcher.holdsStart) = (true, true)
+        let (controller, window) = try paneWindow()
+        XCTAssertTrue(panePressShortcut(in: window))
+        try await panePickAgent(.claude, window: window)
+        let panes = controller.agentPaneController
+        func line() -> String? { panes.chat.map { AgentPaneChatStatus.of($0, needsYou: false).line } }
+
+        _ = await waitUntil(timeout: 5) { panes.chat?.startingNote != nil }
+        XCTAssertEqual(line(), "Starting \u{00B7} confirm it on your Mac\u{2026}")
+        rig.launcher.clients.last?.releaseStart()
+        _ = await waitUntil(timeout: 5) { panes.chat?.phase == .ready }
+        let chat = try XCTUnwrap(panes.chat)
+        XCTAssertNil(chat.startingNote)
+
+        rig.launcher.holdsStart = false
+        rig.launcher.asksToConfirm = false
+        try await paneSend("Look at the README", controller: controller, window: window)
+        _ = await waitUntil(timeout: 5) { chat.phase == .ready && chat.entries.count >= 2 }
+        XCTAssertTrue(chat.rest())
+        (rig.launcher.asksToConfirm, rig.launcher.holdsStart) = (true, true)
+        let before = rig.launcher.clients.count
+        window.makeFirstResponder(try paneView(controller).composer)
+        driver.typeKeys("And the licence", in: window)
+        driver.pressReturn(in: window)
+        _ = await waitUntil(timeout: 5) { rig.launcher.clients.count > before && chat.startingNote?.hasPrefix("confirm") == true }
+        XCTAssertEqual(line(), "Starting \u{00B7} confirm it on your Mac\u{2026}")
+        rig.launcher.clients.last?.releaseStart()
+        _ = await waitUntil(timeout: 5) { chat.phase != .starting }
+        XCTAssertNil(chat.startingNote)
+    }
 }

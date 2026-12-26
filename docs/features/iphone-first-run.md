@@ -39,6 +39,7 @@ Its name, then the Mac shows up by itself, the same number stands on both, and t
 - Somebody who said No to Local Network can still use the code: Connect Another Way.
 - When nothing gets through, the cord falls short of a sleeping Mac, and the page says where Tailscale is missing (`PhoneFirstRun.Trouble.apart`). It says that the Mac went away only when it left the network or the line dropped, and goes on by itself once Tailscale is on.
 - Look Around First opens the pretend Mac of `PhoneDemo`. Connect Your Mac in there goes straight to looking.
+- Taking the last Mac off starts the first run again, under the page Your Macs. When a Mac is then connected on that page, the one below is over (`PhoneFirstRun.isOvertaken`).
 
 ## Rules for a new page
 

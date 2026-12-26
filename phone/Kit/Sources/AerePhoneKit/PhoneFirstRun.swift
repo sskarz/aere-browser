@@ -114,6 +114,9 @@ public final class PhoneFirstRun {
     public var name: String { link?.name ?? chosen?.name ?? "your Mac" }
     /// The kind for its picture. Nil: not known yet.
     public var kind: RemoteMachineKind? { chosen?.kind ?? (link?.isAdded == true ? link?.mac.picture : nil) }
+    /// The first time is over without these pages: a Mac is there that they didn't connect (added on the page for another Mac, or read
+    /// once the phone was unlocked). What they still find nearby is another one.
+    public var isOvertaken: Bool { part == .whole && link == nil && !world.macs.links.isEmpty }
     /// It goes on by itself, unless something reads it to the person.
     public private(set) var hasContinue = false
 

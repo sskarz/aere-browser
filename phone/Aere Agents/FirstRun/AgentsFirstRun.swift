@@ -23,12 +23,10 @@ final class AgentsFirstRun {
 
     /// Looked at again whenever the Macs change: the first one was connected, or the last one was taken off.
     func look(_ app: AppModel) {
-        let hasMacs = !app.macs.links.isEmpty
         if app.demo != nil { return end() }
         if let run {
-            // The phone was locked when it started: now the Macs could be read.
-            if hasMacs, run.page == .hello { end() }
-        } else if !hasMacs || place == "alerts" { start(app, at: place) }
+            if run.isOvertaken { giveWay(app) }
+        } else if app.macs.links.isEmpty || place == "alerts" { start(app, at: place) }
     }
 
     /// From the pretend Mac: straight to the real one.
