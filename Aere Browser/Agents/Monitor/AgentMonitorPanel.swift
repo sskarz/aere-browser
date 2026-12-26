@@ -416,7 +416,7 @@ final class AgentMonitorCardView: FlippedView {
     /// Lays the card out for a viewport of `aspect` (height / width) and `thumbnailCount` thumbnails (none below 2).
     /// `hasPage` false (2026-12-18, owner): the session has no tab of its own (it only looks at the person's tabs or page,
     /// or hasn't opened one yet): no lens box and no buttons (each needs a tab), just the name and the caption, or
-    /// `message` (`message(for:)`) in the caption's place, on two lines when one is too short for it.
+    /// `message` (`message(for:)`) in the caption's place, on more lines when one is too short for it.
     /// Returns true when the buttons moved (the press guard re-arms).
     @discardableResult
     func layout(aspect: CGFloat, thumbnailCount: Int, ended: Bool = false, hasPage: Bool = true, message: String? = nil) -> Bool {
@@ -501,17 +501,17 @@ final class AgentMonitorCardView: FlippedView {
         captionLabel.font = AereTheme.nsBodyFont(size: 12, weight: isMessage ? .semibold : .regular)
         captionLabel.textColor = (isMessage ? AereTheme.Swatch.ink : .inkSecondary).nsColor
         captionLabel.cell?.usesSingleLineMode = !isMessage
-        captionLabel.maximumNumberOfLines = isMessage ? 2 : 1
+        captionLabel.maximumNumberOfLines = isMessage ? 0 : 1
         captionLabel.lineBreakMode = isMessage ? .byWordWrapping : .byTruncatingTail
-        captionLabel.cell?.truncatesLastVisibleLine = isMessage
     }
 
     private func captionHeight(width: CGFloat) -> CGFloat {
         let oneLine = AgentMonitorLayout.captionHeight
         guard let message, let font = captionLabel.font else { return oneLine }
-        // A label keeps 2 pt free on each side of its text.
-        let fits = ceil(NSAttributedString(string: message, attributes: [.font: font]).size().width) <= width - 4
-        return fits ? oneLine : oneLine + ceil(font.ascender - font.descender + font.leading)
+        // A label keeps 2 pt free on each side of its text. The text is short (60 to 80 characters), so all of it shows.
+        let text = NSAttributedString(string: message, attributes: [.font: font])
+            .boundingRect(with: NSSize(width: width - 4, height: .greatestFiniteMagnitude), options: [.usesLineFragmentOrigin, .usesFontLeading])
+        return max(oneLine, ceil(text.height) + 2)
     }
 
     /// (2026-12-18) The button row's widths, filling `room`. Equal widths when every label fits on one line that way;

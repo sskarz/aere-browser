@@ -1,6 +1,7 @@
 @testable import Aere_Browser
 import AppKit
 import Foundation
+import SwiftUI
 import XCTest
 
 /// (Unit tier, Needs-you QA) The attention note and caption rules against hostile hosts and names. From
