@@ -31,7 +31,11 @@ final class SyncMacShelf {
         if let reading { return await reading.value }
         guard !isCurrent else { return }
         let task = Task {
+            var isAgain = false
             while !isCurrent {
+                // (Something is being saved again and again: not as fast as the database can be read.)
+                if isAgain { try? await Task.sleep(for: .milliseconds(250)) }
+                isAgain = true
                 let revision = store.shelfRevision
                 guard let all = await store.shelf() else { return }
                 things = Dictionary(all.map { ($0.kind.recordName($0.id), $0) }, uniquingKeysWith: { _, b in b })
@@ -47,6 +51,30 @@ final class SyncMacShelf {
     var entities: [SyncEntity] {
         let profiles = Set(workspace.visibleProfiles.map(\.id.uuidString))
         return things.values.filter { $0["profile"].map(profiles.contains) == true }
+    }
+
+    // MARK: What couldn't be written down
+
+    /// Something that came in isn't in the database.
+    var hasFailures: Bool { !store.shelfFailures.withLock { $0.names }.isEmpty }
+
+    /// What that was, and how it still is here. (Only once it was read again.)
+    func takeFailures() -> [(kind: SyncKind, id: String, stillAs: SyncEntity?)] {
+        guard isCurrent else { return [] }
+        let names = store.shelfFailures.withLock { failures in
+            defer { failures.names = [] }
+            return failures.names
+        }
+        return names.sorted().compactMap { name in SyncKind.parse(name).map { ($0.kind, $0.id, things[name]) } }
+    }
+
+    /// The other versions of notes, once more.
+    func keepAgain() {
+        let notes = store.shelfFailures.withLock { failures in
+            defer { failures.notes = [] }
+            return failures.notes
+        }
+        if !notes.isEmpty { keep(notes) }
     }
 
     // MARK: What came in

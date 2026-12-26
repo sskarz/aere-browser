@@ -127,11 +127,13 @@ enum SystemAsks {
 }
 
 // MARK: - The actions
-// (Not marked `nonisolated`, though they are: with it Swift 6 refuses `@Parameter`.)
+// (Not marked `nonisolated`, though they are: with it Swift 6 refuses `@Parameter`. Each asks for the phone to be unlocked: without that Siri would read
+// titles aloud from a locked one.)
 
 struct OpenSpaceIntent: AppIntent {
     static let title: LocalizedStringResource = "Open Space"
     static let description = IntentDescription("Shows a Space in Aere Browser.")
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
     static let supportedModes: IntentModes = .foreground(.immediate)
     static var parameterSummary: some ParameterSummary { Summary("Open \(\.$space)") }
 
@@ -147,6 +149,7 @@ struct OpenSpaceIntent: AppIntent {
 struct OpenURLInSpaceIntent: AppIntent {
     static let title: LocalizedStringResource = "Open URL in Space"
     static let description = IntentDescription("Opens a web address in a new tab, in a Space you choose.")
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
     static let supportedModes: IntentModes = .foreground(.immediate)
     static var parameterSummary: some ParameterSummary { Summary("Open \(\.$url) in \(\.$space)") }
 
@@ -163,6 +166,7 @@ struct OpenURLInSpaceIntent: AppIntent {
 struct NewTabIntent: AppIntent {
     static let title: LocalizedStringResource = "New Tab"
     static let description = IntentDescription("Opens a new tab in Aere Browser.")
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
     static let supportedModes: IntentModes = .foreground(.immediate)
     static var parameterSummary: some ParameterSummary { Summary("New tab in \(\.$space)") }
 
@@ -178,6 +182,7 @@ struct NewTabIntent: AppIntent {
 struct SearchTabsIntent: AppIntent {
     static let title: LocalizedStringResource = "Search Tabs"
     static let description = IntentDescription("Finds open tabs by title or address.")
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
     static var parameterSummary: some ParameterSummary { Summary("Search tabs for \(\.$query)") }
 
     @Parameter(title: "Search") var query: String
@@ -191,6 +196,7 @@ struct SearchTabsIntent: AppIntent {
 struct SummariseCurrentPageIntent: AppIntent {
     static let title: LocalizedStringResource = "Summarise Current Page"
     static let description = IntentDescription("Tells what the page in Aere Browser says, on this device.")
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
     static let supportedModes: IntentModes = .foreground(.immediate)
 
     func perform() async throws -> some IntentResult {
@@ -202,6 +208,7 @@ struct SummariseCurrentPageIntent: AppIntent {
 struct CreateNoteIntent: AppIntent {
     static let title: LocalizedStringResource = "Create Note"
     static let description = IntentDescription("Makes a new note in Aere Browser.")
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
     static let supportedModes: IntentModes = .foreground(.immediate)
     static var parameterSummary: some ParameterSummary { Summary("Create note \(\.$text)") }
 

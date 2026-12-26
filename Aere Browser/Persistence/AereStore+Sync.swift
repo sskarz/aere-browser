@@ -13,10 +13,17 @@ extension AereStore {
     /// Writes changed records and, in the same step, state (nil: forget it).
     func saveSync(_ records: [SyncRecord], dropped: Set<String> = [], state: [String: Data?] = [:]) {
         guard !records.isEmpty || !dropped.isEmpty || !state.isEmpty else { return }
-        write("saveSync") { db in
+        write("saveSync") { [self] db in
+            // What couldn't be written a moment ago isn't here, whatever the ledger thought: or the next launch would take it for deleted.
+            let failed = shelfFailures.withLock { $0.names }
             try db.transaction {
                 for name in dropped { try db.run("DELETE FROM sync_records WHERE name = ?", [.text(name)]) }
-                for record in records {
+                for var record in records {
+                    if !failed.isEmpty, let kind = record.kind, failed.contains(kind.recordName(record.localID)) {
+                        // (One that couldn't be deleted is still here.)
+                        record.isHere = record.payload.isDeleted
+                        if !record.isHere { record.applied = [:] }
+                    }
                     try db.run("""
                         INSERT OR REPLACE INTO sync_records(name, local_id, payload, applied, is_here, server, needs_upload)
                         VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -92,9 +99,17 @@ extension AereStore {
         }
     }
 
+    /// For `write`: `SyncCenter` hears that it isn't as the ledger thinks. (First that it has to be read again, then what: between the two nobody asks.)
+    private func failed(_ kind: SyncKind, _ id: UUID) -> @Sendable () -> Void {
+        { [self] in
+            shelfChanged()
+            shelfFailures.withLock { _ = $0.names.insert(kind.recordName(id.uuidString)) }
+        }
+    }
+
     /// Another device's page. The saved copy of one that is here already stays with it.
     func saveSyncedPage(_ record: ReadingListRecord) {
-        write("saveSyncedPage") { db in
+        write("saveSyncedPage", onFailure: failed(.page, record.id)) { db in
             try db.run("""
                 INSERT INTO reading_list(id, profile_id, url, title, excerpt, added_at, read_at, archive_path)
                 VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
@@ -107,21 +122,22 @@ extension AereStore {
     }
 
     func deleteSyncedPage(_ id: UUID) {
-        write("deleteSyncedPage") { db in try db.run("DELETE FROM reading_list WHERE id = ?", [.uuid(id)]) }
+        write("deleteSyncedPage", onFailure: failed(.page, id)) { db in try db.run("DELETE FROM reading_list WHERE id = ?", [.uuid(id)]) }
     }
 
     func saveSyncedHighlight(_ record: HighlightRecord) {
-        write("saveSyncedHighlight") { db in try Self.upsertHighlight(record, in: db) }
+        write("saveSyncedHighlight", onFailure: failed(.mark, record.id)) { db in try Self.upsertHighlight(record, in: db) }
     }
 
     func deleteSyncedHighlight(_ id: UUID) {
-        write("deleteSyncedHighlight") { db in try db.run("DELETE FROM highlights WHERE id = ?", [.uuid(id)]) }
+        write("deleteSyncedHighlight", onFailure: failed(.mark, id)) { db in try db.run("DELETE FROM highlights WHERE id = ?", [.uuid(id)]) }
     }
 
     /// Another device's note, its text as it came. One that isn't in the sidebar is in the Library. `isNew`: written down here
     /// (the other version of a note), so sync has to hear of it.
     func saveSyncedNote(_ note: ShelfNote, isNew: Bool = false) {
-        write("saveSyncedNote", changesShelf: isNew) { db in
+        let again: @Sendable () -> Void = { [self] in shelfFailures.withLock { $0.notes.append(note) } }
+        write("saveSyncedNote", changesShelf: isNew, onFailure: isNew ? again : failed(.note, note.id)) { db in
             let document = NoteDocument.decode(note.body) ?? NoteDocument()
             try db.transaction {
                 try Self.upsertNote(db, id: note.id, profileID: note.profile, title: document.title, body: note.body, plainText: document.plainText,
@@ -153,7 +169,7 @@ extension AereStore {
     }
 
     func deleteSyncedNote(_ id: UUID) {
-        write("deleteSyncedNote") { db in
+        write("deleteSyncedNote", onFailure: failed(.note, id)) { db in
             try db.transaction {
                 try db.run("DELETE FROM notes WHERE id = ?", [.uuid(id)])
                 try db.run("DELETE FROM archived_tabs WHERE id = ? AND kind = 'note'", [.uuid(id)])

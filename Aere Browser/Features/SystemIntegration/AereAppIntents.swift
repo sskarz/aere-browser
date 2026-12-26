@@ -74,6 +74,8 @@ nonisolated struct NewTabIntent: AppIntent {
 nonisolated struct SearchTabsIntent: AppIntent {
     static let title: LocalizedStringResource = "Search Tabs"
     static let description = IntentDescription("Finds open tabs by title or address.")
+    /// (Siri would read titles aloud from a locked Mac.)
+    static let authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
     @Parameter(title: "Search") var query: String
 

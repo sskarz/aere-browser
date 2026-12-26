@@ -130,11 +130,51 @@ final class SyncShelfUnitTests: SyncMacsTestCase {
         _ = await a.store.expireArchive(before: later)
         left = await notes(a)
         XCTAssertEqual(left, ["Long ago"])
-        // What is put away after that goes as it always did.
+        // One that synced stays also when it is put away after that: turned on again, sync would delete it everywhere.
+        try await a.turnOn()
+        let known = try write("Known", on: a)
+        await allRounds()
+        await a.center.turnOff()
+        a.workspace.archive(known)
+        _ = await a.store.expireArchive(before: later)
+        left = await notes(a)
+        XCTAssertEqual(left, ["Known", "Long ago"])
+        // One that never did goes as it always did.
         a.workspace.archive(try write("Today", on: a))
         _ = await a.store.expireArchive(before: later)
         left = await notes(a)
-        XCTAssertEqual(left, ["Long ago"])
+        XCTAssertEqual(left, ["Known", "Long ago"])
+    }
+
+    /// Bug class: what came in and couldn't be written (the disk is full) was taken for something the person deleted, and went from every device.
+    func testWhatCannotBeWrittenIsNotTakenForDeleted() async throws {
+        let (a, b) = try await pair()
+        let tables = ["reading_list", "highlights", "notes"]
+        func fill(_ mac: SyncMac) { mac.store.write("test") { db in for table in tables { try db.run("CREATE TRIGGER full_\(table) BEFORE INSERT ON \(table) BEGIN SELECT RAISE(ABORT, 'full'); END") } } }
+        func free(_ mac: SyncMac) { mac.store.write("test") { db in for table in tables { try db.run("DROP TRIGGER full_\(table)") } } }
+        fill(b)
+        _ = readLater("bread", on: a)
+        let mark = try highlight("so it goes", on: a)
+        try write("Lisbon", on: a)
+        await allRounds()
+        var there = await notes(b)
+        XCTAssertEqual(there, [])
+        // Also when the app was quit right after it.
+        try await b.relaunch()
+        await allRounds()
+        let keptPages = await pages(a), keptNotes = await notes(a), keptMarks = await a.store.highlights(profileID: a.home.profileID, pageKey: mark.pageKey)
+        XCTAssertEqual(keptPages.map(\.title), ["bread"])
+        XCTAssertEqual(keptNotes, ["Lisbon"])
+        XCTAssertEqual(keptMarks.count, 1)
+        // There is room again: it comes with the next change.
+        free(b)
+        _ = readLater("news", on: a)
+        await allRounds()
+        let nowPages = await pages(b), nowMarks = await b.store.highlightCount(profileID: b.home.profileID)
+        there = await notes(b)
+        XCTAssertEqual(nowPages.map(\.title).sorted(), ["bread", "news"])
+        XCTAssertEqual(nowMarks, 1)
+        XCTAssertEqual(there, ["Lisbon"])
     }
 
     func testTheSamePageOnTwoMacsThatStartToSyncIsThereOnce() async throws {
