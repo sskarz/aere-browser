@@ -67,12 +67,13 @@ final class PageDownloads: NSObject, WKDownloadDelegate {
         // (A page that says "not found" isn't the file.)
         guard answer.status < 400, let (id, url) = files.begin(suggestedFilename, answer, from: download.originalRequest, website: run.website, isPrivate: run.isPrivate) else {
             runs[ObjectIdentifier(download)] = nil
+            if run.isPrivate, model?.isPrivateLocked == true { return nil }
             model?.say("\(PhonePageRules.title(suggestedFilename)) didn\u{2019}t arrive", detail: answer.status < 400 ? "There may be no room for it." : "The site didn\u{2019}t send it.")
             return nil
         }
         runs[ObjectIdentifier(download)]?.id = id
         watch()
-        if model?.sheet != .downloads {
+        if model?.sheet != .downloads, !(run.isPrivate && model?.isPrivateLocked == true) {
             let text = "Getting \(PhonePageRules.title(files[id]?.name))"
             if run.isPrivate { model?.say(text) } else { model?.say(text, button: "Show") { [weak self] in self?.model?.showDownloads() } }
         }
@@ -142,8 +143,11 @@ final class PageDownloads: NSObject, WKDownloadDelegate {
     private func failed(_ file: PhoneFile, _ why: String?) {
         stops[file.id] = nil
         let text = "\(PhonePageRules.title(file.name)) didn\u{2019}t arrive"
-        // Nothing in a private tab says later that it was there.
-        if files.isPrivate(file.id) { files.remove([file.id]) }
+        // Nothing in a private tab says later that it was there, nor over another Space while they are locked.
+        if files.isPrivate(file.id) {
+            files.remove([file.id])
+            if model?.isPrivateLocked == true { return }
+        }
         if file.canGoOn { tell(text, why, "Try Again") { [weak self] in self?.goOn(file.id) } } else { tell(text, why ?? "Try again from the page.") }
     }
 

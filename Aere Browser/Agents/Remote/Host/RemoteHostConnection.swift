@@ -227,6 +227,7 @@ final class RemoteHostConnection {
         case .signIn(let id, _, _):
             // Nor behind that one; in the order they came, for nothing here waits for the agent.
             guard isPhone, id.count <= 100, let device, let host, host.isStillAllowed(device) else { return }
+            host.lastPressAt = ProcessInfo.processInfo.systemUptime
             if let done = host.presses[device]?.answer(to: id) { return send(.done(id: id, problem: done)) }
             Task { @MainActor [weak self] in
                 let problem = await RemoteHostActions.perform(request, device: device, isPhone: true)

@@ -101,10 +101,11 @@ final class AgentPaneDrafts {
 
     // MARK: Before Aere restarts by itself
 
-    /// Something somebody typed or attached for an agent is only in memory: put by here, or in a box on or off the screen.
+    /// Something somebody typed or attached for an agent is only in memory: put by here, in a box on or off the screen, or from a phone and
+    /// waiting for its agent to be signed in.
     static func somethingIsUnsent(controllers: [AgentPaneController], remote: [RemoteChatView]) -> Bool {
         // (A closed chat's words don't hold an update up for good.)
-        if closed.values.contains(where: { -$0.at.timeIntervalSinceNow < 24 * 3600 }) || ProjectSpaces.allChats.contains(where: { $0.unsentDraft != nil || !$0.attachments.pending.isEmpty }) { return true }
+        if closed.values.contains(where: { -$0.at.timeIntervalSinceNow < 24 * 3600 }) || ProjectSpaces.allChats.contains(where: { $0.unsentDraft != nil || !$0.attachments.pending.isEmpty || !$0.unsentFromAfar.isEmpty }) { return true }
         return controllers.contains(where: \.keepsUnsentWords) || remote.contains(where: \.keepsUnsentWords)
     }
 

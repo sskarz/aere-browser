@@ -62,6 +62,8 @@ final class RemoteHostAgentUpdates {
         guard let kind = Self.kinds.first(where: { $0.rawValue == id }), let place = all.firstIndex(where: { $0.id == id }), let newest = all[place].newer else { return Self.notThatOne }
         guard all[place].isUpdating != true else { return nil }
         guard !AgentUpdates.running.contains(kind) else { return AgentUpdater.Failure.alreadyUpdating(all[place].name).localizedDescription }
+        // (The sign-in ends with a look at the account, which starts the very program that would be replaced.)
+        guard !RemoteHostSignIns.shared.isBeingSignedIn(kind) else { return "\(all[place].name) is being signed in. Update it after that." }
         (all[place].isUpdating, all[place].problem) = (true, nil)
         let name = all[place].name, was = all[place].version
         Task {

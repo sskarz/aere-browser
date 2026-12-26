@@ -532,7 +532,8 @@ public final class PhoneSync {
 
     private func deletedSpace(_ removal: SyncPlan.Removal, in sidebar: PhoneSidebar) -> DeletedSpace? {
         guard removal.kind == .space, let mac = removal.mac, mac != id, let record = removal.recordName, sidebar.keptSpaces.count > 1, let space = UUID(uuidString: removal.id).flatMap(sidebar.space(_:)) else { return nil }
-        let tabs = ledger.deletedTogether(with: record).count { name in ledger.records[name].map { $0.isHere && $0.payload["type"] == "tab" } ?? false }
+        // (After a month another device may have cleared what they were.)
+        let tabs = ledger.deletedTogether(with: record).count { name in ledger.records[name].map { $0.isHere && $0.payload["type"] == "tab" && $0.payload["url"] != nil } ?? false }
         let device = SharedSpaceText.line(ledger.records[SyncKind.mac.recordName(mac)]?.payload["name"] ?? "", limit: 60)
         return tabs == 0 ? nil : DeletedSpace(name: space.name, device: device.isEmpty ? "Mac" : device, tabs: tabs, record: record)
     }

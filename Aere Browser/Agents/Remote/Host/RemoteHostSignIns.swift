@@ -143,7 +143,9 @@ final class RemoteHostSignIns {
 
     private var lookedAt: [AgentPaneAgentKind: Date] = [:]
     private var looking: Task<Void, Never>?
-    private func isBeingSignedIn(_ kind: AgentPaneAgentKind) -> Bool { checking.contains(kind) || runs[kind].map { !$0.step.isOver } ?? false }
+    /// A phone signs an agent in, or whose account it is is being looked at.
+    var isBusy: Bool { !checking.isEmpty || runs.values.contains { !$0.step.isOver } }
+    func isBeingSignedIn(_ kind: AgentPaneAgentKind) -> Bool { checking.contains(kind) || runs[kind].map { !$0.step.isOver } ?? false }
 
     /// A phone came: whose the agents' accounts are, and how long they are signed in. Asks nothing of a model.
     func look() {
@@ -301,6 +303,7 @@ final class RemoteHostSignIns {
         guard let kind = AgentPaneAgentKind(rawValue: agent), let offer = offers.first(where: { $0.agent == agent }) else { return "That agent can only be signed in on the Mac itself." }
         guard AgentSignInSheetController.current?.kind != kind else { return "\(offer.name) is being signed in on that Mac right now." }
         guard !checking.contains(kind) else { return "\(offer.name) isn\u{2019}t done with the last sign-in yet. Try again in a moment." }
+        guard !AgentUpdates.running.contains(kind) else { return "\(offer.name) is being updated. Try again in a moment." }
         let now = Date(), recent = tries[device, default: []].filter { now.timeIntervalSince($0) < Self.triesTime }
         guard recent.count < Self.maxTries else { return "That was tried many times just now. Wait a few minutes." }
         tries[device] = recent + [now]

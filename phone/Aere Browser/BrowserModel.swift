@@ -32,6 +32,8 @@ final class BrowserModel {
         var text: String
         var detail: String?
         var button: String?
+        /// It has to be seen: put away with the app, it comes again.
+        var comesAgain = false
         var action: () -> Void = {}
         static func == (one: Note, other: Note) -> Bool { one.id == other.id }
     }
@@ -234,7 +236,8 @@ final class BrowserModel {
         endExtraTime()
         if asksOnReturn {
             asksOnReturn = false
-            askWhoItIs()
+            // (A page from another device may have come first.)
+            if showsPrivate { askWhoItIs() }
         }
         browser.wake()
         downloads.files.readAgain()
@@ -262,6 +265,8 @@ final class BrowserModel {
     /// What was just changed gets the time to be kept and to go out.
     func leave() {
         asking?.cancel()
+        // (Its time would go on while the app sleeps.)
+        if note?.comesAgain == true { dismissNote() }
         if screen == .space { keepSpaceName() }
         endExtraTime()
         let time = UIApplication.shared.beginBackgroundTask { [weak self] in self?.endExtraTime() }
@@ -1344,7 +1349,7 @@ final class BrowserModel {
 
     /// `isSeen`: it had its time, or was answered. Not when another word took its place.
     func say(_ text: String, detail: String? = nil, button: String? = nil, isSeen: (() -> Void)? = nil, action: @escaping () -> Void = {}) {
-        note = Note(text: text, detail: detail, button: button, action: action)
+        note = Note(text: text, detail: detail, button: button, comesAgain: isSeen != nil, action: action)
         noteTimer?.cancel()
         noteTimer = Task { [weak self] in
             try? await Task.sleep(for: .seconds(8))
