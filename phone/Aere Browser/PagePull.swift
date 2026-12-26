@@ -31,7 +31,7 @@ final class PagePull {
     /// Decided when the finger comes.
     @ObservationIgnored private var isAllowed = false
     /// The page's first color, for what is above it while it is pulled.
-    @ObservationIgnored private var above: UIColor?
+    @ObservationIgnored private var above: TabPage.Tone?
     /// When the finger came the page was scrolled on: it couldn't be asked for that yet.
     @ObservationIgnored private var asksAgain = false
     /// Until this finger goes, or what it threw comes to rest, the page stays at its beginning: iOS would have it further down.
@@ -190,7 +190,7 @@ final class PagePull {
         page.web.callAsyncJavaScript(Self.asks, in: nil, in: .corner) { [weak self] answer in
             guard let self, let page = self.page, page.commits == commit, let said = try? answer.get() as? [String: Any] else { return }
             if said["isAtTop"] as? Bool == true {
-                above = (said["color"] as? [Double]).flatMap { $0.count == 3 ? UIColor(red: $0[0] / 255, green: $0[1] / 255, blue: $0[2] / 255, alpha: 1) : nil }
+                above = TabPage.Tone(said["color"] as? [Double], most: 255)
                 if pull.phase != .rest { page.goesOnAbove(above) }
             }
             isSitesOwn = said["isOwn"] as? Bool ?? false
@@ -203,7 +203,7 @@ final class PagePull {
     const isAtTop = window.scrollY <= 2;
     let color = null;
     if (isAtTop) for (const one of document.elementsFromPoint(innerWidth / 2, 2)) {
-      const style = getComputedStyle(one), parts = (style.backgroundColor.match(/^rgba?\\(([^)]+)\\)$/)?.[1] ?? "").split(/[ ,/]+/).map(Number);
+      const css = getComputedStyle(one), style = window.__aereDrawn?.(css) ?? css, parts = (style.backgroundColor.match(/^rgba?\\(([^)]+)\\)$/)?.[1] ?? "").split(/[ ,/]+/).map(Number);
       if (style.backgroundImage !== "none" || ["IMG", "VIDEO", "CANVAS"].includes(one.tagName)) break;
       if (parts.length < 3 || (parts[3] ?? 1) < 0.9) { if ((parts[3] ?? 1) > 0.1) break; continue; }
       color = parts.slice(0, 3);

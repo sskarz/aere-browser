@@ -8,7 +8,7 @@
 import Foundation
 
 public nonisolated enum PhoneQuoteScript {
-    /// Arguments: `quote` (empty: only the old line goes), `calm`. Answers whether the words are there.
+    /// Arguments: `quote` (empty: only the old line goes), `calm`, `red` (the pen's: "201 42 42"). Answers whether the words are there.
     public static let source = #"""
     const name = "aere-quote";
     CSS.highlights?.delete(name);
@@ -39,7 +39,7 @@ public nonisolated enum PhoneQuoteScript {
       if (CSS.highlights) {
         // (Not a <style>: a strict page allows only its own.)
         const sheet = window.aereQuoteSheet ??= new CSSStyleSheet();
-        sheet.replaceSync("::highlight(" + name + ") { text-decoration: underline 3px #C92A2A; background-color: rgba(201, 42, 42, .1); }");
+        sheet.replaceSync("::highlight(" + name + ") { text-decoration: underline 3px rgb(" + red + "); background-color: rgb(" + red + " / .1); }");
         document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
         CSS.highlights.set(name, new Highlight(range));
       }

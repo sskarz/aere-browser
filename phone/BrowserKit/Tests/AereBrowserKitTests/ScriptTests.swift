@@ -43,9 +43,9 @@ import WebKit
     @Test("The words of an answer are underlined", arguments: ["default-src 'none'; style-src 'none'", "style-src 'unsafe-inline'"]) func quote(policy: String) async throws {
         let web = try await page(policy: policy)
         let look = "return getComputedStyle(document.getElementById('words'), '::highlight(aere-quote)').textDecorationLine"
-        #expect(try await web.callAsyncJavaScript(PhoneQuoteScript.source, arguments: ["quote": "The lamp burned oil.", "calm": true], in: nil, contentWorld: corner) as? Bool == true)
+        #expect(try await web.callAsyncJavaScript(PhoneQuoteScript.source, arguments: ["quote": "The lamp burned oil.", "calm": true, "red": "201 42 42"], in: nil, contentWorld: corner) as? Bool == true)
         #expect(try await ask(web, look) == "underline")
-        _ = try await web.callAsyncJavaScript(PhoneQuoteScript.source, arguments: ["quote": "", "calm": true], in: nil, contentWorld: corner)
+        _ = try await web.callAsyncJavaScript(PhoneQuoteScript.source, arguments: ["quote": "", "calm": true, "red": "201 42 42"], in: nil, contentWorld: corner)
         #expect(try await ask(web, look) != "underline")
     }
 }

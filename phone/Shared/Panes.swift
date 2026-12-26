@@ -75,10 +75,76 @@ private struct FindsClockCorner: ViewModifier {
     }
 }
 
+/// The part of the strip that iOS leaves for an app's own buttons: how far it is from the edges of the screen.
+nonisolated struct StripBar: Equatable {
+    /// Of the buttons in it.
+    static let width: CGFloat = 46
+    let top: CGFloat
+    let bottom: CGFloat
+    /// From the edge that the strip is at.
+    let side: CGFloat
+}
+
 @available(iOS 27.1, *)
 private struct FindsClockStrip: ViewModifier {
     @Environment(\.toolbarVerticalEdge) private var edge
-    func body(content: Content) -> some View { content.environment(\.clockStrip, edge) }
+    @State private var bar: StripBar?
+    func body(content: Content) -> some View {
+        content.environment(\.clockStrip, edge).environment(\.stripBar, edge == nil ? nil : bar)
+            .background { if let edge { FindsStripBar(edge: edge) { bar = $0 }.ignoresSafeArea().accessibilityHidden(true) } }
+            // The next strip is in another posture: its buttons don't come from this place.
+            .onChange(of: edge) { if edge == nil { bar = nil } }
+    }
+}
+
+/// Nothing to see: it lies where iOS lays out a bar of an app's own in the strip, and says so whenever that moves, as it does when a call comes in.
+@available(iOS 27.1, *)
+private struct FindsStripBar: UIViewRepresentable {
+    let edge: HorizontalEdge
+    let found: (StripBar) -> Void
+
+    func makeUIView(context: Context) -> StripBarView { StripBarView() }
+    func updateUIView(_ view: StripBarView, context: Context) {
+        view.found = found
+        view.edge = edge
+    }
+}
+
+@available(iOS 27.1, *)
+private final class StripBarView: UIView {
+    var found: (StripBar) -> Void = { _ in }
+    var edge: HorizontalEdge? { didSet { if edge != oldValue { pin() } } }
+    private let bar = UIView()
+    private var pins: [NSLayoutConstraint] = []
+    private var last: StripBar?
+
+    init() {
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(bar)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    private func pin() {
+        NSLayoutConstraint.deactivate(pins)
+        let edge: NSDirectionalRectEdge = edge == .leading ? .leading : .trailing
+        let room = layoutGuide(for: .bar(onEdge: edge, extent: StripBar.width))
+        pins = [bar.leadingAnchor.constraint(equalTo: room.leadingAnchor), bar.trailingAnchor.constraint(equalTo: room.trailingAnchor), bar.topAnchor.constraint(equalTo: room.topAnchor), bar.bottomAnchor.constraint(equalTo: room.bottomAnchor)]
+        NSLayoutConstraint.activate(pins)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let frame = bar.frame
+        guard !frame.isEmpty else { return }
+        let now = StripBar(top: frame.minY, bottom: bounds.maxY - frame.maxY, side: edge == .leading ? frame.minX : bounds.maxX - frame.maxX)
+        guard now != last else { return }
+        last = now
+        // (Not while SwiftUI lays out.)
+        Task { found(now) }
+    }
 }
 
 extension EnvironmentValues {
@@ -90,6 +156,8 @@ extension EnvironmentValues {
     /// The side with iOS's strip: closed, and open on its side, an iPhone Duo has the clock, Wi-Fi and battery one below the other there. iOS keeps the
     /// app's screens clear of it, as of any edge, so all there is to do is to paint what is behind it.
     @Entry var clockStrip: HorizontalEdge?
+    /// Nil without that strip.
+    @Entry var stripBar: StripBar?
     @Entry var topRow: TopRow?
 }
 

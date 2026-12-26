@@ -205,6 +205,17 @@ public final class PhoneBlocking {
         keepSites()
     }
 
+    /// (Nothing to do with ads, but what is chosen for a site is all in one place.)
+    func isDark(on url: URL?, profile: UUID) -> Bool? {
+        _ = changes
+        return sites[url, profile].dark
+    }
+
+    func setDark(_ isDark: Bool?, on url: URL?, profile: UUID) {
+        sites[url, profile].dark = isDark
+        keepSites()
+    }
+
     public func forget(but profiles: Set<UUID>) {
         let old = sites
         sites.forget(but: profiles)

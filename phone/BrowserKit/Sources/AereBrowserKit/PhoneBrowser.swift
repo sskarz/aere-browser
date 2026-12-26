@@ -37,6 +37,8 @@ public final class PhoneBrowser {
         self.icons = icons ?? PhoneIcons(folder: nil)
         engine = defaults.string(forKey: Self.engineKey).flatMap(SearchEngine.init(rawValue:)) ?? .google
         suggests = defaults.object(forKey: Self.suggestsKey) as? Bool ?? true
+        look = defaults.string(forKey: Self.lookKey).flatMap(AppLook.init(rawValue:)) ?? .system
+        websitesMatch = defaults.object(forKey: Self.websitesMatchKey) as? Bool ?? true
         archiveAfter = defaults.string(forKey: Self.archiveKey).flatMap(TodayArchiveAfter.init(rawValue:)) ?? .twelveHours
         // (The first time: what is open already gets the whole time from now.)
         if let start = defaults.object(forKey: Self.archiveStartKey) as? Double { archiveStart = Date(timeIntervalSinceReferenceDate: start) } else {
@@ -160,6 +162,22 @@ public final class PhoneBrowser {
         archiveAfter = choice
         defaults.set(choice.rawValue, forKey: Self.archiveKey)
     }
+
+    // MARK: Light and dark (`PhoneAppLook`)
+
+    private static let lookKey = "browser.look", websitesMatchKey = "browser.websitesMatch"
+    public var look: AppLook { didSet { defaults.set(look.rawValue, forKey: Self.lookKey) } }
+    /// Websites are shown in it too.
+    public var websitesMatch: Bool { didSet { defaults.set(websitesMatch, forKey: Self.websitesMatchKey) } }
+
+    #if !os(Linux)
+    public func look(of url: URL?, profile: UUID?) -> SiteLook { SiteLook(url, answer: profile.flatMap { blocking.isDark(on: url, profile: $0) }, matches: websitesMatch) }
+
+    /// `app`: whether the app is dark now.
+    public func setDark(_ isDark: Bool, on url: URL?, profile: UUID, app: Bool) {
+        blocking.setDark(SiteLook.answer(for: isDark, on: url, matches: websitesMatch, app: app), on: url, profile: profile)
+    }
+    #endif
 
     // MARK: Search
 

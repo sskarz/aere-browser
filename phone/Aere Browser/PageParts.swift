@@ -60,7 +60,7 @@ extension TabPage {
         stopReading()
         stopAsking()
         (isHiding, justHidden) = (true, [])
-        Task { _ = await run("window.aereParts?.start(color, calm)", ["color": "#C92A2A", "calm": UIAccessibility.isReduceMotionEnabled]) }
+        Task { _ = await run("window.aereParts?.start(color, calm)", ["color": "rgb(\(penRed))", "calm": UIAccessibility.isReduceMotionEnabled]) }
     }
 
     func stopHiding() {

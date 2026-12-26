@@ -17,7 +17,7 @@ Real iCloud, a real iPhone and a real iPhone Duo are untried.
 | New feed folder (`FeedScreen`) | The address of a feed or of a GitHub repository. The page that is open offers its own |
 | Search (`SearchFace`) | The bar grows: the rows of the Mac's Command Bar, the best one right above the field and the keyboard |
 | The first run (`BrowserFirstRunView`), and later `JoinScreen` | The Spaces in the person's iCloud, before anything changes, or a color and some sites for who has none ([more](iphone-first-run.md)). `JoinScreen` comes by itself once, when a Mac puts some there later |
-| Settings (`BrowserSettings`) | Sync, search engine, suggestions, when old tabs are put away, the small video window, History, ads and cookie banners, what sites keep here, clearing it for a time. A picture on top acts out what was touched last ([more](iphone-look.md#settings)) |
+| Settings (`BrowserSettings`) | Sync, System, Light or Dark (also for websites), search engine, suggestions, when old tabs are put away, the small video window, History, ads and cookie banners, what sites keep here, clearing it for a time. A picture on top acts out what was touched last ([more](iphone-look.md#settings)) |
 
 On an open iPhone Duo, and on a large iPhone on its side, the tabs stand beside the page ([the rules](iphone-app.md#iphone-duo)). How it looks and moves: [iphone-look.md](iphone-look.md).
 
@@ -77,6 +77,9 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
 - **What a page gets is decided for its site, before it is loaded** (`PhonePageBlocking.prepare`, from `decidePolicyFor`): WebKit's rules without those that hide something on other sites, the scripts its ads need, and an address without what only follows the person around. Rules are changed only where they differ, never all of them in the middle of a load (the Mac's lesson).
 - **How much was blocked isn't shown, as it is on the Mac:** WebKit only tells that through a call Apple doesn't document.
 - **Cookie banners are only ever rejected, never accepted**, by the Mac's own script (`CookieBannerScript`), which asks before it presses anything.
+- **Light and dark** (`PhoneAppLook`, `PageTurning`): Settings ▸ Look has System, Light and Dark for the app, and "Websites Match" (on) for the pages, also those made in only one look.
+  "Dark Appearance Here" (… ▸ More) is the answer for one site; chosen back to how the app is, the site follows it again. All of it changes where the page is, without a reload.
+  What the app paints around a turned page (the clock's ground, the color above it) goes through `PhoneLookScript.seen`: a page only knows its colors without the filter. [How a page is turned](page-look.md#on-the-iphone).
 - **What the person chose for one site** counts for all of its hosts, in this profile, on this phone (`PhoneSites`). Turning ad blocking off in Settings turns it off everywhere; a site's answer about banners stands above Settings, as on the Mac.
 - **A feed folder is this phone's** (`PhoneFeed`, `PhoneFeeds`): sync leaves it out, as it leaves out the Mac's, so it goes on in another Space when a Mac deletes its own. It is asked over https only. What the person takes out of one is an ordinary tab that doesn't come
   again. What was opened stays when the feed drops it, until the folder has 25. Feeds are asked when the app comes to the front and half an hour has passed.

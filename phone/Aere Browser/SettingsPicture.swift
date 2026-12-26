@@ -13,6 +13,8 @@ import SwiftUI
 /// What there is to see. The numbers are how things are now: a switch that is off shows what happens without it.
 enum SettingsScene: Hashable {
     case sync(isOn: Bool, tabs: Bool, isBusy: Bool)
+    /// The sun or the moon comes up, and the page turns with it. Without `websites` only the bar does.
+    case look(AppLook, websites: Bool)
     case search(engine: String, suggests: Bool)
     case history
     /// Files fall into the drawer.
@@ -31,7 +33,7 @@ enum SettingsScene: Hashable {
     fileprivate var length: Double {
         switch self {
         case .sync, .history, .putAway, .smallVideo: 3.6
-        case .search: 3.2
+        case .search, .look: 3.2
         case .files: 3
         case .ads: 3.8
         case .cookies: 4
@@ -197,6 +199,7 @@ private struct Moment: View {
             var before = isBusy
             if case .sync(_, _, let was) = last, since < 60 { before = was }
             pen.sync(t, isOn: isOn, tabs: tabs, busy: now(before ? 1 : 0, isBusy ? 1 : 0), seconds: date?.timeIntervalSince(began) ?? 0, sites: sites.count)
+        case let .look(look, websites): pen.look(t, look, websites: websites)
         case let .search(engine, suggests): pen.search(t, engine: engine, suggests: suggests)
         case .history: pen.history(t, sites: sites.count)
         case .files: pen.files(t)
@@ -215,8 +218,9 @@ private struct Moment: View {
 
 // MARK: - The pen
 
-private extension Color {
+extension Color {
     // What is drawn is the same on every paper, day and night.
+    static let night = Color(rgb: 0x24221F)
     static let inkLine = Color(rgb: 0x151515), sheet = Color(rgb: 0xFFFDF8), rule = Color(rgb: 0xD6D1C5), penRed = Color(rgb: 0xC92A2A), sun = Color(rgb: 0xF4C84A), sky = Color(rgb: 0x92B0E3)
     static let coral = Color(rgb: 0xE09A7E), dough = Color(rgb: 0xC98F52), crumb = Color(rgb: 0x7A4A2B), shade = Color.black.opacity(0.18)
 }
@@ -333,6 +337,55 @@ private extension SettingsPen {
         guard tabs else { return }
         go(2, 0.3, from: CGPoint(x: 265, y: 103), to: CGPoint(x: 104, y: 72))
         go(3, 0.38, from: CGPoint(x: 289, y: 103), to: CGPoint(x: 132, y: 72))
+    }
+
+    /// The sun goes down and the moon comes up, and night comes over the page from their side. `system`: all day and all night, then half of each.
+    func look(_ t: Double, _ look: AppLook, websites: Bool) {
+        let turn = eased(span(t, 0.16, 0.5))
+        let night = switch look {
+        case .light: 1 - turn
+        case .dark: turn
+        case .system: mix(eased(span(t, 0.08, 0.34)), 0.5, eased(span(t, 0.52, 0.76)))
+        }
+        let sunk = min(1, max(0, night * 2 - 1)), risen = min(1, night * 2)
+        at(49, 60 + 130 * sunk, scale: 2.6) { pen in
+            pen.at(0, 0, turn: t * 90) { $0.at(-12, -12) { $0.line(Sky.rays, .inkLine, 1.6) } }
+            pen.at(-12, -12) { pen in
+                pen.canvas.fill(PenDrawing.read(Sky.sun), with: .color(.sun))
+                pen.line(Sky.sun, .inkLine, 1.6)
+            }
+        }
+        at(291, 190 - 130 * risen, scale: 2.4, turn: 12 * (1 - risen)) { pen in
+            pen.at(-12, -12) { pen in
+                pen.canvas.fill(PenDrawing.read(Sky.moon), with: .color(.sun))
+                pen.line(Sky.moon, .inkLine, 1.7)
+            }
+        }
+        box(99, 20, 150, 240, .shade, corner: 22, line: 0)
+        lookPage(isNight: false, bar: false)
+        // Its edge leans, and is out of sight at both ends.
+        let edge = mix(275, 65, night)
+        var dark = self
+        dark.canvas.clip(to: Path { path in
+            path.addLines([CGPoint(x: edge + 30, y: 0), CGPoint(x: 400, y: 0), CGPoint(x: 400, y: 260), CGPoint(x: edge - 34, y: 260)])
+            path.closeSubpath()
+        })
+        dark.lookPage(isNight: websites, bar: true)
+        line(Path(roundedRect: CGRect(x: 95, y: 16, width: 150, height: 240), cornerRadius: 22), .inkLine, 2.6)
+    }
+
+    /// A page with a picture, which is the same day and night, and the app's bar.
+    private func lookPage(isNight: Bool, bar: Bool) {
+        let paper = isNight ? Color.night : .sheet, words = isNight ? Color.sheet.opacity(0.42) : .rule
+        box(95, 16, 150, 240, paper, corner: 22, line: 0)
+        box(154, 23, 32, 7, isNight ? .black : .inkLine, corner: 4, line: 0)
+        rule(109, 38, 64, isNight ? .sheet : .inkLine, high: 7)
+        box(109, 52, 122, 34, .sky, corner: 6, line: 0)
+        dot(207, 64, 6, .sun)
+        box(109, 76, 122, 10, .coral, corner: 4, line: 0)
+        for (index, width) in [122.0, 104, 116].enumerated() { rule(109, 93 + Double(index) * 10, width, words) }
+        box(105, 114, 130, 20, bar ? .night : .sheet, corner: 10, line: 2)
+        rule(121, 122, 40, bar ? .sheet : .inkLine)
     }
 
     /// A few letters, and what drops out below them.
