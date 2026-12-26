@@ -87,7 +87,7 @@ private struct BrowserView: View {
     @Environment(\.horizontalSizeClass) private var width
     @State private var room: CGFloat?
     /// Before anything is laid out: the tabs are where they belong from the first frame on.
-    private static var firstWidth: CGFloat { UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.coordinateSpace.bounds.width }.first ?? 0 }
+    private static var firstWidth: CGFloat { UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.effectiveGeometry.coordinateSpace.bounds.width }.first ?? 0 }
     private struct Room: Equatable {
         let width: CGFloat
         let isOpen: Bool
