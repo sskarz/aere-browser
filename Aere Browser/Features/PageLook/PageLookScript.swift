@@ -62,6 +62,7 @@ nonisolated enum PageLookScript {
       const TURN = { dark: 'apple-invert-lightness() contrast(1.25)', light: 'apple-invert-lightness() contrast(1.1)' };
       const HALO = { dark: 'drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff)', light: 'drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000) drop-shadow(0 0 1px #000)' };
       const MIXED = 'halo';
+      const slice = () => SLICE;
       //</filters>
       const SLICE = 6;
       let target = 'off', mode = 'off', sheet = null, markSheet = null, veiled = null, watcher = null, watched = '', frame = 0;
@@ -516,7 +517,7 @@ nonisolated enum PageLookScript {
         // A page that sets its own list of sheets drops ours.
         wear(document, sheet);
         if (veiled) { wear(document, veiled); }
-        const from = performance.now(), until = from + SLICE;
+        const from = performance.now(), until = from + slice();
         for (const el of restyled) {
           // What is new on the page gets its share.
           if (performance.now() > from + SLICE / 3) { break; }

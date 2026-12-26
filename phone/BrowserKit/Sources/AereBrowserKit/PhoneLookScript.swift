@@ -54,6 +54,9 @@ public nonisolated enum PhoneLookScript {
               const back = () => (slope() < 1 ? 'contrast(' + 1 / slope() + ') ' : '') + 'invert(1)';
               /// A logo in dark ink with a color in it: the ink turns, the color stays. (The Mac's filter can't do one without the other.)
               const MIXED = 'hue';
+              /// The filter is there at once, and until its colors are too they are wrong: while a page comes, few long steps are better than many short ones.
+              let turnedAt = 0;
+              const slice = () => (performance.now() - turnedAt < 4000 ? 45 : 10);
         """#,
         "parse": #"""
               /// What the page said before a color of ours stood there.
@@ -411,6 +414,7 @@ public nonisolated enum PhoneLookScript {
         """#,
         "turn": #"""
                 mode = 'turned';
+                turnedAt = performance.now();
                 clearDyes();
                 made = madeIn();
                 sheet.replaceSync(css());
