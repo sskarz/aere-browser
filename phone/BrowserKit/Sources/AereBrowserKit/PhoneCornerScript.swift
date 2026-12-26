@@ -443,7 +443,8 @@ public enum PhoneCornerScript {
           isPicture ||= document.elementsFromPoint(x, area.slack).some(each => ["IMG", "VIDEO", "CANVAS"].includes(each.tagName) || drawnOn(each).backgroundImage !== "none");
         }
         // (Nothing is drawn there: that is the page's own ground, which the app knows.)
-        if (!isPicture) return null;
+        // (And on a turned page its makers' color for the browser is of the look it doesn't have.)
+        if (!isPicture || window.__aereLook?.mode === "turned") return null;
         // A picture or something that fades: what the page itself says for the browser around it.
         const said = [...document.querySelectorAll("meta[name=theme-color]")].find(each => !each.media || matchMedia(each.media).matches)?.content;
         return said && CSS.supports("color", said) ? rgb(said) : null;

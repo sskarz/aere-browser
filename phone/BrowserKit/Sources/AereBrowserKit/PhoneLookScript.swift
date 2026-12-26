@@ -197,6 +197,18 @@ public nonisolated enum PhoneLookScript {
                 }
                 return rule;
               };
+              /// The color for the page's edges of something that has none of its own. It isn't drawn, or only under the words. `c`: what is drawn there.
+              const edgeColor = (c) => 'background-color:' + ours([c.r, c.g, c.b].map((v) => soft() - slope() * v), 1, 'rgba(0, 0, 0, 0)') +
+                '!important;-webkit-background-clip:border-box,text!important;background-clip:border-box,text!important';
+              /// The color that a gradient ends in, if it is a single one that covers. (Bars that fade into the page.)
+              const solidStop = (style) => {
+                const image = style.backgroundImage;
+                if (image.split('gradient(').length !== 2 || image.includes('url(')) { return null; }
+                return (image.match(COLOR) || []).map(undyed).reverse().find((one) => read(one)?.a > 0.9) || null;
+              };
+              /// Something clear that is pinned to the page: WebKit would look for a color in what is drawn there, without the filter.
+              const isClearBar = (el, style) => style.position === 'fixed' && style.backgroundImage === 'none' && !(parse(style.backgroundColor)?.a > 0.25) &&
+                el.offsetWidth >= innerWidth * 0.9 && el.getElementsByTagName('*').length < 80;
               /// The page's ground as it is drawn once it has its colors.
               const canvasDrawn = () => {
                 for (const el of [document.documentElement, document.body]) {
@@ -266,7 +278,10 @@ public nonisolated enum PhoneLookScript {
                   const color = undyed(style.color), ink = colorFor(color, 'ink', keep);
                   if (writes && (ink || under)) { all.push(wordFor('c', on, 'color:' + (ink || color) + '!important')); }
                   const isInk = isMaskOf(style) || isLine(style), kind = isInk ? 'ink' : 'ground', ground = undyed(style.backgroundColor), g = colorFor(ground, kind, keep);
-                  if (!on && !isInk && isBar(el, style)) {
+                  if (!on && !isInk && isClearBar(el, style)) {
+                    const page = canvasDrawn();
+                    all.push(wordFor('b', on, 'background-image:linear-gradient(' + (g || ground) + ',' + (g || ground) + '),none!important;' + edgeColor({ r: page[0], g: page[1], b: page[2] })));
+                  } else if (!on && !isInk && isBar(el, style)) {
                     all.push(wordFor('b', on, barFor(g || ground, ground)));
                   } else if (g || (isInk && under && ground === color)) { all.push(wordFor('b', on, 'background-color:' + (g || ground) + '!important')); }
                   if (/[1-9]/.test(style.borderWidth) && style.borderStyle !== 'none') {
@@ -277,12 +292,16 @@ public nonisolated enum PhoneLookScript {
                   }
                   const image = style.backgroundImage, behind = !on && !keep && isWallpaper(el, style) && (parse(style.backgroundColor)?.a ? parse(style.backgroundColor) : pageGround());
                   if (behind) {
-                    const veil = 'rgba(' + [behind.r, behind.g, behind.b].map((v) => Math.round(v * 255)).join(',') + ',.9)';
+                    const own = written([behind.r, behind.g, behind.b].map((v) => Math.round(v * 255)), 1), drawn = read(colorFor(own, 'ground', false) || own);
+                    const veil = 'rgba(' + [drawn.r, drawn.g, drawn.b].map((v) => Math.round(v * 255)).join(',') + ',.9)';
                     all.push(wordFor('g', on, 'background-image:linear-gradient(' + veil + ',' + veil + '),' + image + '!important'));
                   } else if (image.includes('gradient(') && !image.includes('url(')) {
                     const kind = /text/.test(style.webkitBackgroundClip) ? 'ink' : 'ground';
                     const text = image.replace(COLOR, (one) => colorFor(one, kind, keep) || undyed(one));
-                    if (text !== image) { all.push(wordFor('g', on, 'background-image:' + text + '!important')); }
+                    const stop = !on && kind === 'ground' && isPinned(el) && el.offsetWidth >= innerWidth * 0.9 && solidStop(style);
+                    if (stop) {
+                      all.push(wordFor('g', on, 'background-image:' + text + ',none!important;' + edgeColor(read(colorFor(stop, 'ground', keep) || stop))));
+                    } else if (text !== image) { all.push(wordFor('g', on, 'background-image:' + text + '!important')); }
                   }
                   // (A dark shadow would be a glow on a dark page.)
                   if (style.boxShadow !== 'none' && (keep || target === 'dark')) {
@@ -386,6 +405,13 @@ public nonisolated enum PhoneLookScript {
                 const c = parse(style.backgroundColor);
                 return !!c && c.a > 0.15 && c.a < 0.95 && lightness(c) < 0.25 && el.offsetWidth >= innerWidth * 0.95 && el.offsetHeight >= innerHeight * 0.6;
               };
+              /// What makes a photo dark enough for the words on it.
+              const isPhotoShade = (el, style) => {
+                const image = style.backgroundImage;
+                if (style.position !== 'absolute' || el.childElementCount || !image.includes('gradient(') || image.includes('url(') || el.textContent.trim()) { return false; }
+                const all = (image.match(COLOR) || []).map((one) => read(undyed(one)));
+                return all.some((c) => c && c.a > 0.15) && all.every((c) => c && (c.a === 0 || lightness(c) < 0.25)) && overPicture(el, style);
+              };
               /// A button in plain black on a white page, or the other way round: it is to stand out, so it turns with the page.
               const isLoud = (el, style) => {
                 const c = parse(style.backgroundColor);
@@ -399,7 +425,10 @@ public nonisolated enum PhoneLookScript {
               const judge = (el, style, color, kept, ink) => {
                 if (isMask(el, style)) { return null; }
                 const isRoot = el === document.body || el === document.documentElement;
-                if (isShade(el, style)) { return kept ? null : 'keep'; }
+                if (isShade(el, style) || isPhotoShade(el, style)) { return kept ? null : 'keep'; }
+                // (Whatever is under it at the moment.)
+                const stop = /fixed|sticky/.test(style.position) && solidStop(style);
+                if (stop) { const fits = groundFits(read(stop)); return fits === kept ? null : fits ? 'keep' : 'turn'; }
                 if (!isRoot && style.backgroundImage.includes('url(')) {
                   const isEmpty = el.childElementCount === 0 && !el.textContent.trim();
                   if (!kept && isEmpty && isBackdrop(el, style)) { return 'faint'; }
