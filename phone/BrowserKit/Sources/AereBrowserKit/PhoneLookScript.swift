@@ -178,21 +178,24 @@ public nonisolated enum PhoneLookScript {
                 said.set(color, own);
                 return color;
               };
-              /// A bar from side to side that stays in its place: WebKit goes on in its color behind the clock and the app's bar, and knows nothing of the
-              /// filter there. So its color is the one that is seen, and the one to be drawn lies over it. `value`: the color to be drawn.
+              /// A bar from side to side that stays in its place, or a shade: WebKit goes on in its color behind the clock and the app's bar, and knows nothing of
+              /// the filter there. So its color is the one that is seen, and the one to be drawn lies over it. `value`: the color to be drawn.
               const barFor = (value, own) => {
-                const key = 'bar' + value;
+                const c = read(value), isClear = c.a < 0.95, page = isClear ? canvas() : [0, 0, 0], key = 'bar' + value + (isClear ? page : '');
                 let rule = known.get(key);
                 if (rule === undefined) {
-                  const c = read(value), color = written([c.r, c.g, c.b].map((v) => Math.round(v * 255)), 1);
+                  const color = written([c.r, c.g, c.b].map((v) => Math.round(v * 255)), c.a);
                   met.add(own);
-                  rule = 'background:linear-gradient(' + color + ',' + color + ') ' + ours([c.r, c.g, c.b].map((v) => soft() - slope() * v), 1, own) + '!important';
+                  const seen = ours([c.r, c.g, c.b].map((v, i) => soft() - slope() * (v * c.a + page[i] * (1 - c.a))), 1, own);
+                  rule = 'background:linear-gradient(' + color + ',' + color + '),' + seen + '!important';
+                  // (Something shines through: the color itself isn't to be drawn, or only under the words, where nobody sees it.)
+                  rule += isClear ? ';-webkit-background-clip:border-box,text!important;background-clip:border-box,text!important' : '';
                   known.set(key, rule);
                 }
                 return rule;
               };
               const isBar = (el, style) => {
-                if (style.backgroundImage !== 'none' || !((parse(style.backgroundColor)?.a ?? 0) > 0.5) || el.offsetWidth < innerWidth * 0.9 || el === document.body || el === document.documentElement) { return false; }
+                if (style.backgroundImage !== 'none' || !((parse(style.backgroundColor)?.a ?? 0) > 0.25) || el.offsetWidth < innerWidth * 0.9 || el === document.body || el === document.documentElement) { return false; }
                 for (let one = el, css = style, k = 0; one && one !== document.body && k < 12; one = above(one), css = one && getComputedStyle(one), k += 1) {
                   if (/fixed|sticky/.test(css.position)) { return true; }
                 }
@@ -522,7 +525,7 @@ public nonisolated enum PhoneLookScript {
               };
               /// For the app's other scripts: what is drawn there. (`barFor`)
               window.__aereDrawn = (style) => {
-                const plain = said.has(style.backgroundColor) && /^linear-gradient\((rgba?\([^()]*\)), \1\)$/.exec(style.backgroundImage);
+                const plain = said.has(style.backgroundColor) && /^linear-gradient\((rgba?\([^()]*\)), \1\)(, none)?$/.exec(style.backgroundImage);
                 return plain ? { backgroundColor: plain[1], backgroundImage: 'none', opacity: style.opacity } : style;
               };
               /// Back to a page that was only put aside.
