@@ -569,6 +569,15 @@ final class AppModel {
         show([page])
     }
 
+    /// A page that takes another's place: iOS would cut from one to the other.
+    private static func fadeOver() {
+        let window = UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
+        guard let window, let old = window.snapshotView(afterScreenUpdates: false) else { return }
+        old.isUserInteractionEnabled = false
+        window.addSubview(old)
+        UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) { old.alpha = 0 } completion: { _ in old.removeFromSuperview() }
+    }
+
     /// Its page takes the place of the one it was written on.
     func startThread(on mac: UUID, of project: UUID) {
         Keyboard.putAway()
@@ -581,6 +590,7 @@ final class AppModel {
         self[box] = NewMessage()
         writes = nil
         setup = nil
+        Self.fadeOver()
         openThread(thread, of: project, on: mac)
     }
 
@@ -611,6 +621,7 @@ final class AppModel {
         self[.newProject] = NewMessage()
         func isNaming(_ page: Page) -> Bool { if case .newProject = page { true } else { false } }
         guard paths.values.contains(where: { $0.contains(where: isNaming) }) else { return }
+        if path.last.map(isNaming) == true { Self.fadeOver() }
         paths = paths.mapValues { $0.map { isNaming($0) ? .project(mac: asked.mac, asked.id) : $0 } }
     }
 

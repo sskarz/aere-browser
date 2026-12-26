@@ -306,6 +306,7 @@ private nonisolated struct PickedPhoto: Transferable {
 /// What goes along, above the words.
 struct FileTiles: View {
     let box: MessageBox
+    @State private var place = ScrollPosition(edge: .leading)
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.verticalSizeClass) private var height
@@ -322,7 +323,7 @@ struct FileTiles: View {
         // On a phone on its side there is no more room above the keyboard.
         let isSmall = height == .compact && isOverKeyboard
         if !all.isEmpty {
-            ScrollViewReader { row in ScrollView(.horizontal) {
+            ScrollView(.horizontal) {
                 HStack(spacing: isSmall ? 7 : 11) {
                     ForEach(all) { one in
                         FileTile(file: one.file, copies: app.shown.files, isSmall: isSmall) { app.takeOut(one.id, of: box) }
@@ -335,11 +336,15 @@ struct FileTiles: View {
             .contentMargins(.horizontal, 14, for: .scrollContent)
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-            // To what was just picked.
+            .scrollPosition($place)
+            // To what was just picked, once it has its place.
             .onChange(of: all.map(\.id)) { old, new in
                 guard let last = new.last, !old.contains(last) else { return }
-                withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { row.scrollTo(last, anchor: .trailing) }
-            } }
+                Task {
+                    try? await Task.sleep(for: .milliseconds(80))
+                    withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { place.scrollTo(edge: .trailing) }
+                }
+            }
             // (The box is low again before they would have faded: they lay over what is written there.)
             .transition(.asymmetric(insertion: .opacity, removal: .opacity.animation(.easeOut(duration: 0.07))))
         }

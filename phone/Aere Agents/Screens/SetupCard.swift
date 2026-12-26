@@ -850,7 +850,7 @@ private struct WithSetupCard: ViewModifier {
     let isBelowTitle: Bool
     /// Where the box is on the screen: only up and down, so that a sidebar that moves it says nothing.
     @State private var box = CGRect.zero
-    /// The card is, or was last, what "/" finds: the person sees what they type for it.
+    /// The card is, or was last, what "/" finds: the person sees what they type for it, and there is a place left to press that closes it.
     @State private var isTyped = false
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.clockStrip) private var strip
@@ -861,7 +861,7 @@ private struct WithSetupCard: ViewModifier {
     /// Not even one row fits between them and the box, as on a phone on its side with the keyboard up: then the card lies over the box. Higher up
     /// its Back would be under the buttons' row, where a press closes the card.
     private var isOver: Bool { !isTyped && box.minY - 11 - edge < 96 }
-    private var room: CGFloat { min(SetupCard.most, max(96, isOver ? box.maxY - edge : box.minY - 11 - edge)) }
+    private var room: CGFloat { min(SetupCard.most, max(96, isOver ? box.maxY - edge : box.minY - 11 - edge - (isTyped ? 44 : 0))) }
 
     func body(content: Content) -> some View {
         content

@@ -114,7 +114,21 @@ struct ChatView: View {
                     seen.isAtEnd = before.contentSize.height - before.contentOffset.y - before.contentInsets.top - before.containerSize.height < 1
                     seen.gap = now.contentSize.height - now.contentOffset.y - now.contentInsets.top - now.containerSize.height
                     seen.isFar = seen.gap > 260
-                    if seen.isUnderFinger { seen.follows = .distantPast }
+                    if seen.isUnderFinger { seen.follows = .distantPast } else if was.contentSize.height > 1, was.containerSize.width > 1 {
+                        if was.containerSize.width != now.containerSize.width {
+                            // The phone was turned at the end: there it stays, also once all is laid out.
+                            if was.contentSize.height - was.contentOffset.y - was.contentInsets.top - was.containerSize.height < 60 {
+                                Task {
+                                    rises += 1
+                                    try? await Task.sleep(for: .milliseconds(400))
+                                    if seen.gap > 1, !seen.isUnderFinger { rises += 1 }
+                                }
+                            }
+                        } else if was.contentSize.height <= was.containerSize.height + 1, now.contentSize.height > was.contentSize.height, now.contentSize.height > now.containerSize.height + 1 {
+                            // iOS keeps the end of a chat that is longer than the page. This one only now got longer.
+                            Task { rises += 1 }
+                        }
+                    }
                     // Once iOS is done: a chat that opens is at its top for a moment, and the button stayed.
                     if isAway != seen.isFar { Task { if isAway != seen.isFar { isAway = seen.isFar } } }
                 }

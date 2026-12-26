@@ -49,6 +49,9 @@ struct Shell: View {
 
     var body: some View {
         let isWide = app.isWide, hasSide = app.hasSide, panel = app.panel
+        // Read here, not in the page's own room below: that is worked out right in the moment that the keyboard goes, and what changed after it in
+        // the same press was never heard of there. The buttons stayed those of the page before.
+        let lead = app.lead, acts = app.acts
         let out = isWide ? 0 : held ?? (app.isSideOut ? 1 : 0), shift = isCalm ? 0 : out
         GeometryReader { space in
             let plan = ShellPlan(width: space.size.width, bend: space.upright, isWide: isWide, hasSide: hasSide, hasPanel: panel != nil, isLarge: textSize.isAccessibilitySize)
@@ -65,7 +68,7 @@ struct Shell: View {
                     .accessibilityHidden(!hasSide && !app.isSideOut)
 
                 TabPages(tab: app.tab)
-                    .environment(\.rowButtons, buttons(ofPanel: false, on: plan.page.width))
+                    .environment(\.rowButtons, buttons(ofPanel: false, on: plan.page.width, lead, acts))
                     .environment(\.barLift, hasTabs ? TabMarks.room : 0)
                     .environment(\.barWidest, isWide ? 560 : Floating.widest)
                     // To the edge of the screen, below iOS's strip too: pushed aside, away from that edge, iOS would take the strip's width off it a second time,
@@ -82,7 +85,7 @@ struct Shell: View {
 
                 if let panel {
                     PanelPages(threads: panel[0])
-                        .environment(\.rowButtons, buttons(ofPanel: true, on: plan.panel.width))
+                        .environment(\.rowButtons, buttons(ofPanel: true, on: plan.panel.width, lead, acts))
                         .frame(width: plan.panel.width)
                         .background(Color.paper.ignoresSafeArea())
                         .overlay(alignment: .leading) { edge }
@@ -93,7 +96,7 @@ struct Shell: View {
             }
             // All of it: beside each other none of them is as wide, and the buttons would be measured from the page's edge.
             .frame(width: space.size.width, height: space.size.height, alignment: .topLeading)
-            .overlay { ShellMarks(plan: plan, out: out, hasTabs: hasTabs).zIndex(4) }
+            .overlay { ShellMarks(plan: plan, out: out, hasTabs: hasTabs, lead: lead, acts: acts).zIndex(4) }
             // Until a bar on it is as low as it is without: a finger may pull it down slowly. With a real keyboard only iOS's small bar is there,
             // which stays. (Never at rest: some iPhones keep more room at the bottom than that.)
             .environment(\.topRow, strip != nil ? .free : corner.map { TopRow(corner: $0, isInPane: true) })
@@ -136,14 +139,14 @@ struct Shell: View {
     private var hasTabs: Bool { app.isWide ? !app.hasSide : strip == nil }
 
     /// What `ShellMarks` puts over each of them, and the clock.
-    private func buttons(ofPanel: Bool, on width: CGFloat) -> RowButtons {
+    private func buttons(ofPanel: Bool, on width: CGFloat, _ lead: ShellAct?, _ acts: [ShellAct]) -> RowButtons {
         func row(_ leading: CGFloat, _ trailing: CGFloat) -> RowButtons { RowButtons(leading: leading, trailing: trailing, isFull: strip == nil && corner != nil && width - max(14, leading) - max(14, trailing) < 170) }
         // (Beside iOS's strip there is no row, only the button of the sidebar.)
-        let hasRow = strip == nil, all = app.acts.count, clock = hasRow ? corner?.size.width ?? 0 : 0
+        let hasRow = strip == nil, all = acts.count, clock = hasRow ? corner?.size.width ?? 0 : 0
         let after = (corner?.isLeading == false ? clock : 0) + (hasRow && all > 0 ? CGFloat(all) * 44 + 2 + 14 : 0)
         let trailing = after > 0 ? after + 9 : 0
         if ofPanel { return row(0, trailing) }
-        let count = (app.isWide && !app.hasSide ? 1 : 0) + (hasRow && app.lead != nil ? 1 : 0)
+        let count = (app.isWide && !app.hasSide ? 1 : 0) + (hasRow && lead != nil ? 1 : 0)
         let before = (corner?.isLeading == true && !app.hasSide ? clock : 0) + (count > 0 ? CGFloat(count) * (46 + 9) + 5 : 0)
         return row(before > 0 ? before + 9 : 0, app.panel == nil ? trailing : 0)
     }
@@ -327,6 +330,8 @@ private struct ShellMarks: View {
     let plan: ShellPlan
     let out: CGFloat
     let hasTabs: Bool
+    let lead: ShellAct?
+    let acts: [ShellAct]
     @Environment(AppModel.self) private var app
     @Environment(\.clockStrip) private var strip
     @Environment(\.clockCorner) private var corner
@@ -345,10 +350,10 @@ private struct ShellMarks: View {
                 }
                 if let strip { inStrip(strip, space).offset(x: shift) } else {
                     HStack(spacing: 0) {
-                        Pill(acts: app.lead.map { [$0] } ?? [])
+                        Pill(acts: lead.map { [$0] } ?? [])
                         // A press beside a card closes it, here too: iOS's own bar would keep it.
                         Color.clear.frame(height: 52).contentShape(.rect).onTapGesture { app.setup = nil }.allowsHitTesting(app.setup != nil).accessibilityHidden(true)
-                        Pill(acts: app.acts, isTrailing: true)
+                        Pill(acts: acts, isTrailing: true)
                     }
                     .modifier(InRow())
                     .padding(.leading, plan.page.x + 14 + (app.isWide && !app.hasSide ? 46 + 9 : 0) + clock(isLeading: true))
@@ -381,8 +386,8 @@ private struct ShellMarks: View {
     private func inStrip(_ edge: HorizontalEdge, _ space: GeometryProxy) -> some View {
         let safe = space.safeAreaInsets, width = edge == .leading ? safe.leading + stripRoom : safe.trailing
         return VStack(spacing: 11) {
-            Pill(acts: app.lead.map { [$0] } ?? [], isUpright: true, isGoneWhenEmpty: true)
-            Pill(acts: app.acts, isUpright: true)
+            Pill(acts: lead.map { [$0] } ?? [], isUpright: true, isGoneWhenEmpty: true)
+            Pill(acts: acts, isUpright: true)
             Spacer(minLength: 0)
             if !app.isWide { TabMarks(isUpright: true) }
         }
@@ -391,7 +396,7 @@ private struct ShellMarks: View {
         .padding(.bottom, 24)
         .frame(width: width, height: space.size.height + safe.top + safe.bottom)
         .offset(x: edge == .leading ? -safe.leading : space.size.width, y: -safe.top)
-        .animation(Feel.panel.moving(isCalm) ?? .fade, value: app.lead)
+        .animation(Feel.panel.moving(isCalm) ?? .fade, value: lead)
     }
 }
 
