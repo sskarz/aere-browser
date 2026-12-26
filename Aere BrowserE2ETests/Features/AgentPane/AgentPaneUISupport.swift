@@ -53,6 +53,7 @@ final class FakePaneChatClient: AgentChatClient {
     /// The replay stays half-way while this is true; then the reopen fails, when asked to.
     var heldLoad: () async -> Void = {}
     var loadFailsAfterReplay = false
+    var loadError = AgentChatError.protocolError("Internal error")
     private(set) var loaded: [String] = []
     private(set) var listCalls = 0
     /// (History fix) `listSessions` gets no answer while this is set (until the client closes).
@@ -183,10 +184,10 @@ final class FakePaneChatClient: AgentChatClient {
         if listsOptionsOnLoad, !offeredOptions.isEmpty { emit(.configOptions(offeredOptions)) }
         for turn in replay[id] ?? [] {
             emit(.userMessageChunk(turn.user))
-            emit(.messageChunk(turn.agent))
+            if !turn.agent.isEmpty { emit(.messageChunk(turn.agent)) }
         }
         await heldLoad()
-        if loadFailsAfterReplay { throw AgentChatError.protocolError("Internal error") }
+        if loadFailsAfterReplay { throw loadError }
         emit(.historyLoaded)
         return id
     }
@@ -290,7 +291,12 @@ final class FakePaneChatClient: AgentChatClient {
         inTurn = true
         defer { inTurn = false }
         guard case .text(let message)? = content.first else { return .endTurn }
-        if message.contains("[signed-out]") { throw AgentChatError.notSignedIn("Authentication required") }
+        let words = content.compactMap { if case .text(let text) = $0 { text } else { nil } }.joined(separator: "\n")
+        if words.contains("[signed-out half way]") {
+            emit(.messageChunk("Half of the answer"))
+            throw AgentChatError.notSignedIn("Authentication required")
+        }
+        if words.contains("[signed-out]") { throw AgentChatError.notSignedIn("Authentication required") }
         if message.hasPrefix("/"), silentCommands.contains(String(message.dropFirst().prefix { !$0.isWhitespace })) {
             if let usageAfterCommand { emit(.usage(usageAfterCommand)) }
             await pause()
@@ -609,6 +615,7 @@ final class FakePaneLauncher: AgentPaneLaunching {
         await withCheckedContinuation { heldLoads.append($0) }
     }
     var loadsFailAfterReplay = false
+    var loadError = AgentChatError.protocolError("Internal error")
 
     /// Set: `choices()` doesn't answer until `answerChoices()`.
     var holdsChoices = false
@@ -732,6 +739,7 @@ final class FakePaneLauncher: AgentPaneLaunching {
         client.replay = replay
         client.heldLoad = { [weak self] in await self?.waitWhileLoadsAreHeld() }
         client.loadFailsAfterReplay = loadsFailAfterReplay
+        client.loadError = loadError
         clients.append(client)
         return client
     }

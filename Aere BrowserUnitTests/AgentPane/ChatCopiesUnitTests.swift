@@ -102,11 +102,10 @@ final class ChatCopiesUnitTests: AereUnitTestCase {
 
     /// The copy and what was told, joined; nil: what was told is all of it.
     private func joined(_ copy: ChatCopy, _ told: [AgentPaneEntry], isWhole: Bool = true, wentOn: Bool = false) -> [String]? {
-        guard let (rows, from) = copy.join(told, isWhole: isWhole, wentOn: wentOn) else { return nil }
-        return copy.entries.prefix(rows).map(\.text) + told.dropFirst(from).map { entry in
-            switch entry.kind {
-            case .user(let text, _), .agent(let text): text
-            default: ""
+        copy.join(told, isWhole: isWhole, wentOn: wentOn)?.flatMap { part -> [String] in
+            switch part {
+            case .copy(let rows): copy.entries[rows].map(\.text)
+            case .told(let rows): told[rows].map { if case .user(let text, _) = $0.kind { text } else if case .agent(let text) = $0.kind { text } else { "" } }
             }
         }
     }
@@ -133,6 +132,92 @@ final class ChatCopiesUnitTests: AereUnitTestCase {
         // One that begins with a command is known by the first real message.
         let commanded = ChatCopy(entries: [Entry(type: "user", text: "/model")] + copy.entries)
         XCTAssertNil(joined(commanded, told("> Porto?", "Two days.", "> With rain?", "Museums.")))
+    }
+
+    /// (Mini, 2026-12-26) Codex keeps nothing of an answer that Aere's end or Stop cut off: the chat came back without it, and so did the copy.
+    func testAnAnswerThatWasCutOffStaysThoughTheAgentHasTheRest() {
+        func user(_ text: String) -> Entry { Entry(type: "user", text: text) }
+        func agent(_ text: String) -> Entry { Entry(type: "agent", text: text) }
+        let first = ChatCopy(entries: [user("Count"), agent("one, two")])
+        XCTAssertEqual(joined(first, told("> Count")), ["Count", "one, two"])
+        XCTAssertEqual(joined(first, told("> Count", "one,")), ["Count", "one, two"])
+        XCTAssertNil(joined(first, told("> Count", "one, two, three")), "it went on without Aere")
+        XCTAssertEqual(joined(first, told("> Count", "> And now?", "Three.")), ["Count", "one, two", "And now?", "Three."])
+        XCTAssertEqual(joined(first, told("> Count", "> /review", "Two bugs.")), ["Count", "one, two", "/review", "Two bugs."])
+        XCTAssertEqual(joined(first, told("> Older", "Yes.", "> Count")), ["Older", "Yes.", "Count", "one, two"])
+
+        // It isn't the last answer any more.
+        let later = ChatCopy(entries: first.entries + [user("Go on"), agent("three")])
+        XCTAssertEqual(joined(later, told("> Count", "> Go on", "three")), ["Count", "one, two", "Go on", "three"])
+        XCTAssertEqual(joined(later, told("> Count", "> Go on", "three, four")), ["Count", "one, two", "Go on", "three, four"])
+        XCTAssertNil(joined(later, told("> Count", "> Go on", "one, two three")), "nothing twice")
+        // The agent tells the later message in other words, or has one from elsewhere.
+        XCTAssertEqual(joined(later, told("> Count", "> <page>Porto</page> Go on", "three")), ["Count", "one, two", "<page>Porto</page> Go on", "three"])
+        XCTAssertEqual(joined(later, told("> Count", "> By hand", "Yes.", "> Go on", "three")), ["Count", "one, two", "By hand", "Yes.", "Go on", "three"])
+        XCTAssertEqual(joined(later, told("> Count", "> Go on", "three", "> Go on", "four")), ["Count", "one, two", "Go on", "three", "Go on", "four"])
+        // Only what it did was there yet. The line comes back from the copy as Aere's own.
+        for steps in [Entry(type: "activity", text: "Read 3 files"), Entry(type: "notice", text: ProjectChatStore.savedStepsPrefix + "Read 3 files")] {
+            XCTAssertEqual(joined(ChatCopy(entries: [user("Count"), steps]), told("> Count")), ["Count", steps.text])
+        }
+    }
+
+    /// (Review) An answer on a card, a command, and what the agent did are told in ways of their own.
+    func testACutAnswerIsKnownAfterACardACommandAndSteps() {
+        let card = [Entry(type: "user", text: "Plan it"), Entry(type: "agent", text: "Sun or rain?"), Entry(type: "user", text: "Sun", from: "your answer"), Entry(type: "agent", text: "Half of")]
+        XCTAssertEqual(joined(ChatCopy(entries: card), told("> Plan it", "Sun or rain?", "> Sun")), card.map(\.text))
+        for text in ["/review", "/Users/me/a.txt what is this?"] {
+            let copy = ChatCopy(entries: [Entry(type: "user", text: "Hi"), Entry(type: "agent", text: "Hello."), Entry(type: "user", text: text), Entry(type: "agent", text: "Half of")])
+            XCTAssertEqual(joined(copy, told("> Hi", "Hello.", "> " + text)), copy.entries.map(\.text))
+        }
+        // Its steps stay as the agent tells them.
+        let steps = ChatCopy(entries: [Entry(type: "user", text: "Fix it"), Entry(type: "agent", text: "I'll look."), Entry(type: "activity", text: "Read 3 files"),
+                                       Entry(type: "agent", text: "The fault")])
+        var rows = told("> Fix it", "I'll look.")
+        rows.append(AgentPaneEntry(id: 2, kind: .activity(AgentPaneActivity())))
+        XCTAssertEqual(joined(steps, rows), ["Fix it", "I'll look.", "", "The fault"])
+        XCTAssertEqual(joined(steps, [rows[0], rows[2]]), ["Fix it", "", "I'll look.", "The fault"])
+    }
+
+    /// (Review) Messages written into a running answer: the agent tells all of it in one place.
+    func testAnAnswerThatMessagesWereWrittenIntoIsThereOnce() {
+        let copy = ChatCopy(entries: ["> Q1", "one", "> Q2", "two", "> Q3", "three"].map { $0.hasPrefix("> ") ? Entry(type: "user", text: String($0.dropFirst(2))) : Entry(type: "agent", text: $0) })
+        XCTAssertNil(joined(copy, told("> Q1", "> Q2", "> Q3", "one two three")))
+        XCTAssertNil(joined(ChatCopy(entries: Array(copy.entries.prefix(4))), told("> Q1", "one two", "> Q2")))
+    }
+
+    /// The agent has nothing of a message at all: Aere ended before it got there, or it left it out.
+    func testAMessageThatTheAgentLeftOutStays() {
+        func chat(_ rows: String...) -> ChatCopy {
+            ChatCopy(entries: rows.map { $0.hasPrefix("> ") ? Entry(type: "user", text: String($0.dropFirst(2))) : Entry(type: "agent", text: $0) })
+        }
+        XCTAssertEqual(joined(chat("> Count", "one, two", "> Go on", "three"), told("> Count", "one, two")), ["Count", "one, two", "Go on", "three"])
+        XCTAssertEqual(joined(chat("> Go on", "Step 1 done.", "> Go on"), told("> Go on", "Step 1 done.")), ["Go on", "Step 1 done.", "Go on"])
+        XCTAssertEqual(joined(chat("> Go on", "Step 1 done.", "> Go on", "Step 2"), told("> Go on", "Step 1 done.")), ["Go on", "Step 1 done.", "Go on", "Step 2"])
+        XCTAssertEqual(joined(chat("> A", "aa", "> B", "half", "> C", "cc"), told("> A", "aa", "> C", "cc", "> D", "dd")), ["A", "aa", "B", "half", "C", "cc", "D", "dd"])
+        XCTAssertEqual(joined(chat("> Rain?", "The rain stops at 5.", "> And wind?", "The"), told("> Rain?", "The rain stops at 5.")), ["Rain?", "The rain stops at 5.", "And wind?", "The"])
+        // A chat that was summed up, and began with the same words.
+        let summed = chat("> Go on", "step 1", "> Fix X", "fixed", "> Go on", "step 2")
+        XCTAssertEqual(joined(summed, told("> Go on", "step 2")), summed.entries.map(\.text))
+        // The same words twice.
+        let twice = chat("> Count", "one, two", "> Count", "one, two, three")
+        XCTAssertEqual(joined(twice, told("> Count", "> Count", "one, two, three")), nil, "all of the first is in the second")
+        XCTAssertNil(joined(twice, told("> Count", "one, two", "> Count", "one, two, three")))
+        // Two that the agent took as one, and a message that it has somewhere else.
+        XCTAssertNil(joined(chat("> A", "aa", "> B", "> C", "cc"), told("> A", "aa", "> B\n\nC", "cc")))
+        XCTAssertNil(joined(chat("> A", "aa", "> B", "bb", "> ok", "x"), told("> A", "aa", "> ok", "y", "> B", "bb", "> ok", "x")))
+        XCTAssertNil(joined(chat("> A", "aa", "> B", "bb"), told("> A", "aa", "> What about B?", "bb")))
+    }
+
+    /// The same in a session that the chat went on in.
+    func testACutAnswerStaysInAChatThatWentOn() {
+        let note = "\(EarlierChats.noteStart)Hi\" (Codex). \(EarlierChats.messageFollows)"
+        let copy = ChatCopy(entries: [Entry(type: "user", text: "Count"), Entry(type: "agent", text: "None."), Entry(type: "user", text: note, from: "your chat with Codex"),
+                                      Entry(type: "user", text: "Count"), Entry(type: "agent", text: "one, two")])
+        let all = copy.entries.map(\.text)
+        XCTAssertEqual(joined(copy, told("> " + note, "> Count"), wentOn: true), all)
+        XCTAssertEqual(joined(copy, told("> " + note), wentOn: true), all)
+        XCTAssertEqual(joined(copy, told("> " + note, "> Count", "one, two, three"), wentOn: true), all.dropLast() + ["one, two, three"])
+        XCTAssertEqual(joined(copy, told("> " + note, "> Count", "> More", "three"), wentOn: true), all + ["More", "three"])
     }
 
     /// (Review) A chat that the agent told in full stays the agent's, however it writes the messages down.

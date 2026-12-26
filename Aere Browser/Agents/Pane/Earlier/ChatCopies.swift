@@ -30,11 +30,13 @@ nonisolated struct ChatCopy: Codable, Equatable, Sendable {
         return ChatCopy(entries: kept.reversed())
     }
 
-    /// How the copy and what the agent told of the chat (`told`) fit together: the copy's first `rows`, then what was told from
-    /// `from` on. Nil: the agent told all of it.
+    /// Rows of the copy, or of what the agent told.
+    enum Part: Equatable { case copy(Range<Int>), told(Range<Int>) }
+
+    /// How the copy and what the agent told of the chat (`told`) fit together. Nil: the agent told all of it.
     /// `isWhole`: it got to the end. `wentOn`: the chat went on in a new session, so its agent has only what came after that.
-    func join(_ told: [AgentPaneEntry], isWhole: Bool, wentOn: Bool) -> (rows: Int, from: Int)? {
-        let copyOnly = (rows: entries.count, from: told.count)
+    func join(_ told: [AgentPaneEntry], isWhole: Bool, wentOn: Bool) -> [Part]? {
+        let copyOnly = [Part.copy(0..<entries.count)]
         guard isWhole else { return copyOnly }
         let said = told.indices.compactMap { index -> Message? in
             guard case .user(let text, _) = told[index].kind else { return nil }
@@ -50,8 +52,12 @@ nonisolated struct ChatCopy: Codable, Equatable, Sendable {
             // The new session begins with Aere's note.
             if let note = told.firstIndex(where: { if case .user(let text, _) = $0.kind { EarlierChats.isWholeOpeningNote(text) } else { false } }),
                case .user(let text, _) = told[note].kind,
-               let begins = entries.lastIndex(where: { $0.type == "user" && Self.plain($0.text) == Self.plain(text) }) { return (begins, note) }
-            return joinAtLastCommon(mine, said, told) ?? (entries.count, 0)
+               let begins = entries.lastIndex(where: { $0.type == "user" && Self.plain($0.text) == Self.plain(text) }) {
+                let since = said.filter { $0.index > note }
+                guard !since.isEmpty || !mine.contains(where: { $0.index > begins }) else { return copyOnly }
+                return [.copy(0..<begins)] + (filled(told, from: note, since, after: begins) ?? [.told(note..<told.count)])
+            }
+            return joinAtLastCommon(mine, said, told) ?? copyOnly + [.told(0..<told.count)]
         }
         // (Commands: agents tell them in their own ways, or not at all.)
         let asked = mine.filter { !$0.isCommand }, answered = said.filter { !$0.isCommand }
@@ -59,21 +65,152 @@ nonisolated struct ChatCopy: Codable, Equatable, Sendable {
         guard let start = answered.first else { return copyOnly }
         // An agent that summed the chat up has only the end of it.
         let beginsAt = Self.message(told: start.words, among: asked), isShorter = answered.count < asked.count
-        if beginsAt?.index == first.index { return nil }
         // (It may tell older ones, which the copy doesn't have any more.)
-        if answered.contains(where: { Self.message(told: $0.words, among: asked)?.index == first.index }) ? !isShorter : beginsAt == nil && !isShorter { return nil }
+        let hasAll = beginsAt?.index == first.index
+            || (answered.contains { Self.message(told: $0.words, among: asked)?.index == first.index } ? !isShorter : beginsAt == nil && !isShorter)
+        // (Of a chat that began with the same words as a later message, the end can look like all of it.)
+        if hasAll, !isShorter || !asked.dropFirst().contains(where: { $0.words == start.words }) || Self.isSame(Self.answer(told, to: start), answer(to: first)) {
+            return filled(told, from: 0, said, after: -1)
+        }
         return joinAtLastCommon(asked, answered, told) ?? copyOnly
     }
 
     /// At the last message that both have: what was said to it is told in the agent's own words, if it has them.
-    private func joinAtLastCommon(_ mine: [Message], _ said: [Message], _ told: [AgentPaneEntry]) -> (rows: Int, from: Int)? {
+    private func joinAtLastCommon(_ mine: [Message], _ said: [Message], _ told: [AgentPaneEntry]) -> [Part]? {
         for message in mine.reversed() {
             guard let same = said.last(where: { $0.words == message.words }) ?? said.last(where: { $0.isSame(as: message) }) else { continue }
             let next = said.first { $0.index > same.index }?.index ?? told.count
-            let isAnswered = told[same.index..<next].contains { if case .agent = $0.kind { true } else { false } }
-            return isAnswered && message.index == mine.last?.index ? (message.index + 1, same.index + 1) : (entries.count, next)
+            let its = Self.answer(told, to: same), ours = answer(to: message)
+            return !its.words.isEmpty && !Self.isLess(its, than: ours) && message.index == mine.last?.index
+                ? [.copy(0..<message.index + 1), .told(same.index + 1..<told.count)] : [.copy(0..<entries.count), .told(next..<told.count)]
         }
         return nil
+    }
+
+    // MARK: Gaps
+
+    /// The agent has the chat, but not all that was said in it: some keep nothing of an answer that Stop or Aere's end cut off, or not
+    /// even the message. What was told stays as it is; only what is missing comes from the copy. Nil: nothing is.
+    /// `begins`: the row of the copy after which this session's begin.
+    private func filled(_ told: [AgentPaneEntry], from start: Int, _ said: [Message], after begins: Int) -> [Part]? {
+        let heard = Set(said.map(\.words))
+        let rows = entries.indices.filter { entries[$0].type == "user" && $0 > begins }.filter { $0 + 1 == entries.count || entries[$0 + 1].text != AgentPaneChat.stoppedBeforeItStarted }
+        // Commands, and what came from elsewhere (an answer on a card), only where the agent has them in the same words.
+        let mine = rows.compactMap { Message($0, entries[$0].text) }.filter { heard.contains($0.words) || entries[$0.index].from == nil && !$0.isCommand }
+        let known = Set(mine.map(\.words)), said = said.filter { !$0.isCommand || known.contains($0.words) }
+        var parts: [Part] = [], at = start
+        /// The copy's `rows`, after what was told up to `end`, and on with what was told from `next`.
+        func fill(_ rows: Range<Int>, after end: Int, next: Int) {
+            parts += [.told(at..<end), .copy(rows)]
+            at = next
+        }
+        let pairs = Self.pairs(mine, said)
+        for (place, pair) in pairs.enumerated() {
+            let (message, same) = (mine[pair.mine], said[pair.said])
+            let its = Self.answer(told, to: same), ours = answer(to: message)
+            // Of an answer that messages were written into, the agent can tell all before or after them.
+            func isElsewhere() -> Bool {
+                pair.said > 0 && Self.answer(told, to: said[pair.said - 1]).ends(with: ours)
+                    || said[(pair.said + 1)...].lazy.map { Self.answer(told, to: $0) }.first { $0.isThere }?.has(ours) == true
+            }
+            if Self.isLess(its, than: ours), !isElsewhere() {
+                if let rest = rest(of: message, ours, after: its) {
+                    // The steps that the agent tells say more than the copy's line about them.
+                    for row in rest { fill(row..<row + 1, after: max(at, its.end), next: max(at, its.end)) }
+                } else {
+                    fill(message.index + 1..<ours.end, after: same.index + 1, next: its.end)
+                }
+            }
+
+            // Messages that only the copy has, up to the next one that both have. Not where the agent tells one the copy doesn't know: that can be it.
+            let next = place + 1 < pairs.count ? pairs[place + 1] : (mine: mine.count, said: said.count)
+            guard next.said == pair.said + 1, next.mine > pair.mine + 1 else { continue }
+            let missing = mine[pair.mine + 1], end = next.mine < mine.count ? mine[next.mine].index : entries.count
+            func times(_ all: [Message]) -> Int { all.filter { $0.words == missing.words }.count }
+            guard times(mine) > times(said), !same.holds(missing, after: message), !its.ends(with: answer(to: missing)) else { continue }
+            fill(missing.index..<end, after: max(at, its.end), next: max(at, its.end))
+        }
+        return parts.isEmpty ? nil : (parts + [.told(at..<told.count)]).filter { $0 != .told(at..<at) }
+    }
+
+    /// The rows of an answer that are missing where the agent tells its steps, and whole pieces of its words or none. Nil: it doesn't.
+    private func rest(of message: Message, _ ours: Answer, after its: Answer) -> [Int]? {
+        guard its.hasSteps else { return nil }
+        let rows = (message.index + 1..<ours.end).filter { !Self.isSteps(entries[$0]) }, told = Self.plain(its.words)
+        guard !told.isEmpty else { return rows }
+        var words = ""
+        for (place, row) in rows.enumerated() where entries[row].type == "agent" {
+            words += (words.isEmpty ? "" : " ") + entries[row].text
+            if Self.plain(words) == told { return Array(rows[(place + 1)...]) }
+        }
+        return nil
+    }
+
+    /// (Steps come back from the copy as a line of Aere's.)
+    private static func isSteps(_ entry: ProjectChatRecord.Entry) -> Bool {
+        entry.type == "activity" || entry.type == "notice" && entry.text.hasPrefix(ProjectChatStore.savedStepsPrefix)
+    }
+
+    /// The messages that both have, in their order: as many as there can be, rather those in the same words, and each as early as it can be.
+    private static func pairs(_ mine: [Message], _ said: [Message]) -> [(mine: Int, said: Int)] {
+        func fit(_ row: Int, _ column: Int) -> Int { mine[row].words == said[column].words ? 3 : said[column].isSame(as: mine[row]) ? 2 : 0 }
+        var best = Array(repeating: Array(repeating: 0, count: said.count + 1), count: mine.count + 1)
+        for row in mine.indices.reversed() {
+            for column in said.indices.reversed() {
+                let fit = fit(row, column)
+                best[row][column] = max(best[row + 1][column], best[row][column + 1], fit > 0 ? fit + best[row + 1][column + 1] : 0)
+            }
+        }
+        var pairs: [(mine: Int, said: Int)] = [], row = 0, column = 0
+        while row < mine.count, column < said.count {
+            let fit = fit(row, column)
+            if fit > 0, best[row][column] == fit + best[row + 1][column + 1] {
+                pairs.append((row, column))
+                (row, column) = (row + 1, column + 1)
+            } else if best[row][column + 1] == best[row][column] { column += 1 } else { row += 1 }
+        }
+        return pairs
+    }
+
+    /// What came after a message, up to the next one.
+    private struct Answer {
+        var words = ""
+        /// Something was said or done.
+        var isThere = false
+        var hasSteps = false
+        var end: Int
+
+        /// All that `other` says is in here too.
+        func has(_ other: Answer) -> Bool { !other.words.isEmpty && ChatCopy.plain(words).contains(ChatCopy.plain(other.words)) }
+        func ends(with other: Answer) -> Bool { !other.words.isEmpty && ChatCopy.plain(words).hasSuffix(ChatCopy.plain(other.words)) }
+    }
+
+    private func answer(to message: Message) -> Answer {
+        let rows = entries[(message.index + 1)...].prefix { $0.type != "user" }
+        return Answer(words: rows.filter { $0.type == "agent" }.map(\.text).joined(separator: " "),
+                      isThere: rows.contains { $0.type == "agent" || Self.isSteps($0) }, end: rows.endIndex)
+    }
+
+    private static func answer(_ told: [AgentPaneEntry], to message: Message) -> Answer {
+        let rows = told[(message.index + 1)...].prefix { if case .user = $0.kind { false } else { true } }
+        return Answer(words: rows.compactMap { if case .agent(let text) = $0.kind { text } else { nil } }.joined(separator: " "),
+                      isThere: rows.contains { if case .notice = $0.kind { false } else { true } },
+                      hasSteps: rows.contains { if case .activity = $0.kind { true } else { false } }, end: rows.endIndex)
+    }
+
+    /// Both can be the same answer: one of them may have only its beginning.
+    private static func isSame(_ one: Answer, _ other: Answer) -> Bool {
+        let (one, other) = (plain(one.words), plain(other.words))
+        return one.hasPrefix(other) || other.hasPrefix(one)
+    }
+
+    /// `its` is only the beginning of `ours`, or nothing.
+    private static func isLess(_ its: Answer, than ours: Answer) -> Bool {
+        guard its.isThere else { return ours.isThere }
+        // (Two long answers that differ do so early, as a rule.)
+        guard ours.words.utf8.count > its.words.utf8.count, plain(ours.words, first: 2000).hasPrefix(plain(its.words, first: 200).dropLast(2)) else { return false }
+        let (its, ours) = (plain(its.words), plain(ours.words))
+        return ours.count > its.count && ours.hasPrefix(its)
     }
 
     /// How a message of the person's begins, to know it again.
@@ -94,12 +231,17 @@ nonisolated struct ChatCopy: Codable, Equatable, Sendable {
             guard words.hasPrefix(message.words), let after = words.dropFirst(message.words.count).first else { return false }
             return !after.isLetter && !after.isNumber
         }
+
+        /// It is `message` and, in the same words, `other` too.
+        func holds(_ other: Message, after message: Message) -> Bool { words.dropFirst(message.words.count).contains(other.words) }
     }
 
     private static func message(told words: String, among all: [Message]) -> Message? {
         guard let told = Message(0, words) else { return nil }
         return all.first { $0.words == words } ?? all.filter { told.isSame(as: $0) }.max { $0.words.count < $1.words.count }
     }
+
+    private static func plain(_ text: String, first: Int) -> String { plain(text.prefix(first)) }
 
     /// Without what a transcript leaves out or changes: marks that don't show, and how it is spaced.
     private static func plain(_ text: some StringProtocol, limit: Int = .max) -> String {

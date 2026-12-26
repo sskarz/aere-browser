@@ -223,7 +223,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(signedOut.hasFailed)
         XCTAssertFalse(signedOut.isUnread)
         XCTAssertEqual(said(signedOut), rows)
-        XCTAssertEqual(notices(signedOut).last, AgentPaneChat.signedOutLine("Claude Code"))
+        XCTAssertEqual(notices(signedOut).last, AgentPaneChat.signedOutLine("Claude Code", goesOn: true))
         XCTAssertEqual(signedOut.projectKey, saved.wireKey)
         XCTAssertFalse(ProjectSpaces.savedChats().contains { $0.wireKey == saved.wireKey }, "listed once")
 
@@ -276,7 +276,7 @@ extension AgentPaneE2ETests {
         // (The stand-in agent knows every session it made: this is one it never heard of.)
         AgentPaneRecentChats.remove(closed.sessionID)
         var saved = closed
-        (saved.key, saved.sessionID) = (closed.wireKey, "cleaned-up")
+        (saved.key, saved.sessionID, saved.title) = (closed.wireKey, "cleaned-up", "Export button")
         AgentPaneRecentChats.record(saved)
 
         // Only looked at: it is still the chat in the list, to look at again.
@@ -296,9 +296,11 @@ extension AgentPaneE2ETests {
         try await paneSend("and make it blue", controller: controller, window: window)
         _ = await paneWaitTurn(controller)
         XCTAssertEqual(chat.projectKey, saved.wireKey, "the same chat")
-        XCTAssertEqual(Array(said(chat).prefix(rows.count + 2)), rows + ["your chat with Claude Code: Picking up from \"rename the export button\" (Claude Code).",
+        XCTAssertEqual(Array(said(chat).prefix(rows.count + 2)), rows + ["your chat with Claude Code: Picking up from \"Export button\" (Claude Code).",
                                                                        "person: and make it blue"])
         XCTAssertEqual(rig.launcher.clients.last?.prompts.count, 1, "the note and the message in one turn")
+        chat.handle(.title("Make it blue"))
+        XCTAssertEqual(chat.title, "Export button", "the new session doesn't name it anew")
         let read = await projectCall(try projectMCP(chat), EarlierChatTool.name)
         XCTAssertTrue(read.text.contains("1. The person: rename the export button"), read.text)
         let list = AgentPaneRecentChats.load()
@@ -347,7 +349,18 @@ extension AgentPaneE2ETests {
         try await paneSend("and make it blue", controller: controller, window: window)
         _ = await paneWaitTurn(controller)
         XCTAssertEqual(Array(said(silent).prefix(rows.count + 1)), rows + ["person: and make it blue"])
+        let all = said(silent)
+        XCTAssertGreaterThan(all.count, rows.count + 1)
         panes.closeChat(silent, ask: false)
+
+        // Stopped or quit half way: the agent has the question without its answer.
+        let first = String(rows[1].dropFirst("agent: ".count))
+        for last in ["", "You said"] {
+            rig.launcher.replay[saved.sessionID] = [("rename the export button", first), ("and make it blue", last)]
+            let cut = try await open(saved, in: panes)
+            XCTAssertEqual(said(cut), all)
+            panes.closeChat(cut, ask: false)
+        }
 
         // With one more, written where the agent has its own window.
         rig.launcher.replay[saved.sessionID] = [("and make it blue", "Blue."), ("and round", "Round.")]
@@ -390,7 +403,8 @@ extension AgentPaneE2ETests {
         _ = await paneWaitTurn(controller)
         let prompt = try XCTUnwrap(rig.launcher.clients.last?.prompts.last)
         XCTAssertTrue(prompt.contains { if case .text(let text) = $0 { EarlierChats.isNote(text: text) } else { false } }, "\(prompt)")
-        XCTAssertEqual(said(chat).filter { $0.contains(EarlierChats.noteStart) }.count, 1)
+        // (The stand-in agent says again what it was told.)
+        XCTAssertEqual(said(chat).filter { !$0.hasPrefix("agent: ") && $0.contains(EarlierChats.noteStart) }.count, 1, "\(said(chat))")
         let went = try XCTUnwrap(chat.agentSessionID)
         XCTAssertEqual(AgentPaneRecentChats.load().map(\.sessionID), [went])
 
@@ -423,6 +437,54 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(isSent)
         XCTAssertEqual(panes.chat?.agentSessionID, first.sessionID)
         XCTAssertEqual(said(try XCTUnwrap(panes.chat)).prefix(3), ["person: rename the export button", "agent: Half of it", "person: and green"])
+    }
+
+    /// (2026-12-25, review and hand test) An agent that says it is signed out when it opens the old session, or at the first message in
+    /// a new one: the chat stays the one of its old session. Not when it had begun to answer.
+    func testASignedOutAgentKeepsTheChatsSession() async throws {
+        useOwnFolders()
+        let rig = paneRig()
+        rig.launcher.choiceList = [choice(.claude)]
+        rig.launcher.claudeKeepsSessions()
+        let (controller, window) = try paneWindow()
+        let panes = controller.agentPaneController
+        let (saved, rows) = try await closedChat("rename the export button", rig, controller, window)
+        let line = AgentPaneChat.signedOutLine("Claude Code", goesOn: true)
+
+        rig.launcher.loadsFailAfterReplay = true
+        rig.launcher.loadError = .notSignedIn("Authentication required")
+        let opened = try await open(saved, in: panes)
+        XCTAssertTrue(opened.hasFailed)
+        XCTAssertEqual(said(opened), rows)
+        XCTAssertEqual(notices(opened), [line], "said once, and no new session")
+        XCTAssertNil(opened.agentSessionID)
+        panes.closeChat(opened, ask: false)
+        XCTAssertEqual(AgentPaneRecentChats.load().map(\.sessionID), [saved.sessionID])
+
+        rig.launcher.loadError = .protocolError("Internal error")
+        let chat = try await open(saved, in: panes)
+        XCTAssertEqual(chat.phase, .ready)
+        for message in ["[signed-out] and make it blue", "/review [signed-out]"] {
+            chat.send(message, context: [], contextNames: nil)
+            let isOver = await paneWaitTurn(controller)
+            XCTAssertTrue(isOver)
+            XCTAssertEqual(notices(chat).last, line)
+            XCTAssertEqual(chat.listedSessionID, saved.sessionID)
+            XCTAssertEqual(AgentPaneRecentChats.load().map(\.sessionID), [saved.sessionID])
+            XCTAssertNotNil(chat.openingNote, "it goes with the next one")
+        }
+        chat.send("[signed-out half way]", context: [], contextNames: nil)
+        _ = await paneWaitTurn(controller)
+        let went = try XCTUnwrap(chat.agentSessionID)
+        XCTAssertNotEqual(went, saved.sessionID)
+        XCTAssertEqual(chat.listedSessionID, went)
+        XCTAssertNil(chat.openingNote, "the agent has it")
+        XCTAssertEqual(AgentPaneRecentChats.load().map(\.sessionID), [went])
+        panes.closeChat(chat, ask: false)
+        ChatCopies.flushNow()
+        let kept = await ChatCopies.copy(of: saved.wireKey, profile: saved.profileID)
+        XCTAssertEqual(kept?.entries.last { $0.type == "agent" }?.text, "Half of the answer")
+        XCTAssertFalse(rig.launcher.deletedSessions.contains(went))
     }
 
     func testChatsOutsideProjectsShareAMemoryUntilItIsSwitchedOff() async throws {

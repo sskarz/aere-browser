@@ -58,7 +58,9 @@ their agent, and went with it: signed out, taken off this Mac, or its session cl
   (`AgentPaneRecentChats.freeKey`).
 - **The agent opens it, but tells only a part** (nothing at all, only what came after a new session or its own summing up, or it stopped half way).
   `ChatCopy.join` puts the copy and what was told together, so the copy never gets shorter: at the note a new session begins with, or at the last
-  message of the person's that both have. An agent that tells the first message told everything (files, spacing and marks that don't show aside).
+  message of the person's that both have. An agent that tells the first message told everything (files, spacing and marks that don't show aside),
+  but for what it doesn't keep: Codex has nothing of an answer that Stop or Aere's end cut off. Only that comes from the copy, in its place
+  (`ChatCopy.filled`; a dropped message is missed where the chat has the same words more than once); everything else stays as the agent tells it. Not in a chat with more rows than one shows (500).
   What the copy shows counts as told again: pasted words aren't the person's own for a memory rule.
 - **A chat that failed, with what was said in it on screen,** takes the next message: it is opened again for it (`takesMessageAgain`).
 - **It goes with its chat** (once Undo is over) **and with its profile,** as do their pictures and what they kept of earlier ones. A profile reads only its
