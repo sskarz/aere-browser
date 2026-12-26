@@ -1523,7 +1523,7 @@ final class AgentPaneChat {
         guard resume != nil, projectSpaceID == nil, !isBroughtBack else { return false }
         if hadSavedEntries { return true }
         guard let copy = await ChatCopies.copy(of: projectKey, profile: profileID), phase == .starting else { return false }
-        show(copy.entries, then: [])
+        show([.copy(0..<copy.entries.count)], of: copy, and: [])
         // The agent may go on telling the session it couldn't open.
         hidesReplay = true
         return true
@@ -1533,13 +1533,11 @@ final class AgentPaneChat {
     private func fillFromCopy() async {
         guard let copy = await ChatCopies.copy(of: projectKey, profile: profileID), phase == .starting else { return }
         let isWhole = historyLoadedSeen
-        // (More than a chat shows: there is nothing to fill in.)
+        // (More than a chat shows: it isn't filled in.)
         guard !isWhole || droppedEntries == 0 else { return }
         let told = droppedEntries == 0 ? Array(entries.dropFirst(replayStart ?? 0)) : []
         let wentOn = !sessionsBefore.isEmpty
-        if let (rows, from) = copy.join(told, isWhole: isWhole, wentOn: wentOn) {
-            show(Array(copy.entries.prefix(rows)), then: Array(told.dropFirst(from)))
-        }
+        if let parts = copy.join(told, isWhole: isWhole, wentOn: wentOn) { show(parts, of: copy, and: told) }
         let source = EarlierChats.switchSource + choice.displayName
         if !wentOn {
             // It couldn't be opened the last time, and nothing was written in the new session.
@@ -1550,19 +1548,29 @@ final class AgentPaneChat {
         }
     }
 
-    /// `copy` takes the place of what the agent told, but for `later`. What Aere said before the agent was asked stays, below.
-    private func show(_ copy: [ProjectChatRecord.Entry], then later: [AgentPaneEntry]) {
+    /// `parts` of Aere's copy and of what the agent told take the place of all that was told. What Aere said before the agent was asked stays, below.
+    private func show(_ parts: [ChatCopy.Part], of copy: ChatCopy, and told: [AgentPaneEntry]) {
         let own = droppedEntries == 0 ? Array(entries.prefix(replayStart ?? entries.count)) : []
-        dropReplayedEntries()
-        restoredEntries = ProjectChatStore.kinds(copy)
-        installRestoredEntries()
-        // What the person typed and what they pasted isn't told apart any more.
-        for index in entries.indices { if case .user = entries[index].kind { entries[index].isReplayed = true } }
-        for row in later + own {
-            appendEntry(row.kind)
-            entries[entries.count - 1].from = row.from
-            entries[entries.count - 1].isReplayed = row.isReplayed
+        func add(_ rows: [AgentPaneEntry]) {
+            for row in rows {
+                appendEntry(row.kind)
+                entries[entries.count - 1].from = row.from
+                entries[entries.count - 1].isReplayed = row.isReplayed
+            }
         }
+        dropReplayedEntries()
+        for part in parts {
+            switch part {
+            case .told(let rows): add(Array(told[rows]))
+            case .copy(let rows):
+                let start = entries.count
+                restoredEntries = ProjectChatStore.kinds(Array(copy.entries[rows]))
+                installRestoredEntries()
+                // What the person typed and what they pasted isn't told apart any more.
+                for index in entries.indices.dropFirst(start) { if case .user = entries[index].kind { entries[index].isReplayed = true } }
+            }
+        }
+        add(own)
     }
 
     /// The chat shows Aere's copy and goes on in a new session. Nothing is sent by itself: the note goes with the person's next
@@ -3236,6 +3244,8 @@ final class AgentPaneChat {
     private var openForms: [String: OpenForm] = [:]
     /// The agent finished the message it was writing (`AgentChatEvent.messageEnded`): what comes next is another one.
     private var replyIsWhole = false
+    /// The same for a message of the person's that it tells again.
+    private var askedIsWhole = false
     /// (Play-test, #2354) What stands between the finished message and the next one when they share a row (no step or card
     /// came between them): a blank line, or "Starting now.All done." reads as one.
     private var gapBeforeNextMessage: String {
@@ -4027,7 +4037,7 @@ final class AgentPaneChat {
         case .media(let made):
             show(made)
         case .messageEnded:
-            replyIsWhole = true
+            (replyIsWhole, askedIsWhole) = (true, true)
             guard answeredWhileWriting else { break }
             answeredWhileWriting = false
             revealAll()
@@ -4223,13 +4233,14 @@ final class AgentPaneChat {
     /// A replayed message of the person: joined to the `.user` row right above, else a new row (capped like answers).
     private func appendReplayedUserText(_ text: String) {
         guard !text.isEmpty else { return }
+        defer { askedIsWhole = false }
         // (iPhone) The note this chat began with and the person's message right after it: two rows, as they were.
         if EarlierChats.has(projectKey), let end = EarlierChats.endOfOpeningNote(in: text) {
             let message = String(text[end...].drop(while: \.isWhitespace))
             replayUserText(String(text[..<end]), joins: false)
             return replayUserText(message, joins: false)
         }
-        replayUserText(text, joins: !(entries.last.map { if case .user(let said, _) = $0.kind { EarlierChats.isWholeOpeningNote(said) } else { false } } ?? false))
+        replayUserText(text, joins: !askedIsWhole && !(entries.last.map { if case .user(let said, _) = $0.kind { EarlierChats.isWholeOpeningNote(said) } else { false } } ?? false))
     }
 
     private func replayUserText(_ text: String, joins: Bool) {

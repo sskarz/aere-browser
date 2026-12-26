@@ -448,6 +448,8 @@ public actor CodexAppServerClient: AgentChatClient {
                 if !parts.isEmpty {
                     let text = parts.joined(separator: "\n\n")
                     continuation.yield(.userMessageChunk(AgentChatAsked.readable(text) ?? text))
+                    // (Codex keeps nothing of an answer that was cut off: the next message follows right after.)
+                    continuation.yield(.messageEnded)
                 }
             case "agentMessage", "plan":  // (a plan made in Codex's Plan mode, in Terminal: its words are nowhere else)
                 if let text = item["text"] as? String, !text.isEmpty {
