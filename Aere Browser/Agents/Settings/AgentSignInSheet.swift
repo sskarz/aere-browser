@@ -150,6 +150,7 @@ final class AgentSignInSheetController: NSObject {
         panel.appearance = window.effectiveAppearance
         self.panel = panel
         Self.current = self
+        RemoteHostSignIns.shared.stop(kind)
         // Settings closed under the sheet: end the sign-in and everything it started.
         parentCloseObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window,
                                                                      queue: .main) { [weak self] _ in

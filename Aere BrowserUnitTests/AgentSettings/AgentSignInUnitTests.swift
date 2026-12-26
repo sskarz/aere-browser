@@ -160,6 +160,20 @@ final class AgentSignInUnitTests: AereUnitTestCase {
         XCTAssertTrue(gone)
     }
 
+    /// (2026-12-26) Antigravity's address was cut at 300 characters, and Google refused it.
+    func testLoginCommandReadsALongAddressWhole() async throws {
+        let scratch = try scratch()
+        let long = "https://fake.example.test/auth?client_id=\(String(repeating: "a", count: 400))&response_type=code&state=xyz"
+        let launch = AgentChatLaunch(protocolKind: .acp, executable: URL(fileURLWithPath: "/usr/bin/printf"), arguments: [],
+                                     environment: ["PATH": "/usr/bin:/bin"], workingDirectory: scratch.folder)
+        let command = AgentLoginCommand(executable: launch.executable, arguments: ["Open \u{1B}[4m%s\u{1B}[0m to sign in\n", long], base: launch)
+        try command.start()
+        var seen: [AgentLoginCommandUpdate] = []
+        for await update in command.updates { seen.append(update) }
+        XCTAssertEqual(seen, [.address(try XCTUnwrap(URL(string: long)))], "the whole address, without the color codes around it")
+        XCTAssertLessThanOrEqual(command.lastOutputLine.count, 200)
+    }
+
     // MARK: Reading rules
 
     func testOfferRefusesWhatItCannotRun() {

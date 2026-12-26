@@ -18,12 +18,13 @@ struct PageScreen: View {
     /// The camera's, on a closed iPhone Duo.
     let corner: ClockCorner?
     let page: TabPage?
+    @Environment(BrowserModel.self) private var model
     @Environment(\.phoneScheme) private var phone
 
     var body: some View {
         let room = PageRoom(layout, corner: corner)
         ZStack {
-            if let page { OpenPage(page: page, room: room).id(page.id).transition(.opacity) } else { StartPage(top: room.safe.top).transition(.opacity) }
+            if let page { OpenPage(page: page, room: room).id(page.id).transition(.opacity) } else { StartPage(top: room.safe.top, hasField: model.isOnTabs).transition(.opacity) }
         }
         // Another tab fades over the one before.
         .animation(.easeOut(duration: 0.15), value: page?.id)
@@ -71,26 +72,68 @@ private struct PageRoom {
     }
 }
 
-/// Nothing is open: what the pen does until somewhere is gone to.
-private struct StartPage: View {
+/// Nothing is open: what the pen does until somewhere is gone to. As a card over the tabs it has a field that says so, and leads there.
+struct StartPage: View {
     let top: CGFloat
+    let hasField: Bool
     @Environment(BrowserModel.self) private var model
+    @Environment(\.searchEdge) private var edge
+    /// The keyboard is up: only then it is known what there is room for.
+    @State private var hasSettled = false
+    @ScaledMetric(relativeTo: .largeTitle) private var line = 42.0
     @State private var drawn = 0.0
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     var body: some View {
-        VStack(spacing: 12) {
-            PenDrawing(data: "M14 96C46 20 92 24 84 74C76 124 30 118 52 66C74 14 142 12 150 66C158 120 104 122 118 70C132 18 206 14 214 66C222 118 170 122 184 74C198 26 262 26 306 60", box: CGSize(width: 320, height: 150))
-                .trim(from: 0, to: drawn).stroke(Color.ink, style: .init(lineWidth: 4.5, lineCap: .round, lineJoin: .round)).frame(maxWidth: 280).frame(height: 130).accessibilityHidden(true)
-            Text(model.sidebar.isPrivate ? "Nothing here is kept." : "Where to first?").font(.display).fontDesign(.serif).multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
+        GeometryReader { space in
+            // (Under the card that shows a move.)
+            let low = top + 26 + (model.coach.move == nil ? 0 : 58), start = hasField ? max(0, min(low, space.size.height - 68)) : low, room = min(space.size.height, edge ?? .infinity) - start - 16 - (hasField ? 68 : 0)
+            // What there is no room for stays away: a search with its keyboard leaves little of a small screen.
+            let hasWords = room >= line + 72, high = min(130, room - (hasWords ? line + 12 : 0)), hasDrawing = high >= 40
+            VStack(spacing: 0) {
+                drawing.frame(height: hasDrawing ? high : 0).opacity(hasDrawing ? 1 : 0)
+                words.frame(height: hasWords ? line : 0).padding(.top, hasWords ? 12 : 0).opacity(hasWords ? 1 : 0).accessibilityHidden(!hasWords)
+                if hasField { field.padding(.top, hasDrawing || hasWords ? 16 : 0).transition(.opacity) }
+            }
+            .padding(.horizontal, 24)
+            .padding(.top, start)
+            .frame(maxWidth: .infinity, alignment: .top)
+            .opacity(hasSettled ? 1 : 0)
+            .animation(.fade, value: hasSettled)
+            .animation(.fade, value: hasWords)
+            .animation(.fade, value: hasDrawing)
         }
-        .padding(.horizontal, 24)
-        // Under the card that shows a move.
-        .padding(.top, top + 26 + (model.coach.move == nil ? 0 : 58))
+        .animation(.fade, value: hasField)
         .animation(Feel.panel.moving(isCalm), value: model.coach.move == nil)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background { DottedPaper() }
-        .onAppear { withAnimation(isCalm ? nil : .easeInOut(duration: 1.1)) { drawn = 1 } }
+        .task {
+            if edge != nil { try? await Task.sleep(for: .milliseconds(400)) }
+            hasSettled = true
+            withAnimation(isCalm ? nil : .easeInOut(duration: 1.1)) { drawn = 1 }
+        }
+    }
+
+    private var drawing: some View {
+        PenDrawing(data: "M14 96C46 20 92 24 84 74C76 124 30 118 52 66C74 14 142 12 150 66C158 120 104 122 118 70C132 18 206 14 214 66C222 118 170 122 184 74C198 26 262 26 306 60", box: CGSize(width: 320, height: 150))
+            .trim(from: 0, to: drawn).stroke(Color.ink, style: .init(lineWidth: 4.5, lineCap: .round, lineJoin: .round)).frame(maxWidth: 280).accessibilityHidden(true)
+    }
+
+    private var words: some View {
+        Text(model.sidebar.isPrivate ? "Nothing here is kept." : "Where to first?").font(.display).fontDesign(.serif).lineLimit(1).minimumScaleFactor(0.5).accessibilityAddTraits(.isHeader)
+    }
+
+    /// (The card it is on is the button.)
+    private var field: some View {
+        HStack(spacing: 11) {
+            PenMark(.search).foregroundStyle(Color.ink)
+            Text("Search or address").font(.title3.weight(.semibold)).soft().lineLimit(1).minimumScaleFactor(0.5)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16)
+        .frame(maxWidth: 420)
+        .frame(height: 52)
+        .onInk(corner: 15, shadow: 0)
+        .accessibilityHidden(true)
     }
 }
 
@@ -115,7 +158,7 @@ private struct OpenPage: View {
     var body: some View {
         let isMirrored = direction == .rightToLeft
         // What the questions take more than the bar: the end of the page isn't to stay behind them.
-        let card = page.asking == nil ? 0 : max(0, stage.askHeight - room.bar)
+        let card = page.asking != nil ? max(0, stage.askHeight - room.bar) : page.marking != nil ? max(0, stage.markHeight - room.bar) : 0
         let insets = { room.insets(isReading: $0, isCornerFree: page.isCornerFree, isMirrored: isMirrored) }
         WebHolder(page: page, isIts: isOver == (model.folds[page.id] != nil), hasTabsBeside: model.isWide, insets: insets(page.isReading), least: insets(true), most: insets(false),
                   card: card, corner: corner(isMirrored: isMirrored))
@@ -139,6 +182,11 @@ private struct OpenPage: View {
             .overlay { PullTop(page: page, isIts: isOver == (model.folds[page.id] != nil), clock: room.row == nil ? room.safe.top : 0, look: model.sidebar.space.look).allowsHitTesting(false).accessibilityHidden(true) }
             .modifier(PageTranslation.Download(translation: page.translation))
             .modifier(Questions(page: page))
+            .task(id: page.marking?.id) {
+                // (Once the card is as high as it gets.)
+                guard page.marking != nil, (try? await Task.sleep(for: .milliseconds(350))) != nil else { return }
+                page.keepMarkInSight(over: room.low + stage.markHeight)
+            }
     }
 }
 

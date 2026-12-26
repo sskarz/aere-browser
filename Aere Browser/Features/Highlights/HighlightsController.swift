@@ -51,6 +51,8 @@ final class HighlightsController: AerePageFeature {
     /// Loaded pages (persistent profiles) and every incognito highlight (incognito profiles have no store).
     private var pages: [PageID: [HighlightRecord]] = [:]
     private var loading: [PageID: Task<[HighlightRecord], Never>] = [:]
+    /// Being read while sync changed them in the store: read once more.
+    private var staleReads: Set<PageID> = []
     private(set) var tabStates: [UUID: TabState] = [:]
     /// Counts the changes to any highlight (observers also hear about every page that loads).
     private(set) var revision = 0
@@ -173,7 +175,12 @@ final class HighlightsController: AerePageFeature {
         }
         if let task = loading[page] { return await task.value }
         guard let store = store(for: profile) else { return [] }
-        let task = Task { await store.highlights(profileID: profile.id, pageKey: pageKey) }
+        let task = Task {
+            while true {
+                let list = await store.highlights(profileID: profile.id, pageKey: pageKey)
+                if staleReads.remove(page) == nil { return list }
+            }
+        }
         loading[page] = task
         let list = await task.value
         loading[page] = nil
@@ -278,6 +285,42 @@ final class HighlightsController: AerePageFeature {
             revision += 1
             notify()
         }
+    }
+
+    /// (Sync) Another device's, already in the store: the pages that are open show them.
+    func cameFromElsewhere(_ records: [HighlightRecord]) {
+        var changed = Set<PageID>()
+        for record in records {
+            let page = page(of: record)
+            // It may have been known under another address.
+            for other in pages.keys where other != page && pages[other]?.contains(where: { $0.id == record.id }) == true {
+                pages[other]?.removeAll { $0.id == record.id }
+                changed.insert(other)
+            }
+            guard var list = pages[page] else { continue }
+            list.removeAll { $0.id == record.id }
+            pages[page] = (list + [record]).sorted { ($0.createdAt, $0.id.uuidString) < ($1.createdAt, $1.id.uuidString) }
+            changed.insert(page)
+        }
+        staleReads.formUnion(loading.keys)
+        revision += 1
+        changed.forEach(pushToTabs)
+        notify()
+    }
+
+    /// (Sync) Removed on another device, already gone from the store.
+    func wasRemovedElsewhere(_ id: UUID) {
+        let changed = pages.keys.filter { pages[$0]?.contains { $0.id == id } == true }
+        for page in changed { pages[page]?.removeAll { $0.id == id } }
+        for state in tabStates.values {
+            state.found.remove(id)
+            state.missing.remove(id)
+            if state.contextID == id { state.contextID = nil }
+        }
+        staleReads.formUnion(loading.keys)
+        revision += 1
+        changed.forEach(pushToTabs)
+        notify()
     }
 
     /// Notes: one line breaks kept, control characters and bidi overrides dropped, at most `maxNoteLength`.

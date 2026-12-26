@@ -198,6 +198,8 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
         XCTAssertEqual(b.notices.map(\.message), ["That Space had 1 note and 1 Sketchbook here. Aere keeps them for 30 days in the Library."])
         XCTAssertEqual(SyncText.deletedSpace(tabs: 2, notes: 0, sketchbooks: 0, liveFolders: 0), "That Space had 2 pinned tabs here. Aere keeps them for 30 days in the Library.")
         XCTAssertEqual(SyncText.deletedSpace(tabs: 0, notes: 0, sketchbooks: 0, liveFolders: 1), "1 Live Folder went with it.")
+        XCTAssertEqual(SyncText.deletedSpace(tabs: 1, notes: 0, goneNotes: 2, sketchbooks: 0, liveFolders: 1),
+                       "That Space had 1 pinned tab here. Aere keeps it for 30 days in the Library. 2 notes and 1 Live Folder went with it.")
         XCTAssertNil(SyncText.deletedSpace(tabs: 0, notes: 0, sketchbooks: 0, liveFolders: 0))
     }
 
@@ -255,6 +257,23 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
         b.center.setPart(.choices, true)
         rounds()
         XCTAssertEqual(b.settings.searchEngine, .google)
+    }
+
+    func testWhoIsAskedFollows() async throws {
+        let (a, b) = try await pair()
+        rounds()
+        a.settings.setAskProvider(.claude)
+        rounds()
+        XCTAssertEqual(b.settings.askProvider, .claude)
+        a.settings.setAskCustomTemplate("https://me:secret@ai.example/?q=%s")
+        a.settings.setAskProvider(.custom)
+        rounds()
+        XCTAssertEqual(b.settings.askProvider, .custom)
+        XCTAssertEqual(b.settings.askCustomTemplate, "https://ai.example/?q=%s", "a password stays where it was written")
+        XCTAssertEqual(a.settings.askCustomTemplate, "https://me:secret@ai.example/?q=%s")
+        b.settings.setAskProvider(.none)
+        rounds()
+        XCTAssertEqual(a.settings.askProvider, .none)
     }
 
     func testTurningOffRemovingAndDeletingKeepEverythingHere() async throws {

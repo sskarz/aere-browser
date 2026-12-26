@@ -32,6 +32,22 @@ nonisolated enum AskProvider: String, CaseIterable, Sendable, Equatable {
         }
     }
 
+    /// Who is asked, in one word for all of the person's devices: "claude", or "custom:" and its address (without a name and password in it).
+    static func synced(_ provider: AskProvider, customTemplate: String) -> String? {
+        switch provider {
+        case .none: nil
+        case .custom: "custom:" + SiteSearchEngine.withoutSignIn(customTemplate)
+        default: provider.rawValue
+        }
+    }
+
+    /// Nil: a provider only a newer Aere knows, or an address that is none.
+    static func fromSync(_ text: String) -> (provider: AskProvider, customTemplate: String?)? {
+        guard text.hasPrefix("custom:") else { return AskProvider(rawValue: text).flatMap { $0 == .none || $0 == .custom ? nil : ($0, nil) } }
+        guard case .success(let engine) = SiteSearchEngine.validated(keyword: "ask", name: "Custom", template: String(text.dropFirst(7)), existing: []) else { return nil }
+        return (.custom, engine.template)
+    }
+
     /// The prefill address with `%s` for the question; nil when the provider has no reliable one.
     var prefillTemplate: String? {
         switch self {
@@ -171,45 +187,5 @@ nonisolated enum AskAI {
         guard var plan = provider.submitPlan else { return nil }
         if !addressHasQuestion { plan.mode = .fill }
         return plan
-    }
-}
-
-extension AereSettings {
-    static let askProviderKey = "aere.ai.askProvider"
-    static let askCustomTemplateKey = "aere.ai.askCustomTemplate"
-
-    var askProvider: AskProvider {
-        defaults.string(forKey: Self.askProviderKey).flatMap(AskProvider.init(rawValue:)) ?? .none
-    }
-
-    var askCustomTemplate: String { defaults.string(forKey: Self.askCustomTemplateKey) ?? "" }
-
-    func setAskProvider(_ provider: AskProvider) {
-        guard provider != askProvider else { return }
-        if provider == .none { defaults.removeObject(forKey: Self.askProviderKey) } else { defaults.set(provider.rawValue, forKey: Self.askProviderKey) }
-        NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
-    }
-
-    /// Saves the custom address when it is a valid template (returns the problem otherwise; nothing is saved).
-    @discardableResult
-    func setAskCustomTemplate(_ template: String) -> SiteSearchEngine.Problem? {
-        let trimmed = template.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty {
-            defaults.removeObject(forKey: Self.askCustomTemplateKey)
-            NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
-            return nil
-        }
-        switch SiteSearchEngine.validated(keyword: "ask", name: "Custom", template: trimmed, existing: []) {
-        case .failure(let problem): return problem
-        case .success(let engine):
-            defaults.set(engine.template, forKey: Self.askCustomTemplateKey)
-            NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
-            return nil
-        }
-    }
-
-    /// The destination the Command Bar's "Ask" row would open for `question` (nil: no row).
-    func askDestination(for question: String) -> AskAIDestination? {
-        AskAI.destination(for: question, provider: askProvider, customTemplate: askCustomTemplate)
     }
 }

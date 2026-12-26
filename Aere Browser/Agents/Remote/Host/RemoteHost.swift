@@ -64,7 +64,7 @@ final class RemoteHost {
 
         /// What an Allow lets it do.
         @MainActor var powers: String {
-            isPhone ? "It can then read and start chats, look through its folders, send messages, stop agents and answer their questions. Allowing something for good still happens only here."
+            isPhone ? "It can then read and start chats, look through its folders, send messages, stop agents, answer their questions, sign agents in, update Aere and its agents, and change or delete projects and what agents made. Allowing something for good still happens only here."
                 : isDirect ? "Each Mac can then open the other\u{2019}s projects and chats, look through its folders, start projects, answer agents and open sites that run there."
                 : "It can then open this Mac\u{2019}s projects and chats, look through its folders, start projects, answer agents and open sites that run here."
         }
@@ -175,9 +175,11 @@ final class RemoteHost {
         setDevices(devices.filter { $0.id != device })
         RemoteSetupHost.shared.forget(device: device)
         RemoteHostFiles.shared.forget(device: device)
+        RemoteHostSignIns.shared.stopAll(of: device)
     }
 
     func changed() {
+        OpensAtLogin.follow()
         NotificationCenter.default.post(name: Self.didChange, object: self)
         NotificationCenter.default.post(name: AereSettings.didChangeNotification, object: AereSettings.shared)
     }
@@ -310,6 +312,7 @@ final class RemoteHost {
     }
 
     func endAll(_ why: RemoteEnding) {
+        RemoteHostSignIns.shared.stopAll()
         for connection in connections { connection.end(why) }
     }
 
@@ -520,6 +523,11 @@ final class RemoteHost {
         }
     }
 
+    /// Somebody looks at a chat on a phone, or at a site of this Mac.
+    var isLookedAt: Bool { connections.contains { $0.isPhone && !$0.watched.isEmpty || $0.showsSites } }
+    /// When a device last asked for something to be done here (`ProcessInfo.systemUptime`).
+    var lastPressAt: TimeInterval?
+
     var watchedOnPhones: Set<UUID> { connections.reduce(into: []) { if $1.isPhone { $0.formUnion($1.watched) } } }
 
     private static func wasSaid(_ entry: RemoteEntry) -> Bool { entry.kind != "notice" }
@@ -550,6 +558,14 @@ final class RemoteHost {
                 unwatchedSince[key] = nil
             }
         }
+    }
+
+    /// At once.
+    func sayProjects() {
+        let open = connections.filter { $0.device != nil }
+        guard !open.isEmpty else { return }
+        let projects = RemoteHostChats.projects()
+        open.forEach { $0.show(projects) }
     }
 
     func projectsChanged() {
@@ -590,6 +606,7 @@ final class RemoteHost {
 
     private func observe() {
         guard observers.isEmpty else { return }
+        RemoteHostSignIns.shared.recall()
         let center = NotificationCenter.default
         observers = [
             center.addObserver(forName: ProjectSpaces.didChangeNotification, object: nil, queue: .main) { _ in
@@ -616,7 +633,7 @@ final class RemoteHost {
                 MainActor.assumeIsolated { RemoteHost.shared.connections.forEach { $0.artifactChanged(id) } }
             },
         ] + [AgentPaneSignInMemory.didChange, AgentPaneSignInMemory.didOfferAgain].map { name in
-            center.addObserver(forName: name, object: nil, queue: .main) { _ in MainActor.assumeIsolated { RemoteHostUsage.signInsChanged(); RemoteHostOptions.signInsChanged() } }
+            center.addObserver(forName: name, object: nil, queue: .main) { _ in MainActor.assumeIsolated { RemoteHostSignIns.shared.remember(); RemoteHostUsage.signInsChanged(); RemoteHostOptions.signInsChanged() } }
         }
     }
 
@@ -636,6 +653,8 @@ final class RemoteHost {
         RemoteHostMedia.shared.resetForTests()
         RemoteHostArtifacts.resetForTests()
         RemoteHostUsage.resetForTests()
+        RemoteHostUpdates.shared.resetForTests()
+        RemoteHostSignIns.shared.resetForTests()
         refusals = 0
         tries = []
         unaskedNos = 0

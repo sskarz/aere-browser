@@ -54,5 +54,12 @@ extension BrowserWindowController {
         reloadSidebar()
         refreshSelection()
         if let window, window.isMiniaturized { window.deminiaturize(nil) }
+        guard returnsFullScreen else { return }
+        returnsFullScreen = false
+        // Not before it is on the screen.
+        DispatchQueue.main.async { [weak self] in
+            guard let window = self?.window, window.isVisible, !window.styleMask.contains(.fullScreen) else { return }
+            window.toggleFullScreen(nil)
+        }
     }
 }

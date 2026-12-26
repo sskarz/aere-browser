@@ -46,7 +46,7 @@ final class PhoneArtifactTests: XCTestCase {
         XCTAssertNil(ask.pressID, "never sent again by itself")
         var one = made(2)
         one.part = .init(from: 0, total: 3, type: "text/html", data: Data([1, 2, 255]))
-        for event in [RemoteEvent.artifact(id: "1", one), .artifactChanged(plan)] {
+        for event in [RemoteEvent.artifact(id: "1", one), .artifactChanged(plan), .artifacts(project: project, [item(plan, "Garden")])] {
             XCTAssertEqual(RemoteWire.read(RemoteNumbered.self, from: RemoteWire.line(RemoteNumbered(n: 1, event: event)))?.event, event)
         }
     }
@@ -172,14 +172,118 @@ final class PhoneArtifactTests: XCTestCase {
         XCTAssertEqual(PhoneArtifacts.fileName(String(repeating: "a", count: 300), "html").count, 85)
     }
 
-    func testThePretendMacHasOne() throws {
+    // MARK: A project's list
+
+    private func item(_ id: UUID, _ title: String, version: Int = 1, picture: Int = 0) -> RemoteArtifactItem {
+        RemoteArtifactItem(id: id, number: 1, title: title, kind: "page", version: version, by: "t3", chat: chat, changed: Date(timeIntervalSince1970: 1_000), picture: picture)
+    }
+
+    @MainActor func testAProjectsListAndWhatIsInIt() async {
+        let mac = FakeMac(), other = UUID(), page = Data("<h1>Hi</h1>".utf8)
+        mac[\.projects] = [RemoteProject(id: project, name: "Garden", folderLine: "", needsYou: 0, coordinator: nil, threads: [])]
+        mac[\.listsArtifacts] = true
+        mac[\.artifacts] = [plan: made(1), other: made(1, "Trip")]
+        mac[\.artifactFiles] = ["1/index.html": ("text/html", page)]
+        let link = await known(mac)
+        XCTAssertTrue(link.listsArtifacts)
+        XCTAssertEqual(link.artifacts(of: project), [])
+        mac.send(.artifacts(project: project, [item(plan, "Garden plan")]))
+        mac.send(.artifacts(project: RemoteWire.noProject, [item(other, "Trip")]))
+        await wait("the lists") { link.artifacts(of: project).count == 1 && link.artifacts(of: RemoteWire.noProject).count == 1 }
+        XCTAssertEqual(link.kept.artifacts?[project.uuidString]?.count, 1, "there while that Mac is away")
+
+        // Nobody looks at the chat that made it.
+        link.unwatch(chat)
+        let one = link.artifacts.item(plan, in: project), trip = link.artifacts.item(other, in: RemoteWire.noProject)
+        await one.look()
+        XCTAssertEqual(one.about?.title, "Garden plan")
+        let file = await one.file("index.html", version: 1)
+        XCTAssertEqual(file?.data, page)
+        await trip.look()
+        XCTAssertEqual(trip.about?.title, "Trip")
+        let stranger = link.artifacts.item(plan, in: UUID())
+        await stranger.look()
+        XCTAssertTrue(stranger.isSilent, "neither a project nor a chat on screen")
+
+        // Only what changed is asked for again.
+        let asked = mac.requests.count
+        mac[\.artifacts] = [plan: made(2, "Garden"), other: made(1, "Trip")]
+        mac.send(.artifacts(project: project, [item(plan, "Garden", version: 2)]))
+        await wait("the new version") { one.about?.version == 2 }
+        mac.send(.artifacts(project: project, [item(plan, "Garden", version: 2)]))
+        mac[\.artifacts] = [other: made(1, "Trip"), plan: RemoteArtifact(.gone)]
+        mac.send(.artifacts(project: project, []))
+        await wait("deleted") { one.isGone }
+        XCTAssertEqual(mac.requests.dropFirst(asked).filter { if case .artifact = $0 { true } else { false } }.count, 2)
+        XCTAssertFalse(trip.isGone)
+    }
+
+    @MainActor func testRenamedAndDeletedFromHere() async {
+        let mac = FakeMac(), other = UUID()
+        mac[\.projects] = [RemoteProject(id: project, name: "Garden", folderLine: "", needsYou: 0, coordinator: nil, threads: [])]
+        mac[\.listsArtifacts] = true
+        let link = await known(mac)
+        mac.send(.artifacts(project: project, [item(plan, "Garden plan"), item(other, "Trip")]))
+        await wait("the list") { link.artifacts(of: project).count == 2 }
+        XCTAssertTrue(link.mayEditArtifacts(of: project))
+        XCTAssertFalse(link.mayEditArtifacts(of: UUID()))
+        func names() -> [String] { link.artifacts(of: project).map(\.title) }
+
+        mac[\.refusal] = "Not now."
+        let first = Task { await link.edit(artifact: plan, of: project, .rename("  Beds\nand paths ")) }
+        await wait("at once, or refused by now") { names().first != "Garden plan" || mac.requests.contains { if case .artifactEdit = $0 { true } else { false } } }
+        let problem = await first.value
+        XCTAssertEqual(problem, "Not now.")
+        XCTAssertEqual(names(), ["Garden plan", "Trip"], "as before")
+
+        let empty = await link.edit(artifact: plan, of: project, .rename("  "))
+        XCTAssertNil(empty)
+        mac[\.answersPresses] = false
+        let second = Task { await link.edit(artifact: other, of: project, .delete) }
+        await wait("gone at once") { names() == ["Garden plan"] }
+        second.cancel()
+        let edits = mac.requests.compactMap { if case .artifactEdit(_, project, let id, let edit) = $0 { "\(id == plan ? "plan" : "trip") \(edit)" } else { nil } }
+        XCTAssertEqual(edits, ["plan rename(\"Beds and paths\")", "trip delete"])
+    }
+
+    @MainActor func testAnOlderAereListsNone() async {
+        let mac = FakeMac()
+        let link = await known(mac)
+        XCTAssertFalse(link.listsArtifacts)
+        mac.send(.artifacts(project: project, [item(plan, "Garden plan")]))
+        mac.send(.artifactChanged(plan))
+        try? await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(link.artifacts(of: project), [])
+    }
+
+    @MainActor func testOfALongListOnlyWhatWasSeenLastStays() async {
+        let mac = FakeMac(), ids = (0..<PhoneArtifacts.mostSeen + 1).map { _ in UUID() }
+        mac[\.projects] = [RemoteProject(id: project, name: "Garden", folderLine: "", needsYou: 0, coordinator: nil, threads: [])]
+        mac[\.listsArtifacts] = true
+        let link = await known(mac)
+        mac.send(.artifacts(project: project, ids.map { item($0, "One") }))
+        await wait("the list") { link.artifacts(of: project).count == ids.count }
+        let first = link.artifacts.item(ids[0], in: project), second = link.artifacts.item(ids[1], in: project)
+        XCTAssertTrue(link.artifacts.item(ids[0], in: project) === first, "seen again: it goes to the end")
+        for id in ids.dropFirst(2) { _ = link.artifacts.item(id, in: project) }
+        XCTAssertTrue(link.artifacts.item(ids[0], in: project) === first)
+        XCTAssertFalse(link.artifacts.item(ids[1], in: project) === second)
+    }
+
+    func testThePretendMacHasSome() throws {
         let card = try XCTUnwrap(RemoteCard(PhoneDemoArtifact.card(4)))
         guard case .artifact(let one) = card.kind else { return XCTFail("\(card)") }
         XCTAssertEqual(one, .init(state: "saved", artifact: PhoneDemoArtifact.id, title: "Porto in two days", kind: "page"))
-        let about = PhoneDemoArtifact.answer(RemoteArtifactAsk(PhoneDemoArtifact.id))
-        let page = PhoneDemoArtifact.answer(RemoteArtifactAsk(PhoneDemoArtifact.id, part: .init(version: try XCTUnwrap(about.version), file: try XCTUnwrap(about.view))))
-        XCTAssertEqual(page.part?.total, page.part?.data.count)
-        XCTAssertLessThan(page.part?.total ?? .max, RemoteWire.maxPartBytes)
-        XCTAssertEqual(PhoneDemoArtifact.answer(RemoteArtifactAsk(PhoneDemoArtifact.id, part: .init(version: 1, file: "other.html"))).state, .missing)
+        let all = PhoneDemoArtifact.all(chat: chat, project: project, threads: (UUID(), UUID()))
+        XCTAssertEqual(all.filter { $0.project == project }.count, 2)
+        for one in all {
+            let id = one.item.id, about = PhoneDemoArtifact.answer(RemoteArtifactAsk(id), one)
+            let page = PhoneDemoArtifact.answer(RemoteArtifactAsk(id, part: .init(version: try XCTUnwrap(about.version), file: try XCTUnwrap(about.view))), one)
+            XCTAssertEqual(page.part?.total, page.part?.data.count)
+            XCTAssertLessThan(page.part?.total ?? .max, RemoteWire.maxPartBytes)
+            XCTAssertLessThan(about.picture?.count ?? 0, 60_000)
+            XCTAssertEqual(PhoneDemoArtifact.answer(RemoteArtifactAsk(id, part: .init(version: 1, file: "other.html")), one).state, .missing)
+        }
+        XCTAssertEqual(PhoneDemoArtifact.answer(RemoteArtifactAsk(PhoneDemoArtifact.id), nil).state, .gone)
     }
 }

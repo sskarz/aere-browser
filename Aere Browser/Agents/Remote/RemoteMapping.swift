@@ -69,7 +69,7 @@ enum RemoteOut {
         case .permission(_, let title, _, let tool, _, _, let answer): "\(title) asks: \(tool)" + (answer.map { " · \($0)" } ?? "")
         case .plan(let items): "Plan: " + items.map(\.title).joined(separator: ", ")
         case .ended(_, let from, let text, let how): "\(how) · \(from): \(text)"
-        case .away: "What happened while you were away"
+        case .away(let summary): summary.text
         case .catchUp(let lines, _): lines.joined(separator: "\n")
         case .question(_, let title, _, let question, let answer): "\(title) asks: \(question.text)" + (answer.map { " · \($0)" } ?? "")
         case .artifact(let artifact):
@@ -126,6 +126,8 @@ enum RemoteOut {
         thread.branch = row.branch
         let pulls = row.pullRequests.compactMap { $0.url?.absoluteString }.prefix(maxPulls)
         if !pulls.isEmpty { thread.pulls = Array(pulls) }
+        let states = pulls.map { URL(string: $0).flatMap(AereInlineRefs.pull(in:)).flatMap(AerePullRequests.info)?.state?.rawValue ?? "" }
+        if states.contains(where: { !$0.isEmpty }) { thread.pullStates = states }
         thread.merge = ProjectThreadMerge.offer(of: row.id.key)
         return thread
     }

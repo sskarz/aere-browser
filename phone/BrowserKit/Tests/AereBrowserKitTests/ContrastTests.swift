@@ -41,6 +41,22 @@ struct ContrastTests {
         }
     }
 
+    /// Over a page the bar has the Space's color, an ink edge and a thin line of card around that. On any page one of the two is seen: 3 to 1, as WCAG asks of what is pressed.
+    @Test(arguments: [false, true]) func theEdgeOfTheAddressOnAnyPage(dark: Bool) throws {
+        let ink = try Self.color("Ink", dark: dark), card = try Self.color("Card", dark: dark)
+        for step in 0...20 {
+            let page = SpaceRGB(r: Double(step) / 20, g: Double(step) / 20, b: Double(step) / 20), best = max(ink.contrast(with: page), card.contrast(with: page))
+            #expect(best >= 3, "grey \(step), dark \(dark): \(best)")
+        }
+    }
+
+    /// Only a Space nobody gave a color is the phone's own paper: there the address is black on a light page and white on a dark one.
+    @Test func plainSpaces() {
+        #expect(PhoneLook(theme: "paper", color: nil, icon: nil).isPlain)
+        #expect(!PhoneLook(theme: PhoneSpace.privateTheme, color: nil, icon: nil).isPlain)
+        for paint in PhoneSpaceColor.allCases { #expect(!paint.look.isPlain) }
+    }
+
     /// A Space can have any color. (`softOnSpace` in BrowserRoot.swift. Grey and red are too weak there: red stands on a card.)
     @Test(arguments: [false, true]) func wordsOnEverySpace(dark: Bool) throws {
         let stops = stride(from: 0.0, to: 360, by: 15).flatMap { hue in [0.25, 0.6, 1].map { SpaceColor.Stop(hue: hue, saturation: $0) } }

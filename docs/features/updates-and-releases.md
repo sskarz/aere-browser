@@ -42,6 +42,32 @@ Sparkle's standard windows are gone. `AereUpdater` now creates `SPUUpdater(hostB
 
 Restart answers whichever question is pending: the delegate's `updater(_:willInstallUpdateOnQuit:immediateInstallationBlock:)` (returns true: the usual path, a scheduled check with automatic install on downloaded in the background) runs the immediate block; `showReady(toInstallAndRelaunch:)` gets `.install`; a `showUpdateFound` whose stage is already downloaded gets `.install` and the following relaunch question is answered `.install` without asking again. Later leaves a downloaded update to install at quit. A failure of a check nobody asked for is acknowledged silently; an information-only item is dismissed. `Offer.name` turns the appcast title "Aere Browser 1.0.0 (v1.0.0-beta.6)" into "Beta 6" (else the short version); `Offer.firstLine` takes the notes' first non-empty line without Markdown / HTML / a leading "Beta 6:" label, ≤ 110 characters.
 
+**An update that waits** (2026-12-26). Because the delegate returns true, Sparkle looks for nothing newer until that update is installed. So it
+is kept: after Later, Check for Updates… shows it again (`showWaiting`); when a page's Stay or a sheet kept Aere open, the card
+offers Restart again (`quitWasRefused`, for a sheet after 90 s, since AppKit says nothing). An update that came through a
+check waits the same way until Later, which answers Sparkle's question; its next check asks again. When Sparkle gives up on one
+(`cycleFailed`), or it fails with nobody there, Aere can look again. After an update Aere looks once more at
+its first start (`lookAgainAfterUpdate`), since the one that waited may be an old one by then.
+
+### A Mac that stays reachable
+
+(An iPhone can ask for the update too: [update-from-iphone.md](update-from-iphone.md).)
+
+With Stay reachable on, ⌘Q only puts Aere away while a device is allowed, and Sparkle installs at a quit. `QuietUpdate` looks once a
+minute, only while an update waits, and restarts Aere when all of this holds (`QuietUpdate.obstacle`):
+
+- Every window is put away, or the screen is locked, or nobody touched the Mac for two hours.
+- No agent works and no question waits, for three minutes; none outside Aere used the browser for 15 minutes. No words for an agent
+  stand unsent (those of a chat closed over a day ago don't count).
+- No device asked for anything for ten minutes, and nobody looks at a chat on a phone or at a site of this Mac. Looking holds it up for
+  two hours at most.
+- No download, private window, Little Arc, web app window, app sign-in, sheet, open card, or page read aloud. No page with typed text, a call or sound (`checkCanSleep`, as before a tab sleeps).
+- Not twice within 20 hours, and an hour after a try that something stopped or a page didn't answer.
+
+A page that would ask "Leave this page?" all the same gets Stay, never Leave (`LeavePageGate.answersForPerson`), and the update waits.
+Aere comes back put away if it was. A new build that doesn't start isn't put back to the old one: the old one can't read a newer
+database, and Sparkle would offer the bad build again.
+
 A check you asked for brings a collapsed sidebar out in the front window (`FloatingSidebarController.holdForOverlay`) and lets it go when the card hides; a scheduled offer waits in the sidebar.
 
 **The celebration** (when an offer arrives and each time the pointer enters an available / ready card): 1.5 s one-shot at ≤ 30 fps (display link only while it plays or while the working mark runs; nothing ticks at rest). The window mark hops twice (7 pt, then 3 pt) with a tilt and a squash on landing while its traffic-light loops ripple and the red cursor types across, three ink ticks burst from the mark and then from the primary button, seven ink sparkles twinkle round the card's edge, the outline boils for 0.6 s, the red title underline is scribbled again, and the button wiggles. Not restarted while playing; none under Reduce Motion. Curves are pure (`UpdateCardView.pose(at:)`, `buttonJiggle(at:)`, `sparkle(_:at:in:)`); `timeOverride` pins a frame.

@@ -6,7 +6,8 @@
 //  has had 24 hours and 5 chats since its last tidy, its coordinator's agent goes through the memory once, in the
 //  background, and merges, fixes, dates and prunes the notes. No clock time: Aere checks when it opens, when a chat of
 //  the project ends a turn, and every 10 minutes while it runs, so a laptop that sleeps at night gets its tidy the next
-//  time it is used, and missed days are never caught up one by one.
+//  time it is used, and missed days are never caught up one by one. (2026-12-26) A memory nobody saved to since its last
+//  tidy waits a week instead of a day.
 //
 //  How one tidy runs:
 //  - Only when nothing of the project is working or waiting for the person, a slot is free under "Agents working at
@@ -181,7 +182,7 @@ enum ProjectMemoryTidy {
         } else if let at = tally.lastTidyAt {
             status.line = tally.last?.undone == true && tally.last?.at == at
                 ? "Tidied \(when(at)), then put back as it was."
-                : "Last tidied \(when(at)). " + nextLine(chats: tally.chats.count)
+                : "Last tidied \(when(at))."
         }
         return status
     }
@@ -189,10 +190,6 @@ enum ProjectMemoryTidy {
     /// "Tidies itself in the background after a day and 5 chats (2 so far)." (Not "Tidied": it hasn't been yet.)
     private static func introLine(chats: Int) -> String {
         "Tidies itself in the background after \(trigger) (\(min(chats, minimumChats)) so far)."
-    }
-
-    private static func nextLine(chats: Int) -> String {
-        "Next after \(trigger) (\(min(chats, minimumChats)) so far)."
     }
 
     private static var trigger: String {
@@ -286,14 +283,15 @@ enum ProjectMemoryTidy {
         let read = await Task.detached(priority: .utility) { () -> [(UUID, ProjectMemoryTidyStore.Tally, Bool)] in
             projects.map { id in
                 let tally = ProjectMemoryTidyStore.tally(in: ProjectMemoryTidyStore.folder(root, project: id))
-                let hasNotes = ProjectMemoryStore.fileNames(in: root.appendingPathComponent(id.uuidString, isDirectory: true))
-                    .contains { $0 != ProjectMemoryStore.indexName }
-                return (id, tally, hasNotes)
+                let memory = root.appendingPathComponent(id.uuidString, isDirectory: true)
+                let isDue = ProjectMemoryStore.fileNames(in: memory).contains { $0 != ProjectMemoryStore.indexName }
+                    && tally.isDue(now: now, hours: hours, chats: chats, memoryIs: ProjectMemoryTidyStore.fingerprint(of: memory))
+                return (id, tally, isDue)
             }
         }.value
         for (id, tally, _) in read { tallies[id] = tally }
-        let due = read.filter { id, tally, hasNotes in
-            hasNotes && isOn(id) && tally.isDue(now: now, hours: hours, chats: chats) && (!tally.needsRule || hasRule(id))
+        let due = read.filter { id, tally, isDue in
+            isDue && isOn(id) && (!tally.needsRule || hasRule(id))
                 && (backoff[id].map { now >= $0.after } ?? true)
         }.sorted { $0.1.overdue(now: now) > $1.1.overdue(now: now) }
         for (id, _, _) in due where isIdle(id) {
@@ -540,23 +538,26 @@ enum ProjectMemoryTidy {
         if let ticket = run.ticket { AgentRunSlots.shared.finish(ticket) }
         let memory = ProjectMemoryTool.folder(for: run.project)
         let folder = run.folder, staged = run.staged, fingerprint = run.fingerprint
-        let outcome = await Task.detached(priority: .utility) { () -> ProjectMemoryTidyStore.Outcome? in
+        let finished = await Task.detached(priority: .utility) { () -> (outcome: ProjectMemoryTidyStore.Outcome, fingerprint: String)? in
             defer { ProjectMemoryTidyStore.release(in: folder) }
             guard ok else {
                 ProjectMemoryTidyStore.discardStaged(in: folder)
                 return nil
             }
             do {
+                // Taken from the staged copy, before the swap: a save right after it counts as new.
+                let tidied = ProjectMemoryTidyStore.fingerprint(of: staged)
                 guard let outcome = try ProjectMemoryTidyStore.swapIn(staged: staged, for: memory, in: folder, startedFrom: fingerprint) else {
                     ProjectMemoryTidyStore.discardStaged(in: folder)
                     return nil
                 }
-                return outcome
+                return (outcome, tidied)
             } catch {
                 ProjectMemoryTidyStore.discardStaged(in: folder)
                 return nil
             }
         }.value
+        let outcome = finished?.outcome, tidied = finished?.fingerprint
         let neededRule = run.neededRule
         guard !run.isForgotten else {
             current = nil
@@ -572,6 +573,7 @@ enum ProjectMemoryTidy {
                 tally.countingSince = outcome.at
                 tally.chats = []
                 tally.needsRule = false
+                tally.tidiedFingerprint = tidied
                 if !outcome.isEmpty { tally.last = outcome }
             }
         }.value
@@ -607,12 +609,17 @@ enum ProjectMemoryTidy {
     static func undoLast(_ project: UUID) async -> String? {
         guard current?.project != project else { return "Wait until the tidy finishes." }
         guard let snapshot = tallies[project]?.last?.snapshot else { return "There's no tidy to undo." }
+        let folder = tidyFolder(project)
+        // Taken before the set goes back: a save right after it counts as new.
+        let restored = await Task.detached(priority: .utility) {
+            ProjectMemoryTidyStore.fingerprint(of: ProjectMemoryTidyStore.snapshotsFolder(folder).appendingPathComponent(snapshot, isDirectory: true))
+        }.value
         let result = await restore(snapshot, in: project)
         if result == nil {
-            let folder = tidyFolder(project)
             tallies[project] = await Task.detached(priority: .utility) {
                 ProjectMemoryTidyStore.updateTally(in: folder) { tally in
                     tally.last?.undone = true
+                    tally.tidiedFingerprint = restored
                     // (Play-test) The next tidy waits for 5 new chats, and its prompt says what was undone.
                     tally.chats = []
                 }

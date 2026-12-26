@@ -9,8 +9,11 @@
 import Foundation
 
 public nonisolated struct PhoneSearchRow: Equatable, Identifiable, Sendable {
-    public nonisolated enum Kind: Sendable { case address, site, search, suggestion, tab, elsewhere, history, inSite, siteSearch }
-    public nonisolated enum Action: Equatable, Sendable { case show(UUID), open(URL), search(PhoneSiteSearch) }
+    public nonisolated enum Kind: Sendable { case address, site, search, suggestion, tab, elsewhere, history, inSite, siteSearch, ask }
+    public nonisolated enum Action: Equatable, Sendable { case show(UUID), open(URL), search(PhoneSiteSearch)
+        /// `copied`: the provider's address can't carry the question, so the person pastes it.
+        case ask(URL, copied: String?)
+    }
 
     public let kind: Kind
     public let title: String
@@ -23,6 +26,7 @@ public nonisolated struct PhoneSearchRow: Equatable, Identifiable, Sendable {
         case .show(let id): "tab \(id)"
         case .open(let url): "\(kind) \(url.absoluteString)"
         case .search(let site): "in \(site.id)"
+        case .ask: "ask"
         }
     }
 }
@@ -31,7 +35,7 @@ public nonisolated enum PhoneSearch {
     static let maxRows = 8
 
     /// `hits`: from History, best first. `suggestions`: the search engine's. `others`: the person's other devices.
-    static func rows(for text: String, in sidebar: PhoneSidebar, hits: [HistoryHit], suggestions: [String] = [], others: [SyncTabDevice] = [], sites: [SiteSearchEngine] = [], engine: SearchEngine) -> [PhoneSearchRow] {
+    static func rows(for text: String, in sidebar: PhoneSidebar, hits: [HistoryHit], suggestions: [String] = [], others: [SyncTabDevice] = [], sites: [SiteSearchEngine] = [], ask: AskAIDestination? = nil, engine: SearchEngine) -> [PhoneSearchRow] {
         let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !query.isEmpty else { return start(sidebar) }
         var rows: [PhoneSearchRow] = []
@@ -73,6 +77,7 @@ public nonisolated enum PhoneSearch {
                                                                  action: .open(top.url), page: top.url))
         }
         if let search { rows.append(search) }
+        if let ask { rows.append(PhoneSearchRow(kind: .ask, title: "Ask \(ask.providerName)", detail: ask.question, action: .ask(ask.url, copied: ask.needsPaste ? ask.question : nil), page: ask.url)) }
         if let site = site(for: query, in: sites) { rows.append(PhoneSearchRow(kind: .siteSearch, title: "Search \(site.name)", detail: site.keyword, action: .search(site), page: site.page)) }
         // `readme.md` is searched first, with its address one row down.
         if let url = AddressResolver.searchFirstAddress(from: query), note(url) {

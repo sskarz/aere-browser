@@ -59,6 +59,8 @@ nonisolated struct ArchivedTabRecord: Sendable, Equatable {
     /// (v16) "tab" or "easel" (an Easel's document stays in `easels` while it is archived). (v17) Or "note" (the same
     /// for a Note's text in `notes`).
     var kind: String = "tab"
+    /// (Sync) A note of another device, or one that stays because sync was on: it was never in a Space here.
+    var isFromSync: Bool { kind == "note" && spaceID == nil }
 }
 
 /// A Split View group (M5): 2–4 tab items of one Space shown side by side, in pane order.
@@ -317,37 +319,7 @@ nonisolated struct SiteSettingsRecord: Sendable, Equatable {
     var isEmpty: Bool { (zoom == nil || zoom == 1) && permissions.isEmpty && !contentBlockingDisabled }
 }
 
-// MARK: - M6
-
-/// How an Air Traffic Control rule matches a link (F4.1).
-nonisolated enum ATCMatchKind: String, Sendable, CaseIterable {
-    /// The link's host is the pattern or a subdomain of it (`example.com` matches `docs.example.com`).
-    case host
-    /// `host[:port]/path` starts with the pattern (`example.com/docs`). A scheme in the pattern is ignored.
-    case prefix
-    /// An ICU regular expression searched in the whole URL string.
-    case regex
-
-    var label: String {
-        switch self {
-        case .host: "Host"
-        case .prefix: "Starts with"
-        case .regex: "Regex"
-        }
-    }
-}
-
-/// An Air Traffic Control rule as stored (`atc_rules`, columns from v1 + v4). A nil `targetSpaceID` means
-/// "Little Arc".
-nonisolated struct ATCRuleRecord: Sendable, Equatable {
-    var id: UUID
-    var sortOrder: Int
-    var kind: ATCMatchKind
-    var pattern: String
-    var targetSpaceID: UUID?
-    var isEnabled: Bool
-    var createdAt: Date
-}
+// MARK: - M6 (Air Traffic Control's records: Features/AirTraffic/FlightPathRule.swift)
 
 /// A web extension installed in a profile (M6, F4.4). Stored in `extensions` (schema v6).
 nonisolated struct ExtensionRecord: Sendable, Equatable {

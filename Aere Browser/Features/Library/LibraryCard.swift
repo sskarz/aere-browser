@@ -752,7 +752,9 @@ final class LibraryCard: OverlayCardView {
         let icon = LibraryFaviconView(image: glyph == nil ? actions.favicon(url) : nil, title: entry.title, glyph: glyph, archived: true,
                                       seed: AereTheme.seed(for: record.id.uuidString))
         var detail = entry.host
-        if let left = ArchivePolicy.expiryNote(archivedAt: record.archivedAt, retention: archiveRetention, now: Date()) {
+        // (While sync is on, notes stay: `AereStore.expireArchive`.)
+        let stays = record.kind == "note" && SyncCenter.shared?.isOn == true
+        if !stays, let left = ArchivePolicy.expiryNote(archivedAt: record.archivedAt, retention: archiveRetention, now: Date()) {
             detail += detail.isEmpty ? left : " · \(left)"
         }
         let row = LibraryRowView(identifier: rowID(.history, record.id), title: entry.title, detail: detail,

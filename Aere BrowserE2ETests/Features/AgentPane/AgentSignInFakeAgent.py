@@ -18,6 +18,15 @@
 #       code on stdin. "good-code" signs in (DIR/signed-in) and exits 0; anything else prints "That code didn't work."
 #       on stderr and exits 1. Its pid goes to DIR/login.pid.
 #
+#   AgentSignInFakeAgent.py --acp --state DIR --methods claude --page URL      (signing in from the phone)
+#       As Claude Code's adapter: "claude-ai-login" runs this script again with `--cli auth login --claudeai`, which prints
+#       URL. "good-code" signs in as you@example.test, "other-code" as other@example.test. `--cli auth status` prints what
+#       Claude Code's does (DIR/ends has the date, when there is one; nothing at all with DIR/mute).
+#
+#   AgentSignInFakeAgent.py --codex --state DIR --page URL
+#       `codex app-server`, as far as an account needs it. A sign-in with a one-time code is done as soon as DIR/typed is
+#       there; its words are the account's address.
+#
 #   AgentSignInFakeAgent.py --opencode serve --hostname 127.0.0.1 --port 0     (OPENCODE_SERVER_PASSWORD required)
 #       OpenCode's local server, as far as the sheet uses it: prints "server listening on http://127.0.0.1:PORT" and
 #       answers /api/integration (Basic auth "opencode:<password>", else 401). Providers: "fake-plan" (a "legacy" OAuth
@@ -27,12 +36,13 @@
 #       whose form has a required field with no default: left out), "keys-only" (key method only: left out), and
 #       "already" (signed in). Like the real one, the list is empty the first time and one short the second, and a
 #       required field counts only when its "when" holds. Requests go to $OPENCODE_FAKE_LOG when set. /api/credential answers 500 and is logged:
-#       the tests check it is never called.
+#       the tests check it is never called. "code-plan"'s page is $OPENCODE_FAKE_PAGE when set.
 import base64
 import json
 import os
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ARGS = sys.argv[1:]
@@ -67,7 +77,7 @@ def login():
     with open(os.path.join(STATE, "login.pid"), "w") as f:
         f.write(str(os.getpid()))
     print("Opening browser to sign in…", flush=True)
-    print("If the browser didn't open, visit: https://fake.example.test/oauth/authorize?client_id=fake&state=xyz.", flush=True)
+    print("If the browser didn't open, visit: %s." % arg("--page", "https://fake.example.test/oauth/authorize?client_id=fake&state=xyz"), flush=True)
     print("Enter code ABCD-1234 on that page.", flush=True)
     print("Paste code here if prompted > ", flush=True)
     line = sys.stdin.readline().strip()
@@ -75,12 +85,28 @@ def login():
         # As Claude Code does: says so and keeps waiting.
         print("That doesn't look like the full code.", file=sys.stderr, flush=True)
         line = sys.stdin.readline().strip()
-    if line == "good-code":
-        open(marker(), "w").close()
+    if line in ("good-code", "other-code"):
+        with open(marker(), "w") as f:
+            f.write("you@example.test" if line == "good-code" else "other@example.test")
         print("Login successful.", flush=True)
         sys.exit(0)
     print("That code didn't work.", file=sys.stderr, flush=True)
     sys.exit(1)
+
+
+def status():
+    if os.path.exists(os.path.join(STATE, "mute")):
+        sys.exit(1)
+    out = {"loggedIn": False}
+    if os.path.exists(marker()):
+        with open(marker()) as f:
+            out = {"loggedIn": True, "email": f.read(), "loginExpiresAt": None}
+        ends = os.path.join(STATE, "ends")
+        if os.path.exists(ends):
+            with open(ends) as f:
+                out["loginExpiresAt"] = f.read().strip()
+    print(json.dumps(out, indent=2), flush=True)
+    sys.exit(0 if out["loggedIn"] else 1)
 
 
 # MARK: ACP
@@ -101,6 +127,7 @@ def methods():
                      "type": "terminal", "args": ["--login"]},
         "meta": {"id": "meta-login", "name": "Fake Account", "description": "Use your Fake account (Pro plan)",
                  "_meta": {"terminal-auth": {"command": "/usr/bin/python3", "args": [me, "--login", "--state", STATE], "label": "Fake login"}}},
+        "claude": {"id": "claude-ai-login", "name": "Claude subscription", "type": "terminal", "args": ["--cli", "auth", "login", "--claudeai"]},
         "env": {"id": "fake-env", "name": "From the environment", "type": "env_var", "varName": "FAKE_TOKEN"},
     }
     return [table[w] for w in wanted if w in table]
@@ -150,6 +177,47 @@ def acp():
             send({"id": mid, "result": {}})
         elif mid is not None:
             send({"id": mid, "error": {"code": -32601, "message": "Method not found"}})
+
+
+# MARK: Codex
+
+def codex():
+    lock = threading.Lock()
+
+    def say(obj):
+        with lock:
+            sys.stdout.write(json.dumps(obj) + "\n")
+            sys.stdout.flush()
+
+    def wait_for_code():
+        typed = os.path.join(STATE, "typed")
+        while not os.path.exists(typed):
+            time.sleep(0.02)
+        with open(typed) as f, open(marker(), "w") as out:
+            out.write(f.read().strip())
+        say({"method": "account/login/completed", "params": {"loginId": "one", "success": True, "error": None}})
+
+    for raw in sys.stdin:
+        msg = json.loads(raw)
+        method, mid = msg.get("method"), msg.get("id")
+        if mid is None:
+            continue
+        note(method)
+        result = {}
+        if method == "account/read":
+            result = {"account": None, "requiresOpenaiAuth": True}
+            if os.path.exists(marker()):
+                with open(marker()) as f:
+                    result["account"] = {"type": "chatgpt", "email": f.read(), "planType": "plus"}
+        elif method == "account/login/start":
+            if (msg.get("params") or {}).get("type") != "chatgptDeviceCode":
+                say({"id": mid, "error": {"code": -32602, "message": "Only with a code here"}})
+                continue
+            result = {"type": "chatgptDeviceCode", "loginId": "one", "verificationUrl": arg("--page"), "userCode": "8F3C-2D91"}
+            threading.Thread(target=wait_for_code, daemon=True).start()
+        elif method == "account/logout" and os.path.exists(marker()):
+            os.remove(marker())
+        say({"id": mid, "result": result})
 
 
 # MARK: OpenCode
@@ -236,7 +304,7 @@ class Handler(BaseHTTPRequestHandler):
                     self.end_headers()
                     return
                 if integration == "code-plan":
-                    return self.reply(200, {"attemptID": attempt, "url": "https://fake.example.test/device",
+                    return self.reply(200, {"attemptID": attempt, "url": os.environ.get("OPENCODE_FAKE_PAGE", "https://fake.example.test/device"),
                                             "instructions": "Enter code WXYZ-9876 on the page", "mode": "code", "time": {}})
                 return self.reply(200, {"attemptID": attempt, "url": "https://fake.example.test/oauth?attempt=" + attempt,
                                         "instructions": "", "mode": "auto", "time": {}})
@@ -288,8 +356,12 @@ def opencode():
     server.serve_forever()
 
 
-if "--login" in ARGS:
+if "--cli" in ARGS and "status" in ARGS:
+    status()
+elif "--login" in ARGS or "--cli" in ARGS:
     login()
+elif "--codex" in ARGS:
+    codex()
 elif "--opencode" in ARGS:
     opencode()
 else:

@@ -2,8 +2,8 @@
 //  PhoneSiteSearch.swift
 //  AereBrowserKit
 //
-//  (iPhone browser) "yt sailing" searches YouTube. The words for it are the Mac's: those of its Settings when the phone syncs with one, or else the
-//  same five. The phone only reads them.
+//  (iPhone browser) "yt sailing" searches YouTube. The words for it are the same on all of the person's devices (`PhoneChoices`), and at first
+//  the Mac's own five.
 //
 
 import Foundation

@@ -225,9 +225,9 @@ final class SyncRulesUnitTests: AereUnitTestCase {
     }
 
     func testASignInInAKeywordsAddressStaysOnItsMac() {
-        XCTAssertEqual(SyncChoices.withoutSignIn("https://me:pw@wiki.example/?q=%s"), "https://wiki.example/?q=%s")
-        XCTAssertEqual(SyncChoices.withoutSignIn("https://wiki.example/@me?q=%s"), "https://wiki.example/@me?q=%s")
-        XCTAssertEqual(SyncChoices.withoutSignIn("https://wiki.example?to=a@b.example"), "https://wiki.example?to=a@b.example")
+        XCTAssertEqual(SiteSearchEngine.withoutSignIn("https://me:pw@wiki.example/?q=%s"), "https://wiki.example/?q=%s")
+        XCTAssertEqual(SiteSearchEngine.withoutSignIn("https://wiki.example/@me?q=%s"), "https://wiki.example/@me?q=%s")
+        XCTAssertEqual(SiteSearchEngine.withoutSignIn("https://wiki.example?to=a@b.example"), "https://wiki.example?to=a@b.example")
     }
 
     func testARecordOfANewerAereIsLeftAlone() throws {

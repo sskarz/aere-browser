@@ -77,6 +77,7 @@
         "INFOPLIST_KEY_CFBundleDisplayName": "Aere Browser",
         "INFOPLIST_KEY_LSApplicationCategoryType": "public.app-category.productivity",
         "INFOPLIST_KEY_NSCameraUsageDescription": "For sites you allow to use it.",
+        "INFOPLIST_KEY_NSFaceIDUsageDescription": "To show your private tabs again when you come back.",
         "INFOPLIST_KEY_NSLocalNetworkUsageDescription": "To open pages from devices on your own network, such as your router.",
         "INFOPLIST_KEY_NSLocationWhenInUseUsageDescription": "For sites you allow to know where you are.",
         "INFOPLIST_KEY_NSMicrophoneUsageDescription": "For sites you allow to use it, and for a video you record for one.",

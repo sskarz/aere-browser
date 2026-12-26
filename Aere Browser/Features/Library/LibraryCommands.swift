@@ -214,7 +214,7 @@ extension BrowserWindowController {
                 content.notes = live.notes.map { entry in
                     if let old = oldNotes[entry.id], old.title == entry.title, old.place == entry.place, old.spaceID == entry.spaceID { return old }
                     return entry
-                } + content.notes.filter { $0.place == .archived && !liveIDs.contains($0.id) }
+                } + content.notes.filter { ($0.place == .archived || $0.place == .elsewhere) && !liveIDs.contains($0.id) }
             }
             reloadLibrary(card, profileID: profileID)
         }
@@ -222,6 +222,12 @@ extension BrowserWindowController {
 
     /// A page was added to the Reading List, read or removed, here or in another window.
     func libraryReadingListDidChange() {
+        guard let card = libraryCard, !isIncognito else { return }
+        reloadLibrary(card, profileID: currentSpace.profileID)
+    }
+
+    /// (Sync) Notes came from another device, or went there.
+    func libraryNotesDidChange() {
         guard let card = libraryCard, !isIncognito else { return }
         reloadLibrary(card, profileID: currentSpace.profileID)
     }
@@ -306,15 +312,16 @@ extension BrowserWindowController {
             // Only notes the archive still holds: a stray `notes` row with no sidebar row and no archive row isn't listed.
             guard let record = archivedByID[summary.id], record.kind == "note" else { continue }
             let title = summary.title.isEmpty ? record.title : summary.title
-            content.notes.append(LibraryNoteEntry(id: summary.id, title: title, text: summary.text, place: .archived,
+            content.notes.append(LibraryNoteEntry(id: summary.id, title: title, text: summary.text, place: record.isFromSync ? .elsewhere : .archived,
                                                   spaceID: record.spaceID, spaceName: record.spaceID.flatMap { names[$0] } ?? "",
-                                                  updatedAt: record.archivedAt))
+                                                  updatedAt: record.isFromSync ? summary.updatedAt : record.archivedAt))
         }
         content.easels.sort { $0.updatedAt != $1.updatedAt ? $0.updatedAt > $1.updatedAt : $0.id.uuidString < $1.id.uuidString }
         content.notes.sort { $0.updatedAt != $1.updatedAt ? $0.updatedAt > $1.updatedAt : $0.id.uuidString < $1.id.uuidString }
         content.captures = captures.filter { !removed.contains($0.id) && !workspace.deletions.isPending($0.id) }.map(LibraryCaptureEntry.init(record:))
         // History's "Tabs you put away": everything the archive holds (tabs, Sketchbooks, Notes), newest first.
-        content.archived = archived.filter { !removed.contains($0.id) }.sorted { $0.archivedAt > $1.archivedAt }
+        // (Nobody put away what sync brought: it is under Notes.)
+        content.archived = archived.filter { !removed.contains($0.id) && !$0.isFromSync }.sorted { $0.archivedAt > $1.archivedAt }
             .map { record in
                 var record = record
                 if let name = titleCenter.name(of: record.id) { record.title = name }

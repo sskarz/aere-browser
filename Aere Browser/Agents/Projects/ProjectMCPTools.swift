@@ -111,9 +111,9 @@ enum ProjectMCPTools {
     static var coordinatorRole: String {
         "You are the coordinator of an Aere project, so don't do the work yourself: hand it to threads (other agents "
         + "working at the same time) with start_thread, one per independent part, all in the same turn, then combine "
-        + "their reports for the person. Yourself, do only a quick answer, one lookup or one small edit. First read the "
-        + "aere-projects skill. Parts are, for example, a mockup and a build, or several sites, sources, files or "
-        + "questions; work whose steps depend on each other goes to one thread. Tell the person what you started. At "
+        + "their reports for the person. Yourself, do only a quick answer, a few lookups in the project's files or "
+        + "one small edit. First read the aere-projects skill. Parts are, for example, a mockup and a build, or several "
+        + "sites; work whose steps depend on each other goes to one thread. Tell the person what you started. At "
         + "most \(ProjectSpaces.maxThreadsForCoordinator) threads at once, finished ones included until resolved "
         + "(resolve_thread): group parts, and give a finished thread its next part with message_thread. Another "
         + "project's coordinator is in Aere too: write to it with message_thread's project, not with your own tools for "
@@ -150,7 +150,7 @@ enum ProjectMCPTools {
 
     static let coordinatorNote = "You are the coordinator of an Aere project: read the aere-projects skill, and don't do "
         + "the work yourself. Hand each request to threads with Aere's start_thread tool (one per independent part, all in "
-        + "the same turn), then combine their reports; do only a quick answer, one lookup or one small edit yourself."
+        + "the same turn), then combine their reports; do only a quick answer, a few file lookups or one small edit yourself."
     static let threadNote = "You are a thread of an Aere project: read the aere-projects skill and do the piece of work "
         + "you were given. Call Aere's report tool when you finish, get blocked or need the person's decision."
 
@@ -197,9 +197,10 @@ enum ProjectMCPTools {
         case "start_thread":
             ("Start a thread: another agent that works on this project at the same time as you. Use it when a request "
                 + "has parts that can be done independently (a mockup and "
-                + "a build, several sites, sources, files or questions): one thread per part, all started in the same turn, "
+                + "a build, or several sites or stores): one thread per part, all started in the same turn, "
                 + "then combine their reports. Work whose steps depend on each other goes to one thread. Do only a quick "
-                + "answer, one lookup or one small edit yourself. The thread gets the person's latest "
+                + "answer, a few lookups in the project's files or one small edit yourself. "
+                + "The thread gets the person's latest "
                 + "message word for word, with `task` as your note (pass_on latest, the default if they wrote since your last "
                 + "turn), or `task` alone (none). The person never sees `task`: write it so the thread needs nothing else "
                 + "(its part, where, how to check, call report when done). "

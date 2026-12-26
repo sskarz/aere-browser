@@ -62,10 +62,13 @@ enum RemoteHostActions {
             guard case .live(let chat) = RemoteHostChats.find(key) else { return gone }
             return await RemoteHostOptions.pick(value, for: option, in: chat)
         case .edit(_, let chat, let edit): return await RemoteHostEdits.make(edit, in: chat)
+        case .artifactEdit(_, let project, let artifact, let edit): return isPhone ? await RemoteHostArtifacts.make(edit, of: artifact, in: project) : RemotePhoneLimits.onlyOnTheMac
         case .queue(_, let chat, let item, let text, let edit): return RemoteHostEdits.make(edit, of: item, saying: text, in: chat)
         case .alerts(_, let on, let account): return isPhone ? await RemoteHostAlerts.shared.set(on, for: device, account: account) : RemoteHostAlerts.notPossible
         case .changeNote(_, let change): return isPhone ? RemoteHostNotes.change(change) : RemotePhoneLimits.onlyOnTheMac
+        case .update(_, let ask): return isPhone ? await RemoteHostUpdates.shared.take(ask) : RemotePhoneLimits.onlyOnTheMac
         case .tryAlert: return await RemoteHostAlerts.shared.tryOut(on: device)
+        case .signIn(_, let run, let ask): return isPhone ? RemoteHostSignIns.shared.take(ask, run: run, from: device) : RemotePhoneLimits.onlyOnTheMac
         case .watch, .unwatch, .seen, .folders, .projectSettings, .media, .artifact, .file, .usage, .notes, .note, .port, .offersBrowser, .browseWaits, .browsed, .mutual, .forgetMe, .askAgain, .ping: return nil
         }
     }
@@ -130,6 +133,14 @@ enum RemoteHostActions {
         chat.goOnFromAfar(chat.takeUnsentFromAfar())
         let isQueued = chat.acceptsQueuedMessage
         return chat.takeFromAfar(message) ? nil : isQueued ? "Too many messages wait for this agent already." : cantTake
+    }
+
+    /// Agents are signed in again. What a device wrote and they couldn't start for goes now.
+    static func sendWhatWaited(for kinds: Set<AgentPaneAgentKind>) {
+        for chat in ProjectSpaces.allChats where kinds.contains(chat.choice.kind) && chat.waitsForSignIn {
+            if case .failed = chat.phase, let first = chat.unsentFromAfar.first { _ = ProjectSpaces.controller(of: chat)?.startAgain(chat, forRemote: first) }
+            else if chat.phase == .resting || chat.phase == .ready { chat.goOnFromAfar(chat.takeUnsentFromAfar()) }
+        }
     }
 
     static let noProject = "This project is archived, or was removed."

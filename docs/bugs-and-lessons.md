@@ -6923,3 +6923,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** It is hidden from the moment two fingers have travelled 3 pt until the panel has settled. A shaking two-finger click no longer nudges the panel either.
 - **Verification:** `testMiniplayerPointerHidesOnlyWhileTwoFingersMoveThePanel`.
 - **Lesson:** Hide the pointer for what the person does, not for where it is. `.mayBegin`, and `.began` with a point of travel, are not yet a move.
+
+### 2459. The Macs used from elsewhere never got an update (2026-12-26)
+- **Area:** Updates, Stay reachable
+- **Symptom:** None reported; found while working out updates from the phone. On a Mac with Stay reachable on and a device allowed, a downloaded update waited for good. After Later nothing could start it but a real quit, and after a page's Stay the card said "Updating Aere…" for the rest of the session.
+- **Root Cause:** Sparkle installs at a quit, and ⌘Q there only puts Aere away. `later()` threw away the only way to install, `retryTerminatingApplication` was ignored, and `willInstallUpdateOnQuit` returning true stops Sparkle from looking for anything newer.
+- **Files / Symbols:** `AereUpdateCenter.waitingOffer`, `quitWasRefused`, `QuietUpdate`, `OpensAtLogin`, `KeepWorking.comesUpAway`.
+- **Fix / Mitigation:** The update is kept until it is installed, and Aere restarts for it by itself when nobody would notice. After a restart of the Mac it opens at login.
+- **Verification:** `QuietUpdateUnitTests`, the quit case in `PageSafetyE2ETests`.
+- **Lesson:** A feature that keeps an app from quitting takes along everything that waits for a quit. Look for those when adding one.

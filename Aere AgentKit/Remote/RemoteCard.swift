@@ -75,6 +75,10 @@ nonisolated public struct RemoteCard: Decodable, Equatable, Sendable, Identifiab
         case plan([Step])
         case answered([Answered])
         case artifact(Artifact)
+        /// What the threads did while Aere was in the background there.
+        case away(AwaySummary)
+        /// The coordinator wrote to a thread (`text`), or sent the person's own message on (nil). `name`: "t3 · Fix the export".
+        case wrote(thread: UUID, name: String, text: String?)
         case other
     }
 
@@ -122,6 +126,9 @@ nonisolated public struct RemoteCard: Decodable, Equatable, Sendable, Identifiab
         case "plan": return .plan(try part("items"))
         case "answered": return .answered(try part("answers"))
         case "artifact": return .artifact(try part("_0"))
+        case "away": return .away(try part("_0"))
+        case "asked": return .wrote(thread: try part("thread"), name: try part("name"), text: try part("text"))
+        case "forwarded": return .wrote(thread: try part("thread"), name: try part("name"), text: nil)
         default: return .other
         }
     }

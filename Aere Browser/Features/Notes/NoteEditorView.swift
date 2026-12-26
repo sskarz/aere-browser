@@ -257,7 +257,13 @@ final class NoteEditorView: FlippedDrawnView, NSTextViewDelegate, NSTextFieldDel
     /// The note changed elsewhere (another window saved it): show the saved text unless this editor has unsaved edits.
     func reloadIfStale(_ document: NoteDocument) {
         guard !isDirty, document != lastSaved else { return }
+        let selection = textView.selectedRange(), isWriting = window?.firstResponder === textView
         load(document)
+        // Someone who was about to go on writing does so where they were.
+        if isWriting {
+            let length = (textView.string as NSString).length, start = min(selection.location, length)
+            textView.setSelectedRange(NSRange(location: start, length: min(selection.length, length - start)))
+        }
         updateToolbar()
     }
 

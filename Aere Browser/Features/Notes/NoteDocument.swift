@@ -176,7 +176,12 @@ nonisolated struct NoteDocument: Codable, Equatable, Sendable {
     /// A stored body larger than this isn't read (a damaged or hostile database row).
     static let maxStoredBytes = 16 * 1024 * 1024
 
-    func encoded() -> Data { (try? JSONEncoder().encode(self)) ?? Data() }
+    /// The same note always gives the same bytes: sync tells by them whether anything changed.
+    func encoded() -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return (try? encoder.encode(self)) ?? Data()
+    }
 
     static func decode(_ data: Data) -> NoteDocument? {
         guard !data.isEmpty, data.count <= maxStoredBytes else { return nil }

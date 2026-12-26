@@ -80,7 +80,26 @@ struct NotesRow: View {
         }
     }
 
-    private var hasProblem: Bool { link.unsavedNotes.contains { $0.problem != nil } }
+    private var hasProblem: Bool { link.unsavedNotes(of: nil).contains { $0.problem != nil } }
+}
+
+/// What one project's chats remember, over its settings.
+struct MemorySheet: View {
+    let link: PhoneLink
+    let project: UUID
+    @State private var pages: [NotesPage] = []
+    @State private var deleted = DeletedNote()
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack(path: $pages) {
+            NotesScreen(link: link, deleted: deleted, pages: $pages, project: project)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+                .navigationDestination(for: NotesPage.self) { page in
+                    if case .note(_, let draft, let by) = page { NoteScreen(link: link, deleted: deleted, draft: draft, by: by) }
+                }
+        }
+    }
 }
 
 /// A new note that is being written when the app goes: iOS may end it.
@@ -101,6 +120,8 @@ struct NotesScreen: View {
     let link: PhoneLink
     let deleted: DeletedNote
     @Binding var pages: [NotesPage]
+    /// Whose memory it is. Nil: of the chats outside projects.
+    var project: UUID?
     /// What the switch was just set to, until that Mac says so.
     @State private var wanted: Bool?
     @State private var problem: String?
@@ -108,25 +129,25 @@ struct NotesScreen: View {
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        let notes = link.shownNotes, isOn = wanted ?? notes?.isOn ?? true
+        let notes = link.shownNotes, isOn = project != nil || (wanted ?? notes?.isOn ?? true), groups = notes.map { self.groups(of: $0) }, unsaved = link.unsavedNotes(of: project)
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if let trouble = link.troubleText { TroubleView(link: link, text: trouble).padding(.bottom, 14) }
-                if let notes {
-                    Toggle(isOn: Binding { isOn } set: { remember($0) }) { Text("Remember across chats").bold() }.frame(minHeight: 50).disabled(!link.isOn)
+                if let groups {
+                    if project == nil { Toggle(isOn: Binding { isOn } set: { remember($0) }) { Text("Remember across chats").bold() }.frame(minHeight: 50).disabled(!link.isOn) }
                     VStack(alignment: .leading, spacing: 0) {
-                        ForEach(link.unsavedNotes) { unsaved($0) }
-                        let shown = shown(of: notes)
+                        ForEach(unsaved) { self.unsaved($0) }
+                        let shown = shown(of: groups, without: unsaved)
                         ForEach(shown) { group in
-                            if let name = group.name, notes.groups.count > 1 { Text(verbatim: name).font(.system(.subheadline, design: .rounded, weight: .heavy)).soft().padding(.top, 18).padding(.bottom, 4).accessibilityAddTraits(.isHeader) }
+                            if let name = group.name, groups.count > 1 { Text(verbatim: name).font(.system(.subheadline, design: .rounded, weight: .heavy)).soft().padding(.top, 18).padding(.bottom, 4).accessibilityAddTraits(.isHeader) }
                             ForEach(group.notes) { row($0, of: group.id) }
                         }
-                        if shown.isEmpty, link.unsavedNotes.isEmpty { Text("Nothing yet").soft().frame(maxWidth: .infinity, minHeight: 120).transition(.opacity) }
+                        if shown.isEmpty, unsaved.isEmpty { Text("Nothing yet").soft().frame(maxWidth: .infinity, minHeight: 120).transition(.opacity) }
                     }
                     .opacity(isOn ? 1 : 0.5)
                     .animation(.fade, value: isOn)
-                    .animation(Feel.quiet.moving(isCalm) ?? .fade, value: notes.groups)
-                    .animation(.fade, value: link.unsavedNotes)
+                    .animation(Feel.quiet.moving(isCalm) ?? .fade, value: groups)
+                    .animation(.fade, value: unsaved)
                 } else if link.troubleText == nil { LoopMark(side: 30).frame(maxWidth: .infinity, minHeight: 160).accessibilityLabel("Loading") }
             }
             .frame(maxWidth: 640)
@@ -136,9 +157,9 @@ struct NotesScreen: View {
         }
         .overlay(alignment: .bottom) { undo }
         .onPaper()
-        .navigationTitle("Notes")
+        .navigationTitle(project == nil ? "Notes" : "Memory")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .primaryAction) { if let groups = notes?.groups, let first = groups.first { new(in: groups, first) } } }
+        .toolbar { ToolbarItem(placement: .primaryAction) { if let groups, let first = groups.first { new(in: groups, first) } } }
         .task { await link.followNotes() }
         .onChange(of: notes?.isOn) { if notes?.isOn == wanted { wanted = nil } }
         // (Behind it, so that only the question's button is in ink.)
@@ -148,11 +169,13 @@ struct NotesScreen: View {
         }
     }
 
+    private func groups(of notes: RemoteNotes) -> [RemoteNotes.Group] { project.map { id in notes.projects?.filter { $0.id == id } ?? [] } ?? notes.groups }
+
     /// Without those that are on top, changed here.
-    private func shown(of notes: RemoteNotes) -> [RemoteNotes.Group] {
-        notes.groups.map { group in
+    private func shown(of groups: [RemoteNotes.Group], without unsaved: [PhoneNoteDraft]) -> [RemoteNotes.Group] {
+        groups.map { group in
             var group = group
-            group.notes.removeAll { note in link.unsavedNotes.contains { $0.owner == group.id && $0.file == note.file } }
+            group.notes.removeAll { note in unsaved.contains { $0.owner == group.id && $0.file == note.file } }
             return group
         }.filter { !$0.notes.isEmpty }
     }
@@ -385,7 +408,7 @@ struct NoteScreen: View {
             mine = draft
             theirs = text
             draft.text = text
-            if let there = link.shownNotes?.groups.first(where: { $0.id == draft.owner })?.notes.first(where: { $0.file == file }) { draft.name = there.name }
+            if let notes = link.shownNotes, let there = (notes.groups + (notes.projects ?? [])).first(where: { $0.id == draft.owner })?.notes.first(where: { $0.file == file }) { draft.name = there.name }
             why = start.problem
         case .gone: (theirs, why) = (nil, "It was deleted on \(link.name).")
         case .noAnswer: why = "\(link.name) isn\u{2019}t answering"

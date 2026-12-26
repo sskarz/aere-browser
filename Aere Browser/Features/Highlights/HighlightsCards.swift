@@ -20,6 +20,18 @@ import AppKit
 import Foundation
 import SwiftUI
 
+extension HighlightColor {
+    /// The same marker for Aere's own cards (swatches, Library dots).
+    @MainActor var swatch: AereTheme.Swatch {
+        switch self {
+        case .yellow: AereTheme.Swatch(light: 0xF5C400, dark: 0xD9AE00)
+        case .green: AereTheme.Swatch(light: 0x3FAE5A, dark: 0x4CC46A)
+        case .blue: AereTheme.Swatch(light: 0x3F86E0, dark: 0x5B9CF0)
+        case .pink: AereTheme.Swatch(light: 0xE0559A, dark: 0xF06AAE)
+        }
+    }
+}
+
 /// A round colour swatch: the marker colour in a hand-drawn ring, circled again when chosen.
 final class HighlightSwatchButton: ScribbleDrawnButton {
     let color: HighlightColor

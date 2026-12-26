@@ -54,7 +54,7 @@ struct StepsOfChat: View {
                     else { Circle().strokeBorder(Color.line, lineWidth: 2).frame(width: side * 0.8, height: side * 0.8) }
                 }
                 .frame(width: side, height: side)
-                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + side * 0.3 }
+                .alignmentGuide(.firstTextBaseline) { [side] in $0[VerticalAlignment.center] + side * 0.3 }
                 .transition(.opacity)
                 Text(verbatim: step.text).fontWeight(isNow ? .bold : .regular).foregroundStyle(isDone ? Color.inkSoft : .ink).frame(maxWidth: .infinity, alignment: .leading)
             }

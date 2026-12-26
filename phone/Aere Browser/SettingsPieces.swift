@@ -12,13 +12,22 @@ import SwiftUI
 
 /// A page of Settings that is not its first one.
 enum SettingsPlace: Hashable {
-    case history, websiteData, clearing
+    case history, websiteData, clearing, searchWords, flightPaths
+    /// Nil: a new one.
+    case searchWord(UUID?), flightPath(UUID?)
+    /// In the Library. (With the id it is going to have, where there is none yet.)
+    case note(UUID)
 
     var title: String {
         switch self {
         case .history: "History"
         case .websiteData: "Website Data"
         case .clearing: "Clear Data"
+        case .searchWords: "Site Searches"
+        case .flightPaths: "Flight Paths"
+        case .searchWord(let id): id == nil ? "New Site Search" : "Site Search"
+        case .flightPath(let id): id == nil ? "New Flight Path" : "Flight Path"
+        case .note: "Notes"
         }
     }
 
@@ -27,8 +36,16 @@ enum SettingsPlace: Hashable {
         case .history: HistoryList()
         case .websiteData: SiteDataList()
         case .clearing: ClearDataPage()
+        case .searchWords: SearchWordsPage()
+        case .flightPaths: FlightPathsPage()
+        case .searchWord(let id): SearchWordPage(id: id)
+        case .flightPath(let id): FlightPathPage(id: id)
+        case .note(let id): NotePage(id: id).id(id)
         }
     }
+
+    /// What is written has the picture's room too, unless the picture stands beside it.
+    fileprivate var needsRoom: Bool { if case .note = self { true } else { false } }
 }
 
 // MARK: - The sheet
@@ -40,6 +57,8 @@ struct SettingsSheet<Beside: View, Root: View>: View {
     @ViewBuilder var beside: Beside
     /// `isWide`: what is in `beside` is in sight already.
     @ViewBuilder var root: (_ isWide: Bool) -> Root
+    /// A page that was asked for from outside. It is nil again once it is there.
+    private let wanted: Binding<SettingsPlace?>
 
     @State private var show: SettingsShow
     @State private var path: [SettingsPlace] = []
@@ -47,18 +66,19 @@ struct SettingsSheet<Beside: View, Root: View>: View {
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
-    init(title: String, scene: SettingsScene, @ViewBuilder beside: () -> Beside, @ViewBuilder root: @escaping (_ isWide: Bool) -> Root) {
+    init(title: String, scene: SettingsScene, wanted: Binding<SettingsPlace?> = .constant(nil), @ViewBuilder beside: () -> Beside, @ViewBuilder root: @escaping (_ isWide: Bool) -> Root) {
         self.title = title
         self.scene = scene
         self.beside = beside()
         self.root = root
+        self.wanted = wanted
         _show = State(initialValue: SettingsShow(scene))
     }
 
     var body: some View {
         GeometryReader { screen in
             // (The keyboard takes from the height: the picture is what gives way.)
-            let isWide = screen.size.width >= 640, hasRoom = isWide || screen.size.height >= 480, layout = isWide ? AnyLayout(HStackLayout(alignment: .top, spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+            let isWide = screen.size.width >= 640, hasRoom = isWide || screen.size.height >= 480 && path.last?.needsRoom != true, layout = isWide ? AnyLayout(HStackLayout(alignment: .top, spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
             layout {
                 VStack(spacing: 0) {
                     heading
@@ -77,6 +97,12 @@ struct SettingsSheet<Beside: View, Root: View>: View {
             }
             // (Around both: on the picture alone, the page below it was in its new place at once as the keyboard went.)
             .animation(isCalm ? .fade : Feel.page.animation, value: hasRoom)
+        }
+        .onChange(of: wanted.wrappedValue, initial: true) { _, place in
+            guard let place else { return }
+            Keyboard.putAway()
+            path = [place]
+            wanted.wrappedValue = nil
         }
         .background(Color.paper.ignoresSafeArea())
         .background { SheetWidth().accessibilityHidden(true) }

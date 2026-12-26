@@ -49,12 +49,15 @@ final class RemoteHostConnection {
     private var saidCommands: [String: RemoteHostCommands.Source] = [:]
     /// What it asked about, for each chat it looks at.
     private var artifacts: [UUID: Set<UUID>] = [:]
+    /// What it was told that each project has.
+    private var saidArtifacts: [UUID: [RemoteArtifactItem]] = [:]
     /// Pictures and artifacts it asked for that are on their way.
     private var lookings = 0
     /// A phone asks for up to 14 at once, those pressed aside, and leaves some behind when it goes to another chat.
     static let maxLookings = 32
     /// And of usage, the same way.
     private var saidUsage: [String: RemoteUsage] = [:]
+    private var saidUpdate: RemoteUpdate?
     /// It asked for it, so it hears of every agent, also that there is nothing to say.
     private var askedForUsage: Date?
     /// It asks again every five minutes while somebody looks.
@@ -62,9 +65,15 @@ final class RemoteHostConnection {
     /// Its page of notes is open there, and what it was told of them.
     private var followsNotes = false
     private var saidNotes: RemoteNotes?
+    /// The project a phone asked last how it is set up, and what was said.
+    private var setup: (project: UUID, said: RemoteProjectSettings)?
     /// To go out with the next list.
     private var addresses: [String]?
     /// The sites of this Mac that are open there.
+    /// A site of this Mac is open there.
+    var showsSites: Bool { ports.count > 0 || siteOpenedAt.map { ProcessInfo.processInfo.systemUptime - $0 < 600 } ?? false }
+    /// Most pages close their connections once they are loaded.
+    private var siteOpenedAt: TimeInterval?
     private lazy var ports = RemoteHostPorts { [weak self] stream, message in self?.send(.port(stream: stream, message)) }
 
     init(host: RemoteHost, line: RemoteDirectLine? = nil, send: @escaping (Data) -> Void, close: @escaping () -> Void) {
@@ -120,7 +129,9 @@ final class RemoteHostConnection {
         }
     }
 
-    private func take(_ request: RemoteRequest) {
+    func take(_ request: RemoteRequest) {
+        // Done now, its answer could get lost with this Aere, and the next one would do it again.
+        if RemoteHostUpdates.shared.holds(request, from: self) { return }
         switch request {
         case .ping: send(.pong)
         case .mutual(let about):
@@ -143,6 +154,7 @@ final class RemoteHostConnection {
             guard isPhone, id.count <= 100 else { return }
             Task { @MainActor [weak self] in
                 let settings = await RemoteHostProjectSettings.look(at: project)
+                self?.setup = settings.map { (project, $0) }
                 self?.send(.projectSettings(id: id, settings))
             }
         case .media(let id, let key, let ask):
@@ -156,7 +168,7 @@ final class RemoteHostConnection {
             }
         case .artifact(let id, let key, let ask):
             guard isPhone, id.count <= 100 else { return }
-            guard watched.contains(key), lookings < Self.maxLookings else { return send(.artifact(id: id, RemoteArtifact(.later))) }
+            guard watched.contains(key) || RemoteHostArtifacts.isList(key), lookings < Self.maxLookings else { return send(.artifact(id: id, RemoteArtifact(.later))) }
             lookings += 1
             Task { @MainActor [weak self] in
                 let artifact = await RemoteHostArtifacts.answer(ask, in: key) {
@@ -202,6 +214,7 @@ final class RemoteHostConnection {
         case .port(let stream, let message):
             // A phone has no use for them (`projects` doesn't offer it).
             guard !isPhone, let device, let host, host.isStillAllowed(device) else { return }
+            if case .open = message { siteOpenedAt = ProcessInfo.processInfo.systemUptime }
             ports.hear(message, on: stream)
         case .offersBrowser(let offers):
             // The app on a phone has no browser for the agents here.
@@ -211,9 +224,20 @@ final class RemoteHostConnection {
         case .browseWaits, .browsed:
             guard !isPhone, let device else { return }
             RemoteHostBrowsers.shared.hear(request, from: device)
+        case .signIn(let id, _, _):
+            // Nor behind that one; in the order they came, for nothing here waits for the agent.
+            guard isPhone, id.count <= 100, let device, let host, host.isStillAllowed(device) else { return }
+            host.lastPressAt = ProcessInfo.processInfo.systemUptime
+            if let done = host.presses[device]?.answer(to: id) { return send(.done(id: id, problem: done)) }
+            Task { @MainActor [weak self] in
+                let problem = await RemoteHostActions.perform(request, device: device, isPhone: true)
+                host.presses[device, default: RemotePresses()].note(id, problem: problem)
+                self?.send(.done(id: id, problem: problem))
+            }
         case .stop:
             // Not behind a message that is still waking an agent.
             guard let id = request.pressID, id.count <= 100, let device, let host else { return }
+            host.lastPressAt = ProcessInfo.processInfo.systemUptime
             Task { @MainActor [weak self] in
                 // Sent again after a broken line: by now it could stop the next turn.
                 if let done = host.presses[device]?.answer(to: id) { self?.send(.done(id: id, problem: done)); return }
@@ -221,11 +245,20 @@ final class RemoteHostConnection {
                 host.presses[device, default: RemotePresses()].note(id, problem: problem)
                 self?.send(.done(id: id, problem: problem))
             }
+        case .update(let id, _):
+            // Nor behind that one, or it would wait for the very agent it is asked to stop.
+            guard isPhone, id.count <= 100, let device, let host, host.isStillAllowed(device) else { return }
+            if let done = host.presses[device]?.answer(to: id) { return send(.done(id: id, problem: done)) }
+            Task { @MainActor [weak self] in
+                let problem = await RemoteHostActions.perform(request, device: device, isPhone: true)
+                host.presses[device, default: RemotePresses()].note(id, problem: problem)
+                self?.send(.done(id: id, problem: problem))
+            }
         case .option(let id, let key, _, _):
             guard let device, let host else { return }
             // After what came before it: the chat may only be about to start.
             carryOut(request, id, after: [host.work[device], host.picks[key]]) { host.picks[key] = $0 }
-        case .send, .answer, .card, .move, .register, .project, .newChat, .edit, .queue, .alerts, .tryAlert, .changeNote:
+        case .send, .answer, .card, .move, .register, .project, .newChat, .edit, .queue, .alerts, .tryAlert, .changeNote, .artifactEdit:
             guard let id = request.pressID, let device, let host else { return }
             let pick: Task<Void, Never>? = if case .send(_, _, let chat?, _, _) = request { host.picks[chat] } else { nil }
             carryOut(request, id, after: [host.work[device], pick]) { host.work[device] = $0 }
@@ -238,6 +271,7 @@ final class RemoteHostConnection {
         // Outer nil: not done yet.
         if let done = host.presses[device]?.answer(to: id) { return send(.done(id: id, problem: done)) }
         let isPhone = isPhone
+        host.lastPressAt = ProcessInfo.processInfo.systemUptime
         keep(Task { @MainActor [weak self] in
             for one in earlier { await one?.value }
             guard host.isStillAllowed(device) else {
@@ -271,6 +305,8 @@ final class RemoteHostConnection {
         if isPhone {
             offerAlerts()
             sayWhereThisMacIs()
+            RemoteHostSignIns.shared.sayAgain(to: self)
+            RemoteHostSignIns.shared.look()
         }
         Task {
             await RemoteHostProjects.lookForAgents()
@@ -332,6 +368,13 @@ final class RemoteHostConnection {
     /// Nil: any of them.
     func artifactChanged(_ id: UUID?) {
         for one in Set(artifacts.values.joined()) where id == nil || one == id { send(.artifactChanged(one)) }
+        sayArtifacts()
+    }
+
+    private func sayArtifacts() {
+        guard isPhone, let now = RemoteHostArtifacts.lists() else { return }
+        for (project, items) in now where saidArtifacts[project] != items { send(.artifacts(project: project, items)) }
+        saidArtifacts = now
     }
 
     func startWatching(_ key: UUID) {
@@ -405,6 +448,13 @@ final class RemoteHostConnection {
         send(.usage(usage))
     }
 
+    /// Which Aere this is, and whether a newer one can go in.
+    func say(_ update: RemoteUpdate?) {
+        guard isPhone, device != nil, let update, update != saidUpdate else { return }
+        saidUpdate = update
+        send(.update(update))
+    }
+
     func sayNotes() {
         guard followsNotes, device != nil else { return }
         let now = RemoteHostNotes.all()
@@ -413,10 +463,22 @@ final class RemoteHostConnection {
         send(.notes(now))
     }
 
+    /// The phone shows it, until it asks about another one or none (`RemoteWire.noProject`).
+    private func saySetup() {
+        guard let setup, device != nil, RemoteHostChats.isOpen(setup.project), let project = AereProjects.project(setup.project) else { return }
+        let now = RemoteHostProjectSettings.settings(of: project)
+        guard now != setup.said else { return }
+        self.setup?.said = now
+        send(.projectSetup(project: setup.project, now))
+    }
+
     func show(_ projects: RemoteProjects) {
-        defer { sayOptionsOfNewChats(); sayLimits(); sayNotes() }
+        defer { sayOptionsOfNewChats(); sayLimits(); sayNotes(); sayArtifacts(); saySetup(); if isPhone { say(RemoteHostUpdates.shared.now()) } }
+        var projects = projects
+        // (Another Mac has no page for them.)
+        if !isPhone { projects.archived = nil }
         guard projects != lastProjects || addresses != nil else { return }
-        let hadChats = lastProjects?.chats, had = lastProjects?.projects.reduce(into: [UUID: String?]()) { $0[$1.id] = $1.icon } ?? [:]
+        let hadChats = lastProjects?.chats, hadArchived = lastProjects?.archived, had = lastProjects?.projects.reduce(into: [UUID: String?]()) { $0[$1.id] = $1.icon } ?? [:]
         lastProjects = projects
         guard isPhone else { return send(.projects(projects)) }
         // The list goes out with every change of a thread: a phone on the road gets each picture once.
@@ -428,6 +490,7 @@ final class RemoteHostConnection {
         // One that comes directly has to find this Mac again, also from elsewhere.
         if !isDirect { light.about = nil }
         for index in light.projects.indices where had[light.projects[index].id] == .some(light.projects[index].icon) { light.projects[index].icon = nil }
+        if light.archived == hadArchived { light.archived = nil }
         send(.projects(light))
     }
 }
