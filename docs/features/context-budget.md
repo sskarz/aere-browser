@@ -17,9 +17,9 @@ alone would, beyond Aere's tools themselves, and never breaks the harness's prom
 | Codex project chat's role note (`ProjectMCPTools.coordinatorNote` / `threadNote`) | every request of a Codex project chat, as its developer instructions, before the person's own | ≤ 320 characters (≈ 90 tokens); a coordinator's ≤ 600 while the person has "Answer your other projects" on (2026-12-24) | fixed per chat role and that switch; set when the thread starts or reopens |
 | Memory of chats outside projects | one `memory view /memories` call per chat (a tool result) | ≤ 25 KB index + the note list + ≤ 6 KB of short notes (≤ 1 KB each) | appended, never in a prompt |
 | Project memory index | one `memory view /memories` call per chat (a tool result) | ≤ 25 KB index + the note list | appended, never in a prompt |
-| Background memory tidy (its own hidden session) | about once a day per busy project, ≤ 15 minutes | only `memory`, `list_chats`, `search_chats` and a one-line role (no browser tools) | a session of its own: no other chat's cache is touched |
+| Background memory tidy (its own hidden session) | at most once a day per busy project, once a week while nobody saves to its memory (2026-12-26), ≤ 15 minutes | only `memory`, `list_chats`, `search_chats` and a one-line role (no browser tools) | a session of its own: no other chat's cache is touched |
 | `aere-projects` skill description | every session of that agent on the Mac, in Aere or not | ≤ 320 characters | changes only when Aere updates |
-| `aere-projects` skill body | only when the agent opens the skill | ≈ 1,500 tokens | the agent's own skill loading |
+| `aere-projects` skill, whole | once in every coordinator and thread (the role tells them to open it) | ≤ 7,500 characters (`ProjectSkill.maxCharacters`; 7,109 on 2026-12-26, ≈ 1,800 tokens. It had grown from 6.9 KB to 13.8 KB in ten days while this line still said ≈ 1,500 tokens and nothing checked it) | the agent's own skill loading |
 | Thread notes to the coordinator | one appended user turn per batch | six notes ≤ 800 tokens | appended at the end, never edits earlier text |
 | Messages between agents | appended user turns ("From thread t2 (an agent, not the person):") | the sender's words | appended |
 | Tool results (list_threads, read_thread …) | after the call, in the conversation | read_thread ≤ 12,000 characters | appended |
@@ -46,11 +46,15 @@ an agent's instructions. Switching it costs a Codex coordinator one uncached req
    notes are batched (20 s), wait for the coordinator to be idle, and wait while other threads still work (at most 2
    min; not for a thread that needs the person or failed). See [coordinator-inbox.md](coordinator-inbox.md).
 6. **Small results.** Tool results are short text, with long content behind a read call (`read_thread`, resources).
+7. **A thread is a whole agent.** Each one loads its harness's own prompt, Aere's tools and the skill before it does
+   anything, so it is for work that is worth that: changes to files, Aere's browser, more than a few minutes, another agent, or
+   something the person may want to open or steer. Several short read-only lookups go to the coordinator's own
+   subagents. `lookup-cost.mjs` (below) measures both ways.
 
 ## How it is checked
 
 - **Unit tier** (`ContextBudgetUnitTests`, runs with `tools/unit.sh`): sorted, repeatable wire bytes; one tool list per
-  connection; the token budgets above; the routing rule once per list; the skill description's length; a six-note
+  connection; the token budgets above; the routing rule once per list; the skill's length and its description's; a six-note
   batch; and the fixtures below match what the app sends (the test rewrites a stale fixture and fails once: review
   the diff and commit it).
 - **Live harness** (`node tools/context-budget/measure.mjs`, on the Mac mini, by hand or before a release that changes
@@ -64,6 +68,12 @@ an agent's instructions. Switching it costs a Codex coordinator one uncached req
 - Other harnesses: Codex reports cached input tokens per turn (`thread/tokenUsage/updated`) and could get the same run
   once it is installed on the Mac mini; Antigravity, OpenCode and Copilot report no cache usage over ACP, so they are
   covered by the byte-level checks only.
+
+- **Threads or subagents** (2026-12-26, on the Mac mini): `node tools/context-budget/role-probe.mjs lookups|sites|act`
+  checks what a coordinator does with three short lookups (no threads, right answers), four stores' websites (a thread
+  each) and a big feature (threads), on every agent. `node tools/context-budget/lookup-cost.mjs` runs the lookups for real,
+  as threads, as subagents and by the coordinator itself, and adds up every request (Claude Code and Codex only: the
+  others don't say what a subagent used).
 
 ## 2026-12-17: two browser tools
 

@@ -50,6 +50,7 @@ nonisolated enum AgentSkillVersions {
             "cb434120b2feeed32f6e681aec465a14efe4d6704097de957b23f58971d98c9b",  // Thread safety PR 1: own copy, shared folders, stash
             "a75b814e4b570738d4d2d4804d1a1f0cde9b45f289e6308e2b07349e9b026900",  // Coordinators write to other projects' coordinators
             "a36ac8cc6c69a842d4b67f3daf4999a4e48620e0632bc12b71fe822f39daf14a",  // Letting projects answer each other
+            "cde74e2803542d8faf258acc492256bb199100337693a9614451ed8ab579f4fe",  // Half as long; short lookups go to the agent's own subagents
         ],
         "aere-artifacts": [
             "2019799b6f84f69cdc51ccd4f207dcf46ad62050b971b97dbf12bf44bdb8146e",
