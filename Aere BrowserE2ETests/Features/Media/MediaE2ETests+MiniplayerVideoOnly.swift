@@ -285,9 +285,9 @@ extension MediaE2ETests {
         try send(0, 1, .began)
         try send(1, 0, .changed)
         try click(.rightMouseDown, .rightMouseUp)
+        XCTAssertEqual(panel.frame, still, "Before the fingers lift, which would send the panel back to its corner")
         try send(0, 0, .ended)
         XCTAssertEqual(cursor.hideCount, 0, "A two-finger click never hides the pointer")
-        XCTAssertEqual(panel.frame, still, "…or nudges the panel")
 
         // 3. Small steps add up to a move: the pointer goes, once, and travels with the panel.
         try send(0, 0, .began)

@@ -4053,7 +4053,7 @@ How it works now: `docs/features/m17-performance.md`.
   this app. When the miniplayer slid out from under the still, hidden pointer, the rest of the two-finger move went
   to whatever was there (another app, the desktop, the page) and the HUD's tracking area showed the pointer again, so
   the move stopped. Fix (Arc's behaviour): while the pointer is hidden over the panel and no button is held
-  (`MiniplayerCursorAutoHide.isInGestureMode`), every panel frame change carries the pointer to the same relative
+  (then `MiniplayerCursorAutoHide.isInGestureMode`; since #2458 `hidesCursor`), every panel frame change carries the pointer to the same relative
   place inside the card (`MiniplayerPanel.carryPointer`, `CGWarpMouseCursorPosition`). Call
   `CGAssociateMouseAndMouseCursorPosition(1)` after a warp, or the system freezes mouse input for ~0.25 s.
 - **#1081** A two-finger touch sends a scroll `.mayBegin` before anything else. Treating it as the start of a pan set

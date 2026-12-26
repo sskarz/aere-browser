@@ -94,19 +94,20 @@ enum MiniplayerCursorPolicy {
 
 @MainActor
 protocol MiniplayerCursorSink: AnyObject {
+    /// The panel is shown: it may set the cursor (arrow, resize, hidden) while another app is in front.
+    func allowInBackground()
     func hideCursor()
     func showCursor()
 }
 
 /// The app: the real cursor. `NSCursor.hide` only applies while the app is frontmost unless the connection may set
 /// the cursor in the background (the panel can be moved while another app is in front); that
-/// property is set once, guarded, the first time the panel hides the pointer. Untested on a real desktop.
+/// property is set once, guarded, the first time the panel is shown. Untested on a real desktop.
 @MainActor
 final class SystemCursorSink: MiniplayerCursorSink {
     private var allowedInBackground = false
 
     func hideCursor() {
-        allowBackgroundCursorChangesOnce()
         NSCursor.hide()
     }
 
@@ -114,7 +115,7 @@ final class SystemCursorSink: MiniplayerCursorSink {
         NSCursor.unhide()
     }
 
-    private func allowBackgroundCursorChangesOnce() {
+    func allowInBackground() {
         guard !allowedInBackground else { return }
         allowedInBackground = true
         typealias DefaultConnection = @convention(c) () -> Int32
@@ -135,6 +136,7 @@ final class RecordingCursorSink: MiniplayerCursorSink {
     private(set) var shows = 0
     var isHidden: Bool { hides > shows }
 
+    func allowInBackground() {}
     func hideCursor() { hides += 1 }
     func showCursor() { shows += 1 }
 }

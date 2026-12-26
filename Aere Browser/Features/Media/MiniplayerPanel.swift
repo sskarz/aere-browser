@@ -447,6 +447,7 @@ final class MiniplayerPanel: NSPanel {
     func detachWebView() -> WKWebView? {
         cancelSnapAnimation()
         isDragging = false
+        cursorAutoHide.show()
         cornerResize = nil
         unclampedPanOrigin = nil
         velocityBuffer.clear()
@@ -474,6 +475,7 @@ final class MiniplayerPanel: NSPanel {
         cancelSnapAnimation()
         isDragging = false
         cursorAutoHide.show()
+        MiniplayerCursorAutoHide.sink.allowInBackground()
         cornerResize = nil
         unclampedPanOrigin = nil
         velocityBuffer.clear()
@@ -606,7 +608,7 @@ final class MiniplayerPanel: NSPanel {
     }
 
     func handleScrollWheel(_ event: NSEvent) {
-        guard cornerResize == nil else { return }
+        guard isVisible, cornerResize == nil else { return }
         if event.momentumPhase.isEmpty {
             noteGestureContact()
         }
@@ -643,6 +645,8 @@ final class MiniplayerPanel: NSPanel {
         } else if event.phase.contains(.began) || event.phase.contains(.changed) {
             if !isDragging {
                 beginPanSession()
+            } else if event.phase.contains(.began) {
+                heldTwoFingerTravel = .zero // the last gesture's end never came
             }
             if !isCancelled, screenDX != 0 || screenDY != 0 {
                 applyTwoFingerDelta(dx: screenDX, dy: screenDY, at: event.timestamp)
@@ -1707,7 +1711,10 @@ final class MiniplayerHUDView: FlippedView {
         isPointerInside = true
         cancelHideTimer()
         setHUDVisible(true)
-        if !wasInside { updateTrackingAreas() }
+        if !wasInside {
+            updateTrackingAreas()
+            if resizingCorner == nil { NSCursor.arrow.set() } // as in `mouseEntered`, which doesn't come now
+        }
     }
 
     override func mouseEntered(with event: NSEvent) {
