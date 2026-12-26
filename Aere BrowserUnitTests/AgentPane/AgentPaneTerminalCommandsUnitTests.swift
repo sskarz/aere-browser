@@ -183,8 +183,10 @@ extension AgentPaneUnitTests {
         try await ask(client, "/goal keep working")
         let worked = await waitUntil { log.text.hasSuffix("Working on the goal.") || log.text.contains("Working on the goal.") }
         XCTAssertTrue(worked, log.text)
-        let background = log.events.compactMap { if case .background(_, let inTurn) = $0 { inTurn } else { nil } }
-        XCTAssertEqual(background, [true, false], "\(log.events)")
+        // The turn's end comes after its text.
+        let background: () -> [Bool] = { log.events.compactMap { if case .background(_, let inTurn) = $0 { inTurn } else { nil } } }
+        _ = await waitUntil { background().count == 2 }
+        XCTAssertEqual(background(), [true, false], "\(log.events)")
         XCTAssertEqual(log.turnEnds.count, 9, "its own turn ends none of ours")
 
         try await ask(client, "/fork")

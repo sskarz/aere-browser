@@ -49,8 +49,8 @@ nonisolated private extension GeometryProxy {
         let frames = reservedRegions(kind: .occlusion).map(\.frame).filter { $0.minY < 4 }
         guard let first = frames.first else { return nil }
         let all = frames.reduce(first) { $0.union($1) }, isLeading = all.minX < 4
-        // In the middle, as on other iPhones: that is no corner.
-        guard isLeading || all.maxX > size.width - 4, all.width < size.width / 2 else { return nil }
+        // In the middle, as on other iPhones: that is no corner. Nor is the clock's whole row: while an iPhone turns, iOS still names it as it was upright, on a screen that is wide already.
+        guard isLeading || all.maxX > size.width - 4, max(all.width, all.height) < min(size.width, size.height) / 2 else { return nil }
         return ClockCorner(size: CGSize(width: isLeading ? all.maxX : size.width - all.minX, height: all.maxY), isLeading: isLeading)
     }
 

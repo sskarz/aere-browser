@@ -96,6 +96,8 @@ protocol AgentPaneLaunching: AnyObject {
     /// (PR agent commands) Whether a program of one of `kinds` (agents not found before) is on this Mac now: a cheap look
     /// at files on the login PATH, no shell. A default says no.
     func hasNewAgentPrograms(_ kinds: [AgentPaneAgentKind]) async -> Bool
+    /// The person has a program of their own for `kind`, which "Update" updates. A default says no.
+    func hasOwnProgram(_ kind: AgentPaneAgentKind) -> Bool
 }
 
 extension AgentPaneLaunching {
@@ -113,6 +115,7 @@ extension AgentPaneLaunching {
     /// (Agents redesign, PR 1) Settings ▸ AI Agents ▸ "Check again": the next `choices()` looks for the agents again.
     func forgetDetection() {}
     func hasNewAgentPrograms(_ kinds: [AgentPaneAgentKind]) async -> Bool { false }
+    func hasOwnProgram(_ kind: AgentPaneAgentKind) -> Bool { false }
 
     func signInRoute(_ kind: AgentPaneAgentKind) async -> AgentSignInRoute? { AgentPaneServices.testSignInRoute?(kind) }
 

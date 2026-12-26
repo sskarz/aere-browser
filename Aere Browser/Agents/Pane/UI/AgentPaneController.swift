@@ -531,6 +531,7 @@ final class AgentPaneController {
         }
         let pane = view ?? makeView()
         view = pane
+        shownProfileID = browser.currentSpace.profileID
         AgentPaneButton.noteOpened()
         startObserving()
         if !asDesk { openedBeside = (browser.currentSpaceID, DeskChat(chat: chat)) }
@@ -2160,6 +2161,9 @@ final class AgentPaneController {
     func projectContextChanged() {
         guard view != nil else { return }
         refreshWorkplace()
+        let profile = browser?.currentSpace.profileID, isOtherProfile = profile != shownProfileID
+        shownProfileID = profile
+        if isOtherProfile { refreshRecent() }
         // (Agents redesign PR 2) A new chat box started for another Space starts again for this one (a project's thread,
         // or an ordinary chat).
         if let chat, chat.isDisposableWhenEmpty, chat.projectSpaceID != currentProjectSpaceID {
@@ -2170,7 +2174,22 @@ final class AgentPaneController {
             } else {
                 restartNewChat()
             }
+        } else if isOtherProfile, let chat, chat.isNewChat, chat.projectSpaceID == nil, chat.profileID != profile {
+            // (2026-12-25) For another profile's too, as it was set: it would go on with that one's sign-ins and memory.
+            restartNewChatAsSet()
         }
+    }
+
+    /// The new chat box starts again with the model, mode and thinking picked in it, and takes the keyboard only if it had it.
+    private func restartNewChatAsSet() {
+        guard let chat else { return }
+        let picks = chat.shownPicks, mode = chat.modeOfFirstMessage
+        leavesKeyboard = !hasFocus
+        defer { leavesKeyboard = false }
+        restartNewChat()
+        guard let next = self.chat, next !== chat else { return }
+        next.carryPicks(picks)
+        if let mode { next.mustStart(in: mode) }
     }
 
     var workplacePickerIsChecking: Bool { nextWorkplace.folder != nil && nextFolderKind == nil }
@@ -3047,6 +3066,7 @@ final class AgentPaneController {
     }
 
     static let projectModelID = "aere.agentPane.option.projectModel"
+    static let updateForModelsID = "aere.agentPane.model.update"
 
     private func modelMenuItems() -> [AgentPaneMenuItem] {
         menuChoices = [:]
@@ -3056,6 +3076,12 @@ final class AgentPaneController {
             return [.heading("Model"), .note("\(name) lists its models once it has started. Until then it uses its default.")]
         }
         var items: [AgentPaneMenuItem] = [.heading(option.name.isEmpty ? "Model" : option.name)]
+        // A new model may need a newer version of the agent. On top: a long list hides its end.
+        if let chat, let note = Self.updateNote(chat) {
+            items.append(.note(note))
+        } else if let chat, AgentPaneServices.launcher?.hasOwnProgram(chat.choice.kind) == true {
+            items.append(AgentPaneMenuItem(kind: .action, id: Self.updateForModelsID, title: "Update \(chat.choice.displayName)"))
+        }
         var group: String?
         for (index, choice) in option.choices.enumerated() {
             if let g = choice.group, g != group { items.append(.heading(g)); group = g }
@@ -3074,6 +3100,28 @@ final class AgentPaneController {
                            : chat?.isCoordinator == true ? "Your pick is kept for this project's coordinator (Context ▸ Models)."
                            : "Only for this thread. The project's threads: Context ▸ Models."))
         return items
+    }
+
+    /// The agent's own updater, from the model menu. A new chat starts again with what it lists now; one that has begun keeps its agent.
+    private func updateAgentForModels() {
+        guard let chat, let update = AgentUpdates.start(chat.choice.kind, name: chat.choice.displayName) else { return }
+        reopenMenu("model")
+        Task { @MainActor [weak self, weak chat] in
+            do {
+                let line = try await update.value
+                chat?.agentUpdateNote = "\(line)\(line.last?.isPunctuation == true ? "" : ".") New chats use it."
+                // The thread pane shows chats of the page's, which alone starts them.
+                if let self, let chat, chat === self.chat, !self.isThreadPane, chat.isNewChat || chat.isNewCoordinatorBox {
+                    let showsMenu = self.openMenuName == "model"
+                    self.restartNewChatAsSet()
+                    if self.chat !== chat { self.chat?.agentUpdateNote = line }
+                    if showsMenu { self.reopenMenu("model") }
+                }
+            } catch {
+                chat?.appendAereNotice("Aere couldn't update \(chat?.choice.displayName ?? "the agent"). \(error.localizedDescription)")
+            }
+            if self?.openMenuName == "model" { self?.reopenMenu("model") }
+        }
     }
 
     // MARK: The agent chip (Agents redesign PR 2)
@@ -3541,6 +3589,14 @@ final class AgentPaneController {
 
     // MARK: Recent (Agents redesign PR 2)
 
+    /// The profile the pane was last on screen with.
+    private var shownProfileID: UUID?
+
+    /// The window's Space was deleted (another one shows), or belongs to another profile now.
+    func followProfile() {
+        if view != nil, browser?.currentSpace.profileID != shownProfileID { projectContextChanged() }
+    }
+
     /// (Managing things) A chat was renamed or deleted: the lists on screen follow.
     func chatListChanged() {
         refreshRecent()
@@ -3550,24 +3606,24 @@ final class AgentPaneController {
 
     /// "Recent" under the new chat box: this window's other chats with their state, then saved chats (this project's on
     /// its page) whose agent is ready, the one used last first; five at most (up to eight when more are open).
+    /// (2026-12-25) Outside projects only those of the window's profile, as in the sidebar: it named every profile's chats.
     private func refreshRecent() {
-        guard let pane = view else { return }
+        guard let pane = view, let profile = browser?.currentSpace.profileID else { return }
         var items: [AgentPaneRecentItem] = []
         let project = currentProjectSpaceID
         for open in chats.sorted(by: { $0.lastUsedAt > $1.lastUsedAt }) where open !== chat && open.projectSpaceID == project && !open.isNewChat {
+            guard project != nil || (open.profileID ?? profile) == profile else { continue }
             var state = status(of: open).line
             if open.hasUnseenFinish { state = "Ready to review ✓" }
             items.append(AgentPaneRecentItem(kind: open.choice.kind, title: chatName(of: open), state: state,
                                              target: .open(ObjectIdentifier(open))))
         }
         let rows = min(max(5, items.count), 8), ready = Set(readyChoices.map(\.kind))
-        let profile = chat?.profileID ?? browser?.currentSpace.profileID
         for saved in AgentPaneRecentChats.load() where saved.spaceID == project {
+            if items.count >= rows { break }
+            guard project != nil || saved.profileID == profile else { continue }
             // One whose agent isn't there has Aere's copy.
             guard ready.contains(saved.kind) || ChatCopies.has(saved.wireKey, profile: saved.profileID) else { continue }
-            // Another profile's (one from before says none).
-            if let its = saved.profileID, its != profile { continue }
-            if items.count >= rows { break }
             // (Review) `chatHolding`: a chat opened only to read has no agent session yet, but holds this one.
             if chatHolding(saved.sessionID) != nil || ProjectDeletion.isHidden(saved) { continue }
             items.append(AgentPaneRecentItem(kind: saved.kind, title: ProjectSpaces.recentTitle(saved), state: AgentPaneRecentItem.day(saved.savedAt),
@@ -3969,6 +4025,8 @@ final class AgentPaneController {
         case AgentInkwell.updateAgentID:
             pane.closeMenu()
             updateAgentForLimits()
+        case Self.updateForModelsID:
+            updateAgentForModels()
         case "aere.agentPane.add.files":
             pane.closeMenu()
             chooseFiles()

@@ -98,6 +98,15 @@ enum RemoteHostOptions {
         chat.close()
     }
 
+    /// Aere's copy of this agent is another version now, which may list other models: it is asked once more, so that they show in new chats,
+    /// projects and on phones before anybody opens one.
+    static func askAgain(_ kind: AgentPaneAgentKind) async {
+        guard asksInTests || !AereBuildIdentity.isTestProcess, !AgentPaneOptionsMemory.last(for: kind).isEmpty, let profile = RemoteHostProjects.profile,
+              let choice = await AgentPaneServices.launcher?.choices().first(where: { $0.kind == kind && $0.isAvailable }) else { return }
+        await ask(choice, profile: profile)
+        RemoteHost.shared.projectsChanged()
+    }
+
     /// In no window's list: nobody here sees it. It is ready when this returns, or won't be.
     static func startUnseen(_ choice: AgentPaneAgentChoice, profile: UUID) async -> AgentPaneChat {
         let chat = AgentPaneChat(choice: choice, model: choice.models.first)

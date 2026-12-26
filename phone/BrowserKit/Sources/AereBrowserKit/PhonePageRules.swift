@@ -119,6 +119,18 @@ public nonisolated enum PhonePageRules {
     public static func title(_ text: String?) -> String { PageText.singleLine(text ?? "") }
     public static func dialog(_ text: String) -> String { PageText.dialogMessage(text) }
 
+    /// Which way most of a text's letters run. (Not the first one's: an Arabic headline can begin with a name in Latin letters.)
+    public static func isRightToLeft(_ text: String) -> Bool {
+        var right = 0, left = 0
+        for letter in text.unicodeScalars.prefix(2000) where letter.properties.isAlphabetic {
+            switch letter.value {
+            case 0x0590...0x08FF, 0xFB1D...0xFDFF, 0xFE70...0xFEFF, 0x10800...0x10FFF, 0x1E800...0x1EFFF: right += 1
+            default: left += 1
+            }
+        }
+        return right > left
+    }
+
     public nonisolated struct Problem: Equatable, Sendable {
         public let title: String
         public let detail: String

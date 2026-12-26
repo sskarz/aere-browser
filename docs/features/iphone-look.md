@@ -24,9 +24,11 @@ Aere Browser and Aere Agents are drawn with the same pen (`phone/Shared/Ink.swif
 One stage (`BrowserStage`) has everything on it, and one number says how far the page is lifted. So a finger can stop anywhere between the page and the tabs.
 
 - **The Space's color fills the screen.** The page is a card on it that takes the height the tabs leave, and grows to the whole screen when it is opened. It is drawn at full size and only scaled: WebKit lays nothing out while it moves.
-- **One bar** (`StageBar`) is the address, the row of Spaces, the search and the menu, one after the other. Pulled up, it brings the tabs. A drawn `Grip` on the bar and on the lifted page's lower edge says that they can be pulled, and moves a little until it was done once.
+- **One bar** (`StageBar`) is the address, the row of Spaces, the search, the menu and what a Space looks like, one after the other. Pulled up, it brings the tabs. A drawn `Grip` on the bar and on the lifted page's lower edge says that they can be pulled, and moves a little until it was done once.
+  What a page alone needs takes its place too, and ends by itself with that page: a link over a pinned tab, hiding a part, asking about it.
 - **Every Space is a tile in its own color**, the one the person is in has an outline and its name. No button stands for "the next one" without saying so.
 - **Favorites are a tray** of one row above the thumb, not a grid.
+- **Two pages, or a page over a pinned tab, are cards** on the Space's color. A page keeps its card for as long as it is seen, so it slides and grows and is never drawn anew.
 - What stands on the Space's color is dark or light with the Space (`SpaceInk`), the page's own boxes with the phone (`phoneScheme`).
 - **iPhone Duo.** The page has the whole screen, without a clock ([the rules](iphone-browser.md)). Open, the tabs stand beside the page until the bar's first button puts them away.
   The page is as wide as its card in every frame of that: WebKit gets the new width once, at the start, a picture of the old page covers it until it is drawn, and both are scaled with the card (`WebRoom.keepPicture`, `AsWideAs`).
@@ -35,7 +37,7 @@ One stage (`BrowserStage`) has everything on it, and one number says how far the
 
 From a [playable mockup](https://claude.ai/artifact/Gj4sctq7Njt8X4WFn2eQvS) (2026-12-25). The pieces are in `SettingsPieces.swift`, for every page of it.
 
-- **One page of cards** (`SettingsCard`): Sync, Search, Privacy. The stamps have the colors these things have in the Mac's Settings.
+- **One page of cards** (`SettingsCard`): Sync, Search, Tabs, Privacy. The stamps have the colors these things have in the Mac's Settings.
 - **The picture on top** (`SettingsPicture`) acts out what was touched last, on or off as it is now. It plays once and stays as it ends, so nothing runs while nobody does anything; a tap plays it again.
   It is there instead of words below the rows. A new row brings its scene (`SettingsScene`), worked out from the time, on 340 by 140 points. It gives way to the keyboard and to the largest text.
 - **The heading and the picture stay** while pages change below them (`SettingsSheet`, `SettingsPlace`). On an open iPhone Duo they are a column of their own with Sync below.
@@ -55,6 +57,8 @@ From a [playable mockup](https://claude.ai/artifact/Gj4sctq7Njt8X4WFn2eQvS) (202
 - **Short questions are answered on their card** (`NeedsScreen`). Two or three choices with nothing more to say about them are buttons right there (`NeedCard.choices`). A press draws the tick once that Mac has it, then the card goes. `NeedDeck` keeps the card until then, whatever the Mac says meanwhile.
 - **Anything to allow is looked at first.** Look at It opens the question out of its card (`AskStage`), over whatever page is on screen. The rules of [what a phone may do](iphone-app.md#what-a-phone-may-do) are as before: the exact command, all of it on screen once, Face ID.
 - **Threads** (`ThreadsScreen`) stand in the Mac's groups, each with its branch and pull requests on a twig below it.
+- **Pressing and holding** (`HoldMenu.swift`) opens a card under the finger: on a thread or chat, in the lists and on the name over its page, Rename, Resolve or Close, and Delete; on a message or an answer, Copy and Share. Delete asks in the same card.
+  A name is typed over where it stands (`NameField`). A message has this menu instead of iOS's own for text; the page of a question keeps iOS's (`BlocksView.acts`). Code has a button of its own that copies it.
 - **Agents have their own logos** (`AgentMark`), from the same lines as the Mac's (`AgentBrandMark`).
 
 ## First runs

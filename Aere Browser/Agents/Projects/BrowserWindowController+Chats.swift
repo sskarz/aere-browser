@@ -191,13 +191,7 @@ extension BrowserWindowController {
         case .open(let key):
             ProjectSpaces.chat(key)?.rename(line)
         case .recent(let saved):
-            AgentPaneRecentChats.retitle(saved.sessionID, kind: saved.kind, to: line)
-            // (For Earlier chats, the agent's own list.)
-            AgentChatNames.set(line, of: saved.sessionID, kind: saved.kind)
-            // Opened meanwhile: its header follows.
-            for chat in ProjectSpaces.allChats where chat.choice.kind == saved.kind && chat.listedSessionID == saved.sessionID {
-                chat.rename(line)
-            }
+            AgentPaneRecentChats.rename(saved, to: line)
         }
         ProjectSpaces.changed()
         if hasAgentPaneController { agentPaneController.chatListChanged() }
@@ -212,10 +206,7 @@ extension BrowserWindowController {
             guard let chat = ProjectSpaces.chat(key), let owner = ProjectSpaces.controller(of: chat) else { return }
             AgentChatRemoval.close(chat, in: owner, from: self)
         case .recent(let saved):
-            AgentPaneClosedChats.add(saved.sessionID)
-            AgentPaneController.all.forEach { $0.forgetChatOnItsWay(saved.sessionID) }
-            noteClosedAgentChat(saved)
-            ProjectSpaces.changed()
+            AgentChatRemoval.close(saved, from: self)
         }
     }
 

@@ -76,16 +76,33 @@ struct IconPaper: ViewModifier {
 }
 
 extension BrowserModel {
-    private static let images = NSCache<NSUUID, UIImage>()
+    private static let images = NSCache<NSUUID, UIImage>(), menuImages = NSCache<UIImage, UIImage>()
 
     /// Of the profile the person is in: all that is listed is in it.
     func icon(for url: URL?) -> UIImage? {
-        guard let icon = browser.icons.icon(for: url, profile: sidebar.space.profile) else { return nil }
+        guard let icon = browser.icons.icon(for: url, profile: sidebar.keptSpace.profile) else { return nil }
         if let image = Self.images.object(forKey: icon.id as NSUUID) { return image }
         guard let image = UIImage(data: icon.png) else { return nil }
         Self.images.setObject(image, forKey: icon.id as NSUUID)
         return image
     }
 
-    func wantIcon(for url: URL?) { browser.icons.want(url, profile: sidebar.space.profile) }
+    /// For one of iOS's own menus, which takes a picture as large as it is.
+    func menuIcon(for url: URL?) -> Image {
+        guard let icon = icon(for: url) else { return Image(systemName: "globe") }
+        if let image = Self.menuImages.object(forKey: icon) { return Image(uiImage: image) }
+        let place = CGRect(x: 0, y: 0, width: 24, height: 24)
+        let image = UIGraphicsImageRenderer(size: place.size).image { _ in
+            UIBezierPath(roundedRect: place, cornerRadius: 5.3).addClip()
+            // (On light paper, like all of them: `IconPaper`.)
+            UIColor.white.setFill()
+            UIRectFill(place)
+            icon.draw(in: place.insetBy(dx: 2, dy: 2))
+        }.withRenderingMode(.alwaysOriginal)
+        Self.menuImages.setObject(image, forKey: icon)
+        return Image(uiImage: image)
+    }
+
+    /// (A private tab's site isn't asked: what it sends would be kept.)
+    func wantIcon(for url: URL?) { if !sidebar.isPrivate { browser.icons.want(url, profile: sidebar.space.profile) } }
 }

@@ -208,6 +208,24 @@ struct SidebarTests {
         #expect(await browser.rows(for: "payroll").count > 1)
     }
 
+    @Test func aSiteIsSearchedByItsWord() async throws {
+        let browser = browser(), found = url("https://www.youtube.com/results?search_query=cats%20%26%20dogs%3F")
+        let alone = await browser.rows(for: " YT ")
+        #expect(alone.map(\.kind) == [.search, .siteSearch], "Return still searches the web")
+        #expect(alone.last?.title == "Search YouTube" && alone.last?.detail == "yt" && alone.last?.page == url("https://www.youtube.com/"))
+        let rows = await browser.rows(for: "yt  cats & dogs?")
+        #expect(rows.map(\.kind) == [.inSite, .search] && rows.first?.action == .open(found) && rows.first?.title == "cats & dogs?")
+        #expect(await browser.rows(for: "ytx cats").map(\.kind) == [.search], "only a whole word")
+        #expect(await browser.rows(for: "cats yt").map(\.kind) == [.search])
+        #expect(browser.site(for: "nothing") == nil && browser.site(for: "") == nil)
+        let site = try #require(browser.site(for: "yt"))
+        #expect(browser.rows(for: "cats & dogs?", in: site).map(\.action).first == .open(found))
+        #expect(browser.rows(for: "hotels", in: site).last?.title == "yt hotels", "the web is still one row away")
+        #expect(browser.rows(for: "  ", in: site).isEmpty)
+        browser.change { $0.openPrivate() }
+        #expect(await browser.rows(for: "yt cats").map(\.kind) == [.inSite, .search])
+    }
+
     @Test func nothingTyped() async {
         let browser = browser()
         let first = browser.change { $0.open(url("https://a.example/"), title: "A", now: Date(timeIntervalSince1970: 1)) }
@@ -395,5 +413,15 @@ struct ReadingTests {
         #expect(PhonePageRules.isDark(red: 0.1, green: 0.1, blue: 0.12))
         #expect(!PhonePageRules.isDark(red: 1, green: 1, blue: 1))
         #expect(!PhonePageRules.isDark(red: 0.92, green: 0.58, blue: 0.46))
+    }
+
+    @Test func anArticleRunsTheWayMostOfItsLettersDo() {
+        #expect(PhonePageRules.isRightToLeft("حارس المنارة"))
+        #expect(PhonePageRules.isRightToLeft("שומר המגדלור"))
+        #expect(PhonePageRules.isRightToLeft("iPhone: كان حارس المنارة القديم ينزل إلى الماء كل صباح"))
+        #expect(!PhonePageRules.isRightToLeft("The word حارس means keeper"))
+        #expect(!PhonePageRules.isRightToLeft("灯台守"))
+        #expect(!PhonePageRules.isRightToLeft("2026"))
+        #expect(!PhonePageRules.isRightToLeft(""))
     }
 }

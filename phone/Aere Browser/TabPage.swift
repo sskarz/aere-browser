@@ -19,17 +19,25 @@ final class TabPage: NSObject {
     /// Whose cookies and sign-ins it uses.
     let website: UUID
     @ObservationIgnored let web: WKWebView
-    @ObservationIgnored private weak var model: BrowserModel?
+    @ObservationIgnored private(set) weak var model: BrowserModel?
     @ObservationIgnored var used = Date()
     /// The tab whose page opened this one.
     @ObservationIgnored var opener: UUID?
+    /// It lies over a pinned tab: pulled down it goes, so it isn't reloaded by that, and its bar stays.
+    @ObservationIgnored var isFold = false {
+        didSet {
+            web.scrollView.refreshControl = isFold ? nil : pull
+            stopReading()
+        }
+    }
+    @ObservationIgnored private let pull = UIRefreshControl()
 
     private(set) var url: URL?
     private(set) var progress = 0.0
     private(set) var isLoading = false
     private(set) var canGoBack = false
     private(set) var canGoForward = false
-    private(set) var problem: PhonePageRules.Problem?
+    private(set) var problem: PhonePageRules.Problem? { didSet { if problem != nil { putDown() } } }
     /// What is behind the page, in its own color.
     private(set) var ground = Ground(color: .card, isDark: false)
     /// The same behind a Duo's camera, in a corner of the page. Nil: a picture, or nobody knows yet.
@@ -44,8 +52,37 @@ final class TabPage: NSObject {
     private(set) var isReading = false
     /// iOS's box for Find in Page is there, also while its keyboard is away.
     private(set) var isFinding = false
+    /// What the person presses on it is hidden (`PageParts.swift`).
+    var isHiding = false
+    var justHidden: [PhonePart] = []
+    /// What it says is in the bar (`PageAsk.swift`).
+    var asking: PageAsk?
     /// What the page asks with a box of its own.
     private(set) var question: Question?
+    /// A video plays in it, or in iOS's small window.
+    private(set) var video: PhoneVideoScript.State?
+    /// What each of its frames said, by the name the script there gave itself.
+    @ObservationIgnored private var videos: [String: FrameVideo] = [:]
+    @ObservationIgnored private var isOver = false
+    /// The small window showed this tab, and since then the person didn't.
+    @ObservationIgnored private var cameBack = false
+
+    /// Its article, while the person reads that instead of the page.
+    private(set) var reader: ReaderContent?
+    /// There is one. (Asked when the page is there, and again with each menu.)
+    private(set) var hasArticle = false
+
+    let translation = PageTranslation()
+    /// In percent, the site's.
+    private(set) var textSize = 100
+
+    /// It plays, also in the small window, or has the camera or the microphone.
+    var isBusy: Bool {
+        get async {
+            if video == .small || model?.listener.tab == id || web.cameraCaptureState != .none || web.microphoneCaptureState != .none { return true }
+            return await web.requestMediaPlaybackState() == .playing
+        }
+    }
 
     struct Ground: Equatable {
         let color: Color
@@ -60,6 +97,11 @@ final class TabPage: NSObject {
             color = Color(.sRGB, red: red, green: green, blue: blue)
             isDark = PhonePageRules.isDark(red: red, green: green, blue: blue)
         }
+    }
+
+    private struct FrameVideo {
+        let state: PhoneVideoScript.State
+        let frame: WKFrameInfo
     }
 
     struct Question: Identifiable {
@@ -77,12 +119,13 @@ final class TabPage: NSObject {
     /// What it gets against ads and cookie banners.
     @ObservationIgnored private var blocking: PhonePageBlocking?
     @ObservationIgnored private var corner: PageCorner?
-    @ObservationIgnored private var width: CGFloat = 0
+    @ObservationIgnored private var size = CGSize.zero
     @ObservationIgnored private let band = UIView()
     /// Another page is on its way to the screen, and the old one is still to be seen for a moment: that keeps its place and its colors until the new one says its own.
     @ObservationIgnored private var isArriving = false
     @ObservationIgnored private var hasAsked = false
-    @ObservationIgnored private var isDocument = true
+    /// What comes instead of a page: a PDF, a picture. Nil: a page.
+    @ObservationIgnored private var fileKind: String?
     @ObservationIgnored private var watching: [NSKeyValueObservation] = []
     @ObservationIgnored private var reading = PhoneReading()
     /// Below the page's end with only the site's name there. The same while the whole bar is there: an end that moved with the bar would move the
@@ -112,12 +155,14 @@ final class TabPage: NSObject {
     /// When the person last answered whether another app may open.
     @ObservationIgnored private var answered = Date.distantPast
     /// How many pages were here.
-    @ObservationIgnored private var commits = 0
+    @ObservationIgnored private(set) var commits = 0
     /// A page is drawn, also when the next one didn't open.
     @ObservationIgnored private var isDrawn = false
     /// A button of the page can open another app too: then its script does, right after the person's press.
     @ObservationIgnored private let tap = UITapGestureRecognizer()
     @ObservationIgnored private var tapped = Date.distantPast
+    /// The press that is followed here at the moment. (For where a server sends it on to, WebKit says "a link was pressed" once more.)
+    @ObservationIgnored private var followed: Date?
     @ObservationIgnored private var committedHost: String?
     /// In the box for a name and password, until the site has it.
     @ObservationIgnored private var typed: (name: String, password: String)?
@@ -125,6 +170,7 @@ final class TabPage: NSObject {
     /// Plain http was tried for what was typed.
     @ObservationIgnored private var didTryPlain = false
 
+    static let agentName = "Version/\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion).0 Mobile/15E148 Safari/604.1"
     /// What sites get for a computer: Safari's on a Mac. (WebKit would add this app's own words to its desktop one, "Mobile" among them.)
     private static let desktopAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion).0 Safari/605.1.15"
 
@@ -134,23 +180,35 @@ final class TabPage: NSObject {
         self.model = model
         let configuration = given ?? WKWebViewConfiguration()
         if given == nil {
-            configuration.websiteDataStore = WKWebsiteDataStore(forIdentifier: website)
+            configuration.websiteDataStore = model.websiteData(for: website)
             // Sites that look for Safari's name give others an old page. It is WebKit, as Safari is.
-            configuration.applicationNameForUserAgent = "Version/\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion).0 Mobile/15E148 Safari/604.1"
+            configuration.applicationNameForUserAgent = Self.agentName
             configuration.allowsInlineMediaPlayback = true
             configuration.defaultWebpagePreferences.preferredHTTPSNavigationPolicy = .automaticFallbackToHTTP
         }
         // Its own, also in a window that a page opened: that one comes with its opener's.
         let scripts = WKUserContentController()
+        // (The first one: it keeps a wrong size from all the others.)
+        scripts.addUserScript(WKUserScript(source: PhoneSizeScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .corner))
         scripts.addUserScript(WKUserScript(source: PhoneCornerScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .corner))
         scripts.addUserScript(WKUserScript(source: PhonePlaceScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .corner))
         scripts.addUserScript(WKUserScript(source: PhoneIcons.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .corner))
+        #if DEBUG
+        if UserDefaults.standard.string(forKey: "smallvideo") == "made-up" { scripts.addUserScript(WKUserScript(source: Self.madeUpSmallVideo, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .corner)) }
+        #endif
+        scripts.addUserScript(WKUserScript(source: PhoneVideoScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .corner))
+        scripts.addUserScript(WKUserScript(source: PhoneParts.source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .corner))
+        scripts.addUserScript(WKUserScript(source: PageTranslation.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .corner))
         configuration.userContentController = scripts
         web = WKWebView(frame: .zero, configuration: configuration)
         super.init()
         scripts.addScriptMessageHandler(CornerMessages(page: self), contentWorld: .corner, name: PhoneCornerScript.name)
         scripts.add(IconMessages(page: self), contentWorld: .corner, name: PhoneIcons.name)
-        blocking = PhonePageBlocking(model.browser.blocking, controller: scripts) { [weak model] in model?.sidebar[id].flatMap { model?.sidebar.profile(of: $0) }?.id }
+        scripts.add(VideoMessages(page: self), contentWorld: .corner, name: PhoneVideoScript.name)
+        scripts.add(PageTranslation.Messages(translation), contentWorld: .corner, name: PageTranslation.name)
+        scripts.add(PartMessages(page: self), contentWorld: .corner, name: PhoneParts.messageName)
+        translation.page = self
+        blocking = PhonePageBlocking(model.browser.blocking, controller: scripts, more: { [weak self] url in self.flatMap { $0.partsScript(for: url) } }) { [weak model] in model?.sidebar[id].flatMap { model?.sidebar.profile(of: $0) }?.id }
         web.navigationDelegate = self
         web.uiDelegate = self
         web.allowsBackForwardNavigationGestures = true
@@ -159,7 +217,6 @@ final class TabPage: NSObject {
         #if DEBUG
         web.isInspectable = true
         #endif
-        let pull = UIRefreshControl()
         pull.addAction(UIAction { [weak self] _ in self?.reload() }, for: .valueChanged)
         web.scrollView.refreshControl = pull
         // (Above the page's beginning, and it goes up with the page.)
@@ -205,11 +262,18 @@ final class TabPage: NSObject {
         // The address of the page that is there, never of one that was only asked for (`web.url` says that one at once): a page could
         // otherwise show itself under an address that never answers.
         guard !isOnItsWay, let item = web.backForwardList.currentItem else { return }
+        let isElsewhere = url != item.url, isAnother = !PhonePageRules.isSamePage(url, item.url)
         url = item.url
+        // (A site can go from page to page without loading one. What is hidden on one of them only is another thing there.)
+        if isElsewhere {
+            if isAnother { stopAsking() }
+            writeParts()
+        }
         guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""), let model else { return }
         let title = web.title ?? ""
         model.browser.change { $0.moved(id, to: url, title: title, from: item.initialURL) }
-        guard let profile = model.sidebar[id].flatMap({ model.sidebar.profile(of: $0) })?.id else { return }
+        // (Private: written down nowhere.)
+        guard !model.sidebar.isPrivate(website: website), let profile = model.sidebar[id].flatMap({ model.sidebar.profile(of: $0) })?.id else { return }
         if visited != url, !isLoading {
             visited = url
             model.browser.store.visited(url, title: title, profile: profile)
@@ -220,7 +284,7 @@ final class TabPage: NSObject {
 
     /// `page`: the one that names them, which may not be there any more.
     fileprivate func heardIcons(_ icons: Any, of page: URL?) {
-        guard let model, let profile = model.sidebar[id].flatMap({ model.sidebar.profile(of: $0) })?.id else { return }
+        guard let model, !model.sidebar.isPrivate(website: website), let profile = model.sidebar[id].flatMap({ model.sidebar.profile(of: $0) })?.id else { return }
         model.browser.icons.said(icons, page: page, profile: profile)
     }
 
@@ -228,15 +292,16 @@ final class TabPage: NSObject {
 
     /// The page runs on behind what is in front of it, and what it pins to its edges stays clear of that. `least` and `most`: with the site's
     /// name only and with the whole bar, for pages that ask how high the screen is at least (`svh`) and at most (`lvh`).
-    func keepClear(_ insets: UIEdgeInsets, least: UIEdgeInsets, most: UIEdgeInsets) {
-        let scroll = web.scrollView
-        guard web.obscuredContentInsets != insets, web.bounds.width > most.left + most.right, web.bounds.height > most.top + most.bottom else { return }
+    /// `card`: how much more the questions about it take. The page goes on that much further, and isn't told of it: it would be laid out anew.
+    func keepClear(_ insets: UIEdgeInsets, least: UIEdgeInsets, most: UIEdgeInsets, card: CGFloat = 0) {
+        let scroll = web.scrollView, all = UIEdgeInsets(top: insets.top, left: insets.left, bottom: insets.bottom + card, right: insets.right)
+        guard web.obscuredContentInsets != insets || scroll.contentInset != all, web.bounds.width > most.left + most.right, web.bounds.height > most.top + most.bottom else { return }
         let old = scroll.contentInset, isAtTop = scroll.contentOffset.y <= -old.top || (scroll.contentOffset.y <= 2 && Date() < nudgedUntil), isAtSide = scroll.contentOffset.x <= -old.left
         let isAtEnd = scroll.contentOffset.y >= scroll.contentSize.height + old.bottom - scroll.bounds.height - 1
         belowEnd = least.bottom
         web.setMinimumViewportInset(least, maximumViewportInset: most)
         web.obscuredContentInsets = insets
-        scroll.contentInset = insets
+        scroll.contentInset = all
         scroll.verticalScrollIndicatorInsets = insets
         if isAtTop, old.top != insets.top {
             scroll.contentOffset.y = -insets.top
@@ -250,12 +315,15 @@ final class TabPage: NSObject {
             }
         }
         // The bar comes back over the last line: that goes up with it.
-        if isAtEnd, !isAtTop, insets.bottom > old.bottom { scroll.contentOffset.y += insets.bottom - old.bottom }
+        if isAtEnd, !isAtTop, all.bottom > old.bottom { scroll.contentOffset.y += all.bottom - old.bottom }
+        // The card has gone from under it.
+        let end = max(-all.top, scroll.contentSize.height + all.bottom - scroll.bounds.height)
+        if all.bottom < old.bottom - 60, scroll.contentOffset.y > end + 1, !scroll.isTracking { scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: end), animated: !UIAccessibility.isReduceMotionEnabled) }
         if isAtSide, old.left != insets.left { scroll.contentOffset.x = -insets.left }
     }
 
     /// What is behind the clock where that lies on the page.
-    func clockGround(inCorner: Bool) -> Ground { (inCorner && isCornerFree ? cornerGround : isAtTop ? topGround : nil) ?? ground }
+    func clockGround(inCorner: Bool) -> Ground { reader != nil ? Ground(color: .paper, isDark: web.traitCollection.userInterfaceStyle == .dark) : (inCorner && isCornerFree ? cornerGround : isAtTop ? topGround : nil) ?? ground }
 
     func stopReading() {
         reading.show()
@@ -274,8 +342,15 @@ final class TabPage: NSObject {
 
     /// Pages whose header couldn't make room, for as long as the app runs: they start below the corner at once.
     private static var crowded: [String: Ground?] = [:]
-    /// PDFs and pictures: no header, and no script to ask.
-    private static var files: Set<String> = []
+    /// PDFs and pictures, and which they are: no header, and no script to ask.
+    private static var files: [String: String] = [:]
+    /// Private pages were among them. (Of the others it is found out again.)
+    static func forgetPages() { (crowded, files) = ([:], [:]) }
+
+    /// Nil: a page. Otherwise what it is instead ("application/pdf").
+    var kindOfFile: String? { Self.files[pageName(of: web.backForwardList.currentItem?.url)] }
+    /// It has no words that could be read out, translated or made larger here.
+    var isFile: Bool { url != nil && kindOfFile != nil }
 
     private func pageName(of url: URL?) -> String { "\(url?.host() ?? "")\(url?.path() ?? "")" }
     private func crowdedName(of url: URL?) -> String { "\(Int(corner?.page ?? 0)) \(pageName(of: url))" }
@@ -284,9 +359,14 @@ final class TabPage: NSObject {
     func makeRoom(for new: PageCorner?) {
         var new = new
         new?.page = web.bounds.width
-        // The line that is read stays where it is.
-        if width > 0, web.bounds.width > 0, abs(width - web.bounds.width) >= 1 { web.callAsyncJavaScript("window.aerePlace?.turned()", in: nil, in: .corner) }
-        width = web.bounds.width
+        let old = size, now = web.bounds.size
+        size = now
+        if old.width > 0, now.width > 0, old != now {
+            // WebKit can tell a page a wrong size, and never the right one.
+            web.callAsyncJavaScript("window.aereSize?.watch()", in: nil, in: .corner)
+            // The line that is read stays where it is.
+            if abs(old.width - now.width) >= 1 { web.callAsyncJavaScript("window.aerePlace?.turned()", in: nil, in: .corner) }
+        }
         guard corner != new, web.bounds.width > 0 else { return }
         corner = new
         startCorner()
@@ -314,7 +394,7 @@ final class TabPage: NSObject {
     private var known: Ground?? {
         guard let corner else { return nil }
         let url = web.backForwardList.currentItem?.url
-        if Self.files.contains(pageName(of: url)) { return .some(nil) }
+        if Self.files[pageName(of: url)] != nil { return .some(nil) }
         if let found = Self.crowded[crowdedName(of: url)] { return .some(found) }
         return corner.isRow ? .some(nil) : nil
     }
@@ -370,11 +450,15 @@ final class TabPage: NSObject {
     }
 
     @objc private func swiped() {
-        guard edge.state == .ended, abs(edge.translation(in: web).x) > 60, let model, model.page === self else { return }
+        guard edge.state == .ended, abs(edge.translation(in: web).x) > 60, let model, model.isInFront(self) else { return }
+        model.touched(self)
         model.back()
     }
 
-    @objc private func pressed() { tapped = Date() }
+    @objc private func pressed() {
+        tapped = Date()
+        model?.touched(self)
+    }
 
     // MARK: Going
 
@@ -428,6 +512,7 @@ final class TabPage: NSObject {
     /// It is on screen again. iOS may have ended it meanwhile.
     func showAgain() {
         stopReading()
+        findText()
         guard hasCrashed else { return }
         hasCrashed = false
         reloadByItself()
@@ -436,6 +521,11 @@ final class TabPage: NSObject {
     /// The tab is closed or its page isn't kept.
     func end() {
         answer(nil)
+        stopAsking()
+        isOver = true
+        translation.reset()
+        if model?.listener.tab == id { model?.listener.stop() }
+        if video == .small { web.closeAllMediaPresentations {} }
         watching = []
         web.stopLoading()
         web.navigationDelegate = nil
@@ -443,10 +533,167 @@ final class TabPage: NSObject {
         web.removeFromSuperview()
     }
 
+    // MARK: The small video window
+
+    fileprivate func heardVideo(_ news: [String: Any], in frame: WKFrameInfo) {
+        guard !isOver, let id = news["id"] as? String else { return }
+        // (A page can't reach this script's world, but one with a thousand frames has a thousand of them.)
+        guard videos[id] != nil || videos.count < 50 else { return }
+        videos[id] = (news["state"] as? String).flatMap(PhoneVideoScript.State.init(rawValue:)).map { FrameVideo(state: $0, frame: frame) }
+        video = .most(videos.values.lazy.map { $0.state })
+        guard news["isBack"] as? Bool == true, let model, !model.onScreen.contains(self.id), model.sidebar[self.id] != nil else { return }
+        // iOS's button in the small window: back to where it plays. A page can end the window itself, and nothing says who did: so it can't bring itself back again and again.
+        guard !cameBack else { return model.say("The video is back in its tab", button: "Show") { [weak model, id = self.id] in model?.show(id) } }
+        model.sheet = nil
+        model.show(self.id)
+        cameBack = true
+    }
+
+    /// `isLeaving`: another tab comes on screen. iOS only takes a video out of a page that is in a window, so this one goes behind everything for a moment.
+    func shrinkVideo(isLeaving: Bool = false) {
+        guard let state = video, state != .small, !isLeaving || state == .heard else { return }
+        if isLeaving, let window = web.window {
+            Task { [weak self] in
+                // (Until then the other page fades in over it, `PageScreen`.)
+                try? await Task.sleep(for: .milliseconds(120))
+                guard let self, !isOver, model?.onScreen.contains(id) != true else { return }
+                window.insertSubview(web, at: 0)
+                // (It says so when it is asked for, before iOS has begun.)
+                for _ in 0..<20 where video != .small { try? await Task.sleep(for: .milliseconds(100)) }
+                // (iOS's own movement into the corner.)
+                try? await Task.sleep(for: .milliseconds(1500))
+                if web.superview === window { web.removeFromSuperview() }
+            }
+        }
+        guard let frame = videos.values.first(where: { $0.state == state })?.frame else { return }
+        // (WebKit takes what an app runs in a page as the person's own press, which this is.)
+        web.callAsyncJavaScript("window.aereVideo?.shrink()", in: frame, in: .corner)
+    }
+
+    #if DEBUG
+    /// The simulator has no small window: `-smallvideo made-up` says yes to all of it, and shows none. A page's own event "giveback" is iOS's button in it.
+    private static let madeUpSmallVideo = """
+        (() => {
+          const modes = new WeakMap(), all = HTMLVideoElement.prototype;
+          const turn = (video, mode) => setTimeout(() => { if ((modes.get(video) ?? "inline") === mode) return; modes.set(video, mode); video.dispatchEvent(new Event("webkitpresentationmodechanged")); }, 300);
+          Object.defineProperty(all, "webkitPresentationMode", { configurable: true, get() { return modes.get(this) ?? "inline"; } });
+          all.webkitSupportsPresentationMode = () => true;
+          all.webkitSetPresentationMode = function (mode) { turn(this, mode); };
+          document.addEventListener("giveback", () => { for (const video of document.querySelectorAll("video")) turn(video, "inline"); });
+        })();
+        """
+    #endif
+
+    fileprivate func forgetVideos() {
+        videos = [:]
+        video = nil
+    }
+
+    /// (Not only the frame that says it has a small one: gone and back at once, that isn't here yet.)
+    func growVideo() {
+        cameBack = false
+        for video in videos.values { web.callAsyncJavaScript("window.aereVideo?.grow()", in: video.frame, in: .corner) }
+    }
+
+    // MARK: What is done to a page
+
+    var isPrivate: Bool { model?.sidebar.isPrivate(website: website) == true }
+
+    func run(_ script: String, _ arguments: [String: Any] = [:]) async -> Any? { try? await web.callAsyncJavaScript(script, arguments: arguments, in: nil, contentWorld: .corner) }
+    func say(_ text: String) { if model?.isInFront(self) == true { model?.say(text) } }
+
+    func setText(_ size: Int) {
+        textSize = size
+        model?.textSizes.set(size, for: web.backForwardList.currentItem?.url, isPrivate: isPrivate)
+        writeText()
+    }
+
+    /// What the site has now. (Always written: a page that comes back with Back has the size it was left with.)
+    private func findText() {
+        textSize = model?.textSizes.of(web.backForwardList.currentItem?.url, isPrivate: isPrivate) ?? 100
+        writeText()
+    }
+
+    private func writeText() {
+        web.callAsyncJavaScript(Self.textScript, arguments: ["size": textSize], in: nil, in: .corner)
+    }
+
+    /// What is at `url`, as a file, with what the site knows of the person.
+    func fetch(_ url: URL) {
+        let request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad)
+        Task { [weak self] in
+            guard let self else { return }
+            let download = await web.startDownload(using: request)
+            model?.downloads.take(download, website: website, isPrivate: !web.configuration.websiteDataStore.isPersistent)
+        }
+    }
+
+    /// False: there is no room for it.
+    func keepFile(_ data: Data, named name: String) -> Bool {
+        guard let model, let id = model.downloads.files.add(data, named: "\(name).pdf", website: website, isPrivate: isPrivate), let file = model.downloads.files[id] else { return false }
+        model.arrived(file)
+        return true
+    }
+
+    // MARK: Reader
+
+    func lookForArticle() {
+        let commit = commits
+        Task { [weak self] in
+            guard let self, problem == nil else { return }
+            let has = await run(ReaderExtraction.availabilityScript) as? Bool == true
+            if commit == commits, has != hasArticle { hasArticle = has }
+        }
+    }
+
+    func article() async -> ReaderContent? {
+        guard let found = await run(ReaderExtraction.extractionScript) as? [String: Any], let content = ReaderContent(json: found), !content.blocks.isEmpty else { return nil }
+        return content
+    }
+
+    /// What the bar has for this page alone ends.
+    func putDown() {
+        stopHiding()
+        stopAsking()
+    }
+
+    func openReader() {
+        let commit = commits
+        Task { [weak self] in
+            guard let self else { return }
+            let content = await article()
+            guard commit == commits, problem == nil else { return }
+            guard let content else { return model?.say("Reader found no article here") ?? () }
+            stopReading()
+            // (What plays or is written there goes on, unseen: only the keyboard goes.)
+            web.endEditing(true)
+            putDown()
+            reader = content
+        }
+    }
+
+    func closeReader() {
+        guard reader != nil else { return }
+        reader = nil
+        stopReading()
+    }
+    /// Read down, the bar gives way here as over a page.
+    func readerMoved(to offset: CGFloat, end: CGFloat, isTouched: Bool) {
+        guard reader != nil else { return }
+        guard !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isSwitchControlRunning else { return stopReading() }
+        reading.moved(to: offset, end: end, isTouched: isTouched)
+        if isReading != reading.isReading { isReading = reading.isReading }
+    }
+    /// The page's words are others now.
+    func refreshReader() { if reader != nil { openReader() } }
+
     // MARK: Finding
 
     /// iOS's own box for it, above the keyboard.
     func find() {
+        putDown()
+        // It looks in the page.
+        closeReader()
         Task { [weak self] in
             // The menu it was asked for in goes first.
             try? await Task.sleep(for: .milliseconds(350))
@@ -474,7 +721,7 @@ final class TabPage: NSObject {
     // MARK: Questions
 
     /// One box at a time, and only for the page that is on screen: another one can't talk over it.
-    private var mayAsk: Bool { question == nil && !isSilenced && model?.page === self && model?.canAsk == true }
+    private var mayAsk: Bool { question == nil && !isSilenced && model?.isInFront(self) == true && model?.asked == nil && model?.canAsk == true }
 
     private func ask(_ kind: Question.Kind, title: String, text: String) async -> String? {
         guard mayAsk || model?.screen == .menu && model?.page === self && question == nil && !isSilenced, !isAboutToAsk else { return nil }
@@ -595,6 +842,16 @@ private final class IconMessages: NSObject, WKScriptMessageHandler {
     }
 }
 
+private final class VideoMessages: NSObject, WKScriptMessageHandler {
+    private weak var page: TabPage?
+    init(page: TabPage) { self.page = page }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let news = message.body as? [String: Any] else { return }
+        page?.heardVideo(news, in: message.frameInfo)
+    }
+}
+
 // MARK: - Reading
 
 extension TabPage: UIScrollViewDelegate {
@@ -619,11 +876,23 @@ extension TabPage: UIScrollViewDelegate {
         }
         let isUp = scroll.contentOffset.y < -scroll.contentInset.top / 2 + 1
         if isAtTop != isUp { isAtTop = isUp }
+        // (Under Reader the page may still move by itself.)
+        guard reader == nil else { return }
         // Who can't see the page finds the bar where it always is.
         guard !UIAccessibility.isVoiceOverRunning, !UIAccessibility.isSwitchControlRunning else { return stopReading() }
+        guard !isFold else { return }
         let inset = scroll.contentInset
         reading.moved(to: scroll.contentOffset.y + inset.top, end: scroll.contentSize.height + inset.top + belowEnd - scroll.bounds.height, isTouched: scroll.isTracking || scroll.isDecelerating)
         if isReading != reading.isReading { isReading = reading.isReading }
+    }
+}
+
+extension TabPage {
+    func scrollViewWillBeginDragging(_ scroll: UIScrollView) { model?.touched(self) }
+
+    /// Pulled down from its top, a page that lies over a pinned tab goes.
+    func scrollViewDidEndDragging(_ scroll: UIScrollView, willDecelerate: Bool) {
+        if isFold, scroll.contentOffset.y < -scroll.contentInset.top - 70 { model?.closeFold() }
     }
 }
 
@@ -646,9 +915,17 @@ extension TabPage: WKNavigationDelegate {
         switch PhonePageRules.answer(for: action.request.url, isTouched: isTouched(action)) {
         case .load:
             let request = action.request
+            if let url = request.url, action.targetFrame?.isMainFrame == true, request.httpMethod ?? "GET" == "GET", !isRestoring {
+                // (Pressed by the person: a page that goes somewhere by itself does that in its own tab.)
+                if action.navigationType == .linkActivated, isTouched(action), followed != tapped, model?.openFold(url, from: self) == true { return (.cancel, preferences) }
+                if isFold, model?.takesBack(url, from: self) == true { return (.cancel, preferences) }
+            }
             // (Only for another page: the one that is there keeps what it began with.)
             let isPage = action.targetFrame?.isMainFrame == true && (isRestoring || action.navigationType == .reload || !PhonePageRules.isWithinPage(to: request.url, from: web.backForwardList.currentItem?.url))
-            if isPage { web.customUserAgent = isDesktop ? Self.desktopAgent : nil }
+            if isPage {
+                web.customUserAgent = isDesktop ? Self.desktopAgent : nil
+                if action.navigationType == .linkActivated { followed = tapped }
+            }
             // What a form led to is only sent again when the person asks for it, never because the app started. (The Mac's lesson 312.)
             // One that the person sends off meanwhile, from the page that is still there, does go.
             if isRestoring, action.targetFrame?.isMainFrame == true, action.navigationType != .formSubmitted, action.navigationType == .formResubmitted || request.httpMethod?.uppercased() == "POST", let url = request.url {
@@ -705,7 +982,7 @@ extension TabPage: WKNavigationDelegate {
         let isFile = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")?.lowercased().hasPrefix("attachment") ?? false
         guard !isFile, response.canShowMIMEType else { return .download }
         // A PDF or a picture has no header, and no script runs in it.
-        if response.isForMainFrame { isDocument = ["text/html", "application/xhtml+xml"].contains(response.response.mimeType ?? "text/html") }
+        if response.isForMainFrame { fileKind = response.response.mimeType.flatMap { ["text/html", "application/xhtml+xml"].contains($0) ? nil : $0 } }
         return .allow
     }
 
@@ -735,23 +1012,35 @@ extension TabPage: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        followed = nil
         isOnItsWay = false
         isRestoring = false
         holdsTopUntil = .distantPast
         nudgedUntil = startsAtTop ? Date(timeIntervalSinceNow: 10) : .distantPast
         isDrawn = true
         commits += 1
+        (reader, hasArticle) = (nil, false)
+        translation.reset()
+        findText()
+        // (One that comes back with Back is as it was left, with the glass over it.)
+        (isHiding, justHidden) = (false, [])
+        stopAsking()
+        Task { _ = await run("window.aereParts?.stop()") }
+        writeParts()
+        model?.listener.moved(id, to: webView.backForwardList.currentItem?.url)
         // It was for the page before.
         if isFinding { web.findInteraction?.dismissFindNavigator() }
         failed = nil
         problem = nil
-        let isFile = !isDocument, name = pageName(of: web.backForwardList.currentItem?.url)
-        if isFile { Self.files.insert(name) } else { Self.files.remove(name) }
-        isDocument = true
+        let isFile = fileKind != nil, name = pageName(of: web.backForwardList.currentItem?.url)
+        Self.files[name] = fileKind
+        fileKind = nil
         isArriving = true
         hasAsked = false
         if isFile { arrive(isLate: true) }
         blocking?.arrived(at: web.url)
+        // (What a form led to: the page it is over is signed in by now.)
+        if isFold, let url = web.url { model?.cameBack(to: url, from: self) }
         // A box of the page that is gone.
         answer(nil)
         let host = web.backForwardList.currentItem?.url.host()
@@ -766,24 +1055,31 @@ extension TabPage: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         arriveSoon()
         refresh()
+        lookForArticle()
+        translation.look()
     }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
         arriveSoon()
         fail(error)
     }
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) { fail(error) }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        followed = nil
+        fail(error)
+    }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         answer(nil)
+        putDown()
         isDrawn = false
         // Once by itself. A page that ends again within a minute would go on doing so.
-        if model?.page === self, UIApplication.shared.applicationState == .active {
+        if model?.onScreen.contains(id) == true, UIApplication.shared.applicationState == .active {
             if Date().timeIntervalSince(lastCrash) > 60 { reloadByItself() } else {
                 failed = web.url ?? url
                 problem = .keepsStopping
             }
             lastCrash = Date()
         } else { hasCrashed = true }
+        forgetVideos()
     }
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { becameFile(download) }
@@ -794,7 +1090,8 @@ extension TabPage {
     private func becameFile(_ download: WKDownload) {
         isOnItsWay = false
         settle()
-        model?.downloads.take(download)
+        // (The Space may be gone already.)
+        model?.downloads.take(download, website: website, isPrivate: !web.configuration.websiteDataStore.isPersistent)
         refresh()
         guard web.backForwardList.currentItem == nil else { return }
         // A window or tab that was opened only for the file has nothing to show, and would get the file again at the next start.
@@ -819,8 +1116,7 @@ extension TabPage: WKUIDelegate {
         // Only a window a page opened may be closed by a page.
         guard let opener else { return }
         if model?.page === self, model?.sidebar[opener] != nil { model?.show(opener) }
-        model?.close(id)
-        model?.dismissNote()
+        model?.closeEmpty(id)
     }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async {

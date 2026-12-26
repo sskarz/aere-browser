@@ -11,12 +11,13 @@ Real iCloud, a real iPhone and a real iPhone Duo are untried.
 
 | Screen | What |
 |---|---|
-| A page (`PageScreen`) | The page on the whole screen, behind the clock and behind one bar: the tabs (the site's icon), the address, and "…" with Back, Forward, Reload, Find in Page (iOS's own box, in the bar's place), Pin, Share, and under More the site's own switches for ads and cookie banners. Reading down leaves only the site's name, turning around brings the bar back. Pulling the bar up lifts the page off its Space |
-| Spaces and tabs (`BrowserStage`, `SpaceLists`) | The Space's color fills the screen, with the page as a card at the top and below it pinned tabs with their folders and Today, which can have folders too. Above the thumb a tray of Favorites, then the bar: the Spaces as tiles in their colors, the gear, New Tab. A swipe goes to the next Space |
+| A page (`PageScreen`) | The page on the whole screen, behind the clock and behind one bar: the tabs (the site's icon), the address, and "…" with Back, Forward, Reload, Find in Page (iOS's own box, in the bar's place), Reader, Listen to Page, Translate, the text's size, Pin, Share, and in "More" Save as PDF, Print and the site's own switches for ads and cookie banners. Reading down leaves only the site's name, turning around brings the bar back. Pulling the bar up lifts the page off its Space |
+| Spaces and tabs (`BrowserStage`, `SpaceLists`) | The Space's color fills the screen, with the page as a card at the top and below it pinned tabs with their folders and Today, which can have folders too. Above the thumb a tray of Favorites, then the bar: the Spaces as tiles in their colors, the gear, New Tab (held: private tabs, and those that were closed). A swipe goes to the next Space. A row that is held and moved goes to another place |
+| A Space (`SpaceFace`) | The bar grows: its name, eight colors, eight icons, and the whole phone shows at once what is chosen. New Space is in the gear's menu, Edit and Delete in the menu of its tile |
 | New feed folder (`FeedScreen`) | The address of a feed or of a GitHub repository. The page that is open offers its own |
 | Search (`SearchFace`) | The bar grows: the rows of the Mac's Command Bar, the best one right above the field and the keyboard |
 | The first run (`BrowserFirstRunView`), and later `JoinScreen` | The Spaces in the person's iCloud, before anything changes, or a color and some sites for who has none ([more](iphone-first-run.md)). `JoinScreen` comes by itself once, when a Mac puts some there later |
-| Settings (`BrowserSettings`) | Sync, search engine, suggestions, History, ads and cookie banners, what sites keep here, clearing it for a time. A picture on top acts out what was touched last ([more](iphone-look.md#settings)) |
+| Settings (`BrowserSettings`) | Sync, search engine, suggestions, when old tabs are put away, the small video window, History, ads and cookie banners, what sites keep here, clearing it for a time. A picture on top acts out what was touched last ([more](iphone-look.md#settings)) |
 
 On an open iPhone Duo, and on a large iPhone on its side, the tabs stand beside the page ([the rules](iphone-app.md#iphone-duo)). How it looks and moves: [iphone-look.md](iphone-look.md).
 
@@ -26,8 +27,8 @@ a day. What is new goes into "…" or the Space's menu first, not into the bar.
 **Three kinds of folders, as on the Mac:** in Pinned, which syncs; in Today, which holds tabs that are open and goes with its last one (made by hand, or by Sort Tabs);
 and a feed folder, which fills itself with what a site or a repository has new.
 
-Not there yet: private GitHub repositories and "waits for my review" (they need a token, which only the Mac keeps), making or changing a Space, dragging tabs into another order,
-"Put it back" for a Space that a Mac deleted, private tabs, filter lists of one's own, closing old tabs by itself, extensions, an iPad layout.
+Not there yet: private GitHub repositories and "waits for my review" (they need a token, which only the Mac keeps), other sign-ins (a profile) for a new Space,
+"Put it back" for a Space that a Mac deleted, filter lists of one's own, extensions, an iPad layout.
 How it gets onto a real iPhone: [TestFlight](iphone-app.md#testflight).
 Being the iPhone's default browser and using passkeys need Apple's web browser entitlement, which has to be asked for.
 
@@ -38,6 +39,27 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
 - **Something lost on the phone is never a deletion on a Mac.** The sidebar and sync's records are written together, in one transaction
   (`PhoneStore.keep`). If either can't be read, both are forgotten on the disk too, and the phone joins again.
 - **Today, History and sign-ins stay on the phone.** What a Mac deletes while it is open here goes on in Today.
+- **Old tabs put themselves away** (`PhoneClosed`), by the Mac's rule and with its choices (`TodayArchiveAfter`; 12 hours, or what Settings ▸ Tabs says): tabs in Today
+  that weren't used for so long, never the one on screen, one that plays, or one that has the camera or the microphone. A shorter time counts from when it was chosen. They and the ones the person closed
+  can be had back for 30 days, by holding +. The list is a part of the sidebar's value, so a tab is always in one of the two; it isn't synced, and goes with History.
+- **A video goes on in iOS's small window** (`PhoneVideoScript`, in every frame) when the person goes to another tab, if it can be heard, and comes back into its page with the tab. Settings ▸ Tabs
+  turns that off; "…" ▸ Small Video Window does it by hand. When the person leaves the *app*, iOS does it by itself only for a video that fills the screen or is in the small window already: for one inside a page
+  Apple has no API ([its answer](https://developer.apple.com/forums/thread/849984)), and a request made while the app goes away is refused. That needs the background mode `audio`, which also lets a page's `<audio>` go on. A player inside a shadow root isn't found.
+- **Reader and Listen to Page are the Mac's** ([how](reading-2026-12-10.md)): the script that finds the article (`ReaderPage`), the plan and the voices (`ListenPlan`, `ListenSpeech`), by link in `phone/Aere Browser/Mac/`.
+  Reader (`ReaderScreen`) lies over the page and is offered only where there is an article; Back closes it first. The bar gives way to reading there as on the page. What is read aloud (`PageListener`) goes on in another tab and with the phone locked, with
+  iOS's own controls there; its row stands over the address or the Spaces meanwhile. It ends with its tab or when another document is loaded there (a site that only changes its address is still the same one, as on the Mac). A call pauses it, and so do headphones that are taken out. A private tab's title isn't on the locked screen.
+- **Pages are translated in place, on the phone** (`PageTranslation`, [the Mac's rules](translation.md)): the same script, languages and sessions (`TranslationPageScript`, `AppleTranslation`), into the phone's first language. "…" offers it only when the page is in another one.
+  iOS asks before it loads a language. Not there: another target, and "Always translate".
+- **The size of the text is the site's** (`TextSizes`): WebKit's `-webkit-text-size-adjust`, so only the text grows and the page stays as wide as the screen (the Mac zooms the whole page). It counts in Reader too. It is kept by the site's name, so it goes when all of History or the website data is
+  cleared; what is chosen in a private tab is only in memory.
+- **A PDF of a page** (`savePDF`) arrives like a download.
+- **Private tabs are a Space that is never written down** (`PhonePrivate`): dark, with cookies that are only in memory, and gone with its last tab or with the app. The screens see it in the
+  sidebar; the disk, sync and the list of open tabs only get `PhoneSidebar.kept`, which doesn't have it. No History, no icons fetched, no switches for a site written down, no suggestions from the search engine, no Undo, and nothing there can be pinned.
+  In the app switcher a cover is over them. A file from there is shown once and then gone; the person keeps it with Share.
+- **Spaces are made, changed and deleted here too** (`PhoneSpaces`), and the Macs follow. A new one has the sign-ins of the Space the person is in and stands before the private tabs. The last one stays.
+  What is open in a deleted one goes on in another. A color or icon from a Mac that isn't among the phone's stays until another one is chosen.
+- **Dragging** (`PhoneSidebar.drop`, `dropPlace`): a tab goes between two others, into a folder, or over Today's heading, which pins or unpins it (with the same Undo as Unpin). Nothing moves before the finger lets go: a line, or an
+  outline around a folder, shows the place, and no place is shown where it can't go. A folder stays in its part of the Space, a feed folder keeps its own order. What travels can be read by this app only. VoiceOver has Move Up and Move Down.
 - **What is open on the Macs is a list under Today** (`PhoneOpenTabs`, `DeviceLists`), and what is open here is one there. A press opens the page here; no list
   opens or closes a tab anywhere. Search offers up to two of them. Settings ▸ Sync ▸ Open Tabs turns it off for this phone. The rules are [sync's](sync-design.md#open-tabs-2026-12-25).
 - **The same rules as the Mac, not similar ones.** What counts as an address, which row is first, what may go to a search engine, how two
@@ -75,6 +97,7 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
   each other than before. A new page keeps the old one's place and colors until its script has said something, because the old one is still to be seen then. WebKit has no word for such a corner (checked 2026-12-23), so this is a script, in a world of its own that the page can't reach.
 - **The line that is read stays where it is** when an iPhone Duo is folded or unfolded, an iPhone turned, or the tabs come beside the page (`PhonePlaceScript`). WebKit keeps the distance from the top, which is another part
   of a text that has fewer lines now. Until the person goes on, the script keeps the line it had first, so folding back finds the exact place.
+- **A page hears about the size it really has** (`PhoneSizeScript`). In an app's web view WebKit says `resize` too early, while the new width still goes with the old zoom, and nothing once it is right ([170595](https://bugs.webkit.org/show_bug.cgi?id=170595), [267545](https://bugs.webkit.org/show_bug.cgi?id=267545); Safari doesn't have this). A page made for computers, 980 wide, heard 667 when the tabs came and 1440 when they went (measured on the open iPhone Duo, iOS 27.3): old portals give their frames that size, and one of 1440 keeps the page that wide for good. The script keeps such a `resize` from the page, and any while the width still moves or two fingers zoom, waits until the size stands still, and says it then. Pages made for phones have no zoom to go wrong and hear WebKit's own at once. While a page is still loading WebKit keeps the old zoom, and one that measures itself then stays too wide whatever it hears: once it is there, its sides are cut off for some 33 ms, it hears its real size, and gets them back (`mend`, once for each page, only if its width changed that early).
 - **A site's icon** (`PhoneIcons`) is what the open page declares, or what its start page does when nobody has opened it here yet (asked over https, without cookies, only for tabs the person has). The Mac's own code picks,
   fetches and decodes it (`SiteIconCandidates`, `SiteIconFetch`). "www." and "m." are the same site, and one that names no large icon is asked for its `apple-touch-icon.png`. A site that only leads to a sign-in gets the icon of its family (its sign-in page under the same domain, or the domain itself; never one where strangers have their sites, such as github.io), and Google's apps get theirs from gstatic.com. Icons are kept for each profile and go when its website data or History is cleared; until one is there, and where a site has none, its letter stands there. A page can't send the app into the person's own network.
 - **On its side an iPhone keeps both ends free, the page only the one with the camera** (`WebRoom.withoutFreeEnd`).
@@ -102,7 +125,21 @@ Being the iPhone's default browser and using passkeys need Apple's web browser e
 - `PhoneSidebar` is a value: each change makes a new one, which is saved a second later and compared with sync's records two seconds later.
 - Six pages are kept ready, and with them the ones that opened them: a window to sign in with has to find its opener. Every other one keeps its place, how far
   it was scrolled and what is behind Back (`interactionState`), in files of their own (`Places`, in no backup: what was typed into forms is in there too), so also when iOS ends the app. Deleting History deletes these too. What a form led to is loaded again, never sent again.
-- A file that arrived stays in `Arrived` in the app's own folder until its sheet was closed. Files show one after the other, when nothing else is in front.
+- **A link to another site opens over a pinned tab** (`PhoneFold`, by [the Mac's rule](space-keys-archive-pinned-peek.md)), which stays where it was. The bar has × and "Open as a Tab"; pulled down, or with Back from its first page, it goes too.
+  It is a tab in Today from the start, which the list doesn't show until it is one (`BrowserModel.folds`): if the app ends meanwhile, it is simply there. One that was put away can be had back by holding +. A sign-in that began with the link and comes back to the pinned site ends in the pinned tab.
+- **Two pages beside each other** on an open iPhone Duo (`PhonePair`): a tab dragged onto the page, or "Open Beside" in its menu. The bar is over the page that was touched last. The line between them goes to 40, 50 or 60 percent, and closes one of them at the edge, as "One Page" in "…" does.
+  A pair belongs to its Space: another tab is shown alone, and either of the two brings both back. Closed, the phone shows the one the person was in. In a phone that is half open the bend is between them. Pairs are gone when the app ends, the tabs aren't.
+  Each page keeps its card (`PhoneCards`), so what stays slides and grows. `BrowserModel.page` is the page the bar is for; `onScreen` is all that can be seen, and only a page with nothing over it may ask something (`isInFront`).
+- **A site's own search** (`PhoneSiteSearch`): "yt" and a space puts the site into the search field, and what follows is searched there; ⌫ before the first letter takes it out again. "yt sailing", typed or pasted whole, has the site's search first and the web's below it. The words are the Mac's (`SiteSearchEngine`), read from what syncs and never written by the phone; without a Mac they are the same five. Turned off, sync leaves them.
+- **Hide a Part** ("…" › More › the site, `PhoneParts`): what is pressed on the page is crossed out in red and gone, until ✓. Undo brings the last one back, "Show Hidden Parts" all of those on the page.
+  A clear element over the page takes the finger, so the site hears nothing of it and still scrolls. What is hidden is the largest thing that looks like what was pressed: a box that lies over the page goes whole, and the page can be scrolled again. A part with a name of its own (an id, or a bar that stays in place) is hidden on all of the site's pages, any other only on that page.
+  Kept for each site on this phone only (Touch-ups don't sync), in a private tab until it closes, and forgotten with the website data. The rules are in the page before it is drawn (`PhonePageBlocking.prepare`).
+- **Ask About Page** ("…", `PageAsk`, `PhoneAsker`; only with Apple Intelligence, never in a private tab): the bar grows into a card with the page in three points and a field for a question. Apple's model on the phone reads it, with [the Mac's prompts and checks](m16-summarise-ask.md); of a long page four pieces for the points, and for a question those that match it.
+  An answer counts only with a sentence of the page behind it, else "The page doesn't say." Pressed, that sentence is underlined on the page (`PhoneQuoteScript`; the page itself isn't changed). Nothing is kept: another page, another tab or × ends it.
+- **Files** (`PhoneFiles`, `PageDownloads`, `DownloadsScreen`; "Downloads" in the gear menu) stay in `Arrived` in the app's own folder, in no backup, until the person deletes them. One that arrives opens by itself in iOS's viewer, once nothing else is in front; several at once only say so.
+  - **Pausing and going on** works as on the Mac (docs/features/download-pause-retry-2026-12-13.md): Aere asks for the rest itself (`Range`, `If-Range`), and what isn't all there is never under the file's name. What a form gave, or a page made itself, can't be asked for again.
+  - iOS stops them about half a minute after the app is left, and an offline phone stops them too: they go on by themselves, and stop trying after a few times without getting further until the person comes back to the app.
+  - **A private tab's file** is in no list and in the folder that iOS empties: shown once, and gone when it is put away.
 - Sync asks when the app comes to the front and every five minutes; a push only makes it sooner.
 
 ## Code
@@ -124,10 +161,14 @@ the few names stand for that aren't linked (the Mac's `AIService`, for one) is a
     xcodebuild -project "phone/Aere Browser.xcodeproj" -scheme "Aere Browser" -destination 'generic/platform=iOS Simulator' build
 
 Pictures of one screen without touching it (Debug builds), with a pretend iCloud and real pages: `xcrun simctl launch <device>
-com.sanskarthapa.Aere-Browser-iPhone -demo YES -page tabs`; also `page`, `work`, `search`, `settings`, `history`, `join`,
-`folders`, `sorted` (with a made-up answer; `-model YES` asks the real model, which the simulator borrows from the Mac), `feed`.
+com.sanskarthapa.Aere-Browser-iPhone -demo YES -page tabs`; also `page`, `fold`, `pair`, `work`, `search`, `settings`, `history`, `join`,
+`folders`, `sorted` and `ask` (with made-up answers; `-model YES` asks the real model for both, which the simulator borrows from the Mac), `feed`. `private`, `space`, `closed` and
+`many` (100 tabs with long names) are there too, and `-open <address>` opens a page. The simulator can neither translate nor show a small video window: `-translation made-up`
+and `-smallvideo made-up` stand in for iOS's.
 
 Sync without iCloud (Debug builds): `-sync-practice-cloud <folder>`, the same folder as a Dev Aere on the Mac with `--sync-practice-cloud=<folder>`, or a second
 simulator. Files with these names in it switch it while the app runs: `offline`, `signedout`, `full`; and from the next start on `account2`, another Apple Account with a copy of its own. A folder `rules` in it, made with the next command, takes the place of the ad rules everybody gets. What is practiced with has a folder of its own on the phone.
+
+A page whose parts get their size from a script, as old portals do: `tools/phone-pages/serve.py`, then `http://127.0.0.1:8737/sizes.html` in the simulator. It says "Fits" or "Wrong size" as its title, and the server prints every size it heard about.
 
 The ad rules by hand, checked by this Mac's WebKit (a few minutes): `swift run --package-path phone/FilterRules -c release FilterRules <folder>`.

@@ -37,7 +37,8 @@ A new page ends the job. Only "Always translate" starts the next one. A page tha
 
 ### The translator
 
-`PageTranslator` has two implementations:
+`PageTranslator` has two implementations. The sessions and the languages' names are in `AppleTranslation.swift`, which the [iPhone browser](iphone-browser.md) shares, as it does the page script.
+
 
 - `AppleTranslator`: `TranslationSession(installedSource:target:)`, one session per pair. A download needs SwiftUI's `.translationTask`, so a tiny hidden view is added to the window for it, for at most 10 minutes. If the download is refused, the card offers Open Language Settings.
 - `FakePageTranslator` in the test host and with `--ui-testing`. It can be told to be slow, fail, give wrong counts or empty answers. `--translation-target=<code>` sets the preferred language.

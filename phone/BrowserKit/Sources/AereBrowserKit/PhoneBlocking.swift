@@ -73,6 +73,11 @@ public final class PhoneBlocking {
     @ObservationIgnored private(set) var starter: WKContentRuleList?
     @ObservationIgnored private var asked: Asked?
     @ObservationIgnored private var sites = PhoneSites()
+    /// The profile of the private tabs.
+    @ObservationIgnored var hidden: UUID? {
+        // What was chosen there goes with them.
+        didSet { if hidden != oldValue { sites = sites.without(oldValue) } }
+    }
     @ObservationIgnored private var working: Task<Void, Never>?
     @ObservationIgnored private var hasMore = false
     /// What was kept is in use, or isn't there.
@@ -207,7 +212,7 @@ public final class PhoneBlocking {
     }
 
     private func keepSites() {
-        store.keepValue(PhoneSites.key, try? JSONEncoder().encode(sites))
+        store.keepValue(PhoneSites.key, try? JSONEncoder().encode(sites.without(hidden)))
         changed()
     }
 

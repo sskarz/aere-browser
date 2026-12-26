@@ -20,7 +20,7 @@ struct HistoryList: View {
     @State private var text = ""
     @State private var isClearing = false
 
-    private var profile: UUID { model.sidebar.space.profile }
+    private var profile: UUID { model.sidebar.keptSpace.profile }
 
     var body: some View {
         SettingsList(prompt: "Search History", text: $text, scene: .history) {
@@ -49,7 +49,7 @@ struct HistoryList: View {
                 } header: { Text(Self.name(of: day.day)).font(.small).soft().textCase(nil) }
             }
         } end: {
-            Button("Clear All") { isClearing = true }.buttonStyle(.ink).disabled(visits?.isEmpty != false)
+            Button("Clear All") { isClearing = true }.buttonStyle(.ink).disabled(visits?.isEmpty != false && model.sidebar.closed.isEmpty)
         }
         .overlay { if visits?.isEmpty == true { Text(text.isEmpty ? "Nothing yet" : "Nothing found").soft() } }
         .background {
@@ -68,7 +68,7 @@ struct HistoryList: View {
         }
     }
 
-    private static func name(of day: Date) -> String {
+    static func name(of day: Date) -> String {
         if Calendar.current.isDateInToday(day) { return "Today" }
         if Calendar.current.isDateInYesterday(day) { return "Yesterday" }
         return day.formatted(.dateTime.weekday(.wide).month(.wide).day())

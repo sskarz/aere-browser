@@ -214,10 +214,10 @@ struct SettingsPage<Content: View>: View {
     }
 }
 
-/// A page that is one long list, with a field to search it. Its rows can be swiped away (`onDelete`). `end` stays below them while nobody writes.
+/// A page that is one long list, with a field to search it where there is a `prompt`. Its rows can be swiped away (`onDelete`). `end` stays below them while nobody writes.
 /// `scene`: nil where the page plays its own, once it knows what is in it.
 struct SettingsList<Rows: View, End: View>: View {
-    let prompt: String
+    let prompt: String?
     @Binding var text: String
     var scene: SettingsScene?
     @ViewBuilder var rows: Rows
@@ -227,17 +227,7 @@ struct SettingsList<Rows: View, End: View>: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                PenMark(.search, side: 18).soft()
-                TextField(prompt, text: $text, prompt: Text(prompt).foregroundStyle(Color.inkSoft)).focused($isTyping).submitLabel(.search).autocorrectionDisabled().textInputAutocapitalization(.never)
-                if !text.isEmpty { Button { text = "" } label: { PenMark(.close, side: 15).soft().frame(width: 30, height: 44) }.buttonStyle(.press).accessibilityLabel("Clear Text").transition(.opacity) }
-            }
-            .padding(.horizontal, 14)
-            .frame(minHeight: 46)
-            .settingsPaper(corner: 15)
-            .padding(.horizontal, 18)
-            .padding(.top, 14)
-            .animation(.fade, value: text.isEmpty)
+            if let prompt { field(prompt) }
             List { rows.listRowBackground(Color.card).listRowSeparatorTint(Color.line) }
                 .listStyle(.insetGrouped)
                 .scrollContentBackground(.hidden)
@@ -248,10 +238,24 @@ struct SettingsList<Rows: View, End: View>: View {
         }
         .onAppear { if let scene { show.play(scene) } }
     }
+
+    private func field(_ prompt: String) -> some View {
+        HStack(spacing: 10) {
+            PenMark(.search, side: 18).soft()
+            TextField(prompt, text: $text, prompt: Text(prompt).foregroundStyle(Color.inkSoft)).focused($isTyping).submitLabel(.search).autocorrectionDisabled().textInputAutocapitalization(.never)
+            if !text.isEmpty { Button { text = "" } label: { PenMark(.close, side: 15).soft().frame(width: 30, height: 44) }.buttonStyle(.press).accessibilityLabel("Clear Text").transition(.opacity) }
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 46)
+        .settingsPaper(corner: 15)
+        .padding(.horizontal, 18)
+        .padding(.top, 14)
+        .animation(.fade, value: text.isEmpty)
+    }
 }
 
 extension SettingsList where End == EmptyView {
-    init(prompt: String, text: Binding<String>, scene: SettingsScene? = nil, @ViewBuilder rows: () -> Rows) { self.init(prompt: prompt, text: text, scene: scene, rows: rows) {} }
+    init(prompt: String? = nil, text: Binding<String> = .constant(""), scene: SettingsScene? = nil, @ViewBuilder rows: () -> Rows) { self.init(prompt: prompt, text: text, scene: scene, rows: rows) {} }
 }
 
 private extension View {
@@ -398,6 +402,53 @@ struct SettingsLink: View {
             .animation(.fade, value: value)
         }
         .buttonStyle(SettingsPress())
+    }
+}
+
+/// One of a few, in iOS's own menu. `scene`: what the picture shows for the chosen one.
+struct SettingsMenu: View {
+    struct Choice: Identifiable {
+        let id: String
+        let name: String
+    }
+
+    let icon: PenIcon?
+    let name: String
+    var stamp: SettingsStamp
+    let choices: [Choice]
+    @Binding var chosen: String
+    let scene: (String) -> SettingsScene
+    @Environment(SettingsShow.self) private var show
+
+    init(_ icon: PenIcon?, _ name: String, stamp: SettingsStamp = .browser, choices: [Choice], chosen: Binding<String>, scene: @escaping (String) -> SettingsScene) {
+        self.icon = icon
+        self.name = name
+        self.stamp = stamp
+        self.choices = choices
+        _chosen = chosen
+        self.scene = scene
+    }
+
+    var body: some View {
+        let value = choices.first { $0.id == chosen }?.name ?? ""
+        Menu {
+            Picker(name, selection: Binding { chosen } set: { chosen = $0; show.play(scene($0), touched: name) }) {
+                ForEach(choices) { Text($0.name).tag($0.id) }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        } label: {
+            SettingsRow(icon: icon, name: name, stamp: stamp) {
+                Text(value).font(.subheadline).bold().soft().contentTransition(.opacity)
+                PenMark(.down, side: 14).foregroundStyle(Color.ink.opacity(0.5))
+            }
+            .animation(.fade, value: value)
+        }
+        .menuStyle(.button)
+        .buttonStyle(SettingsPress())
+        .sensoryFeedback(.selection, trigger: chosen)
+        .accessibilityLabel(name)
+        .accessibilityValue(value)
     }
 }
 
