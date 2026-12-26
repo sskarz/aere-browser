@@ -153,4 +153,82 @@ import Testing
         #expect(phone.browser.sync.searches.count == 4)
         #expect(other.browser.sync.searches.count == 4)
     }
+
+    @Test func whoIsAskedIsTheSameEverywhere() async {
+        let cloud = cloudWithAMac(), phone = Device(cloud), other = Device(cloud, "Other")
+        await phone.join()
+        await other.join()
+        #expect(alive(cloud, .choice)["askProvider"] == nil, "a device with none says nothing: an older one may still have its own")
+        #expect(!(await phone.browser.rows(for: "why is the sky blue")).contains { $0.kind == .ask })
+        phone.browser.askID = "claude"
+        await phone.sync()
+        await other.sync()
+        #expect(other.browser.askID == "claude")
+        let row = await other.browser.rows(for: "why is the sky blue").first { $0.kind == .ask }
+        #expect(row?.title == "Ask Claude")
+        #expect(row?.action == .ask(URL(string: "https://claude.ai/new?q=why%20is%20the%20sky%20blue")!, copied: nil))
+        #expect(!(await other.browser.rows(for: "example.com")).contains { $0.kind == .ask }, "not for an address")
+        other.browser.askID = "gemini"
+        #expect(await other.browser.rows(for: "why").first { $0.kind == .ask }?.action == .ask(URL(string: "https://gemini.google.com/app")!, copied: "why"))
+        other.browser.askID = ""
+        await other.sync()
+        await phone.sync()
+        #expect(phone.browser.askID == "")
+        // The person's own address, without what signs them in.
+        phone.browser.change { $0.choices.ask = "custom:https://me:secret@ai.example/?q=%s" }
+        await phone.sync()
+        await other.sync()
+        #expect(alive(cloud, .choice)["askProvider"]?["value"] == "custom:https://ai.example/?q=%s")
+        await phone.sync()
+        #expect(phone.browser.sidebar.choices.ask == "custom:https://me:secret@ai.example/?q=%s")
+        #expect(other.browser.sidebar.askChoices.last?.name == "ai.example")
+        // Who only a newer Aere knows stays, and is nobody here.
+        phone.browser.change { $0.choices.ask = "later" }
+        await phone.sync()
+        await other.sync()
+        #expect(other.browser.askID == "")
+        other.browser.engineID = "bing"
+        await other.sync()
+        #expect(alive(cloud, .choice)["askProvider"]?["value"] == "later")
+    }
+
+    @Test func aDeletedSpaceIsPutBack() async throws {
+        let cloud = cloudWithAMac(), phone = Device(cloud), other = Device(cloud, "Other")
+        await phone.join()
+        await other.join()
+        let id = try #require(phone.browser.sidebar.spaces.first { $0.name == "Everyday" }?.id), names = phone.pinned("Everyday")
+        #expect(!names.isEmpty)
+        let theirs = try #require(other.browser.sidebar.spaces.first { $0.name == "Everyday" }?.id)
+        other.browser.change { $0.deleteSpace(theirs) }
+        #expect(other.browser.sync.deletedSpace == nil, "who deleted it knows")
+        await other.sync()
+        await phone.sync()
+        #expect(phone.browser.sidebar.space(id) == nil)
+        let gone = try #require(phone.browser.sync.deletedSpace)
+        #expect(gone.name == "Everyday" && gone.device == "Other" && gone.tabs == names.count)
+        phone.browser.sync.putBack(gone)
+        #expect(phone.pinned("Everyday") == names)
+        await phone.sync()
+        await other.sync()
+        #expect(other.pinned("Everyday") == names)
+        #expect(phone.browser.sidebar.isSound && other.browser.sidebar.isSound)
+    }
+
+    @Test func whatWasChosenRightBeforeItIsOffStillGoesOut() async {
+        let cloud = cloudWithAMac(), phone = Device(cloud), other = Device(cloud, "Other")
+        await phone.join()
+        await other.join()
+        let mine = phone.browser.engineID == "google" ? "bing" : "google"
+        phone.browser.engineID = mine
+        phone.browser.sync.setSharesChoices(false)
+        phone.browser.engineID = "duckDuckGo"
+        await phone.sync()
+        await other.sync()
+        #expect(other.browser.engineID == mine)
+        phone.browser.sync.setSharesChoices(true)
+        #expect(phone.browser.engineID == "duckDuckGo", "as on the Mac: what was changed here meanwhile is a change")
+        await phone.sync()
+        await other.sync()
+        #expect(other.browser.engineID == "duckDuckGo")
+    }
 }

@@ -41,11 +41,11 @@ extension PhoneSidebar {
     /// Those that stay.
     public nonisolated var keptSpaces: [PhoneSpace] { spaces.filter { !isPrivate(space: $0.id) } }
 
-    /// A new one behind the others, with the sign-ins of the one the person is in, and in a color none of them has.
+    /// A new one behind the others, in a color none of them has. `profile`: whose sign-ins it has. Nil: those of the one the person is in.
     @discardableResult
-    public mutating func makeSpace(now: Date = Date()) -> UUID {
+    public mutating func makeSpace(profile: UUID? = nil, now: Date = Date()) -> UUID {
         let paint = PhoneSpaceColor.allCases.first { paint in !spaces.contains { $0.paint == paint } } ?? .coral
-        let new = PhoneSpace(id: UUID(), name: Self.unique(nil, or: "Space", taken: spaces.map(\.name)), profile: keptSpace.profile, color: paint.encoded)
+        let new = PhoneSpace(id: UUID(), name: Self.unique(nil, or: "Space", taken: spaces.map(\.name)), profile: profile.flatMap(self.profile(_:))?.id ?? keptSpace.profile, color: paint.encoded)
         spaces.insert(new, at: keptSpaces.count)
         go(to: new.id, now: now)
         return new.id

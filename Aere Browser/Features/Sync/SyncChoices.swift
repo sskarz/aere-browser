@@ -2,7 +2,7 @@
 //  SyncChoices.swift
 //  Aere Browser
 //
-//  (Sync) The choices a person made in Settings that are the same on every Mac: the search engine, search keywords, keyboard
+//  (Sync) The choices a person made in Settings that are the same on every Mac: the search engine, who is asked ("Ask AI with"), search keywords, keyboard
 //  shortcuts and Flight Paths. Read as entities, and a plan for them carried out through the places Settings itself uses.
 //
 
@@ -10,7 +10,7 @@ import Foundation
 
 enum SyncChoices {
     /// Record ids; they never change.
-    static let searchEngine = "searchEngine", flightPathFallback = "flightPathFallback", flightPathsInAere = "flightPathsInAere"
+    static let searchEngine = "searchEngine", flightPathFallback = "flightPathFallback", flightPathsInAere = "flightPathsInAere", askProvider = "askProvider"
 
     static func entities(_ settings: AereSettings, _ paths: AirTrafficControl) -> [SyncEntity] {
         var result = [
@@ -18,6 +18,8 @@ enum SyncChoices {
             SyncEntity(kind: .choice, id: flightPathFallback, fields: ["space": paths.fallbackSpaceID?.uuidString]),
             SyncEntity(kind: .choice, id: flightPathsInAere, fields: ["value": paths.routesInAppLinks ? "1" : "0"]),
         ]
+        // (Only once there is one: an Aere that is new here with none must not take away the others'.)
+        if let ask = AskProvider.synced(settings.askProvider, customTemplate: settings.askCustomTemplate) { result.append(SyncEntity(kind: .choice, id: askProvider, fields: ["value": ask])) }
         result += settings.siteSearch.engines.map { engine in
             SyncEntity(kind: .keyword, id: engine.id.uuidString, fields: ["keyword": engine.keyword, "name": engine.name, "template": SiteSearchEngine.withoutSignIn(engine.template)],
                        list: SyncKind.keyword.rawValue, isShipped: SiteSearchEngine.defaults.contains(engine))
@@ -55,9 +57,14 @@ enum SyncChoices {
             case searchEngine: if let engine = put["value"].flatMap(SearchEngine.init(rawValue:)) { settings.setSearchEngine(engine) }
             case flightPathFallback: paths.setFallback(spaceID: put["space"].flatMap(UUID.init(uuidString:)))
             case flightPathsInAere: paths.setRoutesInAppLinks(put["value"] == "1")
+            case askProvider:
+                guard let ask = put["value"].flatMap(AskProvider.fromSync) else { continue }
+                if let template = ask.customTemplate, template != SiteSearchEngine.withoutSignIn(settings.askCustomTemplate) { settings.setAskCustomTemplate(template) }
+                settings.setAskProvider(ask.provider)
             default: break
             }
         }
+        if gone.contains(SyncKind.choice.recordName(askProvider)) { settings.setAskProvider(.none) }
         if !puts(.keyword).isEmpty || plan.lists[SyncKind.keyword.rawValue] != nil || plan.removals.contains(where: { $0.kind == .keyword }) {
             settings.siteSearch.replaceAll(changed(settings.siteSearch.engines, .keyword, id: \.id) { put, old in
                 guard let id = UUID(uuidString: put.id), let keyword = put["keyword"], let name = put["name"], var template = put["template"] else { return nil }

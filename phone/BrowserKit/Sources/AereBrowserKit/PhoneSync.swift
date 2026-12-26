@@ -101,6 +101,12 @@ public final class PhoneSync {
     public private(set) var sharesTabs = true
     /// Whether the search engine, the words for sites and the Flight Paths are the same here as on the Macs.
     public private(set) var sharesChoices = true
+    /// A Space with pinned tabs that another device just deleted. It can be put back.
+    public nonisolated struct DeletedSpace: Equatable, Sendable {
+        public let name: String, device: String, tabs: Int
+        let record: String
+    }
+    public var deletedSpace: DeletedSpace?
     /// What still has to go out.
     public var waiting: Int { ledger.records.values.count { $0.needsUpload && $0.kind != .mac } }
 
@@ -459,9 +465,10 @@ public final class PhoneSync {
 
     public func setSharesChoices(_ on: Bool) {
         guard sharesChoices != on else { return }
+        noteChanges()
         sharesChoices = on
         store.keep(nil, state: [Key.noChoices: on ? nil : Data("1".utf8)])
-        if on, isOn { carryOut() }
+        if isUpToDate { carryOut() } else { noteChanges() }
     }
 
     /// The choices of a phone from before they were a part of its sidebar: the search engine it kept beside it, and the Macs' words for sites. Not the ones
@@ -479,6 +486,7 @@ public final class PhoneSync {
         let plan = ledger.plan(parts)
         if !plan.isEmpty {
             var sidebar = self.sidebar()
+            if let deleted = plan.removals.lazy.compactMap({ self.deletedSpace($0, in: sidebar) }).first { deletedSpace = deleted }
             sidebar.apply(plan)
             ledger.didApply(sidebar.syncEntities(), parts: parts)
             setSidebar(sidebar)
@@ -488,6 +496,21 @@ public final class PhoneSync {
         noteChanges()
         transport.changesAreWaiting()
         if ledger.records[macRecord]?.payload["removed"] == "1" { forget(.removed) }
+    }
+
+    private func deletedSpace(_ removal: SyncPlan.Removal, in sidebar: PhoneSidebar) -> DeletedSpace? {
+        guard removal.kind == .space, let mac = removal.mac, mac != id, let record = removal.recordName, sidebar.keptSpaces.count > 1, let space = UUID(uuidString: removal.id).flatMap(sidebar.space(_:)) else { return nil }
+        let tabs = ledger.deletedTogether(with: record).count { name in ledger.records[name].map { $0.isHere && $0.payload["type"] == "tab" } ?? false }
+        let device = SharedSpaceText.line(ledger.records[SyncKind.mac.recordName(mac)]?.payload["name"] ?? "", limit: 60)
+        return tabs == 0 ? nil : DeletedSpace(name: space.name, device: device.isEmpty ? "Mac" : device, tabs: tabs, record: record)
+    }
+
+    /// Here, and on all other devices, with what was pinned in it.
+    public func putBack(_ space: DeletedSpace) {
+        guard isOn else { return }
+        noteChanges()
+        ledger.bringBack(ledger.deletedTogether(with: space.record), now: now())
+        carryOut()
     }
 }
 

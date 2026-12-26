@@ -17,6 +17,8 @@ nonisolated struct PhoneChoices: Codable, Equatable, Sendable {
     var fallback: UUID?
     /// Links pressed in a page take their Flight Path too.
     var pathsInAere = false
+    /// "Ask AI with", as `AskProvider.synced` writes it. Nil: nobody.
+    var ask: String?
     /// The Mac's shortcuts that were changed, by their id. The phone has none and only keeps them, or it would seem to delete them.
     var shortcuts: [String: String] = [:]
 
@@ -31,13 +33,14 @@ nonisolated struct PhoneChoices: Codable, Equatable, Sendable {
     }
 
     /// The names of the Mac's settings in iCloud (`SyncChoices`). They never change.
-    private enum Name { static let engine = "searchEngine", fallback = "flightPathFallback", pathsInAere = "flightPathsInAere" }
+    private enum Name { static let engine = "searchEngine", fallback = "flightPathFallback", pathsInAere = "flightPathsInAere", ask = "askProvider" }
 
     // MARK: Sync
 
     func syncEntities() -> [SyncEntity] {
         var all = [SyncEntity(kind: .choice, id: Name.engine, fields: ["value": engine.rawValue]), SyncEntity(kind: .choice, id: Name.fallback, fields: ["space": fallback?.uuidString]),
                    SyncEntity(kind: .choice, id: Name.pathsInAere, fields: ["value": pathsInAere ? "1" : "0"])]
+        if let ask { all.append(SyncEntity(kind: .choice, id: Name.ask, fields: ["value": withoutSignIn(ask)])) }
         all += searches.map { search in
             SyncEntity(kind: .keyword, id: search.id.uuidString, fields: ["keyword": search.keyword, "name": search.name, "template": SiteSearchEngine.withoutSignIn(search.template)],
                        list: SyncKind.keyword.rawValue, isShipped: SiteSearchEngine.defaults.contains(search))
@@ -68,11 +71,13 @@ nonisolated struct PhoneChoices: Codable, Equatable, Sendable {
             case (.choice, Name.engine): engine = put["value"].flatMap(SearchEngine.init(rawValue:)) ?? engine
             case (.choice, Name.fallback): fallback = put["space"].flatMap(UUID.init(uuidString:))
             case (.choice, Name.pathsInAere): pathsInAere = put["value"] == "1"
+            case (.choice, Name.ask): if let new = put["value"], ask.map(withoutSignIn) != new { ask = new }
             case (.shortcut, let id): shortcuts[id] = put["keys"]
             default: break
             }
         }
         for removal in plan.removals where removal.kind == .shortcut { shortcuts[removal.id] = nil }
+        if plan.removals.contains(where: { $0.kind == .choice && $0.id == Name.ask }) { ask = nil }
         // (What another device wrote is checked as if it was typed here.)
         searches = SiteSearchEngine.sound(changed(searches, .keyword, id: \.id) { put, id, old in
             guard let keyword = put["keyword"], let name = put["name"], var template = put["template"] else { return nil }
@@ -84,6 +89,18 @@ nonisolated struct PhoneChoices: Codable, Equatable, Sendable {
             guard let match = put["match"], let pattern = put["pattern"] else { return nil }
             return FlightPath(id: id, match: match, pattern: pattern, space: put["space"].flatMap(UUID.init(uuidString:)), isOn: put["on"] != "0")
         }
+    }
+
+    private func withoutSignIn(_ ask: String) -> String { AskProvider.fromSync(ask).flatMap { AskProvider.synced($0.provider, customTemplate: $0.customTemplate ?? "") } ?? ask }
+
+    // MARK: Asking an AI
+
+    var askProvider: AskProvider { ask.flatMap(AskProvider.fromSync)?.provider ?? .none }
+
+    /// Where a question goes: the provider's own site, signed in as the person is there.
+    func destination(for question: String) -> AskAIDestination? {
+        guard let (provider, template) = ask.flatMap(AskProvider.fromSync) else { return nil }
+        return AskAI.destination(for: question, provider: provider, customTemplate: template ?? "")
     }
 
     // MARK: Flight Paths
@@ -154,6 +171,16 @@ extension PhoneSidebar {
     }
 
     public mutating func deleteSearchWord(_ id: UUID) { choices.searches.removeAll { $0.id == id } }
+
+    /// Who can be asked. The empty one: nobody. (The person's own address is written on a Mac.)
+    public nonisolated var askChoices: [(id: String, name: String)] {
+        [("", "Nobody")] + AskProvider.allCases.filter { $0 != .none && $0 != .custom }.map { ($0.rawValue, $0.title) }
+            + (choices.askProvider == .custom ? [(choices.ask ?? "", choices.destination(for: "a")?.providerName ?? "Custom")] : [])
+    }
+    public var askID: String {
+        get { askChoices.contains { $0.id == choices.ask } ? choices.ask ?? "" : "" }
+        set { choices.ask = newValue.isEmpty ? nil : newValue }
+    }
 
     public nonisolated var flightPaths: [PhoneFlightPath] { choices.paths.compactMap(PhoneFlightPath.init) }
     public nonisolated var takesPathsInAere: Bool { choices.pathsInAere }
