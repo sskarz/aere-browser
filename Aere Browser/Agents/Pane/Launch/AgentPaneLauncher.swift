@@ -118,6 +118,7 @@ final class AgentPaneLauncher: AgentPaneLaunching {
     func choices() async -> [AgentPaneAgentChoice] {
         if let override = AgentPaneServices.testChoicesOverride { return override }
         let found = await cachedDetection()
+        Task { await ownClaudeCode() }
         return AgentPaneAgentKind.allCases.map { kind in
             let name = Self.displayNames[kind] ?? kind.rawValue
             switch kind {
@@ -315,6 +316,41 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         _ = await cachedDetection()
     }
 
+    private let ownClaude = AgentOwnClaudeCode { AgentAdapterInstaller.claudeCopies }
+
+    /// The person's own Claude Code when Aere's adapter is to run it: newer than Aere's copy, and it has opened a chat. A new version of it
+    /// opens its first one here.
+    @discardableResult
+    func ownClaudeCode() async -> String? {
+        guard Self.movesClaudeCode else { return nil }
+        let found = await cachedDetection(), environment = Self.agentEnvironment(login: loginEnvironment, loginPath: found.loginPath)
+        // Their own adapter, or another Claude Code they chose for it, stays as it is.
+        guard found.program(AgentAdapterInstaller.claudeProgram)?.path == nil, environment[AgentOwnClaudeCode.variable] == nil,
+              let program = found.program("claude")?.path else { return nil }
+        let options = await ownClaude.look(at: program) { program in
+            await AgentDetector.run(program, ["--version"], environment: environment, timeout: 10).output
+        } launch: { [weak self] program, folder in
+            guard var plan = self?.programPlan(for: .claude, found) else { return nil }
+            plan.environment = environment.merging([AgentOwnClaudeCode.variable: program]) { _, own in own }
+            return try? Self.launch(plan: plan, credential: nil, workingDirectory: folder)
+        }
+        if let options {
+            AgentPaneOptionsMemory.remember(options, for: .claude, asDefaults: false)
+            RemoteHost.shared.projectsChanged()
+        }
+        return ownClaude.used(program)
+    }
+
+    /// A chat with it didn't start, or it was updated.
+    func forgetOwnClaudeCode() { if Self.movesClaudeCode { ownClaude.forget() } }
+
+    /// The person has a program of their own for `kind`, which "Update" updates and its chats run (not another adapter of theirs).
+    func hasOwnProgram(_ kind: AgentPaneAgentKind) -> Bool { detection.map { Self.hasOwnProgram(kind, $0) } ?? false }
+
+    nonisolated static func hasOwnProgram(_ kind: AgentPaneAgentKind, _ found: AgentDetection) -> Bool {
+        programNames[kind]?.first { found.program($0)?.isFound == true }.map { $0 == programNames[kind]?.last } ?? false
+    }
+
     /// The copy Aere installed for Claude Code's chats decides which models they can pick, so it follows the version Aere has checked. The
     /// person's own Claude Code and their own adapter are never touched. A chat that runs keeps its copy, the next one gets the new.
     private func keepClaudeCodeCurrent(_ found: AgentDetection) {
@@ -449,6 +485,7 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         }
         return track(AgentPaneDeferredClient {
             var plan = plan
+            if plan.kind == .claude, let own = await self.ownClaudeCode() { plan.environment?[AgentOwnClaudeCode.variable] = own }
             if plan.kind == .opencode {
                 // (OpenCode) The keys and local model saved in Settings, in the variables OpenCode reads itself.
                 let inherited = plan.environment ?? Self.baseEnvironment(loginPath: plan.loginPath)

@@ -2,7 +2,8 @@
 //  AgentAdapterCopies.swift
 //
 //  (2026-12-25) The copies Aere keeps of what Claude Code's chats run: `claude-agent-acp`, which brings a Claude Code of its own. That
-//  Claude Code decides which models a chat can pick, so a copy left behind hides the new ones. Shared by the Mac app and `aere` for Linux.
+//  Claude Code decides which models a chat can pick (unless the person's own is newer, `AgentOwnClaudeCode`), so a copy left behind hides the
+//  new ones. Shared by the Mac app and `aere` for Linux.
 //
 //      <Aere's agents folder>/Claude Code/<version>/node_modules/.bin/claude-agent-acp
 //
@@ -33,6 +34,9 @@ nonisolated public struct AgentAdapterCopies: Sendable {
         return FileManager.default.isExecutableFile(atPath: path) ? path : nil
     }
 
+    /// Where the person's own Claude Code opens its first chat (`AgentOwnClaudeCode`).
+    static let firstLook = ".first-look"
+
     private var versions: [String] {
         ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0.first?.isNumber == true }
     }
@@ -46,6 +50,15 @@ nonisolated public struct AgentAdapterCopies: Sendable {
         guard let program = Self.program(in: early) else { return nil }
         let about = (try? Data(contentsOf: early.appendingPathComponent("\(Self.package)/package.json"))).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
         return (program, about?["version"] as? String ?? "0")
+    }
+
+    /// The version of the Claude Code in `current`.
+    public var claudeVersion: String? {
+        guard let current else { return nil }
+        let modules = URL(fileURLWithPath: current.program).deletingLastPathComponent().deletingLastPathComponent()
+        let about = (try? Data(contentsOf: modules.appendingPathComponent("@anthropic-ai/claude-agent-sdk/package.json")))
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        return about?["claudeCodeVersion"] as? String
     }
 
     /// There is a copy, and it is older than the checked version.
@@ -100,7 +113,7 @@ nonisolated public struct AgentAdapterCopies: Sendable {
 
     /// What `current` has replaced. Only before the first chat starts: a running one still needs its own.
     public func leftovers() -> [URL] {
-        let all = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).map { folder.appendingPathComponent($0, isDirectory: true) }
+        let all = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { $0 != Self.firstLook }.map { folder.appendingPathComponent($0, isDirectory: true) }
         guard let current else { return all }
         var old = all.filter { !current.program.hasPrefix($0.path + "/") }
         guard !current.program.hasPrefix(early.path + "/") else { return old }

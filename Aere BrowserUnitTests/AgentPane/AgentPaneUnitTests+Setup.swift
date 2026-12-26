@@ -273,4 +273,14 @@ extension AgentPaneUnitTests {
         _ = await launcher.choices()
         XCTAssertEqual(asked.all, ["claude"])
     }
+
+    /// "Update" in the model menu: only for a program of the person's own that the chats run.
+    func testOnlyAnOwnProgramIsOfferedForUpdate() {
+        func has(_ kind: AgentPaneAgentKind, _ found: [String: String]) -> Bool { AgentPaneLauncher.hasOwnProgram(kind, detection(found)) }
+        XCTAssertTrue(has(.claude, ["claude": "/x/claude"]))
+        XCTAssertTrue(has(.codex, ["codex": "/x/codex"]))
+        XCTAssertFalse(has(.claude, [:]), "Aere's copy moves on by itself")
+        XCTAssertFalse(has(.claude, ["claude": "/x/claude", "claude-agent-acp": "/x/claude-agent-acp"]), "their own adapter doesn't run it")
+        XCTAssertFalse(has(.codex, ["codex": "/x/codex", "codex-acp": "/x/codex-acp"]))
+    }
 }

@@ -584,8 +584,15 @@ its own Agent Adapters folder is installed again at the build Aere pins instead.
 sudo. The usage meter's **Update Antigravity** (agy before 1.5.31 has no `/usage`, so no plan limits) goes the same way
 (`AgentUpdates`, one update at a time per agent). A chat already running keeps its agent, and the next chat starts the
 new version. Claude Code is the exception: its chats run its ACP adapter (`claude-agent-acp`, Aere's pinned copy unless
-the person has their own), so `claude update` updates the person's `claude` command (sign-in, Tools & skills), and the
-adapter moves on by itself after an Aere update that brings a newer one (`AgentAdapterCopies`).
+the person has their own), which moves on by itself after an Aere update that brings a newer one (`AgentAdapterCopies`).
+
+**The person's own Claude Code, when it is newer** (2026-12-26, owner's pick, `AgentOwnClaudeCode`): new models come between
+Aere's updates as soon as the person updates Claude Code, or it updates itself. Aere's adapter then runs their `claude`
+(`CLAUDE_CODE_EXECUTABLE`) instead of the one in Aere's copy. A version is used once it has opened a chat that nobody sees and has
+said which models it has (about a second, half a minute at most; before the first chat after it changed, or when agents are looked for). One
+that can't is passed over for an hour and Aere's copy runs; so it is when a chat with it doesn't start, until it has opened one again. Nothing changes when theirs isn't newer, when they have their own
+`claude-agent-acp`, or when they set that variable themselves. The model menu ends with **Update <agent>** when the person has the
+agent's own program: its own updater, as in Settings. A new chat starts again with the new list; one that has begun keeps its agent.
 
 ### MCP servers & skills, as in each agent (2026-12-17)
 

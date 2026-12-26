@@ -55,6 +55,7 @@ final class HostAgents {
     /// `aere`'s own copies of Claude Code's adapter.
     private static var copies: AgentAdapterCopies { AgentAdapterCopies(root: HostFiles.agents) }
     private var nextMove = Date.distantPast
+    private let ownClaude = AgentOwnClaudeCode { copies }
 
     /// (Tests) The agents instead of the machine's own.
     var override: [Ready]?
@@ -143,6 +144,8 @@ final class HostAgents {
             guard let now = ready.first(where: { $0.kind == kind && $0.program != nil }) else { throw Failure.because("Claude Code couldn't be set up for Aere.") }
             agent = now
         }
+        var environment = environment
+        if kind == .claude, let own = await ownClaudeCode(for: agent) { environment[AgentOwnClaudeCode.variable] = own }
         let launch = AgentChatLaunch(protocolKind: agent.protocolKind, executable: URL(fileURLWithPath: agent.program ?? ""), arguments: agent.arguments,
                                      environment: environment, workingDirectory: URL(fileURLWithPath: folder, isDirectory: true))
         let place = URL(fileURLWithPath: folder, isDirectory: true)
@@ -151,6 +154,21 @@ final class HostAgents {
         case .codexAppServer: CodexAppServerClient(launch: launch, projectFolder: place)
         }
     }
+
+    /// The person's own Claude Code when `aere`'s adapter is to run it: newer than the copy, and it has opened a chat.
+    private func ownClaudeCode(for agent: Ready) async -> String? {
+        let environment = environment
+        guard let adapter = agent.program, adapter == Self.ownAdapter, environment[AgentOwnClaudeCode.variable] == nil,
+              let program = Self.program("claude", in: environment) else { return nil }
+        _ = await ownClaude.look(at: program) { await HostRun.run($0, ["--version"], environment: environment, timeout: 10)?.output } launch: { program, folder in
+            AgentChatLaunch(protocolKind: .acp, executable: URL(fileURLWithPath: adapter), arguments: [],
+                            environment: environment.merging([AgentOwnClaudeCode.variable: program]) { _, own in own }, workingDirectory: folder)
+        }
+        return ownClaude.used(program)
+    }
+
+    /// A chat with it didn't start.
+    func forgetOwnClaudeCode() { ownClaude.forget() }
 
     /// The copy decides which models a chat can pick, so it follows the version Aere has checked. Chats that run keep theirs.
     private func keepAdapterCurrent() {

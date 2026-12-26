@@ -106,6 +106,7 @@ final class AgentAdapterCopiesUnitTests: XCTestCase {
 
     func testAFirstInstallThatStoppedHalfwayGoes() throws {
         let half = try copies.staging()
+        try write("x", to: "Claude Code/.first-look/x")
         XCTAssertEqual(copies.leftovers().map(\.lastPathComponent), [half.lastPathComponent])
     }
 

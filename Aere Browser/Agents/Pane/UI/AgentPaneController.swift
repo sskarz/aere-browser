@@ -2173,14 +2173,20 @@ final class AgentPaneController {
             }
         } else if isOtherProfile, let chat, chat.isNewChat, chat.projectSpaceID == nil, chat.profileID != profile {
             // (2026-12-25) For another profile's too, as it was set: it would go on with that one's sign-ins and memory.
-            let picks = chat.shownPicks, mode = chat.modeOfFirstMessage
-            leavesKeyboard = !hasFocus
-            defer { leavesKeyboard = false }
-            restartNewChat()
-            guard let next = self.chat, next !== chat else { return }
-            next.carryPicks(picks)
-            if let mode { next.mustStart(in: mode) }
+            restartNewChatAsSet()
         }
+    }
+
+    /// The new chat box starts again with the model, mode and thinking picked in it, and takes the keyboard only if it had it.
+    private func restartNewChatAsSet() {
+        guard let chat else { return }
+        let picks = chat.shownPicks, mode = chat.modeOfFirstMessage
+        leavesKeyboard = !hasFocus
+        defer { leavesKeyboard = false }
+        restartNewChat()
+        guard let next = self.chat, next !== chat else { return }
+        next.carryPicks(picks)
+        if let mode { next.mustStart(in: mode) }
     }
 
     var workplacePickerIsChecking: Bool { nextWorkplace.folder != nil && nextFolderKind == nil }
@@ -3056,6 +3062,7 @@ final class AgentPaneController {
     }
 
     static let projectModelID = "aere.agentPane.option.projectModel"
+    static let updateForModelsID = "aere.agentPane.model.update"
 
     private func modelMenuItems() -> [AgentPaneMenuItem] {
         menuChoices = [:]
@@ -3082,7 +3089,35 @@ final class AgentPaneController {
         items.append(.note(chat?.projectSpaceID == nil ? "Your pick is kept for \(chat?.choice.displayName ?? "this agent")'s next chats."
                            : chat?.isCoordinator == true ? "Your pick is kept for this project's coordinator (Context ▸ Models)."
                            : "Only for this thread. The project's threads: Context ▸ Models."))
+        // A new model may need a newer version of the agent.
+        if let chat, let note = Self.updateNote(chat) {
+            items.append(.note(note))
+        } else if let chat, AgentPaneServices.launcher?.hasOwnProgram(chat.choice.kind) == true {
+            items.append(AgentPaneMenuItem(kind: .action, id: Self.updateForModelsID, title: "Update \(chat.choice.displayName)"))
+        }
         return items
+    }
+
+    /// The agent's own updater, from the model menu. A new chat starts again with what it lists now; one that has begun keeps its agent.
+    private func updateAgentForModels() {
+        guard let chat, let update = AgentUpdates.start(chat.choice.kind, name: chat.choice.displayName) else { return }
+        reopenMenu("model")
+        Task { @MainActor [weak self, weak chat] in
+            do {
+                let line = try await update.value
+                chat?.agentUpdateNote = "\(line) New chats use it."
+                // The thread pane shows chats of the page's, which alone starts them.
+                if let self, let chat, chat === self.chat, !self.isThreadPane, chat.isNewChat || chat.isNewCoordinatorBox {
+                    let showsMenu = self.openMenuName == "model"
+                    self.restartNewChatAsSet()
+                    if self.chat !== chat { self.chat?.agentUpdateNote = line }
+                    if showsMenu { self.reopenMenu("model") }
+                }
+            } catch {
+                chat?.appendAereNotice("Aere couldn't update \(chat?.choice.displayName ?? "the agent"). \(error.localizedDescription)")
+            }
+            if self?.openMenuName == "model" { self?.reopenMenu("model") }
+        }
     }
 
     // MARK: The agent chip (Agents redesign PR 2)
@@ -3972,6 +4007,8 @@ final class AgentPaneController {
         case AgentInkwell.updateAgentID:
             pane.closeMenu()
             updateAgentForLimits()
+        case Self.updateForModelsID:
+            updateAgentForModels()
         case "aere.agentPane.add.files":
             pane.closeMenu()
             chooseFiles()
