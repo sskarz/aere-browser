@@ -12,7 +12,7 @@ On that Mac's card in "Your Macs":
 - "Beta 54 is ready", with **Update**. While agents work or wait for an answer: **Update when 2 agents are done**, or **Update now**,
   which first shows what that stops, each with its chat.
 - "Waits for 2 agents", and an agent that asks something comes first, with a button to its question. Cancel calls it off.
-- "Updating" with a bar, then "✓ Beta 54". In a chat the line "Mac mini is updating" stands in the place of "Can't reach Mac mini", and a
+- "Updating" with a bar, then "✓ Beta 54". While Aere is away for it, in a chat the line "Mac mini is updating" stands in the place of "Can't reach Mac mini", and a
   message sent meanwhile says "Waits" and goes there once Aere is back.
 - After five minutes without a word: "Not back yet. Someone has to open it on Mac mini."
 - An agent with a newer version has a row of its own: its version, **Update**, then the new version.
@@ -34,13 +34,14 @@ For an agent it names only which one. That agent's own updater runs, with nothin
   for two minutes or the screen locked, no question open, nothing that would get lost. It needn't be night, and other devices may be in use.
   It looks every five seconds. A page that holds it up is asked again after a minute. The wish lives in memory only.
 - **Now** is held to what the person was shown. An agent that began meanwhile, or a page with something typed in it, and nothing happens
-  but that the phone shows the new list. A sheet has to be closed at the Mac.
+  but that the phone shows the new list. After a download the pages are asked again. A sheet has to be closed at the Mac. A page's own
+  "Leave this page?" never stands there unanswered: it gets Leave if the person was told of it, else Stay.
 - **The answer comes first**, the restart half a second later. What any device asks for from then on is held
   (`RemoteHostUpdates.holds`): done in the last second, its answer could get lost, and the phone would send it to the new Aere, which knows
-  nothing of it. When Aere stays open after all, the held requests are carried out.
+  nothing of it. When Aere stays open after all, or a page there asks somebody whether it may go, the held requests are carried out.
 - **The phone knows it went well** when that Mac says it runs the build it was asked for (`PhoneLink.take`, `PhoneUpdates.swift`). Until then it
-  tries again every three seconds at most, keeps presses longer than the usual two minutes and says nothing of trouble. The five
-  minutes count only while the app is on screen.
+  tries again every three seconds at most, keeps presses longer than the usual two minutes and says nothing of trouble. A message
+  that hasn't left waits even with the app put away. After longer than five minutes there, that Mac gets twenty more seconds.
 - **Agents** (`RemoteHostAgentUpdates`): the person's own Codex and OpenCode. The others keep themselves up to date, and the copies Aere
   installed move with Aere. The newest version comes from npm (Codex) or GitHub's releases (OpenCode), asked once an hour at most, only
   while a phone looks at the card, and not with automatic checks off. It decides only whether Update is offered. When the updater ends

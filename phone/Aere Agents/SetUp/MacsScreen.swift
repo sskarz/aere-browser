@@ -23,8 +23,8 @@ struct MacsScreen: View {
     private var links: [PhoneLink] { app.shown.links }
 
     private func state(of link: PhoneLink) -> String {
-        if link.isUpdating { return "Updating" }
-        if link.isUpdateLate, !link.isOffline { return "Not back yet" }
+        if link.isUpdating, link.trouble == nil { return "Updating" }
+        if link.isUpdateLate, !link.isOn, !link.isOffline { return "Not back yet" }
         guard link.isOn else { return link.troubleText?.title ?? "Connecting" }
         return ["Connected", link.update?.running.name].compactMap(\.self).joined(separator: " \u{00B7} ")
     }
@@ -40,7 +40,7 @@ struct MacsScreen: View {
                                     Text(link.name).bold()
                                     HStack(spacing: 6) {
                                         Text(state(of: link)).font(.subheadline).soft().contentTransition(.opacity)
-                                        if link.isUpdating || !link.isOn && link.trouble == nil { LoopMark(side: 13).frame(height: 0).accessibilityHidden(true) }
+                                        if link.trouble == nil, link.isUpdating || !link.isOn { LoopMark(side: 13).frame(height: 0).accessibilityHidden(true) }
                                     }
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -57,7 +57,7 @@ struct MacsScreen: View {
                         .motion(value: link.trouble == nil)
                         .motion(value: link.hasUpdateToShow)
                         // (An older Aere there would never answer.)
-                        .task(id: link.isOn && link.update != nil) { link.lookForUpdate() }
+                        .task(id: link.isOn && link.update != nil && !link.isUpdating) { link.lookForUpdate() }
                     }
                     Text("Lost this iPhone? Take it off in Aere on each Mac: Settings, Your Machines.").font(.subheadline).soft().padding(.top, 6)
                     Text("Aere Agents \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""))").font(.caption).soft()

@@ -240,6 +240,8 @@ public final class PhoneLink: Identifiable {
     /// Why the last try didn't end well.
     public internal(set) var updateProblem: String?
     @ObservationIgnored var updateClock: Task<Void, Never>?
+    /// This connection has said something about updates.
+    @ObservationIgnored var saysUpdates = false
     /// Agents whose update was asked for here, and that Mac hasn't said it yet.
     var agentsAsked: Set<String> = []
 
@@ -295,6 +297,7 @@ public final class PhoneLink: Identifiable {
         var wasSent = false
         var done: (String?) -> Void
     }
+    var connection: Int { generation }
     @ObservationIgnored private var presses: [String: Press] = [:]
     @ObservationIgnored private var order: [String] = []
     /// Not sent again after this long: the person has moved on, and so may that chat have.
@@ -465,7 +468,8 @@ public final class PhoneLink: Identifiable {
         letGo()
         state = .off
         updateClock?.cancel()
-        finishPresses()
+        // What never left is for the Aere that comes: put away meanwhile, the phone sends it when it is back.
+        finishPresses(keepsUnsent: isUpdating)
     }
 
     private func connect() {
@@ -555,6 +559,7 @@ public final class PhoneLink: Identifiable {
         case .otherHost(let name): stop(.otherMachine(name: name))
         case .welcome(let host, let hostName, _):
             attempt = 0
+            saysUpdates = false
             // (What "/" offers stays, somebody may be looking at it: a new list comes with this line.)
             chatOptions = [:]
             fullness = [:]
@@ -597,6 +602,8 @@ public final class PhoneLink: Identifiable {
     /// Ends this try and says why; tries again later where that can help.
     private func stop(_ why: RemoteTrouble) {
         letGo()
+        // It is back, and doesn't let this phone in.
+        if updating != nil, !isOffline, !isFromUpdate(why), !triesAgain(why) { endUpdate(nil) }
         state = .trouble(why)
         guard isAwake, triesAgain(why) else { return finishPresses() }
         // At once the first time, then 2, 4, 8 … seconds, at most a minute: the person is looking.
@@ -774,7 +781,10 @@ public final class PhoneLink: Identifiable {
             // The first list of a connection is whole: an older Aere there says none.
             mac.chats = new.chats(after: isFresh ? mac.chats : nil)
             startedChatsAreThere()
-            if !isFresh { dropFilesOfGoneChats() }
+            if !isFresh {
+                dropFilesOfGoneChats()
+                expectUpdate()
+            }
             takesEdits = new.takesEdits ?? false
             forgetEditsThatAreThere()
             changesProjects = new.changesProjects ?? false
@@ -1275,7 +1285,13 @@ public final class PhoneLink: Identifiable {
         presses.removeValue(forKey: id)?.done(problem)
     }
 
-    private func finishPresses() { for id in order { finish(id, presses[id]?.wasSent == true ? unsure : unsent) } }
+    private func finishPresses(keepsUnsent: Bool = false) {
+        for id in order {
+            guard let press = presses[id] else { continue }
+            if keepsUnsent, !press.wasSent, press.request.isMessage { continue }
+            finish(id, press.wasSent ? unsure : unsent)
+        }
+    }
 
     private func drop(where isOne: (RemoteRequest) -> Bool) {
         for id in order where presses[id].map({ isOne($0.request) }) ?? true { finish(id, nil) }
@@ -1460,7 +1476,7 @@ public final class PhoneLink: Identifiable {
             while left > 0 {
                 try? await Task.sleep(for: .seconds(left))
                 guard let self, queue.contains(id), !isFresh else { break }
-                left = isAwake ? seconds - Date().timeIntervalSince(max(start, wokeAt)) : seconds
+                left = isAwake && !isUpdating ? seconds - Date().timeIntervalSince(max(start, wokeAt)) : seconds
                 if left <= 0 { note(unsent, for: id) }
             }
             self?.late.remove(id)
@@ -1518,7 +1534,7 @@ public final class PhoneLink: Identifiable {
                 // (Taken back or removed meanwhile.)
                 guard !Task.isCancelled, outgoing.contains(where: { $0.id == message.id }) else { return unsent }
                 guard isOn, isFresh else {
-                    if !isAwake { silent = nil } else if let since = silent {
+                    if !isAwake || isUpdating { silent = nil } else if let since = silent {
                         if Date().timeIntervalSince(since) > Self.pressLifetime * world.second { return unsent }
                     } else { silent = Date() }
                     try? await Task.sleep(for: .seconds(0.2 * world.second))
@@ -1818,4 +1834,13 @@ public final class PhoneLink: Identifiable {
 
     /// A question of a form gets a new id each time it is asked.
     private static func place(of ask: RemoteAsk) -> (form: String, index: Int) { (ask.form ?? ask.id, ask.form == nil ? 0 : ask.question?.position?.index ?? 0) }
+}
+
+private extension RemoteRequest {
+    var isMessage: Bool {
+        switch self {
+        case .send, .newChat: true
+        default: false
+        }
+    }
 }

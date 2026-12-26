@@ -81,10 +81,11 @@ struct ChatView: View {
                         }
                         if entries.isEmpty, let chat { from(chat) }
                         ForEach(outgoing) { OutgoingView(link: link, message: $0) }
-                        if link.isUpdating { UpdateLine(link: link).transition(.opacity) }
+                        if let line = UpdateLine(link) { line.transition(.opacity) }
                         // At the end: a chat opens at its newest line, and what is above that isn't on screen.
                         if let trouble = link.troubleText { TroubleView(link: link, text: trouble) }
                     }
+                    .motion(value: UpdateLine(link) == nil)
                     .modifier(OnThePage())
                     .background { ScrollFinder { seen.scroll = $0 } }
                     .background(alignment: .top) { Color.clear.frame(height: 1).id(Self.place).padding(.top, place.y).accessibilityHidden(true) }
@@ -323,7 +324,7 @@ private struct OutgoingView: View {
                 }
             } else if link.isInLine(message) {
                 Text("Next in line").font(.small).soft()
-            } else if link.isUpdating {
+            } else if link.isAwayForUpdate {
                 HStack(spacing: 5) {
                     PenMark(.clock, side: 14)
                     Text("Waits")

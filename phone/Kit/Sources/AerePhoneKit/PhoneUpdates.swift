@@ -24,6 +24,8 @@ public enum PhoneUpdate: Equatable, Sendable {
 extension PhoneLink {
     struct Updating {
         var to: RemoteUpdate.Version
+        /// The build that ran before.
+        var from: String?
         var progress = 0.0
         /// That Mac says so. Until then the person was only faster.
         var isGoing = false
@@ -35,27 +37,33 @@ extension PhoneLink {
         var since = Date()
     }
     static let updateSeconds = 300.0
+    static let didntGoIn = "The update didn\u{2019}t go in. Try again."
 
     public var updateCard: PhoneUpdate? {
         if let updated { return .done(updated) }
-        if let updating { return updating.isLate ? nil : .goes(updating.to, progress: updating.progress) }
+        if let updating { return updating.isLate || trouble != nil ? nil : .goes(updating.to, progress: updating.progress) }
         guard isOn, let update, let offer = update.offer else { return nil }
         return (wantsToWait ?? update.waits ?? false) ? .waits(offer) : .ready(offer)
     }
 
     /// Aere there restarts for an update, or is about to.
     public var isUpdating: Bool { updating?.isLate == false }
+    /// It is away for that, or goes in a moment: what is sent there waits. Not while it is only downloaded.
+    public var isAwayForUpdate: Bool { isUpdating && trouble == nil && (!isOn || (updating?.progress ?? 0) >= 0.8) }
     /// It should have been back by now.
     public var isUpdateLate: Bool { updating?.isLate == true }
 
     /// What the person has to know before it goes in at once.
     public var updateEnds: [RemoteUpdate.Other] { (update?.others ?? []).compactMap(RemoteUpdate.Other.init) }
 
+    /// And something that this app is too old to have words for.
+    public var updateEndsMore: Bool { (update?.others ?? []).count > updateEnds.count }
+
     /// That Mac's card says something about it.
     public var hasUpdateToShow: Bool { updateCard != nil || (isOn && updateProblem != nil) || !updatableAgents.isEmpty }
 
     /// Nothing has to be stopped for it, as far as is known here.
-    public var updateIsInNobodysWay: Bool { update?.stops.isEmpty != false && updateEnds.allSatisfy { $0 == .sheet } }
+    public var updateIsInNobodysWay: Bool { update?.stops.isEmpty != false && !updateEndsMore && updateEnds.allSatisfy { $0 == .sheet } }
 
     /// What it waits for, in words.
     public var updateWaitsFor: String {
@@ -107,7 +115,8 @@ extension PhoneLink {
             if problem == nil, self.update?.waits ?? false == waits || self.updating != nil { self.wantsToWait = nil }
             if let problem {
                 self.wantsToWait = nil
-                self.updateProblem = problem
+                // Else that Mac says whether it had it.
+                if problem != self.unsure { self.updateProblem = problem }
             }
         }
     }
@@ -117,7 +126,7 @@ extension PhoneLink {
         guard let update, let offer = update.offer, updating == nil else { return }
         updateProblem = nil
         wantsToWait = nil
-        updating = Updating(to: offer)
+        updating = Updating(to: offer, from: update.running.build)
         followUpdate()
         press({ .update(id: $0, .now(build: offer.build, stopping: update.stops.map(\.id), others: update.others ?? [])) }) { [weak self] problem in
             guard let self, let problem else { return }
@@ -143,6 +152,7 @@ extension PhoneLink {
         press({ .update(id: $0, .agent(id)) }) { [weak self] problem in
             guard let self, let problem else { return }
             self.agentsAsked.remove(id)
+            if problem == self.unsure { return }
             if let place = self.update?.agents?.firstIndex(where: { $0.id == id }) { self.update?.agents?[place].problem = problem }
         }
     }
@@ -150,27 +160,31 @@ extension PhoneLink {
     func take(_ new: RemoteUpdate) {
         let old = update
         update = new
+        saysUpdates = true
         agentsAsked = agentsAsked.filter { id in new.agents?.contains { $0.id == id && $0.newer != nil && $0.isUpdating != true && $0.problem == nil } ?? false }
         if new.offer == nil || new.waits ?? false == wantsToWait || new.progress != nil { wantsToWait = nil }
-        if new.problem != old?.problem { updateProblem = new.problem }
+        // (What was said about an earlier one, or before it went on, is over.)
+        if new.problem != old?.problem || new.running != old?.running || new.offer != old?.offer || new.waits == true || new.progress != nil { updateProblem = new.problem }
         guard let mine = updating else {
             // Begun by itself, there, or on another phone.
             if new.progress != nil, let offer = new.offer {
-                updating = Updating(to: offer, progress: new.progress ?? 0, isGoing: true)
+                updating = Updating(to: offer, from: new.running.build, progress: new.progress ?? 0, isGoing: true)
                 followUpdate()
             } else if old?.waits == true, let offer = old?.offer, offer.build == new.running.build { arrived(offer) }
             return
         }
         if mine.to.build == new.running.build { return arrived(mine.to) }
+        // An even newer one was there by then.
+        if mine.wasCut, let from = mine.from, from != new.running.build { return arrived(new.running) }
         if let progress = new.progress {
             // (A bar doesn't go back.)
-            updating = Updating(to: new.offer ?? mine.to, progress: max(progress, mine.progress), isGoing: true)
+            updating = Updating(to: new.offer ?? mine.to, from: mine.from, progress: max(progress, mine.progress), isGoing: true)
             return followUpdate()
         }
         // The press goes there once more over the new line.
         guard !isPressed({ if case .update(_, .now) = $0 { true } else { false } }) else { return }
-        if mine.wasCut { endUpdate(new.problem ?? "The update didn\u{2019}t go in. Try again.") }
-        else if mine.isGoing || new.waits == true { endUpdate(new.problem) }
+        if mine.wasCut { endUpdate(new.problem ?? Self.didntGoIn) }
+        else if mine.isGoing || new.waits == true || new.offer?.build != mine.to.build || new.problem != old?.problem { endUpdate(new.problem) }
     }
 
     private func arrived(_ version: RemoteUpdate.Version) {
@@ -183,7 +197,20 @@ extension PhoneLink {
         }
     }
 
-    private func endUpdate(_ problem: String?) {
+    /// The first list of a connection came, and what that Mac says about updates comes with it. It runs an Aere that says nothing if it doesn't.
+    func expectUpdate() {
+        guard update != nil || updating != nil else { return }
+        let seconds = 10 * second, connection = connection
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard let self, self.isOn, self.connection == connection, !self.saysUpdates else { return }
+            self.update = nil
+            self.wantsToWait = nil
+            self.endUpdate(nil)
+        }
+    }
+
+    func endUpdate(_ problem: String?) {
         updateClock?.cancel()
         updateClock = nil
         updating = nil
@@ -204,7 +231,7 @@ extension PhoneLink {
             try? await Task.sleep(for: .seconds(left))
             guard !Task.isCancelled, let self, self.updating != nil else { return }
             // It says nothing about it any more, though it is there.
-            if self.isOn { return self.endUpdate(nil) }
+            if self.isOn { return self.endUpdate(Self.didntGoIn) }
             self.updating?.isLate = true
             self.dropOldPresses()
         }
@@ -212,9 +239,11 @@ extension PhoneLink {
 
     /// What a Mac that restarts looks like from here.
     func isFromUpdate(_ trouble: RemoteTrouble) -> Bool {
-        guard isUpdating, !isOffline else { return false }
+        // (While it is only downloaded nothing there restarts.)
+        guard isAdded, isUpdating, !isOffline, updating?.isGoing != true || (updating?.progress ?? 0) >= 0.65 else { return false }
         return switch trouble {
-        case .unreachable, .lost, .aereNotOpen, .aereMissing, .nothingAnswers, .tryLater: true
+        // (The last: it closed in the middle of a greeting.)
+        case .unreachable, .lost, .aereNotOpen, .aereMissing, .nothingAnswers, .tryLater, .other(nil): true
         default: false
         }
     }

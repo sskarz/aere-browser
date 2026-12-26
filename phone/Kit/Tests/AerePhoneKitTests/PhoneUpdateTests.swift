@@ -78,6 +78,8 @@ final class PhoneUpdateTests: XCTestCase {
         mac.drop()
         await wait("there") { link.updateCard == .done(self.new) }
         XCTAssertNil(link.updateProblem)
+        await wait("once more") { self.asks(mac).count == 2 && !link.hasPresses }
+        XCTAssertEqual(asks(mac)[0], asks(mac)[1])
     }
 
     @MainActor func testWhatCameMeanwhileIsShownAndNothingHappens() async {
@@ -122,10 +124,104 @@ final class PhoneUpdateTests: XCTestCase {
         await wait("waits") { link.updateCard == .waits(self.new) }
         mac.send(.update(going))
         await wait("goes") { link.isUpdating }
-        // The same without a word before: the restart was faster.
         mac[\.update] = RemoteUpdate(running: new)
         mac.drop()
         await wait("there") { link.updateCard == .done(self.new) }
+    }
+
+    @MainActor func testOneThatWaitedAndWasFasterThanItsWordShowsTheEnd() async {
+        var waiting = offered
+        waiting.waits = true
+        let mac = FakeMac(), link = known(mac, update: waiting)
+        link.wake()
+        await wait("waits") { link.updateCard == .waits(self.new) }
+        mac[\.update] = RemoteUpdate(running: new)
+        mac.drop()
+        await wait("there") { link.updateCard == .done(self.new) }
+    }
+
+    /// Bug class: "Updating" over the reason why it won't come back.
+    @MainActor func testANewAereThatRefusesThisPhoneEndsIt() async {
+        let mac = FakeMac(), link = known(mac, update: offered)
+        link.wake()
+        await wait("offered") { link.updateCard != nil }
+        link.updateNow()
+        mac.send(.update(going))
+        await wait("goes") { link.isAwayForUpdate && !link.hasPresses }
+        // It closed in the middle of a greeting: that is still the restart.
+        mac.drop(.other(.other(nil)))
+        await rest(20)
+        XCTAssertNil(link.trouble)
+        await wait("back") { link.isOn }
+        mac.drop(.other(.thisMacNeedsUpdate))
+        await wait("why") { link.trouble == .thisMacNeedsUpdate }
+        XCTAssertFalse(link.isUpdating)
+        XCTAssertNil(link.updateCard)
+    }
+
+    @MainActor func testAnAereThatComesBackWithoutAWordAboutUpdatesOffersNone() async {
+        let mac = FakeMac(), link = known(mac, update: offered)
+        link.wake()
+        await wait("offered") { link.updateCard != nil }
+        mac[\.update] = nil
+        mac.drop()
+        await wait("gone") { link.isOn && link.update == nil }
+        XCTAssertNil(link.updateCard)
+    }
+
+    @MainActor func testWhileItIsOnlyDownloadedAChatIsAsAlways() async {
+        let mac = FakeMac(), link = known(mac, update: offered)
+        link.wake()
+        await wait("offered") { link.updateCard != nil }
+        mac.send(.update(RemoteUpdate(running: old, offer: new, progress: 0.3)))
+        await wait("downloads") { link.isUpdating }
+        XCTAssertFalse(link.isAwayForUpdate)
+        mac[\.reachable] = false
+        mac.drop()
+        await wait("a line that drops is said") { link.trouble != nil }
+        XCTAssertNil(link.updateCard)
+    }
+
+    @MainActor func testAMessageWrittenMeanwhileWaitsWithTheAppPutAway() async {
+        let mac = FakeMac(), link = known(mac, update: offered)
+        link.wake()
+        await wait("offered") { link.updateCard != nil }
+        link.updateNow()
+        mac.send(.update(going))
+        await wait("goes") { link.isAwayForUpdate && !link.hasPresses }
+        mac[\.reachable] = false
+        mac.drop()
+        await wait("away") { !link.isOn }
+        link.send("And the ferns", project: UUID(), chat: UUID())
+        link.sleep()
+        await rest(20)
+        XCTAssertNil(link.outgoing.first?.problem)
+        mac[\.update] = RemoteUpdate(running: new)
+        mac[\.reachable] = true
+        link.wake()
+        await wait("sent") { mac.requests.contains { if case .send(_, _, _, "And the ferns", _) = $0 { true } else { false } } }
+    }
+
+    @MainActor func testWhatWentWrongIsForgottenOnceItIsOver() async {
+        let mac = FakeMac(), link = known(mac, update: offered)
+        link.wake()
+        await wait("offered") { link.updateCard != nil }
+        mac[\.refusal] = "Something else began there meanwhile."
+        link.updateNow()
+        await wait("why") { link.updateProblem != nil }
+        mac.send(.update(RemoteUpdate(running: new)))
+        await wait("somebody did it there") { link.update?.offer == nil }
+        XCTAssertNil(link.updateProblem)
+        XCTAssertFalse(link.hasUpdateToShow)
+    }
+
+    @MainActor func testSomethingThisAppHasNoWordsForIsSaidToBeThere() async {
+        let mac = FakeMac(), link = known(mac, update: RemoteUpdate(running: old, offer: new, others: ["vault"]))
+        link.wake()
+        await wait("offered") { link.updateCard != nil }
+        XCTAssertFalse(link.updateIsInNobodysWay)
+        XCTAssertTrue(link.updateEndsMore)
+        XCTAssertEqual(link.updateEnds, [])
     }
 
     @MainActor func testTheOldAereComesBack() async {

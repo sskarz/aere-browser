@@ -12,8 +12,9 @@ import SwiftUI
 
 struct UpdateStep: View {
     let link: PhoneLink
-    /// The person pressed "Update now" and sees what that ends.
-    @State private var asks = false
+    private enum Asks { case no, yes, pressed }
+    /// The person pressed "Update now" and sees what that ends. After "Stop and update" once more, if something new is there.
+    @State private var asks = Asks.no
     @Environment(AppModel.self) private var app
 
     private enum Step: Equatable { case none, ready, busy, ends, waits, needsYou, goes, done }
@@ -24,8 +25,8 @@ struct UpdateStep: View {
         case .goes: .goes
         case .done: .done
         case .ready where link.updateIsInNobodysWay: .ready
-        case .ready: asks ? .ends : .busy
-        case .waits: asks && !link.updateIsInNobodysWay ? .ends : link.update?.asking?.isEmpty == false ? .needsYou : .waits
+        case .ready: asks == .no ? .busy : .ends
+        case .waits: asks == .yes && !link.updateIsInNobodysWay ? .ends : link.update?.asking?.isEmpty == false ? .needsYou : .waits
         }
     }
     private var newer: RemoteUpdate.Version? {
@@ -49,7 +50,7 @@ struct UpdateStep: View {
         .motion(value: link.updateProblem)
         .motion(value: link.updatableAgents)
         .motion(value: link.update?.stops.count)
-        .onChange(of: step) { _, now in if now == .done || now == .none { asks = false } }
+        .onChange(of: step) { _, now in if now == .done || now == .none || now == .ready { asks = .no } }
     }
 
     private var content: some View {
@@ -64,28 +65,32 @@ struct UpdateStep: View {
                 if let count = link.update?.stops.count, count > 0 {
                     main(count == 1 ? "Update when 1 agent is done" : "Update when \(count) agents are done", .clock) { link.updateWhenDone() }
                 } else { main("Update when it isn\u{2019}t in use", .clock) { link.updateWhenDone() } }
-                line("Update now", .get) { asks = true }
+                line("Update now", .get) { asks = .yes }
             case .ends:
                 let chats = link.update?.stops ?? []
-                Text(chats.isEmpty ? "Before you update" : "Updating now stops these").font(.headline).accessibilityAddTraits(.isHeader)
+                Text(chats.isEmpty || link.updateEnds.contains(.person) ? "Before you update" : "Updating now stops these").font(.headline).accessibilityAddTraits(.isHeader)
                 ForEach(chats) { chat in
                     Button { app.open(chat, on: link) } label: { row(chat) }.buttonStyle(.pressRow)
                 }
                 ForEach(link.updateEnds, id: \.self) { other in
                     if let words = link.updateWouldEnd(other) { Text(words).frame(maxWidth: .infinity, minHeight: 30, alignment: .leading) }
                 }
-                main(chats.isEmpty ? "Update anyway" : "Stop and update", .get) { link.updateNow() }
-                line("Not now", .close) { asks = false }
+                if link.updateEndsMore { Text("Something else that is open there").frame(maxWidth: .infinity, minHeight: 30, alignment: .leading) }
+                main(chats.isEmpty ? "Update anyway" : "Stop and update", .get) {
+                    asks = .pressed
+                    link.updateNow()
+                }
+                line("Not now", .close) { asks = .no }
             case .waits:
                 title
                 said(.clock, link.updateWaitsFor)
-                if !link.updateIsInNobodysWay { line("Update now", .get) { asks = true } } else { line("Update now", .get) { link.updateNow() } }
+                if !link.updateIsInNobodysWay { line("Update now", .get) { asks = .yes } } else { line("Update now", .get) { link.updateNow() } }
                 line("Cancel", .close) { link.dontUpdate() }
             case .needsYou:
                 title
                 said(.ask, "An agent needs you first")
                 if let chat = link.update?.asking?.first { main(chat.title, .next) { app.open(chat, on: link) } }
-                line("Update now", .get) { asks = true }
+                line("Update now", .get) { asks = .yes }
                 line("Cancel", .close) { link.dontUpdate() }
             case .goes: UpdateBar(progress: progress)
             case .done: said(.check, newer?.name ?? "Up to date")
@@ -112,7 +117,7 @@ struct UpdateStep: View {
     private func main(_ words: String, _ icon: PenIcon, _ act: @escaping () -> Void) -> some View {
         Button(action: act) {
             HStack(spacing: 9) {
-                Text(words).lineLimit(2)
+                Text(words)
                 PenMark(icon, side: 17, weight: 2.8)
             }
         }
@@ -186,14 +191,31 @@ private struct AgentUpdateRow: View {
     }
 }
 
-/// At the end of a chat, in place of "Can't reach": what is sent now waits for that Mac.
+/// At the end of a chat, in place of "Can't reach": what is sent now waits for that Mac. Then, for a moment, what it runs.
 struct UpdateLine: View {
     let link: PhoneLink
+    /// Nil: it is still away.
+    let done: String?
+
+    /// Nil: nothing to say in a chat.
+    init?(_ link: PhoneLink) {
+        self.link = link
+        if case .done(let version) = link.updateCard { done = version.name ?? "Up to date" }
+        else if link.isAwayForUpdate { done = nil }
+        else { return nil }
+    }
+
     var body: some View {
         HStack(spacing: 8) {
-            LoopMark(side: 15).accessibilityHidden(true)
-            Text("\(link.name) is updating")
+            if let done {
+                PenMark(.check, side: 15).foregroundStyle(Color.signal).accessibilityHidden(true)
+                Text(done)
+            } else {
+                LoopMark(side: 15).accessibilityHidden(true)
+                Text("\(link.name) is updating")
+            }
         }
+        .contentTransition(.opacity)
         .font(.small).soft()
         .accessibilityElement(children: .combine)
     }
