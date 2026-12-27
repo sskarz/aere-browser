@@ -299,7 +299,8 @@ enum AgentPaneSyntax {
 
 // MARK: - Views
 
-/// Shades inline code behind its words only. By itself the shade of code that wraps runs on to the end of the line.
+/// Shades inline code behind its words only, with the same height on every line. By itself the shade of code that wraps runs on to the
+/// end of the line, and wherever its paragraph goes on below it takes in the space between the two lines.
 @MainActor
 final class AgentPaneLayoutManager: NSLayoutManager {
     override func fillBackgroundRectArray(_ rectArray: UnsafePointer<NSRect>, count rectCount: Int,
@@ -310,22 +311,37 @@ final class AgentPaneLayoutManager: NSLayoutManager {
               !(firstTextView?.selectedRanges.contains { NSIntersectionRange($0.rangeValue, charRange) == charRange } ?? false) else {
             return super.fillBackgroundRectArray(rectArray, count: rectCount, forCharacterRange: charRange, color: color)
         }
+        let boxes = (0..<rectCount).flatMap { codeBoxes(in: rectArray[$0], storage: storage, container: container) }
+        boxes.withUnsafeBufferPointer { buffer in
+            guard let start = buffer.baseAddress, !buffer.isEmpty else { return }
+            super.fillBackgroundRectArray(start, count: buffer.count, forCharacterRange: charRange, color: color)
+        }
+    }
+
+    /// `rect` as one box for each line it lies on (whole lines in the middle of long code can come as a single rect).
+    private func codeBoxes(in rect: NSRect, storage: NSTextStorage, container: NSTextContainer) -> [NSRect] {
+        guard rect.height > 0 else { return [] }
         let origin = firstTextView?.textContainerOrigin ?? .zero
-        let rects = (0..<rectCount).map { index -> NSRect in
-            var rect = rectArray[index]
-            guard rect.height > 0 else { return rect }
-            let point = NSPoint(x: rect.minX - origin.x, y: rect.midY - origin.y)
-            let used = lineFragmentUsedRect(forGlyphAt: glyphIndex(for: point, in: container), effectiveRange: nil)
+        let text = storage.string as NSString
+        var boxes: [NSRect] = []
+        var glyph = glyphIndex(for: NSPoint(x: rect.minX - origin.x, y: rect.minY - origin.y + 1), in: container)
+        while glyph < numberOfGlyphs {
+            var line = NSRange(location: 0, length: 0)
+            let used = lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: &line).offsetBy(dx: origin.x, dy: origin.y)
+            guard line.length > 0, used.minY < rect.maxY - 1 else { break }
+            let characters = characterRange(forGlyphRange: line, actualGlyphRange: nil)
+            // The used part of a line ends with the space to the next one. A paragraph's last line has none.
+            var spacing: CGFloat = 0
+            if NSMaxRange(characters) < NSMaxRange(text.paragraphRange(for: NSRange(location: characters.location, length: 0))) {
+                spacing = (storage.attribute(.paragraphStyle, at: characters.location, effectiveRange: nil) as? NSParagraphStyle)?.lineSpacing ?? 0
+            }
             // (In a list the next line starts at the item's words, not at the list's edge.)
-            let start = max(rect.minX, used.minX + origin.x), end = min(rect.maxX, used.maxX + origin.x)
-            rect.origin.x = start
-            rect.size.width = max(0, end - start)
-            return rect
+            let left = max(rect.minX, used.minX), right = min(rect.maxX, used.maxX)
+            let top = max(rect.minY, used.minY), bottom = min(rect.maxY, used.maxY - spacing)
+            if right > left, bottom > top { boxes.append(NSRect(x: left, y: top, width: right - left, height: bottom - top)) }
+            glyph = NSMaxRange(line)
         }
-        rects.withUnsafeBufferPointer { buffer in
-            guard let start = buffer.baseAddress else { return }
-            super.fillBackgroundRectArray(start, count: rectCount, forCharacterRange: charRange, color: color)
-        }
+        return boxes
     }
 }
 
