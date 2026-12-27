@@ -35,24 +35,33 @@ struct ChatView: View {
     /// What the page shows.
     private var there: RemoteChat? { before ?? shown }
 
-    /// An entry, or the line where another agent took over while the chat was open here (by the chat that went on). That one stays the
-    /// same, with its pen, once its Mac says it too.
+    /// What stands on the page, or the line where another agent took over while the chat was open here (by the chat that went on). That one
+    /// stays the same, with its pen, once its Mac says it too.
     private struct Row: Identifiable {
         enum ID: Hashable { case entry(Int), pickUp(UUID) }
         let id: ID
-        let entry: RemoteEntry?
+        /// Nil: its Mac doesn't say that line yet.
+        let row: PhoneChatRow?
+        var gap: Double { row?.gap ?? 22 }
+        var entry: RemoteEntry? { if case .entry(let entry, _)? = row?.kind { entry } else { nil } }
     }
 
-    private func rows(of there: RemoteChat, _ chat: UUID) -> [Row] {
-        let isBefore = there.id != chat
-        var rows = entries.map { Row(id: .entry($0.id), entry: $0) }, one = isBefore ? app.wentOn[chat] : chat
+    /// `rows`: as the page has them.
+    private func rows(_ rows: [PhoneChatRow], isBefore: Bool, _ chat: UUID) -> [Row] {
+        var rows = rows.map { Row(id: .entry($0.id), row: $0) }, one = isBefore ? app.wentOn[chat] : chat
         for index in rows.indices.reversed() {
             guard let now = one, let before = app.wentOn[now] else { break }
             guard let entry = rows[index].entry, PhoneText.agentBefore(entry) != nil else { continue }
-            rows[index] = Row(id: .pickUp(now), entry: entry)
+            rows[index] = Row(id: .pickUp(now), row: rows[index].row)
             one = before
         }
-        return rows + (isBefore ? [Row(id: .pickUp(chat), entry: nil)] : [])
+        return rows + (isBefore ? [Row(id: .pickUp(chat), row: nil)] : [])
+    }
+
+    /// `entries` by the Mac's rules.
+    private func standing(_ there: RemoteChat) -> [PhoneChatRow] {
+        let threads = link.project(there.project)?.threads ?? []
+        return PhoneChatRow.rows(entries, inCoordinator: there.state.isCoordinator, isWhole: !there.isCut && (there.hidden ?? 0) == 0) { label in threads.first { $0.label == label }.map { ($0.id, $0.title) } }
     }
 
     private var entries: [RemoteEntry] {
@@ -73,6 +82,8 @@ struct ChatView: View {
     @State private var place = Place()
     @State private var seen = Seen()
     @State private var heights = MediaHeights()
+    /// The newest entry when the page opened: what comes after it draws itself.
+    @State private var opened: Int?
     /// The newest line is far below.
     @State private var isAway = false
     /// Counts the presses that lead there.
@@ -120,7 +131,7 @@ struct ChatView: View {
                             Text("What should it do?").font(.headline2).fontDesign(.serif).soft().frame(maxWidth: .infinity).padding(.top, 70)
                         }
                         if there == nil, let chat, let earlier = link.earlier(of: chat) { PickUpLine(before: earlier.agentName, now: agentName(of: chat)) }
-                        ForEach(outgoing) { OutgoingView(link: link, message: $0) }
+                        if !outgoing.isEmpty { VStack(spacing: 8) { ForEach(outgoing) { OutgoingView(link: link, message: $0) } }.padding(.top, spaceToMessage) }
                         if let signsIn { SignInCard(link: link, agent: signsIn, chat: chat).id("sign in \(signsIn)").transition(.opacity) }
                         if let line = UpdateLine(link) { line.transition(.opacity) }
                         // At the end: a chat opens at its newest line, and what is above that isn't on screen.
@@ -239,9 +250,10 @@ struct ChatView: View {
             }
             .overlay(alignment: .top) { if setup == nil { jump.transition(.opacity) } }
         }
-        .background { PaperDots().ignoresSafeArea() }
         .onPaper()
         .environment(\.mediaHeights, heights)
+        .environment(\.stampColor, ProjectMark(stored: link.project(project)?.icon).color)
+        .onChange(of: entries.last?.id, initial: true) { if opened == nil { opened = entries.last?.id } }
         .modifier(KnowsRefs(link: link, project: project))
         .onAppear { heights.changed = keepPlace }
         .watching(chat, on: link)
@@ -296,12 +308,18 @@ struct ChatView: View {
         } else if there.isCut {
             Text("Earlier messages are on \(link.name).").font(.small).soft().frame(maxWidth: .infinity)
         }
-        ForEach(rows(of: there, chat)) { row in
-            if case .pickUp(let next) = row.id { pickUp(row.entry, in: next, of: there) }
-            else if let entry = row.entry { EntryView(entry: entry, link: link, project: project, chat: there.id) }
+        // Each keeps its own distance to the one above.
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(rows(standing(there), isBefore: there.id != chat, chat)) { row in
+                Group {
+                    if case .pickUp(let next) = row.id { pickUp(row.entry, in: next, of: there) }
+                    else if let row = row.row { self.row(row, in: there) }
+                }
+                .padding(.top, row.gap)
+            }
         }
         ForEach(link.waiting(in: there)) { one in
-            VStack(spacing: 15) {
+            VStack(spacing: 8) {
                 Bubble(text: one.text, acts: { app.acts(for: one, in: there, on: link) }).opacity(0.6)
                 Text("Next in line").font(.small).soft().frame(maxWidth: .infinity, alignment: .trailing)
             }
@@ -312,9 +330,25 @@ struct ChatView: View {
             AskCard(title: ask.question?.text ?? PhoneText.step(ask.tool), line: "", asking: Asking(mac: link.id, project: project, chat: chat, place: "ask \(chat)"))
         } else if let what = PhoneText.waitsAtTheMac(there.state) {
             NeedNote(title: "Needs you on \(link.name)", line: what)
-        } else if ["working", "starting", "waiting"].contains(there.state.status), entries.last?.activity?.isRunning != true {
-            WorkingLine(text: there.state.line.isEmpty ? "Working" : there.state.line).font(.subheadline).soft()
+        } else if let work = PhoneWork.of(there.state, entries: entries) {
+            // (Room for Cue, who looks over the box meanwhile.)
+            WorkLine(work: work, began: link.began[there.id]?.at).padding(.bottom, 30)
         }
+    }
+
+    @ViewBuilder private func row(_ row: PhoneChatRow, in there: RemoteChat) -> some View {
+        switch row.kind {
+        case .entry(let entry, let isUnder): EntryView(entry: entry, link: link, project: project, chat: there.id, isUnder: isUnder)
+        case .note(let line, let steps): NoteLine(line: line, steps: steps, link: link, project: project, media: ChatMedia(link: link, chat: there.id), isNew: opened.map { row.id > $0 } ?? false)
+        case .startedBy(let words): BeganLine(text: words)
+        }
+    }
+
+    /// From the last of the chat to a message on its way, beside the page's own space: once it is there, nothing jumps.
+    private var spaceToMessage: Double {
+        guard let there, there.id == chat, there.state.ask == nil, link.waiting(in: there).isEmpty, PhoneText.waitsAtTheMac(there.state) == nil, PhoneWork.of(there.state, entries: entries) == nil else { return 0 }
+        let rows = standing(there)
+        return rows.isEmpty ? 0 : PhoneChatRow.gapToMessage(below: rows) - 15
     }
 }
 
@@ -431,6 +465,8 @@ private struct WriteBox: View {
     @Environment(\.accessibilityReduceMotion) private var isCalm
     /// One line of writing: what is beside it is as high, so that it stands in its middle at any size of letters.
     @ScaledMetric(relativeTo: .body) private var line = 22.0
+    /// Looks over the box while the agent works.
+    @State private var cue: HomeCue?
     private var tall: CGFloat { max(Floating.height, line + 28) }
 
     private func nextKind(_ next: Addressee?) -> String? { if case .agent(_, let kind)? = next { kind } else { nil } }
@@ -459,6 +495,8 @@ private struct WriteBox: View {
             setup = new
         }
         let steps = state?.steps ?? []
+        // (Where somebody writes, and under a card, there is no room for him.)
+        let cueComes = state?.status == "working" && state?.turnSeconds != nil && state?.ask == nil && !isOverKeyboard && setup == nil && height != .compact
         VStack(alignment: .leading, spacing: 5) {
             // (The room over the keyboard is for what is said.)
             if !steps.isEmpty, !hasKeyboard { StepsChip(steps: steps, setup: asks).padding(.trailing, 60).transition(.leavesAtOnce) }
@@ -511,6 +549,14 @@ private struct WriteBox: View {
             .offersCommands(in: box, isWriting: isWriting, setup: $setup)
             if !hasKeyboard, !isOverKeyboard || height != .compact { WhereLine(link: link, folder: folder, isOwnCopy: isOwnCopy == true ? true : nil, chat: chat, setup: asks).transition(.leavesAtOnce) }
         }
+        // (Behind the to-do list where there is one: that has some air above it.)
+        .background(alignment: .topLeading) { if let cue { HomeCueView(view: cue.back).frame(width: 150, height: HomeCue.Place.box.edge).offset(y: (steps.isEmpty || hasKeyboard ? 0 : 4) - HomeCue.Place.box.edge).accessibilityHidden(true) } }
+        .overlay(alignment: .topLeading) { if let cue { HomeCueView(view: cue.front).frame(width: 150, height: HomeCue.Place.box.edge).offset(y: (steps.isEmpty || hasKeyboard ? 0 : 4) - HomeCue.Place.box.edge).allowsHitTesting(false).accessibilityHidden(true) } }
+        .onChange(of: cueComes, initial: true) {
+            if cue == nil { cue = HomeCue(.box) }
+            cue?.show(.init(working: cueComes ? [own] : []))
+        }
+        .task(id: cue == nil) { await cue?.live() }
         .animation(Feel.panel.moving(isCalm) ?? .fade, value: steps.isEmpty)
         // A new turn begins without one.
         .onChange(of: steps.isEmpty) { if steps.isEmpty, setup == .steps { setup = nil } }

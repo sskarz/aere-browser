@@ -18,34 +18,11 @@ struct CardView: View {
     let link: PhoneLink
     let project: UUID
     let chat: UUID
-    @Environment(AppModel.self) private var app
     @State private var isSending = false
     @State private var problem: String?
 
     var body: some View {
         switch card.kind {
-        case .started(let thread, let label, let title):
-            Button { app.openThread(thread, of: project, on: link.id) } label: {
-                HStack(spacing: 12) {
-                    if !label.isEmpty { Text(label).font(.footnote.weight(.heavy)).padding(.horizontal, 7).padding(.vertical, 3).background(Color.ink.opacity(0.09), in: .rect(cornerRadius: 7, style: .continuous)) }
-                    Text(title).bold().multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-                    state(of: thread)
-                }
-                .padding(.horizontal, 13)
-                .padding(.vertical, 10)
-                .frame(minHeight: 50)
-                .background { RoundedRectangle(cornerRadius: 15, style: .continuous).fill(Color.card).strokeBorder(Color.line, lineWidth: 2) }
-                .contentShape(.rect)
-            }
-            .buttonStyle(.pressRow)
-        case .report(let thread, let from, let text, let how):
-            VStack(alignment: .leading, spacing: 8) {
-                Text(how.map { "\(from), \($0.lowercased())" } ?? from).font(.small).soft()
-                BlocksView(text: text)
-                if let thread { Button("Open Thread") { app.openThread(thread, of: project, on: link.id) }.buttonStyle(.inkSmall) }
-            }
-            .padding(15)
-            .paperCard()
         case .permission(let thread, let title, let tool, let answer): waiting(thread, title, tool, answer)
         case .question(let thread, let title, let question, let answer): waiting(thread, title, question.text, answer)
         case .plan(let steps): plan(steps)
@@ -62,10 +39,8 @@ struct CardView: View {
             .paperCard()
         case .artifact(let artifact): ArtifactRow(card: artifact, words: words, link: link, project: project, chat: chat)
         case .away(let summary): AwayLine(summary: summary)
-        case .wrote(let thread, let name, let text):
-            Text(QuietLine.text([(text == nil ? "Forwarded your message to " : "Wrote to ", nil), (name, link.thread(thread) == nil ? nil : thread), (text.map { ": \($0)" } ?? "", nil)]))
-                .font(.subheadline).soft().lineLimit(4).frame(maxWidth: .infinity, alignment: .leading)
-        case .other: NoticeView(text: words)
+        // (What goes between the coordinator and its threads is a `NoteLine`.)
+        case .started, .report, .wrote, .reportedBack, .other: NoticeView(text: words)
         }
     }
 
@@ -74,15 +49,6 @@ struct CardView: View {
             NoticeView(text: "\(title): \(what)\n\(answer)")
         } else {
             AskCard(title: title, line: what, asking: Asking(mac: link.id, project: project, chat: thread, place: "card \(card.id)"))
-        }
-    }
-
-    /// How that thread is now, not when it was started. That it works is said in the lists: here only the chat's own work moves.
-    @ViewBuilder private func state(of thread: UUID) -> some View {
-        switch link.isFresh ? link.thread(thread)?.group : nil {
-        case "needsYou": NeedDot()
-        case "review": PenMark(.check, side: 18).foregroundStyle(Color.good)
-        default: PenMark(.next, side: 14).opacity(0.5)
         }
     }
 
@@ -117,16 +83,8 @@ struct CardView: View {
     }
 }
 
-/// Quiet words, some of which open a thread.
+/// Words in a quiet line that open something.
 enum QuietLine {
-    static func text(_ pieces: [(words: String, thread: UUID?)]) -> AttributedString {
-        pieces.reduce(into: AttributedString()) { line, piece in
-            var words = AttributedString(piece.words)
-            if let thread = piece.thread { make(&words, PhoneRefs.address(of: thread)) }
-            line.append(words)
-        }
-    }
-
     static func make(_ words: inout AttributedString, _ address: URL?) {
         words.link = address
         words.foregroundColor = Color.ink

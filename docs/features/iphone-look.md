@@ -8,7 +8,7 @@ Aere Browser and Aere Agents are drawn with the same pen (`phone/Shared/Ink.swif
 - **No text that explains.** A word stays only if the person has to read it: what a command does, what is lost, what can't be undone. The rest is shown by motion, or left out because it is plain to see.
 - **Everything comes from somewhere.** What opens grows out of what was pressed and goes back into it. Nothing pops in.
 - **Whatever waits, moves.** iOS's grey wheel is used nowhere.
-- **In a chat one thing moves: its own work**, the step it is at or the line at the end. A thread's card there stands still; the lists show which threads work.
+- **In a chat one thing moves: its own work**, the line at the end with Cue above the box. Steps and threads stand still; the lists show which threads work.
 
 | Mark | For |
 |---|---|
@@ -75,7 +75,13 @@ From a [mockup](https://claude.ai/artifact/Y1BzbDKRh4JZEGbUpY12JQ) (2026-12-26).
 - **Anything to allow is looked at first.** Look at It opens the question out of its card (`AskStage`), over whatever page is on screen. The rules of [what a phone may do](iphone-app.md#what-a-phone-may-do) are as before: the exact command, all of it on screen once, Face ID.
 - **Threads** (`ThreadsScreen`) stand in the Mac's groups, each with its branch and pull requests on a twig below it.
 - **Pressing and holding** (`HoldMenu.swift`) opens a card under the finger: on a thread or chat, in the lists and on the name over its page, Rename, Resolve or Close, and Delete; on a message or an answer, Copy and Share. Delete asks in the same card.
-  A name is typed over where it stands (`NameField`). A message has this menu instead of iOS's own for text; the page of a question keeps iOS's (`BlocksView.acts`). Code has a button of its own that copies it.
+  A name is typed over where it stands (`NameField`). A message has this menu instead of iOS's own for text; the page of a question keeps iOS's (`BlocksView.acts`). Code has a word above it that copies it.
+- **A chat reads as on the Mac** (from a [mockup](https://claude.ai/artifact/5pgAMb4tHYRbtzQd4q4MQD), 2026-12-27). `PhoneChatRow.rows` puts the entries on the page by the Mac's rules (`ProjectNoteLine`, `joinSteps`, `AgentPaneStyle.gap`); a change to those goes there too.
+  - What goes between the coordinator and its threads is one quiet line (`NoteLine`): "Started Paint and Glue", never a card with a whole report. Lines that say the same share one, and the agent's steps around them fold into it. A press opens each thread's words and the steps, and from there the thread.
+  - In a thread's chat the coordinator's own messages don't show, only "Started by the coordinator" at its start. A message of the person's that it sent on is their bubble, and says so.
+  - The person's words stand on the color of the project's stamp (`stampColor`), a long message is folded, headings are Aere's serif, and code has its language and Copy above it (`PhoneCode` colors it). There are no dots behind a chat: they made it hard to read.
+  - At the end stands what the agent does and for how long (`WorkLine`, `PhoneWork`), with a phrase written by hand. Steps stand still.
+  - Cue looks over the message box while the agent works (`HomeCue.Place.box`), also over its to-do list. He goes down where somebody writes, under a card and on a phone on its side.
 - **Agents have their own logos** (`AgentMark`), from the same lines as the Mac's (`AgentBrandMark`).
 
 ## First runs

@@ -106,29 +106,9 @@ public enum PhoneText {
         now.timeIntervalSince(date) < 60 ? "now" : date.formatted(Date.RelativeFormatStyle(presentation: .numeric, unitsStyle: .narrow))
     }
 
-    /// A chat's entries for people. Aere tells a coordinator about its threads in a message to the agent: where a card right above already
-    /// says it, nothing is left of that, else one line. `isOver`: no turn runs (`isOver(_:)`).
+    /// A chat's entries for people (`PhoneChatRow` puts them on the page). `isOver`: no turn runs (`isOver(_:)`).
     public static func shown(_ entries: [RemoteEntry], isOver: Bool = false) -> [RemoteEntry] {
-        /// The threads whose cards came since somebody last said something.
-        var said = Set<String>()
-        var shown: [RemoteEntry] = entries.compactMap { entry in
-            guard entry.isOnCard != true, entry.from != RemoteEntry.cardAnswers else { return nil }
-            if entry.kind == "user", entry.from == RemoteEntry.threadUpdates {
-                var names: [String] = []
-                for line in entry.text.split(separator: "\n") where line.hasPrefix("- t") {
-                    let name = String(line.dropFirst(2).prefix { $0 != " " })
-                    if name.count > 1, name.dropFirst().allSatisfy(\.isNumber), !names.contains(name) { names.append(name) }
-                }
-                defer { said = [] }
-                if !said.isEmpty, said.isSuperset(of: names) { return nil }
-                var line = RemoteEntry(id: entry.id, kind: "notice")
-                line.text = names.isEmpty ? "Caught up on its threads" : "Caught up on " + names.formatted(.list(type: .and).locale(Locale(identifier: "en_US")))
-                return line
-            }
-            if case .report(_, let from, _, _)? = RemoteCard(entry)?.kind { said.insert(from.components(separatedBy: " \u{00B7} ")[0]) }
-            else if entry.kind != "activity", entry.kind != "card" { said = [] }
-            return entry
-        }
+        var shown = entries.filter { $0.isOnCard != true && $0.from != RemoteEntry.cardAnswers }
         // Steps with something below them are over, unless one of them still runs. (An older Aere on the Mac says they run until the turn ends.)
         for index in shown.indices where shown[index].activity?.isRunning == true && (isOver || index < shown.count - 1 && shown[index].activity.flatMap(runs) == nil) {
             shown[index].activity?.isRunning = false

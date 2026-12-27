@@ -5,6 +5,7 @@
 //  (2026-12-27, docs/features/iphone-look.md) Cue behind the Mac of the first page. He is the Cue of Aere on the Mac (`CuePlay`, `CueBody`, `CueLayers`):
 //  he shows how things stand, and a finger can tap him, hold him down, stroke him, pull him out and throw him. One view stands behind the
 //  Mac; what is before it (his fingertips, he himself in the hand) is in another one over it. Nothing runs while he stands still.
+//  In a chat he looks over the message box in the same way, only while the agent works.
 //
 
 import QuartzCore
@@ -20,8 +21,19 @@ final class HomeCue: NSObject, UIGestureRecognizerDelegate {
         var isAway = false
     }
 
-    /// Of the icon's size, and where he stands in the drawing: the Mac's upper edge, from one end to the other.
-    private static let scale: CGFloat = 0.57, edge: CGFloat = 41, x: CGFloat = 84, sides: ClosedRange<CGFloat> = 40...126
+    /// Of the icon's size, and where he stands in his view: the edge he looks over, from one end to the other.
+    struct Place {
+        let scale: CGFloat, edge: CGFloat, x: CGFloat, sides: ClosedRange<CGFloat>
+        /// He is there only while something works.
+        var onlyWorks = false
+        static let home = Place(scale: 0.57, edge: 41, x: 84, sides: 40...126)
+        static let box = Place(scale: 0.6, edge: 52, x: 58, sides: 12...140, onlyWorks: true)
+    }
+
+    private let place: Place
+    private var scale: CGFloat { place.scale }
+    /// Behind the edge, out of sight.
+    private static let under: CGFloat = -20
     private static let sleepsAfter: TimeInterval = 14
 
     let back = Stage(), front = Stage()
@@ -30,7 +42,7 @@ final class HomeCue: NSObject, UIGestureRecognizerDelegate {
     let play = CuePlay()
     private let layers = CueLayers(), before = CueFrontLayers(), opening = CALayer(), sized = CALayer(), out = CALayer()
     /// How much of him shows over the Mac.
-    private var up = CueBody.Spring(-20, .hop)
+    private var up = CueBody.Spring(HomeCue.under, .hop)
     private var news: News?
     private var isAsleep = false
     private var lastStir = Date.distantPast
@@ -40,7 +52,7 @@ final class HomeCue: NSObject, UIGestureRecognizerDelegate {
     private var saidHello = false
 
     /// There is one first page.
-    static let shared = HomeCue()
+    static let shared = HomeCue(.home)
 
     /// Not a view of its own to anyone: he takes only the touches on him.
     final class Stage: UIView {
@@ -50,12 +62,13 @@ final class HomeCue: NSObject, UIGestureRecognizerDelegate {
         override func didMoveToWindow() { super.didMoveToWindow(); onChange?() }
     }
 
-    private override init() {
+    init(_ place: Place) {
+        self.place = place
         super.init()
         sized.addSublayer(layers.root)
         // (Ducked, he is taller than the Mac: nothing of him comes out under it.)
         opening.masksToBounds = true
-        opening.frame = CGRect(x: -1000, y: -1000, width: 2132, height: 1090)
+        opening.frame = CGRect(x: -1000, y: -1000, width: 2132, height: 1000 + place.edge + (place.onlyWorks ? 14 : 49))
         opening.bounds.origin = opening.frame.origin
         opening.addSublayer(sized)
         back.layer.addSublayer(opening)
@@ -82,7 +95,7 @@ final class HomeCue: NSObject, UIGestureRecognizerDelegate {
         }
         play.seat = { [weak self] in
             guard let self else { return nil }
-            return .init(foot: CGPoint(x: Self.x, y: Self.edge - up.value + CueArt.size.height * Self.scale), edge: Self.edge, sides: Self.sides, scale: Self.scale, up: up.target)
+            return .init(foot: CGPoint(x: place.x, y: place.edge - up.value + CueArt.size.height * scale), edge: place.edge, sides: place.sides, scale: scale, up: up.target)
         }
         play.field = { [weak self] in self?.field ?? .zero }
         play.onWake = { [weak self] in self?.wake() }
@@ -138,12 +151,12 @@ final class HomeCue: NSObject, UIGestureRecognizerDelegate {
 
     private func draw() {
         guard let inks else { return }
-        layers.draw(play.body, scale: Self.scale, now: play.now)
-        before.draw(play, scale: Self.scale, inks)
+        layers.draw(play.body, scale: scale, now: play.now)
+        before.draw(play, scale: scale, inks)
         quietly {
             let foot = play.foot, holder = play.isOut ? out : sized
-            holder.position = CGPoint(x: foot.x, y: foot.y - CueArt.size.height * Self.scale)
-            holder.transform = CATransform3DMakeAffineTransform(CGAffineTransform(scaleX: Self.scale, y: Self.scale))
+            holder.position = CGPoint(x: foot.x, y: foot.y - CueArt.size.height * scale)
+            holder.transform = CATransform3DMakeAffineTransform(CGAffineTransform(scaleX: scale, y: scale))
         }
     }
 
@@ -228,7 +241,7 @@ final class HomeCue: NSObject, UIGestureRecognizerDelegate {
         stir()
         guard news != nil else { return }
         pose()
-        if !saidHello, play.mood == .rests, play.motion() == .full {
+        if !place.onlyWorks, !saidHello, play.mood == .rests, play.motion() == .full {
             up.set(up.target)
             hello()
         }
@@ -249,7 +262,7 @@ final class HomeCue: NSObject, UIGestureRecognizerDelegate {
         news = new
         stir()
         pose()
-        guard let old, back.window != nil else { return }
+        guard let old, back.window != nil, !place.onlyWorks else { return }
         if new.needs > old.needs {
             play.perform(.knocks)
         } else if new.needs > 0 {
@@ -281,7 +294,7 @@ final class HomeCue: NSObject, UIGestureRecognizerDelegate {
         case .works: CueLayers.Loop.read.restingLook ?? .zero
         default: CGPoint(x: 0, y: 0.2)
         }
-        up.target = switch mood { case .asks: 49; case .works: 39; case .isAway, .sleeps: 31; case .rests, .isStuck: 34 }
+        up.target = place.onlyWorks ? (mood == .works ? 46 : Self.under) : switch mood { case .asks: 49; case .works: 39; case .isAway, .sleeps: 31; case .rests, .isStuck: 34 }
         wake()
     }
 
@@ -298,7 +311,9 @@ final class HomeCue: NSObject, UIGestureRecognizerDelegate {
         while (try? await Task.sleep(for: .seconds(.random(in: 2.4...5)))) != nil {
             guard play.motion() == .full, isStill else { continue }
             let quiet = Date().timeIntervalSince(lastStir)
-            if play.mood == .rests, !saidHello {
+            if place.onlyWorks {
+                if play.mood == .works, !play.body.eyes.isLine { layers.blink() }
+            } else if play.mood == .rests, !saidHello {
                 hello()
             } else if play.mood == .rests, quiet > Self.sleepsAfter {
                 isAsleep = true

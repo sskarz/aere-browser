@@ -15,6 +15,8 @@ struct EntryView: View {
     let link: PhoneLink
     let project: UUID
     let chat: UUID
+    /// "Stopped." right below what the person wrote.
+    var isUnder = false
     @Environment(AppModel.self) private var app
 
     private var media: ChatMedia { ChatMedia(link: link, chat: chat) }
@@ -26,9 +28,7 @@ struct EntryView: View {
                 let shown = link.chats[chat]
                 PickUpLine(before: before, now: PhoneText.agentAfter(entry, in: shown?.entries ?? [], now: shown?.state.agentName),
                            told: PhoneText.pickUp(entry)?.rows() ?? [], earlier: shown?.state.earlier.map { .chat(mac: link.id, project: RemoteWire.noProject, $0) })
-            } else if let label = PhoneText.thread(sending: entry) {
-                FromThread(label: label, text: entry.text, link: link)
-            } else if let from = entry.from {
+            } else if let from = entry.from, from != PhoneChatRow.forwarded {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("From \(from)").font(.small).soft()
                     BlocksView(text: entry.text) { app.acts(for: entry.text) }
@@ -39,114 +39,121 @@ struct EntryView: View {
                 VStack(alignment: .trailing, spacing: 8) {
                     if !sent.isEmpty { MediaView(names: sent.map(PhoneMediaName.init), from: media, isTrailing: true).padding(.leading, 50) }
                     if sent.isEmpty || !entry.text.isEmpty || !note.isEmpty { Bubble(text: entry.text, note: note) }
+                    if entry.from != nil { Text("Forwarded by the coordinator").font(.small).soft() }
                 }
+                .frame(maxWidth: .infinity, alignment: .trailing)
             }
         case "agent": BlocksView(text: entry.text, isStreaming: entry.isStreaming ?? false, media: media) { app.acts(for: entry.text) }
         case "activity": ActivityView(entry: entry, media: media)
         case "card":
             if let card = RemoteCard(entry) { CardView(card: card, words: entry.text, link: link, project: project, chat: chat) } else { NoticeView(text: entry.text) }
         // A notice, and anything a newer Aere adds: its words.
-        default: NoticeView(text: entry.text, isProblem: entry.isProblem ?? false)
+        default: NoticeView(text: entry.text, isProblem: entry.isProblem ?? false, isUnder: isUnder)
         }
     }
 }
 
-/// What a thread wrote to the coordinator. The Mac's line for it (`ProjectNoteLine`).
-private struct FromThread: View {
-    let label: String
-    let text: String
-    let link: PhoneLink
-    @State private var isOpen = false
-    @Environment(\.refs) private var refs
-
-    var body: some View {
-        let thread = refs.thread(label), all = PhoneText.visible(text), line = RemoteNames.oneLine(all)
-        Text(QuietLine.text([(thread.flatMap(link.thread)?.title ?? label, thread), (": \(isOpen ? all : line)", nil)]))
-            .font(.subheadline).soft().lineLimit(isOpen || line == all ? nil : 4).frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(.rect)
-            // (A press on the name opens the thread.)
-            .onTapGesture { if isOpen || line != all { withAnimation(.snappy) { isOpen.toggle() } } }
-            .accessibilityAction(named: isOpen ? "Show less" : "Show the whole message") { isOpen.toggle() }
-    }
+extension EnvironmentValues {
+    /// The color of the project's stamp. Nil: it has none, or this is no project.
+    @Entry var stampColor: Color?
 }
 
-/// What the person wrote.
+/// What the person wrote, on paper in the project's color as on the Mac. A long one is folded.
 struct Bubble: View {
     let text: String
     var note = ""
     /// What holding it offers. Nil or empty: what every message does.
     var acts: (() -> [HoldAct])?
+    @State private var isOpen = false
     @Environment(AppModel.self) private var app
+    @Environment(\.stampColor) private var stamp
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var isCalm
 
     var body: some View {
-        VStack(alignment: .trailing, spacing: 5) {
-            Text(verbatim: text)
-            if !note.isEmpty { Label(note, systemImage: "paperclip").font(.small).opacity(0.75).lineLimit(2) }
+        let folded = PhoneText.folded(text)
+        VStack(alignment: .leading, spacing: 6) {
+            if !text.isEmpty { Text(verbatim: isOpen ? text : folded?.shown ?? text).lineSpacing(3) }
+            if let folded {
+                Button(isOpen ? "Show less" : folded.hiddenLines > 0 ? "Show \(folded.hiddenLines) more \(folded.hiddenLines == 1 ? "line" : "lines")" : "Show all") { withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { isOpen.toggle() } }
+                    .buttonStyle(.press).font(.small).soft().frame(minHeight: 34)
+            }
+            if !note.isEmpty { Label(note, systemImage: "paperclip").font(.small).soft().lineLimit(2) }
         }
         .padding(.horizontal, 15)
         .padding(.vertical, 11)
-        .foregroundStyle(Color.card)
-        .background(Color.ink, in: shape)
+        .foregroundStyle(Color.ink)
+        .background((stamp ?? .ink).opacity(stamp == nil ? (scheme == .dark ? 0.12 : 0.07) : scheme == .dark ? 0.2 : 0.09), in: .rect(cornerRadius: 18, style: .continuous))
         .holds {
             let own = acts?() ?? []
             return own.isEmpty ? app.acts(for: text) : own
         }
-        .padding(.leading, 50)
+        .padding(.leading, 44)
         .frame(maxWidth: .infinity, alignment: .trailing)
-    }
-
-    private var shape: UnevenRoundedRectangle {
-        UnevenRoundedRectangle(topLeadingRadius: 17, bottomLeadingRadius: 17, bottomTrailingRadius: 5, topTrailingRadius: 16, style: .continuous)
     }
 }
 
 struct NoticeView: View {
     let text: String
     var isProblem = false
+    var isUnder = false
     var body: some View {
-        Text(verbatim: text).font(.subheadline).foregroundStyle(isProblem ? Color.signal : .inkSoft).frame(maxWidth: .infinity, alignment: .leading)
+        Text(verbatim: text).font(.subheadline).foregroundStyle(isProblem ? Color.signal : .inkSoft).multilineTextAlignment(isUnder ? .trailing : .leading).frame(maxWidth: .infinity, alignment: isUnder ? .trailing : .leading)
     }
 }
 
-/// The steps in one line; a press shows each.
+/// The steps in one line; a press shows each. It stands still: what works is said at the end of the chat.
 private struct ActivityView: View {
     let entry: RemoteEntry
     let media: ChatMedia
     @State private var isOpen = false
+    @Environment(\.accessibilityReduceMotion) private var isCalm
 
     private var tools: [RemoteTool] { entry.activity?.tools ?? [] }
-    private var isRunning: Bool { entry.activity?.isRunning ?? false }
-    /// Nothing of it worked, or the person said no (to a plan: no failure either): no check mark then.
-    private var mark: PenIcon {
-        guard !tools.isEmpty, tools.allSatisfy({ $0.status == "failed" }) else { return .check }
-        return tools.contains(where: \.isFailure) ? .close : .stop
-    }
+    /// Nothing of it worked. (A plan the person said no to is no failure.)
+    private var isFailure: Bool { !tools.isEmpty && tools.allSatisfy { $0.status == "failed" } && tools.contains(where: \.isFailure) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Button { withAnimation(.snappy) { isOpen.toggle() } } label: {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    if isRunning { LoopMark(side: 15).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 } } else { PenMark(mark, side: 15, weight: 2.8).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 } }
-                    Text(PhoneText.activity(entry)).multilineTextAlignment(.leading).lineLimit(isOpen ? nil : 2)
-                    if !tools.isEmpty { PenMark(.next, side: 12, weight: 2.8).rotationEffect(.degrees(isOpen ? 90 : 0)).alignmentGuide(.firstTextBaseline) { $0[.bottom] } }
+        VStack(alignment: .leading, spacing: 4) {
+            Button { withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { isOpen.toggle() } } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 9) {
+                    if !tools.isEmpty { PenMark(.next, side: 12, weight: 2.8).rotationEffect(.degrees(isOpen ? 90 : 0)).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 } }
+                    Text(PhoneText.activity(entry)).multilineTextAlignment(.leading).lineLimit(isOpen ? nil : 2).contentTransition(.opacity)
                 }
-                .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+                .foregroundStyle(isFailure ? Color.signal : .inkSoft)
+                .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
                 .contentShape(.rect)
             }
-            .buttonStyle(.plain)
-            .disabled(tools.isEmpty)
+            .buttonStyle(.pressRow)
+            .allowsHitTesting(!tools.isEmpty)
             .accessibilityHint(tools.isEmpty ? "" : isOpen ? "Hides the steps" : "Shows the steps")
             if isOpen {
-                VStack(alignment: .leading, spacing: 9) {
-                    if let dropped = entry.activity?.dropped, dropped > 0 { Text("\(dropped) earlier steps are on the Mac") }
-                    ForEach(tools) { StepView(tool: $0, media: media) }
-                }
-                .padding(.leading, 12)
-                .overlay(alignment: .leading) { Rectangle().fill(Color.line).frame(width: 2) }
+                StepsView(steps: [entry], media: media)
+                    .padding(.leading, 14)
+                    .overlay(alignment: .leading) { Capsule().fill(Color.inkSoft.opacity(0.35)).frame(width: 1.4) }
+                    .padding(.leading, 5)
+                    .padding(.bottom, 6)
+                    .transition(.opacity)
             }
         }
         .font(.subheadline)
         .soft()
+        .animation(.fade, value: PhoneText.activity(entry))
+    }
+}
+
+/// All the steps of these entries, below each other.
+struct StepsView: View {
+    let steps: [RemoteEntry]
+    let media: ChatMedia
+
+    var body: some View {
+        ForEach(steps) { entry in
+            VStack(alignment: .leading, spacing: 9) {
+                if let dropped = entry.activity?.dropped, dropped > 0 { Text("\(dropped) earlier steps are on the Mac") }
+                ForEach(entry.activity?.tools ?? []) { StepView(tool: $0, media: media) }
+            }
+        }
     }
 }
 
