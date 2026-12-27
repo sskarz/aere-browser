@@ -6932,3 +6932,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** The update is kept until it is installed, and Aere restarts for it by itself when nobody would notice. After a restart of the Mac it opens at login.
 - **Verification:** `QuietUpdateUnitTests`, the quit case in `PageSafetyE2ETests`.
 - **Lesson:** A feature that keeps an app from quitting takes along everything that waits for a quit. Look for those when adding one.
+
+### 2460. A note was called "Untitled Note" after the next start (2026-12-26)
+- **Area:** Notes, sidebar
+- **Symptom:** Aere was force-quit while a note was being written. At the next start its row said "Untitled Note", though the text was there and the iPhone had the right name.
+- **Root Cause:** The row follows the first line as it is typed, in memory only (`noteTitleChanged`). The save half a second later compared the row with the text, found them the same and left the row's title out. It reached the disk only when something else saved the row.
+- **Files / Symbols:** `Workspace.noteTitleChanged`, `updateNote`, `noteTitlesUnsaved`.
+- **Fix / Mitigation:** The workspace remembers which titles aren't saved yet. At the start a note's row takes its name from the note, so rows that lost theirs before get it back.
+- **Verification:** `ItemDeletionUnitTests.testANotesNameIsSavedWithItsText`.
+- **Lesson:** "Has it changed?" must be asked against what was saved, never against what is on the screen.

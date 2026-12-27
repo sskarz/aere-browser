@@ -465,6 +465,8 @@ final class Workspace {
     /// (M14) Notes as stored (the JSON is decoded the first time a note opens) and the documents decoded or edited
     /// this session. An archived note is in neither: its text stays in the store until it is restored or expires.
     private var noteStored: [UUID: NoteRecord] = [:]
+    /// Notes whose row shows a title that isn't saved yet (it follows the typing, `updateNote` saves).
+    private var noteTitlesUnsaved: Set<UUID> = []
     private var noteDocuments: [UUID: NoteDocument] = [:]
     /// (M14) Live Folders: pinned folders filled from an RSS / Atom feed.
     private(set) var liveFolders: LiveFolderModel!
@@ -558,7 +560,11 @@ final class Workspace {
             easels[record.id] = record
             if record.damagedDocument != nil { easelDamage[record.id] = EaselDamage() }
         }
-        for record in snapshot.notes where items[record.id]?.kind == .note { noteStored[record.id] = record }
+        for record in snapshot.notes where items[record.id]?.kind == .note {
+            noteStored[record.id] = record
+            // A note is named by its text: a row left behind by an older Aere or a crash gets its name back.
+            if !record.title.isEmpty { items[record.id]?.title = record.title }
+        }
         liveFolders = LiveFolderModel(workspace: self, folders: snapshot.liveFolders, items: snapshot.liveFolderItems,
                                       meta: snapshot.meta,
                                       refreshInterval: liveFolderRefreshInterval, fetchTimeout: liveFolderFetchTimeout)
@@ -1366,6 +1372,7 @@ final class Workspace {
     func noteTitleChanged(_ id: UUID, to title: String) {
         guard let item = items[id], item.kind == .note, item.title != title else { return }
         item.title = title
+        noteTitlesUnsaved.insert(id)
         for window in windows { window.workspace(self, noteTitleDidChange: id) }
     }
 
@@ -1373,15 +1380,13 @@ final class Workspace {
     /// and the search text are made on the store's queue.
     func updateNote(_ id: UUID, document: NoteDocument, now: Date = Date()) {
         guard let item = items[id], item.kind == .note else { return }
-        let changedTitle = item.title != document.title
+        let changedTitle = item.title != document.title, isUnsaved = noteTitlesUnsaved.remove(id) != nil
         item.title = document.title
         noteDocuments[id] = document
         noteStored[id] = nil
         store?.saveNote(id: id, profileID: item.profileID, document: document, createdAt: item.createdAt, updatedAt: now)
-        if changedTitle {
-            save([item])
-            for window in windows { window.workspace(self, noteTitleDidChange: id) }
-        }
+        if changedTitle || isUnsaved { save([item]) }
+        if changedTitle { for window in windows { window.workspace(self, noteTitleDidChange: id) } }
     }
 
     /// (Sync) A note another device wrote, already in the store. One that isn't in the sidebar is in the Library.
@@ -1413,6 +1418,7 @@ final class Workspace {
         easels[id] = nil
         noteStored[id] = nil
         noteDocuments[id] = nil
+        noteTitlesUnsaved.remove(id)
     }
 
     /// (M14) Brings an archived note back to the top of `space`'s Today list with its text. The shared closed-items

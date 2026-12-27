@@ -31,6 +31,19 @@ final class ItemDeletionUnitTests: WindowTabsTestCase {
 
     private func text(_ id: UUID) -> String { workspace.noteDocument(id).blocks.map(\.text).joined() }
 
+    /// The row follows the typing before the text is saved; the save then took the title for an old one and left it out.
+    func testANotesNameIsSavedWithItsText() async throws {
+        let note = try XCTUnwrap(workspace.newNote(in: home)).id
+        workspace.noteTitleChanged(note, to: "Pack the charger")
+        workspace.updateNote(note, document: NoteDocument(blocks: [.init(runs: [.init(text: "Pack the charger")])]))
+        store.flush()
+        let (second, saved) = try await AereStore.open(at: store.url)
+        second.close()
+        XCTAssertEqual(saved.items.first { $0.id == note }?.title, "Pack the charger")
+        try await relaunch()
+        XCTAssertEqual(workspace.items[note]?.title, "Pack the charger")
+    }
+
     func testUndoGivesBackANoteWhereItWas() async throws {
         let above = open(1), note = try makeNote("Pack the charger"), top = open(2)
         let deleted = try delete(note)
