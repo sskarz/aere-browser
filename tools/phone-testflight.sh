@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Archives the iPhone apps and uploads them to TestFlight, for the team's own testers only ("internal testing only": such a
-# build can never be given to outside testers or go to the App Store).
+# build can never be given to outside testers or go to the App Store), unless --outside is given.
 #
 #   tools/phone-testflight.sh [--dry-run] [--outside] [browser] [agents]      both when none is named
 #
