@@ -241,8 +241,6 @@ struct SetupCard: View {
     @State private var looks: [String: RemoteFolders?] = [:]
     @State private var tall: CGFloat = 0
     @State private var headTall: CGFloat = 0
-    /// The agent that was pressed for a chat that runs, the first time.
-    @State private var asked: Addressee?
     /// Whether there was a folder to go without when one was taken: the list stays as it is until the card is gone.
     @State private var hadFolder: Bool?
     @FocusState private var hasKeyboard: Bool
@@ -301,16 +299,6 @@ struct SetupCard: View {
         .onChange(of: hasSearch) { if !hasSearch { words = "" } }
         // Asked for again before it was gone.
         .onChange(of: setup) { if setup == asks { hadFolder = nil } }
-        .background {
-            Color.clear.alert("Go on with \(app.name(of: asked))?", isPresented: Binding { asked != nil } set: { if !$0 { asked = nil } }, presenting: asked) { to in
-                Button("Go On") {
-                    app.knowsWhereItGoes = true
-                    choose(to)
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: { _ in Text("It can look up this chat, so what was said here goes to its provider too.") }
-                .inkQuestion()
-        }
         // Asked again when that Mac is back.
         .task(id: "\(link?.isOn == true) \(folderOnScreen ?? "")") { if asks == .folder { await look(in: folderOnScreen) } }
         // (The words that look for a command are written in the box.)
@@ -482,6 +470,7 @@ struct SetupCard: View {
                 }
                 .padding(.bottom, 5)
             } else { ForEach(all, id: \.self) { line($0) } }
+            if chat != nil, hasAgents { Text(AgentPickUp.footnote).font(.small).soft().padding(.horizontal, 9).padding(.bottom, 9) }
         }
         if looks, options.isEmpty { LoopMark(side: 24).frame(maxWidth: .infinity, minHeight: 92).accessibilityLabel("Loading").transition(.inTurn) }
         let signsIn = signsIn
@@ -546,9 +535,10 @@ struct SetupCard: View {
             VStack(spacing: 5) {
                 WhoMark(to: to, side: 22).overlay(alignment: .topTrailing) { NearlyOut(to: to).offset(x: 17, y: -4) }
                 Text(verbatim: app.name(of: to)).font(.system(.caption, design: .rounded, weight: .bold)).lineLimit(1).fixedSize()
+                if let maker = maker(of: to) { Text(verbatim: maker).font(.caption2).soft().lineLimit(1).fixedSize().padding(.top, -4) }
             }
             .padding(.horizontal, 5)
-            .frame(maxWidth: .infinity, minHeight: 62)
+            .frame(maxWidth: .infinity, minHeight: chat == nil ? 62 : 72)
             .background { RoundedRectangle(cornerRadius: 13, style: .continuous).fill(Color.ink.opacity(isPicked ? 0.09 : 0)).strokeBorder(Color.ink.opacity(isPicked ? 1 : 0), lineWidth: 2) }
             .contentShape(.rect)
         }
@@ -562,13 +552,15 @@ struct SetupCard: View {
     private func scarcity(of to: Addressee) -> String? { app.scarce(to)?.line() }
 
     private func line(_ to: Addressee) -> some View {
-        row(app.name(of: to), note: scarcity(of: to), isPicked: to == self.to ?? ownAgent) { WhoMark(to: to, side: 22) } action: { choose(to) }
+        row(app.name(of: to), note: scarcity(of: to) ?? maker(of: to), isPicked: to == self.to ?? ownAgent) { WhoMark(to: to, side: 22) } action: { choose(to) }
     }
+
+    /// Who gets what was said here, once it is picked for this chat.
+    private func maker(of to: Addressee) -> String? { if chat != nil, case .agent(_, let kind) = to { AgentPickUp.maker(of: kind) } else { nil } }
 
     /// Without more to pick or to say that was all.
     private func choose(_ to: Addressee) {
         if let chat {
-            if to != ownAgent, !app.knowsWhereItGoes { return asked = to }
             withAnimation(.fade) { app.hand(chat, to: to == ownAgent ? nil : to) }
         } else { withAnimation(.fade) { app.address(to, in: box) } }
         if box == .newProject || (app.options(of: to).isEmpty && !app.looksForOptions(of: to) && !app.isSignedOut(to)) { close() }

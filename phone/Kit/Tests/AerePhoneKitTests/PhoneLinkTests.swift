@@ -1328,5 +1328,24 @@ final class PhoneLinkTests: XCTestCase {
         XCTAssertEqual(PhoneText.agentBefore(entry), "Claude Code")
         entry.from = "the coordinator"
         XCTAssertNil(PhoneText.agentBefore(entry))
+
+        // A thread handed on names itself there, the note its agent. With the person's message in it, it is that message.
+        entry.from = "Fix the footer (hand-off)"
+        entry.text = "Picking up from \"Fix the footer\" (Codex).\n\nWhat it was asked:\nFix it\n\n" + AgentPickUp.summary + "look there.\n\n" + AgentPickUp.carryOn
+        XCTAssertEqual(PhoneText.agentBefore(entry), "Codex")
+        XCTAssertEqual(PhoneText.pickUp(entry)?.asked, "Fix it")
+        var other = entry
+        other.text += "\n\nAnd the header"
+        XCTAssertNil(PhoneText.pickUp(other))
+        entry.from = nil
+        XCTAssertNil(PhoneText.agentBefore(entry), "the person's own words")
+
+        // One after the other: each line has the agent that took over there.
+        entry.from = "your chat with Codex"
+        other = RemoteEntry(id: 2, kind: "user", text: "Picking up from \"Fix the footer\" (Claude Code).")
+        other.from = "your chat with Claude Code"
+        let all = [entry, RemoteEntry(id: 5, kind: "agent", text: "Done."), other]
+        XCTAssertEqual(PhoneText.agentAfter(entry, in: all, now: "OpenCode"), "Claude Code")
+        XCTAssertEqual(PhoneText.agentAfter(other, in: all, now: "OpenCode"), "OpenCode")
     }
 }

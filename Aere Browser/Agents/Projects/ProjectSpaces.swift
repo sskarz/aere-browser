@@ -36,7 +36,6 @@ enum ProjectSpaces {
     static let didChangeNotification = Notification.Name("aere.projectSpaces.didChange")
     static let mutedKey = "aere.projects.muted"
     /// (2026-12-25) Another key than before: who agreed to a note going is told once that the whole chat can be looked up.
-    static let handOffToldKey = "aere.projects.handOffTold.wholeChat"
     /// At most this many threads per project at once (the coordinator can't start more; the person can, as before, up to the
     /// window's chat limit).
     static var maxThreadsForCoordinator = 6
@@ -599,20 +598,6 @@ enum ProjectSpaces {
         }
     }
 
-    // MARK: Hand-off privacy line (step 3)
-
-    /// The first hand-off in a project says once that the note and the chat go to the other agent's provider.
-    static func hasToldAboutHandOff(_ spaceID: UUID) -> Bool {
-        (AereSettings.shared.defaults.stringArray(forKey: handOffToldKey) ?? []).contains(spaceID.uuidString)
-    }
-
-    static func noteToldAboutHandOff(_ spaceID: UUID) {
-        var list = AereSettings.shared.defaults.stringArray(forKey: handOffToldKey) ?? []
-        guard !list.contains(spaceID.uuidString) else { return }
-        list.append(spaceID.uuidString)
-        AereSettings.shared.defaults.set(list, forKey: handOffToldKey)
-    }
-
     // MARK: Tests
 
     static func resetForTests() {
@@ -632,7 +617,7 @@ enum ProjectSpaces {
         ProjectMemoryTidy.resetForTests()
         ProjectThreadSafety.resetForTests()
         ProjectKit.resetForTests()
-        for key in [mutedKey, handOffToldKey] { AereSettings.shared.defaults.removeObject(forKey: key) }
+        AereSettings.shared.defaults.removeObject(forKey: mutedKey)
     }
 }
 
@@ -792,7 +777,7 @@ struct ProjectSectionModel: Equatable {
             case .recent(let saved): return "\(saved.kind.rawValue)|\(saved.sessionID)"
             case .open(let key):
                 let chat = ProjectSpaces.chat(key)
-                return (chat?.listedSessionID).map { "\(kind.rawValue)|\($0)" } ?? "open|\(key.hashValue)"
+                return (chat?.listedSessionID).map { "\((chat?.listedKind ?? kind).rawValue)|\($0)" } ?? "open|\(key.hashValue)"
             }
         }
     }

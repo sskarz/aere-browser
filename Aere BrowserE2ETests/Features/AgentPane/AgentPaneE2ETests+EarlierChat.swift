@@ -34,11 +34,11 @@ extension AgentPaneE2ETests {
     }
 
     private func switchAgent(to kind: AgentPaneAgentKind, _ rig: PaneRig, _ panes: AgentPaneController, _ window: NSWindow) async throws -> AgentPaneChat {
-        let count = panes.chats.count
+        let old = panes.chat
         _ = try paneOpenMenu("agent", in: window)
         paneClick(try paneFind("aere.agentPane.agent.\(kind.rawValue)", in: window), in: window)
         let switched = await waitUntil(timeout: 8) {
-            panes.chats.count == count + 1 && panes.chat?.choice.kind == kind && panes.chat?.phase == .ready && (panes.chat?.entries.count ?? 0) >= 2
+            panes.chat !== old && panes.chat?.choice.kind == kind && panes.chat?.phase == .ready
         }
         XCTAssertTrue(switched, "\(panes.chats.map(\.choice.kind))")
         return try XCTUnwrap(panes.chat)
@@ -62,8 +62,9 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(before.contains(EarlierChatTool.name), "nothing came before this chat")
 
         let codex = try await switchAgent(to: .codex, rig, panes, window)
-        XCTAssertTrue(AgentPaneController.lastSwitchPrivacyLine?.contains("whatever it looks up in this chat") == true)
-        XCTAssertTrue(EarlierChats.has(codex.projectKey), "under the key the chat got with its session")
+        let codexClient = try XCTUnwrap(rig.launcher.clients.last)
+        XCTAssertEqual(codex.projectKey, first.projectKey, "the same chat")
+        XCTAssertTrue(EarlierChats.has(codex.projectKey))
         XCTAssertEqual(codex.title, first.title, "the chat that goes on keeps its name")
         let mcp = try projectMCP(codex)
         let said = await instructions(mcp)
@@ -78,11 +79,13 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(found.text.contains("and make it blue"), found.text)
         XCTAssertFalse(found.text.contains("rename the export button"))
 
-        // Back again: both earlier chats, and the note says what the person asked, not what Aere's last note said.
+        // Back again once it has answered: both earlier agents, and the note says what the person asked, not what Aere's last note said.
+        try await paneSend("is it done", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        XCTAssertTrue(codexClient.allSentText.contains(EarlierChatTool.name), "it knows where to look")
         let back = try await switchAgent(to: .claude, rig, panes, window)
-        let note = try XCTUnwrap(back.entries.first.flatMap { entry -> String? in
-            if case .user(let text, _) = entry.kind { text } else { nil }
-        })
+        XCTAssertFalse(back === first)
+        let note = self.note(back)
         XCTAssertTrue(note.contains("What it was asked:\nrename the export button"), note)
         // (The stand-in agent repeats what it got, so the note's first line can come again further down.)
         XCTAssertTrue(note.hasPrefix("Picking up from \"rename the export button\" (Codex)."), note)
@@ -91,20 +94,21 @@ extension AgentPaneE2ETests {
         let all = await projectCall(backMCP, EarlierChatTool.name)
         XCTAssertTrue(all.text.contains("with Claude Code") && all.text.contains("with Codex"), all.text)
 
-        // The first chat is deleted: nobody can look it up any more.
-        EarlierChats.forget([first.projectKey])
-        let gone = await projectCall(backMCP, EarlierChatTool.name, ["query": "blue"])
-        XCTAssertFalse(gone.text.contains("make it blue"), gone.text)
+        // Each line has the agent that took over there.
+        let lines = try paneView(controller).transcript.pickUpRows
+        XCTAssertEqual(lines.map(\.line), ["Codex picks up", "Claude Code picks up"])
+        XCTAssertEqual(lines.map(\.agents.before), ["Claude Code", "Codex"])
 
-        // A name it was given stays, whatever the next agent would call the chat.
+        // Claude Code has nothing of it yet, so Codex goes on as before. A name the chat was given stays, whatever its agent would call it.
         back.rename("Export button")
         _ = try back.attachments.add(data: Data("notes".utf8), name: "notes.txt", mimeType: "text/plain")
         let again = try await switchAgent(to: .codex, rig, panes, window)
+        XCTAssertTrue(again === codex)
         XCTAssertEqual(again.attachments.pending.map(\.name), ["notes.txt"], "what wasn't sent yet comes along, and waits")
         XCTAssertTrue(again.entries.allSatisfy(\.attachments.isEmpty), "it isn't sent with the summary")
         XCTAssertEqual(back.attachments.pending.count, 0)
-        rig.launcher.clients.last?.emitForTests(.title("Something Else Entirely"))
-        rig.launcher.clients.last?.emitForTests(.messageChunk("heard"))
+        codexClient.emitForTests(.title("Something Else Entirely"))
+        codexClient.emitForTests(.messageChunk("heard"))
         _ = await waitUntil(timeout: 3) { again.entries.contains { if case .agent(let text) = $0.kind { text.contains("heard") } else { false } } }
         XCTAssertEqual(again.title, "Export button")
     }
@@ -122,9 +126,6 @@ extension AgentPaneE2ETests {
         let (controller, _) = try paneWindow()
         let panes = controller.agentPaneController
         let trip = AgentPaneResume(id: "old-trip", cwd: nil, title: "A weekend in Porto")
-        func note(_ chat: AgentPaneChat) -> String {
-            chat.entries.lazy.compactMap { if case .user(let text, _) = $0.kind { text } else { nil } }.first ?? ""
-        }
 
         rig.launcher.startErrorsByKind[.claude] = .launchFailed("The agent stopped (exit 1).")
         let gone = try XCTUnwrap(panes.startChat(claude, resume: trip))
@@ -136,12 +137,14 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(next.choice.kind, .codex)
         XCTAssertTrue(note(next).contains("What was said there can't be read: Claude Code couldn't open it."), note(next))
         XCTAssertFalse(note(next).contains(EarlierChatTool.name), note(next))
-        XCTAssertNil(AgentPaneController.lastSwitchPrivacyLine, "nothing of it went anywhere")
+        XCTAssertFalse(next.carriesOnByItself, "there is nothing to go on with")
+        XCTAssertEqual(try paneView(controller).transcript.pickUpRows.last?.told.map(\.text), ["Claude Code couldn't open what was said."], "the line says so")
         XCTAssertFalse(EarlierChats.hasWords(next.projectKey))
-        let reach = await EarlierChats.keys(before: next.projectKey)
-        XCTAssertEqual(reach, [gone.projectKey], "its artifacts stay in reach")
+        XCTAssertEqual(next.projectKey, gone.projectKey, "its artifacts stay in reach")
         let names = await projectToolNames(try projectMCP(next))
         XCTAssertFalse(names.contains(EarlierChatTool.name))
+
+        panes.closeChat(next, ask: false)
 
         // Picked while its agent still brings it back.
         rig.launcher.startErrorsByKind = [:]
@@ -149,10 +152,9 @@ extension AgentPaneE2ETests {
         let slow = try XCTUnwrap(panes.startChat(claude, resume: trip))
         _ = await waitUntil(timeout: 5) { rig.launcher.clients.last?.loaded == ["old-trip"] }
         XCTAssertTrue(slow.isBeingReopened)
-        let count = panes.chats.count
         panes.switchAgent(of: slow, to: codex)
         XCTAssertNotNil(panes.switchWait, "it waits")
-        let early = await waitUntil(timeout: 0.4) { panes.chats.count != count }
+        let early = await waitUntil(timeout: 0.4) { panes.chat !== slow }
         XCTAssertFalse(early, "it waits")
         rig.launcher.holdsLoads = false
         _ = await waitUntil(timeout: 8) { panes.chat !== slow && !note(panes.chat ?? slow).isEmpty }
@@ -164,6 +166,11 @@ extension AgentPaneE2ETests {
     private func choice(_ kind: AgentPaneAgentKind, isThere: Bool = true) -> AgentPaneAgentChoice {
         AgentPaneAgentChoice(kind: kind, displayName: AereAgent(kind: kind).displayName, isAvailable: isThere,
                              unavailableReason: isThere ? nil : "Not on this Mac yet.", models: [])
+    }
+
+    /// What the chat's last agent was told of it.
+    private func note(_ chat: AgentPaneChat) -> String {
+        chat.entries.last { EarlierChats.isNote(from: $0.from) }.flatMap { if case .user(let text, _) = $0.kind { text } else { nil } } ?? ""
     }
 
     /// Who said what, without Aere's own lines and the tools.
@@ -231,9 +238,13 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 8) { panes.chat !== signedOut && panes.chat?.phase == .ready && (panes.chat?.entries.count ?? 0) >= 2 }
         let codex = try XCTUnwrap(panes.chat)
         XCTAssertEqual(codex.choice.kind, .codex)
+        XCTAssertEqual(said(codex), rows + ["your chat with Claude Code: Picking up from \"rename the export button\" (Claude Code)."])
         let read = await projectCall(try projectMCP(codex), EarlierChatTool.name)
         XCTAssertTrue(read.text.contains("1. The person: rename the export button"), read.text)
-        panes.closeChat(signedOut, ask: false)
+        // Closed before Codex got anything: it is still Claude Code's.
+        panes.closeChat(codex, ask: false)
+        ChatCopies.flushNow()
+        XCTAssertEqual(AgentPaneRecentChats.load().map(\.sessionID), [saved.sessionID])
 
         // Taken off this Mac.
         AgentPaneSignInMemory.clear()

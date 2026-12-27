@@ -495,9 +495,6 @@ final class AppModel {
 
     /// Who gets the next message of a chat outside projects in its agent's place. By the chat.
     private var nextAgents: [UUID: Addressee] = [:]
-    private static let goesOnKey = "goesOn.wasAsked"
-    /// The person was told once where what was said goes then.
-    var knowsWhereItGoes = UserDefaults.standard.bool(forKey: AppModel.goesOnKey) { didSet { if demo == nil { UserDefaults.standard.set(knowsWhereItGoes, forKey: Self.goesOnKey) } } }
 
     /// Nil: its own agent.
     func nextAgent(of chat: UUID?) -> Addressee? { chat.flatMap { nextAgents[$0] } }
@@ -692,7 +689,6 @@ final class AppModel {
         startOver()
         demo = PhoneDemo.macs()
         (message, threadMessages, last) = (NewMessage(), [:], nil)
-        knowsWhereItGoes = false
         demo?.wake()
     }
 
@@ -702,7 +698,6 @@ final class AppModel {
         (message, threadMessages, last) = (NewMessage(), [:], nil)
         (picks, ownsCopy) = (Self.keptPicks, Self.keptOwn)
         demo = nil
-        knowsWhereItGoes = UserDefaults.standard.bool(forKey: Self.goesOnKey)
         bringMessageBack()
         macs.wake()
     }

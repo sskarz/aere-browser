@@ -812,7 +812,7 @@ enum ProjectCoordinator {
     /// Saves `chat`'s session and transcript (soon, once per burst), of one outside projects a copy (`ChatCopies`). Only one
     /// that was talked in (a new chat box isn't kept).
     static func persist(_ chat: AgentPaneChat) {
-        guard chat.hasBeenTalkedIn, chat.phase != .closed else { return }
+        guard chat.hasBeenTalkedIn, chat.phase != .closed, !chat.isBehind else { return }
         let id = ObjectIdentifier(chat)
         guard !pendingSaves.contains(id) else { return }
         pendingSaves.insert(id)
@@ -830,19 +830,21 @@ enum ProjectCoordinator {
     }
 
     static func saveNow(_ chat: AgentPaneChat) {
-        guard chat.hasBeenTalkedIn else { return }
+        guard chat.hasBeenTalkedIn, !chat.isBehind else { return }
         guard let project = chat.projectSpaceID else { return ChatCopies.save(chat) }
         if chat.hasOnlyFailedToStart, ProjectChatStore.record(chat.projectKey) != nil { return }
         let old = ProjectChatStore.record(chat.projectKey)
+        // (Another agent was picked and has nothing yet: opened again, the chat is still the one before's.)
+        let kept = chat.keptAs
         var record = ProjectChatRecord(key: chat.projectKey, projectID: project, role: chat.isCoordinator ? .coordinator : .thread,
-                                       kind: chat.choice.kind, sessionID: chat.agentSessionID ?? old?.sessionID,
-                                       cwd: chat.sessionWorkingFolder ?? old?.cwd, title: ProjectSpaces.title(of: chat),
+                                       kind: kept.choice.kind, sessionID: kept.agentSessionID ?? old?.sessionID,
+                                       cwd: kept.sessionWorkingFolder ?? old?.cwd, title: ProjectSpaces.title(of: chat),
                                        number: chat.projectThreadNumber, startedByCoordinator: chat.startedByCoordinator,
                                        resolved: old?.resolved ?? false, updatedAt: Date())
         record.resolvedNote = old?.resolvedNote
         record.settledPulls = old?.settledPulls
         record.isUnseen = !chat.isCoordinator && !record.resolved && chat.hasUnseenFinish ? true : nil
-        record.pickedModel = chat.pickedModel
+        record.pickedModel = kept.pickedModel
         record.branch = chat.workplace.branch ?? old?.branch
         record.origin = chat.isCoordinator ? nil : chat.threadOrigin
         var earlier: [ProjectChatRecord.Session] = []

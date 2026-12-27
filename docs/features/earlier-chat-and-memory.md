@@ -16,6 +16,24 @@ history and its own memories in a folder of its own, where no other harness look
 A chat that goes on from another keeps its name (`EarlierChats.title(in:)` reads it from the note), so names don't nest at every switch. A name the chat
 was given, by the person or its agent, is not replaced by the next agent (`AgentPaneChat.keepName(of:)`); one made of its first words can still get better.
 
+## Another agent takes over
+
+(2026-12-27, Sanskar on the window that asked before: "a really weird implementation … it just looks like a lot of text"; and on the note in the chat: "giving
+this as one large message also doesn't seem right". From three [mockups](https://claude.ai/artifact/Q3aJhvndFBK3s2ZhHWphd9), the pick was "It just goes on".)
+
+- **Nothing asks.** Picking an agent in the chip's menu switches at once, in a plain chat, a coordinator and a thread. The menu says who makes each
+  agent (OpenCode: "Your provider") and "The one you pick reads this chat." That is all there is about where the words go.
+- **One line** (`AgentPickUpRow`; on the phone `PickUpLine`): the old logo, a red pen stroke, the new logo, "Codex picks up". Pressed, it opens to Asked,
+  Last, Got to and Folder. The note (`AgentPickUp`, one parser for the Mac and the phone) never stands in the chat as a message, unless a message of the person's is in it too.
+- **It stays the same chat:** its place in the sidebar, its name, key, folder or own copy, number and everything on screen. The sessions of the agents before are deleted
+  with it (`sessionsBefore`).
+- **When the new agent starts.** Was the last one cut off (a limit, Stop, an error, or still working), it carries on by itself (`AgentPaneChat.wasCutOff`, `AgentPickUp.carryOn`).
+  Otherwise it waits: the note goes with the person's next message, and until then nothing was sent, the old chat is only set aside (`before`), and going back to its agent takes
+  the line away. Quitting then leaves the chat as it was.
+- **When it can't start,** the chat stays with the agent it had.
+- What waited in the queue goes along. The person's own queued words go back in the box.
+- "Hand to" doesn't ask either. It starts a thread of its own that carries on at once; the first one goes on too.
+
 ## The earlier chat
 
 A chat that goes on with another agent (Switch agent, Hand to, a coordinator's new agent), or in a new session because its own
@@ -32,9 +50,8 @@ couldn't be opened again, begins with Aere's short summary. The rest is in the `
   name it. Every other chat's tool list stays the same bytes.
 - A chat that couldn't be opened again and says "This is a new one" gets no record: the earlier chat keeps it.
 - A chat outside projects whose agent can't open it is passed on from Aere's copy (below). Without a copy (one that Aere hasn't opened since
-  2026-12-25) there is nothing to pass on (`AgentPaneChat.isUnread`): the sheet and the note say so, and the new chat isn't offered the tool, unless the unread
+  2026-12-25) there is nothing to pass on (`AgentPaneChat.isUnread`): the line and the note say so, and the new chat isn't offered the tool, unless the unread
   chat had itself gone on from another (`EarlierChats.hasWords`). Its key is kept, so its artifacts stay in reach. The phone is refused. While a chat is still being opened, the switch waits for it.
-- The first time, the sheet says that the note goes to the new agent's provider, and so does whatever it looks up.
 - Artifacts of the earlier chats stay in reach of a chat outside projects (`ArtifactMaker.owns`).
 - **It goes with its chats.** Deleting a chat takes its record, and takes that chat out of every other record. A record whose chat
   Aere no longer lists goes after 90 days.
@@ -111,20 +128,19 @@ Agents run on the Mac, so a chat started on the phone has both parts already. Fr
 - With several profiles on that Mac the notes stand under their names, and + asks for which one.
 
 **Another agent in a chat that runs**, outside projects: the agents stand above the models in the card over its box, while nothing runs there. What is picked shows in the box, and the next
-message goes to it (`AppModel.goOn`).
+message goes to it (`AppModel.goOn`). Each says who makes it, with the same line under them as on the Mac.
 
 - That is `newChat` with `RemoteChatSetup.goesOnFrom`. The Mac takes the place of the earlier chat (its folder, or the same copy), hands over its record, and sends the short
-  note in one turn with the message (`AgentPaneChat.openingNote`). On the Mac's own Switch Agent the note goes by itself, because there is no message yet.
-- The new chat takes the old one's place on the phone. "From your chat with Claude Code" at its top leads there (`RemoteChatState.earlier`). Once that chat is
-  deleted it unfolds what the agent was told.
+  note in one turn with the message (`AgentPaneChat.openingNote`).
+- It is the same chat on the phone too: what was said stays on screen, and "Codex picks up" comes under it. The line opens to what the agent was told; from a Mac with an
+  Aere older than 2026-12-27, where the earlier chat is one of its own, also to that chat (`RemoteChatState.earlier`).
 - An earlier chat that isn't open on the Mac is opened there first, out of sight. Refused while it works or asks something, and when it can't be opened and Aere has no copy.
-- The first time, the phone says that what was said goes to the new agent's provider too.
 
 A Mac with an older Aere says neither (`RemoteProjects.keepsNotes`, `switchesAgents`), and the phone shows neither.
 
 ## Tests
 
-- Unit: `EarlierChatUnitTests`, `ChatCopiesUnitTests`, `ChatMemoryUnitTests`, `ContextBudgetUnitTests` (budgets, the plain chat's fixture),
+- Unit: `AgentPickUpUnitTests` (also on Linux), `AgentPickUpRowUnitTests`, `EarlierChatUnitTests`, `ChatCopiesUnitTests`, `ChatMemoryUnitTests`, `ContextBudgetUnitTests` (budgets, the plain chat's fixture),
   `AgentDisconnectUnitTests` (the skill's hash; Disconnect takes it out).
-- E2E: `AgentPaneE2ETests+EarlierChat`, `AgentSettingsE2ETests+Memory`.
+- E2E: `AgentPaneE2ETests+AgentChip` and `+ProjectCoordinator` (another agent takes over), `+EarlierChat`, `AgentSettingsE2ETests+Memory`.
 - iPhone: `PhoneLinkTests`, `PhoneDemoTests` (the app's side, also on Linux), `RemoteKitUnitTests`, `RemoteHostUnitTests`, `AgentPaneE2ETests+YourMachines` (the Mac's).

@@ -125,11 +125,23 @@ public enum PhoneText {
         }
     }
 
-    /// What Aere told an agent that took over from another: the agent before, "Claude Code". Nil: it is something else.
+    /// What Aere told an agent that took over from another. Nil: it is something else, or has a message in it too.
+    public static func pickUp(_ entry: RemoteEntry) -> AgentPickUp? {
+        guard entry.kind == "user", entry.from != nil, let note = AgentPickUp(note: entry.text) else { return nil }
+        return AgentPickUp.end(in: entry.text).map { entry.text[$0...].allSatisfy(\.isWhitespace) } ?? true ? note : nil
+    }
+
+    /// The agent before, "Claude Code", where another one took over. Nil: `entry` is something else.
     public static func agentBefore(_ entry: RemoteEntry) -> String? {
+        if let before = pickUp(entry)?.agent { return before }
         let start = "your chat with "
         guard entry.kind == "user", let from = entry.from, from.hasPrefix(start), from.count > start.count else { return nil }
         return String(from.dropFirst(start.count))
+    }
+
+    /// The agent that took over there: a chat can go from one to the next more than once. `now`: the chat's own.
+    public static func agentAfter(_ entry: RemoteEntry, in entries: [RemoteEntry], now: String?) -> String? {
+        entries.drop { $0.id != entry.id }.dropFirst().lazy.compactMap(agentBefore).first ?? now
     }
 
     /// What the person has to do at the Mac, where nothing here can answer it: its browser waits for a site, or a folder brings tools
