@@ -9,7 +9,7 @@ import Foundation
 import SwiftUI
 
 struct ProjectsScreen: View {
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
 
     var body: some View {
         let links = app.shown.links
@@ -42,7 +42,7 @@ struct ProjectsScreen: View {
 private struct ArchivedProjects: View {
     let link: PhoneLink
     @State private var isOpen = false
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
 
     var body: some View {
         FoldHeading(title: "Archived \u{00B7} \(link.archived.count)", isOpen: $isOpen).padding(.leading, 8).padding(.top, 6)
@@ -67,7 +67,7 @@ private struct ArchivedProjects: View {
 /// The name of a Mac over what it has.
 struct MacHeading: View {
     let link: PhoneLink
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
 
     var body: some View {
         HStack(spacing: 10) {

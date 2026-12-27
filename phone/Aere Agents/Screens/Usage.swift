@@ -177,7 +177,7 @@ struct UsageButton: View {
 struct UsageOfChat: View {
     let link: PhoneLink
     let chat: UUID
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
 
     var body: some View {
         let state = link.chats[chat]?.state, thread = link.thread(chat), agent = state?.agent ?? thread?.agent ?? "", full = link.fullness(of: chat), usage = link.usage(ofChat: chat)
@@ -457,7 +457,7 @@ private struct AgentHeading: View {
 /// On an agent that is picked for a new chat: it has little left.
 struct NearlyOut: View {
     let to: Addressee
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     var body: some View {
         ZStack { if let meter = app.scarce(to) { UsageRing(full: meter.used ?? 1, tone: meter.tone(), side: 14).transition(.opacity) } }.animation(.fade, value: app.scarce(to))
     }
@@ -469,7 +469,7 @@ struct UsageScreen: View {
     /// The one it starts with.
     let mac: UUID
     @State private var picked: UUID?
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
 
     var body: some View {
         let links = app.shown.links, link = links.first { $0.id == picked ?? mac } ?? links.first

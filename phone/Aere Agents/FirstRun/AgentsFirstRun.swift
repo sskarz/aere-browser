@@ -96,13 +96,13 @@ final class AgentsFirstRun {
 /// Over the list, while there is none.
 struct AgentsFirstRunView: View {
     let run: PhoneFirstRun
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     var body: some View { MacPage(run: run) { AgentsFirstRun.shared.finish(app) } }
 }
 
 /// Another Mac, or one that has to be connected again.
 struct SetUpScreen: View {
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.dismiss) private var dismiss
     @State private var run: PhoneFirstRun?
 

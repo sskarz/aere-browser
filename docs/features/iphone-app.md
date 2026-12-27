@@ -46,6 +46,10 @@ cramped there (Sanskar, 2026-12-26), so it comes out from behind the page. Open 
   the device or its orientation. A large iPhone on its side gets the same two panes.
 - **Opening, closing, folding and turning keep the page, what is written in it and how far it is scrolled** (a list starts at its top again, and a thread beside its project's chat at its newest line). `Shell` keeps the page the same view with and without the others, and the pages' path is one
   list for all. A view that exists only in one of the two forgets what was written in it.
+- **Aere Agents' screens never read an object of ours by `@Environment(SomeModel.self)`.** They take the app's model from `AppModel.shared`, and get others handed
+  over. SwiftUI ends the app when a page is laid out where such an object is missing ("No Observable object of type AppModel"). That was the crash of 2026-12-26: the report has no
+  error text, but a small test app that lacks its model leaves the same registers and the same libraries in the same order. How the model went missing isn't known:
+  opening and closing a simulated Duo about 1,900 times, on every page and in the background, didn't bring it back.
 - **Aere Agents: the clock, Wi-Fi and battery stand in iOS's strip at the side**, one below the other, closed and open on its side (Sanskar on a real one, 2026-12-25).
   iOS keeps every screen clear of the strip (`clockStrip` in `Panes.swift` says on which side it is), so the app paints what is behind it and puts the page's buttons below the clock and the tabs at its end, closed and open alike (Sanskar's pick over Apple's own bars, 2026-12-26) (`ShellMarks`).
   Where exactly, iOS says: `UIView.layoutGuide(for: .bar(onEdge:extent:))`, Apple's way for a bar of an app's own (`StripBar`). It ends above the home

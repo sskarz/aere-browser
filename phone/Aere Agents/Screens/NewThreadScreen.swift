@@ -15,7 +15,7 @@ struct NewThreadScreen: View {
     let project: UUID
     /// The keyboard, or a phone on its side, leaves no room for the project's picture.
     @State private var isLow = false
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
 
     var body: some View {
         if let found = link.project(project) {

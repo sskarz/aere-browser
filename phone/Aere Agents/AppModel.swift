@@ -108,7 +108,8 @@ struct NewMessage: Codable, Equatable {
 
 @Observable
 final class AppModel {
-    /// One for the app: iOS starts it for an alert before there is a screen.
+    /// One for the app: iOS starts it for an alert before there is a screen. The screens take it from here, not from SwiftUI's environment: SwiftUI ends
+    /// the app when a page is laid out where that is missing, as on 2026-12-26 (docs/features/iphone-app.md).
     static let shared = AppModel()
 
     let macs: PhoneMacs

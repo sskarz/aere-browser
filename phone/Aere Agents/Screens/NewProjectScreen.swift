@@ -12,7 +12,7 @@ import SwiftUI
 struct NewProjectScreen: View {
     /// The keyboard, or a phone on its side, leaves no room for the picture.
     @State private var isLow = false
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
 
     var body: some View {
         ScrollView {
@@ -48,7 +48,7 @@ struct NewProjectScreen: View {
 private struct NameBox: View {
     private let box = MessageBox.newProject
     @FocusState private var isFocused: Bool
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.verticalSizeClass) private var height
     @Environment(\.isOverKeyboard) private var isOverKeyboard
 

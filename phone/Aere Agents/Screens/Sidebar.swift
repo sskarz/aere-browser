@@ -19,7 +19,7 @@ struct Sidebar: View {
     @AppStorage("sidebarChats") private var showsChats = true
     /// Any of it is on screen. What moves in it stands still otherwise.
     let isSeen: Bool
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.isOverKeyboard) private var isOverKeyboard
 
