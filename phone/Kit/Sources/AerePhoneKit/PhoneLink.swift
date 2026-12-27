@@ -187,8 +187,8 @@ public final class PhoneLink: Identifiable {
     private var chatOptions: [UUID: [RemoteOption]] = [:]
     /// What "/" offers in the chats on screen.
     private var chatCommands: [UUID: [RemoteAgentCommand]] = [:]
-    /// How full they are.
-    private var fullness: [UUID: Double] = [:]
+    /// How full they are, and what their tokens went to.
+    private var chatUsage: [UUID: RemoteUsage] = [:]
     /// Picked here, and that Mac hasn't said yet that it is so.
     private var picking: [UUID: [String: (value: String, press: Int)]] = [:]
     private var pickProblems: [UUID: String] = [:]
@@ -628,7 +628,7 @@ public final class PhoneLink: Identifiable {
             saysUpdates = false
             // (What "/" offers stays, somebody may be looking at it: a new list comes with this line.)
             chatOptions = [:]
-            fullness = [:]
+            chatUsage = [:]
             mac.name = hostName
             state = .on
             if meeting != nil { meet(host) } else if !isAdded { register() }
@@ -934,7 +934,7 @@ public final class PhoneLink: Identifiable {
                 onKeep?()
             }
         case .usage(let new):
-            if let chat = new.chat { if watching[chat] != nil { fullness[chat] = new.full } } else {
+            if let chat = new.chat { if watching[chat] != nil { chatUsage[chat] = new } } else {
                 if new.isComing == true { comingUsage.insert(new.agent) } else { comingUsage.remove(new.agent) }
                 // While it asks it may know less than was known here.
                 if new.isComing != true || !new.limits.isEmpty || new.needsSignIn == true { mac.usage?[new.agent] = new }
@@ -988,7 +988,7 @@ public final class PhoneLink: Identifiable {
         chats[chat] = nil
         chatOptions[chat] = nil
         chatCommands[chat] = nil
-        fullness[chat] = nil
+        chatUsage[chat] = nil
         pickProblems[chat] = nil
         gone.remove(chat)
         media.leaves(chat)
@@ -1023,7 +1023,9 @@ public final class PhoneLink: Identifiable {
     /// That Mac says what its agents say about their usage.
     public var saysUsage: Bool { mac.usage != nil }
     /// How full a chat on screen is, 0 to 1. Nil: its agent hasn't said.
-    public func fullness(of chat: UUID) -> Double? { fullness[chat] }
+    public func fullness(of chat: UUID) -> Double? { chatUsage[chat]?.full }
+    /// What its agent says about a chat on screen: its tokens and what it cost. Nil: nothing yet.
+    public func usage(ofChat chat: UUID) -> RemoteUsage? { chatUsage[chat] }
     /// What that agent said last about its plan. Nil: nothing yet.
     public func usage(of agent: String) -> RemoteUsage? { mac.usage?[agent] }
     /// It is being asked now.

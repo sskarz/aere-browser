@@ -86,6 +86,12 @@ public actor CodexAppServerClient: AgentChatClient {
     private var signedInWithChatGPT = false
     /// (Inkwell) What Codex reported about usage: the thread's tokens and the account's limits.
     private var usage = AgentChatUsage()
+    /// The thread's tokens when the running turn began: what they gained since is the reply's. Nil: not known, as in a reopened
+    /// thread whose total Codex hasn't said.
+    private var tokensBefore: AgentChatUsage.Tokens?
+    /// This client started the thread, so its count begins at nothing.
+    private var threadIsNew = false
+    private var askedForDays: Date?
     private var chosenEffort: String?
     private var configOptions: [AgentChatConfigOption] = []
     public nonisolated static let modelOptionID = "model"
@@ -239,6 +245,7 @@ public actor CodexAppServerClient: AgentChatClient {
                 guard let self, let answer = try? await self.call("account/rateLimits/read", [:], timeout: Self.requestTimeout) else { return }
                 await self.adoptRateLimits(answer)
             }
+            Task { [weak self] in await self?.askForDays() }
         }
         // Images go as `localImage` items (the copy in the chat's folder).
         // (Session history) `thread/list` and `thread/resume` are part of every app-server this client speaks to.
@@ -274,6 +281,7 @@ public actor CodexAppServerClient: AgentChatClient {
             throw AgentChatError.protocolError("codex didn't return a thread id.")
         }
         threadID = id
+        threadIsNew = true
         let object = answer?.object ?? [:]
         sessionCwd = (object["cwd"] as? String) ?? folder?.path
         await adoptThread(object, options: options)
@@ -681,6 +689,7 @@ public actor CodexAppServerClient: AgentChatClient {
     /// compaction's answer has no turn: its id comes with `turn/started`.
     private func awaitTurn(_ turn: Turn, threadID: String, starting method: String, _ params: [String: Any]) async throws -> AgentChatStopReason {
         turn.startsTurn = true
+        beginCount()
         turn.idComesWithStarted = method == "thread/compact/start"
         // (Second review) A review's leftovers never reach a later turn.
         reviewFallback = nil
@@ -1112,6 +1121,7 @@ public actor CodexAppServerClient: AgentChatClient {
             // (PR 2) A compaction's turn: its id only comes here. A review's inner turn names the review's as its root.
             guard let turn = params["turn"] as? [String: Any], let id = turn["id"] as? String else { return }
             let root = (turn["rootTurnId"] as? String) ?? id
+            if root == id, isThisThread(params) { beginCount() }
             if let active = activeTurn, active.startsTurn {
                 // A turn that names another as its root (a review's inner turn) is ours too; a goal's names none.
                 if active.id == nil, active.idComesWithStarted || root != id {
@@ -1206,6 +1216,7 @@ public actor CodexAppServerClient: AgentChatClient {
             let message = (turn["error"] as? [String: Any])?["message"] as? String
             let done = (status: status, message: message)
             let completed = turn["id"] as? String
+            if isThisThread(params), ((turn["rootTurnId"] as? String) ?? completed) == completed { countReply() }
             if let completed, let active = activeTurn, active.startsTurn, active.id == nil, active.finished == nil {
                 if earlyCompletions.count >= 16 { earlyCompletions.removeAll() }
                 earlyCompletions[completed] = done
@@ -1236,6 +1247,26 @@ public actor CodexAppServerClient: AgentChatClient {
         guard next != usage else { return }
         usage = next
         continuation.yield(.usage(next))
+    }
+
+    private func isThisThread(_ params: [String: Any]) -> Bool { (params["threadId"] as? String).map { $0 == threadID } ?? true }
+
+    private func beginCount() { tokensBefore = usage.chatTotal ?? (threadIsNew ? AgentChatUsage.Tokens(total: 0) : nil) }
+
+    /// A turn ended: its tokens are what the thread's total gained. One that used none (a command) leaves the last reply's.
+    private func countReply() {
+        if let before = tokensBefore, let reply = usage.chatTotal?.gained(since: before) { changeUsage { $0.lastTurn = reply } }
+        tokensBefore = nil
+        Task { [weak self] in await self?.askForDays() }
+    }
+
+    /// A ChatGPT account's tokens by day, at most every five minutes. An older Codex doesn't know the call: no days then.
+    private func askForDays() async {
+        guard signedInWithChatGPT, !closed, askedForDays.map({ Date().timeIntervalSince($0) >= 300 }) ?? true else { return }
+        askedForDays = Date()
+        guard let answer = try? await call("account/usage/read", [:], timeout: Self.requestTimeout)?.object else { return }
+        let days = AgentChatUsageParsing.codexDays(answer)
+        if !days.isEmpty { changeUsage { $0.days = days } }
     }
 
     /// The first read's buckets; a window Codex pushed while the read was on its way is newer and stays.

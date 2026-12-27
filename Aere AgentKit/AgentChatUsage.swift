@@ -16,7 +16,8 @@
 //    `agentCapabilities.quota`; `auth/status` {accounts:[{label, active, _meta.claudeCode.kind}]} names the account.
 //  - Codex app-server `thread/tokenUsage/updated` {tokenUsage:{total, last, modelContextWindow}} and
 //    `account/rateLimits/read` / `account/rateLimits/updated` {rateLimits:{limitId, limitName, primary/secondary:
-//    {usedPercent, windowDurationMins, resetsAt}, credits, planType}}.
+//    {usedPercent, windowDurationMins, resetsAt}, credits, planType}}. The last reply is how much `total` grew in its
+//    turn. `account/usage/read` {dailyUsageBuckets:[{startDate, tokens}]}: the account's tokens, day by day.
 //
 //  Token fields differ between agents: some count cached input inside `inputTokens` (ACP, OpenAI), others beside it
 //  (Anthropic), and OpenCode counts thinking beside the output. `Tokens.shape` works out which from the total, and
@@ -87,12 +88,33 @@ nonisolated public struct AgentChatUsage: Sendable, Equatable {
             let allInput = shape == .cacheInsideInput ? input : input + read + (cacheWrite ?? 0)
             return allInput > 0 ? min(1, Double(read) / Double(allInput)) : nil
         }
+
+        /// What a running total gained since it was `earlier`. Nil: nothing, or a count went back (it isn't the same total).
+        public func gained(since earlier: Tokens) -> Tokens? {
+            guard total > earlier.total else { return nil }
+            var gained = Tokens(total: total - earlier.total)
+            for part in [\Tokens.input, \.output, \.thought, \.cacheRead, \.cacheWrite] {
+                guard let now = self[keyPath: part] else { continue }
+                let was = earlier[keyPath: part] ?? 0
+                guard now >= was else { return nil }
+                gained[keyPath: part] = now - was
+            }
+            return gained
+        }
     }
 
     public struct ModelTokens: Sendable, Equatable {
         public var model: String
         public var tokens: Tokens
         public init(model: String, tokens: Tokens) { self.model = model; self.tokens = tokens }
+    }
+
+    /// One day of the account, in all its chats.
+    public struct Day: Sendable, Equatable {
+        /// "2026-12-25", as the agent says it.
+        public var date: String
+        public var tokens: Int
+        public init(date: String, tokens: Int) { self.date = date; self.tokens = tokens }
     }
 
     /// One limit of a plan (a 5-hour window, a weekly window, a spend cap).
@@ -156,6 +178,9 @@ nonisolated public struct AgentChatUsage: Sendable, Equatable {
     public var lastTurnModels: [ModelTokens] = []
     /// The whole chat's tokens, only when the agent keeps that total (ACP `cumulativeUsage`, Codex `total`).
     public var chatTotal: Tokens?
+    public var chatTotalModels: [ModelTokens] = []
+    /// The account's last days, the oldest first.
+    public var days: [Day] = []
     /// The account's limits (in the agent's order).
     public var pools: [Pool] = []
     /// The account the agent uses ("Claude Max", "Anthropic API key").
@@ -193,7 +218,8 @@ nonisolated public struct AgentChatUsage: Sendable, Equatable {
         if merged.contextSize == nil { merged.contextSize = earlier.contextSize }
         if merged.cost == nil { merged.cost = earlier.cost; merged.costCurrency = earlier.costCurrency }
         if merged.lastTurn == nil { merged.lastTurn = earlier.lastTurn; merged.lastTurnModels = earlier.lastTurnModels }
-        if merged.chatTotal == nil { merged.chatTotal = earlier.chatTotal }
+        if merged.chatTotal == nil { merged.chatTotal = earlier.chatTotal; merged.chatTotalModels = earlier.chatTotalModels }
+        if merged.days.isEmpty { merged.days = earlier.days }
         if merged.pools.isEmpty { merged.pools = earlier.pools }
         if merged.accountLabel == nil { merged.accountLabel = earlier.accountLabel }
         if merged.isSubscription == nil { merged.isSubscription = earlier.isSubscription }
@@ -208,7 +234,8 @@ nonisolated public struct AgentChatUsage: Sendable, Equatable {
         if reported.contextSize != nil { left.contextSize = nil }
         if reported.cost != nil { left.cost = nil; left.costCurrency = nil }
         if reported.lastTurn != nil { left.lastTurn = nil; left.lastTurnModels = [] }
-        if reported.chatTotal != nil { left.chatTotal = nil }
+        if reported.chatTotal != nil { left.chatTotal = nil; left.chatTotalModels = [] }
+        if !reported.days.isEmpty { left.days = [] }
         if !reported.pools.isEmpty { left.pools = [] }
         if reported.accountLabel != nil { left.accountLabel = nil }
         if reported.isSubscription != nil { left.isSubscription = nil }
@@ -222,6 +249,7 @@ nonisolated public enum AgentChatUsageParsing {
     static let maxPools = 12
     static let maxMeters = 12
     static let maxModels = 8
+    static let maxDays = 14
 
     /// A JSON true/false (`value is Bool` also matches a decoded 0 or 1, which would drop real counts).
     private static func isBool(_ number: NSNumber) -> Bool {
@@ -292,7 +320,13 @@ nonisolated public enum AgentChatUsageParsing {
             }
         }
         if update.keys.contains("cumulativeUsage") {
-            usage.chatTotal = acpTokens(update["cumulativeUsage"])
+            let total = acpTokens(update["cumulativeUsage"])
+            usage.chatTotal = total.flatMap { $0.total > 0 ? $0 : nil }
+            let rows = (update["cumulativeUsage"] as? [String: Any])?["models"] as? [[String: Any]] ?? []
+            usage.chatTotalModels = usage.chatTotal == nil ? [] : rows.prefix(maxModels).compactMap { row in
+                guard let model = line(row["model"], limit: 60), let tokens = acpTokens(row["usage"]), tokens.total > 0 else { return nil }
+                return AgentChatUsage.ModelTokens(model: model, tokens: tokens)
+            }
         }
     }
 
@@ -462,6 +496,16 @@ nonisolated public enum AgentChatUsageParsing {
         if let last = codexTokens(tokenUsage["last"]) { usage.contextUsed = last.total }
         if let window = int(tokenUsage["modelContextWindow"]), window > 0 { usage.contextSize = window }
         if let total = codexTokens(tokenUsage["total"]) { usage.chatTotal = total }
+    }
+
+    /// `account/usage/read`'s answer: the last `maxDays` days it has.
+    public static func codexDays(_ answer: [String: Any]) -> [AgentChatUsage.Day] {
+        let days: [AgentChatUsage.Day] = (answer["dailyUsageBuckets"] as? [[String: Any]] ?? []).compactMap { bucket in
+            guard let date = line(bucket["startDate"], limit: 10), date.split(separator: "-").map(\.count) == [4, 2, 2], let tokens = int(bucket["tokens"]) else { return nil }
+            return AgentChatUsage.Day(date: date, tokens: tokens)
+        }
+        let last = days.sorted { $0.date < $1.date }.suffix(maxDays)
+        return last.contains { $0.tokens > 0 } ? Array(last) : []
     }
 
     /// Codex's plan names (`planType`), in words.

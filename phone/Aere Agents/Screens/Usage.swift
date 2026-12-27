@@ -180,9 +180,10 @@ struct UsageOfChat: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        let state = link.chats[chat]?.state, thread = link.thread(chat), agent = state?.agent ?? thread?.agent ?? "", full = link.fullness(of: chat)
+        let state = link.chats[chat]?.state, thread = link.thread(chat), agent = state?.agent ?? thread?.agent ?? "", full = link.fullness(of: chat), usage = link.usage(ofChat: chat)
         VStack(alignment: .leading, spacing: 15) {
             if let full { MeterLine(name: "This chat", line: "\(RemoteUsageText.percent(full)) full", used: full, tone: RemoteUsageText.tone(full)) }
+            if let spent = usage?.spent { MeterLine(name: "Spent", line: spent, used: nil, tone: .calm) }
             VStack(alignment: .leading, spacing: 12) {
                 AgentHeading(kind: agent, name: state?.agentName ?? thread?.agentName ?? agent, plan: link.usage(of: agent)?.title)
                 AgentLimits(link: link, agent: agent)
@@ -192,6 +193,7 @@ struct UsageOfChat: View {
         .padding(.top, 9)
         .padding(.bottom, 8)
         .task { await link.followUsage() }
+        if let usage { TokensOfChat(usage: usage) }
         Button { app.showUsage(on: link.id) } label: {
             HStack {
                 Text("All agents").bold().frame(maxWidth: .infinity, alignment: .leading)
@@ -202,6 +204,182 @@ struct UsageOfChat: View {
             .contentShape(.rect)
         }
         .buttonStyle(.pressRow)
+    }
+}
+
+// MARK: What its tokens went to
+
+/// It unfolds, as "Tokens" does in the Mac's menu (`AgentUsageDetailsView`).
+private struct TokensOfChat: View {
+    let usage: RemoteUsage
+    @Environment(AppModel.self) private var app
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    var body: some View {
+        let span = usage.span(app.tokenSpan), tokens = span.flatMap { usage.tokens($0) }
+        if tokens != nil || usage.days != nil {
+            VStack(spacing: 0) {
+                if usage.hasDetails {
+                    Button { app.showsTokens.toggle() } label: {
+                        line(tokens) { PenMark(.down, side: 12, weight: 3).rotationEffect(.degrees(app.showsTokens ? 180 : 0)).opacity(0.7) }
+                    }
+                    .buttonStyle(.pressRow)
+                    .accessibilityHint(app.showsTokens ? "Folds the details" : "Shows the details")
+                    if app.showsTokens { details(span, tokens).padding(.horizontal, 9).padding(.top, 2).padding(.bottom, 12).transition(.opacity) }
+                } else { line(tokens) { EmptyView() } }
+            }
+            .clipped()
+            .animation(Feel.quiet.moving(isCalm) ?? .fade, value: app.showsTokens)
+            .animation(Feel.quiet.moving(isCalm) ?? .fade, value: usage)
+            .animation(Feel.quiet.moving(isCalm) ?? .fade, value: span)
+        }
+    }
+
+    private func line(_ tokens: RemoteUsage.Tokens?, @ViewBuilder arrow: () -> some View) -> some View {
+        HStack(spacing: 8) {
+            Text("Tokens").bold().frame(maxWidth: .infinity, alignment: .leading)
+            if let tokens { Text(verbatim: RemoteUsageText.count(tokens.total)).font(.subheadline).soft().monospacedDigit().contentTransition(.numericText()) }
+            arrow()
+        }
+        .padding(.horizontal, 9)
+        .frame(minHeight: 46)
+        .contentShape(.rect)
+    }
+
+    private func details(_ span: RemoteUsage.Span?, _ tokens: RemoteUsage.Tokens?) -> some View {
+        VStack(alignment: .leading, spacing: 13) {
+            if let span, let tokens {
+                if usage.spans.count > 1 {
+                    let option = RemoteOption(id: "span", name: "Whose tokens", kind: "span", value: span.rawValue,
+                                              choices: [RemoteUsage.Span.reply, .whole].map { .init(value: $0.rawValue, name: Self.name($0)) })
+                    ModeLine(option: option) { if let new = RemoteUsage.Span(rawValue: $0) { app.tokenSpan = new } }
+                } else { Text(Self.name(span)).font(.small).soft() }
+                if tokens.addsUp { TokenBar(tokens: tokens) }
+                let read = tokens.parts.filter { !$0.isWritten }, written = tokens.parts.filter(\.isWritten)
+                // Below each other where the letters are large.
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .top, spacing: 18) { TokenParts(parts: read); TokenParts(parts: written) }
+                    VStack(spacing: 8) { TokenParts(parts: read); TokenParts(parts: written) }
+                }
+                if let models = tokens.models, !models.isEmpty {
+                    rule
+                    ForEach(models, id: \.name) { MoneyLine(name: $0.name, value: RemoteUsageText.count($0.total)) }
+                }
+            }
+            if let price = usage.atRates {
+                rule
+                MoneyLine(name: "This chat at API rates", value: price)
+            }
+            if let days = usage.days, !days.isEmpty {
+                rule
+                TokenDays(days: days)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var rule: some View { Rectangle().fill(Color.line).frame(height: 1.5) }
+    private static func name(_ span: RemoteUsage.Span) -> String { span == .reply ? "Last reply" : "Whole chat" }
+}
+
+extension RemoteUsage.Tokens.Part.Kind {
+    /// The Mac has the same in `AgentUsageDetails.swift`.
+    fileprivate var ink: Color {
+        switch self {
+        case .cacheRead: Color(.tokenRead)
+        case .cacheWrite: Color(.tokenWritten)
+        case .newInput, .input: .ink
+        case .answer: .signal
+        case .thinking: Color(.tokenThought)
+        }
+    }
+}
+
+/// All of the tokens, each part as long as its share.
+private struct TokenBar: View {
+    let tokens: RemoteUsage.Tokens
+
+    var body: some View {
+        let kinds = RemoteUsage.Tokens.Part.Kind.allCases, parts = tokens.parts
+        GeometryReader { space in
+            let spots = RemoteUsage.Tokens.spots(kinds.map { kind in Double(parts.first { $0.kind == kind }?.count ?? 0) }, in: space.size.width)
+            ZStack(alignment: .topLeading) {
+                ForEach(Array(kinds.enumerated()), id: \.element) { index, kind in
+                    Rectangle().fill(kind.ink).frame(width: spots[index].width).offset(x: spots[index].start)
+                }
+            }
+        }
+        .frame(height: 18)
+        .clipShape(.rect(cornerRadius: 8, style: .continuous))
+        .overlay { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.ink, lineWidth: 1.6) }
+        .accessibilityHidden(true)
+    }
+}
+
+private struct TokenParts: View {
+    let parts: [RemoteUsage.Tokens.Part]
+
+    var body: some View {
+        VStack(spacing: 8) {
+            ForEach(parts) { part in
+                HStack(spacing: 7) {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous).fill(part.kind.ink).frame(width: 12, height: 12)
+                    Text(part.name).font(.subheadline).fixedSize()
+                    Spacer(minLength: 4)
+                    Text(verbatim: RemoteUsageText.count(part.count)).font(.system(.subheadline, design: .rounded, weight: .heavy)).monospacedDigit().contentTransition(.numericText()).fixedSize()
+                }
+                .accessibilityElement(children: .combine)
+                .transition(.opacity)
+            }
+        }
+    }
+}
+
+/// A name, and its number or price.
+private struct MoneyLine: View {
+    let name: String
+    let value: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(verbatim: name).frame(maxWidth: .infinity, alignment: .leading)
+            Text(verbatim: value).soft().monospacedDigit().contentTransition(.numericText()).fixedSize()
+        }
+        .font(.subheadline)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The account's last days. A tap on one says how many it had.
+private struct TokenDays: View {
+    let days: [RemoteUsage.Day]
+    @State private var picked: String?
+
+    var body: some View {
+        let shown = days.first { $0.date == picked } ?? days[days.count - 1], most = max(1, days.map(\.tokens).max() ?? 1)
+        VStack(spacing: 10) {
+            MoneyLine(name: "All chats, by day", value: "\(RemoteUsageText.day(shown.date)), \(RemoteUsageText.count(shown.tokens))")
+            HStack(alignment: .bottom, spacing: 0) {
+                ForEach(days, id: \.date) { day in
+                    UnevenRoundedRectangle(topLeadingRadius: 3, topTrailingRadius: 4, style: .continuous)
+                        .fill(day == shown ? Color.ink : Color(.tokenRead))
+                        .frame(maxWidth: 24)
+                        .frame(height: max(3, 58 * Double(day.tokens) / Double(most)))
+                        .padding(.horizontal, 2)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        .contentShape(.rect)
+                        .onTapGesture { picked = day.date }
+                }
+            }
+            .frame(height: 58)
+            .animation(.fade, value: shown)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityAdjustableAction { way in
+            guard let index = days.firstIndex(of: shown) else { return }
+            let next = way == .increment ? index + 1 : index - 1
+            if days.indices.contains(next) { picked = days[next].date }
+        }
     }
 }
 

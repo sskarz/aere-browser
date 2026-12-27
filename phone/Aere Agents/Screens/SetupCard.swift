@@ -194,7 +194,7 @@ struct WhereLine: View {
     /// Something is known of it.
     private var showsUsage: Bool {
         guard let link, let chat, link.saysUsage else { return false }
-        return link.fullness(of: chat) != nil || link.usage(of: link.thread(chat)?.agent ?? "")?.limits.isEmpty == false
+        return link.fullness(of: chat) != nil || link.usage(ofChat: chat)?.spans.isEmpty == false || link.usage(of: link.thread(chat)?.agent ?? "")?.limits.isEmpty == false
     }
 
     private func part(_ asks: Setup, hint: String, @ViewBuilder label: () -> some View) -> some View {

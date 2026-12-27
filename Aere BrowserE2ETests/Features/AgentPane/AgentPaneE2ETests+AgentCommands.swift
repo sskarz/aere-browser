@@ -128,6 +128,59 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(panes.chat?.lastEndedTurnWasQuietCommand, false, "only that turn was the command's")
     }
 
+    // MARK: The usage menu
+
+    /// (2026-12-27) What the tokens went to stood behind a row that looked like a label. Now a press on "Tokens" unfolds it, a press on the
+    /// switch goes over to the whole chat, both stay for the next time, and another press folds it.
+    func testAPressOnTokensUnfoldsWhatTheyWentTo() async throws {
+        let rig = paneRig(), (controller, window) = try paneWindow()
+        let client = try await paneOpenChat(rig, in: controller, window: window), pane = try paneView(controller)
+        var usage = AgentChatUsage()
+        (usage.contextUsed, usage.contextSize, usage.isSubscription) = (84_000, 200_000, true)
+        (usage.cost, usage.costCurrency) = (4.82, "USD")
+        usage.pools = [.init(id: "plan", label: "Plan usage", meters: [.init(id: "week", label: "Weekly limit", usedPercent: 31)])]
+        usage.lastTurn = .init(total: 90_000, input: 2_000, output: 6_000, thought: 1_500, cacheRead: 80_000, cacheWrite: 2_000)
+        usage.chatTotal = .init(total: 1_210_000, input: 1_180_000, output: 30_000, cacheRead: 1_100_000, cacheWrite: 60_000)
+        usage.chatTotalModels = [.init(model: "fake-large", tokens: .init(total: 1_200_000)), .init(model: "fake-small", tokens: .init(total: 10_000))]
+        client.emitForTests(.usage(usage))
+        _ = await waitUntil(timeout: 5) { !pane.usageButton.isHidden }
+        window.layoutIfNeeded()
+
+        paneClick(pane.usageButton, in: window)
+        let folded = try XCTUnwrap(pane.popUpMenu).frame.height
+        XCTAssertEqual(pane.popUpMenu?.row(AgentInkwell.detailsID)?.item.value, "90k")
+        func press(_ id: String) throws { paneClick(try paneFind(id, in: window), in: window); window.layoutIfNeeded() }
+        func words() throws -> String { try XCTUnwrap(paneFind("aere.agentPane.usage.tokens", in: window) as? AgentUsageDetailsView).words }
+
+        try press(AgentInkwell.detailsID)
+        XCTAssertGreaterThan(try XCTUnwrap(pane.popUpMenu).frame.height, folded + 60)
+        XCTAssertTrue(try words().contains("Read from cache 80k"), try words())
+        XCTAssertTrue(try words().contains("$4.82"))
+        await paneSnapshot(window, "agent-pane-usage-tokens-reply")
+
+        try press("aere.agentPane.usage.span.whole")
+        XCTAssertTrue(try words().contains("Read from cache 1.1M"), try words())
+        XCTAssertTrue(try words().contains("fake-small 10k"))
+        XCTAssertEqual(pane.popUpMenu?.row(AgentInkwell.detailsID)?.item.value, "1.21M")
+        await paneSnapshot(window, "agent-pane-usage-tokens-whole")
+
+        // The agent says more while it is open: it stays open, with the new numbers.
+        usage.chatTotal?.total = 1_310_000
+        client.emitForTests(.usage(usage))
+        _ = await waitUntil(timeout: 5) { pane.popUpMenu?.row(AgentInkwell.detailsID)?.item.value == "1.31M" }
+        XCTAssertEqual(pane.popUpMenu?.row(AgentInkwell.detailsID)?.item.isOn, true)
+
+        paneClick(pane.usageButton, in: window)
+        _ = await waitUntil(timeout: 3) { pane.popUpMenu == nil }
+        XCTAssertNil(pane.popUpMenu)
+        paneClick(pane.usageButton, in: window)
+        window.layoutIfNeeded()
+        XCTAssertEqual(pane.popUpMenu?.row(AgentInkwell.detailsID)?.item.isOn, true, "as it was left")
+        try press(AgentInkwell.detailsID)
+        XCTAssertEqual(try XCTUnwrap(pane.popUpMenu).frame.height, folded, accuracy: 1)
+        XCTAssertEqual(pane.popUpMenu?.row(AgentInkwell.detailsID)?.item.isOn, false)
+    }
+
     // MARK: A start that fails
 
     /// The audit's OpenCode coordinator: the agent didn't answer in time and the message was gone. Now the words go back
