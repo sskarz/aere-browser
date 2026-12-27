@@ -6948,5 +6948,6 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Root Cause:** The cover is a window of its own. SwiftUI's `.isModal` trait on what is in it says nothing about the windows below, so their elements stayed in reach.
 - **Files / Symbols:** `BrowserModel.coverPrivate`, `uncoverPrivate`, `unread`.
 - **Fix / Mitigation:** The cover's window is modal itself, and the windows under it hide their elements until it goes.
-- **Verification:** The same test tool, by hand in the simulator. VoiceOver isn't in the simulator.
+  The review also found that the cover stays behind with a scene iOS took away in the background: coming back lays a new one over the new scene (`cameBackToPrivate`).
+- **Verification:** The same test tool, by hand in the simulator. VoiceOver isn't in the simulator, and a scene that goes away wasn't tried.
 - **Lesson:** What is covered isn't hidden. Whatever locks something must also take it from the accessibility tree.
