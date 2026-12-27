@@ -151,6 +151,14 @@ nonisolated enum BackupFiles {
     /// Mirrors `EaselImageStore.folderName`, `CaptureStore.folderName` and `TabTitleFile.folderName`; a test pins the
     /// equality (these are main-actor types, this file runs off the main actor).
     static let folderNames = ["EaselImages", "Captures", "TabTitles"]
+    /// Where the pieces of a backup are while Aere runs: pictures, which other programs may be given, apart from what only Aere reads.
+    struct Storage: Equatable, Sendable {
+        let pictures: URL
+        let protected: URL
+
+        func url(of name: String) -> URL { (["EaselImages", "Captures"].contains(name) ? pictures : protected).appendingPathComponent(name) }
+    }
+
     static let pendingMarkerName = "pending-restore.json"
     static let replacedPrefix = "Replaced-"
     static let stagingPrefix = ".restore-staging-"
@@ -265,13 +273,13 @@ nonisolated enum BackupFiles {
 
     /// Copies the folders next to the snapshot, writes the settings, hashes everything, writes the manifest and
     /// renames `partial` to `final`. `partial` must already hold `aere.sqlite`.
-    static func finishBackup(partial: URL, final: URL, storageRoot: URL, settingsPlist: Data?, snapshot: DatabaseSnapshotInfo,
+    static func finishBackup(partial: URL, final: URL, storage: Storage, settingsPlist: Data?, snapshot: DatabaseSnapshotInfo,
                              appVersion: String, now: Date, keepUntil: Date? = nil) throws -> BackupListing {
         let fileManager = FileManager.default
         // (#1212) A snapshot that fails its own check is never kept as a backup.
         try checkDatabase(partial.appendingPathComponent(databaseName), expectedSchema: snapshot.schemaVersion)
         for folder in folderNames {
-            let source = storageRoot.appendingPathComponent(folder, isDirectory: true)
+            let source = storage.url(of: folder)
             for relative in regularFiles(under: source) {
                 let target = partial.appendingPathComponent(folder).appendingPathComponent(relative)
                 do {
@@ -489,7 +497,7 @@ nonisolated enum BackupFiles {
 
     // MARK: Restore
 
-    /// The pieces of the live storage root a restore replaces.
+    /// The pieces of the live storage a restore replaces.
     static var restoredItems: [String] { [databaseName, databaseName + "-wal", databaseName + "-shm"] + folderNames }
 
     struct RestoreOutcome: Sendable {
@@ -498,9 +506,9 @@ nonisolated enum BackupFiles {
     }
 
     /// Verifies `backup` completely (manifest, sizes, SHA-256, integrity_check on a staged copy), then moves the
-    /// current data into `<backupsRoot>/Replaced-<timestamp>/` and the staged copy into `storageRoot`. Anything that
+    /// current data into `<backupsRoot>/Replaced-<timestamp>/` and the staged copy into `storage`. Anything that
     /// fails before the current data moves leaves it exactly as it was; a failure while moving puts it back.
-    static func restore(backup: URL, storageRoot: URL, backupsRoot: URL, now: Date) throws -> RestoreOutcome {
+    static func restore(backup: URL, storage: Storage, backupsRoot: URL, now: Date) throws -> RestoreOutcome {
         let fileManager = FileManager.default
         let manifest = try verify(backup)
         let staging = backupsRoot.appendingPathComponent(stagingPrefix + UUID().uuidString, isDirectory: true)
@@ -528,19 +536,19 @@ nonisolated enum BackupFiles {
         var movedAside: [String] = []
         var movedIn: [String] = []
         func rollBack() {
-            for name in movedIn { try? fileManager.removeItem(at: storageRoot.appendingPathComponent(name)) }
+            for name in movedIn { try? fileManager.removeItem(at: storage.url(of: name)) }
             for name in movedAside {
-                try? fileManager.moveItem(at: replaced.appendingPathComponent(name), to: storageRoot.appendingPathComponent(name))
+                try? fileManager.moveItem(at: replaced.appendingPathComponent(name), to: storage.url(of: name))
             }
         }
         do {
             try fileManager.createDirectory(at: replaced, withIntermediateDirectories: true)
-            for name in restoredItems where fileManager.fileExists(atPath: storageRoot.appendingPathComponent(name).path) {
-                try fileManager.moveItem(at: storageRoot.appendingPathComponent(name), to: replaced.appendingPathComponent(name))
+            for name in restoredItems where fileManager.fileExists(atPath: storage.url(of: name).path) {
+                try fileManager.moveItem(at: storage.url(of: name), to: replaced.appendingPathComponent(name))
                 movedAside.append(name)
             }
             for name in [databaseName] + folderNames where fileManager.fileExists(atPath: staging.appendingPathComponent(name).path) {
-                try fileManager.moveItem(at: staging.appendingPathComponent(name), to: storageRoot.appendingPathComponent(name))
+                try fileManager.moveItem(at: staging.appendingPathComponent(name), to: storage.url(of: name))
                 movedIn.append(name)
             }
         } catch {

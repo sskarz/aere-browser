@@ -63,6 +63,8 @@ final class RemoteMachines {
     private(set) var successors: [UUID: UUID] = [:]
     /// (Tests) Instead of `ssh`.
     static var pipeOverride: ((RemoteMachine) -> any RemotePipe)?
+    /// (Tests) This app is both Macs, with one key.
+    static var playsBoth: Bool { pipeOverride != nil }
 
     private init() {}
 

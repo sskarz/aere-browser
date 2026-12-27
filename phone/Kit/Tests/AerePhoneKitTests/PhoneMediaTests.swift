@@ -448,6 +448,70 @@ final class PhoneMediaTests: XCTestCase {
         for text in ["![A boat](https://a.example/1.png)", "```\n![x](aere-media:1.png)\n```", "No picture", "![half", "![A boat](out/boat.png)"] { XCTAssertEqual(PhoneText.shared(text), text) }
     }
 
+    /// Its Mac says the earlier id is gone, and a moment later has all of it under the new one.
+    @MainActor func testAPictureStaysWhereAnotherAgentGoesOn() async {
+        let mac = FakeMac(), bytes = Data(repeating: 1, count: 900), name = PhoneMediaName(target: photo)
+        mac[\.media] = [photo: here(.jpeg)]
+        mac[\.data] = [photo: bytes]
+        mac[\.switchesAgents] = true
+        let link = await known(mac), one = link.media.item(name, in: chat)
+        one.look()
+        one.comes(near: true, at: here)
+        await wait("picture") { one.picture != nil }
+        let version = one.version, next = link.startChat(agent: "codex", text: "Go on", goesOnFrom: chat)
+        link.watch(next)
+        mac.send(.gone(chat: chat))
+        await wait("gone") { link.chats[chat] == nil }
+        XCTAssertTrue(link.media.item(name, in: chat) === one)
+        var there = RemoteChat(id: next, project: RemoteWire.noProject, revision: 1, state: RemoteChatState(title: "Shop", agent: "codex", agentName: "Codex"),
+                               entries: [RemoteEntry(id: 1, kind: "agent", text: "![a](\(photo))")])
+        there.sizes = [photo: [640, 480]]
+        mac.send(.chat(there))
+        await wait("it goes on") { link.chats[next] != nil }
+        link.unwatch(chat)
+        XCTAssertTrue(link.media.item(name, in: next) === one)
+        XCTAssertEqual(one.picture, bytes)
+        XCTAssertEqual(one.version, version, "it isn't drawn anew")
+        XCTAssertEqual(one.chat, next)
+    }
+
+    /// That Mac went back to the agent before: the earlier id is the chat's again.
+    @MainActor func testPicturesComeAgainWhereTheAgentBeforeIsBack() async {
+        let mac = FakeMac(), name = PhoneMediaName(target: photo)
+        mac[\.media] = [photo: here(.jpeg)]
+        mac[\.data] = [photo: Data(repeating: 1, count: 900)]
+        let link = await known(mac), old = link.chats[chat], next = link.startChat(agent: "codex", text: "Go on", goesOnFrom: chat)
+        link.watch(next)
+        mac.send(.gone(chat: chat))
+        await wait("gone") { link.chats[chat] == nil }
+        // What nobody could say yet isn't an error: its Mac hasn't got the new one.
+        let early = link.media.item(name, in: next)
+        early.look()
+        try? await Task.sleep(for: .milliseconds(20))
+        XCTAssertEqual(early.state, .looking)
+        if let old { mac.send(.chat(old)) }
+        await wait("back") { link.chats[chat] != nil }
+        let one = link.media.item(name, in: chat)
+        XCTAssertEqual(one.chat, chat)
+        one.look()
+        one.comes(near: true, at: here)
+        await wait("picture") { one.picture != nil }
+    }
+
+    /// An older Aere there: a chat of its own beside the earlier one.
+    @MainActor func testTheEarlierChatKeepsItsPicturesWhereItStays() async {
+        let mac = FakeMac(), name = PhoneMediaName(target: photo)
+        mac[\.media] = [photo: here(.jpeg)]
+        let link = await known(mac), one = link.media.item(name, in: chat), next = link.startChat(agent: "codex", text: "Go on", goesOnFrom: chat)
+        link.watch(next)
+        var state = RemoteChatState(title: "Shop", agent: "codex", agentName: "Codex")
+        state.earlier = chat
+        mac.send(.chat(RemoteChat(id: next, project: RemoteWire.noProject, revision: 1, state: state, entries: [RemoteEntry(id: 1, kind: "agent", text: "![a](\(photo))")])))
+        await wait("it is there") { link.chats[next] != nil }
+        XCTAssertTrue(link.media.item(name, in: chat) === one)
+        XCTAssertFalse(link.media.item(name, in: next) === one)
+    }
+
     @MainActor func testADeletedChatLeavesNothingOfItsPictures() async throws {
         let mac = FakeMac(), sound = "aere-media:s.mp3"
         mac[\.media] = [sound: here(.mp3, nil, nil, bytes: 4_000)]

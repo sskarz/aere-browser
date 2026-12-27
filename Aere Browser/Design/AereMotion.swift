@@ -201,6 +201,21 @@ enum AereMotion {
             static let settleHold: TimeInterval = 0.15
         }
 
+        /// (2026-12-27, AgentPickUpRow.swift) Another agent picks a chat up: the pen goes from its logo to the new one's, that one
+        /// lands, the words follow. A showpiece outside `all`/`cap`; nothing waits for it (the line is there at once).
+        enum PickUp {
+            static let drawAt: TimeInterval = 0.10
+            static let draw: TimeInterval = 0.45
+            static let landAt: TimeInterval = 0.42
+            static let land: TimeInterval = 0.36
+            static let landFrom: CGFloat = 0.2
+            static let landOver: CGFloat = 1.12
+            static let fade: TimeInterval = 0.10
+            static let wordsAt: TimeInterval = 0.50
+            static let words: TimeInterval = 0.30
+            static let wordsSlide: CGFloat = 6
+        }
+
         /// (2026-12-17, Ink Pop, docs/features/toast-motion.md) Toasts and notices: they spring in from their page edge,
         /// their mark draws itself, each kind has one small flourish, and they sink away (played on a ghost). The spring
         /// settles in about 0.35 s, so like the Library drawer this is outside `all`/`cap`; nothing waits for it (the toast

@@ -13,8 +13,8 @@ import AppKit
 enum SystemServices {
     /// Before the session's database opens (a real launch or a test session): a backup the user chose to restore is
     /// swapped in here, the current data moved aside first.
-    static func storeWillOpen(storageRoot: URL, arguments: [String]) {
-        backupsStoreWillOpen(storageRoot: storageRoot, arguments: arguments)
+    static func storeWillOpen(_ launch: AereLaunchOptions, arguments: [String]) {
+        backupsStoreWillOpen(launch, arguments: arguments)
     }
 
     /// The session's workspace and content services exist.

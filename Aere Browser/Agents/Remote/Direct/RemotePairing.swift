@@ -84,6 +84,8 @@ final class RemotePairing {
         link.connect()
     }
 
+    private static let isPhone = "It is in the list on this Mac as an iPhone. Remove it from the list, then connect again."
+
     private func follow(_ link: RemoteMachineLink) {
         guard let target else { return }
         let name = link.machine.name
@@ -92,6 +94,10 @@ final class RemotePairing {
         case .waiting(let code): state = .asks(name: name, code: code, iSaidYes: iSaidYes)
         case .on:
             guard let host = link.machine.host else { return }
+            guard !RemoteHost.shared.isPhone(host) else {
+                leave(link)
+                return stop(.failed(name: name, .other(Self.isPhone)))
+            }
             if case .asks(_, let code, _) = state {
                 // The other Mac's person was faster.
                 if iSaidYes { finish(link, host) } else { state = .asks(name: name, code: code, iSaidYes: false) }
@@ -126,10 +132,16 @@ final class RemotePairing {
     /// Don't Allow, Cancel, or the page was closed.
     func cancel() {
         guard let link else { return stop(.idle) }
-        // The other Mac's person may have said yes already.
-        link.onChange = nil
-        if link.isOn { link.forgetThisMac {} }
+        leave(link)
         stop(.idle)
+    }
+
+    /// Before `stop`. The other Mac's person may have said yes already: it forgets that. One that is connected here already stays as it was.
+    private func leave(_ link: RemoteMachineLink) {
+        link.onChange = nil
+        guard link.isOn else { return }
+        if let host = link.machine.host, let identity = link.identity, RemoteHost.shared.isVouched(host, by: identity) { return }
+        link.forgetThisMac {}
     }
 
     private func stop(_ end: State) {
@@ -151,9 +163,12 @@ final class RemotePairing {
             guard let self, let link, self.link === link else { return }
             self.isFinishing = false
             guard isThere, let identity = link.identity else { return self.stop(.failed(name: link.machine.name, .lost)) }
+            guard RemoteHost.shared.allow(host, name: link.machine.name, by: identity) else {
+                self.leave(link)
+                return self.stop(.failed(name: link.machine.name, .other(Self.isPhone)))
+            }
             link.onChange = nil
             self.link = nil
-            RemoteHost.shared.allow(host, name: link.machine.name, by: identity)
             link.pairing = nil
             RemoteMachines.shared.add(link.machine, link: link)
             link.saysItIsMutual()
@@ -168,10 +183,7 @@ final class RemotePairing {
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, case .asks(let name, _, _) = self.state else { return }
-                if let link = self.link, link.isOn {
-                    link.onChange = nil
-                    link.forgetThisMac {}
-                }
+                if let link = self.link { self.leave(link) }
                 self.stop(.failed(name: name, .unanswered))
             }
         }

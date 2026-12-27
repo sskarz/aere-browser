@@ -2598,6 +2598,7 @@ final class Workspace {
     func clearBrowsingData(profileID: UUID, since: Date?, history: Bool, siteData: Bool, cache: Bool) async {
         guard !isIncognito, let profile = profile(profileID) else { return }
         SleepPictures.shared.dropAll()
+        if history || siteData { AereAppController.shared.launchOptions.protectedStorage?.forgetSetAside() }
         let historyIDs = history ? profilesToClearHistory(with: profileID) : []
         if history {
             // (Owner 2026-12-16) ⇧⌘T forgets the pages closed in that time, and so does an Undo still on screen.
@@ -2641,6 +2642,7 @@ final class Workspace {
         guard !isIncognito, let profile = profile(profileID) else { return }
         let site = Self.site(ofHost: host)
         guard !site.isEmpty else { return }
+        AereAppController.shared.launchOptions.protectedStorage?.forgetSetAside()
         let historyIDs = profilesToClearHistory(with: profileID)
         for id in historyIDs { cleared.note(.site(site), profileID: id) }
         await BackupCenter.shared.clearHistory(.site(site), of: historyIDs) {

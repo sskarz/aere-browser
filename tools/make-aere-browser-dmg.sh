@@ -168,12 +168,14 @@ if [[ -n "$SYNC_PROFILE" ]]; then
   # Only its contents: not where it was downloaded from, nor who may read it.
   cat "$SYNC_PROFILE" > "$APP/Contents/embedded.provisionprofile"
   chmod 644 "$APP/Contents/embedded.provisionprofile"
-  /usr/bin/python3 "$ROOT/tools/sync-signing.py" entitlements "$SYNC_PROFILE" "$STAGE/sync.entitlements"
-  codesign --force --sign "$IDENTITY" --options runtime --timestamp --preserve-metadata=identifier,flags --entitlements "$STAGE/sync.entitlements" "$APP"
-  rm "$STAGE/sync.entitlements"
+  SIGNED_FOR="$SYNC_PROFILE"
 else
-  resign "$APP"
+  # (The team of $IDENTITY, which has just signed the helper. The group in the app must begin with it.)
+  SIGNED_FOR="$(codesign -d --verbose=2 "$HELPER" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
 fi
+/usr/bin/python3 "$ROOT/tools/sync-signing.py" entitlements "$SIGNED_FOR" "$STAGE/app.entitlements"
+codesign --force --sign "$IDENTITY" --options runtime --timestamp --preserve-metadata=identifier,flags --entitlements "$STAGE/app.entitlements" "$APP"
+rm "$STAGE/app.entitlements"
 if [[ "$IDENTITY" == "Developer ID Application:"* ]]; then
   # Nothing inside may keep an ad-hoc or Apple Development signature: notarization refuses both.
   find "$APP" -type f -perm -u+x -print0 | while IFS= read -r -d '' exe; do
@@ -191,7 +193,7 @@ lipo -info "$APP/Contents/MacOS/Aere Browser"
 if [[ "$(codesign -d --entitlements :- "$APP" 2>/dev/null)" == *get-task-allow* ]]; then
   echo "error: get-task-allow is still in the app's entitlements" >&2; exit 1
 fi
-[[ -z "$SYNC_PROFILE" ]] || /usr/bin/python3 "$ROOT/tools/sync-signing.py" check "$APP"
+/usr/bin/python3 "$ROOT/tools/sync-signing.py" check "$APP"
 # The app itself, which stops after saying its version: macOS kills one whose profile doesn't fit before it gets that far.
 APP_SAYS="$("$APP/Contents/MacOS/Aere Browser" --version)" || { echo "error: macOS doesn't start the finished app" >&2; exit 1; }
 echo "$APP_SAYS"

@@ -53,7 +53,7 @@ final class AgentPaneAgentCommandsUnitTests: AereUnitTestCase {
 
     func testTheMessageThatWasntSentIsThePersonsOrTheirHandOff() {
         XCTAssertTrue(AgentPaneChat.isThePersons(nil))
-        XCTAssertTrue(AgentPaneChat.isThePersons("your chat with Claude Code"), "a hand-off note the person read and sent")
+        XCTAssertTrue(AgentPaneChat.isThePersons("your chat with Claude Code"), "the note of an agent the person picked")
         XCTAssertFalse(AgentPaneChat.isThePersons("the coordinator"))
         XCTAssertFalse(AgentPaneChat.isThePersons("thread t2"))
     }

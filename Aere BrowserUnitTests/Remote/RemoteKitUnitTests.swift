@@ -594,6 +594,26 @@ final class RemoteHandshakeUnitTests: XCTestCase {
         if case .send = greet(knownHost: mini.id).last {} else { XCTFail("the same Mac is fine") }
     }
 
+    /// A machine is never another one to itself, and a key is written one way.
+    func testAMachineIsNotAnotherOneToItself() {
+        for allowsOwnKey in [false, true] {
+            var device = RemoteDeviceHandshake(identity: mac, name: "MacBook", knownHost: nil, allowsOwnKey: allowsOwnKey)
+            var host = RemoteHostHandshake(identity: mac, name: "MacBook", allowsOwnKey: allowsOwnKey)
+            let answer = host.receive(device.hello)
+            guard allowsOwnKey else { XCTAssertEqual(answer, .refuse(.wrongProof)); continue }
+            guard case .send(let challenge) = answer, case .send = device.receive(challenge) else { return XCTFail("one it was connected to before") }
+        }
+        var device = RemoteDeviceHandshake(identity: mac, name: "MacBook", knownHost: nil)
+        var there = RemoteHostHandshake(identity: mac, name: "Mac mini", allowsOwnKey: true)
+        guard case .send(let challenge) = there.receive(device.hello) else { return XCTFail("no challenge") }
+        XCTAssertEqual(device.receive(challenge), .refused(.wrongProof))
+
+        XCTAssertTrue(RemoteIdentity.isID(mac.id))
+        for other in ["", "abc", mac.id + "=", mac.id + "\n", Data(count: 31).base64EncodedString(), String(Data(count: 32).base64EncodedString().dropLast(2)) + "B="] {
+            XCTAssertFalse(RemoteIdentity.isID(other), other)
+        }
+    }
+
     func testMessagesOutOfOrderAreRefused() {
         var device = RemoteDeviceHandshake(identity: mac, name: "MacBook", knownHost: nil)
         XCTAssertEqual(device.receive(.welcome(app: "1")), .refused(.wrongProof))

@@ -98,7 +98,7 @@ final class StrictTransportHosts {
 
     /// The list of this session's storage folder (a test relaunch with another folder starts another list).
     static var current: StrictTransportHosts {
-        let root = AereAppController.shared.launchOptions.isolatedStorageRoot
+        let root = AereAppController.shared.launchOptions.protectedRoot
         if let instance, instance.root == root { return instance }
         let created = StrictTransportHosts(root: root)
         instance = created

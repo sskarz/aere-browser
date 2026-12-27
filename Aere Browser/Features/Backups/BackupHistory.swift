@@ -122,7 +122,8 @@ nonisolated extension BackupFiles {
         }
         let database = copy.appendingPathComponent(databaseName), settings = copy.appendingPathComponent(settingsName)
         var changed: [String] = []
-        if fileManager.fileExists(atPath: database.path) {
+        // (Never through a link: it would be another database's.)
+        if fileManager.fileExists(atPath: database.path), ProtectedStorage.kind(of: database) == .item {
             try check(databaseName)
             if try changeDatabase(database) { changed.append(databaseName) }
         }

@@ -171,9 +171,16 @@ final class PhoneDemoTests: XCTestCase {
         let new = link.startChat(agent: "codex", text: "And on Monday?", goesOnFrom: old.id)
         link.watch(new)
         await wait("an answer") { link.chats[new]?.entries.last?.kind == "agent" }
-        XCTAssertEqual(link.chats[new]?.state.earlier, old.id)
         XCTAssertEqual(link.chats[new]?.state.title, old.title)
-        XCTAssertEqual(link.chats[new]?.entries.first.flatMap(PhoneText.agentBefore), "Claude Code")
+        // One chat: what was said stands there, then the line, then the message. The one before isn't in the list beside it.
+        let entries = try XCTUnwrap(link.chats[new]?.entries), line = try XCTUnwrap(entries.firstIndex { PhoneText.agentBefore($0) == "Claude Code" })
+        XCTAssertGreaterThan(line, 0)
+        XCTAssertEqual(entries[line + 1].text, "And on Monday?")
+        XCTAssertEqual(Set(entries.map(\.id)).count, entries.count)
+        let told = try XCTUnwrap(PhoneText.pickUp(entries[line]))
+        XCTAssertEqual(told.asked, entries.first { $0.kind == "user" }?.text)
+        XCTAssertEqual(told.gotTo, entries[..<line].last { $0.kind == "agent" }?.text, "the answer alone, not the note's own words after it")
+        await wait("one row in the list") { link.plainChats?.contains { $0.id == old.id } == false }
         XCTAssertEqual(link.thread(new)?.agentName, "Codex")
     }
 }
