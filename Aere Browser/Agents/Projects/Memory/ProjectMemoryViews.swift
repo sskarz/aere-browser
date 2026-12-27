@@ -29,7 +29,7 @@ final class ProjectMemoryRowView: KeyedItemView {
     weak var standIn: NSView?
     private let nameLabel = ScribbleLabels.body("", size: 15, swatch: .ink, weight: .medium)
     private let detailLabel = ScribbleLabels.body("", size: 13)
-    private let lineLabel = ScribbleLabels.body("", size: 12.5, swatch: .inkFaint)
+    private let lineLabel = ScribbleLabels.body("", size: 12.5)
     let deleteButton: ScribbleIconButton
     private let baseID: String
     private var hovering = false { didSet { if hovering != oldValue { needsDisplay = true } } }

@@ -195,7 +195,7 @@ extension AgentPaneE2ETests {
         // (Review 5) Close Project only while the project's page shows.
         let menu = try XCTUnwrap(controller.projectMenu(project.id))
         XCTAssertEqual(menu.items.filter { !$0.isSeparatorItem }.map(\.title),
-                       ["Open Project", "Start a New Coordinator Chat", "Change Icon…", "Folders…", "Mute Notifications", "Archive", "Rename…"]
+                       ["Open Project", "Start a New Coordinator Chat", "Project Settings…", "Change Icon…", "Folders…", "Mute Notifications", "Archive", "Rename…"]
                        + (controller.showsProjectPage ? ["Close Project"] : []) + ["Delete Project…"])
         await paneSnapshot(window, "agents-redesign-pr3-project-page-light")
         await paneSnapshot(window, "agents-redesign-pr3-project-page-dark")

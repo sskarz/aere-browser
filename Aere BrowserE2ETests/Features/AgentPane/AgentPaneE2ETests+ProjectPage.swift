@@ -110,13 +110,13 @@ extension AgentPaneE2ETests {
         // (Review 5) Close Project shows only while the project's page does, between Rename… and Delete Project….
         func expected(_ menu: NSMenu, line: UInt = #line) {
             let shown = controller.showsProjectPage
-            let ids = ["aere.menu.project.open", "aere.menu.project.newCoordinator", "aere.menu.project.icon", "aere.menu.project.folders",
+            let ids = ["aere.menu.project.open", "aere.menu.project.newCoordinator", "aere.menu.project.settings", "aere.menu.project.icon", "aere.menu.project.folders",
                        "aere.menu.muteProject", "aere.menu.project.archive", "aere.menu.project.rename"]
                 + (shown ? ["aere.menu.project.close"] : []) + ["aere.menu.project.delete"]
             XCTAssertEqual(menu.items.compactMap { $0.identifier?.rawValue }, ids, line: line)
             XCTAssertEqual(ItemMenuRule.problems(in: menu, needs: shown ? [.open, .rename, .close, .delete] : [.open, .rename, .delete]), [], line: line)
             XCTAssertEqual(menu.items.filter { !$0.isSeparatorItem }.map(\.title),
-                           ["Open Project", "Start a New Coordinator Chat", "Change Icon…", "Folders…", "Mute Notifications", "Archive", "Rename…"]
+                           ["Open Project", "Start a New Coordinator Chat", "Project Settings…", "Change Icon…", "Folders…", "Mute Notifications", "Archive", "Rename…"]
                            + (shown ? ["Close Project"] : []) + ["Delete Project…"], line: line)
         }
         let menu = try XCTUnwrap(controller.projectMenu(space.id))
