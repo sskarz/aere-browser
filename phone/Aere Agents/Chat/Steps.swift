@@ -49,7 +49,8 @@ struct StepsOfChat: View {
             let isDone = step.state == RemoteStep.done, isNow = step.state == RemoteStep.now
             HStack(alignment: .firstTextBaseline, spacing: 11) {
                 ZStack {
-                    if isDone { PenMark(.check, side: side, weight: 2.6).foregroundStyle(Color.good) }
+                    // (It grows with the letters by itself.)
+                    if isDone { PenMark(.check, side: 20, weight: 2.6).foregroundStyle(Color.good) }
                     else if isNow { NowMark(side: side * 0.8) }
                     else { Circle().strokeBorder(Color.line, lineWidth: 2).frame(width: side * 0.8, height: side * 0.8) }
                 }

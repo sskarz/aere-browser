@@ -92,6 +92,8 @@ struct ChatView: View {
     @State private var isAway = false
     /// It is at its end, where Cue has room over the box: further up he would stand on words.
     @State private var isAtEnd = true
+    /// What the line at the end takes, with the room below it: it stays for a moment when that goes, or the page would drop.
+    @State private var tail: CGFloat = 0
     /// Counts the presses that lead there.
     @State private var jumps = 0
     /// Counts the times the box rose over the newest line.
@@ -146,7 +148,8 @@ struct ChatView: View {
                         if let trouble = link.troubleText { TroubleView(link: link, text: trouble) }
                     }
                     // For Cue, who looks over the box meanwhile.
-                    .padding(.bottom, work == nil ? 0 : 30)
+                    .padding(.bottom, work == nil ? tail : 30)
+                    .onChange(of: work == nil) { if work == nil { withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { tail = 0 } } }
                     .motion(value: UpdateLine(link) == nil)
                     .motion(value: signsIn)
                     .modifier(OnThePage())
@@ -363,7 +366,8 @@ struct ChatView: View {
         } else if let what = PhoneText.waitsAtTheMac(there.state) {
             NeedNote(title: "Needs you on \(link.name)", line: what)
         } else if let work {
-            WorkLine(work: work, began: link.began[there.id]?.at)
+            // (15 is the page's own space above it.)
+            WorkLine(work: work, began: link.began[there.id]?.at).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tail = $0 + 15 + 30 }
         }
     }
 
@@ -536,6 +540,8 @@ private struct WriteBox: View {
         let steps = state?.steps ?? []
         // (Where somebody writes, and under a card, there is no room for him.)
         let cueComes = link.isCurrent && state?.status == "working" && state?.turnSeconds != nil && state?.ask == nil && hasRoomAbove && !isOverKeyboard && setup == nil && height != .compact
+        // The to-do list he looks over leaves at once as the keyboard comes: he would hang in the air.
+        let isCueAlone = hasKeyboard && !steps.isEmpty
         VStack(alignment: .leading, spacing: 5) {
             // (The room over the keyboard is for what is said.)
             if !steps.isEmpty, !hasKeyboard { StepsChip(steps: steps, setup: asks).padding(.trailing, 60).transition(.leavesAtOnce) }
@@ -589,8 +595,8 @@ private struct WriteBox: View {
             if !hasKeyboard, !isOverKeyboard || height != .compact { WhereLine(link: link, folder: folder, isOwnCopy: isOwnCopy == true ? true : nil, chat: chat, setup: asks).transition(.leavesAtOnce) }
         }
         // (Behind the to-do list where there is one: that has some air above it.)
-        .background(alignment: .topLeading) { if let cue { HomeCueView(view: cue.back).frame(width: 150, height: HomeCue.Place.box.edge).offset(y: (steps.isEmpty || hasKeyboard ? 0 : 4) - HomeCue.Place.box.edge).accessibilityHidden(true) } }
-        .overlay(alignment: .topLeading) { if let cue { HomeCueView(view: cue.front).frame(width: 150, height: HomeCue.Place.box.edge).offset(y: (steps.isEmpty || hasKeyboard ? 0 : 4) - HomeCue.Place.box.edge).allowsHitTesting(false).accessibilityHidden(true) } }
+        .background(alignment: .topLeading) { if let cue { HomeCueView(view: cue.back, isAway: isCueAlone).frame(width: 150, height: HomeCue.Place.box.edge).offset(y: (steps.isEmpty || hasKeyboard ? 0 : 4) - HomeCue.Place.box.edge).accessibilityHidden(true) } }
+        .overlay(alignment: .topLeading) { if let cue { HomeCueView(view: cue.front, isAway: isCueAlone).frame(width: 150, height: HomeCue.Place.box.edge).offset(y: (steps.isEmpty || hasKeyboard ? 0 : 4) - HomeCue.Place.box.edge).allowsHitTesting(false).accessibilityHidden(true) } }
         .task(id: cueComes) {
             if cue == nil { cue = HomeCue(.box) }
             // Once the box has come to rest: he doesn't ride on it as the keyboard goes.

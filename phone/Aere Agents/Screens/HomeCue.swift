@@ -354,8 +354,10 @@ final class HomeCue: NSObject, UIGestureRecognizerDelegate {
 /// One of his two views, as big as the drawing.
 struct HomeCueView: UIViewRepresentable {
     let view: HomeCue.Stage
+    /// Gone at once, whatever moves around him.
+    var isAway = false
     func makeUIView(context: Context) -> Holder { Holder(view) }
-    func updateUIView(_ holder: Holder, context: Context) {}
+    func updateUIView(_ holder: Holder, context: Context) { holder.isHidden = isAway }
 
     /// (While one page fades into the next there are two: he is in the one that came last, and goes back if that one leaves.)
     final class Holder: UIView {
