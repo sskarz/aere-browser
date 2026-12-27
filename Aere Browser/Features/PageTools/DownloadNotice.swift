@@ -14,7 +14,8 @@
 //     pointing at it: the file's slip, "Downloading", the name, a percentage and a red ink line that fills (a short
 //     stroke chases along while the size is unknown). It folds back into the button after a few seconds (not while
 //     the pointer is on it). When the downloads land it springs out again: a red tick is drawn over the slip, ink
-//     ticks burst and "Saved to Downloads" says where the file went. Clicking it opens the Downloads card.
+//     ticks burst and "Saved to Downloads" says where the file went. Clicking it opens the recent
+//     downloads, which it grows into (RecentDownloadsCard.swift).
 //     With the sidebar collapsed (and not slid in) the tag sits at the page card's bottom corner on the sidebar's
 //     side, pointing at the edge the sidebar comes from, and the slip flies there.
 //

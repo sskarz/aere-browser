@@ -3,12 +3,12 @@
 //  Aere Browser
 //
 //  (2026-12-10, owner: "no indication that the download is happening") The sidebar footer's button shows what
-//  this window's downloads are doing, in Scribble. (2026-12-14 Library drawer) It is the always-visible Library
-//  button now (`aere.sidebar.libraryButton`, a shelf of three spines, the third leaning), left of the +:
+//  this window's downloads are doing, in Scribble. (2026-12-14 Library drawer) It is the always-visible shelf
+//  button now (`aere.sidebar.libraryButton`, a shelf of three spines, the third leaning), left of the +, and opens the recent downloads (RecentDownloadsCard.swift):
 //  - downloading: a hand-drawn ring around the shelf; red ink fills it with the overall progress (a short red
 //    stroke chases round it while the size is unknown); the ring boils.
 //  - landed: when the last running download finishes, the ring closes and a few ink ticks burst out once.
-//  - unseen: a red dot stays on the button until the drawer's Downloads are seen.
+//  - unseen: a red dot stays on the button until the finished files have been seen there or in the Library.
 //  Ticks at ≤ 30 fps only while something moves, in a visible window; Reduce Motion and the XCTest host draw the
 //  same states as stills (no drop, chase, boil or burst).
 //

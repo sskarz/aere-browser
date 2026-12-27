@@ -45,7 +45,8 @@ Paths are in `docs/features/` unless linked. "Arch N" is section N of `architect
 | Video, miniplayer | `miniplayer.md` |
 | Ad blocking | `fixround-2026-12-08-adblock.md` |
 | Extensions | `m15b-extensions-easels-atc.md`, `fixround-2026-12-08-extensions.md` |
-| Sketchbooks ("Easel" in code), Notes, Library | `easel-canvas.md`, `m14-notes.md`, `library-drawer-2026-12-14.md` |
+| Sketchbooks ("Easel" in code), Notes, Library | `easel-canvas.md`, `m14-notes.md`, `library-drawer-2026-12-14.md`, `library-push.md` |
+| Downloads | `downloads-menu.md`, `download-notice-2026-12-11.md`, `download-pause-retry-2026-12-13.md` |
 | History, printing, translation, notifications | `history.md`, `printing.md`, `translation.md`, `notifications.md` |
 | Passwords, addresses | `passwords.md`, `addresses.md`, `security-2026-12-10.md` |
 | Privacy; web apps | `privacy-2026-12-10.md`; `apps-2026-12-10.md` |
