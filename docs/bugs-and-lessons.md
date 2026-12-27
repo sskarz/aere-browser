@@ -6970,3 +6970,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** Only what this press began is undone. Don't Allow takes a known device off the list; a question nobody answered doesn't. The rules for new devices are written down in `docs/features/your-machines.md`.
 - **Verification:** `testCancelLeavesAKnownMacAsItWas`, `testDontAllowEndsWhatWasAllowedBefore`, `testOnlyAnAnswerTakesADeviceOffTheList`, `testAMacThatIsConnectedFromHereIsNotAskedAboutAnyMore`.
 - **Lesson:** Undoing a step needs to know what was there before it.
+
+### 2466. Moving WebKit's folder, and what keeps other programs out of it (2026-12-27)
+- **Area:** Persistence / WebKit / signing
+- **Symptom:** None reported. The database and WebKit's folder lay outside what macOS guards for an app.
+- **Root Cause:** An app without the sandbox gets no protection for `Application Support` or `~/Library/WebKit/<bundle id>`. WebKit has no public way to name another folder.
+- **Files / Symbols:** `ProtectedStorage`, `AereLaunchOptions.protectedRoot`, `tools/sync-signing.py`, `tools/make-aere-browser-dmg.sh`.
+- **Fix / Mitigation:** A release keeps them in its app group container. WebKit's folder is moved whole and leaves a link, which WebKit and its processes follow. A folder and its link change places in one step (`renamex_np` with `RENAME_SWAP`), so an older Aere never finds nothing and starts anew.
+- **Verification:** `ProtectedStorageUnitTests`. In a virtual Mac with macOS 27.3 and System Integrity Protection on: an unrelated app, a LaunchAgent, Terminal and `sudo` were all refused, by the new and the old paths, also after a restart; Aere, a changed build of it and beta 53 (same team) got in without a question.
+- **Lesson:** Test a protection of macOS' with System Integrity Protection on; the usual test image has it off. And look at what a read returned, not at whether a question came: macOS refused all of these without asking.
