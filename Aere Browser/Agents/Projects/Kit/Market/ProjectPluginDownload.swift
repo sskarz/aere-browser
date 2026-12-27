@@ -111,11 +111,11 @@ nonisolated struct ProjectPluginDownload: Equatable, Sendable {
         try await get(url, limit: maxArchive).write(to: file)
     }
 
-    /// One capped GET over https.
-    static func get(_ url: URL, limit: Int) async throws -> Data {
+    /// One capped GET over https. `staysOnHost`: another server it is sent on to is refused.
+    static func get(_ url: URL, limit: Int, staysOnHost: Bool = false) async throws -> Data {
         var request = URLRequest(url: url)
         request.httpShouldHandleCookies = false
-        switch await CappedFetcher(limit: limit).run(request, session: session) {
+        switch await CappedFetcher(limit: limit, host: staysOnHost ? url.host() : nil).run(request, session: session) {
         case .success(let data, _, _): return data
         case .notModified: throw ProjectPluginArchive.broken
         case .failure("too large"): throw ProjectPluginArchive.tooBig

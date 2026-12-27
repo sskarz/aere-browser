@@ -62,7 +62,10 @@ class ProjectKitItemView: KeyedItemView {
         actionButton.onPress = { [weak self] in self?.onAction?() }
         toggle.target = self
         toggle.action = #selector(switched)
-        onSpace = { [weak self] in self?.toggle.performClick(nil) }
+        onSpace = { [weak self] in
+            guard let self, !self.isReadOnly else { return }
+            self.toggle.performClick(nil)
+        }
         let parts: [NSView] = [picture, nameLabel, lineLabel, detailLabel, actionButton, toggle, moreButton]
         parts.forEach(addSubview)
     }
