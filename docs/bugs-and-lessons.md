@@ -7052,7 +7052,16 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `testTripsBetweenAPageAndTheAgentsSideKeepWhatIsRead`, `testATripKeepsTheWordsInALongAnswerWithCode`, `testATripFromJustAboveTheEndComesBackThere`; found by hand with 130 questions.
 - **Lesson:** Whatever gives rows another height keeps the reader's place, not only a new width.
 
-### 2474. DigitalOcean looked like the way to sign in to OpenCode, and a signed-in OpenCode still said "Sign in…" (2026-12-27)
+### 2474. The iPhone showed a coordinator's chat as a pile of cards (2026-12-27)
+- **Area:** Aere Agents
+- **Symptom:** Every thread's whole report stood as a card in the coordinator's chat, each started thread had a box, and a thread's chat showed what the coordinator wrote to it. On the Mac the same chat is easy to read.
+- **Root Cause:** The Mac's rules for what shares a line, what folds and what stays out live in its AppKit rows. The phone drew each entry by itself.
+- **Files / Symbols:** `PhoneChatRow.rows`, `PhoneNoteLine`, `NoteLine`, `ChatView.standing`.
+- **Fix / Mitigation:** The rules are in the phone's Kit, without any drawing, and have the Mac's cases as tests.
+- **Verification:** `PhoneChatRowsTests`.
+- **Lesson:** Parity is not the same entries, it is the same page. Put both apps' screens of one real chat beside each other.
+
+### 2475. DigitalOcean looked like the way to sign in to OpenCode, and a signed-in OpenCode still said "Sign in…" (2026-12-27)
 - **Area:** Settings ▸ AI Agents, the sign-in sheet
 - **Symptom:** The sheet's black button, the one Return presses, was DigitalOcean; OpenCode's own account was sixth. After signing in, the row still offered "Sign in…", didn't say which account it had and had no way to sign out.
 - **Root Cause:** The providers were sorted by name and the first button was always the primary one. The row never asked OpenCode for its accounts.

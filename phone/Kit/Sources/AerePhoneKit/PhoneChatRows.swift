@@ -1,0 +1,380 @@
+//
+//  PhoneChatRows.swift
+//  AerePhoneKit
+//
+//  (2026-12-27, docs/features/iphone-look.md) How a chat's entries stand on the page, by the Mac's rules (`ProjectNoteLine`,
+//  `AgentPaneTranscriptView.joinSteps`): what goes between the coordinator and its threads is one quiet line, the steps around it fold
+//  into it, and what one agent wrote to another isn't shown where the answer to it is. The Mac app's own code hangs on AppKit: a
+//  change to its rules goes here too.
+//
+
+import AereAgentKit
+import Foundation
+
+/// One quiet line about the coordinator and its threads: "Started Fix the login test", "Asked Photo grid: which sizes?".
+public struct PhoneNoteLine: Equatable, Sendable {
+    public enum Kind: Equatable, Sendable {
+        case started, asked, forwarded, reported
+        /// "Finished", "Failed" ..., without a report.
+        case ended(how: String)
+        /// A thread wrote to the coordinator.
+        case wrote
+        /// The coordinator was told about threads whose own line isn't right above.
+        case caughtUp
+        /// In a thread's own chat: it told the coordinator.
+        case told(at: Date)
+    }
+
+    public struct Thread: Equatable, Sendable {
+        /// Its chat. Nil: nobody knows which.
+        public var id: UUID?
+        /// "t3". Empty: it has none.
+        public var label: String
+        public var title: String
+        /// What it said, or was asked.
+        public var words: String
+        public var name: String { title.isEmpty ? label : title }
+        /// Its name as it is drawn: an agent may have written it.
+        public var shown: String { RemoteNames.oneLine(PhoneText.visible(name), limit: 120) }
+
+        /// `named`: "t3 \u{00B7} Fix the CSS", as the cards have it.
+        init(id: UUID?, named: String, words: String) {
+            self.id = id
+            self.words = words
+            let parts = named.components(separatedBy: " \u{00B7} ")
+            let isLabel = AereInlineRefs.threadLabel(from: "thread " + parts[0]) != nil
+            label = isLabel ? parts[0] : ""
+            title = isLabel ? parts.dropFirst().joined(separator: " \u{00B7} ") : named
+        }
+
+        func isSame(_ other: Thread) -> Bool {
+            if let id, let theirs = other.id { return id == theirs }
+            return label.isEmpty && other.label.isEmpty ? title == other.title : label == other.label
+        }
+    }
+
+    public enum Piece: Equatable, Sendable { case words(String), thread(Thread) }
+
+    public var kind: Kind
+    public var threads: [Thread]
+
+    /// Sent by this chat.
+    public var isOutgoing: Bool {
+        switch kind {
+        case .started, .asked, .forwarded, .told: true
+        case .reported, .ended, .wrote, .caughtUp: false
+        }
+    }
+
+    // MARK: What it says
+
+    /// `how` of a thread whose plan the person declined.
+    static let planDeclined = "Plan declined"
+
+    /// The line as it is drawn. No words for what its arrow says: that something came in, or went out. `most`: so many names, and how
+    /// many more there are.
+    public func pieces(most: Int = .max) -> [Piece] {
+        let shown = threads.prefix(max(1, most)), more = threads.count - shown.count
+        var names = shown.enumerated().flatMap { index, thread -> [Piece] in
+            index == 0 ? [.thread(thread)] : [.words(index == threads.count - 1 ? " and " : ", "), .thread(thread)]
+        }
+        if more > 0 { names.append(.words(" +\(more)")) }
+        return switch kind {
+        case .started: [.words("Started ")] + names
+        case .asked: [.words(asked)] + names + said
+        case .forwarded, .reported: names
+        case .wrote: names + said
+        case .ended(let how): names + [.words(ended(how))]
+        case .caughtUp: threads.isEmpty ? [.words("Caught up on its threads")] : [.words("Caught up on ")] + names
+        case .told(let date): [.words((most == 1 ? "Reported back" : "Reported back to the coordinator") + " \u{00B7} " + date.formatted(date: .omitted, time: .shortened))]
+        }
+    }
+
+    /// All of it, for who hears it.
+    public var spoken: String {
+        let line = pieces().map { switch $0 { case .words(let words): words; case .thread(let thread): thread.shown } }.joined()
+        return switch kind {
+        case .forwarded: "Forwarded your message to " + line
+        case .reported: line + " reported back"
+        default: line
+        }
+    }
+
+    /// What it leaves to a press: a report, or words the line may cut.
+    public var hasMore: Bool { threads.count > 1 || threads.contains { !words(of: $0).isEmpty } }
+
+    /// What stands under a thread's name in the open line.
+    public func words(of thread: Thread) -> String {
+        switch kind {
+        case .started, .forwarded, .caughtUp, .told: ""
+        case .asked, .reported, .ended, .wrote: thread.words.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+    }
+
+    /// A report can be long, and all of it is in its thread. What was asked, and what a thread wrote, stands nowhere else.
+    public var cutsWords: Bool { if case .ended = kind { true } else { kind == .reported } }
+
+    /// An answer to another project's coordinator goes the same way as a question. (A thread always has its label.)
+    private var asked: String { threads.allSatisfy(\.label.isEmpty) ? "Wrote to " : "Asked " }
+
+    private var said: [Piece] {
+        guard threads.count == 1 else { return [] }
+        let words = RemoteNames.oneLine(PhoneText.visible(threads[0].words))
+        return words.isEmpty ? [] : [.words(": " + words)]
+    }
+
+    private func ended(_ how: String) -> String {
+        let isOne = threads.count == 1
+        if how == Self.planDeclined { return isOne ? " waits for you: you declined its plan" : " wait for you: you declined their plans" }
+        guard how == "Failed" else { return " \(how.lowercased()) without a report" }
+        let why = isOne ? RemoteNames.oneLine(PhoneText.visible(threads[0].words)) : ""
+        return why.isEmpty ? " failed" : " failed: " + why
+    }
+
+    // MARK: Which entry is one
+
+    /// Nil: `entry` is something else. `inCoordinator`: other chats leave a thread's message out.
+    static func of(_ entry: RemoteEntry, inCoordinator: Bool) -> PhoneNoteLine? {
+        if entry.kind == "user" {
+            if entry.from == RemoteEntry.threadUpdates {
+                var threads: [Thread] = []
+                for line in entry.text.split(separator: "\n") where line.hasPrefix("- t") {
+                    let thread = Thread(id: nil, named: String(line.dropFirst(2).prefix { $0 != " " }), words: "")
+                    if !thread.label.isEmpty, !threads.contains(where: thread.isSame) { threads.append(thread) }
+                }
+                return PhoneNoteLine(kind: .caughtUp, threads: threads)
+            }
+            guard inCoordinator, let label = PhoneText.thread(sending: entry) else { return nil }
+            return PhoneNoteLine(kind: .wrote, threads: [Thread(id: nil, named: label, words: entry.text)])
+        }
+        guard entry.kind == "card", let card = RemoteCard(entry) else { return nil }
+        func line(_ kind: Kind, _ id: UUID?, _ named: String, _ words: String = "") -> PhoneNoteLine { PhoneNoteLine(kind: kind, threads: [Thread(id: id, named: named, words: words)]) }
+        return switch card.kind {
+        case .started(let thread, let label, let title): line(.started, thread, label.isEmpty ? title : "\(label) \u{00B7} \(title)")
+        case .wrote(let thread, let name, let text): line(text == nil ? .forwarded : .asked, thread, name, text ?? "")
+        case .report(let thread, let from, let text, let how): line(how.map { .ended(how: $0) } ?? .reported, thread, from, text)
+        case .reportedBack(let date): PhoneNoteLine(kind: .told(at: date), threads: [])
+        default: nil
+        }
+    }
+
+    /// The line of each entry that has one, by its place. A note that isn't there is part of a line above: notes one after the other (the
+    /// agent's steps may stand between) that say the same share one, and what Aere tells the coordinator about threads named right above
+    /// is said already. `thread`: the project's, for one that no card names.
+    static func lines(_ notes: [Int: PhoneNoteLine], in entries: [RemoteEntry], thread: (String) -> (id: UUID, title: String)?) -> [Int: PhoneNoteLine] {
+        var found: [Int: PhoneNoteLine] = [:], run: [Int] = []
+        /// By the label only, with the name a card further up gave it.
+        var known: [String: Thread] = [:]
+        func named(_ one: Thread) -> Thread {
+            var one = one
+            if let before = known[one.label] { (one.id, one.title) = (before.id, before.title) } else if let there = thread(one.label) { (one.id, one.title) = (there.id, there.title) }
+            return one
+        }
+        for (index, entry) in entries.enumerated() where entry.kind != "activity" {
+            guard var note = notes[index] else {
+                run = []
+                continue
+            }
+            defer { if entry.kind == "card" { for thread in note.threads where !thread.label.isEmpty { known[thread.label] = thread } } }
+            if let first = run.first, found[first]?.isOutgoing != note.isOutgoing { run = [] }
+            switch note.kind {
+            case .caughtUp:
+                let above = run.flatMap { found[$0]?.threads ?? [] }
+                if above.isEmpty || !note.threads.allSatisfy({ one in above.contains(where: one.isSame) }) {
+                    note.threads = note.threads.map(named)
+                    found[index] = note
+                }
+                // (What comes next is a new turn's.)
+                run = []
+            case .wrote:
+                // Always one of its own: its words stand nowhere else.
+                note.threads = note.threads.map(named)
+                found[index] = note
+                run.append(index)
+            default:
+                // Asked twice: two lines, so that neither question goes missing.
+                if let shared = run.last(where: { found[$0]?.kind == note.kind }), let one = note.threads.first, note.kind != .asked || found[shared]?.threads.contains(where: one.isSame) == false {
+                    if let at = found[shared]?.threads.firstIndex(where: one.isSame) { found[shared]?.threads[at] = one } else { found[shared]?.threads.append(one) }
+                } else {
+                    found[index] = note
+                    run.append(index)
+                }
+            }
+        }
+        return found
+    }
+}
+
+/// What stands on a chat's page, from top to bottom.
+public struct PhoneChatRow: Equatable, Sendable, Identifiable {
+    public enum Kind: Equatable, Sendable {
+        /// `isUnder`: "Stopped." right below what the person wrote stands with it.
+        case entry(RemoteEntry, isUnder: Bool)
+        /// `steps`: what the agent did around it.
+        case note(PhoneNoteLine, steps: [RemoteEntry])
+        /// The first line of a thread that no message of the person's began.
+        case startedBy(String)
+    }
+
+    /// The entry's.
+    public let id: Int
+    public var kind: Kind
+    /// To the row above.
+    public var gap: Double = 0
+
+    /// The person's own message, which the coordinator sent on to a thread.
+    public static let forwarded = "the coordinator, forwarding your message"
+
+    /// A coordinator's own words to its thread.
+    static let relay = "the coordinator"
+
+    /// What another agent wrote to this one: the person reads the answer.
+    static func isRelay(_ entry: RemoteEntry) -> Bool {
+        entry.kind == "user" && (entry.from == relay || entry.from == "the coordinator's plan" || PhoneText.thread(sending: entry) != nil)
+    }
+
+    /// `entries`: what `PhoneText.shown` left. `isWhole`: it is all of the chat, from its start.
+    public static func rows(_ entries: [RemoteEntry], inCoordinator: Bool, isWhole: Bool, thread: (String) -> (id: UUID, title: String)?) -> [PhoneChatRow] {
+        let notes = Dictionary(uniqueKeysWithValues: entries.enumerated().compactMap { index, entry in PhoneNoteLine.of(entry, inCoordinator: inCoordinator).map { (index, $0) } })
+        let lines = PhoneNoteLine.lines(notes, in: entries, thread: thread)
+        var rows: [PhoneChatRow] = [], run: [Int] = []
+        /// Steps and lines that follow each other: the first line has the steps of all.
+        func close() {
+            defer { run = [] }
+            let own = run.filter { lines[$0] != nil }, steps = run.map { entries[$0] }.filter { $0.kind == "activity" }
+            for index in own { if let line = lines[index] { rows.append(PhoneChatRow(id: entries[index].id, kind: .note(line, steps: index == own.first ? steps : []))) } }
+            if own.isEmpty { rows += steps.map { PhoneChatRow(id: $0.id, kind: .entry($0, isUnder: false)) } }
+        }
+        // (A Mac can say something before the first message. Not where it says that earlier ones are gone.)
+        let first = entries.firstIndex { $0.kind == "user" }.flatMap { first in isWhole && !entries[..<first].contains(where: isCut) ? first : nil }
+        for (index, entry) in entries.enumerated() {
+            if entry.kind == "activity" || notes[index] != nil {
+                run.append(index)
+            } else if !inCoordinator, isRelay(entry) {
+                guard index == first else { continue }
+                close()
+                rows.append(PhoneChatRow(id: entry.id, kind: .startedBy(entry.from == "the coordinator's plan" ? "Started from the coordinator\u{2019}s plan" : "Started by the coordinator")))
+            } else {
+                close()
+                let isUnder = entry.kind == "notice" && entry.isProblem != true && !isSavedSteps(entry) && rows.last?.part == .person
+                rows.append(PhoneChatRow(id: entry.id, kind: .entry(entry, isUnder: isUnder)))
+            }
+        }
+        close()
+        for index in rows.indices.dropFirst() { rows[index].gap = gap(from: rows[index - 1].part, to: rows[index].part) }
+        return rows
+    }
+
+    /// The Mac's words where it let go of earlier messages (`ProjectChatStore.trimmedNotice`, `AgentPaneChat.trimmedNotePrefix`).
+    private static func isCut(_ entry: RemoteEntry) -> Bool { entry.kind == "notice" && ["Earlier messages", "\u{2026} Earlier lines"].contains(where: entry.text.hasPrefix) }
+
+    // MARK: The space between them
+
+    enum Part { case person, line, answer, small, divider, card }
+
+    var part: Part {
+        guard case .entry(let entry, _) = kind else { if case .note = kind { return .line } else { return .divider } }
+        return switch entry.kind {
+        case "user": entry.from == nil || entry.from == Self.forwarded ? .person : PhoneText.agentBefore(entry) != nil ? .line : .card
+        case "activity": .line
+        case "agent": .answer
+        case "card": if case .away? = RemoteCard(entry)?.kind { .divider } else { .card }
+        default: Self.isSavedSteps(entry) ? .line : .small
+        }
+    }
+
+    /// A chat that was asleep has its steps as words (`ProjectChatStore.savedStepsPrefix`).
+    private static func isSavedSteps(_ entry: RemoteEntry) -> Bool { entry.kind == "notice" && entry.text.hasPrefix("Earlier: ") }
+
+    /// The space to a message that comes below the last of `rows`.
+    public static func gapToMessage(below rows: [PhoneChatRow]) -> Double { rows.last.map { gap(from: $0.part, to: .person) } ?? 0 }
+
+    /// The Mac's (`AgentPaneStyle.gap`). A line there is only as high as its words, here also as a finger needs it: that much is taken off.
+    static func gap(from above: Part, to part: Part) -> Double {
+        let air = 11.0
+        switch (above, part) {
+        case (.line, .line): return 0
+        case (.person, .person), (.person, .small): return 8
+        case (.divider, _), (_, .divider), (.person, _), (_, .person): return above == .line || part == .line ? 28 - air : 28
+        case (.line, _): return 8 - air
+        case (_, .line): return 20 - air
+        case (_, .small), (.answer, .answer): return 12
+        default: return 16
+        }
+    }
+}
+
+// MARK: - At work
+
+/// What stands at the end of a chat while its agent works.
+public enum PhoneWork: Equatable, Sendable {
+    /// `what`: "editing files".
+    case turn(what: String)
+    /// No turn runs: it starts, waits for its place, or works in the background.
+    case waits(String)
+
+    /// Nil: nothing works.
+    public static func of(_ state: RemoteChatState, entries: [RemoteEntry]) -> PhoneWork? {
+        guard ["working", "starting", "waiting"].contains(state.status) else { return nil }
+        guard state.status == "working", state.turnSeconds != nil else { return .waits(state.line.isEmpty ? "Working" : state.line) }
+        return .turn(what: reading(entries) ?? what(entries.last))
+    }
+
+    /// The coordinator's turn is about what its threads just said, and it hasn't written anything yet.
+    private static func reading(_ entries: [RemoteEntry]) -> String? {
+        for entry in entries.reversed() {
+            if entry.kind == "agent", !entry.text.isEmpty { return nil }
+            guard entry.kind == "user" else { continue }
+            guard entry.from == RemoteEntry.threadUpdates, let count = PhoneNoteLine.of(entry, inCoordinator: true)?.threads.count, count > 0 else { return nil }
+            return count == 1 ? "reading a report" : "reading \(count) reports"
+        }
+        return nil
+    }
+
+    /// The Mac's words (`AgentPaneChat.workingLabel`).
+    private static func what(_ last: RemoteEntry?) -> String {
+        guard let last else { return "thinking" }
+        if last.kind == "agent" { return "writing" }
+        if case .artifact(let artifact)? = RemoteCard(last)?.kind, artifact.state == "making" { return "making an artifact" }
+        guard let tool = last.activity?.tools.last(where: \.runs) else { return PhoneText.waitsForPermission(last) ? "waiting for you" : "thinking" }
+        // (Its own name for it is "mcp__aere__read" or "aere.read": the page, the project, an artifact.)
+        if tool.title.hasPrefix("aere.") || tool.title.contains("mcp__aere") { return "using Aere" }
+        return switch tool.kind {
+        case "read": tool.title.lowercased().contains("page") ? "reading the page" : "reading files"
+        case "edit": "editing files"
+        case "delete": "deleting files"
+        case "move": "moving files"
+        case "search": "searching"
+        case "execute": "running a command"
+        case "fetch": "looking on the web"
+        case "think": "thinking"
+        case "mcp": "using a tool"
+        default: "working"
+        }
+    }
+
+    /// "14 s", "1:14", "1:02:09".
+    public static func clock(_ seconds: TimeInterval) -> String {
+        let all = max(0, Int(seconds)), (hours, minutes, rest) = (all / 3600, all / 60 % 60, all % 60)
+        func two(_ number: Int) -> String { number < 10 ? "0\(number)" : "\(number)" }
+        return all < 60 ? "\(all) s" : hours == 0 ? "\(minutes):\(two(rest))" : "\(hours):\(two(minutes)):\(two(rest))"
+    }
+}
+
+extension PhoneText {
+    /// The first part of a long message and how many lines are left out, by the Mac's measure (`AgentPastedText.folded`). Nil: it shows whole.
+    public static func folded(_ text: String, lines most: Int = 12, characters: Int = 1200) -> (shown: String, hiddenLines: Int)? {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lines = text.split(omittingEmptySubsequences: false) { $0.isNewline }
+        guard lines.count > most + 2 || text.count > characters + 200 else { return nil }
+        var shown = lines.prefix(most).joined(separator: "\n"), isCut = false
+        if shown.count > characters {
+            let cut = shown.prefix(characters), atWord = cut.lastIndex(where: \.isWhitespace).map { cut[..<$0] } ?? cut
+            shown = String(atWord.count > characters / 2 ? atWord : cut)
+            isCut = true
+        }
+        shown = shown.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hidden = lines.count - shown.split(omittingEmptySubsequences: false) { $0.isNewline }.count
+        return (shown + (isCut ? "\u{2026}" : "\n\u{2026}"), max(0, hidden))
+    }
+}
