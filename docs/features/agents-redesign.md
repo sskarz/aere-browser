@@ -270,6 +270,9 @@ The agent is a chip in the composer, not a first step. There is no chooser scree
 
 ### Switch agent (mid-chat)
 
+(2026-12-27) Now it goes on in the same chat, with one line and nothing asked:
+[earlier-chat-and-memory.md](earlier-chat-and-memory.md#another-agent-takes-over). Until then:
+
 - After the first message the chip's menu is **"Switch agent"**: the current agent says "This chat", the others
   "Continue in a new chat".
 - Picking one starts a new chat in the same folder (and branch, for an own copy) whose first message is Hand to's
@@ -317,7 +320,7 @@ The agent is a chip in the composer, not a first step. There is no chooser scree
 - Signed-out agents are remembered in memory only and forgotten whenever the agents are looked for again or
   Settings ▸ AI Agents opens.
 - Failed empty boxes close wherever empty chats close (the pane's ×, New Chat, leaving the Agents side).
-- Switch agent shows Hand to's editable note sheet ("Continue in a new chat with …"), with the one-time provider
+- (Until 2026-12-27) Switch agent shows Hand to's editable note sheet ("Continue in a new chat with …"), with the one-time provider
   line. From an own copy the new chat gets its own copy, started from the earlier chat's branch
   (`AgentChatWorkplace.copyStartPoint`); with uncommitted changes the two share the copy and the earlier chat rests.
 - Files added to the box survive it starting again (agent, folder or copy change).

@@ -1807,15 +1807,18 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(phone.answer(to: "n2"), .some(nil))
         let state = try XCTUnwrap(now(second)?.state), entries = now(second)?.entries ?? []
         XCTAssertEqual(state.agent, "codex")
-        XCTAssertEqual(state.earlier, first, "the way back")
+        XCTAssertNil(state.earlier, "all of it is here")
         let said = entries.filter { $0.kind == "user" }
-        XCTAssertEqual(said.count, 2, "\(said.map(\.text))")
-        XCTAssertEqual(said.first?.from, "your chat with Claude Code")
-        XCTAssertTrue(said.first?.text.contains("Water the ferns") == true, "the note says what was asked")
-        XCTAssertNil(said.last?.from)
-        XCTAssertEqual(said.last?.text, "And the moss?")
-        XCTAssertEqual(entries.filter { $0.kind == "agent" }.count, 1, "one turn, not one for the note and one for the message")
-        XCTAssertNotNil(live(first), "the earlier chat stays")
+        guard said.count == 3 else { return XCTFail("\(said.map(\.text))") }
+        XCTAssertEqual(said[0].text, "Water the ferns", "what was said before stands above")
+        XCTAssertEqual(said[1].from, "your chat with Claude Code")
+        XCTAssertEqual(AgentPickUp(note: said[1].text)?.asked, "Water the ferns", "the phone draws its line from it")
+        XCTAssertNil(said[2].from)
+        XCTAssertEqual(said[2].text, "And the moss?")
+        XCTAssertEqual(entries.filter { $0.kind == "agent" }.count, 2, "one turn, not one for the note and one for the message")
+        XCTAssertNil(live(first), "one chat, not two")
+        _ = await waitUntil(timeout: 5) { phone.projects.last?.chats?.contains { $0.id == first } == false }
+        XCTAssertEqual(phone.projects.last?.chats?.filter { [first, second].contains($0.id) }.map(\.id), [second])
         XCTAssertTrue(EarlierChats.has(second))
 
         // Not one that is there no more, nor a project's.
@@ -1838,6 +1841,8 @@ extension AgentPaneE2ETests {
         }
         let (rig, controller, _, _, _, _) = try await machinesRig(hasCodex: true)
         rig.launcher.historyByKind[.claude] = [AgentChatSessionSummary(id: "old-trip", title: "", cwd: nil, updatedAt: nil)]
+        // (Codex reopens its chats, as the real one does: only then the list has a row of it.)
+        rig.launcher.historyByKind[.codex] = []
         rig.launcher.replay["old-trip"] = [("Two days in Porto", "Start in Ribeira.")]
         var trip = AgentPaneLastChat(kind: .claude, sessionID: "old-trip", cwd: nil, title: "A weekend in Porto")
         trip.profileID = controller.currentSpace.profileID
@@ -1848,8 +1853,11 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 12) { phone.answer(to: "n1") != nil }
         XCTAssertEqual(phone.answer(to: "n1"), .some(nil))
         let chat = try XCTUnwrap(ProjectSpaces.allChats.first { $0.projectKey == new })
-        _ = await waitUntil(timeout: 8) { chat.entries.count >= 2 }
-        let note = try XCTUnwrap(chat.entries.first.flatMap { entry -> String? in if case .user(let text, _) = entry.kind { text } else { nil } })
+        _ = await waitUntil(timeout: 8) { !chat.isTakingOver && !chat.isBusy }
+        let note = try XCTUnwrap(chat.entries.first { EarlierChats.isNote(from: $0.from) }.flatMap { entry -> String? in if case .user(let text, _) = entry.kind { text } else { nil } })
+        let rows = AgentPaneRecentChats.load().filter { [trip.wireKey, new].contains($0.wireKey) }
+        XCTAssertEqual(rows.map(\.kind), [.codex], "one row in the list")
+        XCTAssertEqual(rows.first?.wireKey, new)
         XCTAssertTrue(note.contains("Two days in Porto"), note)
         XCTAssertTrue(EarlierChats.has(new))
     }
@@ -1914,11 +1922,14 @@ extension AgentPaneE2ETests {
         phone.ask(.newChat(id: "n1", chat: new, folder: nil, agent: "codex", text: "And with rain?", setup: RemoteChatSetup(goesOnFrom: trip.wireKey)))
         _ = await waitUntil(timeout: 12) { phone.answer(to: "n1") != nil }
         XCTAssertEqual(phone.answer(to: "n1"), .some(nil))
-        _ = await waitUntil(timeout: 8) { (live(new)?.entries.count ?? 0) >= 2 }
-        let note = live(new)?.entries.first.flatMap { entry -> String? in if case .user(let text, _) = entry.kind { text } else { nil } } ?? ""
+        _ = await waitUntil(timeout: 8) { live(new).map { !$0.isTakingOver && !$0.isBusy } == true }
+        let note = live(new)?.entries.first { EarlierChats.isNote(from: $0.from) }.flatMap { entry -> String? in if case .user(let text, _) = entry.kind { text } else { nil } } ?? ""
         XCTAssertTrue(note.contains("Two days in Porto"), note)
         XCTAssertTrue(EarlierChats.hasWords(new))
-        XCTAssertNil(live(trip.wireKey), "it sleeps again")
+        XCTAssertNil(live(trip.wireKey))
+        // The river it showed goes on with the chat.
+        XCTAssertTrue(FileManager.default.fileExists(atPath: AgentPaneMediaDesk.folder(of: new).appendingPathComponent("river.png").path))
+        try? FileManager.default.removeItem(at: AgentPaneMediaDesk.folder(of: new))
     }
 
     /// (iPhone, 2026-12-25) The notes chats outside projects share, read and changed from the phone. Never anything beside them.

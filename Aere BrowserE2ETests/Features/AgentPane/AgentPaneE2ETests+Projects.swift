@@ -423,8 +423,8 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(inPlace, "\(String(describing: panes.chat?.workplace.mode))")
     }
 
-    /// (Nightly review B2) Hand to from a workbench thread that ended while the note sheet was open: the new thread
-    /// gets a workbench of its own, never the one being taken apart.
+    /// (Nightly review B2) Hand to from a workbench thread that ended meanwhile: the new thread gets a workbench of its own, never the
+    /// one being taken apart.
     func testHandToFromAnEndedWorkbenchThreadGetsItsOwnWorkbench() async throws {
         let rig = paneRig()
         _ = useTemporaryCopiesFolder()
@@ -444,18 +444,10 @@ extension AgentPaneE2ETests {
         _ = await paneWaitTurn(controller)
 
         AgentPaneController.testCopyAnswer = true
-        BrowserWindowController.testHandOffAnswer = { note in
-            // The thread ends while the person reads the note.
-            MainActor.assumeIsolated { panes.closeChat(source, ask: false) }
-            return note
-        }
-        addTeardownBlock {
-            MainActor.assumeIsolated {
-                BrowserWindowController.testHandOffAnswer = nil
-                AgentPaneController.testCopyAnswer = nil
-            }
-        }
+        addTeardownBlock { MainActor.assumeIsolated { AgentPaneController.testCopyAnswer = nil } }
         controller.handOff(source, to: .claude)
+        // It ends before the other agent has started.
+        panes.closeChat(source, ask: false)
         let started = await waitUntil(timeout: 10) {
             panes.chats.contains { $0 !== source && $0.projectSpaceID == project.id && $0.workplace.workbench != nil }
         }
@@ -488,10 +480,13 @@ extension AgentPaneE2ETests {
         _ = await paneWaitTurn(controller)
         XCTAssertEqual(old.phase, .ready)
 
+        let others = panes.chats.filter { $0 !== old }.count
         panes.switchAgent(of: old, to: rig.launcher.choiceList[0])
-        let switched = await waitUntil(timeout: 8) { panes.chats.count == 2 && panes.chats.last?.workplace.workbench != nil }
+        func next() -> AgentPaneChat? { panes.chats.first { $0 !== old && $0.projectKey == old.projectKey } }
+        let switched = await waitUntil(timeout: 8) { next()?.workplace.workbench != nil }
         XCTAssertTrue(switched)
-        XCTAssertEqual(panes.chats.last?.workplace.workbench, bench, "the new chat works in the same workbench")
+        XCTAssertEqual(panes.chats.count, others + 1, "in its place, as the same thread")
+        XCTAssertEqual(next()?.workplace.workbench, bench, "it works in the same workbench")
         XCTAssertEqual(old.phase, .resting, "the earlier chat rests while the other works in its workbench")
     }
 

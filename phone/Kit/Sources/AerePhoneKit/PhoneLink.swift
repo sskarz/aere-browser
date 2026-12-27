@@ -899,6 +899,8 @@ public final class PhoneLink: Identifiable {
             guard watching[chat.id] != nil else { return }
             gone.remove(chat.id)
             fetching.remove(chat.id)
+            // (An older Aere there began a chat of its own beside the earlier one, which keeps its pictures.)
+            if let before = wentOnFrom[chat.id], chat.state.earlier != before { media.moves(from: before, to: chat.id) }
             media.comes(chat)
             chats[chat.id] = chat
             came(chat)
@@ -914,7 +916,7 @@ public final class PhoneLink: Identifiable {
             // Opened here before that Mac has started it: it comes by itself then.
             guard !outgoing.contains(where: { $0.startsChat == true && $0.chat == key }), unstarted[key.uuidString] == nil else { return }
             gone.insert(key)
-            media.forget(key)
+            forgetMedia(of: key)
             artifacts.forget(key)
             if holdsRefused(key) { goOn() }
         case .done(let id, let problem): finish(id, problem)
@@ -972,8 +974,9 @@ public final class PhoneLink: Identifiable {
     public func watch(_ chat: UUID) {
         watching[chat, default: 0] += 1
         guard watching[chat] == 1 else { return }
-        most[chat] = Self.firstEntries
-        ask(.watch(chat: chat, have: nil, most: Self.firstEntries))
+        // (Where it goes on with another agent: as much as is on the page.)
+        most[chat] = max(Self.firstEntries, wentOnFrom[chat].flatMap { most[$0] } ?? 0)
+        ask(.watch(chat: chat, have: nil, most: most[chat]))
     }
 
     public func unwatch(_ chat: UUID) {
@@ -1526,9 +1529,17 @@ public final class PhoneLink: Identifiable {
     @discardableResult
     public func startChat(agent: String?, text: String, files: [PhoneFile] = [], folder: String? = nil, ownCopy: Bool? = nil, picks: [String: String] = [:], goesOnFrom: UUID? = nil) -> UUID {
         let chat = UUID(), setup = picks.isEmpty && ownCopy == nil && goesOnFrom == nil ? nil : RemoteChatSetup(picks: picks, ownCopy: ownCopy, goesOnFrom: goesOnFrom)
+        wentOnFrom[chat] = goesOnFrom
         send(Outgoing(id: UUID(), project: RemoteWire.noProject, chat: chat, text: Self.said(text, with: files), files: files.isEmpty ? nil : files, startsChat: true,
                       start: Start(agent: agent, folder: folder, setup: setup)))
         return chat
+    }
+    /// Which chat one went on from, by the new one's id, since the app started.
+    @ObservationIgnored private var wentOnFrom: [UUID: UUID] = [:]
+
+    /// Not where it goes on under another id: what is on screen stays there.
+    private func forgetMedia(of chat: UUID) {
+        if let next = wentOnFrom.first(where: { one in one.value == chat && (chats[one.key] != nil || outgoing.contains { $0.chat == one.key }) })?.key { media.moves(from: chat, to: next) } else { media.forget(chat) }
     }
 
     /// Whether this chat outside projects is still on that Mac.

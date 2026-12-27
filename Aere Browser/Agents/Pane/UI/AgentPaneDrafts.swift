@@ -119,7 +119,7 @@ final class AgentPaneDrafts {
     static func chatClosed(_ chat: AgentPaneChat) {
         guard let draft = chat.unsentDraft, let id = chat.listedSessionID else { return }
         chat.unsentDraft = nil
-        closed[key(chat.choice.kind, id)] = (draft, Date())
+        closed[key(chat.listedKind, id)] = (draft, Date())
     }
 
     static func takeClosed(_ sessionID: String, kind: AgentPaneAgentKind) -> String? {

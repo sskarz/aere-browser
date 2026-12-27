@@ -517,7 +517,7 @@ public final class PhoneDemo: @unchecked Sendable {
                 if setup?.ownCopy == true { state.isOwnCopy = true }
             }
             let before = setup?.goesOnFrom.flatMap { streams[$0]?.chat }
-            if let before { (state.title, state.folder, state.isOwnCopy, state.earlier) = (before.state.title, before.state.folder, before.state.isOwnCopy, before.id) }
+            if let before { (state.title, state.folder, state.isOwnCopy) = (before.state.title, before.state.folder, before.state.isOwnCopy) }
             let options = (usual[state.agent] ?? []).map { option in
                 var option = option
                 if let value = setup?.picks[option.id], option.takes(value) { option.value = value }
@@ -527,13 +527,27 @@ public final class PhoneDemo: @unchecked Sendable {
             // As on a real Mac: the next one starts the same, but the mode is each chat's own.
             usual[state.agent] = zip(usual[state.agent] ?? [], options).map { $0.kind == "mode" ? $0 : $1 }
             sayUsual()
-            var entries = [with(files, Self.entry(1, "user", text))]
+            // As on a Mac: the chat goes on, with a line where the other agent takes over.
+            var entries = before?.entries ?? []
+            var last = entries.map(\.id).max() ?? 0
             if let before {
-                var note = Self.entry(0, "user", "Picking up from \"\(before.state.title)\" (\(before.state.agentName)).")
+                func words(_ entry: RemoteEntry?) -> String? { entry.flatMap { $0.text.isEmpty ? nil : $0.text } }
+                let asked = before.entries.filter { $0.kind == "user" && $0.from == nil }, first = words(asked.first), final = words(asked.last)
+                var parts = [AgentPickUp.start + "\(before.state.title)\" (\(before.state.agentName))."]
+                if let folder = before.state.folder { parts.append(AgentPickUp.workIn + folder + ".") }
+                if let first { parts.append(AgentPickUp.asked + first) }
+                if let final, final != first { parts.append(AgentPickUp.askedLast + final) }
+                if let answer = words(before.entries.last { $0.kind == "agent" }) { parts.append(AgentPickUp.gotTo + answer) }
+                // (As a Mac's note goes on: without it what follows was read as the end of the answer.)
+                parts.append(AgentPickUp.summary + "Aere's earlier_chat tool has the whole earlier chat, word for word.")
+                last += 1
+                var note = Self.entry(last, "user", (parts + [AgentPickUp.personFollows]).joined(separator: "\n\n"))
                 note.from = "your chat with " + before.state.agentName
-                entries.insert(note, at: 0)
+                entries.append(note)
             }
+            entries.append(with(files, Self.entry(last + 1, "user", text)))
             streams[chat] = RemoteStream(RemoteChat(id: chat, project: project ?? RemoteWire.noProject, revision: 1, state: state, entries: entries))
+            if let before { plain.removeAll { $0.id == before.id } }
             if let project { threads.insert((chat, project), at: 0) } else { plain.insert((chat, Date()), at: 0) }
             // It may be on screen already.
             streams[chat].map { line?.send(.chat($0.chat)) }

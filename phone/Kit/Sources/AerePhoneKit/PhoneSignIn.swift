@@ -281,7 +281,7 @@ extension PhoneLink {
         var isHidden = false
         return chat.entries.filter { entry in
             // With the lines below it.
-            if PhoneText.isMine(entry) { isHidden = hidden.contains(entry.id) }
+            if PhoneText.isMine(entry) { isHidden = hidden.contains(entry.id) } else if isHidden, PhoneText.agentBefore(entry) != nil { isHidden = false }
             return !isHidden
         }
     }
@@ -297,15 +297,16 @@ extension PhoneText {
     static func says(_ all: String, _ text: String) -> Bool { all == text || ("\n\n" + all + "\n\n").contains("\n\n" + text + "\n\n") }
 
     /// The messages that got no other answer than that the agent isn't signed in. (Not those with files: they aren't here, so they can't be said again.)
-    static func inVain(_ entries: [RemoteEntry]) -> [RemoteEntry] { answers(entries).filter(\.isInVain).map(\.entry) }
+    static func inVain(_ entries: [RemoteEntry]) -> [RemoteEntry] { answers(entries, bySameAgent: true).filter(\.isInVain).map(\.entry) }
     /// Those with nothing after them.
     static func lastInVain(_ entries: [RemoteEntry]) -> [RemoteEntry] { answers(entries).reversed().prefix(while: \.isInVain).reversed().map(\.entry) }
 
-    private static func answers(_ entries: [RemoteEntry]) -> [(entry: RemoteEntry, isInVain: Bool)] {
+    /// `bySameAgent`: not where another one took over below it.
+    private static func answers(_ entries: [RemoteEntry], bySameAgent: Bool = false) -> [(entry: RemoteEntry, isInVain: Bool)] {
         guard entries.contains(where: saysSignedOut) else { return [] }
         let mine = entries.indices.filter { isMine(entries[$0]) }
         return mine.enumerated().map { place, index in
-            let entry = entries[index], after = entries[(index + 1)..<(place + 1 < mine.count ? mine[place + 1] : entries.endIndex)]
+            let entry = entries[index], after = entries[(index + 1)..<(place + 1 < mine.count ? mine[place + 1] : entries.endIndex)].prefix { !bySameAgent || agentBefore($0) == nil }
             return (entry, entry.files?.isEmpty != false && entry.media?.isEmpty != false && !entry.text.isEmpty && after.contains(where: saysSignedOut) && after.allSatisfy(isNoAnswer))
         }
     }

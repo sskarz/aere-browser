@@ -96,7 +96,7 @@ browser/
 
 Run from the repository root (or your worktree).
 
-**Two apps.** The Debug configuration builds **"Aere Browser Dev"** (`com.sanskarthapa.Aere-Browser.dev`, DEV icon, product `Aere Browser Dev.app`): Xcode runs, the E2E test host, `tools/install-dev.sh`. The Release configuration builds **"Aere Browser"** (`com.sanskarthapa.Aere-Browser`, product `Aere Browser.app`): `tools/make-aere-browser-dmg.sh` only. They share no data (storage folder `Application Support/Aere Browser Dev` vs `Aere Browser`, UserDefaults, `~/Library/WebKit/<bundle id>/`, Keychain prefix `com.sanskarthapa.Aere-Browser.dev.passwords.` vs `com.sanskarthapa.Aere-Browser.passwords.`, notification permission). `AereBuildIdentity.current` is the one place code asks which app it is.
+**Two apps.** The Debug configuration builds **"Aere Browser Dev"** (`com.sanskarthapa.Aere-Browser.dev`, DEV icon, product `Aere Browser Dev.app`): Xcode runs, the E2E test host, `tools/install-dev.sh`. The Release configuration builds **"Aere Browser"** (`com.sanskarthapa.Aere-Browser`, product `Aere Browser.app`): `tools/make-aere-browser-dmg.sh` only. They share no data (storage folder `Application Support/Aere Browser Dev` vs `Aere Browser` and [its app group container](#the-app-group), UserDefaults, `~/Library/WebKit/<bundle id>/`, Keychain prefix `com.sanskarthapa.Aere-Browser.dev.passwords.` vs `com.sanskarthapa.Aere-Browser.passwords.`, notification permission). `AereBuildIdentity.current` is the one place code asks which app it is.
 
 ```bash
 # Unit tests (seconds; no window): the whole unit target, or one class. Derived data /tmp/aere-dd-unit (AERE_UNIT_DD).
@@ -182,6 +182,14 @@ tools/make-aere-browser-icon.sh
 AERE_SYNC_PROFILE=~/asc-keys/Aere_Browser_Developer_ID.provisionprofile tools/make-aere-browser-dmg.sh   # see "Sync" below
 ```
 - **Shipping notes:** the script passes `AERE_FLAVOR=release AERE_BUNDLE_SUFFIX=` and refuses to package an app whose `CFBundleIdentifier` isn't `com.sanskarthapa.Aere-Browser` or whose `AereBuildFlavor` isn't `release`. With a "Developer ID Application" identity in the keychain the script uses it, re-signs all nested code inside-out (Sparkle's XPC services / Autoupdate / Updater.app are ad-hoc signed as shipped, and notarization refuses that), notarizes with the keychain profile `aere-notary` (`AERE_NOTARY_PROFILE`), staples and checks with `spctl` (#1412); `--no-notarize` skips that for experiments. With only "Apple Development" the `.dmg` opens on this Mac but Gatekeeper rejects it elsewhere. The script passes `CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO` so the shipped app lacks `get-task-allow` (#104), and builds `generic/platform=macOS` so it runs on Intel and Apple silicon. Never launch the built app on the owner's desktop to "check" it (it would consume the real first-run onboarding); `dist/` is gitignored. Version and build: `VERSION` (bump with `tools/bump-version.sh patch|minor|major|x.y.z`, commit) and the git commit count; the script refuses uncommitted tracked changes (`--allow-dirty` for experiments only). Publishing an update (Sparkle key, appcast, GitHub release): `docs/features/updates-and-releases.md`.
+
+### The app group
+
+A release keeps its database, backups, tab titles, site icons, lists of downloads and everything of WebKit's in its app group container, `~/Library/Group Containers/<team>.com.sanskarthapa.Aere-Browser/` (`ProtectedStorage`; what is where: [architecture, section 21](architecture.md)). It gets in because it is signed for that group: `tools/make-aere-browser-dmg.sh` adds it (`tools/sync-signing.py entitlements`) and refuses to package an app without it, since that one wouldn't find anybody's data.
+
+- **A Dev build stays in `Application Support/Aere Browser Dev`** and isn't signed for a group, so tests and play-tests can read and clear its folders. To try the move with one: sign the built app again with an entitlements file that names the group `<team>.com.sanskarthapa.Aere-Browser.dev`, and start it with `--protected-storage`. Best in a virtual Mac with System Integrity Protection on.
+- **Going back to beta 53 or older works:** links in the old places lead to the database and to WebKit's folder. macOS may then ask whether that app may read them. It shows no tab names, earlier downloads or backups; they are back in a newer one, with what it wrote meanwhile.
+- **New data that only Aere reads** goes under `AereLaunchOptions.protectedRoot`; what agents or other programs read by its path stays under `isolatedStorageRoot`.
 
 ### Sync
 

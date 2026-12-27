@@ -33,7 +33,7 @@ final class BackupCenter {
     static let shared = BackupCenter()
 
     nonisolated struct Options: Equatable, Sendable {
-        var storageRoot: URL
+        var storage: BackupFiles.Storage
         var backupsRoot: URL
         /// The "daily" clock: a backup is due when the newest is at least this old.
         var interval: TimeInterval
@@ -58,7 +58,8 @@ final class BackupCenter {
         arguments.first { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) }
     }
 
-    static func options(storageRoot: URL, arguments: [String], isTesting: Bool) -> Options {
+    static func options(_ launch: AereLaunchOptions, arguments: [String]) -> Options {
+        let isTesting = launch.isUITesting
         // Test-only: the shipped Release app never moves its backups (or reads a pending restore) elsewhere (SC-5).
         let root = value(of: "--backup-root=", in: arguments).flatMap {
             AereBuildIdentity.current.isDev && $0.hasPrefix("/") ? URL(fileURLWithPath: $0, isDirectory: true) : nil
@@ -66,8 +67,8 @@ final class BackupCenter {
         let interval = value(of: "--backup-interval-seconds=", in: arguments).flatMap(TimeInterval.init).flatMap { $0 > 0 ? $0 : nil }
         let maxBytes = value(of: "--backup-max-bytes=", in: arguments).flatMap(Int64.init).flatMap { $0 > 0 ? $0 : nil }
         let flagged = root != nil || interval != nil
-        return Options(storageRoot: storageRoot,
-                       backupsRoot: root ?? storageRoot.appendingPathComponent("Backups", isDirectory: true),
+        return Options(storage: .init(pictures: launch.isolatedStorageRoot, protected: launch.protectedRoot),
+                       backupsRoot: root ?? launch.protectedRoot.appendingPathComponent("Backups", isDirectory: true),
                        interval: interval ?? 24 * 3600, maxBytes: maxBytes ?? BackupFiles.defaultMaxBytes,
                        automatic: !isTesting || flagged, launchDelay: flagged && isTesting ? 0.1 : 30)
     }
@@ -140,7 +141,7 @@ final class BackupCenter {
         isChecking = false
         lastFailure = nil
         let launch = app.launchOptions
-        let resolved = Self.options(storageRoot: launch.isolatedStorageRoot, arguments: arguments, isTesting: launch.isUITesting)
+        let resolved = Self.options(launch, arguments: arguments)
         options = resolved
         refreshLastBackup()
         queueNotDeleted()
@@ -208,7 +209,7 @@ final class BackupCenter {
     private func resolvedOptions() -> Options {
         if let options { return options }
         let launch = AereAppController.shared.launchOptions
-        return Self.options(storageRoot: launch.isolatedStorageRoot, arguments: [], isTesting: launch.isUITesting)
+        return Self.options(launch, arguments: [])
     }
 
     /// Back Up Now. One at a time (a second press while one runs is refused, not queued); `now` is injected by tests.
@@ -229,7 +230,7 @@ final class BackupCenter {
         }
         let settings = Self.settingsPlist()
         let appVersion = Self.appVersionText()
-        let storageRoot = options.storageRoot
+        let storage = options.storage
         let takenOffNames = takenOffNames
 
         let prepared: Result<(partial: URL, final: URL), BackupError> = await Task.detached {
@@ -257,7 +258,7 @@ final class BackupCenter {
         }
         let finished: Result<BackupListing, BackupError> = await Task.detached {
             do {
-                let listing = try BackupFiles.finishBackup(partial: folders.partial, final: folders.final, storageRoot: storageRoot,
+                let listing = try BackupFiles.finishBackup(partial: folders.partial, final: folders.final, storage: storage,
                                                            settingsPlist: settings, snapshot: info, appVersion: appVersion, now: now,
                                                            keepUntil: seconds.map { now.addingTimeInterval($0) })
                 var protected: Set<String> = [listing.name]
@@ -415,8 +416,8 @@ final class BackupCenter {
     }
 
     /// Before the database opens: swaps in the backup the user chose (if any) and leaves a notice for the first window.
-    static func applyPendingRestore(storageRoot: URL, arguments: [String]) {
-        let options = Self.options(storageRoot: storageRoot, arguments: arguments, isTesting: AereLaunchOptions.current.isUITesting)
+    static func applyPendingRestore(_ launch: AereLaunchOptions, arguments: [String]) {
+        let options = Self.options(launch, arguments: arguments)
         let marker = options.backupsRoot.appendingPathComponent(BackupFiles.pendingMarkerName)
         guard let data = try? Data(contentsOf: marker) else { return }
         // (#1215) The request is consumed first: a restore that crashes must not be retried on every launch.
@@ -444,7 +445,7 @@ final class BackupCenter {
         // (Sync) iCloud must not undo the restore, also when Aere ends in the middle of it.
         AereSettings.shared.defaults.set(true, forKey: SyncCenter.restoredKey)
         do {
-            let outcome = try BackupFiles.restore(backup: folder, storageRoot: storageRoot, backupsRoot: options.backupsRoot, now: Date())
+            let outcome = try BackupFiles.restore(backup: folder, storage: options.storage, backupsRoot: options.backupsRoot, now: Date())
             applySettings(from: folder, replacedFolder: outcome.replacedFolder, manifest: outcome.manifest)
             // (Again: the settings started over.)
             AereSettings.shared.defaults.set(true, forKey: SyncCenter.restoredKey)

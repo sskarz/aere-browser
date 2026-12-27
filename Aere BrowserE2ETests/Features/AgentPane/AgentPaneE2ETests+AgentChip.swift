@@ -119,7 +119,130 @@ extension AgentPaneE2ETests {
         _ = pane
     }
 
-    func testSwitchingAgentMidChatStartsANewChatWithASummary() async throws {
+    /// (2026-12-27) No window, no big message: the chat stays, with one line where the other agent picks it up.
+    func testSwitchingAgentMidChatGoesOnInPlace() async throws {
+        let rig = paneRig()
+        rig.launcher.choiceList = chipChoices()
+        rig.launcher.historyByKind = [.claude: [], .codex: []]  // both reopen their chats
+        let (controller, window) = try paneWindow()
+        let panes = controller.agentPaneController
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        try await paneSend("rename the export button", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        let old = try XCTUnwrap(panes.chat), rows = old.entries.count
+        old.profileID = UUID()  // as when the window went to another profile's Space meanwhile
+
+        let menu = try paneOpenMenu("agent", in: window)
+        XCTAssertEqual(menu.rows.first?.item.title, "Switch agent")
+        XCTAssertEqual(menu.row("aere.agentPane.agent.claude")?.item.detail, "Anthropic")
+        XCTAssertEqual(menu.row("aere.agentPane.agent.codex")?.item.detail, "OpenAI")
+        XCTAssertEqual(menu.rows.last?.item.title, AgentPickUp.footnote)
+        await paneSnapshot(window, "agents-redesign-pr2-switch-agent-light")
+        await paneSnapshot(window, "agents-redesign-pr2-switch-agent-dark")
+        let transcript = try paneView(controller).transcript, drawn = transcript.measuredRows
+        paneClick(try paneFind("aere.agentPane.agent.codex", in: window), in: window)
+        let switched = await waitUntil(timeout: 5) { panes.chat !== old && panes.chat?.choice.kind == .codex && panes.chat?.phase == .ready }
+        XCTAssertTrue(switched, "\(panes.chats.map(\.choice.kind))")
+        XCTAssertNil(window.attachedSheet, "nothing is asked")
+        let next = try XCTUnwrap(panes.chat)
+        XCTAssertEqual(panes.agentSwitches, 1)
+        XCTAssertEqual(panes.chats.count, 1, "one chat, not a second one beside it")
+        XCTAssertEqual(next.projectKey, old.projectKey)
+        XCTAssertEqual(next.profileID, old.profileID, "(#2415) not the window's logins")
+        XCTAssertEqual(next.entries.count, rows + 1, "all that was said, and the line")
+
+        XCTAssertLessThan(transcript.measuredRows - drawn, 2 * (rows + 1), "drawn once: a second time the line is there at once, its pen cut off")
+
+        // The line, and what it opens to. No bubble.
+        let line = try XCTUnwrap(transcript.pickUpRows.first)
+        XCTAssertEqual(transcript.pickUpRows.count, 1)
+        XCTAssertEqual(line.line, "Codex picks up")
+        XCTAssertEqual(line.agents, .init(before: "Claude Code", now: "Codex"))
+        XCTAssertEqual(line.frame.height, AgentPickUpRow.lineHeight)
+        XCTAssertFalse(line.isOpen)
+        await paneSnapshot(window, "agent-picks-up-light")
+        await paneSnapshot(window, "agent-picks-up-dark")
+        paneClick(try paneFind("aere.agentPane.pickUp.\(line.entry.id)", in: window), in: window)
+        XCTAssertTrue(line.isOpen)
+        XCTAssertEqual(line.told.first?.row, .asked)
+        XCTAssertEqual(line.told.first?.text, "rename the export button")
+        XCTAssertTrue(line.told.contains { $0.row == .gotTo })
+        XCTAssertGreaterThan(line.frame.height, AgentPickUpRow.lineHeight + 20)
+        await paneSnapshot(window, "agent-picks-up-open-light")
+        await paneSnapshot(window, "agent-picks-up-open-dark")
+        paneClick(try paneFind("aere.agentPane.pickUp.\(line.entry.id)", in: window), in: window)
+        XCTAssertFalse(line.isOpen)
+
+        // Nothing went to it yet: picking the one before again takes it back.
+        let codex = try XCTUnwrap(rig.launcher.clients.last)
+        XCTAssertEqual(codex.kind, .codex)
+        XCTAssertEqual(codex.prompts.count, 0, "it waits for the person")
+        XCTAssertEqual(AgentPaneRecentChats.load().map(\.kind), [.claude], "kept as it was until then")
+        panes.agentPicked(.claude)
+        let isBack = await waitUntil(timeout: 5) { panes.chat === old }
+        XCTAssertTrue(isBack)
+        XCTAssertEqual(panes.chats.count, 1)
+        XCTAssertEqual(old.entries.count, rows)
+        XCTAssertTrue(transcript.pickUpRows.isEmpty)
+        XCTAssertFalse(EarlierChats.has(old.projectKey))
+        try await paneSend("in the toolbar too", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        XCTAssertEqual(rig.launcher.clients.last?.kind, .claude, "it goes on as if nothing had been")
+        XCTAssertEqual(rig.launcher.clients.last?.prompts.last.map { "\($0)".contains("Picking up from") }, false)
+
+        // The next message goes with the note, in one turn, and the chat is Codex's.
+        try paneView(controller).composer.string = "and make it"
+        panes.agentPicked(.codex)
+        _ = await waitUntil(timeout: 5) { panes.chat !== old && panes.chat?.phase == .ready }
+        XCTAssertEqual(try paneView(controller).composer.string, "and make it", "what was being written stays in the box")
+        try paneView(controller).composer.string = ""
+        try await paneSend("and make it blue", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        let went = try XCTUnwrap(rig.launcher.clients.last), last = try XCTUnwrap(panes.chat)
+        XCTAssertEqual(went.kind, .codex)
+        XCTAssertEqual(went.prompts.count, 1)
+        XCTAssertTrue(went.allSentText.contains("What it was asked:\nrename the export button"), went.allSentText)
+        XCTAssertTrue(went.allSentText.contains("What it was asked last:\nin the toolbar too"), went.allSentText)
+        XCTAssertTrue(went.allSentText.contains("and make it blue"), went.allSentText)
+        XCTAssertNil(went.sessionOptions?.model, "the agent's own default model, nothing set by Aere")
+        XCTAssertFalse(last.isTakingOver)
+        XCTAssertEqual(old.phase, .closed)
+        let list = AgentPaneRecentChats.load().filter { $0.wireKey == last.projectKey }
+        XCTAssertEqual(list.map(\.kind), [.codex], "one row, Codex's now")
+        XCTAssertEqual(list.first?.sessionsBefore.map(\.kind), [.claude], "deleted with it")
+    }
+
+    /// Claude Code was cut off in the middle: Codex carries on by itself, and what waited goes on.
+    func testAnAgentThatWasCutOffIsCarriedOnAtOnce() async throws {
+        let rig = paneRig()
+        rig.launcher.choiceList = chipChoices()
+        let (controller, window) = try paneWindow()
+        let panes = controller.agentPaneController
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        try await paneSend("[slow] rename the export button", controller: controller, window: window)
+        let old = try XCTUnwrap(panes.chat)
+        _ = await waitUntil(timeout: 5) { old.entries.contains { if case .agent = $0.kind { true } else { false } } }
+        XCTAssertTrue(old.wasCutOff)
+        panes.agentPicked(.codex)
+        _ = await waitUntil(timeout: 8) { panes.chat !== old && rig.launcher.clients.last?.kind == .codex && rig.launcher.clients.last?.prompts.count == 1 }
+        let codex = try XCTUnwrap(rig.launcher.clients.last), next = try XCTUnwrap(panes.chat)
+        XCTAssertEqual(codex.prompts.count, 1, "nobody had to write")
+        XCTAssertTrue(codex.allSentText.hasSuffix(AgentPickUp.carryOn), codex.allSentText)
+        XCTAssertEqual(try paneView(controller).transcript.pickUpRows.map(\.line), ["Codex picks up"])
+        XCTAssertFalse(next.isTakingOver)
+        XCTAssertFalse(old.isBusy, "two agents never work at once")
+        next.cancel()
+        _ = await paneWaitTurn(controller)
+        XCTAssertEqual(old.phase, .closed, "it goes with the first turn")
+
+        // One that had answered everything isn't.
+        try await paneSend("and make it blue", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        XCTAssertFalse(next.wasCutOff)
+    }
+
+    /// The picked agent doesn't start: the line and why, and the one before is a pick away.
+    func testAnAgentThatCantPickUpLeavesTheChatAsItWas() async throws {
         let rig = paneRig()
         rig.launcher.choiceList = chipChoices()
         let (controller, window) = try paneWindow()
@@ -127,38 +250,138 @@ extension AgentPaneE2ETests {
         let first = try await paneOpenChat(rig, in: controller, window: window)
         try await paneSend("rename the export button", controller: controller, window: window)
         _ = await paneWaitTurn(controller)
+        let old = try XCTUnwrap(panes.chat), saved = AgentPaneRecentChats.load()
+        rig.launcher.startErrorsByKind[.codex] = .launchFailed("The agent stopped (exit 1).")
+        panes.agentPicked(.codex)
+        _ = await waitUntil(timeout: 8) { panes.chat !== old && panes.chat?.hasFailed == true }
+        let failed = try XCTUnwrap(panes.chat)
+        XCTAssertTrue(failed.isTakingOver)
+        XCTAssertEqual(AgentPaneRecentChats.load().map(\.sessionID), saved.map(\.sessionID))
+
+        // Written all the same: it starts again, with the note.
+        rig.launcher.startErrorsByKind = [:]
+        window.makeFirstResponder(try paneView(controller).composer)
+        driver.typeKeys("and make it blue", in: window)
+        driver.pressReturn(in: window)
+        let went = await waitUntil(timeout: 8) { rig.launcher.clients.last?.kind == .codex && rig.launcher.clients.last?.prompts.count == 1 && panes.chat?.isBusy == false }
+        XCTAssertTrue(went)
+        XCTAssertTrue(rig.launcher.clients.last?.allSentText.contains("rename the export button") == true)
+        XCTAssertEqual(try paneView(controller).transcript.pickUpRows.count, 1)
+        XCTAssertEqual(panes.chats.count, 1)
+        XCTAssertFalse(first.isAlive, "the one before is let go of once Codex has the chat")
+    }
+
+    /// (Review) Another agent is picked before the first one got anything: only the last pick counts, and it can look up what was said.
+    func testTheLastPickCounts() async throws {
+        let rig = paneRig()
+        let kinds: [AgentPaneAgentKind] = [.claude, .codex, .antigravity]
+        rig.launcher.choiceList = kinds.map { AgentPaneAgentChoice(kind: $0, displayName: AereAgent(kind: $0).displayName, isAvailable: true, unavailableReason: nil, models: []) }
+        let (controller, window) = try paneWindow()
+        let panes = controller.agentPaneController
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        try await paneSend("rename the export button", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
         let old = try XCTUnwrap(panes.chat)
-        old.profileID = UUID()  // as when the window went to another profile's Space meanwhile
+        panes.agentPicked(.codex)
+        _ = await waitUntil(timeout: 5) { panes.chat?.choice.kind == .codex && panes.chat?.phase == .ready }
+        panes.agentPicked(.antigravity)
+        _ = await waitUntil(timeout: 5) { panes.chat?.choice.kind == .antigravity && panes.chat?.phase == .ready }
+        let last = try XCTUnwrap(panes.chat)
+        XCTAssertTrue(last.before === old)
+        XCTAssertEqual(try paneView(controller).transcript.pickUpRows.map(\.agents), [.init(before: "Claude Code", now: AereAgent(kind: .antigravity).displayName)])
+        let kept = await EarlierChats.record(last.projectKey)
+        XCTAssertEqual(kept?.parts.count, 1, "the note says to look there")
 
-        let menu = try paneOpenMenu("agent", in: window)
-        XCTAssertEqual(menu.rows.first?.item.title, "Switch agent")
-        XCTAssertEqual(menu.row("aere.agentPane.agent.claude")?.item.detail, "This chat")
-        XCTAssertEqual(menu.row("aere.agentPane.agent.codex")?.item.detail, "Continue in a new chat")
-        XCTAssertEqual(menu.rows.last?.item.title, AgentPaneAgentPicking.switchFootnote)
-        await paneSnapshot(window, "agents-redesign-pr2-switch-agent-light")
-        await paneSnapshot(window, "agents-redesign-pr2-switch-agent-dark")
-        paneClick(try paneFind("aere.agentPane.agent.codex", in: window), in: window)
+        // Picked while the turn of the one before still stops.
+        panes.agentPicked(.claude)
+        _ = await waitUntil(timeout: 5) { panes.chat === old }
+        try await paneSend("[slow] and make it blue", controller: controller, window: window)
+        _ = await waitUntil(timeout: 5) { old.isRunning }
+        let codexes = rig.launcher.clients.filter { $0.kind == .codex }.count
+        panes.agentPicked(.codex)
+        _ = await waitUntil(timeout: 5) { old.isSetAside || panes.chat !== old }
+        panes.agentPicked(.antigravity)
+        _ = await waitUntil(timeout: 8) { panes.chat?.choice.kind == .antigravity && panes.chat?.isTakingOver == false }
+        XCTAssertEqual(panes.chat?.choice.kind, .antigravity)
+        XCTAssertTrue(rig.launcher.clients.filter { $0.kind == .codex }.dropFirst(codexes).allSatisfy { $0.prompts.isEmpty }, "Codex was told nothing")
+        XCTAssertEqual(panes.chats.count, 1)
+        panes.chat?.cancel()
+        _ = await paneWaitTurn(controller)
+    }
 
-        let switched = await waitUntil(timeout: 5) {
-            panes.chats.count == 2 && rig.launcher.clients.last?.kind == .codex && (rig.launcher.clients.last?.prompts.count ?? 0) >= 1
-        }
-        XCTAssertTrue(switched, "\(panes.chats.map(\.choice.kind))")
-        XCTAssertEqual(panes.agentSwitches, 1)
-        XCTAssertNotNil(AgentPaneController.lastSwitchPrivacyLine, "the first switch says the note goes to the provider")
-        XCTAssertTrue(first.isAlive, "the old chat stays")
-        XCTAssertTrue(panes.chats.contains { $0 === old })
-        XCTAssertEqual(panes.chat?.profileID, old.profileID, "(#2415) not the window's logins")
-        let codex = try XCTUnwrap(rig.launcher.clients.last)
-        XCTAssertEqual(codex.kind, .codex)
-        let note = codex.allSentText
-        XCTAssertTrue(note.contains("rename the export button"), "the summary says what it was asked: \(note)")
-        XCTAssertTrue(note.contains("Please carry on from here."), note)
-        // Visible in the transcript as Aere's message: nothing is added to how the agent runs.
-        let firstEntry = try XCTUnwrap(panes.chat?.entries.first)
-        XCTAssertEqual(firstEntry.from, "your chat with Claude Code", "shown as \"From your chat with Claude Code\"")
-        guard case .user(let shownText, _) = firstEntry.kind else { return XCTFail("not a message: \(firstEntry.kind)") }
-        XCTAssertEqual(shownText, note, "the transcript shows exactly what the agent got")
-        XCTAssertNil(codex.sessionOptions?.model, "the agent's own default model, nothing set by Aere")
+    /// (Second review) What the coordinator sent on while an agent was starting goes to the one that has the chat in the end, with its file.
+    func testWhatWaitedGoesToTheLastPick() async throws {
+        let rig = paneRig()
+        let kinds: [AgentPaneAgentKind] = [.claude, .codex, .antigravity]
+        rig.launcher.choiceList = kinds.map { AgentPaneAgentChoice(kind: $0, displayName: AereAgent(kind: $0).displayName, isAvailable: true, unavailableReason: nil, models: []) }
+        let (controller, window) = try paneWindow()
+        let panes = controller.agentPaneController
+        let client = try await paneOpenChat(rig, in: controller, window: window)
+        try await paneSend("rename the export button", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        let old = try XCTUnwrap(panes.chat), told = client.prompts.count
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("aere-forward-\(UUID().uuidString).txt")
+        try Data("blue".utf8).write(to: url)
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let file = AgentPaneAttachment(id: UUID(), name: "colors.txt", mimeType: "text/plain", byteCount: 4, fileURL: url)
+
+        rig.launcher.holdsStart = true
+        panes.agentPicked(.codex)
+        _ = await waitUntil(timeout: 5) { panes.chat !== old && panes.chat?.phase == .starting }
+        let starting = try XCTUnwrap(panes.chat)
+        XCTAssertTrue(starting.deliver("and use these colors", from: AgentPaneChat.forwardedSource, forward: AgentPaneForward(files: [file], key: "forward-1")))
+        rig.launcher.holdsStart = false
+        panes.agentPicked(.antigravity)
+        _ = await waitUntil(timeout: 8) { panes.chat?.choice.kind == .antigravity && panes.chat?.isTakingOver == false }
+        _ = await paneWaitTurn(controller)
+        let last = try XCTUnwrap(panes.chat)
+        let sent = last.entries.filter { $0.from == AgentPaneChat.forwardedSource }
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertEqual(sent.first?.attachments.count, 1)
+        XCTAssertTrue(sent.first?.attachments.allSatisfy { FileManager.default.fileExists(atPath: $0.fileURL.path) } ?? false)
+        XCTAssertEqual(client.prompts.count, told, "Claude Code wasn't told")
+        rig.launcher.clients.forEach { $0.releaseStart() }
+    }
+
+    /// (Second review) Picking an agent in one chat leaves the switch of another alone.
+    func testTwoChatsSwitchAtOnce() async throws {
+        let rig = paneRig()
+        rig.launcher.choiceList = chipChoices()
+        let (controller, window) = try paneWindow()
+        let panes = controller.agentPaneController
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        try await paneSend("rename the export button", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        let first = try XCTUnwrap(panes.chat)
+        let second = try XCTUnwrap(panes.startChat(rig.launcher.choiceList[0], workplace: AgentChatWorkplace.none, firstMessage: ("make it blue", "Codex")))
+        _ = await waitUntil(timeout: 8) { second.phase == .ready && second.lastTurnEndedAt != nil }
+        let codex = try XCTUnwrap(rig.launcher.choiceList.first { $0.kind == .codex })
+        panes.switchAgent(of: first, to: codex)
+        panes.switchAgent(of: second, to: codex)
+        _ = await waitUntil(timeout: 8) { panes.chats.allSatisfy { $0.choice.kind == .codex } }
+        XCTAssertEqual(panes.chats.map(\.choice.kind), [.codex, .codex])
+    }
+
+    /// (Review) A message the picked agent didn't take isn't lost when the one before is picked again.
+    func testAMessageTheNextAgentRefusedComesBack() async throws {
+        let rig = paneRig()
+        rig.launcher.choiceList = chipChoices()
+        let (controller, window) = try paneWindow()
+        let panes = controller.agentPaneController
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        try await paneSend("rename the export button", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        let old = try XCTUnwrap(panes.chat), rows = old.entries.count
+        panes.agentPicked(.codex)
+        _ = await waitUntil(timeout: 5) { panes.chat !== old && panes.chat?.phase == .ready }
+        try await paneSend("[signed-out] and make it blue", controller: controller, window: window)
+        let refused = try XCTUnwrap(panes.chat)
+        _ = await waitUntil(timeout: 5) { !refused.isBusy && refused.turnProblem != nil }
+        XCTAssertTrue(refused.isTakingOver)
+        panes.agentPicked(.claude)
+        _ = await waitUntil(timeout: 5) { panes.chat === old }
+        XCTAssertEqual(old.entries.count, rows)
+        XCTAssertEqual(try paneView(controller).composer.string, "[signed-out] and make it blue")
     }
 
     /// (PR 2 review) In a project Space the new chat box is not a thread: no number, not listed, and a thread that
@@ -190,9 +413,8 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(ProjectSpaces.threads(in: space.id).first?.projectThreadNumber, 1, "the first thread is t1")
     }
 
-    /// (PR 2 review) Switching agent from a chat in its own copy gives the new chat a copy of its own, from the earlier
-    /// chat's branch: the two never edit the same files.
-    func testSwitchingFromAnOwnCopyGivesTheNewChatItsOwnCopy() async throws {
+    /// (2026-12-27) A chat in its own copy goes on in it: the one before doesn't work any more, so what it hadn't committed isn't lost.
+    func testSwitchingInAnOwnCopyGoesOnInThatCopy() async throws {
         let rig = paneRig()
         rig.launcher.choiceList = chipChoices()
         let project = try makeGitProject("switchy")
@@ -217,10 +439,15 @@ extension AgentPaneE2ETests {
         let switched = await waitUntil(timeout: 20) { panes.chat !== old && panes.chat?.phase == .ready && panes.chat?.workplace.copy != nil }
         XCTAssertTrue(switched, "\(String(describing: panes.chat?.workplace))")
         let new = try XCTUnwrap(panes.chat)
-        XCTAssertNotEqual(new.workplace.copy, old.workplace.copy, "a copy of its own")
-        let oldHead = try git(["rev-parse", old.workplace.branch ?? "-"], in: project)
-        let newBase = try git(["rev-parse", new.workplace.branch ?? "-"], in: project)
-        XCTAssertEqual(newBase, oldHead, "started from the earlier chat's branch")
+        let copy = try XCTUnwrap(new.workplace.copy)
+        XCTAssertEqual(copy, old.workplace.copy)
+        XCTAssertEqual(new.workplace.branch, old.workplace.branch)
+        XCTAssertFalse(old.isBusy)
+        try await paneSend("and make it blue", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        XCTAssertEqual(old.phase, .closed)
+        var isThere: ObjCBool = false
+        XCTAssertTrue(FileManager.default.fileExists(atPath: copy.path, isDirectory: &isThere) && isThere.boolValue, "it isn't removed with the one before")
         paneCloseChat(controller)
     }
 }
