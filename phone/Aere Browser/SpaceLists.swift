@@ -25,7 +25,7 @@ struct SpaceLists: View {
         ZStack(alignment: .topLeading) {
             ForEach(Array(model.sidebar.spaces.enumerated()), id: \.element.id) { index, space in
                 if stage.drawn.contains(index) {
-                    SpaceList(space: space, clip: clip, edges: edges)
+                    SpaceList(space: space, edges: edges)
                         .frame(width: width, height: clip, alignment: .top)
                         .modifier(SpaceInk(look: space.look))
                         // (As the phone is, not as the Space beside it.)
@@ -36,6 +36,7 @@ struct SpaceLists: View {
                 }
             }
         }
+        .environment(\.listHeight, clip)
         .frame(width: width, height: clip, alignment: .topLeading)
         .clipped()
         // (Also where a short list has nothing.)
@@ -61,13 +62,10 @@ nonisolated private struct AcrossNow: ViewModifier, Animatable {
 /// One Space: what stays, then Today. What is on screen lies on a card that glides from row to row.
 private struct SpaceList: View {
     let space: PhoneSpace
-    /// How high it is, or is going to be.
-    let clip: CGFloat
     let edges: EdgeInsets
     /// Where it is on the screen: rows are found by that.
     @State private var corner = CGPoint.zero
-    @State private var position = ScrollPosition(edge: .top)
-    @State private var rest = ListRest()
+    @State private var spot = ListSpot()
     @Environment(BrowserModel.self) private var model
     @Environment(BrowserStage.self) private var stage
     @Environment(\.accessibilityReduceMotion) private var isCalm
@@ -97,10 +95,7 @@ private struct SpaceList: View {
             .backgroundPreferenceValue(ShownRow.self) { Slab(row: $0) }
             .backgroundPreferenceValue(RestingRow.self) { row in
                 GeometryReader { list in
-                    Color.clear.onChange(of: ListRest.Spot(row: row.map { list[$0].maxY }, all: list.size.height), initial: true) { _, spot in
-                        rest.spot = spot
-                        settle()
-                    }
+                    Color.clear.onChange(of: ListSpot(row: row.map { list[$0] }, all: list.size.height), initial: true) { _, new in spot = new }
                 }
             }
             .overlay { if space.id == sidebar.current { DropMark().transition(.opacity) } }
@@ -115,35 +110,17 @@ private struct SpaceList: View {
         }
         .scrollIndicators(.hidden)
         .scrollBounceBehavior(.basedOnSize)
-        .scrollPosition($position)
+        .modifier(Rests(spot: spot, below: edges.bottom))
         .modifier(SoftEnds(axis: .vertical, most: 26))
         .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { corner = $0 }
         .onDrop(of: [.aereTab], delegate: RowDrop(space: space.id, corner: corner, hasHeading: !today.isEmpty || !devices.isEmpty, model: model, stage: stage))
         .sensoryFeedback(.selection, trigger: stage.place) { _, new in new != nil }
-        .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, new in rest.offset = new }
-        .onScrollPhaseChange { _, phase in if phase == .tracking || phase == .interacting { rest.isMoved = true } }
-        // Where the person is, in a long list. (No further than it takes: the headings stay whole.)
-        .onChange(of: stage.rises) { reveal() }
-        .onChange(of: model.isBesideTabs) { reveal() }
-        .onChange(of: clip) { settle(isNewHeight: true) }
-        .onDisappear { rest = ListRest() }
     }
 
     /// What brings the note at the top, or takes it away.
     private var notes: String {
         let sync = model.browser.sync
         return "\(sync.isOn)\(sync.trouble?.words.title ?? "")\(sync.stopped?.words ?? "")\(model.hasNoMac)\(model.sidebar.spaces.count)"
-    }
-
-    private func reveal() {
-        (rest.isNew, rest.isMoved) = (true, false)
-        settle()
-    }
-
-    /// iOS leaves a list where it was when it gets more room, also with nothing left to scroll: its heading would stay cut off.
-    private func settle(isNewHeight: Bool = false) {
-        guard let y = rest.place(in: clip, below: edges.bottom, isNewHeight: isNewHeight) else { return }
-        withAnimation(rest.isMoved ? Feel.quiet.moving(isCalm) : nil) { if y == 0 { position.scrollTo(edge: .top) } else { position.scrollTo(y: y) } }
     }
 
     /// What moves a row when it changes.
@@ -153,30 +130,72 @@ private struct SpaceList: View {
     }
 }
 
-/// How far down a list is, and how far it has to be. (Nothing is drawn by it.)
-private final class ListRest {
-    struct Spot: Equatable {
-        /// The lower end of the row on screen, where it lies once it has risen. Nil: it isn't in this list.
-        var row: CGFloat?
-        var all: CGFloat = 0
-    }
-    var spot = Spot()
-    var offset: CGFloat = 0
-    /// It just came: the row on screen is to be in sight.
-    var isNew = true
-    /// The person has moved it since. Then it only goes back from where there is nothing.
-    var isMoved = false
+/// Where the row on screen lies once it has risen, and how high the whole list is.
+private struct ListSpot: Equatable {
+    /// Nil: it isn't in this list.
+    var row: CGRect?
+    var all: CGFloat = 0
+}
 
-    /// Where to go. Nil: it is right where it is.
-    func place(in height: CGFloat, below: CGFloat, isNewHeight: Bool) -> CGFloat? {
-        guard spot.all > 0, height > 0 else { return nil }
-        let now = max(0, offset), most = max(0, spot.all - height), wanted = spot.row.map { max(0, $0 + below - height) }
-        var y = min(now, most)
-        if isNew, let wanted { y = min(most, wanted) } else if isNewHeight, !isMoved, let wanted { y = min(y, wanted) }
-        isNew = false
-        guard abs(y - now) > 0.5 else { return nil }
-        offset = y
-        return y
+/// How far down a list is. When the tabs come it is at its top, or as far down as the row on screen takes. (The headings stay whole.) iOS
+/// leaves a list where it was when it gets more room, also with nothing left to scroll: its heading would stay cut off.
+private struct Rests: ViewModifier {
+    let spot: ListSpot
+    let below: CGFloat
+    /// (Only read here: between two Spaces it changes in every frame.)
+    @Environment(\.listHeight) private var height
+    @State private var position = ScrollPosition(edge: .top)
+    @State private var now = Now()
+    @Environment(BrowserModel.self) private var model
+    @Environment(BrowserStage.self) private var stage
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    /// (Nothing is drawn by it.)
+    private final class Now {
+        var offset: CGFloat = 0
+        /// It just came: the row on screen is to be in sight.
+        var isNew = true
+        /// The person has moved it since. Then it only goes back from where there is nothing.
+        var isMoved = false
+        /// By a finger, or still on its way from one.
+        var isHeld = false
+    }
+    private enum Why { case came, height, rows }
+
+    func body(content: Content) -> some View {
+        content
+            .scrollPosition($position)
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, new in now.offset = new }
+            .onScrollPhaseChange { _, phase in
+                now.isHeld = [.tracking, .interacting, .decelerating].contains(phase)
+                if now.isHeld { (now.isNew, now.isMoved) = (false, true) } else if phase == .idle { settle(.rows) }
+            }
+            .onChange(of: spot, initial: true) { settle(.rows) }
+            .onChange(of: height) { settle(.height) }
+            .onChange(of: stage.rises) { comes() }
+            // (Put away and pulled back it stays, as long as the row is in sight.)
+            .onChange(of: model.isBesideTabs) { _, isBeside in if isBeside, !isInSight { comes() } }
+            .onDisappear { (now.isNew, now.isMoved, now.isHeld) = (true, false, false) }
+    }
+
+    private var isInSight: Bool { spot.row.map { $0.minY >= now.offset && $0.maxY <= now.offset + height } ?? true }
+
+    private func comes() {
+        (now.isNew, now.isMoved) = (true, false)
+        settle(.came)
+    }
+
+    private func settle(_ why: Why) {
+        guard spot.all > 0, height > 0, !now.isHeld else { return }
+        let old = max(0, now.offset), most = max(0, spot.all - height), wanted = spot.row.map { max(0, $0.maxY + below - height) }, isNew = now.isNew
+        var y = min(old, most)
+        if isNew, let wanted { y = min(most, wanted) } else if why == .height, !now.isMoved, let wanted { y = min(y, wanted) }
+        now.isNew = false
+        guard abs(y - old) > 0.5 else { return }
+        now.offset = y
+        withAnimation(isNew ? nil : why == .rows ? Feel.panel.moving(isCalm) : now.isMoved ? Feel.quiet.moving(isCalm) : nil) {
+            if y == 0 { position.scrollTo(edge: .top) } else { position.scrollTo(y: y) }
+        }
     }
 }
 
@@ -309,6 +328,8 @@ private struct Slab: View {
 }
 
 private extension EnvironmentValues {
+    /// How high the lists are, or are going to be.
+    @Entry var listHeight: CGFloat = 0
     /// The tab on screen in the Space the row is in.
     @Entry var rowShown: UUID?
     /// The one beside it (`PhonePair`).
