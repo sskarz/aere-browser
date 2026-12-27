@@ -148,13 +148,15 @@ final class VideoGlow: AerePageFeature {
       };
       const holds = (glow) => glow.box.isConnected && glow.canvas.parentElement === glow.box && glow.over.parentElement === glow.box
         && glow.under.parentElement === glow.box && glow.over.width === glow.size.w && glow.over.height === glow.size.h
-        && glow.box.style.getPropertyValue('filter') === 'none' && glow.over.style.getPropertyValue('visibility') === 'hidden'
+        && glow.box.style.getPropertyValue('filter') === 'none'
+        && [glow.under, glow.over].every((canvas) => canvas.style.getPropertyValue('visibility') === 'hidden')
         && (glow.fade || [glow.under, glow.over].some((canvas) => +getComputedStyle(canvas).opacity > 0));
 
       // ---- A fade
       const begin = (glow, animation) => {
-        const from = shown(glow), to = blurred(glow.over, glow.size), { easing, duration } = animation.effect.getComputedTiming();
+        const from = glow.missed ? blurred(glow.under, glow.size) : shown(glow), to = blurred(glow.over, glow.size), { easing, duration } = animation.effect.getComputedTiming();
         const theirs = +(/^steps\((\d+)/.exec(easing) || [])[1] || STEPS;
+        glow.missed = false;
         glow.fade = { animation, easing, from, to, step: 0, steps: Math.min(STEPS, theirs), length: duration };
         // Nobody sees YouTube's own any more: without steps it asks for no frames.
         animation.effect.updateTiming({ easing: 'steps(1)' });
@@ -176,7 +178,7 @@ final class VideoGlow: AerePageFeature {
         if (state.glow && !holds(state.glow)) { letGo(); }
         const found = state.glow || find(), waits = performance.now() < until, playing = isPlaying();
         if (!found) { return waits ? 250 : playing ? 1000 : 0; }
-        if (!found.box.clientWidth) { return playing ? 1000 : 0; }
+        if (!found.box.clientWidth) { found.missed = true; return playing ? 1000 : 0; }
         const animation = fadeOf(found.over);
         if (animation && !(found.fade && found.fade.animation === animation)) {
           if (!state.glow) { takeOver(found); }
@@ -189,13 +191,13 @@ final class VideoGlow: AerePageFeature {
           if (found.fade) { Object.assign(found.fade, { from: to, to, steps: 0, step: 0 }); }
           paint(found, to);
         }
-        if (state.glow && !isSeen(found.canvas)) { return playing ? 500 : 0; }
+        if (state.glow && !isSeen(found.canvas)) { found.missed = true; return playing ? 500 : 0; }
         // Not longer than half a second: a jump in the video starts another fade.
         const next = found.fade ? go(found) : 0;
         if (next) { return Math.min(500, next); }
-        if (state.glow && !found.fade && performance.now() - ended > 1000) {
+        if (state.glow && !playing && waits && performance.now() - ended > 1000) {
           // A new picture without a fade: a jump while the video stands.
-          ended = performance.now() - 750;
+          ended = performance.now();
           paint(found, blurred(found.over, found.size));
         }
         if (playing) { return performance.now() - ended < 750 ? 50 : 250; }
@@ -203,6 +205,7 @@ final class VideoGlow: AerePageFeature {
       };
       const run = () => {
         timer = 0;
+        if (document.hidden && state.glow) { state.glow.missed = true; }
         if (document.hidden || state.failed) { return; }
         try {
           const next = turn();
@@ -213,7 +216,7 @@ final class VideoGlow: AerePageFeature {
         }
       };
       const wake = () => {
-        until = performance.now() + 3000;
+        until = performance.now() + 10000;
         clearTimeout(timer);
         timer = setTimeout(run, 0);
       };
