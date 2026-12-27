@@ -27,5 +27,15 @@ drawn again in another style just before it was thrown away on the way back.)
 ## Measured
 
 On the Mac mini, an optimized test build with checks on (compare the numbers with each other, not with the app you use).
-Longest standstill with 130 questions (390 rows), before: 1.0 s to Agents, 0.65 s back to Tabs; with 3 questions 0.08 and
-0.06 s.
+Longest standstill in ms, to Agents / back to Tabs, before and after:
+
+| Chat | Before | After |
+|---|---|---|
+| 3 questions | 82 / 61 | 82 / 43 |
+| 20 questions | 196 / 135 | 90 / 48 |
+| 60 questions | 472 / 307 | 90 / 49 |
+| 130 questions (390 rows) | 999 / 646 | 94 / 50 |
+| 130 questions, the agent writing | 1,108 / 680 | 98 / 49 |
+| 130 questions, beside the page before | 936 / 1,112 | 115 / 138 |
+
+The code that measured is in commit 6127037 (pull request 428), not in the app.
