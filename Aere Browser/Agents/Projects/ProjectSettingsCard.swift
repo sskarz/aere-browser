@@ -59,7 +59,7 @@ final class ProjectSettingsCard: ProjectPanelCard {
     }
 
     /// Where a person was, for when they come back.
-    struct Place {
+    nonisolated struct Place {
         var section = Section.general
         /// Instructions that weren't saved yet.
         var draft: String?

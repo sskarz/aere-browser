@@ -19,7 +19,7 @@ struct ShownProjectSettings {
     var tidyLine: String? { card?.tidyLine }
 }
 
-extension BrowserE2ETestCase {
+extension AereE2ETestCase {
     /// Opens the settings of the open project at a page, in a window wide enough for the panel beside the chat.
     @discardableResult
     func showProjectSettings(_ controller: BrowserWindowController, _ window: NSWindow, at section: ProjectSettingsCard.Section) -> ShownProjectSettings {
