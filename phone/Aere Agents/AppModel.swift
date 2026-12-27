@@ -177,6 +177,8 @@ final class AppModel {
     var shares: [Page: [HoldAct]] = [:]
     /// And its versions.
     var versions: [Page: ArtifactVersions] = [:]
+    /// Which screen says both. Turning an iPhone Duo makes a new one for the same page.
+    @ObservationIgnored var artifactScreens: [Page: UUID] = [:]
     var asking: Asking? {
         get { askingNow }
         set { if newValue != askingNow { Keyboard.putAway(); held = nil }; askingNow = newValue }

@@ -56,7 +56,7 @@ struct ArtifactCard: View {
         Group {
             // (A field in a button would press it.)
             if app.naming == Naming(chat: item.id, place: .artifacts) { card(isNew) { NameField(name: item.title) { app.rename(artifact: item.id, of: project, $0, on: link) } } } else {
-                Button { app.open(artifact: item.id, in: project, of: project, on: link.id) } label: { card(isNew) { Text(verbatim: item.title).lineLimit(textSize.isAccessibilitySize ? 2 : 1) } }
+                Button { app.open(artifact: item.id, in: project, of: project, on: link.id) } label: { card(isNew) { Text(verbatim: item.title).lineLimit(textSize.isAccessibilitySize ? 2 : 1).fixedSize(horizontal: false, vertical: true) } }
                     .buttonStyle(.press)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(item.title)
@@ -110,6 +110,7 @@ struct ArtifactsScreen: View {
     @State private var folded: Set<String> = []
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var isCalm
+    @Environment(\.dynamicTypeSize) private var textSize
 
     private struct Group: Identifiable {
         let link: PhoneLink
@@ -149,7 +150,7 @@ struct ArtifactsScreen: View {
         let isOpen = isLooking || !folded.contains(group.id)
         FoldHeading(title: "\(group.name) \u{00B7} \(group.items.count)", isOpen: Binding { isOpen } set: { if $0 { folded.remove(group.id) } else { folded.insert(group.id) } }).padding(.leading, 6)
         if isOpen {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 148), spacing: 12, alignment: .top)], alignment: .leading, spacing: 12) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: textSize.isAccessibilitySize ? 240 : 148), spacing: 12, alignment: .top)], alignment: .leading, spacing: 12) {
                 ForEach(group.items) { ArtifactCard(link: group.link, project: group.project, item: $0).transition(.opacity) }
             }
             .padding(.horizontal, 6)
