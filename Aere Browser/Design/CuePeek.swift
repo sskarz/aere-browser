@@ -8,11 +8,11 @@
 //
 //    at rest          his eyes show over the edge
 //    pointer over it  he comes up, blinks and looks at the pointer
-//    pressed          he ducks
+//    pressed          he ducks and is squashed
 //    selected         he is up, and red ink runs along the edge
 //    agents at work   the red pen goes along the edge and back, and his eyes go with it
-//    needs you        he is up with a red "!"
-//    done             happy eyes and a red check, for a moment
+//    needs you        he is up with a red "!", and knocks once
+//    done             he turns over: happy eyes and a red check, for a moment
 //
 
 import AppKit
@@ -67,7 +67,13 @@ final class CueButtonView: CueStageView {
     /// What the agents are doing.
     enum Agents: String { case resting, working, needYou = "need you" }
 
-    var agents = Agents.resting { didSet { if agents != oldValue { pose() } } }
+    var agents = Agents.resting {
+        didSet {
+            guard agents != oldValue else { return }
+            pose()
+            if agents == .needYou { figure.play.perform(.knocks) }
+        }
+    }
     var isHovered = false {
         didSet {
             guard isHovered != oldValue else { return }
@@ -149,6 +155,7 @@ final class CueButtonView: CueStageView {
         happyEnd?.cancel()
         isHappy = true
         pose()
+        if !isPressed, agents != .needYou { figure.play.perform(.finishes(isBig: false)) }
         let end = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
                 self?.isHappy = false
@@ -165,7 +172,7 @@ final class CueButtonView: CueStageView {
         let isUp = isSelected || asks || done
         figure.rise(to: isPressed ? CuePeek.ducked : isUp ? CuePeek.standing + (isHovered ? 1.2 : 0) : isHovered || works ? CuePeek.raised : CuePeek.resting)
         figure.show(.init(eyes: done ? .happy : .open, tilt: isPressed ? 0 : isUp || works ? -2 : isHovered ? CuePeek.raisedTilt : CuePeek.restingTilt,
-                          isStamped: done, mark: asks ? .bang : nil))
+                          squash: isPressed ? 0.78 : 1, isStamped: done, mark: asks ? .bang : nil))
         // (At work the red ink is the pen's.)
         let inked: CGFloat = isSelected && !works ? 1 : 0
         figure.set(ink, "strokeEnd", to: inked, .quiet)
@@ -174,7 +181,6 @@ final class CueButtonView: CueStageView {
         if works { runPen() } else { restPen() }
         // His eyes go with the pen, or with the pointer while it is over him.
         let follows = works && !isHovered && !done
-        if follows { figure.look(0, 0.85) }
         figure.loop = follows ? .followPen : nil
         if !follows, !isHovered { figure.look(0, 0) }
     }
@@ -204,9 +210,9 @@ final class CueButtonView: CueStageView {
             return Self.stroke(at: CGFloat(sin(t)), tail: CGFloat(sin(t - 0.75)))
         }
         for (key, values) in zip(Self.penKeys, [strokes.map(\.start), strokes.map(\.end)]) {
-            let run = CueFigure.keys(key, values, CueFigure.penPeriod)
-            CueFigure.repeats(run)
-            run.timeOffset = CueFigure.penOffset
+            let run = CueLayers.keys(key, values, CueLayers.penPeriod)
+            CueLayers.repeats(run)
+            run.timeOffset = CueLayers.penOffset
             pen.add(run, forKey: key)
         }
     }

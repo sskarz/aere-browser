@@ -35,6 +35,7 @@ struct FeedScreen: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 18)
                     .padding(.vertical, 14)
+                    .putsKeyboardAway()
                 }
                 .scrollBounceBehavior(.basedOnSize)
             }
