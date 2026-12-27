@@ -540,7 +540,7 @@ final class AppModel {
             try? await Task.sleep(for: .seconds(2))
             if picksUp == new { picksUp = nil }
         }
-        replace(old, with: .chat(mac: mac, project: RemoteWire.noProject, new))
+        replace(old, with: .chat(mac: mac, project: RemoteWire.noProject, new), isSame: true)
     }
 
     /// A message that didn't get there goes away. `edits`: back into a box.
@@ -572,12 +572,14 @@ final class AppModel {
         }
     }
 
-    private func replace(_ page: Page, with other: Page?) {
+    /// `isSame`: it goes on as it is, with the keyboard.
+    private func replace(_ page: Page, with other: Page?, isSame: Bool = false) {
         if let other {
             let first = shownAs.removeValue(forKey: page) ?? page
             shownAs[other] = first == other ? nil : first
         }
-        paths = paths.mapValues { $0.compactMap { $0 == page ? other : $0 } }
+        let new = paths.mapValues { $0.compactMap { $0 == page ? other : $0 } }
+        if isSame { pathsNow = new } else { paths = new }
     }
 
     func write(in box: MessageBox = .new) {

@@ -213,7 +213,7 @@ struct ChatView: View {
                 .onChange(of: outgoing.map(\.id)) { old, new in
                     if let last = new.last, !old.contains(last) { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } }
                 }
-                // Another agent picked it up here: the keyboard goes at the same moment, and iOS keeps the place from before the new line and message.
+                // Another agent picked it up here: iOS may keep the place from before the new line and message.
                 .onChange(of: chat) {
                     guard let chat, app.picksUp == chat else { return }
                     Task {
@@ -440,15 +440,17 @@ private struct WriteBox: View {
         let state = chat.flatMap { link.chats[$0]?.state }, next = app.nextAgent(of: chat), agent = nextKind(next) ?? state?.agent ?? chat.flatMap { link.thread($0)?.agent }
         // Of a new chat its Mac hasn't got yet: what was picked for it here.
         let start = state != nil ? nil : chat.flatMap { link.start(of: $0) }, isOwnCopy = state?.isOwnCopy ?? start?.setup?.ownCopy ?? before?.isOwnCopy
-        let options = next == nil ? chat.flatMap { link.options(in: $0) } ?? [] : app.options(of: next), folder = (state?.folder ?? start?.folder ?? before?.folder).map { RemoteFolders.Folder(path: $0, name: ($0 as NSString).lastPathComponent) }
+        // The agent that just took over here, until its Mac says how it works: the chips stay as they were.
+        let own = chat.flatMap { link.options(in: $0) }, taking = next == nil && own == nil && chat.map { app.wentOn[$0] != nil && !link.couldGoOn(from: $0) } == true ? agent.map { Addressee.agent(mac: link.id, $0) } : nil
+        let options = next == nil && taking == nil ? own ?? [] : app.options(of: next ?? taking), folder = (state?.folder ?? start?.folder ?? before?.folder).map { RemoteFolders.Folder(path: $0, name: ($0 as NSString).lastPathComponent) }
         let canStop = chat != nil && state.map { PhoneText.canStop($0) } == true, ends: CGFloat = canStop && !isEmpty ? 96 : 52
         // On a phone on its side, over the keyboard, there is room for the files or for how it works.
         let isTight = height == .compact && isOverKeyboard && app.hasFiles(in: box)
         // How it works, once there is something to send, or it was asked for. An agent that was picked for the next message stays in sight.
         // Another agent can take over, or was picked to. That's all there is to pick where its own can't open the chat.
         let mayGoOn = chat.map { link.mayGoOn(from: $0) } == true, couldGoOn = chat.map { link.couldGoOn(from: $0) } == true
-        let hasKeyboard = isOverKeyboard && isMine, hasChips = !isTight && (next != nil || (!options.isEmpty || couldGoOn) && ((isMine && keyboard > 0) || !isEmpty || setup == .who))
-        let name = next == nil ? state?.agentName ?? "" : app.name(of: next)
+        let hasKeyboard = isOverKeyboard && isMine, hasChips = !isTight && (next != nil || (!options.isEmpty || couldGoOn || taking != nil) && ((isMine && keyboard > 0) || !isEmpty || setup == .who))
+        let name = next == nil && taking == nil ? state?.agentName ?? "" : app.name(of: next ?? taking)
         // An Aere there that takes no files: only who it is, and how it works.
         let hasAdd = link.takesFiles || !options.isEmpty || next != nil || couldGoOn
         // The card has the room of the keyboard.
@@ -476,7 +478,7 @@ private struct WriteBox: View {
                     if hasChips {
                         SetupChips(name: app.isSignedOut(next) ? "Sign in to \(name)" : name, options: options, setup: asks) { if let agent { AgentMark(kind: agent, side: 19) } }
                             // Room for Stop and Send from the start: they come and go, and the chips keep their place and what they say.
-                            .disabled(!link.isOn).padding(.leading, hasAdd ? 42 : 7).padding(.trailing, chat == nil ? 52 : 96)
+                            .disabled(!link.isOn).allowsHitTesting(taking == nil).padding(.leading, hasAdd ? 42 : 7).padding(.trailing, chat == nil ? 52 : 96)
                             .modifier(ComesLate(waits: isMine || setup == .who)).transition(.leavesAtOnce)
                     }
                 }
@@ -488,14 +490,13 @@ private struct WriteBox: View {
                         if !canStop || !isEmpty {
                             SendButton(isOn: !isEmpty && app.coming[box]?.isEmpty != false && chat.map(link.isTakingBack) != true && (next == nil || mayGoOn), height: hasChips ? 48 : tall) {
                                 if app.runsCommand(in: box, open: { asks.wrappedValue = $0 }) { return }
+                                // (As any other message: the keyboard stays.)
+                                let text = app.spelled(draft, in: box)
                                 if let chat, next != nil {
-                                    // A correction that iOS still has for the last word belongs to it.
-                                    Keyboard.putAway()
-                                    let text = app.spelled(draft, in: box)
                                     draft = ""
                                     app.goOn(from: chat, with: text)
                                 } else {
-                                    send(app.spelled(draft, in: box))
+                                    send(text)
                                     draft = ""
                                 }
                             }
@@ -528,7 +529,11 @@ private struct WriteBox: View {
         .onChange(of: app.writer) { if setup == .commands, !isMine, app.writer != nil || app.writes != nil { setup = nil } }
         .onDisappear { if isMine { app.writer = nil } }
         // Left in the field, iOS brings the keyboard back with this page, but over the bar: nothing makes room for it then.
-        .onChange(of: app.path) { (isWriting, setup) = (false, nil) }
+        .onChange(of: app.path) {
+            // (Another agent goes on with this one: the page is the same.)
+            if let chat, app.picksUp == chat, app.path.last == .chat(mac: link.id, project: RemoteWire.noProject, chat) { return setup = nil }
+            (isWriting, setup) = (false, nil)
+        }
         // A question opened over this page.
         .onChange(of: app.asking) { if app.asking != nil { (isWriting, setup) = (false, nil) } }
     }

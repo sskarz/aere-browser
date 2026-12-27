@@ -69,8 +69,8 @@ struct PickUpLine: View {
         // (What it was told comes once its Mac says so.)
         .animation(.fade, value: opens)
         .task {
-            // The page goes to it first, once the keyboard is down (`ChatView`).
-            if isNew, !isCalm { try? await Task.sleep(for: .milliseconds(400)) }
+            // The page goes to it first.
+            if isNew, !isCalm { try? await Task.sleep(for: .milliseconds(300)) }
             isDrawn = true
         }
     }
