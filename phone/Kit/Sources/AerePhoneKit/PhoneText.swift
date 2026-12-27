@@ -103,24 +103,13 @@ public enum PhoneText {
 
     /// The same among the steps of a chat, with how the person's permission for it stands: in the Mac's words, where it says them.
     public static func line(_ tool: RemoteTool) -> String {
-        if let line = tool.line.map({ RemoteNames.oneLine(visible($0)) }), !line.isEmpty { return line }
-        let ours = handsOn(tool), what = ours?.what ?? step(tool)
-        return (ours == nil ? "" : "Aere: ") + (tool.waitsForPermission ? "Waiting for you: \(what)" : tool.wasRefused && tool.plan == nil ? "Didn\u{2019}t run: \(what)" : what)
+        let ours = handedOn(tool)
+        // (It doesn't know every agent's name for its own tools.)
+        if let line = tool.line.map({ RemoteNames.oneLine(visible($0)) }), !line.isEmpty, ours == nil || line.hasPrefix(aere) { return line }
+        let what = ours?.what ?? step(tool)
+        return (ours == nil ? "" : aere) + (tool.waitsForPermission ? "Waiting for you: \(what)" : tool.wasRefused && tool.plan == nil ? "Didn\u{2019}t run: \(what)" : what)
     }
-
-    /// One of Aere's own tools that gives words to another agent. `key`: where in its input they are.
-    private static func handsOn(_ tool: RemoteTool) -> (what: String, key: String)? {
-        let title = tool.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        // (Claude Code's, Codex's and OpenCode's names for them. A command can have any title.)
-        guard tool.kind != "execute", let start = ["mcp__aere__", "aere.", "aere_"].first(where: title.hasPrefix) else { return nil }
-        return switch title.dropFirst(start.count) {
-        case "start_thread": ("start a thread", "task")
-        case "message_thread": ("message a thread", "text")
-        case "ask_coordinator": ("ask the coordinator something", "question")
-        case "report": ("report back to the coordinator", "text")
-        default: nil
-        }
-    }
+    private static let aere = "Aere: "
 
     /// What stands under an opened step's line.
     public struct Opened: Equatable, Sendable {
@@ -133,15 +122,75 @@ public enum PhoneText {
     }
 
     public static func opened(_ tool: RemoteTool) -> Opened {
-        let line = Self.line(tool), title = tool.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let ours = handsOn(tool) {
-            let input = (tool.detail?.data(using: .utf8)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
-            let words = (input?[ours.key] as? String).map { visible($0).trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+        let line = Self.line(tool)
+        if let words = handedOn(tool)?.words {
+            // The Mac's line goes on with how they begin, maybe after the agent's name.
+            let start = RemoteNames.oneLine(String(words.prefix { !$0.isNewline })).prefix(12), dot = " \u{00B7} "
+            var parts = line.components(separatedBy: dot)
+            if let at = parts.indices.dropFirst().first(where: { index in
+                let rest = parts[index...].joined(separator: dot)
+                return rest.hasPrefix(start) || rest.drop { $0 != ":" }.dropFirst(2).hasPrefix(start)
+            }) { parts = Array(parts[..<at]) }
             // What Aere answers is for the agent, unless it didn't work.
-            return Opened(line: words.isEmpty ? line : line.components(separatedBy: " \u{00B7} ")[0], handedOn: words.isEmpty ? nil : words, output: tool.isFailure ? output(tool) : nil)
+            return Opened(line: parts.joined(separator: dot), handedOn: words, output: tool.isFailure ? output(tool) : nil)
         }
-        let isSaid = title.isEmpty || line.localizedCaseInsensitiveContains(title) || tool.kind != "execute" && tool.line?.hasPrefix("Aere: ") == true
-        return Opened(line: line, call: isSaid ? nil : title, output: output(tool))
+        let call = visible(tool.title.trimmingCharacters(in: .whitespacesAndNewlines)), short = RemoteNames.oneLine(call)
+        // All of a command, or it stands there: the line can be the agent's own words for it.
+        let isSaid = call.isEmpty || line == short || line.hasSuffix(" " + short) || tool.kind != "execute" && tool.line?.hasPrefix(aere) == true && ownName(call) != nil
+        return Opened(line: line, call: isSaid ? nil : call, output: output(tool))
+    }
+
+    // MARK: What Aere's own tools hand to another agent
+
+    /// By the tool: what it does, and where in its input the words are.
+    private static let handsOn = ["start_thread": ("start a thread", "task"), "message_thread": ("message a thread", "text"),
+                                  "ask_coordinator": ("ask the coordinator something", "question"), "report": ("report back to the coordinator", "text")]
+
+    /// `words`: nil where they can't be read.
+    private static func handedOn(_ tool: RemoteTool) -> (what: String, words: String?)? {
+        var input = tool.detail ?? "", name = ownName(tool.title)
+        // A command can have any title. (Antigravity calls these "execute" too, with the server's name and the input inside.)
+        if tool.kind == "execute" || name == nil {
+            guard let whole = object(input), let server = whole["ServerName"] as? String, server == "aere" || server.hasPrefix("aere_") && server.dropFirst(5).allSatisfy(\.isHexDigit),
+                  let named = whole["ToolName"] as? String, [named, "mcp tool " + named].contains(tool.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) else { return nil }
+            name = named
+            input = whole["Arguments"] as? String ?? whole["Arguments"].flatMap { try? JSONSerialization.data(withJSONObject: $0, options: .fragmentsAllowed) }.map { String(decoding: $0, as: UTF8.self) } ?? ""
+        }
+        guard let name, let (what, key) = handsOn[name] else { return nil }
+        let words = (object(input).map { $0[key] as? String } ?? beginning(of: key, in: input)).map { visible($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+        return (what, words?.isEmpty == false ? words : nil)
+    }
+
+    /// "start_thread" of "mcp__aere__start_thread" (Claude Code), "aere.start_thread" (Codex), "aere_start_thread" (OpenCode), "aere: start_thread".
+    private static func ownName(_ title: String) -> String? {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard let start = ["mcp__aere__", "aere.", "aere/", "aere_", "aere: ", "aere:"].first(where: title.hasPrefix) else { return nil }
+        let name = title.dropFirst(start.count).prefix { $0.isLetter || $0 == "_" }
+        return name.isEmpty ? nil : String(name)
+    }
+
+    private static func object(_ text: String) -> [String: Any]? { text.data(using: .utf8).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any] }
+
+    /// Long input is cut, and then it is no JSON any more: the text of `key` as far as it goes.
+    private static func beginning(of key: String, in cut: String) -> String? {
+        // (A quote within a text has a stroke before it.)
+        guard let start = cut.range(of: "\"\(key)\"\\s*:\\s*\"", options: .regularExpression) else { return nil }
+        var text = "", rest = cut[start.upperBound...], isWhole = false
+        // The Mac's own words for the cut come after a real line break, which such a text can't have.
+        rest = rest.prefix { !$0.isNewline }
+        while let next = rest.popFirst() {
+            if next == "\"" { isWhole = true; break }
+            guard next == "\\" else { text.append(next); continue }
+            let count = rest.first == "u" ? 5 : 1
+            guard rest.count >= count else { break }
+            text += "\\" + rest.prefix(count)
+            rest = rest.dropFirst(count)
+        }
+        // (Half of a character that takes two.)
+        for dropped in [0, 6] {
+            if let read = "[\"\(text.dropLast(dropped))\"]".data(using: .utf8).flatMap({ try? JSONSerialization.jsonObject(with: $0) }) as? [String], let words = read.first { return words + (isWhole ? "" : "\u{2026}") }
+        }
+        return nil
     }
 
     /// What the agent did before that Mac's Aere was started again: only its words are left (`ProjectChatStore.savedStepsPrefix`).

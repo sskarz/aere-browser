@@ -88,9 +88,25 @@ enum RemoteOut {
     static func step(_ call: AgentChatToolCall) -> RemoteTool {
         var tool = Self.tool(call)
         // (A plan has words of its own there.)
-        if call.plan == nil { tool.line = AgentPanePermissionText.stepLine(call).map { "Aere: " + AgentAttentionCaption.singleLine($0, limit: 160) } ?? AgentPaneToolText.line(for: call) }
+        guard call.plan == nil else { return tool }
+        // While somebody looks at a chat, all of its steps go through here many times a second.
+        var hasher = Hasher()
+        for part in [call.title, call.kind, call.status.rawValue, call.permission?.rawValue, call.summary, call.detail, tool.words] { hasher.combine(part) }
+        hasher.combine(call.paths)
+        for change in call.diffs { hasher.combine(change.path) }
+        let key = hasher.finalize()
+        if let known = lines[key] {
+            tool.line = known
+        } else {
+            let line = AgentPanePermissionText.stepLine(call).map { "Aere: " + AgentAttentionCaption.singleLine($0, limit: 160) } ?? AgentPaneToolText.line(for: call)
+            if lines.count >= 20_000 { lines = [:] }
+            lines[key] = line
+            tool.line = line
+        }
         return tool
     }
+    /// By what they are made of.
+    private static var lines: [Int: String] = [:]
 
     static func tool(_ call: AgentChatToolCall) -> RemoteTool {
         var tool = RemoteTool(id: call.id, title: call.title, kind: call.kind, status: call.status.rawValue)

@@ -47,8 +47,8 @@ struct EntryView: View {
         case "activity": ActivityView(entry: entry, media: media)
         case "card":
             if let card = RemoteCard(entry) { CardView(card: card, words: entry.text, link: link, project: project, chat: chat) } else { NoticeView(text: entry.text) }
-        // As high as a line of steps: the space around it is the same.
-        case "notice" where PhoneText.savedSteps(entry) != nil: NoticeView(text: entry.text).frame(minHeight: 44)
+        // With the air a line of steps has: the space around it is the same.
+        case "notice" where PhoneText.savedSteps(entry) != nil: NoticeView(text: entry.text).padding(.vertical, 11)
         // A notice, and anything a newer Aere adds: its words.
         default: NoticeView(text: entry.text, isProblem: entry.isProblem ?? false, isUnder: isUnder)
         }
@@ -188,7 +188,7 @@ private struct StepView: View {
         let opened = PhoneText.opened(tool)
         VStack(alignment: .leading, spacing: 5) {
             Text(verbatim: opened.line).foregroundStyle(tool.isFailure ? Color.signal : .inkSoft)
-            if let words = opened.handedOn { Text(verbatim: words).foregroundStyle(Color.ink).lineLimit(12).textSelection(.enabled) }
+            if let words = opened.handedOn { Text(verbatim: words).foregroundStyle(Color.ink).textSelection(.enabled) }
             if let call = opened.call {
                 Text(verbatim: call).font(.system(.caption, design: .monospaced)).fontDesign(.monospaced).lineLimit(4).textSelection(.enabled)
             }

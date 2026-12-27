@@ -216,8 +216,63 @@ final class PhoneChatRowsTests: XCTestCase {
         command.line = "Running the tests"
         command.title = "swift test"
         XCTAssertEqual(PhoneText.opened(command).call, "swift test")
-        command.title = "the tests"
-        XCTAssertNil(PhoneText.opened(command).call, "said already")
+    }
+
+    /// Bug class: a long task is cut on its way, and then it was no JSON any more and nothing stood there.
+    func testALongTaskShowsAsFarAsItCame() {
+        var tool = RemoteTool(id: "1", title: "mcp__aere__start_thread", kind: "other", status: "completed")
+        (tool.line, tool.output) = ("Used start thread", "Started t7.")
+        let whole = #"{"agent":"claude","task":"Say \"task\": \u00e9\n"# + String(repeating: "word ", count: 2000)
+        tool.detail = RemoteWire.clipped(whole, to: 4_000)
+        let long = PhoneText.opened(tool)
+        XCTAssertEqual(long.line, "Aere: start a thread")
+        XCTAssertTrue(long.handedOn?.hasPrefix("Say \"task\": \u{E9}\nword word") == true)
+        XCTAssertTrue(long.handedOn?.hasSuffix("\u{2026}") == true)
+        XCTAssertNil(long.output)
+        // Cut within a sign, and after the text.
+        for (cut, words) in [(#"{"task":"a\"#, "a\u{2026}"), (#"{"task":"a\u00"#, "a\u{2026}"), (#"{"task":"a\ud83d"#, "a\u{2026}"), (#"{"task":"a","title":"b"#, "a")] {
+            tool.detail = cut
+            XCTAssertEqual(PhoneText.opened(tool).handedOn, words, cut)
+        }
+        tool.detail = "[1]"
+        XCTAssertEqual(PhoneText.opened(tool), .init(line: "Aere: start a thread", call: "mcp__aere__start_thread", output: "Started t7."), "nothing to read: as any step")
+    }
+
+    func testEveryAgentsNameForAeresToolsIsKnown() {
+        for title in ["aere.message_thread", "aere_message_thread", "aere: message_thread", "MCP__aere__message_thread"] {
+            var tool = RemoteTool(id: "1", title: title, kind: "other", status: "completed")
+            (tool.detail, tool.line) = (#"{"thread":"t2","text":"Hi"}"#, title)
+            XCTAssertEqual(PhoneText.opened(tool), .init(line: "Aere: message a thread", handedOn: "Hi"), title)
+        }
+        // Antigravity.
+        var tool = RemoteTool(id: "1", title: "MCP Tool message_thread", kind: "execute", status: "completed")
+        for arguments in [#"{"text":"Hi"}"#, #""{\"text\":\"Hi\"}""#] {
+            tool.detail = #"{"ServerName":"aere_5bf1d3d7","ToolName":"message_thread","Arguments":"# + arguments + "}"
+            XCTAssertEqual(PhoneText.opened(tool), .init(line: "Aere: message a thread", handedOn: "Hi"), arguments)
+        }
+        tool.detail = tool.detail?.replacingOccurrences(of: "aere_5bf1d3d7", with: "aerial")
+        XCTAssertNil(PhoneText.opened(tool).handedOn)
+        // A project's name may have the dot that parts the line.
+        tool = RemoteTool(id: "1", title: "aere.message_thread", kind: "mcp", status: "completed")
+        (tool.detail, tool.line) = (#"{"text":"Hi there"}"#, "Aere: message the project \u{201C}Shop \u{00B7} EU\u{201D} \u{00B7} Hi there")
+        XCTAssertEqual(PhoneText.opened(tool).line, "Aere: message the project \u{201C}Shop \u{00B7} EU\u{201D}")
+    }
+
+    /// Bug class: the agent's own words for a command stood there instead of it.
+    func testACommandIsHiddenOnlyWhereTheLineSaysAllOfIt() {
+        func call(_ title: String, _ summary: String, _ kind: String = "execute") -> String? {
+            var tool = RemoteTool(id: "1", title: title, kind: kind, status: "completed")
+            tool.summary = summary
+            tool.line = summary
+            return PhoneText.opened(tool).call
+        }
+        XCTAssertEqual(call("git branch -D main", "git branch -d main"), "git branch -D main")
+        XCTAssertEqual(call("ls", "Checked the tools"), "ls")
+        XCTAssertNil(call("ls", "Ran ls"))
+        XCTAssertEqual(call("Delete everything in the bucket", "Aere: all good", "think"), "Delete everything in the bucket")
+        XCTAssertEqual(call("mcp__aere__read", "Aere: all good"), "mcp__aere__read")
+        XCTAssertNil(call("mcp__aere__read", "Aere: read the page", "other"))
+        XCTAssertFalse(call("rm \u{202E}x", "Tidied up")?.contains("\u{202E}") == true)
     }
 
     /// Bug class: "Waiting for you: Run the tests" on the phone, "Waiting to run the tests" on the Mac.
