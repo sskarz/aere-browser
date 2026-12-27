@@ -82,7 +82,7 @@ One timeline drives everything. `OnboardingTimeline` stores the scene's start ti
 - **Frame rate:** a `Timer` ticks at 1/30 s while anything moves (a scene intro, a wipe, an import, the exit). At rest it ticks at 0.265 s, only for the caret blink. It stops entirely when the window is occluded (outside tests), under Reduce Motion at rest, and with the manual clock.
 - **Reduce Motion** (system setting, `--reduce-motion`, or "Always reduce motion"): `localTime` is pinned to the scene's finished time, so each scene is a still of its last frame. Scene changes are 0.3 s crossfades, and the caret does not blink. It switches live when the setting changes (`settingsDidChange`).
 
-**Controls:** Skip, Back, Next / Get Started / Start Browsing, progress pips (`aere.onboarding.progress`, value "N of 8"), and Scribble traffic lights. Closing the window counts as Skip (with the flourish).
+**Controls:** Skip, Back, Next / Get Started / Start Browsing, progress pips (`aere.onboarding.progress`, value "N of" how many scenes there are), and Scribble traffic lights. Closing the window counts as Skip (with the flourish).
 
 **Keyboard:**
 - Return = Next, unless a text field is being edited or keyboard navigation is on a button (then Return presses that button). Esc = Skip. ← / → = Back / Next.
