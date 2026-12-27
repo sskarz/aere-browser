@@ -197,6 +197,37 @@ final class CuePlayUnitTests: AereUnitTestCase {
         XCTAssertTrue((-100...200).contains(play.offset.x))
     }
 
+    func testUnderALowCeilingHeComesDownToo() {
+        for isThrown in [false, true] {
+            let play = cue()
+            play.field = { [edge] in CGRect(x: 0, y: edge - 40, width: 300, height: 100) }
+            play.down(at: CGPoint(x: 100, y: 150))
+            run(play, 0.6) { play.moved(to: CGPoint(x: 100, y: 150 - CGFloat($0) * 3)) }
+            run(play, 0.1) { play.moved(to: CGPoint(x: 100 + (isThrown ? CGFloat($0) * 26 : 0), y: 45)) }
+            play.up()
+            XCTAssertEqual(play.state, isThrown ? .flies : .sails)
+            rests(play)
+        }
+    }
+
+    func testBesideAShortEdgeHeBouncesOnceMoreAndLandsOnIt() {
+        for way in [CGFloat(-1), 1] {
+            let play = cue()
+            play.seat = { [edge, scale, up] in
+                .init(foot: CGPoint(x: 150, y: edge - up + CueArt.size.height * scale), edge: edge, sides: 90...210, scale: scale, up: up)
+            }
+            play.down(at: CGPoint(x: 150, y: 150))
+            run(play, 0.6) { play.moved(to: CGPoint(x: 150, y: 150 - CGFloat($0) * 3)) }
+            run(play, 0.1) { play.moved(to: CGPoint(x: 150 + way * CGFloat($0) * 26, y: 45 + CGFloat($0) * 8)) }
+            play.up()
+            var last = play.foot.x
+            run(play, 8) { _ in if play.isOut { last = play.foot.x } }
+            XCTAssertEqual(play.state, .sits)
+            XCTAssertTrue((100...200).contains(last), "down at \(last)")
+            rests(play)
+        }
+    }
+
     func testCaughtInTheAir() {
         let play = cue()
         play.down(at: CGPoint(x: 100, y: 150))

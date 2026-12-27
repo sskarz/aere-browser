@@ -88,12 +88,14 @@ final class CueStillsUnitTests: AereUnitTestCase {
     func testFaces() throws {
         var poses: [(CueFace, (CueBody) -> Void)] = CueFace.Eyes.allCases.map { (CueFace(eyes: $0), { _ in }) }
         poses += [(CueFace(tilt: 3, mark: .bang), { _ in }), (CueFace(eyes: .sad, tilt: -3, bend: 0.38, mark: .question), { _ in }),
-                  (CueFace(eyes: .happy, tilt: -4, isStamped: true), { _ in }), (CueFace(tilt: -5, thinks: true), { _ in }), (CueFace(tilt: -2, hasWords: true), { _ in }),
+                  (CueFace(eyes: .happy, tilt: -4, isStamped: true), { _ in }), (CueFace(tilt: -2, hasWords: true), { _ in }),
                   (CueFace(tilt: -2, hasWords: true, hears: true), { _ in }), (CueFace(eyes: .tired, tilt: -9, bend: 0.12, isDry: true), { _ in }),
                   (CueFace(eyes: .shut, tilt: -9, isPale: true), { _ in }), (CueFace(), { $0.set(.squash, to: 0.6) }), (CueFace(), { $0.set(.turn, to: 1.1) }),
-                  (CueFace(), { $0.set(.turn, to: .pi) }), (CueFace(eyes: .happy, tilt: 6), { $0.set(.ear, to: 1) }), (CueFace(tilt: 160), { $0.set(.bend, to: -0.5) })]
+                  (CueFace(), { $0.set(.turn, to: .pi) }), (CueFace(eyes: .happy, tilt: 6), { $0.set(.ear, to: 1) }), (CueFace(tilt: 160), { $0.set(.bend, to: -0.5) }),
+                  // (With room to his right for the cloud.)
+                  (CueFace(tilt: -5, thinks: true), { _ in })]
         let columns = 8, cell = NSSize(width: 130, height: 140)
-        try shoot("faces", NSSize(width: cell.width * CGFloat(columns), height: cell.height * CGFloat((poses.count + columns - 1) / columns)), scale: 2) { paper in
+        try shoot("faces", NSSize(width: cell.width * CGFloat(columns), height: cell.height * CGFloat((poses.count + columns - 1) / columns) + 30), scale: 2) { paper in
             for (index, pose) in poses.enumerated() {
                 let cue = CueStageView(castsShadow: true)
                 cue.frame = NSRect(x: cell.width * CGFloat(index % columns), y: cell.height * CGFloat(index / columns), width: cell.width, height: cell.height)

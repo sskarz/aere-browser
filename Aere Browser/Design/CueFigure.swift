@@ -203,8 +203,11 @@ final class CueFigure {
     /// Out from behind the edge, or back.
     private func move(isOut: Bool) {
         layers.stop()
-        Self.quietly { (isOut ? out : sized).addSublayer(layers.root) }
-        draw()
+        // (In one change: else he is big and at the side for a frame.)
+        Self.quietly {
+            (isOut ? out : sized).addSublayer(layers.root)
+            draw()
+        }
     }
 
     // MARK: His clock

@@ -25,8 +25,10 @@ final class HomeCue: NSObject, UIGestureRecognizerDelegate {
     private static let sleepsAfter: TimeInterval = 14
 
     let back = Stage(), front = Stage()
+    /// Over everything while he is out: the small drawing gets no touches from beyond its edges.
+    private let air = Stage()
     let play = CuePlay()
-    private let layers = CueLayers(), before = CueFrontLayers(), sized = CALayer(), out = CALayer()
+    private let layers = CueLayers(), before = CueFrontLayers(), opening = CALayer(), sized = CALayer(), out = CALayer()
     /// How much of him shows over the Mac.
     private var up = CueBody.Spring(-20, .hop)
     private var news: News?
@@ -51,17 +53,28 @@ final class HomeCue: NSObject, UIGestureRecognizerDelegate {
     private override init() {
         super.init()
         sized.addSublayer(layers.root)
-        back.layer.addSublayer(sized)
+        // (Ducked, he is taller than the Mac: nothing of him comes out under it.)
+        opening.masksToBounds = true
+        opening.frame = CGRect(x: -1000, y: -1000, width: 2132, height: 1090)
+        opening.bounds.origin = opening.frame.origin
+        opening.addSublayer(sized)
+        back.layer.addSublayer(opening)
         front.layer.addSublayer(out)
         front.layer.addSublayer(before.root)
         front.isUserInteractionEnabled = false
         back.takes = { [weak self] in self?.play.isOn($0) ?? false }
         back.onChange = { [weak self] in self?.appeared() }
-        let finger = UILongPressGestureRecognizer(target: self, action: #selector(touched))
-        finger.minimumPressDuration = 0
-        finger.allowableMovement = .greatestFiniteMagnitude
-        finger.delegate = self
-        back.addGestureRecognizer(finger)
+        air.takes = { [weak self] point in
+            guard let self else { return false }
+            return play.isOut && play.isOn(air.convert(point, to: back))
+        }
+        for view in [back, air] {
+            let finger = UILongPressGestureRecognizer(target: self, action: #selector(touched))
+            finger.minimumPressDuration = 0
+            finger.allowableMovement = .greatestFiniteMagnitude
+            finger.delegate = self
+            view.addGestureRecognizer(finger)
+        }
         back.registerForTraitChanges([UITraitUserInterfaceStyle.self, UITraitDisplayScale.self]) { [weak self] (_: Stage, _: UITraitCollection) in self?.color() }
         play.motion = { [weak self] in
             guard let self, back.window != nil, UIApplication.shared.applicationState != .background else { return .none }
@@ -77,7 +90,17 @@ final class HomeCue: NSObject, UIGestureRecognizerDelegate {
         play.onOut = { [weak self] isOut in
             guard let self else { return }
             layers.stop()
-            quietly { (isOut ? self.out : self.sized).addSublayer(self.layers.root) }
+            // (In one change: else he is big and at the side for a frame.)
+            quietly {
+                (isOut ? self.out : self.sized).addSublayer(self.layers.root)
+                self.draw()
+            }
+            if isOut, let window = back.window {
+                air.frame = window.bounds
+                window.addSubview(air)
+            } else {
+                air.removeFromSuperview()
+            }
         }
         play.onTouch = { [weak self] in self?.stir() }
         play.onBump = { [weak self] in self?.bump($0) }
@@ -88,15 +111,8 @@ final class HomeCue: NSObject, UIGestureRecognizerDelegate {
     var onBump: (CGFloat) -> Void = { _ in }
     private func bump(_ points: CGFloat) { if play.motion() == .full { onBump(points) } }
 
-    /// What of the page is on screen: he can fly there.
-    private var field: CGRect {
-        var above = back.superview
-        while let view = above {
-            if let scroll = view as? UIScrollView { return back.convert(scroll.bounds.inset(by: scroll.adjustedContentInset), from: scroll) }
-            above = view.superview
-        }
-        return back.bounds
-    }
+    /// The screen without its bars: he can fly there. (The page's own insets also hold what puts it in the middle.)
+    private var field: CGRect { back.window.map { back.convert($0.bounds.inset(by: $0.safeAreaInsets), from: $0) } ?? back.bounds }
 
     // MARK: Drawing
 
@@ -213,11 +229,13 @@ final class HomeCue: NSObject, UIGestureRecognizerDelegate {
         guard news != nil else { return }
         pose()
         if !saidHello, play.mood == .rests, play.motion() == .full {
-            saidHello = true
             up.set(up.target)
-            play.perform(.hello)
+            hello()
         }
     }
+
+    /// Once, to its end: news may come in the middle of it, and then he waves when there is nothing else.
+    private func hello() { play.perform(.hello) { [weak self] in self?.saidHello = true } }
 
     @objc private func cameBack() {
         guard back.window != nil else { return }
@@ -280,7 +298,9 @@ final class HomeCue: NSObject, UIGestureRecognizerDelegate {
         while (try? await Task.sleep(for: .seconds(.random(in: 2.4...5)))) != nil {
             guard play.motion() == .full, isStill else { continue }
             let quiet = Date().timeIntervalSince(lastStir)
-            if play.mood == .rests, quiet > Self.sleepsAfter {
+            if play.mood == .rests, !saidHello {
+                hello()
+            } else if play.mood == .rests, quiet > Self.sleepsAfter {
                 isAsleep = true
                 pose()
                 play.perform(.dozes)

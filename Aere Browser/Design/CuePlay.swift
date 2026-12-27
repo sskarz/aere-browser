@@ -101,7 +101,7 @@ final class CuePlay {
     private var speed = CGPoint.zero
     private var spin: CGFloat = 0
     private var sway: CGFloat = 0
-    private var isThrown = false
+    private var isThrown = false, hasBounced = false
 
     /// How far he sits from his place: along the edge, and down.
     private var slide = CueBody.Spring(0, .slide)
@@ -825,7 +825,7 @@ final class CuePlay {
         }
         let v = fingerSpeed(), fast = hypot(v.x, v.y) > 750
         speed = CGPoint(x: min(2300, max(-2300, v.x)), y: min(2300, max(-2300, v.y)))
-        (isThrown, sway) = (fast, 0)
+        (isThrown, hasBounced, sway) = (fast, false, 0)
         spin = fast ? min(900, max(-900, speed.x * 0.55)) : 0
         if place.y > seat.edge - 2, speed.y > -300 {
             // Let go under his edge: he jumps up behind it.
@@ -882,6 +882,11 @@ final class CuePlay {
 
     private func stepFlight(_ time: CGFloat, _ seat: Seat) {
         let k = seat.scale, field = field(), half = 44 * k, was = place.y
+        /// How far beside the edge he is.
+        var home: CGFloat {
+            let x = place.x - seat.foot.x
+            return range().map { min($0.upperBound, max($0.lowerBound, x)) - x } ?? 0
+        }
         if state == .flies {
             speed.y += Self.gravity * time
             body.set(.tilt, to: body[.tilt] + spin * time)
@@ -891,9 +896,10 @@ final class CuePlay {
                 body.show(.open)
             }
         } else {
-            // A sheet of paper: from side to side on its way down.
+            // A sheet of paper: from side to side on its way down, and to where there is an edge under him.
             sway += time * 5.2
-            speed.x += (cos(sway) * 210 - speed.x) * min(1, time * 4)
+            let swing = 230 * k * min(1, max(0.2, (seat.edge - place.y) / (110 * k)))
+            speed.x += (cos(sway) * swing + home * 5 - speed.x) * min(1, time * 5)
             speed.y += (150 + 70 * abs(sin(sway)) - speed.y) * min(1, time * 6)
             body.go(.tilt, to: (body[.tilt] / 360).rounded() * 360 + cos(sway) * 24, .swing)
             body.go(.bend, to: -cos(sway) * 0.5)
@@ -912,13 +918,23 @@ final class CuePlay {
                 fly(.tick(angle: way > 0 ? angle : .pi - angle, reach: 8 * k...30 * k), .red, from: CGPoint(x: wall - way * (half - 6), y: place.y - y * k))
             }
         }
-        if place.y < field.minY + 92 * k, speed.y < 0 {
-            place.y = field.minY + 92 * k
+        // (However low the ceiling is, he gets over his edge: under it he would hang there for good.)
+        let top = min(field.minY + 92 * k, seat.edge - 60 * k)
+        if place.y < top, speed.y < 0 {
+            place.y = top
             speed.y *= -0.4
             body.kick(.squash, -6)
         }
         guard speed.y > 0 else { return }
-        if was <= seat.edge, place.y >= seat.edge {
+        if was <= seat.edge, place.y >= seat.edge, abs(home) > 16 * k, !hasBounced {
+            // Beside it there is nothing to sit on: once more up, and over it.
+            hasBounced = true
+            state = .flies
+            place.y = seat.edge
+            let rise = (2 * Self.gravity * 100 * k).squareRoot()
+            speed = CGPoint(x: home * Self.gravity / (2 * rise), y: -rise)
+            body.kick(.squash, -8)
+        } else if was <= seat.edge, place.y >= seat.edge {
             sit(seat, speed: speed.y)
         } else if was > seat.edge {
             speed.y = -(2 * Self.gravity * (was - seat.edge + 40)).squareRoot()
