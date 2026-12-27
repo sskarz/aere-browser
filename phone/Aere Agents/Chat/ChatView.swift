@@ -330,7 +330,7 @@ struct ChatView: View {
             AskCard(title: ask.question?.text ?? PhoneText.step(ask.tool), line: "", asking: Asking(mac: link.id, project: project, chat: chat, place: "ask \(chat)"))
         } else if let what = PhoneText.waitsAtTheMac(there.state) {
             NeedNote(title: "Needs you on \(link.name)", line: what)
-        } else if let work = PhoneWork.of(there.state, entries: entries) {
+        } else if link.isCurrent, let work = PhoneWork.of(there.state, entries: entries) {
             // (Room for Cue, who looks over the box meanwhile.)
             WorkLine(work: work, began: link.began[there.id]?.at).padding(.bottom, 30)
         }
@@ -346,7 +346,7 @@ struct ChatView: View {
 
     /// From the last of the chat to a message on its way, beside the page's own space: once it is there, nothing jumps.
     private var spaceToMessage: Double {
-        guard let there, there.id == chat, there.state.ask == nil, link.waiting(in: there).isEmpty, PhoneText.waitsAtTheMac(there.state) == nil, PhoneWork.of(there.state, entries: entries) == nil else { return 0 }
+        guard let there, there.id == chat, there.state.ask == nil, link.waiting(in: there).isEmpty, PhoneText.waitsAtTheMac(there.state) == nil, !link.isCurrent || PhoneWork.of(there.state, entries: entries) == nil else { return 0 }
         let rows = standing(there)
         return rows.isEmpty ? 0 : PhoneChatRow.gapToMessage(below: rows) - 15
     }
@@ -496,7 +496,7 @@ private struct WriteBox: View {
         }
         let steps = state?.steps ?? []
         // (Where somebody writes, and under a card, there is no room for him.)
-        let cueComes = state?.status == "working" && state?.turnSeconds != nil && state?.ask == nil && !isOverKeyboard && setup == nil && height != .compact
+        let cueComes = link.isCurrent && state?.status == "working" && state?.turnSeconds != nil && state?.ask == nil && !isOverKeyboard && setup == nil && height != .compact
         VStack(alignment: .leading, spacing: 5) {
             // (The room over the keyboard is for what is said.)
             if !steps.isEmpty, !hasKeyboard { StepsChip(steps: steps, setup: asks).padding(.trailing, 60).transition(.leavesAtOnce) }

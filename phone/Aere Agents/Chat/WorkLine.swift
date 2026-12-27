@@ -15,16 +15,17 @@ struct WorkLine: View {
     let began: Date?
     @State private var phrase = Self.next(after: [])
     @State private var last: [String] = []
-    @ScaledMetric(relativeTo: .body) private var size = 17.0
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         switch work {
-        case .waits(let words): WorkingLine(text: words).font(.subheadline).soft().frame(minHeight: 34)
+        case .waits(let words): WorkingLine(text: words).font(.subheadline).soft().frame(minHeight: 44)
         case .turn(let what):
             HStack(spacing: 10) {
                 InkLine(color: .ink, line: 2.2).frame(width: 44, height: 16)
                     .overlay(alignment: .trailing) { Circle().fill(Color.signal).frame(width: 6, height: 6).offset(x: 3) }
-                Text(phrase).font(.custom("Noteworthy-Bold", fixedSize: size)).lineLimit(1).fixedSize().contentTransition(.opacity)
+                // (By hand the line is wider than the words: at the largest letters it would leave the page.)
+                if !textSize.isAccessibilitySize { Text(phrase).font(.custom("Noteworthy-Bold", size: 17, relativeTo: .body)).lineLimit(1).fixedSize().contentTransition(.opacity) }
                 TimelineView(.periodic(from: began ?? .now, by: 1)) { time in
                     let clock = PhoneWork.clock(time.date.timeIntervalSince(began ?? time.date))
                     ViewThatFits(in: .horizontal) {
@@ -35,9 +36,7 @@ struct WorkLine: View {
                 }
                 .font(.small.monospacedDigit()).soft()
             }
-            // (By hand the line is wider than the words: at the largest letters it would leave the page.)
-            .dynamicTypeSize(...DynamicTypeSize.accessibility1)
-            .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .animation(.easeInOut(duration: 0.35), value: phrase)
             .accessibilityElement()
             .accessibilityLabel(what.prefix(1).uppercased() + what.dropFirst())

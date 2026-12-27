@@ -28,10 +28,11 @@ struct BlocksView: View {
     private var blocks: some View {
         let blocks = PhoneBlock.read(text, isStreaming: isStreaming, showsAll: showsAll, findsMedia: media?.isShown == true)
         return VStack(alignment: .leading, spacing: 11) {
-            ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
+            ForEach(Array(blocks.enumerated()), id: \.offset) { index, block in
+                let grows = isStreaming && index == blocks.count - 1
                 if case .media(let names) = block, let media { MediaView(names: names, from: media) }
-                else if let acts { BlockView(block: block, showsAll: showsAll, isHeld: true).holds(acts) }
-                else { BlockView(block: block, showsAll: showsAll) }
+                else if let acts { BlockView(block: block, showsAll: showsAll, grows: grows, isHeld: true).holds(acts) }
+                else { BlockView(block: block, showsAll: showsAll, grows: grows) }
             }
         }
         .lineSpacing(4)
@@ -68,6 +69,8 @@ struct KnowsRefs: ViewModifier {
 private struct BlockView: View {
     let block: PhoneBlock
     let showsAll: Bool
+    /// It is still being written.
+    var grows = false
     var isHeld = false
     @Environment(\.refs) private var refs
 
@@ -102,7 +105,7 @@ private struct BlockView: View {
             Text(inline(text)).soft().padding(.leading, 12)
                 .overlay(alignment: .leading) { Rectangle().fill(Color.line).frame(width: 3) }
         case .code(let language, let text):
-            if showsAll { CodeView(text: text) } else { CodeView(text: text, language: language, wraps: false, isHeld: isHeld) }
+            if showsAll { CodeView(text: text) } else { CodeView(text: text, language: language, isColored: !grows || text.utf8.count < 4000, wraps: false, isHeld: isHeld) }
         case .table(let header, let rows) where showsAll:
             // Row by row, each cell behind its column's name: that has room on any screen.
             VStack(alignment: .leading, spacing: 10) {
@@ -142,6 +145,8 @@ struct CodeView: View {
     let text: String
     /// What it is written in stands above it, with a word that copies it, and it is colored. Nil: only the text.
     var language: String?
+    /// Not a long one that still grows: each new word would color all of it again (40 ms for 20 KB).
+    var isColored = true
     var wraps = true
     /// It is in something that has a menu of its own.
     var isHeld = false
@@ -164,7 +169,7 @@ struct CodeView: View {
                 if wraps {
                     Text(verbatim: text).frame(maxWidth: .infinity, alignment: .leading).padding(14)
                 } else {
-                    ScrollView(.horizontal, showsIndicators: false) { Text(language.map(colored) ?? AttributedString(text)).padding(.horizontal, 14).padding(.top, language == nil ? 14 : 0).padding(.bottom, 14) }
+                    ScrollView(.horizontal, showsIndicators: false) { Text((isColored ? language : nil).map(colored) ?? AttributedString(text)).padding(.horizontal, 14).padding(.top, language == nil ? 14 : 0).padding(.bottom, 14) }
                 }
             }
             .font(.code)

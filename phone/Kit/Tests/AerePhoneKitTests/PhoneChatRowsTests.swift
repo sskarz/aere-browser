@@ -88,7 +88,8 @@ final class PhoneChatRowsTests: XCTestCase {
         XCTAssertEqual(line.words(of: line.threads[0]), "Which\nsaw?")
         XCTAssertFalse(line.cutsWords)
         XCTAssertTrue(line.hasMore)
-        // A character that turns the text around is written out in the line.
+        // A character that turns the text around is written out in the line, in a name too.
+        XCTAssertEqual(PhoneNoteLine.Thread(id: nil, named: "t1 \u{00B7} a\u{202E}b\nc", words: "").shown, "a\u{27E8}U+202E\u{27E9}b c")
         XCTAssertEqual(read(rows([said(1, "a\u{202E}b", from: "thread t9")])), ["1 t9: a\u{27E8}U+202E\u{27E9}b"])
     }
 
@@ -103,6 +104,12 @@ final class PhoneChatRowsTests: XCTestCase {
         let chat = [said(0, "Do this", from: "the coordinator"), steps(1), said(2, "And that", from: "the coordinator"), steps(3), answer(4), said(5, "x", from: "thread t4"), said(6, "Hi", from: "the coordinator of \u{201C}Bakery\u{201D}")]
         XCTAssertEqual(read(rows(chat, inCoordinator: false)), ["0 Started by the coordinator", "1", "3", "4", "6"])
         XCTAssertEqual(read(rows(chat, inCoordinator: false, isWhole: false)), ["1", "3", "4", "6"], "earlier ones are on the Mac")
+        // What Aere said before it, and what it says where earlier messages are gone.
+        let notice = { RemoteEntry(id: 0, kind: "notice", text: $0) }, first = said(1, "Do this", from: "the coordinator")
+        XCTAssertEqual(read(rows([notice("It works in two folders."), first, answer(2)], inCoordinator: false)), ["0", "1 Started by the coordinator", "2"])
+        XCTAssertEqual(read(rows([notice("Earlier messages aren't kept: Aere keeps the last 400 of a project chat."), first, answer(2)], inCoordinator: false)), ["0", "2"])
+        XCTAssertEqual(read(rows([notice("\u{2026} Earlier lines"), first], inCoordinator: false)), ["0"])
+        XCTAssertEqual(read(rows([said(0, "Mine"), first], inCoordinator: false)), ["0"])
         XCTAssertEqual(read(rows([said(0, "Do", from: "the coordinator's plan")], inCoordinator: false)), ["0 Started from the coordinator\u{2019}s plan"])
         let own = rows([said(0, "Mine", from: PhoneChatRow.forwarded), RemoteEntry(id: 1, kind: "notice", text: "Stopped.")], inCoordinator: false)
         XCTAssertEqual(own.map(\.part), [.person, .small])
@@ -121,7 +128,7 @@ final class PhoneChatRowsTests: XCTestCase {
 
     func testTheSpaceBetweenRows() {
         let all = rows([said(0, "a"), said(1, "b"), answer(2), steps(3), answer(4), started(5, 1, "Paint"), report(6, 2, "Glue"), said(7, "c")])
-        XCTAssertEqual(all.map(\.gap), [0, 8, 28, 14, 2, 14, 0, 22])
+        XCTAssertEqual(all.map(\.gap), [0, 8, 28, 9, -3, 9, 0, 17])
         XCTAssertEqual(PhoneChatRow.gapToMessage(below: all), 8)
         XCTAssertEqual(PhoneChatRow.gapToMessage(below: []), 0)
     }
@@ -136,6 +143,10 @@ final class PhoneChatRowsTests: XCTestCase {
         XCTAssertEqual(what([steps(1, kind: "edit", running: true)]), .turn(what: "editing files"))
         XCTAssertEqual(what([steps(1, kind: "edit")]), .turn(what: "thinking"))
         XCTAssertEqual(what([answer(1)]), .turn(what: "writing"))
+        var own = steps(1, kind: "mcp", running: true)
+        own.activity?.tools[0].title = "mcp__aere__read"
+        XCTAssertEqual(what([own]), .turn(what: "using Aere"))
+        XCTAssertEqual(what([card(1, #""artifact":{"_0":{"state":"making","title":"Plan","version":1,"by":"","note":"","isFromThread":false}}"#)]), .turn(what: "making an artifact"))
         XCTAssertEqual(what([report(1, 1, "Paint"), update(2, "t1", "t2"), steps(3, running: true)]), .turn(what: "reading 2 reports"))
         XCTAssertEqual(what([update(2, "t1"), answer(3), steps(4, kind: "execute", running: true)]), .turn(what: "running a command"))
         state.turnSeconds = nil

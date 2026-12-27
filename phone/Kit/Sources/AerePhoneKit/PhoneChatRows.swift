@@ -34,6 +34,8 @@ public struct PhoneNoteLine: Equatable, Sendable {
         /// What it said, or was asked.
         public var words: String
         public var name: String { title.isEmpty ? label : title }
+        /// Its name as it is drawn: an agent may have written it.
+        public var shown: String { RemoteNames.oneLine(PhoneText.visible(name), limit: 120) }
 
         /// `named`: "t3 \u{00B7} Fix the CSS", as the cards have it.
         init(id: UUID?, named: String, words: String) {
@@ -90,7 +92,7 @@ public struct PhoneNoteLine: Equatable, Sendable {
 
     /// All of it, for who hears it.
     public var spoken: String {
-        let line = pieces().map { switch $0 { case .words(let words): words; case .thread(let thread): thread.name } }.joined()
+        let line = pieces().map { switch $0 { case .words(let words): words; case .thread(let thread): thread.shown } }.joined()
         return switch kind {
         case .forwarded: "Forwarded your message to " + line
         case .reported: line + " reported back"
@@ -243,11 +245,13 @@ public struct PhoneChatRow: Equatable, Sendable, Identifiable {
             for index in own { if let line = lines[index] { rows.append(PhoneChatRow(id: entries[index].id, kind: .note(line, steps: index == own.first ? steps : []))) } }
             if own.isEmpty { rows += steps.map { PhoneChatRow(id: $0.id, kind: .entry($0, isUnder: false)) } }
         }
+        // (A Mac can say something before the first message. Not where it says that earlier ones are gone.)
+        let first = entries.firstIndex { $0.kind == "user" }.flatMap { first in isWhole && !entries[..<first].contains(where: isCut) ? first : nil }
         for (index, entry) in entries.enumerated() {
             if entry.kind == "activity" || notes[index] != nil {
                 run.append(index)
             } else if !inCoordinator, isRelay(entry) {
-                if index == 0, isWhole { rows.append(PhoneChatRow(id: entry.id, kind: .startedBy(entry.from == "the coordinator's plan" ? "Started from the coordinator\u{2019}s plan" : "Started by the coordinator"))) }
+                if index == first { rows.append(PhoneChatRow(id: entry.id, kind: .startedBy(entry.from == "the coordinator's plan" ? "Started from the coordinator\u{2019}s plan" : "Started by the coordinator"))) }
             } else {
                 close()
                 let isUnder = entry.kind == "notice" && entry.isProblem != true && !isSavedSteps(entry) && rows.last?.part == .person
@@ -258,6 +262,9 @@ public struct PhoneChatRow: Equatable, Sendable, Identifiable {
         for index in rows.indices.dropFirst() { rows[index].gap = gap(from: rows[index - 1].part, to: rows[index].part) }
         return rows
     }
+
+    /// The Mac's words where it let go of earlier messages (`ProjectChatStore.trimmedNotice`, `AgentPaneChat.trimmedNotePrefix`).
+    private static func isCut(_ entry: RemoteEntry) -> Bool { entry.kind == "notice" && ["Earlier messages", "\u{2026} Earlier lines"].contains(where: entry.text.hasPrefix) }
 
     // MARK: The space between them
 
@@ -282,7 +289,7 @@ public struct PhoneChatRow: Equatable, Sendable, Identifiable {
 
     /// The Mac's (`AgentPaneStyle.gap`). A line there is only as high as its words, here also as a finger needs it: that much is taken off.
     static func gap(from above: Part, to part: Part) -> Double {
-        let air = 6.0
+        let air = 11.0
         switch (above, part) {
         case (.line, .line): return 0
         case (.person, .person), (.person, .small): return 8
@@ -326,7 +333,10 @@ public enum PhoneWork: Equatable, Sendable {
     private static func what(_ last: RemoteEntry?) -> String {
         guard let last else { return "thinking" }
         if last.kind == "agent" { return "writing" }
+        if case .artifact(let artifact)? = RemoteCard(last)?.kind, artifact.state == "making" { return "making an artifact" }
         guard let tool = last.activity?.tools.last(where: { $0.status == "inProgress" || $0.status == "pending" }) else { return "thinking" }
+        // (Its own name for it is "mcp__aere__read" or "aere.read": the page, the project, an artifact.)
+        if tool.title.hasPrefix("aere.") || tool.title.contains("mcp__aere") { return "using Aere" }
         return switch tool.kind {
         case "read": tool.title.lowercased().contains("page") ? "reading the page" : "reading files"
         case "edit": "editing files"

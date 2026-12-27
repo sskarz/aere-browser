@@ -294,7 +294,13 @@ final class HomeCue: NSObject, UIGestureRecognizerDelegate {
         case .works: CueLayers.Loop.read.restingLook ?? .zero
         default: CGPoint(x: 0, y: 0.2)
         }
-        up.target = place.onlyWorks ? (mood == .works ? 46 : Self.under) : switch mood { case .asks: 49; case .works: 39; case .isAway, .sleeps: 31; case .rests, .isStuck: 34 }
+        up.target = switch mood {
+        case .works: place.onlyWorks ? 46 : 39
+        case _ where place.onlyWorks: Self.under
+        case .asks: 49
+        case .isAway, .sleeps: 31
+        case .rests, .isStuck: 34
+        }
         wake()
     }
 

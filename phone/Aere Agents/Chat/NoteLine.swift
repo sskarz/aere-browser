@@ -26,7 +26,12 @@ struct NoteLine: View {
     @Environment(\.dynamicTypeSize) private var textSize
 
     private var count: Int { steps.reduce(0) { $0 + ($1.activity.map { $0.tools.count + max(0, $0.dropped) } ?? 0) } }
+    /// How long it thought, where that is all it did.
+    private var thought: String? { count == 0 ? steps.first.map(PhoneText.activity) : nil }
+    private var around: String? { count > 0 ? "\(count) \(count == 1 ? "step" : "steps")" : thought }
     private var opens: Bool { line.hasMore || count > 0 }
+    /// One of its threads waits for the person, maybe for something that only stands on the Mac.
+    private var needs: Bool { link.isCurrent && line.threads.contains { $0.id.flatMap(link.thread)?.group == "needsYou" } }
     /// The one thread it is about, where there is nothing more to it.
     private var only: UUID? { opens ? nil : line.threads.first.flatMap(place) }
     private var isThere: Bool { !isNew || isDrawn }
@@ -38,19 +43,20 @@ struct NoteLine: View {
                     mark
                     HStack(alignment: .firstTextBaseline, spacing: 7) {
                         words
-                        if count > 0 { Text("\u{00B7} \(count) \(count == 1 ? "step" : "steps")").lineLimit(1).fixedSize() }
+                        if let around { Text("\u{00B7} \(around)").lineLimit(1).fixedSize() }
+                        if needs { NeedDot().alignmentGuide(.firstTextBaseline) { $0[.bottom] }.transition(.scale.combined(with: .opacity)) }
                         if opens || only != nil { PenMark(.next, side: 12, weight: 2.8).rotationEffect(.degrees(isOpen ? 90 : 0)).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 } }
                     }
                     .offset(x: isThere || isCalm ? 0 : -6)
                     .opacity(isThere ? 1 : 0)
                     .animation(isCalm ? .fade : .easeOut(duration: 0.3).delay(0.3), value: isDrawn)
                 }
-                .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(.rect)
             }
             .buttonStyle(.pressRow)
             .allowsHitTesting(opens || only != nil)
-            .accessibilityLabel(line.spoken + (count == 0 ? "" : ", \(count) \(count == 1 ? "step" : "steps")"))
+            .accessibilityLabel(line.spoken + (around.map { ", " + $0 } ?? "") + (needs ? ", needs you" : ""))
             .accessibilityHint(only != nil ? "Opens the thread" : !opens ? "" : isOpen ? "Hides the rest" : "Shows the rest")
             .accessibilityIdentifier("note")
             if isOpen { rest.transition(.opacity) }
@@ -58,6 +64,7 @@ struct NoteLine: View {
         .font(.subheadline)
         .soft()
         .animation(.fade, value: line)
+        .animation(.fade, value: needs)
         .onAppear { isDrawn = true }
     }
 
@@ -100,7 +107,7 @@ struct NoteLine: View {
             switch piece {
             case .words(let words): all.append(AttributedString(words))
             case .thread(let thread):
-                var name = AttributedString(RemoteNames.oneLine(thread.name, limit: 120))
+                var name = AttributedString(thread.shown)
                 name.foregroundColor = Color.ink
                 name.inlinePresentationIntent = .stronglyEmphasized
                 all.append(name)
@@ -127,7 +134,7 @@ struct NoteLine: View {
         let words = line.words(of: thread)
         return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: thread.name).bold().foregroundStyle(Color.ink)
+                Text(verbatim: thread.shown).bold().foregroundStyle(Color.ink)
                 if !words.isEmpty { Text(verbatim: line.cutsWords ? Self.plain(words) : PhoneText.visible(words)).lineLimit(line.cutsWords ? 3 : nil) }
             }
             .multilineTextAlignment(.leading)
@@ -142,8 +149,9 @@ struct NoteLine: View {
     /// The beginning of a report without its marks for headings and bold words.
     private static func plain(_ text: String) -> String {
         let lines = text.prefix(1200).split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces).drop { "#>".contains($0) } }
-        let line = RemoteNames.oneLine(PhoneText.visible(lines.joined(separator: " ")), limit: 400)
-        return (try? AttributedString(markdown: line, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))).map { String($0.characters) } ?? line
+        let line = RemoteNames.oneLine(lines.joined(separator: " "), limit: 400)
+        // (Markdown can spell out a character that turns the text around.)
+        return PhoneText.visible((try? AttributedString(markdown: line, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))).map { String($0.characters) } ?? line)
     }
 
     // MARK: Its threads

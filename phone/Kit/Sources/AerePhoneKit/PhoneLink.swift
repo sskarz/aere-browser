@@ -502,10 +502,13 @@ public final class PhoneLink: Identifiable {
         old.mac.alertKey = nil
     }
 
-    /// What waits for the person there. Nothing while it can't be asked: it may have been answered at the Mac. Only the moment it takes
-    /// to connect again, after a look at another app, doesn't count.
+    /// What it last said still holds: that something works there, or waits. Only the moment it takes to connect again, after a look at
+    /// another app, doesn't count.
+    public var isCurrent: Bool { isFresh || (trouble == nil && mac.seen.map { Date().timeIntervalSince($0) < 600 } == true) }
+
+    /// What waits for the person there. Nothing while it can't be asked: it may have been answered at the Mac.
     public var needs: [PhoneNeed] {
-        guard isFresh || (trouble == nil && mac.seen.map { Date().timeIntervalSince($0) < 600 } == true) else { return [] }
+        guard isCurrent else { return [] }
         return projects.flatMap { project in
             project.chats.filter { $0.group == "needsYou" }.map { PhoneNeed(mac: id, project: project, thread: $0) }
         } + edited(mac.chats ?? []).filter { $0.group == "needsYou" }.map { PhoneNeed(mac: id, project: nil, thread: $0) }

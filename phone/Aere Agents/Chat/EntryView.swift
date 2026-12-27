@@ -75,8 +75,11 @@ struct Bubble: View {
         VStack(alignment: .leading, spacing: 6) {
             if !text.isEmpty { Text(verbatim: isOpen ? text : folded?.shown ?? text).lineSpacing(3) }
             if let folded {
-                Button(isOpen ? "Show less" : folded.hiddenLines > 0 ? "Show \(folded.hiddenLines) more \(folded.hiddenLines == 1 ? "line" : "lines")" : "Show all") { withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { isOpen.toggle() } }
-                    .buttonStyle(.press).font(.small).soft().frame(minHeight: 34)
+                Button { withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { isOpen.toggle() } } label: {
+                    Text(isOpen ? "Show less" : folded.hiddenLines > 0 ? "Show \(folded.hiddenLines) more \(folded.hiddenLines == 1 ? "line" : "lines")" : "Show all").frame(minHeight: 44).contentShape(.rect)
+                }
+                // (The bubble's own edge is room enough around the words.)
+                .buttonStyle(.press).font(.small).soft().padding(.vertical, -8)
             }
             if !note.isEmpty { Label(note, systemImage: "paperclip").font(.small).soft().lineLimit(2) }
         }
@@ -121,7 +124,7 @@ private struct ActivityView: View {
                     Text(PhoneText.activity(entry)).multilineTextAlignment(.leading).lineLimit(isOpen ? nil : 2).contentTransition(.opacity)
                 }
                 .foregroundStyle(isFailure ? Color.signal : .inkSoft)
-                .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(.rect)
             }
             .buttonStyle(.pressRow)
