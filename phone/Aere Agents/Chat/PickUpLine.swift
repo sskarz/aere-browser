@@ -68,7 +68,11 @@ struct PickUpLine: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         // (What it was told comes once its Mac says so.)
         .animation(.fade, value: opens)
-        .onAppear { isDrawn = true }
+        .task {
+            // The page goes to it first, once the keyboard is down (`ChatView`).
+            if isNew, !isCalm { try? await Task.sleep(for: .milliseconds(400)) }
+            isDrawn = true
+        }
     }
 
     private var rows: some View {

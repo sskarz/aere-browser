@@ -537,7 +537,7 @@ final class AppModel {
         (wentOn[new], picksUp) = (chat, new)
         Task {
             // Once, however often its page comes.
-            try? await Task.sleep(for: .seconds(1.5))
+            try? await Task.sleep(for: .seconds(2))
             if picksUp == new { picksUp = nil }
         }
         replace(old, with: .chat(mac: mac, project: RemoteWire.noProject, new))
