@@ -1048,6 +1048,12 @@ final class CommandBarController: NSObject {
         }
     }
 
+    /// Gone in this moment, with no fade: it lists tab titles.
+    func dismissAtOnce() {
+        dismiss()
+        blendRun?.finish()
+    }
+
     /// The fade-out ended (or was cut short): the panel really goes now.
     private func endDismissal() {
         isDismissing = false
