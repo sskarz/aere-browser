@@ -4,7 +4,7 @@
 
 ## For the person
 
-The project's **Context tab ▸ Instructions**, at the top: **Write instructions** opens a card with one box, up to 4,000 characters. Under it the card says what happens: agents get exactly these words, and Aere adds nothing to them. The first lines then show in the tab. A click or **Edit** opens the card again; **Delete Instructions** is in the right-click menu (with Undo).
+The project's **Context tab ▸ Instructions**, at the top, opens the project's settings, where they are one box, up to 4,000 characters, with **Save**. Agents get exactly these words, and Aere adds nothing to them. The first lines show in the tab. Closing the settings with something unsaved asks once; **Delete Instructions** is in the right-click menu (with Undo).
 
 A new chat starts with them as they are then. A chat that is already open may keep the old words: its agent has them in the conversation it saved. The card says so.
 

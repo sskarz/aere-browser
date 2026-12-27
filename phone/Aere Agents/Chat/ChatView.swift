@@ -114,6 +114,7 @@ struct ChatView: View {
                     .motion(value: signsIn)
                     .modifier(OnThePage())
                     .background { ScrollFinder { seen.scroll = $0 } }
+                    .putsKeyboardAway()
                     .background(alignment: .top) { Color.clear.frame(height: 1).id(Self.place).padding(.top, place.y).accessibilityHidden(true) }
                     .id(Self.all)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { old, new in
@@ -283,33 +284,6 @@ struct ChatView: View {
     }
 }
 
-/// Tells which scroll view it stands in.
-private struct ScrollFinder: UIViewRepresentable {
-    let found: (UIScrollView) -> Void
-
-    func makeUIView(context: Context) -> Finder {
-        let view = Finder()
-        view.found = found
-        view.isUserInteractionEnabled = false
-        return view
-    }
-
-    func updateUIView(_ view: Finder, context: Context) {}
-
-    final class Finder: UIView {
-        var found: ((UIScrollView) -> Void)?
-
-        override func didMoveToWindow() {
-            super.didMoveToWindow()
-            // (Not as it leaves: the page made anew has said its own by then.)
-            guard window != nil else { return }
-            var above = superview
-            while let view = above, !(view is UIScrollView) { above = view.superview }
-            if let scroll = above as? UIScrollView { found?(scroll) }
-        }
-    }
-}
-
 private struct OnThePage: ViewModifier {
     func body(content: Content) -> some View {
         // On a wide screen lines stay as long as they are good to read.
@@ -370,7 +344,7 @@ private struct OutgoingView: View {
                 let progress = link.progress(of: message.id)
                 HStack(spacing: 9) {
                     // Until all of it is there it can be had back.
-                    if isSlow, progress != nil { Button("Edit") { app.takeBack(message, on: link, edits: true) }.buttonStyle(.inkSmall).transition(.opacity) }
+                    if isSlow, progress != nil { Button("Edit") { edit() }.buttonStyle(.inkSmall).transition(.opacity) }
                     if let progress, progress > 0 { MediaWait(progress: progress, side: 15).accessibilityElement().accessibilityLabel("Sending").accessibilityValue(Text(progress, format: .percent.precision(.fractionLength(0)))) }
                     else { LoopMark(side: 15).accessibilityLabel("Sending") }
                 }
@@ -385,9 +359,15 @@ private struct OutgoingView: View {
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
+    private func edit() {
+        // The words are in the box again, to be written on.
+        KeyboardFinger.wrote = .now
+        app.takeBack(message, on: link, edits: true)
+    }
+
     @ViewBuilder private var buttons: some View {
         Button("Remove") { app.takeBack(message, on: link) }.buttonStyle(.inkSmall)
-        Button("Edit") { app.takeBack(message, on: link, edits: true) }.buttonStyle(.inkSmall)
+        Button("Edit") { edit() }.buttonStyle(.inkSmall)
         if !message.isTooLong { Button("Send Again") { link.sendAgain(message.id) }.buttonStyle(.inkSmall) }
     }
 }

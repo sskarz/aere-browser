@@ -195,7 +195,7 @@ extension AgentPaneE2ETests {
         // (Review 5) Close Project only while the project's page shows.
         let menu = try XCTUnwrap(controller.projectMenu(project.id))
         XCTAssertEqual(menu.items.filter { !$0.isSeparatorItem }.map(\.title),
-                       ["Open Project", "Start a New Coordinator Chat", "Change Icon…", "Folders…", "Mute Notifications", "Archive", "Rename…"]
+                       ["Open Project", "Start a New Coordinator Chat", "Project Settings…", "Change Icon…", "Folders…", "Mute Notifications", "Archive", "Rename…"]
                        + (controller.showsProjectPage ? ["Close Project"] : []) + ["Delete Project…"])
         await paneSnapshot(window, "agents-redesign-pr3-project-page-light")
         await paneSnapshot(window, "agents-redesign-pr3-project-page-dark")
@@ -218,14 +218,16 @@ extension AgentPaneE2ETests {
         picker.view.pick(color: .plum)
         XCTAssertEqual(AereProjects.project(project.id)?.icon, .stamp(.moon, .plum))
 
-        // Folders…: the Context tab, where folders are added.
+        // Folders…: the project's settings, where folders are added.
         menu.performActionForItem(at: menu.index(of: try XCTUnwrap(menu.item(withIdentifier: "aere.menu.project.folders"))))
-        XCTAssertEqual(controller.projectDesk.threadsPanel.tab, .context)
+        let settings = try XCTUnwrap(controller.projectSettingsCard)
+        XCTAssertEqual(settings.section, .folders)
         BrowserWindowController.testPickedFolders = { [other] }
         addTeardownBlock { MainActor.assumeIsolated { BrowserWindowController.testPickedFolders = nil } }
-        controller.projectDesk.threadsPanel.context.addFolderButton.performClick(nil)
+        settings.addFolderButton.performClick(nil)
         _ = await waitUntil(timeout: 5) { AereProjects.project(project.id)?.folders.count == 2 }
         XCTAssertEqual(AereProjects.project(project.id)?.folders.count, 2)
+        controller.dismissOverlay()
 
         // Archive: the page stays, readable, with "Archived · Unarchive"; it leaves the list; Archived brings it back.
         let again = try XCTUnwrap(controller.projectMenu(project.id))

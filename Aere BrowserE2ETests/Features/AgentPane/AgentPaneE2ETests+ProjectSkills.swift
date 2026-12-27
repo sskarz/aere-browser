@@ -5,7 +5,7 @@ import Foundation
 import XCTest
 
 /// (Project skills, 2026-12-22) A project's own skills: its chats are given a read-only copy and no other chat is, and the
-/// person adds, opens, turns off and removes them in the Context tab.
+/// person adds, opens, turns off and removes them in the project's settings.
 extension AgentPaneE2ETests {
     private func skillsProject(_ name: String) throws -> (BrowserWindowController, NSWindow, Space, URL) {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent("skills-\(UUID().uuidString)", isDirectory: true)
@@ -98,7 +98,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(rig.launcher.kits.allSatisfy { $0 == ProjectChatKit() }, true)
     }
 
-    func testThePersonAddsOpensTurnsOffAndRemovesASkillInTheContextTab() async throws {
+    func testThePersonAddsOpensTurnsOffAndRemovesASkillInTheProjectsSettings() async throws {
         _ = paneRig()
         let (controller, window, space, base) = try skillsProject("Community skills")
         ItemUndo.seconds = 60
@@ -106,26 +106,23 @@ extension AgentPaneE2ETests {
         frame.size.width = 1_440
         window.setFrame(frame, display: true)
         _ = try await paneCoordinator(controller, space.id)
-        controller.showProjectContext()
-        controller.refreshProjectDesk()
-        window.layoutIfNeeded()
-        let context = controller.projectDesk.threadsPanel.context
-        XCTAssertEqual(context.noSkillsLine, "No skills yet.")
+        let context = showProjectSettings(controller, window, at: .kit)
+        XCTAssertEqual(context.card?.noKitLine, "No tools or skills yet.")
 
         // + Add: a folder that isn't a skill says so; one that is gets a row.
         let bare = try makeSkill("bare", in: base, description: nil), good = try makeSkill("release-post", in: base)
         BrowserWindowController.testPickedSkills = { [bare] }
-        press("aere.context.skills.add", in: window)
+        press("aere.context.tools.add", in: window)
         press("aere.market.ownSkill", in: window)
         let refused = await waitUntil { controller.rootView.pageNotice.message?.hasPrefix("Its SKILL.md needs a name and a description") == true }
         XCTAssertTrue(refused, controller.rootView.pageNotice.message ?? "no notice")
         XCTAssertTrue(context.skillRows.isEmpty)
         BrowserWindowController.testPickedSkills = { [good] }
-        press("aere.context.skills.add", in: window)
+        press("aere.context.tools.add", in: window)
         press("aere.market.ownSkill", in: window)
         let added = await waitUntil { context.skillRows.count == 1 }
         XCTAssertTrue(added)
-        XCTAssertNil(context.noSkillsLine)
+        XCTAssertNil(context.card?.noKitLine)
         XCTAssertEqual(context.skillRows[0].line, "Writes a beta announcement in our usual format")
         XCTAssertEqual(context.skillRows[0].detail, "This project only")
         window.layoutIfNeeded()
@@ -162,7 +159,7 @@ extension AgentPaneE2ETests {
         // One that an agent also has among its own: adding it here doesn't take it out there, and the row says so.
         let own = try makeSkill("everywhere", in: AgentToolsServices.home.appendingPathComponent(".claude/skills", isDirectory: true))
         BrowserWindowController.testPickedSkills = { [own] }
-        press("aere.context.skills.add", in: window)
+        press("aere.context.tools.add", in: window)
         press("aere.market.ownSkill", in: window)
         let both = await waitUntil { context.skillRows.count == 2 }
         XCTAssertTrue(both)

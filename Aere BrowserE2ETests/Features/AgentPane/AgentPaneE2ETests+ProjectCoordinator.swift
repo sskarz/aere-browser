@@ -642,16 +642,14 @@ extension AgentPaneE2ETests {
         XCTAssertNil(thread.pendingPermission)
         XCTAssertTrue(thread.entries.contains { if case .notice(let text, _) = $0.kind { text.hasPrefix("Allowed without asking") } else { false } })
         XCTAssertNil(ProjectCoordinator.standingAnswer(for: request, in: coordinator), "the coordinator's own questions are always asked")
-        // (Agent experience PR A) What threads may do without asking is listed in the Context tab, each with its ×.
+        // (Agent experience PR A) What threads may do without asking is listed in the project's settings, each with its ×.
         XCTAssertNil(try XCTUnwrap(controller.projectMenu(space.id)).item(withIdentifier: "aere.menu.project.allowed"), "not in the menu")
-        controller.showProjectContext()
-        controller.refreshProjectDesk()
-        let context = controller.projectDesk.threadsPanel.context
+        let context = showProjectSettings(controller, window, at: .allowed)
         let allowedRow = try XCTUnwrap(context.allowedRows.first)
         XCTAssertTrue(allowedRow.rule.name.hasPrefix("Run `ls -la` in "), allowedRow.rule.name)
         XCTAssertEqual(allowedRow.revokeButton.identifier?.rawValue, "aere.context.allowed.\(savedRule).revoke")
         allowedRow.revokeButton.performClick(nil)
-        controller.projectDesk.threadsPanel.select(.threads)
+        controller.dismissOverlay()
         XCTAssertTrue(ProjectCoordinator.allowedKinds(in: space.id).isEmpty, "taken back")
         XCTAssertTrue(thread.send("[ask] fifth try", context: [], contextNames: nil))
         _ = await waitUntil(timeout: 5) { thread.pendingPermission != nil }

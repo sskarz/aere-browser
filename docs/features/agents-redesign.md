@@ -365,7 +365,7 @@ Every Space has the Tabs | Agents switch (⌘J flips it). The Agents side lists:
 - CHATS: chats outside projects (open ones, then recent ones), with the agent's logo, title and how long ago.
 
 Clicking a project opens its page: the chat box (placeholder "…for <project>"; its folders are set in
-the Context tab, not in the chat box). Clicking the open project again stays on its coordinator (2026-12-16: it used
+the project's settings, not in the chat box). Clicking the open project again stays on its coordinator (2026-12-16: it used
 to go back to plain chats). The project a Space has open is remembered per Space (`aere.projects.openIn`).
 
 The two sides (`ProjectSides.swift`, `BrowserWindowController+ProjectSides.swift`; built 2026-12-13 for project Spaces so that
@@ -565,7 +565,7 @@ Cards are entries that the person sees; none of them is sent to the agent.
     rule answered.
     The coordinator's own questions are always asked.
   - These standing answers are listed, and can be taken back, under the project menu's "Things threads may do
-    without asking…" (`aere.menu.project.allowed`); since Agent experience PR A, in the page's Context tab
+    without asking…" (`aere.menu.project.allowed`); since 2026-12-26 in the project's settings
     (`aere.context.allowed`).
 - **Plan**: from `propose_threads`. One row per proposed thread, each with Start, plus Start all. Nothing starts until
   the person presses one. A started row shows its thread label.

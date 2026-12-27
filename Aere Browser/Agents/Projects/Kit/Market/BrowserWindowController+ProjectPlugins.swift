@@ -13,7 +13,6 @@ import Foundation
 /// A plugin of the project, in the Context tab.
 final class ProjectPluginRowView: ProjectKitItemView {
     private(set) var item: ProjectContextView.PluginItem
-    var onSwitch: ((Bool) -> Void)?
     var onCheck: (() -> Void)?
     var onUpdate: (() -> Void)?
     var onSignOut: (() -> Void)?
@@ -28,7 +27,8 @@ final class ProjectPluginRowView: ProjectKitItemView {
 
     func apply(_ item: ProjectContextView.PluginItem) {
         self.item = item
-        show(.init(name: item.name, line: item.line, detail: item.detail, isOn: item.isOn, hasProblem: item.hasProblem, glyph: .puzzle,
+        show(.init(name: item.name, line: item.line, detail: item.detail, isOn: item.isOn, hasProblem: item.hasProblem,
+                   picture: .plugin(name: item.name, logo: item.logo),
                    action: item.signIn.action))
     }
 
@@ -52,6 +52,7 @@ extension ProjectContextView {
         var name: String
         var line: String
         var detail: String
+        var logo: String?
         var isOn = true
         var hasProblem = false
         var hasTools = false
@@ -68,6 +69,7 @@ extension ProjectContextView {
             id = plugin.id
             name = plugin.name
             isOn = plugin.isOn
+            logo = plugin.logo
             hasTools = !tools.isEmpty
             line = words.line
             detail = words.detail
@@ -77,8 +79,8 @@ extension ProjectContextView {
 }
 
 extension BrowserWindowController {
-    func wireProjectPlugins(_ context: ProjectContextView) {
-        context.onAddPlugin = { [weak self] in self?.showProjectMarket() }
+    func wireProjectPlugins(_ context: ProjectContextActions) {
+        context.onOpenMarket = { [weak self] in self?.showProjectMarket() }
         context.onOpenPlugin = { [weak self] id in self?.openProjectPlugin(id) }
         context.onUpdatePlugin = { [weak self] id in self?.openProjectPlugin(id) }
         context.onCheckPlugin = { [weak self] id in self?.checkProjectPlugin(id) }
@@ -90,11 +92,12 @@ extension BrowserWindowController {
         context.onRemovePlugin = { [weak self] id in self?.removeProjectPlugin(id) }
     }
 
-    /// "+ Add" in the Context tab. `place`: where the person was in it, coming back from a plugin.
+    /// "Marketplace" in the Context tab and in the project's settings. `place`: where the person was in it, coming back from a plugin.
     func showProjectMarket(at place: ProjectMarketCard.Place = .init()) {
         guard let project = openProject, !project.isArchived else { return }
         let id = project.id, market = ProjectMarketplace.shared
         let card = ProjectMarketCard(project: project.name, market: market, place: place) { listing in ProjectPlugins.plugin(of: listing, in: id) != nil }
+        card.popUpMenu = { [weak self] menu, view in self?.popUpProjectMenu(menu, from: view) }
         card.onOwnTool = { [weak self] in self?.addProjectTool() }
         card.onOwnSkill = { [weak self] in
             self?.dismissOverlay()
@@ -107,7 +110,8 @@ extension BrowserWindowController {
         presentCard(card, .centered)
         market.watch(card) { [weak self, weak card] in
             card?.refresh()
-            // (A row may say "update available" now.)
+            // (A row may say "update available" now, or have its picture.)
+            ProjectPlugins.keepLogos(in: id)
             self?.refreshProjectDesk()
         }
         // (Tests give it their own lists.)
@@ -122,7 +126,7 @@ extension BrowserWindowController {
 
     /// A card made of what the project knows of it.
     private static func listing(of plugin: ProjectPlugin) -> ProjectPluginListing {
-        .init(id: plugin.listing, name: plugin.name, summary: plugin.summary,
+        .init(id: plugin.listing, name: plugin.name, summary: plugin.summary, logo: plugin.logo,
               offers: [.init(market: plugin.market, source: plugin.source, version: plugin.offered)])
     }
 
@@ -134,7 +138,7 @@ extension BrowserWindowController {
         let update = plugin.flatMap { ProjectMarketplace.shared.update(for: $0) }
         guard let offer = update ?? listing.offers.first(where: { $0.market == plugin?.market ?? picked }) ?? listing.offers.first else { return }
         let saved = Set(plugin.map { ProjectPlugins.tools(of: $0.id, in: project).flatMap(\.keyNames) } ?? [])
-        let card = ProjectPluginCard(listing: listing, purpose: plugin == nil ? .add : update != nil ? .update : .added, known: plugin?.contents,
+        let card = ProjectPluginCard(listing: listing.showing(offer), purpose: plugin == nil ? .add : update != nil ? .update : .added, known: plugin?.contents,
                                      savedKeys: saved, backTitle: back == nil ? "Close" : "Back")
         // What was fetched, until it is added or the card goes.
         var fetched: ProjectPluginDownload?
@@ -176,6 +180,7 @@ extension BrowserWindowController {
             if card?.state != .saving { fetched?.erase() }
         }
         card.onOpenPage = { [weak self] url in
+            self?.projectSettingsReturn = nil
             self?.dismissOverlay()
             self?.openTab(url: url)
         }
