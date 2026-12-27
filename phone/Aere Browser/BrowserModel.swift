@@ -237,6 +237,9 @@ final class BrowserModel {
         NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.onScreen.forEach { self?.pages[$0]?.watchFinding() } }
         }
+        NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { if let self { Task { self.endWriting() } } }
+        }
         NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.rest(but: 1) }
         }
@@ -491,7 +494,12 @@ final class BrowserModel {
         unread = scene.windows.filter { $0 !== window && !$0.accessibilityElementsHidden }
         for window in unread { window.accessibilityElementsHidden = true }
         // The keyboard lies over every window: it would write on in the page, and offer its last words.
-        if isPrivateLocked { scene.windows.forEach { $0.endEditing(true) } }
+        endWriting()
+    }
+
+    /// (Also when a page's box or a late field asks for the keyboard under the lock.)
+    private func endWriting() {
+        if isPrivateLocked { cover?.windowScene?.windows.forEach { $0.endEditing(true) } }
     }
 
     func uncoverPrivate() {

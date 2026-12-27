@@ -38,7 +38,7 @@ struct SearchFace: View {
             answers.frame(height: max(0, min(rowsHeight, most - fieldHeight)))
             field.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fieldHeight = $0 }
         }
-        .onAppear { isWriting = model.cover == nil }
+        .onAppear { isWriting = !(model.isPrivateLocked && model.showsPrivate) }
         .onChange(of: model.isPrivateLocked) { _, isLocked in if !isLocked { isWriting = true } }
         .onChange(of: rowsHeight + fieldHeight, initial: true) { stage.searchHeight = rowsHeight + fieldHeight }
         .task(id: Asked(text: written, site: site?.id)) { await look() }
