@@ -6984,7 +6984,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Area:** Agent pane, Aere Agents
 - **Symptom:** A coordinator started three threads: three lines read "Thinking" with a turning ring, each thread's card had a wave, and "Working" moved below them.
 - **Root Cause:** A row of steps stopped only when answer text came or the turn ended. A card or a note below it left it running.
-- **Files / Symbols:** `AgentPaneChat.appendEntry`, `updateEarlierTool`, `HostChat.append`, `PhoneText.shown`, `CardView.state`.
+- **Files / Symbols:** `AgentPaneChat.appendEntry`, `updateEarlierTool`, `HostChat.append`, `settleRows`, `PhoneText.shown`, `CardView.state`.
 - **Fix / Mitigation:** A row with something below it stops once none of its steps runs, on the Mac and the Linux host, and in the iPhone app for Macs with an older Aere. A thread's card in a chat no longer moves; the lists show who works.
-- **Verification:** `testOnlyTheNewestStepListRuns`, `testOnlyTheNewestStepsTurn`.
+- **Verification:** `testOnlyTheNewestStepListRuns`, `testOnlyTheNewestStepsTurn`, `testStepsAboveACardRunOnlyAsLongAsTheyDo`.
 - **Lesson:** Count what moves at once on a screen in a long turn, not in a chat with one step.

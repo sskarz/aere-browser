@@ -243,6 +243,11 @@ final class PhoneAskTests: XCTestCase {
         XCTAssertEqual(shown.compactMap { $0.activity?.isRunning }, [false, true, false, true], "a step that still runs, and the newest")
         XCTAssertEqual(PhoneText.activity(shown[0]), "1 step")
         XCTAssertEqual(PhoneText.shown([steps(1, "completed"), card]).first?.activity?.isRunning, false)
+        XCTAssertEqual(PhoneText.shown([steps(1, "inProgress"), card, steps(2, "inProgress")], isOver: true).compactMap { $0.activity?.isRunning }, [false, false])
+        var state = RemoteChatState(title: "t", agent: "a", agentName: "A", status: "failed", line: "")
+        XCTAssertTrue(PhoneText.isOver(state))
+        state.status = "needsYou"
+        XCTAssertFalse(PhoneText.isOver(state))
     }
 
     func testWhatTheChatSaysWhenThereIsNoQuestion() {

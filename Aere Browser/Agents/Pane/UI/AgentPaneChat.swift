@@ -2016,6 +2016,12 @@ final class AgentPaneChat {
             nextEntryID += 1
         }
         let wasLast = step.entry == entries.count - 1
+        // (The step that was taken out may have been the last that ran.)
+        for index in rows.indices where !wasLast || index < rows.count - 1 {
+            guard case .activity(var activity) = rows[index].kind, activity.isRunning, !activity.hasOpenStep else { continue }
+            activity.stop()
+            rows[index].kind = .activity(activity)
+        }
         entries.replaceSubrange(step.entry...step.entry, with: rows)
         if wasLast, !rows.isEmpty {
             for index in step.entry..<entries.count { markDirty(index) }

@@ -233,7 +233,8 @@ final class HostChat {
     private func endTurn(_ outcome: String) {
         guard !center.isClosing else { return }
         record.isInTurn = nil
-        closeRunningRow(failed: outcome != "Finished")
+        endReply()
+        settleRows(failed: outcome != "Finished")
         dropAsks()
         turnStartedAt = nil
         idleSince = Date()
@@ -485,6 +486,8 @@ final class HostChat {
         for index in record.entries.indices.reversed().prefix(60) {
             guard let at = record.entries[index].activity?.tools.lastIndex(where: { $0.id == call.id }) else { continue }
             Self.merge(call, into: &record.entries[index].activity!.tools[at])
+            // (Its last step ended, and something else stands below it.)
+            if index < record.entries.count - 1, let row = record.entries[index].activity, row.isRunning, !Self.hasOpenStep(row) { close(index) }
             return
         }
         activity { row in
@@ -528,19 +531,33 @@ final class HostChat {
         for index in record.entries.indices.suffix(3) where record.entries[index].isStreaming == true { record.entries[index].isStreaming = nil }
     }
 
-    private func closeRunningRow(failed: Bool = false) {
+    private func closeRunningRow() {
         guard let last = record.entries.indices.last, record.entries[last].activity?.isRunning == true else {
-            if turnStartedAt == nil || failed { endReply() }
+            if turnStartedAt == nil { endReply() }
             return
         }
-        var row = record.entries[last].activity!
+        close(last)
+    }
+
+    private func close(_ index: Int) {
+        guard var row = record.entries[index].activity else { return }
         endThought(&row)
         row.isRunning = false
-        if failed {
-            for index in row.tools.indices where ["pending", "inProgress"].contains(row.tools[index].status) { row.tools[index].status = AgentChatToolStatus.failed.rawValue }
+        record.entries[index].activity = row
+        record.entries[index].text = Self.summary(row)
+    }
+
+    private static func isOpen(_ tool: RemoteTool) -> Bool { ["pending", "inProgress"].contains(tool.status) }
+    private static func hasOpenStep(_ row: RemoteActivity) -> Bool { row.tools.contains(where: isOpen) }
+
+    /// The turn is over: no row of steps runs any more, and a step that never said it ended did, as the turn did.
+    private func settleRows(failed: Bool) {
+        for index in record.entries.indices {
+            guard var row = record.entries[index].activity, row.isRunning || Self.hasOpenStep(row) else { continue }
+            for tool in row.tools.indices where Self.isOpen(row.tools[tool]) { row.tools[tool].status = (failed ? AgentChatToolStatus.failed : .completed).rawValue }
+            record.entries[index].activity = row
+            close(index)
         }
-        record.entries[last].activity = row
-        record.entries[last].text = Self.summary(row)
     }
 
     /// "3 steps · thought 4 s": for an app that doesn't draw the row itself.
@@ -555,8 +572,8 @@ final class HostChat {
     func append(_ entry: RemoteEntry) {
         var entry = entry
         if entry.kind != "agent" { endReply() }
-        // Only the newest row runs: a note or a card below it would leave it running for good.
-        if record.entries.last?.activity?.isRunning == true { closeRunningRow() }
+        // The steps above are over, unless one of them still runs.
+        if let row = record.entries.last?.activity, row.isRunning, !Self.hasOpenStep(row) { closeRunningRow() }
         entry.id = record.nextEntry
         record.nextEntry += 1
         record.entries.append(entry)
@@ -758,7 +775,7 @@ final class HostChat {
     }
     /// After a restart: nothing runs, and what was on its way didn't arrive.
     func settleAfterRestart() {
-        closeRunningRow(failed: true)
+        settleRows(failed: true)
         endReply()
         for index in record.entries.indices {
             guard let card = record.entries[index].card, card.contains("\"requestID\""), !card.contains("\"answer\"") else { continue }

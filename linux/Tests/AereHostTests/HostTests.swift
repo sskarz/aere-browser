@@ -236,6 +236,19 @@ final class HostTests: XCTestCase {
         XCTAssertTrue(mac.until { mac.texts(chat).last?.hasSuffix("alive") == true && mac.isIdle(chat) })
     }
 
+    /// Bug class: only the newest row of steps was stopped, so one with a card below it ran for ever.
+    func testStepsAboveACardRunOnlyAsLongAsTheyDo() throws {
+        machine = try Machine()
+        let mac = try allowedMac()
+        let (_, chat) = try start(mac, "steps", git: true)
+        func rows() -> [RemoteActivity] { mac.chats[chat]?.entries.compactMap(\.activity) ?? [] }
+        XCTAssertTrue(mac.until { rows().count == 3 }, "\(rows())")
+        XCTAssertEqual(rows().map(\.isRunning), [false, true, true], "over, one that runs, the newest")
+        XCTAssertNil(mac.press { .stop(id: $0, chat: chat) })
+        XCTAssertTrue(mac.until { rows().map(\.isRunning) == [false, false, false] }, "\(rows())")
+        XCTAssertEqual(rows().map { $0.tools.map(\.status) }, [["completed"], ["failed"], ["failed"]])
+    }
+
     func testAPlanIsApprovedWhereAllOfItIs() throws {
         machine = try Machine()
         let mac = try allowedMac()

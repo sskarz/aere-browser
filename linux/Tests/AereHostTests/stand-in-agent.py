@@ -101,6 +101,16 @@ def prompt(id, params):
         update(session, {"sessionUpdate": "plan", "entries": [{"content": "Look", "priority": "high", "status": "completed"}, {"content": "Wait", "priority": "high", "status": "in_progress"}]})
         stopped.wait()
         reason = "cancelled"
+    elif word == "steps":
+        for step, status in enumerate(("completed", "in_progress", "in_progress")):
+            if step:
+                # (The tool's answer comes another way than the step before it.)
+                time.sleep(0.5)
+                task = {"agent": "opencode", "title": f"Thread {step}", "pass_on": "none", "task": "wait"}
+                sessions[session]["tools"].ask("tools/call", {"name": "start_thread", "arguments": task})
+            update(session, {"sessionUpdate": "tool_call", "toolCallId": f"call-{id}-{step}", "title": "Look", "kind": "execute", "status": status})
+        stopped.wait()
+        reason = "cancelled"
     elif word == "die":
         say(session, "going")
         os._exit(7)

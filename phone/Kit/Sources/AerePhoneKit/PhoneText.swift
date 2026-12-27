@@ -107,8 +107,8 @@ public enum PhoneText {
     }
 
     /// A chat's entries for people. Aere tells a coordinator about its threads in a message to the agent: where a card right above already
-    /// says it, nothing is left of that, else one line.
-    public static func shown(_ entries: [RemoteEntry]) -> [RemoteEntry] {
+    /// says it, nothing is left of that, else one line. `isOver`: no turn runs (`isOver(_:)`).
+    public static func shown(_ entries: [RemoteEntry], isOver: Bool = false) -> [RemoteEntry] {
         /// The threads whose cards came since somebody last said something.
         var said = Set<String>()
         var shown: [RemoteEntry] = entries.compactMap { entry in
@@ -130,11 +130,14 @@ public enum PhoneText {
             return entry
         }
         // Steps with something below them are over, unless one of them still runs. (An older Aere on the Mac says they run until the turn ends.)
-        for index in shown.indices.dropLast() where shown[index].activity?.isRunning == true && shown[index].activity.flatMap(runs) == nil {
+        for index in shown.indices where shown[index].activity?.isRunning == true && (isOver || index < shown.count - 1 && shown[index].activity.flatMap(runs) == nil) {
             shown[index].activity?.isRunning = false
         }
         return shown
     }
+
+    /// No turn runs in the chat.
+    public static func isOver(_ state: RemoteChatState) -> Bool { state.turnSeconds == nil && ["ready", "resting", "failed"].contains(state.status) }
 
     /// The step that runs.
     private static func runs(_ activity: RemoteActivity) -> RemoteTool? { activity.tools.last { $0.status == "inProgress" || $0.status == "pending" } }

@@ -26,7 +26,7 @@ struct ChatView: View {
     private var box: MessageBox { .chat(mac: link.id, project: project, chat == link.project(project)?.coordinator?.id ? nil : chat) }
 
     private var entries: [RemoteEntry] {
-        let all = PhoneText.shown(shown.map(link.entries) ?? [])
+        let all = PhoneText.shown(shown.map(link.entries) ?? [], isOver: shown.map { PhoneText.isOver($0.state) } ?? false)
         // The card says so, and here it isn't done in that Mac's Settings.
         return signsIn == nil ? all : all.filter { !PhoneText.saysSignedOut($0) }
     }
