@@ -7042,3 +7042,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** `InkFeedView` holds the wave and starts it whenever it can be seen: back in a window, unhidden, the window uncovered. Otherwise nothing runs. The naming pen and an artifact's making card, which had their own copies of this, use it too.
 - **Verification:** `testATrailRunsOnlyWhereItCanBeSeen`, `testAWorkingThreadStillMovesWhenItsListComesBack`.
 - **Lesson:** An endless animation belongs to the view being seen, not to the moment its content was set.
+
+### 2473. A chat read further up moved on every trip to Tabs and back (2026-12-27)
+- **Area:** Agent pane, long chats
+- **Symptom:** With a chat open beside a page and scrolled up, each trip to the Agents side and back left the text some six questions further up. Before #2471 it jumped to the chat's end.
+- **Root Cause:** The same view goes from beside the page to the whole window. A change of its width kept the words at the top in place, but the change of its look right before (`AgentPaneTranscriptView.style`) made every row higher or lower and left the scroll position as it was.
+- **Files / Symbols:** `AgentPaneTranscriptView.style`, `readingPlace`, `scroll(to:)`.
+- **Fix / Mitigation:** The change of look holds the same place as the change of width.
+- **Verification:** `testTripsBetweenAPageAndTheAgentsSideKeepWhatIsRead`; found by hand with 130 questions.
+- **Lesson:** Whatever gives rows another height keeps the reader's place, not only a new width.

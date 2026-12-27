@@ -1533,13 +1533,15 @@ final class AgentPaneTranscriptView: NSScrollView {
         didSet {
             guard style != oldValue else { return }
             let follow = isAtBottom || rows.isEmpty
+            // (From beside a page to the Agents side and back, the same view goes on: with the words that were read.)
+            let reading = follow ? nil : readingPlace()
             arranging {
                 rows.forEach { $0.style = style }
                 joinSteps()
                 let width = rowWidth
                 heights = rows.map { $0.height(forWidth: width) }
                 place()
-                if follow { scrollToBottom() }
+                if follow { scrollToBottom() } else if let reading { scroll(to: reading) }
             }
             makeNear(atEnd: follow)
         }
@@ -2154,7 +2156,7 @@ final class AgentPaneTranscriptView: NSScrollView {
     private func scroll(to place: ReadingPlace) {
         guard let row = place.row else { return }
         var y = row.frame.minY + place.share * row.frame.height
-        if let text = place.text, let layout = text.layoutManager, let storage = text.textStorage, place.character < storage.length {
+        if let text = place.text, text.isDescendant(of: row), let layout = text.layoutManager, let storage = text.textStorage, place.character < storage.length {
             row.layoutSubtreeIfNeeded()
             let line = layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: place.character), effectiveRange: nil)
             y = text.convert(NSPoint(x: 0, y: line.minY + place.cut), to: document).y

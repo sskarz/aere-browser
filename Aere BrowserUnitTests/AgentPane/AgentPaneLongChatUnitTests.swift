@@ -214,4 +214,33 @@ final class AgentPaneLongChatUnitTests: AereUnitTestCase {
             XCTAssertEqual(held.frame.minY - visible(transcript).minY, place, accuracy: 1, atEnd ? "at the end" : "further up")
         }
     }
+
+    /// Bug class: a chat beside a page goes to the Agents side and back in the same view, drawn and as wide as it is there. Each trip
+    /// left the reader some questions further up.
+    func testTripsBetweenAPageAndTheAgentsSideKeepWhatIsRead() throws {
+        let transcript = transcript(chat(130)), page = transcript.style
+        for share in [0.3, 0.7] {
+            scroll(transcript, to: transcript.documentView!.frame.height * share)
+            let held = try XCTUnwrap(transcript.rows.first { !$0.isHidden && $0.frame.height > 0 && $0.frame.maxY > visible(transcript).minY + 1 })
+            let place = held.frame.minY - visible(transcript).minY
+            for trip in 1...4 {
+                transcript.style = .side
+                transcript.setFrameSize(NSSize(width: 400, height: 600))
+                transcript.layoutSubtreeIfNeeded()
+                XCTAssertTrue(held.frame.intersects(visible(transcript)), "beside the page, trip \(trip)")
+                XCTAssertEqual(holes(transcript), 0)
+                transcript.style = page
+                transcript.setFrameSize(NSSize(width: 800, height: 700))
+                transcript.layoutSubtreeIfNeeded()
+                XCTAssertEqual(held.frame.minY - visible(transcript).minY, place, accuracy: 30, "trip \(trip)")
+                XCTAssertEqual(holes(transcript), 0)
+            }
+        }
+        // At the end it stays at the end.
+        transcript.scrollToBottom()
+        transcript.style = .side
+        transcript.setFrameSize(NSSize(width: 400, height: 600))
+        transcript.layoutSubtreeIfNeeded()
+        XCTAssertEqual(visible(transcript).maxY, transcript.documentView!.frame.height, accuracy: 1)
+    }
 }
