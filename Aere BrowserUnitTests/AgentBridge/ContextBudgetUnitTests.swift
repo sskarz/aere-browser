@@ -164,6 +164,8 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
         print("AGENT-METRIC context.skill description=\(description.count) body=\(ProjectSkill.text.count)")
         XCTAssertFalse(description.isEmpty)
         XCTAssertLessThanOrEqual(description.count - "description: ".count, Budget.skillDescriptionCharacters)
+        // (2026-12-26) And its body in every coordinator and thread: it had doubled in ten days with nothing to stop it.
+        XCTAssertLessThanOrEqual(ProjectSkill.text.count, ProjectSkill.maxCharacters)
 
         // A full batch of thread notes (the coordinator's extra turn) stays small: details come from read_thread.
         let long = String(repeating: "word ", count: 400)

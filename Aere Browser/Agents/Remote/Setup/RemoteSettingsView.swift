@@ -142,7 +142,7 @@ final class RemoteSettingsView: SettingsFormView {
             control: .toggle(identifier: "aere.settings.machines.reach", isOn: { RemoteReach.isOn }, set: { RemoteReach.set($0) }),
             notes: [SettingsNote {
                 guard AereSettings.shared.agentsEnabled else { return "Turn on AI agents first." }
-                return "Agents keep working and your machines get in, also when you close Aere."
+                return "Agents keep working and your machines get in, also when you close Aere or restart this Mac."
             }],
             isEnabled: { AereSettings.shared.agentsEnabled }))
         thisMacGroup = SettingsGroupView("This Mac", [thisMacRow, reachRow])

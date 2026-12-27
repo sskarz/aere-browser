@@ -6923,3 +6923,41 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** It is hidden from the moment two fingers have travelled 3 pt until the panel has settled. A shaking two-finger click no longer nudges the panel either.
 - **Verification:** `testMiniplayerPointerHidesOnlyWhileTwoFingersMoveThePanel`.
 - **Lesson:** Hide the pointer for what the person does, not for where it is. `.mayBegin`, and `.began` with a point of travel, are not yet a move.
+
+### 2459. The Macs used from elsewhere never got an update (2026-12-26)
+- **Area:** Updates, Stay reachable
+- **Symptom:** None reported; found while working out updates from the phone. On a Mac with Stay reachable on and a device allowed, a downloaded update waited for good. After Later nothing could start it but a real quit, and after a page's Stay the card said "Updating Aere…" for the rest of the session.
+- **Root Cause:** Sparkle installs at a quit, and ⌘Q there only puts Aere away. `later()` threw away the only way to install, `retryTerminatingApplication` was ignored, and `willInstallUpdateOnQuit` returning true stops Sparkle from looking for anything newer.
+- **Files / Symbols:** `AereUpdateCenter.waitingOffer`, `quitWasRefused`, `QuietUpdate`, `OpensAtLogin`, `KeepWorking.comesUpAway`.
+- **Fix / Mitigation:** The update is kept until it is installed, and Aere restarts for it by itself when nobody would notice. After a restart of the Mac it opens at login.
+- **Verification:** `QuietUpdateUnitTests`, the quit case in `PageSafetyE2ETests`.
+- **Lesson:** A feature that keeps an app from quitting takes along everything that waits for a quit. Look for those when adding one.
+
+### 2460. A note was called "Untitled Note" after the next start (2026-12-26)
+- **Area:** Notes, sidebar
+- **Symptom:** Aere was force-quit while a note was being written. At the next start its row said "Untitled Note", though the text was there and the iPhone had the right name.
+- **Root Cause:** The row follows the first line as it is typed, in memory only (`noteTitleChanged`). The save half a second later compared the row with the text, found them the same and left the row's title out. It reached the disk only when something else saved the row.
+- **Files / Symbols:** `Workspace.noteTitleChanged`, `updateNote`, `noteTitlesUnsaved`.
+- **Fix / Mitigation:** The workspace remembers which titles aren't saved yet. At the start, and when it comes back from the tabs put away, a note's row takes its name from the note, so rows that lost theirs before get it back. A note whose text can't be read keeps the name its row has.
+- **Verification:** `ItemDeletionUnitTests`: `testANotesNameIsSavedWithItsText`, `testANoteThatLostItsNameGetsItBack`, `testANoteThatCantBeReadKeepsItsName`.
+- **Lesson:** "Has it changed?" must be asked against what was saved, never against what is on the screen.
+
+### 2461. A locked private page could still be read by a screen reader on the iPhone (2026-12-26)
+- **Area:** Aere Browser for iPhone, private tabs
+- **Symptom:** With the private tabs locked and covered, a test tool still found the page's text. Nobody reported it, and it was never in a released build.
+- **Root Cause:** The cover is a window of its own. SwiftUI's `.isModal` trait on what is in it says nothing about the windows below, so their elements stayed in reach.
+- **Files / Symbols:** `BrowserModel.coverPrivate`, `uncoverPrivate`, `unread`.
+- **Fix / Mitigation:** The cover's window is modal itself, and the windows under it hide their elements until it goes.
+  The review also found that the cover stays behind with a scene iOS took away in the background: coming back lays a new one over the new scene (`cameBackToPrivate`).
+  The keyboard lies over every window too: it stayed on the lock, wrote on in the page and offered its last word. A locked cover ends all writing now (`endWriting`), also what a page's box or a late field begins under it, and the search field takes the keyboard back after unlocking.
+- **Verification:** The same test tool, by hand in the simulator. VoiceOver isn't in the simulator, and a scene that goes away wasn't tried.
+- **Lesson:** What is covered isn't hidden. Whatever locks something must also take it from the accessibility tree and put the keyboard away.
+
+### 2462. A saved tab kept more than its list of pages (2026-12-26)
+- **Area:** Persistence / WebKit, on the Mac and the iPhone
+- **Symptom:** None reported; found while going through what Aere keeps in plain text. The database, its backups and the phone's files held what forms had sent.
+- **Root Cause:** `WKWebView.interactionState` was saved as WebKit gives it. For each page behind Back it holds the scroll position, what was typed into fields, and the body of the request that made the page.
+- **Files / Symbols:** `SavedTabState`, `AereStore.saveInteractionState`, `archive`, `cleanSavedTabs`, `BackupFiles.cleanSavedTabs`, `PhoneStore.keepPlace`, `cleanOldPlaces`.
+- **Fix / Mitigation:** What goes to disk is written again without sent forms, on the Mac also without typed text (it stays in memory while Aere runs). What was saved before is cleaned: the database in the background after the first start of each version (an older one may have written meanwhile), the backups when that found something, the phone's files once.
+- **Verification:** `SavedTabStateUnitTests` with WebKit's own states, `testWhatTabsSavedOfFormsGoes`, `SavedTabStateTests` in the iPhone package.
+- **Lesson:** Before an opaque value from a framework goes to disk, look at what is in it. "Where the tab was" can be everything the person did there.

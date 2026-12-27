@@ -190,6 +190,37 @@ final class BackupHistoryUnitTests: AereUnitTestCase {
         XCTAssertTrue(try holds("Garden", replaced))
     }
 
+    /// (2026-12-26) What tabs saved of sent forms before `SavedTabState`: from a backup and from what a restore set aside, once.
+    func testWhatTabsSavedOfFormsGoes() async throws {
+        let word = "wombat", good = try await makeBackup(at: day(-1))
+        let state = Data([0, 0, 0, 2]) + (try PropertyListSerialization.data(fromPropertyList: ["SessionHistory": ["SessionHistoryEntries": [
+            ["SessionHistoryEntryURL": "https://kept.test/", "SessionHistoryEntryData": Data(word.utf8)]]]], format: .binary, options: 0))
+        let live = try SQLiteConnection(url: storage.appendingPathComponent("live.sqlite"))
+        try live.run("INSERT INTO archived_tabs(id, profile_id, url, title, interaction_state, archived_at, last_active_at) VALUES (?, ?, 'https://kept.test/', 'Kept', ?, 1, 1)",
+                     [.uuid(UUID()), .uuid(profile), .optionalBlob(state)])
+        let backup = try await makeBackup(at: now), replaced = root.appendingPathComponent(BackupFiles.replacedPrefix + BackupFiles.timestampName(day(-2)), isDirectory: true)
+        try FileManager.default.createDirectory(at: replaced, withIntermediateDirectories: true)
+        try live.execute("VACUUM INTO '\(replaced.appendingPathComponent(BackupFiles.databaseName).path)'")
+        live.close()
+        let folders = [backup.url, replaced]
+        func bytes(_ folder: URL) throws -> Data { try Data(contentsOf: folder.appendingPathComponent(BackupFiles.databaseName)) }
+        for folder in folders { XCTAssertNotNil(try bytes(folder).range(of: Data(word.utf8))) }
+
+        XCTAssertTrue(BackupFiles.cleanSavedTabs(inAllUnder: root, takenOff: .init(), now: now))
+        for folder in folders {
+            let kept = try bytes(folder)
+            XCTAssertNil(kept.range(of: Data(word.utf8)))
+            XCTAssertNotNil(kept.range(of: Data("SessionHistoryEntryURL".utf8)), "the tab keeps its list")
+            XCTAssertEqual(try pages(in: folder), ["news.quagga.test", "kept.test", "zebra.test"])
+        }
+        XCTAssertNoThrow(try BackupFiles.verify(backup.url))
+        XCTAssertTrue(isCompressed(backup.url.appendingPathComponent(BackupFiles.databaseName)))
+        XCTAssertEqual(try BackupFiles.verify(good.url), good.manifest, "one without such a tab stays as it is")
+        let before = try folders.map(bytes)
+        XCTAssertTrue(BackupFiles.cleanSavedTabs(inAllUnder: root, takenOff: .init(), now: now))
+        XCTAssertEqual(try folders.map(bytes), before, "once")
+    }
+
     /// The next backup must not get the words of cleared pages from the search index.
     func testABackupMadeAfterClearingHasNoneOfItsWords() async throws {
         _ = try await makeBackup(at: day(-1))

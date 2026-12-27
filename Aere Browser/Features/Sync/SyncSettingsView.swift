@@ -41,7 +41,7 @@ final class SyncSettingsView: SettingsFormView {
         ScribbleLabels.identify(troubleNote, "aere.settings.sync.trouble")
         troubleRow = SettingsRowView(rowID: "aere.settings.sync.troubleButton", label: "Sync is waiting", notes: [troubleNote], controls: [troubleButton])
         partsGroup = SettingsGroupView("The same on every Mac", [
-            part(.sidebar, "aere.settings.sync.sidebar", "Spaces, pinned tabs and Favorites", otherWords: "folders names colours"),
+            part(.sidebar, "aere.settings.sync.sidebar", "Spaces, tabs, Reading List and notes", otherWords: "pinned Favorites folders names colours highlights"),
             rowSet.row(SettingsRowSpec(label: "Open tabs, listed under Today",
                                        control: .toggle(identifier: "aere.settings.sync.tabs", isOn: { SyncCenter.shared?.sharesTabs ?? false }, set: { SyncCenter.shared?.setSharesTabs($0) }),
                                        isEnabled: { SyncCenter.shared?.isOn ?? false }, otherWords: "iPhone other devices")),

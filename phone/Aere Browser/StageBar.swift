@@ -22,12 +22,13 @@ struct TheBar: View {
 
     var body: some View {
         // iOS's box for Find in Page stands where the bar is.
-        let isAway = model.isFinding && kind != .search
+        let isAway = model.isFinding && kind != .search, pill = pill
         ZStack(alignment: .bottom) {
-            if kind == .address || kind == .name { WithListening(isOn: layout.isListening && kind == .address) { AddressFace(isName: kind == .name).frame(height: kind == .name ? frame.height : StageLayout.bar) }.frame(width: frame.width).modifier(Grounded()).transition(face) }
-            if kind == .fold { WithListening(isOn: layout.isListening) { FoldFace().frame(height: StageLayout.bar) }.frame(width: frame.width).modifier(Grounded()).transition(face) }
+            if kind == .address || kind == .name { WithListening(isOn: layout.isListening && kind == .address) { AddressFace(isName: kind == .name).frame(height: kind == .name ? frame.height : StageLayout.bar) }.frame(width: frame.width).environment(\.colorScheme, pill.scheme).animation(.easeInOut(duration: 0.25), value: pill.scheme).modifier(Grounded()).transition(face) }
+            if kind == .fold { WithListening(isOn: layout.isListening) { FoldFace().frame(height: StageLayout.bar) }.frame(width: frame.width).environment(\.colorScheme, pill.scheme).animation(.easeInOut(duration: 0.25), value: pill.scheme).modifier(Grounded()).transition(face) }
             if kind == .hide { HideFace().frame(width: frame.width, height: StageLayout.bar).modifier(Grounded()).transition(face) }
             if kind == .ask, let asking = model.page?.asking { AskFace(asking: asking, most: layout.mostAsk).frame(width: frame.width).modifier(Grounded()).transition(face) }
+            if kind == .mark, let marking = model.page?.marking { MarkFace(marking: marking, most: layout.mostAsk).id(marking.id).frame(width: frame.width).modifier(Grounded()).transition(face) }
             if kind == .tabs { WithListening(isOn: layout.isListening) { SpacesRow(width: frame.width).frame(height: StageLayout.tabsBar) }.frame(width: frame.width).modifier(Grounded()).transition(face) }
             if kind == .menu { MenuFace(most: layout.mostMenu).frame(width: frame.width).modifier(Grounded()).transition(face) }
             if kind == .space { SpaceFace(most: frame.height).frame(width: frame.width).modifier(Grounded()).transition(face) }
@@ -39,7 +40,7 @@ struct TheBar: View {
         .frame(width: frame.width, height: frame.height, alignment: .bottom)
         .clipShape(.rect(cornerRadius: 18, style: .continuous))
         .allowsHitTesting(!model.isTurning)
-        .onInk(corner: min(18, frame.height / 2))
+        .background { BarPaper(pill: pill, isPill: [.address, .name, .fold].contains(kind), corner: min(18, frame.height / 2)).geometryGroup() }
         .geometryGroup()
         .offset(x: frame.minX, y: frame.minY + (isAway ? 90 : 0))
         .opacity(isAway ? 0 : 1)
@@ -47,12 +48,60 @@ struct TheBar: View {
         .accessibilityHidden(isAway)
         .animation(Feel.quiet.moving(isCalm), value: isAway)
         // What stands in it has to fit. The address is in the search too, as large as the person likes.
-        .dynamicTypeSize(...([.search, .menu, .ask].contains(kind) ? .accessibility5 : .accessibility1))
+        .dynamicTypeSize(...([.search, .menu, .ask, .mark].contains(kind) ? .accessibility5 : .accessibility1))
     }
+
+    private var pill: Pill {
+        let isDark = phone == .dark, page = model.page, isOurs = page == nil || page?.problem != nil || page?.reader != nil
+        return Pill(look: model.sidebar.space.look, isOnDark: isOurs ? isDark : page?.ground.isDark ?? isDark, phone: isDark)
+    }
+    @Environment(\.phoneScheme) private var phone
 
     /// One goes up as the next one comes from below.
     private var face: AnyTransition {
         isCalm ? .opacity : .asymmetric(insertion: .opacity.animation(.easeOut(duration: 0.16).delay(0.02)).combined(with: .offset(y: 14)), removal: .opacity.animation(.easeOut(duration: 0.2)).combined(with: .offset(y: -14)))
+    }
+}
+
+/// Over a page the bar has the Space's color, so it is seen on every site, and says where the person is.
+private struct Pill: Equatable {
+    let look: PhoneLook
+    /// The page is dark.
+    let isOnDark: Bool
+    /// What is written on it is light.
+    let isDark: Bool
+
+    init(look: PhoneLook, isOnDark: Bool, phone: Bool) {
+        (self.look, self.isOnDark) = (look, isOnDark)
+        // (A Space without a color would be white on a white page: it is what the page isn't.)
+        isDark = look.isPlain ? !isOnDark : look.isDark(phone)
+    }
+    var scheme: ColorScheme { isDark ? .dark : .light }
+}
+
+/// Behind the bar: a card, and over a page the pill.
+private struct BarPaper: View {
+    let pill: Pill
+    let isPill: Bool
+    let corner: CGFloat
+    @Environment(\.phoneScheme) private var phone
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: corner, style: .continuous), around = Ink.line + 2
+        ZStack {
+            InkSurface(corner: corner)
+            ZStack {
+                // Around its ink a thin line of the opposite: one of the two is seen on whatever the page has there, a photo too.
+                RoundedRectangle(cornerRadius: corner + around, style: .continuous).fill(Color.card).padding(-around)
+                CheckerPaper(color: pill.isDark == pill.isOnDark ? .ink : .card).clipShape(shape).offset(x: 5, y: 5)
+                if pill.look.isPlain { shape.fill(Color.card) } else { SpacePaper(look: pill.look).environment(\.colorScheme, phone).clipShape(shape) }
+                InkOutline(corner: corner)
+            }
+            .environment(\.colorScheme, pill.scheme)
+            .animation(.easeInOut(duration: 0.25), value: pill)
+            .animation(.easeInOut(duration: 0.2)) { $0.opacity(isPill ? 1 : 0) }
+        }
+        .accessibilityHidden(true)
     }
 }
 
@@ -115,7 +164,7 @@ private struct ComingLine: View {
         let isLoading = page?.isLoading == true && page?.problem == nil
         GeometryReader { space in
             // (Only while it loads: it is drawn anew with every frame.)
-            if isLoading { InkLine(line: 2.2, isSoft: false).frame(width: max(0, (space.size.width - 28) * max(0.12, page?.progress ?? 0)), height: 7).padding(.leading, 14).transition(.opacity) }
+            if isLoading { InkLine(color: .ink, line: 2.2, isSoft: false).frame(width: max(0, (space.size.width - 28) * max(0.12, page?.progress ?? 0)), height: 7).padding(.leading, 14).transition(.opacity) }
         }
         .frame(height: 9)
         .animation(.easeOut(duration: 0.25), value: isLoading)
@@ -169,7 +218,8 @@ private struct PageAddress: View {
         HStack(spacing: 6) {
             // The end of an address says whose it is.
             Text(host.isEmpty ? "Search" : host).lineLimit(1).truncationMode(.head).contentTransition(.opacity)
-            if isPlain { Text("Not private").foregroundStyle(Color.signal).lineLimit(1).fixedSize().transition(.opacity) }
+            // (Red needs paper behind it: a Space can have any color.)
+            if isPlain { Text("Not private").foregroundStyle(Color.signal).lineLimit(1).fixedSize().padding(.horizontal, 7).padding(.vertical, 2).background(Color.card, in: .capsule).transition(.opacity) }
         }
         .animation(.fade, value: host)
         .animation(.fade, value: isPlain)
@@ -188,7 +238,7 @@ struct TabsMark: View {
 
     var body: some View {
         ZStack {
-            if isLoading { LoopMark(side: side * 0.86).transition(.opacity) } else if url == nil { PenMark(.grid, side: side * 0.8).transition(.opacity) } else {
+            if isLoading { LoopMark(side: side * 0.86, color: .ink).transition(.opacity) } else if url == nil { PenMark(.grid, side: side * 0.8).transition(.opacity) } else {
                 SitePicture(url: url, letter: PhonePageRules.letter(for: url), size: side * 0.55, picture: side, mayAsk: false)
                     .frame(width: side, height: side)
                     .modifier(IconPaper(url: url, paper: model.icon(for: url) == nil ? .line : .card, corner: side * 0.27))
@@ -210,9 +260,12 @@ struct SpacesRow: View {
         HStack(spacing: 0) {
             Menu {
                 Button("Settings", systemImage: "gearshape") { model.sheet = .settings }
-                Button("History", systemImage: "clock") { model.sheet = .history }
-                Button("Downloads", systemImage: "arrow.down.circle") { model.sheet = .downloads }
-                Button("New Space", systemImage: "plus.square.on.square") { model.newSpace() }
+                Button("Library", systemImage: "books.vertical") { model.sheet = .library(model.library) }
+                if model.sidebar.keptProfiles.count > 1 {
+                    // (A profile is whose sign-ins it has.)
+                    Menu("New Space", systemImage: "plus.square.on.square") { ForEach(model.sidebar.keptProfiles) { profile in Button("In \(profile.name)") { model.newSpace(profile: profile.id) } } }
+                } else { Button("New Space", systemImage: "plus.square.on.square") { model.newSpace() } }
+                Button("New Profile", systemImage: "person.crop.circle.badge.plus") { model.newProfile() }
                 if !model.sidebar.isPrivate { Button("New Feed Folder", systemImage: "dot.radiowaves.up.forward") { model.sheet = .feed } }
                 if model.canSort { Button("Sort Tabs", systemImage: "wand.and.stars") { model.sortTabs() } }
             } label: { PenMark(.gear).foregroundStyle(Color.ink).frame(width: 46, height: 48).contentShape(.rect) }
@@ -277,6 +330,7 @@ private struct Switcher: View {
             }
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .modifier(SoftEnds(axis: .horizontal, most: 26))
             .onChange(of: model.sidebar.current, initial: true) { withAnimation(Feel.far.moving(isCalm)) { reader.scrollTo(model.sidebar.current, anchor: .center) } }
         }
         .frame(width: width)
@@ -316,6 +370,7 @@ private struct SpaceTile: View {
         .contextMenu {
             if model.sidebar.isPrivate(space: space.id) { Button("Close Private Tabs", systemImage: "xmark") { model.closePrivateTabs() } } else {
                 Button("Edit Space", systemImage: "pencil") { model.editSpace(space.id) }
+                ShareMenu { $0.share(space: space.id) }
                 Button("New Space", systemImage: "plus.square.on.square") { model.newSpace() }
                 if model.sidebar.keptSpaces.count > 1 { Button("Delete Space", systemImage: "trash", role: .destructive) { model.deletingSpace = space } }
             }
@@ -375,12 +430,20 @@ private struct SpaceFace: View {
                 .background { SpacePaper(look: space.look).clipShape(shape) }
                 .overlay { InkOutline(corner: 13) }
                 .accessibilityHidden(true)
-            TextField("Name", text: $model.editingName, prompt: Text("Name").foregroundStyle(Color.inkSoft))
+            // (Upright, or Return would send the keyboard away before the address of a new Space has it.)
+            TextField("Name", text: $model.editingName, prompt: Text("Name").foregroundStyle(Color.inkSoft), axis: .vertical)
+                .lineLimit(1)
                 .font(.title3.weight(.semibold)).autocorrectionDisabled().textInputAutocapitalization(.words).submitLabel(.done)
                 .focused($isWriting)
-                .onSubmit { model.leaveSearch() }
+                .onSubmit { model.finishSpace() }
+                .onChange(of: model.editingName) { old, new in
+                    guard new.contains(where: \.isNewline) else { return }
+                    let isReturn = new.filter { !$0.isNewline } == old
+                    model.editingName = isReturn ? old : new.split(whereSeparator: \.isNewline).joined(separator: " ")
+                    if isReturn { model.finishSpace() }
+                }
                 .frame(minHeight: 52)
-            Button { model.leaveSearch() } label: { PenMark(.check, weight: 2.8).frame(width: 46, height: 48) }.buttonStyle(.press).accessibilityLabel("Done")
+            Button { model.finishSpace() } label: { PenMark(.check, weight: 2.8).frame(width: 46, height: 48) }.buttonStyle(.press).accessibilityLabel("Done")
         }
         .padding(.leading, 6)
     }
@@ -420,39 +483,49 @@ private struct SpaceFace: View {
 
 // MARK: - The essential tabs
 
-/// All of them in one row above the thumb. When they don't fit it slides.
+/// One row above the thumb: up to six are all in sight. Of more, five and a half are, and the row slides.
 struct Tray: View {
     let width: CGFloat
     @Environment(BrowserModel.self) private var model
     @Environment(BrowserStage.self) private var stage
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
+    /// How wide the place of each is.
+    static func each(width: CGFloat, count: Int) -> CGFloat { width / (count <= 6 ? CGFloat(max(1, count)) : 5.5) }
+
     var body: some View {
-        let space = model.sidebar.space, items = model.sidebar.favorites(of: space.profile), room = width - 10, each = max(39, room / CGFloat(max(1, items.count)))
+        let space = model.sidebar.space, items = model.sidebar.favorites(of: space.profile), each = Self.each(width: width, count: items.count), shown = model.row(of: space)
         let marks = PhonePageRules.marks(for: items.map { (url: $0.url, title: $0.shownTitle) })
-        ScrollView(.horizontal) {
-            HStack(spacing: 0) {
-                ForEach(Array(zip(items, marks)), id: \.0.id) { item, mark in
-                    let isShown = item.id == model.row(of: space)
-                    Button { if !stage.isHeld { model.show(item.id) } } label: {
-                        SitePicture(url: item.url, letter: mark, size: 16, picture: 31, mayAsk: true)
-                            .frame(width: 31, height: 31)
-                            .modifier(IconPaper(url: item.url, paper: model.icon(for: item.url) == nil ? .line : .card, corner: 8.5))
-                            .frame(width: each, height: StageLayout.tray)
-                            .overlay(alignment: .bottom) { Capsule().fill(Color.signal).frame(width: 14, height: 3).scaleEffect(x: isShown ? 1 : 0).padding(.bottom, 5).animation(Feel.panel.moving(isCalm), value: isShown) }
+        ScrollViewReader { reader in
+            ScrollView(.horizontal) {
+                HStack(spacing: 0) {
+                    ForEach(Array(zip(items, marks)), id: \.0.id) { item, mark in
+                        let isShown = item.id == shown
+                        Button { if !stage.isHeld { model.show(item.id) } } label: {
+                            SitePicture(url: item.url, letter: mark, size: 18, picture: 34, mayAsk: true)
+                                .frame(width: 34, height: 34)
+                                .modifier(IconPaper(url: item.url, paper: model.icon(for: item.url) == nil ? .line : .card, corner: 9.5))
+                                .frame(width: each, height: StageLayout.tray)
+                                .overlay(alignment: .bottom) { Capsule().fill(Color.signal).frame(width: 14, height: 3).scaleEffect(x: isShown ? 1 : 0).padding(.bottom, 5).animation(Feel.panel.moving(isCalm), value: isShown) }
+                        }
+                        .buttonStyle(InkPress(scale: 0.86))
+                        .contextMenu { TabActions(item: item) }
+                        .accessibilityLabel(item.shownTitle)
+                        .accessibilityAddTraits(isShown ? .isSelected : [])
+                        .transition(isCalm ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
                     }
-                    .buttonStyle(InkPress(scale: 0.86))
-                    .contextMenu { TabActions(item: item) }
-                    .accessibilityLabel(item.shownTitle)
-                    .accessibilityAddTraits(isShown ? .isSelected : [])
-                    .transition(isCalm ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
                 }
             }
-            .padding(.horizontal, 5)
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .modifier(SoftEnds(axis: .horizontal, most: 34))
+            .clipShape(.rect(cornerRadius: 18, style: .continuous))
+            // The one on screen isn't to be out of sight.
+            .onChange(of: shown, initial: true) {
+                guard let shown, items.contains(where: { $0.id == shown }) else { return }
+                withAnimation(Feel.far.moving(isCalm)) { reader.scrollTo(shown, anchor: .center) }
+            }
         }
-        .scrollIndicators(.hidden)
-        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-        .clipShape(.rect(cornerRadius: 18, style: .continuous))
         .onInk(corner: 18, shadow: 0)
         .animation(Feel.panel.moving(isCalm), value: items.map(\.id))
         .dynamicTypeSize(.large)
@@ -483,6 +556,12 @@ private struct MenuFace: View {
                 }
                 row("Reload", .reload) { page.reload() }
                 if page.url != nil, page.problem == nil { row("Find in Page", .find) { model.screen = .page; page.find() } }
+                if page.canBeReadLater {
+                    let isListed = page.later != nil
+                    Button { act { page.readLater() } } label: { line(isListed ? "In Your Reading List" : "Read Later", .later).overlay(alignment: .trailing) { if isListed { PenMark(.check, side: 19).padding(.trailing, 12) } } }
+                        .buttonStyle(.pressRow)
+                        .accessibilityAddTraits(isListed ? .isSelected : [])
+                }
                 if page.problem == nil, page.hasArticle || page.reader != nil {
                     Button { act { if page.reader == nil { page.openReader() } else { page.closeReader() } } } label: { line("Reader", .reader).overlay(alignment: .trailing) { if page.reader != nil { PenMark(.check, side: 19).padding(.trailing, 12) } } }
                         .buttonStyle(.pressRow)
@@ -506,12 +585,13 @@ private struct MenuFace: View {
                 }
                 if model.pair != nil { row("One Page", .one) { if let base = model.base { model.showOne(base) } } }
                 Menu {
-                    if let url = page.url { Button("Copy Address", systemImage: "link") { act { UIPasteboard.general.url = url; model.say("Address copied") } } }
+                    if let url = page.url { Button("Copy Address", systemImage: "link") { act { model.copyAddress(url) } } }
                     if page.url != nil, page.problem == nil {
                         Button("Save as PDF", systemImage: "doc") { act { page.savePDF() } }
                         Button("Print", systemImage: "printer") { act { page.printPage() } }
                     }
-                    if let item = model.sidebar[page.id] { TabActions(item: item) { model.leaveSearch() } }
+                    if let item = model.sidebar[page.id] { TabActions(item: item, copies: false) { model.leaveSearch() } }
+                    if let language = page.translation.often { Toggle("Always Translate \(TranslationLanguage.name(language))", isOn: Binding { model.languages.always.contains(language) } set: { on in act { page.translation.setOften(language, on) } }) }
                     if PhonePageRules.isSite(page.url) {
                         Section(PhonePageRules.shownHost(page.url)) {
                             if page.canHideParts { Button("Hide a Part", systemImage: "eraser") { act { page.startHiding() } } }

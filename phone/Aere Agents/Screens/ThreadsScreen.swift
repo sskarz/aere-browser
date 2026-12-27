@@ -2,7 +2,7 @@
 //  ThreadsScreen.swift
 //  Aere Agents
 //
-//  A project's threads, by how they stand, with their branches and pull requests.
+//  A project's threads, by how they stand, with their branches and pull requests. What its agents made stands above them.
 //
 
 import AereAgentKit
@@ -15,7 +15,7 @@ struct ThreadsScreen: View {
     let project: UUID
     @State private var words = ""
     @State private var folded: Set<String> = ["resolved"]
-    @FocusState private var isSearching: Bool
+    @State private var filter: PhoneThreadFilter?
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
@@ -23,51 +23,87 @@ struct ThreadsScreen: View {
 
     var body: some View {
         if let found = link.project(project) {
-            let wanted = words.trimmingCharacters(in: .whitespaces), threads = found.threads.filter { wanted.isEmpty || $0.title.localizedStandardContains(wanted) || $0.label == wanted.lowercased() || $0.branch?.localizedStandardContains(wanted) == true }
+            let wanted = words.trimmingCharacters(in: .whitespaces), all = Dictionary(grouping: link.artifacts(of: project), by: \.chat), makers = Set(all.keys), filters = PhoneThreadFilter.all(for: found.threads, artifacts: makers)
+            // (The last one it stood for may be gone by now.)
+            let filter = filter.flatMap { filters.contains($0) ? $0 : nil }, isLooking = !wanted.isEmpty || filter != nil
+            let threads = found.threads.filter { $0.fits(wanted) && filter?.takes($0, artifacts: makers) != false }
+            let made = filter == nil ? link.artifacts(of: project).filter { $0.fits(wanted) } : [], isShelfOpen = !wanted.isEmpty || !folded.contains("artifacts")
             ListPage(title: "Threads") {
                 VStack(alignment: .leading, spacing: 0) {
-                    if app.searchesThreads { search.transition(.opacity.combined(with: .offset(y: isCalm ? 0 : -10))) }
-                    if let trouble = link.troubleText { TroubleView(link: link, text: trouble).padding(.bottom, 8) }
-                    ForEach(Self.groups, id: \.0) { key, title in group(title, key, threads.filter { $0.group == key }, isLooking: !wanted.isEmpty) }
-                    group("Resolved", "resolved", threads.filter { thread in !Self.groups.contains { $0.0 == thread.group } }, isLooking: !wanted.isEmpty)
-                    if threads.isEmpty { Text(wanted.isEmpty ? "No threads yet" : "Nothing found").font(.subheadline).soft().padding(.leading, 6) }
+                    if app.searchesPage { PageSearch(name: "Search threads and artifacts", words: $words).transition(.opacity.combined(with: .offset(y: isCalm ? 0 : -10))) }
+                    if app.searchesPage || filter != nil, !filters.isEmpty { FilterRow(filters: filters, picked: $filter).transition(.opacity) }
+                    // (Beside its chat that says it, with the way out.)
+                    if app.panel == nil, let trouble = link.troubleText { TroubleView(link: link, text: trouble).padding(.bottom, 8) }
+                    if !made.isEmpty {
+                        FoldHeading(title: "Artifacts \u{00B7} \(made.count)", isOpen: Binding { isShelfOpen } set: { if $0 { folded.remove("artifacts") } else { folded.insert("artifacts") } }).padding(.leading, 6)
+                        if isShelfOpen { ArtifactShelf(link: link, project: project, items: made).transition(.opacity) }
+                    }
+                    ForEach(Self.groups, id: \.0) { key, title in group(title, key, threads.filter { $0.group == key }, made: all, isLooking: isLooking) }
+                    group("Resolved", "resolved", threads.filter { thread in !Self.groups.contains { $0.0 == thread.group } }, made: all, isLooking: isLooking)
+                    if threads.isEmpty, made.isEmpty || !isLooking { Text(!isLooking ? "No threads yet" : "Nothing found").font(.subheadline).soft().padding(.leading, 6) }
                 }
                 .motion(value: threads.map(\.place))
-                .animation(Feel.quiet.moving(isCalm) ?? .fade, value: app.searchesThreads)
+                .motion(value: made.isEmpty)
+                .animation(Feel.quiet.moving(isCalm) ?? .fade, value: app.searchesPage)
             }
-            .onChange(of: app.searchesThreads) {
-                isSearching = app.searchesThreads
-                if !app.searchesThreads { words = "" }
-            }
+            .onChange(of: app.searchesPage) { if !app.searchesPage { (words, self.filter) = ("", nil) } }
             // It went into a folded group while its card was open.
             .onChange(of: app.naming) {
                 guard let naming = app.naming, naming.place == .threads, let thread = found.threads.first(where: { $0.id == naming.chat }) else { return }
                 withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { _ = folded.remove(Self.groups.contains { $0.0 == thread.group } ? thread.group : "resolved") }
             }
         } else {
-            GoneView(text: "This project isn\u{2019}t on \(link.name) any more.")
+            GoneView(text: link.goneText(of: project))
         }
     }
 
-    private var search: some View {
-        HStack(spacing: 8) {
-            PenMark(.search, side: 18).soft()
-            TextField("Search threads", text: $words, prompt: Text("Search threads").foregroundStyle(Color.inkSoft)).focused($isSearching).accessibilityLabel("Search threads").submitLabel(.search).autocorrectionDisabled()
-        }
-        .padding(.horizontal, 13)
-        .frame(minHeight: 46)
-        .onInk(corner: 16, shadow: 3)
-        .padding(.bottom, 12)
-        .padding(.trailing, 4)
-        // (Not when the person comes back to what they found.)
-        .onAppear { if words.isEmpty { isSearching = true } }
-    }
-
-    @ViewBuilder private func group(_ title: String, _ key: String, _ threads: [RemoteThread], isLooking: Bool) -> some View {
+    @ViewBuilder private func group(_ title: String, _ key: String, _ threads: [RemoteThread], made: [UUID: [RemoteArtifactItem]], isLooking: Bool) -> some View {
         if !threads.isEmpty {
             let isOpen = isLooking || !folded.contains(key)
             FoldHeading(title: "\(title) \u{00B7} \(threads.count)", isOpen: Binding { isOpen } set: { if $0 { folded.remove(key) } else { folded.insert(key) } }).padding(.leading, 6)
-            if isOpen { ForEach(threads, id: \.place) { ThreadRow(link: link, project: project, thread: $0).transition(.opacity) } }
+            if isOpen { ForEach(threads, id: \.place) { ThreadRow(link: link, project: project, thread: $0, made: made[$0.id] ?? []).transition(.opacity) } }
+        }
+    }
+}
+
+/// Under the search: only those threads.
+private struct FilterRow: View {
+    let filters: [PhoneThreadFilter]
+    @Binding var picked: PhoneThreadFilter?
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(filters, id: \.self) { filter in
+                    let isOn = filter == picked
+                    Button { withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { picked = isOn ? nil : filter } } label: {
+                        Text(verbatim: name(of: filter)).font(.system(.footnote, design: .rounded, weight: .heavy))
+                            .foregroundStyle(isOn ? Color.card : .ink)
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: 32)
+                            .background(isOn ? Color.ink : .ink.opacity(0.07), in: .rect(cornerRadius: 11, style: .continuous))
+                            // More to press than there is to see.
+                            .padding(.vertical, 6)
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.press)
+                    .accessibilityAddTraits(isOn ? .isSelected : [])
+                }
+            }
+            .padding(.horizontal, 2)
+        }
+        .scrollIndicators(.hidden)
+        .scrollClipDisabled()
+        .padding(.bottom, 8)
+    }
+
+    private func name(of filter: PhoneThreadFilter) -> String {
+        switch filter {
+        case .new: "New"
+        case .withPullRequest: "Pull request"
+        case .withArtifact: "Artifact"
+        case .agent(_, let name): name
         }
     }
 }
@@ -76,6 +112,8 @@ private struct ThreadRow: View {
     let link: PhoneLink
     let project: UUID
     let thread: RemoteThread
+    /// By it, the newest change first.
+    let made: [RemoteArtifactItem]
     @Environment(AppModel.self) private var app
     @Environment(\.dynamicTypeSize) private var textSize
 
@@ -99,7 +137,7 @@ private struct ThreadRow: View {
     }
 
     var body: some View {
-        let pulls = (thread.pulls ?? []).compactMap(URL.init(string:)).filter { PhoneText.mayOpen($0) }
+        let pulls = thread.requests
         VStack(alignment: .leading, spacing: 0) {
             Group {
                 // (A field in a button would press it.)
@@ -110,14 +148,35 @@ private struct ThreadRow: View {
                 }
             }
             .holds { app.acts(for: thread, of: project, on: link, in: .threads) }
-            if !pulls.isEmpty || thread.branch != nil {
+            if !pulls.isEmpty || thread.branch != nil || !made.isEmpty {
                 HStack(spacing: 7) {
                     Twig().stroke(Color.line, style: .init(lineWidth: 2, lineCap: .round)).frame(width: 15, height: 30).padding(.leading, 14).padding(.top, -16).accessibilityHidden(true)
-                    ForEach(pulls.prefix(3), id: \.self) { url in Link(destination: url) { Chip(text: "#\(url.lastPathComponent)", icon: .twig) }.buttonStyle(.press).accessibilityLabel("Pull request \(url.lastPathComponent)") }
+                    ForEach(pulls.prefix(3)) { pull in Link(destination: pull.url) { Chip(text: "#\(pull.number)", icon: .twig, color: Self.color(of: pull.state)) }.buttonStyle(.press).accessibilityLabel("Pull request \(pull.number)").accessibilityValue(pull.state ?? "") }
+                    if let first = made.first {
+                        Group {
+                            if made.count == 1 { Button { open(first) } label: { Chip(text: "1 artifact", icon: .file) } } else {
+                                Menu { ForEach(made) { one in Button(one.title) { open(one) } } } label: { Chip(text: "\(made.count) artifacts", icon: .file) }
+                            }
+                        }
+                        .buttonStyle(.press)
+                        .layoutPriority(1)
+                    }
                     if let branch = thread.branch { Chip(text: branch.split(separator: "/").last.map(String.init) ?? branch, icon: nil).accessibilityLabel("Branch \(branch)") }
                 }
                 .padding(.bottom, 7)
             }
+        }
+    }
+
+    private func open(_ one: RemoteArtifactItem) { app.open(artifact: one.id, in: project, of: project, on: link.id) }
+
+    /// GitHub's, as on the Mac.
+    private static func color(of state: String?) -> Color {
+        switch state {
+        case "open": .good
+        case "merged": Color(.stampPlum)
+        case "closed": .signal
+        default: .inkSoft
         }
     }
 
@@ -143,12 +202,13 @@ private struct ThreadRow: View {
 private struct Chip: View {
     let text: String
     let icon: PenIcon?
+    var color = Color.inkSoft
     var body: some View {
         HStack(spacing: 5) {
-            if let icon { PenMark(icon, side: 13, weight: 2.6) }
+            if let icon { PenMark(icon, side: 13, weight: 2.6).foregroundStyle(color) }
             Text(verbatim: text).font(.caption.weight(.heavy)).lineLimit(1).truncationMode(.middle)
         }
-        .soft()
+        .foregroundStyle(Color.inkSoft)
         .padding(.horizontal, 9)
         .frame(minHeight: 27)
         .background(Color.ink.opacity(0.07), in: .rect(cornerRadius: 9, style: .continuous))

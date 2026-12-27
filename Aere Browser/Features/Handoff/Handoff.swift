@@ -2,10 +2,10 @@
 //  Handoff.swift
 //  Aere Browser
 //
-//  (2026-12-10) Handoff, outbound only: the page shown in the key browser window becomes the Mac's current
-//  browsing activity (NSUserActivityTypeBrowsingWeb with a webpageURL), so the same page opens from a nearby iPhone
-//  or iPad (Safari's icon in the app switcher or Dock). Coming back the other way (a page handed to Aere) is not
-//  built.
+//  (2026-12-10) Handoff: the page shown in the key browser window becomes the Mac's current activity, so the same page
+//  opens from a nearby iPhone. (2026-12-26) The kind of activity is Aere's own, with the address as its webpageURL: an
+//  iPhone with Aere Browser opens it there, any other device in its own browser. A page handed to this Mac, by Aere
+//  Browser or as an ordinary web page, opens like any other link from outside (`HandoffPolicy.page(from:)`).
 //
 //  Which page: the Peek page while a Peek is open in the key window, else the selected tab (in a Split View the
 //  focused pane). Nothing is published when the key window is an incognito window, shows an Easel, a Note, the
@@ -35,7 +35,7 @@ final class SystemHandoffSink: NSObject, HandoffSink, NSUserActivityDelegate {
     private var activity: NSUserActivity?
 
     func publish(url: URL, title: String) {
-        let activity = self.activity ?? NSUserActivity(activityType: NSUserActivityTypeBrowsingWeb)
+        let activity = self.activity ?? NSUserActivity(activityType: HandoffPolicy.activityType)
         activity.isEligibleForHandoff = true
         activity.isEligibleForSearch = false
         activity.isEligibleForPublicIndexing = false
@@ -96,6 +96,16 @@ final class RecordingHandoffSink: HandoffSink {
 }
 
 enum HandoffPolicy {
+    /// The same in Aere Browser for iPhone (`PageHandoff.type`), and in both Info.plists.
+    static let activityType = "com.sanskarthapa.aere-browser.page"
+
+    /// The page another device hands to this Mac.
+    static func page(from activity: NSUserActivity) -> URL? {
+        guard [activityType, NSUserActivityTypeBrowsingWeb].contains(activity.activityType), let url = activity.webpageURL,
+              ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
+        return url
+    }
+
     /// Tests only: lets loopback / `.localhost` fixture pages count as public (a no-op outside the XCTest host).
     nonisolated(unsafe) static var allowsLoopbackForTests = false {
         didSet { if !LinkSafety.isXCTestProcess { allowsLoopbackForTests = false } }

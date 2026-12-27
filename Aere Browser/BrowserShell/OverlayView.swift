@@ -235,7 +235,14 @@ final class OverlayView: ScribbleDrawnView {
         onDismiss = nil
     }
 
-    override func hitTest(_ point: NSPoint) -> NSView? { isOutgoing ? nil : super.hitTest(point) }
+    /// (Tabs on top) One of the card's rows is being dragged to somewhere under it: the card is out of the way until it closes.
+    private(set) var isAside = false
+    func stepAside() {
+        isAside = true
+        alphaValue = 0
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { isOutgoing || isAside ? nil : super.hitTest(point) }
 
     init(card: OverlayCardView, placement: Placement, identifier: String = "aere.overlay") {
         self.card = card

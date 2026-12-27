@@ -459,7 +459,7 @@ final class DownloadTagView: FlippedDrawnView {
     }
 
     /// Where the anchor is, seen from the card.
-    enum Tail: Equatable { case below, leading, trailing }
+    enum Tail: Equatable { case below, above, leading, trailing }
 
     /// The card's size with its checker shadow.
     static let cardSize = NSSize(width: 228, height: 59)
@@ -914,6 +914,10 @@ final class DownloadTagView: FlippedDrawnView {
             let x = min(max(tip.x, face.minX + 16), face.maxX - 16)
             a = CGPoint(x: x - half, y: face.maxY - 0.5)
             b = CGPoint(x: x + half, y: face.maxY - 0.5)
+        case .above:
+            let x = min(max(tip.x, face.minX + 16), face.maxX - 16)
+            a = CGPoint(x: x - half, y: face.minY + 0.5)
+            b = CGPoint(x: x + half, y: face.minY + 0.5)
         case .leading:
             let y = min(max(tip.y, face.minY + 14), face.maxY - 14)
             a = CGPoint(x: face.minX + 0.5, y: y - half)
@@ -949,13 +953,20 @@ extension BrowserRootView {
         if let button = downloadsButtonRect(sidebarFrame: sidebarFrame), !sidebarAway {
             let width = min(size.width, max(150, sidebarFrame.width - 24))
             let x = min(max(button.midX - width * 0.62, sidebarFrame.minX + 12), sidebarFrame.maxX - 12 - width)
+            if tabsOnTop {
+                let rect = NSRect(x: x, y: button.maxY + 6 + DownloadTagView.tailLength, width: width, height: size.height)
+                return downloadTag.place(card: rect, tip: CGPoint(x: button.midX, y: button.maxY + 2), tail: .above)
+            }
             let rect = NSRect(x: x, y: button.minY - 6 - DownloadTagView.tailLength - size.height, width: width,
                               height: size.height)
             downloadTag.place(card: rect, tip: CGPoint(x: button.midX, y: button.minY - 2), tail: .below)
         } else {
             let y = card.maxY - size.height - 16
             let tipY = y + (size.height - AereTheme.compactShadowOffset) / 2
-            if isSidebarOnRight {
+            if tabsOnTop {
+                let rect = NSRect(x: card.maxX - 14 - size.width, y: card.minY + 14 + DownloadTagView.tailLength, width: size.width, height: size.height)
+                downloadTag.place(card: rect, tip: CGPoint(x: rect.midX, y: card.minY + 6), tail: .above)
+            } else if isSidebarOnRight {
                 let rect = NSRect(x: card.maxX - 14 - DownloadTagView.tailLength - size.width, y: y, width: size.width,
                                   height: size.height)
                 downloadTag.place(card: rect, tip: CGPoint(x: card.maxX - 6, y: tipY), tail: .trailing)
@@ -973,6 +984,7 @@ extension BrowserRootView {
         let button = sidebar.libraryButton.frame
         guard sidebar.bounds.width > 0, button.width > 0, !sidebar.libraryButton.isHidden else { return nil }
         let fromRight = sidebar.bounds.width - button.minX
+        if tabsOnTop { return NSRect(x: sidebarFrame.maxX - fromRight, y: sidebarFrame.minY + button.minY, width: button.width, height: button.height) }
         let fromBottom = sidebar.bounds.height - button.minY
         return NSRect(x: sidebarFrame.maxX - fromRight, y: sidebarFrame.maxY - fromBottom, width: button.width,
                       height: button.height)
@@ -980,7 +992,8 @@ extension BrowserRootView {
 
     /// Where a flight ends: the button, or the tag's tip while the sidebar is away.
     var downloadFlightTarget: CGPoint {
-        if downloadTag.tail == .below, let button = downloadsButtonRect(sidebarFrame: sidebar.frame) { return CGPoint(x: button.midX, y: button.midY) }
+        let isAway = tabsOnTop && floatsSidebar && !isSidebarRevealed
+        if downloadTag.tail == .below || downloadTag.tail == .above && !isAway, let button = downloadsButtonRect(sidebarFrame: sidebar.frame) { return CGPoint(x: button.midX, y: button.midY) }
         return convert(downloadTag.tip, from: downloadTag)
     }
 

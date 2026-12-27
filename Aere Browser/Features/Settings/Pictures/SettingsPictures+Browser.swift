@@ -59,7 +59,9 @@ extension PictureKit {
     // MARK: Appearance
 
     private func sidebarSide() -> PictureLayer {
-        func aside(_ x: CGFloat) -> [PictureMoment] { [.init(0, 18, .home), .init(34, 68, .at(x, 0)), .init(84, 100, .home)] }
+        func aside(_ x: CGFloat) -> [PictureMoment] {
+            [.init(0, 14, .home), .init(28, 46, .at(x, 0)), .init(54, 82, .at(x, 0, opacity: 0)), .init(92, 100, .home)]
+        }
         return group {
             shadow(28, 19, 268, 156, 10)
             box(24, 14, 268, 156, .outlined(.pictureCoral, 1.6), 10)
@@ -75,6 +77,13 @@ extension PictureKit {
                 rule(106, 36, 90, 8)
                 rules(106, 56, [160, 150, 164, 120])
                 box(106, 104, 164, 46, .area, 5)
+            }
+            group(still: .gone, [.init(0, 46, .gone), .init(54, 82, .home), .init(92, 100, .gone)]) {
+                for (index, width) in [30, 24, 28].enumerated() { tab(48 + CGFloat(index) * 60, 24, 54, chosen: index == 0, line: CGFloat(width)) }
+                for index in 0..<3 { dot(33 + CGFloat(index) * 5, 32, 1.8, .filled(.settingsCard, opacity: 0.85)) }
+                box(30, 44, 256, 122, .page, 7)
+                rule(46, 60, 90, 8)
+                rules(46, 78, [210, 190, 200])
             }
         }
     }

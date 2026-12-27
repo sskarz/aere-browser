@@ -50,6 +50,11 @@ nonisolated struct SiteSearchEngine: Codable, Equatable, Hashable, Identifiable,
         return URL(string: template.replacingOccurrences(of: "%s", with: encoded))
     }
 
+    /// (Sync) A user name and password in an address stay on this device, as those of a pinned tab do.
+    static func withoutSignIn(_ template: String) -> String {
+        template.replacingOccurrences(of: #"^(https?://)[^/?#]*@"#, with: "$1", options: [.regularExpression, .caseInsensitive])
+    }
+
     /// Why a keyword / name / template can't be saved.
     enum Problem: Error, Equatable {
         case emptyKeyword, keywordTooLong, keywordHasSpaces, keywordHasPercent, duplicateKeyword(String)

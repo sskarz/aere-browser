@@ -24,7 +24,7 @@ struct ProjectScreen: View {
                 .navigationTitle(found.name)
                 .toolbar(.hidden, for: .navigationBar)
         } else {
-            GoneView(text: "This project isn\u{2019}t on \(link.name) any more.")
+            GoneView(text: link.goneText(of: project))
         }
     }
 }

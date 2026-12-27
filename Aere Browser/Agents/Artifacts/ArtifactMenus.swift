@@ -147,16 +147,9 @@ extension ArtifactViewerView {
     /// A new artifact with the version on screen as its v1; the viewer shows it.
     func duplicate() {
         guard let artifact, let shown = shownVersion else { return }
-        let storage = AereArtifacts.storage
         Task { @MainActor [weak self] in
             do {
-                let payload = try await Task.detached {
-                    try ArtifactFiles.payload(of: artifact.id, version: shown.version, entry: shown.entry, storage: storage)
-                }.value
-                let suffix = " copy"
-                let title = String(artifact.title.prefix(ArtifactLimits.titleCharacters - suffix.count)) + suffix
-                let copy = try await AereArtifacts.create(title: title, kind: artifact.kind, summary: artifact.summary,
-                                                          payload: payload, by: .person(for: artifact))
+                let copy = try await AereArtifacts.duplicate(artifact, shown)
                 guard let self else { return }
                 self.notice("Made \(copy.handle), a copy of \(artifact.handle).", .saved)
                 if self.place == .tab { self.browser?.openArtifactTab(copy.id) } else { self.show(copy.id) }
@@ -166,6 +159,18 @@ extension ArtifactViewerView {
                 self?.notice(error.localizedDescription, .problem)
             }
         }
+    }
+}
+
+extension AereArtifacts {
+    /// A new artifact with that version as its v1.
+    static func duplicate(_ artifact: AereArtifact, _ version: AereArtifactVersion, as id: UUID = UUID()) async throws -> AereArtifact {
+        let storage = storage
+        let payload = try await Task.detached {
+            try ArtifactFiles.payload(of: artifact.id, version: version.version, entry: version.entry, storage: storage)
+        }.value
+        let suffix = " copy", title = String(artifact.title.prefix(ArtifactLimits.titleCharacters - suffix.count)) + suffix
+        return try await create(title: title, kind: artifact.kind, summary: artifact.summary, payload: payload, by: .person(for: artifact), id: id)
     }
 }
 

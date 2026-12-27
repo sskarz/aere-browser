@@ -145,6 +145,17 @@ extension AgentPaneUnitTests {
         XCTAssertTrue(ProjectSkill.text.contains("whatever other skills say to do first"))
         XCTAssertFalse(ProjectSkill.text.contains("or when its steps depend on each other in order"), "no way out of delegating")
         XCTAssertFalse(ProjectSkill.text.contains("start few threads"))
+        // (2026-12-26, review) Agents that are told only what is NOT the person's OK ask again for what the person just said.
+        XCTAssertTrue(ProjectSkill.text.contains("A message with no such line is the person's own"))
+        XCTAssertTrue(ProjectSkill.text.contains("they picked on your `ask_person` card"))
+        XCTAssertTrue(ProjectSkill.text.contains("that you would normally ask about"))
+        // (2026-12-26) A few quick lookups in the project's files are the coordinator's own (lookup-cost.mjs); websites and anything unsure stay threads.
+        XCTAssertTrue(ProjectSkill.text.contains("a few lookups in the project's files"))
+        XCTAssertTrue(ProjectSkill.text.contains("uses Aere's browser"))
+        XCTAssertTrue(ProjectSkill.text.contains("When in doubt, start a thread."))
+        for text in [ProjectMCPTools.coordinatorRole, ProjectMCPTools.definition("start_thread")["description"] as? String ?? ""] {
+            XCTAssertTrue(text.contains("a few lookups in the project's files or one small edit"), text)
+        }
         // A plain YAML scalar can't hold ": " (strict parsers such as js-yaml would skip the whole skill).
         let frontmatter = ProjectSkill.text.components(separatedBy: "\n---\n").first ?? ""
         for line in frontmatter.components(separatedBy: "\n").dropFirst() where line.contains(": ") {
@@ -158,7 +169,7 @@ extension AgentPaneUnitTests {
         XCTAssertTrue(ProjectMCPTools.coordinatorRole.hasPrefix("You are the coordinator of an Aere project, so don't do the work yourself"))
         // Codex 0.178 shows the instructions cut off after about 330 characters: the rule must be whole before that.
         let codexSees = String(ProjectMCPTools.coordinatorRole.prefix(320))
-        for words in ["don't do the work yourself", "start_thread", "one per independent part", "Yourself, do only a quick answer, one lookup or one small edit."] {
+        for words in ["don't do the work yourself", "start_thread", "one per independent part", "Yourself, do only a quick answer, a few lookups"] {
             XCTAssertTrue(codexSees.contains(words), words)
         }
         for role in [ProjectMCPTools.coordinatorRole, ProjectMCPTools.threadRole] {

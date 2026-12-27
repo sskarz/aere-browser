@@ -243,12 +243,11 @@ What a program of the same user can and can't do.
 
 - **Held:** guessing a key (256 bits); finding one in Settings, the activity log, errors or resources; using an MCP key on the
   command line (it gets that agent's command-line session, never the MCP one); getting a remembered agent's "Always" by using its
-  name.
+  name; using a chat's key. That key is in its helper's environment, which other programs can read, so it works only for a helper
+  that runs under the chat's own agent (`AgentSessionCallers.paneKeyCaller`), and not where that can't be told.
 - **Not prevented:**
   - It can read an agent's key file and edit Aere's stored list of keys. Keys tell agents that were set up from programs that only
     claim a name, no more.
-  - A chat's key is in its helper's environment, where `ps eww` shows it while it runs. Used from outside the chat's agent it is
-    logged but still works, except for `project-tool`, which refuses it.
   - "Started by" is read by pid. A parent that becomes a signed program after starting the helper shows that program's signature.
 
 ## Known limits

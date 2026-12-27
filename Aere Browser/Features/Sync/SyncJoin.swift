@@ -97,6 +97,8 @@ nonisolated enum SyncJoin {
                 isSamePlace($0, $1) && (!sameFolder || isSameFolder($0, $1)) && (!sameName || $0["name"] == $1.payload["name"])
             }
         }
+        let twins = ledger.adoptTwins(of: left)
+        left.removeAll { twins.contains($0.id) }
         each(.keyword, { text($0["keyword"]) }, { text($0.payload["keyword"]) })
         each(.route, { $0["pattern"] ?? "" }, { $0.payload["pattern"] ?? "" }) { entity, record in
             entity["match"] == record.payload["match"] && entity["pattern"] == record.payload["pattern"] && shared(.space, entity["space"]) == record.payload["space"]
@@ -107,7 +109,8 @@ nonisolated enum SyncJoin {
         let ownSpaces = Set(left.filter { $0.kind == .space && shared(.profile, $0["profile"]) == nil }.map(\.id))
         func goes(_ entity: SyncEntity) -> Bool {
             switch (entity.kind, way) {
-            case (.profile, _), (.choice, _), (.mac, _): false
+            // (Reading List, highlights and notes are put together, whatever was chosen: nothing that was written goes.)
+            case (.profile, _), (.choice, _), (.mac, _), (.page, _), (.mark, _), (.note, _): false
             case (.space, .useCloud): cloudHas.contains(.space) && !ownSpaces.contains(entity.id)
             case (.item, .useCloud):
                 cloudHas.contains(.space) && (entity["section"] == "favorite" ? shared(.profile, entity["profile"]) != nil : !ownSpaces.contains(entity["space"] ?? ""))

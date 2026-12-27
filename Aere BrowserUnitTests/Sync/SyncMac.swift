@@ -98,6 +98,13 @@ final class SyncMac {
         transport.exchange()
     }
 
+    /// The same, once the Reading List, highlights and notes were read again.
+    func syncAll() async {
+        await center.readShelf()
+        sync()
+        await center.readShelf()
+    }
+
     // MARK: The person
 
     var home: Space { workspace.visibleSpaces[0] }
@@ -146,6 +153,8 @@ class SyncMacsTestCase: AereUnitTestCase {
     }
 
     func rounds(_ count: Int = 4) { for _ in 0..<count { macs.forEach { $0.sync() } } }
+
+    func allRounds(_ count: Int = 4) async { for _ in 0..<count { for mac in macs { await mac.syncAll() } } }
 
     func assertSame(_ message: String = "", file: StaticString = #filePath, line: UInt = #line) {
         for mac in macs.dropFirst() { XCTAssertEqual(mac.sidebar, macs[0].sidebar, message, file: file, line: line) }

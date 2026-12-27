@@ -311,6 +311,12 @@ protocol WorkspaceObserver: AnyObject {
     func workspace(_ workspace: Workspace, easelDidChange id: UUID)
     /// (M14) A note's title changed while it was edited (the sidebar row follows; nothing else is rebuilt).
     func workspace(_ workspace: Workspace, noteTitleDidChange id: UUID)
+    /// (Sync) A note's text came from another device: an editor of it shows that.
+    func workspace(_ workspace: Workspace, noteDidChangeElsewhere id: UUID)
+    /// (Sync) The notes put away, or their texts, changed.
+    func workspaceNotesPutAwayDidChange(_ workspace: Workspace)
+    /// (Sync) What was typed in a note a moment ago is saved now.
+    func saveNotesNow(of workspace: Workspace)
 }
 
 extension WorkspaceObserver {
@@ -320,6 +326,9 @@ extension WorkspaceObserver {
     func workspace(_ workspace: Workspace, previewLink url: URL, from itemID: UUID) {}
     func workspace(_ workspace: Workspace, easelDidChange id: UUID) {}
     func workspace(_ workspace: Workspace, noteTitleDidChange id: UUID) {}
+    func workspace(_ workspace: Workspace, noteDidChangeElsewhere id: UUID) {}
+    func workspaceNotesPutAwayDidChange(_ workspace: Workspace) {}
+    func saveNotesNow(of workspace: Workspace) {}
 }
 
 /// How long the archive keeps things. Archived tabs and Easels expire this long after `archived_at`.
@@ -456,6 +465,8 @@ final class Workspace {
     /// (M14) Notes as stored (the JSON is decoded the first time a note opens) and the documents decoded or edited
     /// this session. An archived note is in neither: its text stays in the store until it is restored or expires.
     private var noteStored: [UUID: NoteRecord] = [:]
+    /// Notes whose row shows a title that isn't saved yet (it follows the typing, `updateNote` saves).
+    private var noteTitlesUnsaved: Set<UUID> = []
     private var noteDocuments: [UUID: NoteDocument] = [:]
     /// (M14) Live Folders: pinned folders filled from an RSS / Atom feed.
     private(set) var liveFolders: LiveFolderModel!
@@ -549,7 +560,11 @@ final class Workspace {
             easels[record.id] = record
             if record.damagedDocument != nil { easelDamage[record.id] = EaselDamage() }
         }
-        for record in snapshot.notes where items[record.id]?.kind == .note { noteStored[record.id] = record }
+        for record in snapshot.notes where items[record.id]?.kind == .note {
+            noteStored[record.id] = record
+            // A note is named by its text: a row left behind by an older Aere or a crash gets its name back.
+            if let name = record.name { items[record.id]?.title = name }
+        }
         liveFolders = LiveFolderModel(workspace: self, folders: snapshot.liveFolders, items: snapshot.liveFolderItems,
                                       meta: snapshot.meta,
                                       refreshInterval: liveFolderRefreshInterval, fetchTimeout: liveFolderFetchTimeout)
@@ -1143,7 +1158,18 @@ final class Workspace {
         }
         var list = children(section: .today, parentID: item.parentID, spaceID: space.id, profileID: space.profileID)
             .filter { $0 !== item }
-        if let opener, let index = list.firstIndex(where: { $0 === opener }) {
+        if let opener, opener.parentID == nil, AereSettings.shared.tabsPlace == .top {
+            // The line of tabs is this list from right to left (a folder's tabs aren't): right of its opener is before it, and
+            // before the whole split it is in.
+            let panes = splitGroup(containing: opener.id)?.itemIDs ?? [opener.id]
+            let index = list.firstIndex { panes.contains($0.id) } ?? 0, order = list[index].sortOrder
+            if isNew, index == 0 || order - list[index - 1].sortOrder > 1 {
+                item.sortOrder = order - 1
+                save([item])
+                return
+            }
+            list.insert(item, at: index)
+        } else if let opener, let index = list.firstIndex(where: { $0 === opener }) {
             if isNew, index + 1 >= list.count || list[index + 1].sortOrder - opener.sortOrder > 1 {
                 item.sortOrder = opener.sortOrder + 1
                 save([item])
@@ -1346,6 +1372,7 @@ final class Workspace {
     func noteTitleChanged(_ id: UUID, to title: String) {
         guard let item = items[id], item.kind == .note, item.title != title else { return }
         item.title = title
+        noteTitlesUnsaved.insert(id)
         for window in windows { window.workspace(self, noteTitleDidChange: id) }
     }
 
@@ -1353,15 +1380,37 @@ final class Workspace {
     /// and the search text are made on the store's queue.
     func updateNote(_ id: UUID, document: NoteDocument, now: Date = Date()) {
         guard let item = items[id], item.kind == .note else { return }
-        let changedTitle = item.title != document.title
+        let changedTitle = item.title != document.title, isUnsaved = noteTitlesUnsaved.remove(id) != nil
         item.title = document.title
         noteDocuments[id] = document
         noteStored[id] = nil
         store?.saveNote(id: id, profileID: item.profileID, document: document, createdAt: item.createdAt, updatedAt: now)
-        if changedTitle {
-            save([item])
-            for window in windows { window.workspace(self, noteTitleDidChange: id) }
+        if changedTitle || isUnsaved { save([item]) }
+        if changedTitle { for window in windows { window.workspace(self, noteTitleDidChange: id) } }
+    }
+
+    /// (Sync) A note another device wrote, already in the store. One that isn't in the sidebar is in the Library.
+    func syncPutNote(_ note: ShelfNote) {
+        guard let item = items[note.id], item.kind == .note else { return }
+        let title = NoteDocument.decode(note.body)?.title ?? item.title, changedTitle = item.title != title
+        item.title = title
+        noteDocuments[note.id] = nil
+        noteStored[note.id] = NoteRecord(id: note.id, profileID: item.profileID, title: title, body: note.body, createdAt: note.made, updatedAt: note.changed)
+        if changedTitle { save([item]) }
+        for window in windows {
+            if changedTitle { window.workspace(self, noteTitleDidChange: note.id) }
+            window.workspace(self, noteDidChangeElsewhere: note.id)
         }
+    }
+
+    /// (Sync) A note deleted on another device leaves the sidebar, and an Undo that was still up has nothing to bring back.
+    func syncRemoveNote(_ id: UUID) {
+        deletions.cancel(id)
+        if items[id]?.kind == .note { delete(id) }
+    }
+
+    func syncNotesDidChange(_ didChange: Bool) {
+        if didChange { for window in windows { window.workspaceNotesPutAwayDidChange(self) } }
     }
 
     /// Lets go of an Easel's or Note's content in memory (the store keeps, archives or cascades its own rows).
@@ -1369,6 +1418,7 @@ final class Workspace {
         easels[id] = nil
         noteStored[id] = nil
         noteDocuments[id] = nil
+        noteTitlesUnsaved.remove(id)
     }
 
     /// (M14) Brings an archived note back to the top of `space`'s Today list with its text. The shared closed-items
@@ -1385,7 +1435,7 @@ final class Workspace {
             return nil
         }
         let item = SidebarItem(id: record.id, profileID: space.profileID, spaceID: space.id, section: .today,
-                               kind: .note, title: record.title)
+                               kind: .note, title: stored.name ?? record.title)
         items[item.id] = item
         noteStored[item.id] = stored
         placeToday(item, after: nil, in: space)

@@ -143,6 +143,7 @@ extension BrowserWindowController {
         case .translate: return pill(sidebar.translateButton)
         case .summary: return pill(sidebar.aiButton)
         case .ads, .cookies, .links, .developer: return pill(sidebar.sitePermissionsButton)
+        case .project where rootView.tabsOnTop: return learnRect(sidebar.top.agentsTab)
         case .agent, .project, .monitor: return learnRect(sidebar.agentButton)
         case .voice: return learnRect(rootView.cue)
         case .capture, .reopen, .recent, .sleep, .fold, .preview, .video, .spotlight, .privateLock, .paperPlane, .flightPaths, .extensions: return nil
@@ -161,7 +162,7 @@ extension BrowserWindowController {
         guard let id, rootView.sidebar.dragState == nil, currentSplitGroup == nil, let row = rootView.sidebar.row(for: id),
               let from = learnRect(row) else { return nil }
         let page = rootView.container.convert(rootView.container.cardRect, to: rootView)
-        let to = NSPoint(x: page.minX + page.width * (rootView.isSidebarOnRight ? 0.14 : 0.86), y: page.midY)
+        let to = NSPoint(x: page.minX + page.width * (rootView.isMirrored ? 0.14 : 0.86), y: page.midY)
         return CueGlide(title: workspace.items[id]?.displayTitle ?? "", from: from, to: to)
     }
 
@@ -238,7 +239,7 @@ extension BrowserWindowController {
         case .hide: return key(.toggleSidebar)
         case .reopen: return closedItems.isEmpty ? nil : key(.reopenClosedTab)
         case .paint: return command(.spaceColor)
-        case .side: return command(.sidebarSide)
+        case .side: return command(rootView.tabsOnTop ? (AereSettings.shared.tabsSide == .right ? .tabsOnRight : .tabsOnLeft) : .sidebarSide)
         case .reader: return pageToolIsAvailable(.reader) ? key(.reader) : nil
         case .ask: return hasPage ? key(.find) : nil
         case .summary: return hasPage ? key(.summarisePage) : nil

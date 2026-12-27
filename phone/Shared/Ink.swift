@@ -87,11 +87,12 @@ enum Ink {
 
 /// The shadow of Aere's cards: small squares, as a stamp leaves them.
 struct CheckerPaper: View {
+    var color = Color.ink
     private static let tile = UIGraphicsImageRenderer(size: CGSize(width: 5, height: 5)).image { context in
         for place in [CGPoint.zero, CGPoint(x: 2.5, y: 2.5)] { context.fill(CGRect(origin: place, size: CGSize(width: 2.5, height: 2.5))) }
     }.withRenderingMode(.alwaysTemplate)
 
-    var body: some View { Image(uiImage: Self.tile).resizable(resizingMode: .tile).foregroundStyle(Color.ink).accessibilityHidden(true) }
+    var body: some View { Image(uiImage: Self.tile).resizable(resizingMode: .tile).foregroundStyle(color).accessibilityHidden(true) }
 }
 
 /// Behind whatever lies on the page: paper, its outline and its shadow.
@@ -185,6 +186,7 @@ nonisolated enum PenIcon: String, CaseIterable {
     case translate = "M3.5 6H13M8.2 3.8V6M11 6C10.2 10 7.5 13 4 14.5M5.8 8.5C7 11 9 13 11.5 14M12.5 20L16.5 10.5 20.5 20M14 17H19"
     case next = "M8 5L15.5 12 8 19"
     case down = "M5 9L12 16 19 9"
+    case get = "M12 4V15.5M6.8 10.7C8.9 12.2 10.6 13.8 12 15.9 13.4 13.8 15.1 12.2 17.2 10.7M5 20H19"
     case clock = "M12 3.5A8.5 8.5 0 1 0 12.1 20.5 8.5 8.5 0 0 0 12 3.5M12 7.5V12.5L15.5 14.5"
     case bell = "M6 16.5C7.5 14.5 6.5 12 7.2 9.5 8 6 16 6 16.8 9.5 17.5 12 16.5 14.5 18 16.5ZM10 19.5C11 20.8 13 20.8 14 19.5"
     case stop = "M7 7H17V17H7Z"
@@ -223,9 +225,17 @@ nonisolated enum PenIcon: String, CaseIterable {
     case bin = "M4.5 7H19.5M9.5 7V4.5H14.5V7M6.5 7L7.5 20H16.5L17.5 7M10.3 10.5V16.5M13.7 10.5V16.5"
     case out = "M9 6H5V19H18V15M12.5 4.5H19.5V11.5M19 5L11.5 12.5"
     case undo = "M8 5L4 9.5 8.5 13.5M4.5 9.5H14C18 9.5 20 12 20 14.8 20 17.6 17.5 20 14 20H9"
+    case key = "M8 11.5A4 4 0 1 0 8.1 19.5 4 4 0 0 0 8 11.5M11 12.7L19.5 4.2M16 7.7L18.5 10.2"
     case ask = "M4.5 5H19.5V16H12L7.5 20V16H4.5ZM8.5 9H15.5M8.5 12.3H13"
     case one = "M3.5 5H20.5V19H3.5Z"
     case none = "M12 4A8 8 0 1 0 12.1 4M6.5 17.5L17.5 6.5"
+    case shelf = "M4 4.5V19.5M4 5H8.5V19.5M8.5 7H13V19.5M14.2 7.8L18 6.8 21 18.3 17.2 19.3ZM3 19.5H15"
+    case later = "M6 4H18V20L12 15.5 6 20Z"
+    case marker = "M9 15L5.5 11.5 15 3.5 20 8.5 12 18ZM5.5 11.5L4.5 16 7.5 17.5M4 20.5H20"
+    case tick = "M4.5 4.5H19.5V19.5H4.5ZM8 12C9.5 13.3 10.5 14.5 11.2 16 12.8 12 14.5 9.5 16.5 8"
+    case head = "M6 5V19M18 5V19M6 12H18"
+    case bullet = "M5 7V7.1M5 12V12.1M5 17V17.1M10 7H20M10 12H20M10 17H20"
+    case bold = "M7 5H12.5C17.5 5 17.5 11.5 12.5 11.5H7ZM7 11.5H13.5C19 11.5 19 19 13.5 19H7Z"
 }
 
 struct PenMark: View {

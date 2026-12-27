@@ -29,10 +29,14 @@ One stage (`BrowserStage`) has everything on it, and one number says how far the
 - **One bar** (`StageBar`) is the address, the row of Spaces, the search, the menu and what a Space looks like, one after the other. Pulled up, it brings the tabs. A drawn `Grip` on the bar and on the lifted page's lower edge says that they can be pulled, and moves a little until it was done once.
   What a page alone needs takes its place too, and ends by itself with that page: a link over a pinned tab, hiding a part, asking about it.
 - **Every Space is a tile in its own color**, the one the person is in has an outline and its name. No button stands for "the next one" without saying so.
-- **Favorites are a tray** of one row above the thumb, not a grid.
+- **Over a page the bar has the Space's color** (`BarPaper`), from what testers said about a white pill on white pages (Sanskar picked it from [playable mockups](https://claude.ai/artifact/Y24QPoypA4HgkXe3ie4Nk2), 2026-12-26). Its ink edge has a thin line of the opposite around it, so one of the two is seen on any page, photos too, and nothing has to be asked of the page while it scrolls. A Space without a color would be white on white: there the bar is black on a light page and white on a dark one. What replaces the address for a moment (hiding a part, asking) stays a card.
+- **Favorites are a tray** of one row above the thumb, not a grid. Up to six are all in sight. Of more, five and a half are, and the row slides. The one on screen comes into the middle.
+- **Air** (`ListSize`, `StageLayout.gap`, `listEdges`): rows are 50 high with 6 between them, and every card is 16 from the edge of the screen. Between the page and the first heading is more than between rows. On screens lower than 800 points the page's card gives way, not the rows.
+- **What scrolls goes out softly** where there is more of it (`SoftEnds`), and only there: tabs never run into the page's edge.
+- **A new tab is a blank page** with the search over it (`NewTabPage`), not a search over the page before. That one goes on under it. A new Space's tick leads there too, and a Space with nothing open has a field on its card that does.
 - **Two pages, or a page over a pinned tab, are cards** on the Space's color. A page keeps its card for as long as it is seen, so it slides and grows and is never drawn anew.
 - What stands on the Space's color is dark or light with the Space (`SpaceInk`), the page's own boxes with the phone (`phoneScheme`).
-- **iPhone Duo.** The page has the whole screen, without a clock ([the rules](iphone-browser.md)). Open, the tabs stand beside the page until the bar's first button puts them away.
+- **iPhone Duo.** The page has the whole screen, without a clock ([the rules](iphone-browser.md)). Open and on its side, the tabs stand beside the page until the bar's first button puts them away. Open and upright it has one pane, as a closed one: a sidebar there left the page narrower than a phone's (Sanskar, 2026-12-26; `Panes.leastWidth`).
   The page is as wide as its card in every frame of that: WebKit gets the new width once, at the start, a picture of the old page covers it until it is drawn, and both are scaled with the card (`WebRoom.keepPicture`, `AsWideAs`).
 
 ### Settings
@@ -47,11 +51,19 @@ From a [playable mockup](https://claude.ai/artifact/Gj4sctq7Njt8X4WFn2eQvS) (202
   Words below a row's name (`SettingsRow.note`) are only for what isn't as the switch says: "Not blocking yet".
 - Search engines are told apart by marks the app draws itself (`EngineMark`). None of them is asked for its icon.
 
+### The Library
+
+From a [mockup](https://claude.ai/artifact/Y1BzbDKRh4JZEGbUpY12JQ) (2026-12-26). It is a sheet like Settings, with five places in one row (`LibraryTabs`), and opens at the one that was open last.
+
+- **Marked words look marked** in the list too (`MarkedLines`): the marker's color runs along each line of them. They stand below the page they are from.
+- **A note is only its words.** Dots, numbers and boxes are drawn (`NoteMarker`); what is ticked gets a tick and a line through it in red pen. The tools stand on the keyboard, and the picture of the sheet gives way to them.
+- **The card for marked words** grows out of the bar, and the page moves only as far as the words need to stay in sight.
+
 ## Aere Agents
 
 - **Three tabs** (`TabMarks`): Chats, Projects, Needs you. Each keeps the pages opened from it (`AppModel.path`), pages slide over each other, and tabs fade. A blot of ink runs to the one on screen.
-- **The sidebar** (`Sidebar`) has everything on all Macs: projects, chats outside projects, a search over both and the threads. It comes out from behind the page, by its button or a finger. On an open iPhone Duo it stands beside the page and gives way to a project's threads, which stand there then.
-- **The buttons over a page** (`ShellMarks`) are drops of ink that grow and shrink with what a page has to offer (`AppModel.lead`, `acts`). They are in the row at the top, or in iOS's strip below the clock of an iPhone Duo, with the tabs at its end. A page only says its name, in a small card between them (`TopLine`), or in a row below where the clock and the buttons leave it no room, as on an open iPhone Duo that is upright. A list's large title goes into that card when it is scrolled away (`ListPage`).
+- **The sidebar** (`Sidebar`) has everything on all Macs: projects, chats outside projects, a search over both and the threads. It comes out from behind the page, by its button or a finger. On an open iPhone Duo on its side it stands beside the page and gives way to a project's threads, which stand there then.
+- **The buttons over a page** (`ShellMarks`) are drops of ink that grow and shrink with what a page has to offer (`AppModel.lead`, `acts`). They are in the row at the top, or in iOS's strip below the clock of an iPhone Duo, with the tabs at its end. A page only says its name, in a small card between them (`TopLine`), or in a row below where the clock and the buttons leave it no room. A list's large title goes into that card when it is scrolled away (`ListPage`).
 - **The first page** (`ChatsHome`) says how things stand, "Two things need you" to "All quiet", under Cue and a drawn Mac: up while something needs the person, down when nothing does, eyes shut when the Mac is away. Loops run along the cord only while an agent works.
 - **Something new is set up in its own box** (`Composer`): who does it is in the box, where it runs is the line below. What is pressed there opens one card over the box (`SetupCard`), and a press counts at once: there is nothing to save. What was picked last is there the next time.
 - **What goes along** is behind the + in the box (`AddButton`), which turns into a cross while its card is open: in a chat the agent with its model first, then Photos, Camera and Files. Each stands above the words as a tile from the moment it is picked, with its picture once that is copied (`FileTiles`).

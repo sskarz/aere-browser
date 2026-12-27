@@ -30,9 +30,9 @@ enum SettingsTutorial: String, CaseIterable {
     private var words: (title: String, caption: String, steps: [String]) {
         switch self {
         case .sidebarSide:
-            ("Sidebar on the left or right",
-             "Your tabs move to the side you pick. The page takes the rest.",
-             ["Pick Left or Right.",
+            ("Tabs left, right or on top",
+             "Your tabs move to where you pick. The page takes the rest.",
+             ["Pick Left, Right or Top.",
               "Drag the sidebar’s inner edge to make it wider.",
               "Reset puts the width back."])
         case .tabSleep:

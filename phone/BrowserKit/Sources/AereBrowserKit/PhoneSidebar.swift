@@ -71,8 +71,12 @@ public nonisolated struct PhoneItem: Codable, Equatable, Identifiable, Sendable 
         if !title.isEmpty { return title }
         return kind == .folder ? "Folder" : url.map { URLDisplay.host(of: $0) } ?? "New Tab"
     }
+    /// Of a pinned tab or Favorite: what it is called at its own address, wherever it is now.
+    var pinnedTitle: String { name ?? (title.isEmpty ? url.map { URLDisplay.host(of: $0) } ?? "" : title) }
     /// What it shows, or would show when opened.
     public var address: URL? { page ?? url }
+    /// The same for others to see: without a name and password in it.
+    public var plainAddress: URL? { address.map(URLDisplay.withoutCredentials) }
     /// It has gone somewhere else than where it was pinned.
     public var isAway: Bool { section != .today && PinnedHome.isAway(current: page, initial: pageStart, home: url) }
 }
@@ -104,6 +108,24 @@ public nonisolated struct PhoneSidebar: Codable, Equatable, Sendable {
     nonisolated var closedList: PhoneClosedList?
     /// Private tabs (`PhonePrivate`). Never written down.
     nonisolated var hidden: PhonePrivate?
+    /// What was chosen for all devices. (Nil in files from before that was a part of this.)
+    nonisolated var keptChoices: PhoneChoices?
+    nonisolated var choices: PhoneChoices {
+        get { keptChoices ?? PhoneChoices() }
+        set { keptChoices = newValue }
+    }
+
+    /// Choices that can't be read (from a newer Aere) cost only themselves: iCloud has them (`PhoneStore.Kept.fillInChoices`).
+    public nonisolated init(from decoder: any Decoder) throws {
+        let box = try decoder.container(keyedBy: CodingKeys.self)
+        profiles = try box.decode([PhoneProfile].self, forKey: .profiles)
+        spaces = try box.decode([PhoneSpace].self, forKey: .spaces)
+        items = try box.decode([PhoneItem].self, forKey: .items)
+        current = try box.decode(UUID.self, forKey: .current)
+        closedList = try box.decodeIfPresent(PhoneClosedList.self, forKey: .closedList)
+        hidden = try box.decodeIfPresent(PhonePrivate.self, forKey: .hidden)
+        keptChoices = try? box.decodeIfPresent(PhoneChoices.self, forKey: .keptChoices)
+    }
 
     /// As a new Mac starts: one Space, "Home".
     public init(id: UUID = UUID()) {
@@ -484,8 +506,10 @@ extension PhoneSidebar {
     }
 
     /// Nothing pinned, and the profile the person is in with its sign-ins. Its own "Home" goes as soon as iCloud's Spaces are there.
-    nonisolated func startingOver() -> PhoneSidebar {
+    /// `sharesChoices`: then the words and Flight Paths make room too, or they would go to iCloud.
+    nonisolated func startingOver(sharesChoices: Bool) -> PhoneSidebar {
         var new = PhoneSidebar()
+        new.keptChoices = sharesChoices ? PhoneChoices(engine: choices.engine) : keptChoices
         guard let profile = profile(space.profile) else { return new }
         new.profiles = [profile]
         new.spaces[0].profile = profile.id
@@ -523,7 +547,7 @@ extension PhoneSidebar {
     nonisolated func isOfFeed(_ item: PhoneItem) -> Bool { item.feed != nil || self[item.parent]?.feed != nil }
 
     nonisolated static func unique(_ raw: String?, or fallback: String, taken: [String]) -> String {
-        let cleaned = String(SharedSpaceText.cleaned(raw ?? "").prefix(maxName))
+        let cleaned = SharedSpaceText.line(raw ?? "", limit: maxName)
         let name = cleaned.isEmpty ? fallback : cleaned
         let taken = Set(taken.map { $0.lowercased() })
         guard taken.contains(name.lowercased()) else { return name }

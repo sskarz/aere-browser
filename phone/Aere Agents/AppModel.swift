@@ -25,27 +25,31 @@ enum Page: Hashable {
     case chat(mac: UUID, project: UUID, UUID)
     /// Of every agent, beginning with that Mac's.
     case usage(mac: UUID)
+    /// What the agents on all Macs made, beginning with that one's.
+    case artifacts(mac: UUID)
     /// `mac`: where it was asked for. Another one can be picked.
     case newProject(mac: UUID)
     /// What its new chats start with, and the models it uses.
     case projectSettings(mac: UUID, UUID)
-    /// Something an agent made in that chat.
+    /// Something an agent made in that chat. `chat`: or the project itself, whose list it was opened from (`isFromList`).
     case artifact(mac: UUID, project: UUID, chat: UUID, UUID)
 
     var mac: UUID {
         switch self {
-        case .project(let mac, _), .threads(let mac, _), .newThread(let mac, _), .chat(let mac, _, _), .usage(let mac), .newProject(let mac), .projectSettings(let mac, _), .artifact(let mac, _, _, _): mac
+        case .project(let mac, _), .threads(let mac, _), .newThread(let mac, _), .chat(let mac, _, _), .usage(let mac), .artifacts(let mac), .newProject(let mac), .projectSettings(let mac, _), .artifact(let mac, _, _, _): mac
         }
     }
 
     var project: UUID {
         switch self {
         case .project(_, let project), .threads(_, let project), .newThread(_, let project), .chat(_, let project, _), .projectSettings(_, let project), .artifact(_, let project, _, _): project
-        case .usage, .newProject: RemoteWire.noProject
+        case .usage, .artifacts, .newProject: RemoteWire.noProject
         }
     }
 
     var isThreads: Bool { if case .threads = self { true } else { false } }
+    /// Its list can be searched (`AppModel.searchesPage`).
+    var hasSearch: Bool { switch self { case .threads, .artifacts: true; default: false } }
 }
 
 /// What an agent asks, over whatever page the person is on.
@@ -59,6 +63,8 @@ struct Asking: Hashable {
 
 enum Sheet: Identifiable, Hashable {
     case setUp, macs
+    /// What a project's chats remember, and a folder more for it.
+    case memory(mac: UUID, project: UUID), folder(mac: UUID, project: UUID)
     var id: Self { self }
 }
 
@@ -127,7 +133,13 @@ final class AppModel {
             pagesChanged()
         }
     }
-    private var pathsNow: [Tab: [Page]] = [:]
+    private var pathsNow: [Tab: [Page]] = [:] {
+        didSet {
+            // Of artifacts that are open no more.
+            let open = Set(pathsNow.values.joined())
+            for page in Set(shares.keys).union(versions.keys).union(pickedVersions.keys) where !open.contains(page) { (shares[page], versions[page], pickedVersions[page]) = (nil, nil, nil) }
+        }
+    }
     /// Here the pages go first, tried on 12-25: iOS lays them out while the keyboard goes, and what changed after it in the same press was often
     /// missed. The buttons over them stayed those of the page that was left.
     private func pagesChanged() {
@@ -142,7 +154,7 @@ final class AppModel {
         get { paths[tab] ?? [] }
         set { paths[tab] = newValue }
     }
-    /// An open iPhone Duo: the sidebar and a project's threads have room beside the page.
+    /// An open iPhone Duo on its side: the sidebar and a project's threads have room beside the page.
     var isWide = false
     /// The sidebar beside the page, where there is room for both.
     private(set) var keepsSide = UserDefaults.standard.object(forKey: AppModel.sideKey) as? Bool ?? true
@@ -160,15 +172,19 @@ final class AppModel {
         set { if newValue != setupNow, !isWriting || (newValue != nil && newValue != .commands) { Keyboard.putAway() }; setupNow = newValue }
     }
     private var setupNow: Setup?
-    /// The threads on screen are searched.
-    var searchesThreads: Bool {
-        get { searchesThreadsNow }
-        set { if searchesThreadsNow, !newValue { Keyboard.putAway() }; searchesThreadsNow = newValue }
+    /// The threads or artifacts on screen are searched.
+    var searchesPage: Bool {
+        get { searchesPageNow }
+        set { if searchesPageNow, !newValue { Keyboard.putAway() }; searchesPageNow = newValue }
     }
-    private var searchesThreadsNow = false
+    private var searchesPageNow = false
     var sheet: Sheet?
     /// What an artifact on screen can be shared as.
     var shares: [Page: [HoldAct]] = [:]
+    /// And its versions.
+    var versions: [Page: ArtifactVersions] = [:]
+    /// And the older one the person looks at.
+    @ObservationIgnored var pickedVersions: [Page: Int] = [:]
     var asking: Asking? {
         get { askingNow }
         set { if newValue != askingNow { Keyboard.putAway(); held = nil }; askingNow = newValue }
@@ -216,8 +232,8 @@ final class AppModel {
     var shown: PhoneMacs { demo ?? macs }
     /// What needs the person, as the tab and the sidebar have it.
     var needsSomething: Bool { needsCount > 0 }
-    /// Questions, and messages that didn't arrive.
-    var needsCount: Int { deck.count + shown.links.reduce(0) { $0 + $1.undelivered.count } }
+    /// Questions, agents to sign in again, and messages that didn't arrive.
+    var needsCount: Int { deck.count + shown.links.reduce(0) { $0 + $1.undelivered.count + $1.signInsShown.count } }
     /// Its card is over what it is about: a tab's first page, or a question that is open. That one starts below it.
     var showsCoach: Bool { asking == nil ? path.isEmpty : coach.isRunning && coach.move?.id != "write" }
 
@@ -230,11 +246,17 @@ final class AppModel {
         let keys = KeychainPhoneKeys(service: (Bundle.main.bundleIdentifier ?? "AereAgents") + ".macs")
         macs = PhoneMacs(file: folder.appending(path: "macs.json"), world: PhoneWorld(keys: keys, alertKeys: KeychainPhoneKeys(service: PhoneAlertKeys.service, group: PhoneAlertKeys.accessGroup), name: UIDevice.current.name, files: folder.appending(path: "Files", directoryHint: .isDirectory)))
         if UserDefaults.standard.bool(forKey: "demo") {
-            var everyKind = false
+            var everyKind = false, hasUpdate = false, signedOut: [RemoteSignInOffer] = []
             #if DEBUG
             everyKind = UserDefaults.standard.string(forKey: "page") == "media"
+            hasUpdate = UserDefaults.standard.bool(forKey: "update")
+            // `-signedOut claude,codex`; `-signsOut claude` ends in two days.
+            let names = ["claude": "Claude Code", "codex": "Codex", "antigravity": "Antigravity", "opencode": "OpenCode"]
+            for (key, endsAt) in [("signedOut", nil), ("signsOut", Date.now + 2 * 86_400)] as [(String, Date?)] {
+                signedOut += (UserDefaults.standard.string(forKey: key) ?? "").split(separator: ",").map { RemoteSignInOffer(agent: String($0), name: names[String($0)] ?? String($0), endsAt: endsAt) }
+            }
             #endif
-            demo = PhoneDemo.macs(everyKind: everyKind)
+            demo = PhoneDemo.macs(everyKind: everyKind, hasUpdate: hasUpdate, signedOut: signedOut)
         }
         Task { [weak self] in
             for await _ in NotificationCenter.default.notifications(named: UIApplication.protectedDataDidBecomeAvailableNotification).map({ _ in () }) { self?.macs.readAgain() }
@@ -307,14 +329,14 @@ final class AppModel {
     /// Whoever a new message can go to on this Mac. While it hasn't said, only whoever got the last one. One whose Aere doesn't let a phone
     /// start chats has only its projects.
     func addressees(on link: PhoneLink) -> [Addressee] {
-        if let agents = link.agents, !agents.isEmpty { return agents.map { .agent(mac: link.id, $0.kind) } }
+        if let agents = link.agentsAndSignedOut, !agents.isEmpty { return agents.map { .agent(mac: link.id, $0.kind) } }
         if isWithoutAgents(link) { return [] }
         if link.isFresh, !link.looksForAgents { return link.projects.map { .project(mac: link.id, $0.id) } }
         return last.map { $0.mac == link.id ? [$0] : [] } ?? []
     }
 
     /// Somebody has to sign in to one there first.
-    func isWithoutAgents(_ link: PhoneLink) -> Bool { link.isFresh && !link.looksForAgents && link.agents?.isEmpty == true }
+    func isWithoutAgents(_ link: PhoneLink) -> Bool { link.isFresh && !link.looksForAgents && link.agentsAndSignedOut?.isEmpty == true }
 
     /// Who gets the message that is being written: whoever was picked, or got the last one. What is written may have been for one that is gone:
     /// that one isn't swapped.
@@ -335,7 +357,9 @@ final class AppModel {
 
     /// Its Mac found it so. It may be out of date, so a message can be sent all the same.
     func isSignedOut(_ to: Addressee?) -> Bool {
-        guard case .agent(let mac, let kind)? = to, options(of: to).isEmpty else { return false }
+        guard case .agent(let mac, let kind)? = to else { return false }
+        if shown[mac]?.needsSignIn(kind) == true { return true }
+        guard options(of: to).isEmpty else { return false }
         return shown[mac]?.agents?.contains { $0.kind == kind && $0.isSignedOut == true } == true
     }
 
@@ -478,7 +502,12 @@ final class AppModel {
     /// Nil: its own agent.
     func nextAgent(of chat: UUID?) -> Addressee? { chat.flatMap { nextAgents[$0] } }
 
-    func hand(_ chat: UUID, to next: Addressee?) { nextAgents[chat] = next }
+    func hand(_ chat: UUID, to next: Addressee?) {
+        nextAgents[chat] = next
+        // What waits there for the earlier agent to be signed in is for this one now.
+        guard case .agent(let mac, _)? = next, let link = shown[mac] else { return }
+        for message in link.outgoing.reversed() where message.chat == chat && message.waits == true { link.edit(message.id) }
+    }
 
     /// The chat whose page is about to be the one of the chat that goes on from it.
     private(set) var goingOn: (chat: UUID, next: UUID)?
@@ -698,7 +727,7 @@ final class AppModel {
     }
 
     #if DEBUG
-    /// `-demo YES -page ask`: straight to a page, for pictures of each without a hand on the screen.
+    /// `-demo YES -page ask`: straight to a page, for pictures of each without a hand on the screen. `-update YES`: a newer Aere waits on that Mac.
     private func show(_ name: String) async {
         try? await Task.sleep(for: .seconds(1))
         guard let link = shown.links.first, let project = link.projects.first else {
@@ -729,6 +758,7 @@ final class AppModel {
             sheet = .macs
         case "next": if let chat = link.plainChats?.first, let to = addressees(on: link).last { hand(chat.id, to: to); show([.chat(mac: link.id, project: RemoteWire.noProject, chat.id)]) }
         case "newProject": tab = .projects; newProject()
+        case "artifacts": showArtifacts()
         case "artifact":
             for chat in link.plainChats ?? [] {
                 let page = Page.chat(mac: link.id, project: RemoteWire.noProject, chat.id)
@@ -751,7 +781,7 @@ final class AppModel {
         tab = .chats
         isSideOut = false
         setup = nil
-        searchesThreads = false
+        searchesPage = false
     }
 
     /// From anywhere: in the tab where such pages are, with nothing behind them but its first page.
@@ -764,7 +794,7 @@ final class AppModel {
         stopWriting()
         isSideOut = false
         setup = nil
-        searchesThreads = false
+        searchesPage = false
     }
 
     /// The one that is on screen goes back to its first page.
@@ -775,7 +805,7 @@ final class AppModel {
         stopWriting()
         isSideOut = false
         setup = nil
-        searchesThreads = false
+        searchesPage = false
     }
 
     /// Its first page.
@@ -796,6 +826,13 @@ final class AppModel {
         paths = paths.mapValues { path in path.firstIndex(where: isIts).map { Array(path[..<$0]) } ?? path }
     }
 
+    /// The page of one that is deleted goes. What was opened after it stays closed.
+    func leave(artifact: UUID) {
+        func isIts(_ page: Page) -> Bool { if case .artifact(_, _, _, artifact) = page { true } else { false } }
+        guard paths.values.contains(where: { $0.contains(where: isIts) }) else { return }
+        paths = paths.mapValues { path in path.firstIndex(where: isIts).map { Array(path[..<$0]) } ?? path }
+    }
+
     /// The pages of one that isn't in the list any more.
     func leave(project: UUID) {
         func isIts(_ page: Page) -> Bool { page.project == project }
@@ -806,7 +843,7 @@ final class AppModel {
     func goBack() {
         setup = nil
         // Back at the threads their search is as it was left.
-        if !path.isEmpty, path.removeLast().isThreads { searchesThreads = false }
+        if !path.isEmpty, path.removeLast().hasSearch { searchesPage = false }
     }
 
     func toggleSide() {
@@ -841,7 +878,7 @@ final class AppModel {
         // With the project its threads go too.
         paths[tab] = pages
         // (Swiped back.)
-        if tab == self.tab, !pages.contains(where: \.isThreads) { searchesThreads = false }
+        if tab == self.tab, !pages.contains(where: \.hasSearch) { searchesPage = false }
     }
 
     /// `pages`: those after the threads themselves.
@@ -854,7 +891,7 @@ final class AppModel {
     func closePanel() {
         setup = nil
         if let at = threadsAt(in: tab) { path = Array(path[..<at]) }
-        searchesThreads = false
+        searchesPage = false
     }
 
     /// Those of the project on screen.
@@ -932,6 +969,14 @@ final class AppModel {
         // What isn't a question stands in the chat: why it stopped, what its browser waits for.
         if need.isQuestion { ask(Asking(mac: need.mac, project: need.projectID, chat: need.thread.id, place: NeedDeck.place(need.id))) }
         else { show([need.project.map { page(of: need.thread.id, in: $0, on: need.mac) } ?? .chat(mac: need.mac, project: need.projectID, need.thread.id)]) }
+    }
+
+    /// One that an update there would stop, or that waits for the person first.
+    func open(_ chat: RemoteUpdate.Chat, on link: PhoneLink) {
+        sheet = nil
+        if let need = link.needs.first(where: { $0.thread.id == chat.id }) { return open(need) }
+        let project = link.projects.first { $0.chats.contains { $0.id == chat.id } }
+        show([project.map { page(of: chat.id, in: $0, on: link.id) } ?? .chat(mac: link.id, project: RemoteWire.noProject, chat.id)])
     }
 
     /// Where a message is that didn't arrive.

@@ -60,7 +60,7 @@ extension AgentPaneE2ETests {
         let scratch = try makeScratch()
         try await startAgentsForPane(scratch: scratch)
         let session = try await openPaneSession()
-        let server = try AgentPaneLauncher.shared.mcpServer(for: session.id)
+        let server = try AgentPaneLauncher.shared.mcpServer(for: session.id, of: nil)
         let key = try XCTUnwrap(server.environment[AgentClientTokens.environmentName])
         let options = AgentChatSessionOptions(mcpServer: server, projectFolder: nil)
         for text in ["\(server)", String(describing: options), String(reflecting: server), server.description] {
@@ -169,7 +169,7 @@ extension AgentPaneE2ETests {
         // A chat through the launcher, as the pane makes one (the test launch stands in for the installed program).
         let launch = try fakeLaunch(["--pidfile", scratch.path("o.pid")], scratch: scratch)
         AgentPaneServices.testLaunchOverride = { _ in launch }
-        let mcp = try AgentPaneLauncher.shared.mcpServer(for: session.id)
+        let mcp = try AgentPaneLauncher.shared.mcpServer(for: session.id, of: nil)
         let key = try XCTUnwrap(mcp.environment[AgentClientTokens.environmentName])
         let client = try AgentPaneLauncher.shared.makeClient(for: .codex, model: nil, projectFolder: nil, profileID: nil)
         let log = AgentChatLog(client)

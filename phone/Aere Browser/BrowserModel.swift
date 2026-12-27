@@ -12,6 +12,7 @@ import Network
 import Observation
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 import WebKit
 
 @Observable
@@ -20,9 +21,17 @@ final class BrowserModel {
 
     /// The search, the menu and what a Space looks like (`editing`) come up over one of the other two (`isLifted`).
     enum Screen: Equatable { case page, tabs, search, menu, space }
-    enum Sheet: String, Identifiable {
-        case settings, history, downloads, join, feed
-        var id: Self { self }
+    enum Sheet: Hashable, Identifiable {
+        case settings, join, feed, library(LibraryPlace)
+        /// From one place of the Library to another it is the same sheet.
+        var id: String {
+            switch self {
+            case .settings: "settings"
+            case .join: "join"
+            case .feed: "feed"
+            case .library: "library"
+            }
+        }
     }
 
     /// Said at the bottom of the page for a few seconds.
@@ -31,6 +40,8 @@ final class BrowserModel {
         var text: String
         var detail: String?
         var button: String?
+        /// It has to be seen: put away with the app, it comes again.
+        var comesAgain = false
         var action: () -> Void = {}
         static func == (one: Note, other: Note) -> Bool { one.id == other.id }
     }
@@ -44,23 +55,40 @@ final class BrowserModel {
             // The keyboard goes at once, in one movement: the field is still there while the search fades, and would hold it until then.
             // (Not in `willSet`: SwiftUI draws while the keyboard is let go, and would never hear that this is another screen.)
             if oldValue == .space, screen != .space { keepSpaceName() }
-            if oldValue == .search && screen != .search || oldValue == .space && screen != .space { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+            // (From a new Space's name to its first address it stays.)
+            if oldValue == .search && screen != .search || oldValue == .space && screen != .space && screen != .search { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
         }
     }
     /// What the search or the menu is over, and goes back to.
     private var under = Screen.page
     /// During a search only the list beside it opens Settings: the search is over then.
-    var sheet: Sheet? { didSet { if sheet == .settings, screen == .search || screen == .space { leaveSearch() } } }
+    var sheet: Sheet? {
+        didSet {
+            if sheet == .settings, screen == .search || screen == .space { leaveSearch() }
+            if case .library(let place) = sheet { library = place }
+        }
+    }
+    /// Where the Library was last. It opens there again.
+    private(set) var library = LibraryPlace.reading
     /// A file that arrived and is on screen.
     private(set) var file: UUID?
     /// A pinned tab, Favorite or folder, while the person is asked whether it may go from the Macs too.
     var deleting: PhoneItem?
     /// The same with a Space.
     var deletingSpace: PhoneSpace?
+    /// A Space or folder from somebody else (`SpaceSharing.swift`).
+    var adding: PhoneShare?
+    /// One that waits until nothing else is in front.
+    @ObservationIgnored var arrived: PhoneShare?
+    @ObservationIgnored var isWaitingToAdd = false
+    /// The note the Library opens with.
+    var wantedNote: UUID?
     /// The Space that gets another name, color or icon. Its name is written down when the person is done.
     private(set) var editing: UUID?
     var editingName = ""
     @ObservationIgnored private var keptName = ""
+    /// The Space whose name its new profile gets, while it is edited for the first time.
+    @ObservationIgnored private var namesProfile: UUID?
     /// It was just made: the keyboard is there for its name.
     private(set) var isNewSpace = false
     /// A tab or folder that gets another name. Here, since the list it was pressed in goes when the phone is opened or closed.
@@ -68,6 +96,16 @@ final class BrowserModel {
     /// It is a folder that was just made: the box asks for its first name.
     var isNaming = false
     private(set) var note: Note?
+    /// The private tabs stay covered until the person shows who they are (`PrivateLock.swift`).
+    var isPrivateLocked = false
+    /// On, as on the Mac, until the person turns it off.
+    var locksPrivate = UserDefaults.standard.object(forKey: BrowserModel.lockKey) as? Bool ?? true
+    @ObservationIgnored var asksOnReturn = false
+    /// iOS asks.
+    @ObservationIgnored var isAsking = false
+    let languages = PageLanguages()
+    @ObservationIgnored let handoff = PageHandoff()
+    let systemSearch = SystemSearch()
     /// The tab what is searched opens in. Nil: a new one.
     private(set) var searchesIn: UUID?
     /// Their pages are ready: pressing one shows it as it was left.
@@ -93,17 +131,21 @@ final class BrowserModel {
     @ObservationIgnored let textSizes: TextSizes
     @ObservationIgnored let parts: HiddenParts
     @ObservationIgnored private var showing: Task<Void, Never>?
+    /// The highlight a page is opened for (`PageMarks.swift`).
+    @ObservationIgnored var wantedMark: (id: UUID, since: Date)?
     /// A page's own box would be seen: it is on screen with nothing before it.
     var canAsk: Bool { !isBusy && !isOnTabs }
     /// The person writes, or has something open. (A page's own box: `isFree`.)
-    private var isBusy: Bool { screen == .search || screen == .menu || screen == .space || sheet != nil || file != nil || deleting != nil || deletingSpace != nil || renaming != nil }
+    private var isBusy: Bool { screen == .search || screen == .menu || screen == .space || sheet != nil || file != nil || deleting != nil || deletingSpace != nil || renaming != nil || adding != nil }
     /// The box that a page on screen has open.
     var asked: UUID? { onScreen.lazy.compactMap { self.pages[$0]?.question?.id }.first }
     /// Something new may come up by itself.
     var isFree: Bool { !isBusy && asked == nil && firstRun?.run == nil }
 
-    /// The tabs stand beside the page: an open iPhone Duo, a large iPhone on its side.
+    /// The tabs stand beside the page: an open iPhone Duo on its side, a large iPhone on its side.
     private(set) var isWide = false
+    /// The same for an iPhone Duo that is held upright: too narrow for tabs beside the page (`Panes.leastWidth`), but not for two pages.
+    private(set) var isOpen = false
     /// There, the whole width is the page's until the person asks for the tabs.
     private(set) var showsSidebar: Bool { didSet { if !isDemo { UserDefaults.standard.set(showsSidebar, forKey: Self.sidebarKey) } } }
     /// (`EnvironmentValues.isDuo`)
@@ -124,14 +166,16 @@ final class BrowserModel {
             onScreen.forEach { pages[$0]?.reloadByItself() }
         }
     }
-    var canBeDesktop: Bool { isDuo && isWide }
+    var canBeDesktop: Bool { isDuo && isOpen }
     var isDesktop: Bool { canBeDesktop && wantsDesktop }
     /// With no page there is nothing to make room for.
     var isBesideTabs: Bool { isWide && (showsSidebar || page == nil) }
     /// The tabs are all there is on screen.
     var isOnTabs: Bool { screen == .tabs && !isWide }
     /// The page is a small card, with the tabs below it: also while something is searched from there.
-    var isLifted: Bool { !isWide && under == .tabs }
+    var isLifted: Bool { !isWide && under == .tabs && !isNewTab }
+    /// The person says where a tab leads that isn't there yet: it is a blank page of its own.
+    var isNewTab: Bool { screen == .search && searchesIn == nil }
     /// iOS's box for Find in Page is there: it goes from side to side at the bottom, also under the tabs beside the page.
     var isFinding: Bool { onScreen.contains { pages[$0]?.isFinding == true } }
     /// What the button for them does.
@@ -142,7 +186,9 @@ final class BrowserModel {
     @ObservationIgnored private let network = NWPathMonitor()
     @ObservationIgnored private var noteTimer: Task<Void, Never>?
     @ObservationIgnored private var privateData: WKWebsiteDataStore?
-    @ObservationIgnored private var cover: UIWindow?
+    @ObservationIgnored var cover: UIWindow?
+    /// The windows under the cover: nothing in them is read out until it goes.
+    @ObservationIgnored private var unread: [UIWindow] = []
     /// How private tabs were left whose pages aren't ready.
     @ObservationIgnored private var privatePlaces: [UUID: Data] = [:]
     /// For `turnVideos`.
@@ -191,15 +237,18 @@ final class BrowserModel {
         NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidShowNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.onScreen.forEach { self?.pages[$0]?.watchFinding() } }
         }
+        NotificationCenter.default.addObserver(forName: UIResponder.keyboardWillShowNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { if let self { Task { self.endWriting() } } }
+        }
         NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.rest(but: 1) }
         }
         // (Not with SwiftUI's own word for it, which may come after iOS took its picture for the app switcher.)
         NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.coverPrivate() }
+            MainActor.assumeIsolated { self?.lockPrivate(); self?.coverPrivate() }
         }
         NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.uncoverPrivate() }
+            MainActor.assumeIsolated { self?.cameBackToPrivate() }
         }
         showSelected()
         // (Started by iOS before the phone was unlocked, it can't tell what is there.)
@@ -215,11 +264,17 @@ final class BrowserModel {
 
     func wake() {
         endExtraTime()
+        if asksOnReturn {
+            asksOnReturn = false
+            // (A page from another device may have come first.)
+            if showsPrivate { askWhoItIs() }
+        }
         browser.wake()
         downloads.files.readAgain()
         downloads.wake()
         showWaitingFile()
         putAwayOldTabs()
+        offerDeletedSpace()
         // iOS may have ended the page while the app was away.
         onScreen.forEach { pages[$0]?.showAgain() }
         loadWaitingPages()
@@ -240,7 +295,10 @@ final class BrowserModel {
     /// What was just changed gets the time to be kept and to go out.
     func leave() {
         asking?.cancel()
+        // (Its time would go on while the app sleeps.)
+        if note?.comesAgain == true { dismissNote() }
         if screen == .space { keepSpaceName() }
+        page?.marking?.keep()
         endExtraTime()
         let time = UIApplication.shared.beginBackgroundTask { [weak self] in self?.endExtraTime() }
         extraTime = time
@@ -295,11 +353,13 @@ final class BrowserModel {
     // MARK: Going somewhere
 
     /// The phone was opened, closed or turned. The page that was beside the tabs stays when it is closed: that one is being read.
-    func resize(isWide: Bool) {
-        guard isWide != self.isWide else { return }
-        self.isWide = isWide
+    func resize(isOpen: Bool, width: CGFloat) {
+        let isWide = isOpen && width >= Panes.leastWidth
+        guard isWide != self.isWide || isOpen != self.isOpen else { return }
+        let wasWide = self.isWide
+        (self.isWide, self.isOpen) = (isWide, isOpen)
         defer { if pairs[sidebar.current] != nil { showSelected() } }
-        guard isWide, under == .tabs else { return }
+        guard isWide, !wasWide, under == .tabs else { return }
         showsSidebar = true
         guard page != nil else { return }
         if screen == .tabs { screen = .page } else { under = .page }
@@ -361,6 +421,13 @@ final class BrowserModel {
         switch action {
         case .show(let id): show(id)
         case .open(let url): open(url)
+        case .ask(let url, let copied):
+            open(url)
+            if let copied {
+                // (From a private tab only here, and not for long.)
+                if sidebar.isPrivate { UIPasteboard.general.setItems([[UTType.plainText.identifier: copied]], options: [.localOnly: true, .expirationDate: Date(timeIntervalSinceNow: 600)]) } else { UIPasteboard.general.string = copied }
+                say("Your question is copied", detail: "Paste it there")
+            }
         // (The search page does that itself.)
         case .search: break
         }
@@ -412,21 +479,34 @@ final class BrowserModel {
         newTab()
     }
 
-    /// Over private tabs while the app is away, and over whatever is in front of them.
-    private func coverPrivate() {
-        guard cover == nil, sidebar.isPrivate || file.map(downloads.files.isPrivate) == true, let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+    /// Over private tabs while the app is away or they are locked, and over whatever is in front of them.
+    func coverPrivate() {
+        guard cover == nil, showsPrivate, let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
         let window = UIWindow(windowScene: scene)
         window.windowLevel = .alert + 1
         window.overrideUserInterfaceStyle = scene.keyWindow?.overrideUserInterfaceStyle ?? .unspecified
-        window.rootViewController = UIHostingController(rootView: PrivateCover(look: sidebar.space.look))
+        window.rootViewController = UIHostingController(rootView: PrivateCover(look: sidebar.space.look).environment(self))
         window.isHidden = false
         window.layoutIfNeeded()
         cover = window
+        // VoiceOver and Speak Screen would read a page out through a window that lies over it.
+        window.accessibilityViewIsModal = true
+        unread = scene.windows.filter { $0 !== window && !$0.accessibilityElementsHidden }
+        for window in unread { window.accessibilityElementsHidden = true }
+        // The keyboard lies over every window: it would write on in the page, and offer its last words.
+        endWriting()
     }
 
-    private func uncoverPrivate() {
+    /// (Also when a page's box or a late field asks for the keyboard under the lock.)
+    private func endWriting() {
+        if isPrivateLocked { cover?.windowScene?.windows.forEach { $0.endEditing(true) } }
+    }
+
+    func uncoverPrivate() {
         guard let window = cover else { return }
         cover = nil
+        for window in unread { window.accessibilityElementsHidden = false }
+        unread = []
         UIView.animate(withDuration: 0.2) { window.alpha = 0 } completion: { _ in window.isHidden = true }
     }
 
@@ -452,7 +532,21 @@ final class BrowserModel {
     }
 
     /// Back to what the search, or the menu, was over.
-    func leaveSearch() { screen = page == nil ? .tabs : under }
+    func leaveSearch() {
+        let isBack = isNewTab
+        screen = page == nil ? .tabs : under
+        returns = isBack && isLifted
+    }
+
+    /// The tabs are there again after a new tab that led nowhere.
+    @ObservationIgnored private var returns = false
+    func takeReturn() -> Bool {
+        defer { returns = false }
+        return returns
+    }
+
+    /// The Space is as it should be. In a new one the address comes next: there is nothing else in it.
+    func finishSpace() { if isNewSpace, page == nil { newTab() } else { leaveSearch() } }
 
     /// Reads the page aloud, or ends that.
     func listen() {
@@ -478,9 +572,17 @@ final class BrowserModel {
     func editSpace(_ id: UUID) { edit(id, isNew: false) }
 
     /// It is there at once, and the whole phone has its color.
-    func newSpace() {
+    func newSpace(profile: UUID? = nil) { newSpace { $0.makeSpace(profile: profile) } }
+
+    /// Sign-ins of its own, and a Space for them. It is called as the Space is.
+    func newProfile() {
+        newSpace { $0.makeSpaceWithProfile() }
+        namesProfile = editing
+    }
+
+    private func newSpace(_ make: (inout PhoneSidebar) -> UUID) {
         if isBesideTabs { showsSidebar = true }
-        let id = browser.change { $0.makeSpace() }
+        let id = browser.change(make)
         showSelected()
         // (It has no page to go back to.)
         screen = .tabs
@@ -490,6 +592,7 @@ final class BrowserModel {
     private func edit(_ id: UUID, isNew: Bool) {
         if id != sidebar.current { go(to: id) }
         guard let space = sidebar.space(id) else { return }
+        namesProfile = nil
         (editing, editingName, isNewSpace) = (id, isNew ? "" : space.name, isNew)
         keptName = editingName
         screen = .space
@@ -499,7 +602,10 @@ final class BrowserModel {
     private func keepSpaceName() {
         guard let editing, !editingName.isEmpty, editingName != keptName else { return }
         keptName = editingName
-        browser.change { $0.renameSpace(editing, to: editingName) }
+        browser.change {
+            $0.renameSpace(editing, to: editingName)
+            if namesProfile == editing { $0.nameProfile(asSpace: editing) }
+        }
     }
 
     func deleteSpace(_ id: UUID) {
@@ -547,7 +653,10 @@ final class BrowserModel {
 
     /// The folder gets its name at once: as soon as the menu it was asked for in is gone, or the box wouldn't come up.
     func moveToNewFolder(_ id: UUID) {
-        guard let folder = browser.change({ $0.moveToNewFolder(id) }) else { return }
+        if let folder = browser.change({ $0.moveToNewFolder(id) }) { nameNewFolder(folder) }
+    }
+
+    private func nameNewFolder(_ folder: UUID) {
         Task { [weak self] in
             for _ in 0..<10 {
                 try? await Task.sleep(for: .milliseconds(400))
@@ -679,6 +788,58 @@ final class BrowserModel {
         return await PhoneSorter.sort(tabs) { item in item.parent.flatMap { sidebar[$0]?.shownTitle } }
     }
 
+    // MARK: More to do with a tab
+
+    func duplicate(_ id: UUID) {
+        let place = pages[id]?.place, address = sidebar[id]?.address, website = sidebar[id].flatMap { sidebar.profile(of: $0) }?.website
+        guard let copy = browser.change({ $0.duplicate(id) }) else { return }
+        // (With what is behind Back, as on the Mac.)
+        if let place, let website { if sidebar[copy].map(sidebar.isPrivate) == true { privatePlaces[copy] = place } else { browser.store.keepPlace(of: copy, place, at: address, website: website) } }
+        showSelected()
+        screen = .page
+    }
+
+    func copyAddress(_ url: URL?) {
+        guard let url else { return }
+        UIPasteboard.general.url = url
+        say("Address copied")
+    }
+
+    /// The person goes with it.
+    func move(_ id: UUID, toSpace space: UUID) {
+        // (Beside or over another page it can't be from there.)
+        if let pair, pair.has(id) { showOne(pair.other(than: id)) }
+        for (top, fold) in folds where fold.under == id { closeFold(top) }
+        // (A Favorite is one in every Space, and on every device: there it goes to Today, as when it is unpinned.)
+        if sidebar[id]?.section == .favorite { unpin(id) { $0.move(id, toSpace: space) } } else { browser.change { $0.move(id, toSpace: space) } }
+        guard sidebar[id]?.space == space else { return }
+        show(id)
+    }
+
+    func newFolder(inside parent: UUID) { if let folder = browser.change({ $0.makeFolder(inside: parent) }) { nameNewFolder(folder) } }
+
+    /// A link on a page that opens another tab: a Flight Path can take it to another Space. False: there is none for it.
+    func takePath(_ url: URL, from page: TabPage, behind: Bool = false) -> Bool {
+        guard let item = sidebar[page.id], let space = sidebar.path(for: url, from: item, on: page.url) else { return false }
+        let id = browser.change { $0.open(url, in: space.id, behind: behind) }
+        if !behind {
+            showSelected()
+            screen = .page
+        }
+        say("Opened in \(space.name)", button: behind ? "Show" : nil) { [weak self] in if self?.sidebar[id] != nil { self?.show(id) } }
+        return true
+    }
+
+    /// Another device deleted a Space that had pinned tabs here.
+    func offerDeletedSpace() {
+        guard let gone = browser.sync.deletedSpaces.first, isFree, note == nil, cover == nil, UIApplication.shared.applicationState == .active else { return }
+        let had = [(gone.tabs, "pinned tab"), (gone.notes ?? 0, "note")].filter { $0.0 > 0 }.map { "\($0.0) \($0.1)\($0.0 == 1 ? "" : "s")" }
+        say("\(gone.name) was deleted on your \(gone.device)", detail: "It had \(had.joined(separator: " and "))", button: "Put It Back") { [weak self] in
+            self?.browser.sync.putBack(gone)
+            self?.dismissNote()
+        } isSeen: { [weak self] in self?.browser.sync.leave(gone) }
+    }
+
     // MARK: Folders that fill themselves
 
     /// What the page on screen offers for one.
@@ -715,8 +876,10 @@ final class BrowserModel {
     }
 
     func arrived(_ file: PhoneFile) {
+        // (Unlocked, it comes up.)
+        if isPrivateLocked, downloads.files.isPrivate(file.id) { return }
         // (The list that is open shows it.)
-        if sheet == .downloads, !downloads.files.isPrivate(file.id) { return announce("\(PhonePageRules.title(file.name)) is here") }
+        if sheet == .library(.downloads), !downloads.files.isPrivate(file.id) { return announce("\(PhonePageRules.title(file.name)) is here") }
         showWaitingFile()
         // It comes up by itself, as soon as nothing is in front.
         if isFree { dismissNote() } else {
@@ -726,13 +889,16 @@ final class BrowserModel {
         }
     }
 
+    /// Not those of private tabs while they are locked.
+    private var waitingFiles: [PhoneFile] { downloads.files.unseen.filter { !isPrivateLocked || !downloads.files.isPrivate($0.id) } }
+
     /// What has just gone gets the time to leave, and what a page or iOS has open (a site's file picker, Share) isn't in `isFree`.
     func showWaitingFile() {
-        guard showing == nil, !downloads.files.unseen.isEmpty else { return }
+        guard showing == nil, !waitingFiles.isEmpty else { return }
         showing = Task { [weak self] in
-            while let self, isFree, !downloads.files.unseen.isEmpty {
+            while let self, isFree, !waitingFiles.isEmpty {
                 try? await Task.sleep(for: .milliseconds(700))
-                let new = downloads.files.unseen
+                let new = waitingFiles
                 guard isFree, !Self.isPresenting, let first = new.first else { continue }
                 // One after the other would be a lot to put away. (Private ones are in no list.)
                 let listed = new.filter { !self.downloads.files.isPrivate($0.id) }
@@ -741,7 +907,8 @@ final class BrowserModel {
                     say("\(listed.count) files are here", button: "Show") { [weak self] in self?.showDownloads() }
                 } else {
                     downloads.files.seen(first.id)
-                    file = first.id
+                    // A Space somebody shared: iOS would only show its links.
+                    if let url = downloads.files.url(of: first.id), !downloads.files.isPrivate(first.id), PhoneShare.canBe(url), case .success(let share) = await Self.read(url) { offer(share) } else { file = first.id }
                 }
             }
             self?.showing = nil
@@ -761,7 +928,7 @@ final class BrowserModel {
 
     func showDownloads() {
         if screen == .search || screen == .menu || screen == .space { leaveSearch() }
-        sheet = .downloads
+        sheet = .library(.downloads)
     }
 
     /// Those that stopped by themselves.
@@ -769,7 +936,7 @@ final class BrowserModel {
 
     /// iOS's own sheet, over the page. (A `ShareLink` would go with the menu it is in.)
     func share(_ url: URL) {
-        guard let window = page?.web.window, let root = window.rootViewController else { return }
+        guard let window = page?.web.window ?? UIApplication.shared.connectedScenes.lazy.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first, let root = window.rootViewController else { return }
         let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
         sheet.popoverPresentationController?.sourceView = root.view
         sheet.popoverPresentationController?.sourceRect = CGRect(x: root.view.bounds.midX, y: root.view.bounds.maxY - 60, width: 1, height: 1)
@@ -828,6 +995,8 @@ final class BrowserModel {
             downloads.forgetPrivate()
             TabPage.forgetPages()
         }
+        if !sidebar.hasPrivate { isPrivateLocked = false }
+        showLock()
         for page in pages.values where page.id != sidebar.space.selected { page.putDown() }
         // (What is under or beside it first: the one the person is in was used last.)
         let shown = sidebar.space.selected
@@ -887,7 +1056,7 @@ final class BrowserModel {
     /// The row that stands for what is on screen.
     func row(of space: PhoneSpace) -> UUID? { space.selected.map { id in folds[id].flatMap { $0.isLeaving || $0.isGrowing ? nil : $0.under } ?? id } }
 
-    var canPair: Bool { isDuo && isWide }
+    var canPair: Bool { isDuo && isOpen }
     /// The two that are on screen. Another tab is shown alone, and either of the two brings both back.
     var pair: PhonePair? {
         guard canPair, let base, let pair = pairs[sidebar.current], pair.has(base), isHere(pair.other(than: base)) else { return nil }
@@ -1224,12 +1393,16 @@ final class BrowserModel {
 
     // MARK: A word at the bottom
 
-    func say(_ text: String, detail: String? = nil, button: String? = nil, action: @escaping () -> Void = {}) {
-        note = Note(text: text, detail: detail, button: button, action: action)
+    /// `action`: what its button does. (First of the two: Swift gives a closure after the brackets to the first there is, so Undo ran when its time was up.)
+    /// `isSeen`: it had its time, or was answered. Not when another word took its place.
+    func say(_ text: String, detail: String? = nil, button: String? = nil, action: @escaping () -> Void = {}, isSeen: (() -> Void)? = nil) {
+        note = Note(text: text, detail: detail, button: button, comesAgain: isSeen != nil, action: action)
         noteTimer?.cancel()
         noteTimer = Task { [weak self] in
             try? await Task.sleep(for: .seconds(8))
-            if !Task.isCancelled { self?.note = nil }
+            guard !Task.isCancelled, let self, note != nil else { return }
+            note = nil
+            isSeen?()
         }
         announce([text, detail].compactMap { $0 }.joined(separator: ". "))
     }
@@ -1242,6 +1415,21 @@ final class BrowserModel {
     // MARK: For pictures
 
     #if DEBUG
+    private func showShelfDemo() {
+        let profile = sidebar.keptSpace.profile, day = 86_400.0, map = URL(string: "https://en.wikipedia.org/wiki/Cartography")!
+        browser.changeShelf { shelf in
+            for (index, page) in [("Paper", "Paper"), ("Kettle", "Kettle"), ("Sourdough", "Sourdough"), ("Teapot", "Teapot")].enumerated() {
+                shelf.readLater(URL(string: "https://en.wikipedia.org/wiki/\(page.0)"), title: page.1, profile: profile, now: Date() - Double(index) * day)
+            }
+            for page in shelf.pages(of: profile).suffix(2) { shelf.setRead(true, page.id) }
+            if case .success(let mark) = shelf.mark("the study and practice of making and using maps", before: "Cartography is ", after: "", on: map, title: "Cartography", profile: profile) { shelf.change(mark.id, note: "For the talk") }
+            _ = shelf.mark("Maps have been one of the most important human inventions", before: "", after: "", color: "pink", on: map, title: "Cartography", profile: profile)
+            let trip = NoteDocument(blocks: [.init(kind: .h1, runs: [.init(text: "Lisbon in March")]), .init(kind: .check, checked: true, runs: [.init(text: "Passport")]), .init(kind: .check, checked: true, runs: [.init(text: "Window seats")]), .init(kind: .check, runs: [.init(text: "Book the tram tour")]), .init(runs: [.init(text: "Ask Mara about the place with the tiles.")])])
+            let talk = NoteDocument(blocks: [.init(kind: .h1, runs: [.init(text: "Talk about maps")]), .init(runs: [.init(text: "Start with the one that is wrong on purpose.")]), .init(kind: .bullet, runs: [.init(text: "What you leave out")]), .init(kind: .bullet, runs: [.init(text: "Who it is for")])])
+            for note in [talk, trip] { shelf.write(note.encoded(), to: UUID(), profile: profile) }
+        }
+    }
+
     /// `-demo YES -page tabs`: straight to a screen, with a pretend iCloud.
     private func showDemo(_ name: String) async {
         _ = await browser.sync.look()
@@ -1272,8 +1460,9 @@ final class BrowserModel {
         case "feed": screen = .tabs; sheet = .feed
         case "search": screen = .search
         case "settings": screen = .tabs; sheet = .settings
-        case "history": screen = .tabs; sheet = .history
-        case "downloads": screen = .tabs; downloads.showDemo(); sheet = .downloads
+        case "history": screen = .tabs; sheet = .library(.history)
+        case "downloads": screen = .tabs; downloads.showDemo(); sheet = .library(.downloads)
+        case "reading", "marks", "notes": screen = .tabs; showShelfDemo(); sheet = .library(LibraryPlace(rawValue: name) ?? .reading)
         case "ask":
             screen = .page
             // (A page that is only on its way ends the questions about the last one.)

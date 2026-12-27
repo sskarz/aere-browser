@@ -616,7 +616,8 @@ extension CaptureE2ETests {
             let up = await waitForPicker(in: browser)
             XCTAssertTrue(up, "capture \(i)")
             dragOverPage(from: NSPoint(x: 20, y: 20), to: NSPoint(x: 120 + CGFloat(i * 11), y: 90 + CGFloat(i * 7)), in: webView, window: window, steps: 2)
-            let outcome = await waitForCaptureOutcome(after: finished, in: browser, timeout: 20)
+            // (The picture counts first, then the Sketchbook that got it.)
+            let outcome = await waitForCaptureOutcome(after: finished + 1, in: browser, timeout: 20)
             guard case .addedToEasel(let id)? = outcome else { return XCTFail("capture \(i): \(String(describing: outcome))") }
             if let easelID { XCTAssertEqual(id, easelID, "Always the last used Sketchbook") } else { easelID = id }
         }

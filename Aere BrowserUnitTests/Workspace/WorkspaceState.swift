@@ -60,7 +60,7 @@ struct WorkspaceState: Equatable {
             SpaceInfo(id: $0.id, name: $0.name, theme: $0.theme.rawValue, profileID: $0.profileID, selectedItemID: $0.selectedItemID)
         }
         items = workspace.items.mapValues { item in
-            let saved = item.interactionState.flatMap { try? JSONDecoder().decode(FakeTab.History.self, from: $0) }?.current
+            let saved = item.interactionState.flatMap(FakeTab.History.init(saved:))?.current
             return Item(id: item.id, kind: item.kind, section: item.section, profileID: item.profileID, spaceID: item.spaceID,
                         parentID: item.parentID, home: item.section == .today ? nil : item.url,
                         page: item.tab?.state.url ?? saved ?? item.url, title: item.title, isExpanded: item.isExpanded)

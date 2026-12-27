@@ -32,7 +32,10 @@ final class ItemFocusMark: ScribbleDrawnView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        Self.draw(ctx, in: bounds, dark: AereTheme.Swatch.isDark(effectiveAppearance))
+    }
+
+    static func draw(_ ctx: CGContext, in bounds: CGRect, dark: Bool) {
         ctx.addPath(ScribblePen.roughRoundedRect(bounds.insetBy(dx: 1.5, dy: 1.5), radius: 9, seed: AereTheme.seed(for: "itemFocus"),
                                                  wobble: 0.5, outline: true).cgPath)
         ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))

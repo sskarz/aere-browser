@@ -144,6 +144,14 @@ public enum PhoneText {
     /// after the turn.
     public static func canStop(_ state: RemoteChatState) -> Bool { state.turnSeconds != nil || state.status == "waiting" }
 
+    /// Where the agent that asks works: "Mac mini, app \u{00B7} own copy". What its project does with new threads says nothing of this one, so
+    /// `line` (`RemoteProject.folderLine`) gives only the folder's name, for a chat whose Mac didn't say.
+    public static func place(of state: RemoteChatState?, line: String?, on mac: String) -> String {
+        var place = state?.folder.map { ($0 as NSString).lastPathComponent } ?? line?.components(separatedBy: " \u{00B7} ")[0] ?? ""
+        if state?.folder != nil, state?.isOwnCopy == true { place += " \u{00B7} own copy" }
+        return place.isEmpty ? mac : "\(mac), \(place)"
+    }
+
     /// The end of what a step printed, where it says how it went.
     public static func output(_ tool: RemoteTool, lines most: Int = 12) -> String? {
         let text = (tool.output ?? "").trimmingCharacters(in: .whitespacesAndNewlines)

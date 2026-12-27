@@ -54,6 +54,8 @@ final class OnboardingWindow: NSWindow {
 final class OnboardingRootView: NSView {
     let canvas = OnboardingCanvasView(frame: .zero)
     let importPanel = OnboardingImportPanel(frame: .zero)
+    /// (Tabs on top) Left or Top.
+    let tabsPanel = TabsPlacePicker(identifier: "aere.onboarding.tabsPlace", places: [.left, .top], scale: 3.6)
     let customizePanel = OnboardingCustomizePanel(frame: .zero)
     /// (2026-12-12) The agents step's panel (nil when no feature registered one).
     let agentsStep: OnboardingAgentsStep? = OnboardingAgentsStepFactory.make?()
@@ -69,11 +71,13 @@ final class OnboardingRootView: NSView {
         self.pendingLinkCard = pendingLinkCard
         super.init(frame: NSRect(x: 0, y: 0, width: 1100, height: 720))
         importPanel.isHidden = true
+        tabsPanel.isHidden = true
+        tabsPanel.onPick = { AereSettings.shared.setTabsPlace($0) }
         customizePanel.isHidden = true
         agentsStep?.view.isHidden = true
         pendingLinkCard.isHidden = true
         pointer.isHidden = true
-        for view in [canvas, importPanel, customizePanel, bar, pendingLinkCard, trafficLights, pointer] as [NSView] {
+        for view in [canvas, importPanel, tabsPanel, customizePanel, bar, pendingLinkCard, trafficLights, pointer] as [NSView] {
             addSubview(view)
         }
         if let agents = agentsStep?.view { addSubview(agents, positioned: .below, relativeTo: bar) }
@@ -98,6 +102,9 @@ final class OnboardingRootView: NSView {
         let stage = OnboardingStage(bounds: bounds)
         let panelRect = stage.rect(CGRect(x: 90, y: 136, width: 1020, height: 560))
         importPanel.frame = panelRect
+        let tabsSize = tabsPanel.intrinsicContentSize, tabsRoom = stage.rect(CGRect(x: 90, y: 150, width: 1020, height: 460))
+        tabsPanel.frame = NSRect(x: (tabsRoom.midX - tabsSize.width / 2).rounded(), y: (tabsRoom.midY - tabsSize.height / 2).rounded(),
+                                 width: tabsSize.width, height: tabsSize.height)
         customizePanel.frame = stage.rect(CGRect(x: 110, y: 150, width: 980, height: 540))
         agentsStep?.view.frame = stage.rect(CGRect(x: 230, y: 150, width: 740, height: 540))
         bar.frame = NSRect(x: 0, y: bounds.height - OnboardingStage.barHeight, width: bounds.width,
@@ -359,6 +366,8 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         bar.progress.visited = timeline.visited
         canvas.setAccessibilityValue(scene.id)
         if scene == .done { canvas.artState = artState }
+        // (Someone with their tabs on the right who goes through it again has neither picture lit.)
+        if scene == .tabs { rootView.tabsPanel.place = AereSettings.shared.tabsPlace }
         if scene == .customize { refreshCustomize() }
         if scene == .agents { agentsStep?.willShow() }
         if let first = window?.firstResponder as? NSView, first.isHiddenOrHasHiddenAncestor || first is NSTextView {
@@ -373,6 +382,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         let settled = timeline.transitionProgress == nil
         let ready = !exiting && settled && (timeline.reduceMotion || timeline.localTime >= 0.8)
         setHidden(importPanel, !(ready && timeline.scene == .importData))
+        setHidden(rootView.tabsPanel, !(ready && timeline.scene == .tabs))
         setHidden(customizePanel, !(ready && timeline.scene == .customize))
         if let agents = agentsStep?.view { setHidden(agents, !(ready && timeline.scene == .agents)) }
         syncCue(ready && timeline.scene == .done)

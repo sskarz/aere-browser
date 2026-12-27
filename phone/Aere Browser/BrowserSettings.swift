@@ -54,6 +54,10 @@ private struct SearchCard: View {
             MarkPicker(label: "Search engine", choices: PhoneBrowser.engines.map { .init(id: $0.id, name: $0.name) },
                        chosen: Binding { browser.engineID } set: { browser.engineID = $0; show.play(.search(engine: $0, suggests: browser.suggests)) }) { EngineMark(id: $0) }
             SettingsSwitch(.letters, "Suggestions While You Type", isOn: $browser.suggests) { .search(engine: browser.engineID, suggests: $0) }
+            SettingsMenu(.ask, "Ask AI With", choices: model.sidebar.askChoices.map { .init(id: $0.id, name: $0.name) }, chosen: $browser.askID) { _ in .search(engine: browser.engineID, suggests: browser.suggests) }
+            SettingsLink(.search, "Site Searches", value: "\(model.sidebar.searchWords.count)", to: .searchWords)
+            SettingsLink(.out, "Flight Paths", value: model.sidebar.flightPaths.isEmpty ? nil : "\(model.sidebar.flightPaths.count)", to: .flightPaths)
+            SettingsSwitch(.find, "Pinned Tabs and Notes in Spotlight", isOn: Binding { model.systemSearch.isOn } set: { model.systemSearch.turn($0, browser) }) { _ in .search(engine: browser.engineID, suggests: browser.suggests) }
             SettingsLink(.clock, "History", to: .history)
         }
     }

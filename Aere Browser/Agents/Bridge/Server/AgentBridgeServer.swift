@@ -368,25 +368,16 @@ final class AgentBridgeClient {
                   let live = AgentSessionManager.shared.sessions[sessionID] else {
                 return refuse("notAllowed", "This chat has ended.", "Start a new chat in Aere's Agent pane.")
             }
-            // (Nightly 2026-12-15, SEC-B3) The key is in the helper's environment, which other processes of the same
-            // user can read: it is meant only for a helper running under the chat's own agent program. For now (until
-            // every harness is confirmed to start its MCP servers under the agent Aere launched) a key from outside is
-            // logged and still works; unknown cases are logged too.
-            let agentPID = ProjectSpaces.allChats.first { $0.sessionID == sessionID }?.agentProcessIdentifier
+            // (Nightly 2026-12-15, SEC-B3; 2026-12-26 for browsing too) The key is in the helper's environment, which other
+            // programs of the same user can read: it is good only under the agent program it was made for, and not where that can't
+            // be told (the helper's starter exited, which leaves no chain). A helper that Aere itself started is Aere's; not for
+            // a project's tool, whose answer holds the tool's own keys.
+            let agentPID = keys.agentProcessIdentifier(of: sessionID)
             let chain = caller.map { AgentSessionCallers.chain(from: $0.parentPID) }
             let from = AgentSessionCallers.paneKeyCaller(agentPID: agentPID, callerChain: chain)
-            // (Project tools) The answer would hold the tool's own keys: only to the chat's agent, never to a program outside
-            // it, or to one whose starter can't be told (it exited, which leaves no chain).
-            if modeName == "tool", from != .chatsOwnAgent {
-                return refuse("notAllowed", "This tool can only be started by its chat's agent.", nil)
-            }
-            switch from {
-            case .chatsOwnAgent:
-                break
-            case .unknown:
-                AgentPaneLog.notice("chat key used where its agent can't be checked (agent \(agentPID ?? 0), parent \(caller?.parentPID ?? 0))")
-            case .outside:
-                AgentPaneLog.notice("chat key used from outside its agent (agent \(agentPID ?? 0), parent \(caller?.parentPID ?? 0)); allowed while harnesses are checked")
+            guard from == .chatsOwnAgent || (modeName != "tool" && caller?.parentPID == getpid()) else {
+                AgentPaneLog.notice("chat key refused: \(from) (agent \(agentPID ?? 0), parent \(caller?.parentPID ?? 0))")
+                return refuse("notAllowed", modeName == "tool" ? "This tool can only be started by its chat's agent." : "A chat's key works only for its own agent.", nil)
             }
             paneSession = live
         }

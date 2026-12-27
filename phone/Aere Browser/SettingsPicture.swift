@@ -30,11 +30,23 @@ enum SettingsScene: Hashable {
     /// History, cookies and files, those that are chosen; `isSwept` once they are gone.
     case clear([Bool], isSwept: Bool)
 
+    /// A link flies to another Space.
+    case paths
+    /// The words of a page turn into others.
+    case translate
+    /// The mask, behind a lock or not.
+    case lock(isOn: Bool)
+    /// The Library: pages lie down for later, the marker goes over lines, a list gets its ticks.
+    case read, marks, notes
+
     fileprivate var length: Double {
         switch self {
+        case .paths, .translate: 3.2
+        case .lock: 2.2
         case .sync, .history, .putAway, .smallVideo: 3.6
-        case .search, .look: 3.2
-        case .files: 3
+        case .search, .look, .marks: 3.2
+        case .files, .read: 3
+        case .notes: 3.4
         case .ads: 3.8
         case .cookies: 4
         case .sites: 3
@@ -207,6 +219,12 @@ private struct Moment: View {
         case let .smallVideo(isOn): pen.smallVideo(t, isOn: isOn)
         case let .ads(isBlocking): pen.ads(t, isBlocking: isBlocking)
         case let .cookies(isRejecting): pen.cookies(t, isRejecting: isRejecting)
+        case .paths: pen.paths(t)
+        case .translate: pen.translate(t)
+        case let .lock(isOn): pen.lock(t, isOn: isOn)
+        case .read: pen.read(t)
+        case .marks: pen.marks(t)
+        case .notes: pen.notes(t)
         case let .sites(urls): pen.sites(t, count: min(5, urls.count))
         case let .clear(chosen, isSwept):
             var before = chosen
@@ -447,6 +465,61 @@ private extension SettingsPen {
         box(158, 106, 24, 7, .sheet, corner: 4)
     }
 
+    /// Three pages lie down, and a ribbon falls into them.
+    func read(_ t: Double) {
+        for (index, color) in [Color.sky, .sun, .coral].enumerated() {
+            let come = landing(t, 0.06 + Double(index) * 0.13, 0.09)
+            at(92 + Double(index) * 52 + (1 - come) * 210, 76, turn: Double(index - 1) * 7 + (1 - come) * 30, opacity: come * 2) { pen in
+                pen.box(-20, -34, 46, 66, .shade, corner: 7, line: 0)
+                pen.box(-24, -38, 46, 66, .sheet, corner: 7, line: 2.4)
+                pen.box(-17, -31, 32, 20, color, corner: 4, line: 0)
+                for (line, width) in [32.0, 27, 30, 16].enumerated() { pen.rule(-17, -4 + Double(line) * 8, width, high: 4) }
+            }
+        }
+        at(248, mix(-30, 46, landing(t, 0.56, 0.09))) { pen in
+            let ribbon = PenDrawing.read("M-9 -24H9V20L0 11 -9 20Z")
+            pen.canvas.fill(ribbon, with: .color(.penRed))
+            pen.line(ribbon, .inkLine, 2.4)
+        }
+    }
+
+    /// The marker runs over three lines of a page, each in another color.
+    func marks(_ t: Double) {
+        box(75, 25, 200, 130, .shade, corner: 14, line: 0)
+        box(70, 20, 200, 130, .sheet, corner: 14, line: 2.6)
+        let lines: [(y: Double, width: Double, ink: Color, from: Double, to: Double)] = [(44, 168, .marker("yellow"), 0.1, 0.32), (66, 150, .marker("green"), 0.36, 0.56), (110, 96, .marker("blue"), 0.6, 0.74)]
+        for line in lines {
+            rule(84, line.y - 7, (line.width + 8) * eased(span(t, line.from, line.to)), line.ink, high: 18)
+            rule(88, line.y, line.width, .inkLine)
+        }
+        rule(88, 88, 162)
+        let now = lines.first { t < $0.to + 0.02 } ?? lines[2]
+        at(88 + (now.width + 4) * eased(span(t, now.from, now.to)), now.y + 4, turn: 28, opacity: 1 - span(t, 0.8, 0.9)) { pen in
+            pen.box(-7, -46, 14, 34, now.ink, corner: 3, line: 2.2)
+            let tip = PenDrawing.read("M-7 -12H7L3 -2H-3Z")
+            pen.canvas.fill(tip, with: .color(.sheet))
+            pen.line(tip, .inkLine, 2.2)
+        }
+    }
+
+    /// A list is written, and two of its lines are done.
+    func notes(_ t: Double) {
+        box(105, 21, 138, 130, .shade, corner: 8, line: 0)
+        box(100, 16, 138, 130, .sun, corner: 8, line: 2.6)
+        rule(114, 32, 70 * eased(span(t, 0.04, 0.16)), .inkLine, high: 7)
+        for (index, width) in [78.0, 60, 70].enumerated() {
+            let y = 54 + Double(index) * 24, start = 0.16 + Double(index) * 0.08
+            box(114, y, 15, 15, .sheet, corner: 4)
+            rule(138, y + 5, width * eased(span(t, start, start + 0.12)), .inkLine.opacity(0.34), high: 6)
+            guard index < 2 else { continue }
+            let done = span(t, 0.5 + Double(index) * 0.12, 0.58 + Double(index) * 0.12)
+            at(116, y + 7) { pen in
+                pen.line("M0 0C3 2 5 4 6.5 7 9 -2 13 -8 18 -12", .penRed, 3.2, amount: done)
+                pen.line("M21 1H\(22 + width)", .inkLine, 2.2, amount: done)
+            }
+        }
+    }
+
     /// Time goes by, and the tabs go into the drawer one after the other. The one that is read stays.
     func putAway(_ t: Double, isOff: Bool) {
         dot(57, 74, 37, .shade)
@@ -539,6 +612,68 @@ private extension SettingsPen {
         at(mix(290, 214, come), mix(130, y + 40, come), scale: 1.12 - 0.22 * down, opacity: span(t, 0.18, 0.24) * (1 - span(t, 0.6, 0.66))) { pen in
             pen.dot(0, 0, 11, .penRed.opacity(0.19))
             pen.line("M7 -9C-3 -15 -14 -7 -12 3 -10 13 0 16 9 10 18 4 14 -4 8 -9", .penRed, 2.4)
+        }
+    }
+
+    /// From the page to one of three Spaces, along a dashed line.
+    func paths(_ t: Double) {
+        box(29, 30, 96, 88, .shade, corner: 11, line: 0)
+        box(25, 26, 96, 88, .sheet, corner: 11, line: 2.6)
+        rule(36, 38, 46, .inkLine, high: 7)
+        for (index, width) in [72.0, 60, 74, 40].enumerated() { rule(36, 55 + Double(index) * 13, width, index == 1 ? .sky : .rule, high: 6) }
+        for (index, color) in [Color.coral, .sun, .sky].enumerated() {
+            let hop = index == 1 ? sin(span(t, 0.62, 0.78) * .pi) * 6 : 0
+            box(259, 14 + Double(index) * 40, 46, 34, .shade, corner: 10, line: 0)
+            at(278, 27 + Double(index) * 40 - hop) { $0.box(-23, -17, 46, 34, color, corner: 10, line: 2.6) }
+        }
+        let way = Path { path in
+            path.move(to: CGPoint(x: 98, y: 71))
+            path.addCurve(to: CGPoint(x: 250, y: 67), control1: CGPoint(x: 140, y: 20), control2: CGPoint(x: 200, y: 110))
+        }
+        let gone = eased(span(t, 0.12, 0.62))
+        guard gone > 0 else { return }
+        canvas.stroke(way.trimmedPath(from: 0, to: gone), with: .color(.ink), style: .init(lineWidth: 2.4, lineCap: .round, dash: [0.1, 7]))
+        guard let point = way.trimmedPath(from: 0, to: gone).currentPoint, let before = way.trimmedPath(from: 0, to: max(0.001, gone - 0.03)).currentPoint else { return }
+        at(point.x, point.y, turn: atan2(point.y - before.y, point.x - before.x) * 180 / .pi) { pen in
+            let plane = PenDrawing.read("M-14 -10L16 0 -14 10 -8 0Z")
+            pen.canvas.fill(plane, with: .color(.sheet))
+            pen.line(plane, .inkLine, 2.4)
+            pen.line("M-8 0H16", .penRed, 2.2)
+        }
+    }
+
+    /// Line by line, as the pen passes it.
+    func translate(_ t: Double) {
+        phone()
+        for (index, pair) in [(122.0, 96.0), (100, 118), (116, 84), (92, 122), (120, 104), (70, 90)].enumerated() {
+            let p = eased(span(t, 0.12 + Double(index) * 0.1, 0.26 + Double(index) * 0.1)), y = 56 + Double(index) * 13
+            rule(109, y, pair.0 * (1 - p), .rule, high: 6)
+            rule(109 + 122 - 122 * p, y, max(0, min(pair.1, 122 * p)), .coral, high: 6)
+        }
+        for (x, words, turn) in [(52.0, "M-13 -3C-9 2 -4 5 3 6M0 -9C-1 -1 -5 6 -13 9M-15 -9H4", 0.0), (290, "M-9 11L0 -12 9 11M-6 4H6", 0)] {
+            let come = landing(t, x < 100 ? 0.03 : 0.5, 0.08)
+            at(x, 66, scale: come, turn: turn) { pen in
+                pen.box(-25, -25, 54, 54, .shade, corner: 15, line: 0)
+                pen.box(-28, -28, 54, 54, .sheet, corner: 15, line: 2.6)
+                pen.line(words, x < 100 ? .inkLine : .penRed, 3.2)
+            }
+        }
+    }
+
+    /// The lock falls into place, or opens.
+    func lock(_ t: Double, isOn: Bool) {
+        phone()
+        at(170, 82, scale: landing(t, 0.02, 0.1)) { pen in
+            let mask = PenDrawing.read("M-34 -16C-20 -24 -8 -18 0 -14 8 -18 20 -24 34 -16 36 6 24 20 10 14 4 11 -4 11 -10 14 -24 20 -36 6 -34 -16Z")
+            pen.canvas.fill(mask, with: .color(.inkLine))
+            for side in [-1.0, 1] { pen.canvas.fill(Path(ellipseIn: CGRect(x: side * 17 - 8, y: -6, width: 16, height: 9)), with: .color(.sheet)) }
+        }
+        let fall = landing(t, 0.3, 0.1), open = isOn ? 1 - eased(span(t, 0.55, 0.68)) : eased(span(t, 0.55, 0.68))
+        at(218, mix(-20, 104, fall)) { pen in
+            pen.at(0, -10 - 7 * open) { $0.line("M-9 6V-4C-9 -16 9 -16 9 -4V\(open > 0.5 ? 0 : 6)", .inkLine, 4) }
+            pen.box(-17, -8, 34, 28, .sun, corner: 7, line: 2.6)
+            pen.dot(0, 4, 3, .inkLine)
+            pen.line("M0 5V11", .inkLine, 2.6)
         }
     }
 

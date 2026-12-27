@@ -203,8 +203,11 @@ extension AgentPaneE2ETests {
         return env
     }
 
-    func startHelper(_ arguments: [String], scratch: AgentPaneScratch, key: String?) throws -> BridgeHelperProcess {
-        let helper = BridgeHelperProcess(helper: AgentBridgePeerRule.embeddedHelperURL, arguments: arguments,
+    /// `by`: a line of a shell that starts it instead of Aere, where "$0" is the helper.
+    func startHelper(_ arguments: [String], by line: String? = nil, scratch: AgentPaneScratch, key: String?) throws -> BridgeHelperProcess {
+        let program = AgentBridgePeerRule.embeddedHelperURL
+        let helper = BridgeHelperProcess(helper: line == nil ? program : URL(fileURLWithPath: "/bin/sh"),
+                                         arguments: line.map { ["-c", $0, program.path] } ?? arguments,
                                          environment: helperEnvironment(scratch: scratch, key: key), directory: scratch.folder)
         try helper.start()
         addTeardownBlock { helper.terminateIfRunning() }

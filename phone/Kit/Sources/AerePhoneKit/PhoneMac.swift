@@ -30,10 +30,14 @@ public struct PhoneMac: Codable, Equatable, Identifiable, Sendable {
     var commands: [String: [RemoteAgentCommand]]?
     /// What each agent said last about its limits. Nil: its Aere doesn't say that to a phone yet.
     var usage: [String: RemoteUsage]?
+    /// What its agents made, by project (`RemoteEvent.artifacts`), as it last said. Nil: its Aere doesn't say that to a phone yet.
+    var artifacts: [String: [RemoteArtifactItem]]?
     /// Photos and files can go with a message there, as it last said.
     var takesFiles: Bool?
     var startsThreads: Bool?
     var makesProjects: Bool?
+    /// Only their names and icons. Nil: its Aere doesn't say them to a phone yet.
+    var archived: [RemoteProject]?
     /// When that was last true.
     public var seen: Date?
     /// The name of the key its alerts open with (`RemoteAlertKey.name`). Nil: it sends this phone none.
@@ -45,6 +49,10 @@ public struct PhoneMac: Codable, Equatable, Identifiable, Sendable {
     var unsent: [PhoneLink.Outgoing]?
     /// New chats whose first message didn't arrive and is being changed (it is in `drafts`), and how they are to start.
     var unstarted: [String: PhoneLink.Start]?
+    /// What was refused in each chat and waits here instead, or was taken away here (`PhoneLink.inVainHere`).
+    var inVain: [String: Set<Int>]?
+    /// (`PhoneLink.saidAgain`)
+    var saidAgain: [String: [String]]?
 
     public init(id: UUID = UUID(), name: String, host: String, route: RemoteOwnKeyRoute? = nil, direct: RemoteDirectRoute? = nil, kind: RemoteMachineKind? = nil,
                 projects: [RemoteProject] = [], seen: Date? = nil) {

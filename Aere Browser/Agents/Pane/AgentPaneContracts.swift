@@ -89,8 +89,8 @@ protocol AgentPaneLaunching: AnyObject {
     /// instructions, in a sentence (nil: it can).
     func projectKitProblem(_ kind: AgentPaneAgentKind) -> String?
     /// Aere's MCP server entry for a chat whose session is `sessionID`: the embedded `aere` helper with that chat's
-    /// key (`AgentPaneSessionKeying.issueKey`) in `AERE_CLIENT_TOKEN`.
-    func mcpServer(for sessionID: AgentSessionID) throws -> AgentChatMCPServer
+    /// key (`AgentPaneSessionKeying.issueKey`) in `AERE_CLIENT_TOKEN`. The key works only under `client`'s program.
+    func mcpServer(for sessionID: AgentSessionID, of client: (any AgentChatClient)?) throws -> AgentChatMCPServer
     /// (Agents redesign, PR 1) Forgets the cached detection (a default does nothing).
     func forgetDetection()
     /// (PR agent commands) Whether a program of one of `kinds` (agents not found before) is on this Mac now: a cheap look
@@ -136,6 +136,8 @@ extension AgentPaneLaunching {
 protocol AgentPaneSessionKeying: AnyObject {
     /// A fresh key for `session` (replaces an earlier one of the same session).
     func issueKey(for session: AgentSessionID) -> String
+    /// Whose program may use the session's key.
+    func noteAgent(_ client: (any AgentChatClient)?, of session: AgentSessionID)
     /// Drops the session's key and ends MCP connections that came in with it.
     func revokeKey(for session: AgentSessionID)
 }

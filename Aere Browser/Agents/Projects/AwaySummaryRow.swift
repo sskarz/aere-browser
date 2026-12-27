@@ -11,6 +11,7 @@
 //  `aere.card.<entry id>.thread.<n>`, "+5 more" `aere.card.<entry id>.more`.
 //
 
+import AereAgentKit
 import AppKit
 
 final class AwaySummaryRow: AgentPaneRowView {

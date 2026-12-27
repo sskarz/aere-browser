@@ -18,6 +18,7 @@ import WebKit
 struct ArtifactScreen: View {
     let link: PhoneLink
     let project: UUID
+    /// Or the project itself: opened from its list.
     let chat: UUID
     let artifact: UUID
     /// The version on screen, and one that comes over it.
@@ -25,16 +26,27 @@ struct ArtifactScreen: View {
     /// Where a link that was pressed leads.
     @State private var leads: URL?
     @State private var isSharing = false
+    /// An older version the person looks at. Nil: the newest, also the next one. (`AppModel.pickedVersions` has it for the screen that comes after this one.)
+    @State private var picked: Int?
     @Environment(AppModel.self) private var app
     @Environment(\.openURL) private var openURL
 
+    init(link: PhoneLink, project: UUID, chat: UUID, artifact: UUID, picked: Int?) {
+        (self.link, self.project, self.chat, self.artifact) = (link, project, chat, artifact)
+        _picked = State(initialValue: picked)
+    }
+
     private var place: Page { .artifact(mac: link.id, project: project, chat: chat, artifact) }
+    private var isFromList: Bool { chat == project }
+    /// Nobody says anything of it here any more.
+    private var isPlaceGone: Bool { isFromList ? project != RemoteWire.noProject && link.isFresh && link.project(project) == nil : link.gone.contains(chat) }
+    private var item: RemoteArtifactItem? { link.artifacts(of: project).first { $0.id == artifact } }
 
     var body: some View {
-        let one = link.artifacts.item(artifact, in: chat), title = one.about?.title ?? "Artifact", canShare = pages.contains(where: \.isThere)
-        let isChatGone = link.gone.contains(chat), isGone = one.isGone || isChatGone
+        let one = link.artifacts.item(artifact, in: chat), title = item?.title ?? one.about?.title ?? "Artifact", canShare = pages.contains(where: \.isThere)
+        let isPlaceGone = isPlaceGone, isGone = one.isGone || isPlaceGone
         ZStack {
-            if isGone { GoneView(text: isChatGone ? "This chat isn\u{2019}t on \(link.name) any more." : "\(title) was deleted on \(link.name).").transition(.opacity) } else {
+            if isGone { GoneView(text: isPlaceGone ? "This \(isFromList ? "project" : "chat") isn\u{2019}t on \(link.name) any more." : "\(title) was deleted on \(link.name).").transition(.opacity) } else {
                 ForEach(pages) { ArtifactView(page: $0, asks: { leads = $0 }, comes: comes).opacity($0.isThere ? 1 : 0).accessibilityHidden(!$0.isThere).ignoresSafeArea(.container, edges: .bottom).transition(.opacity) }
                 if !canShare { waiting(one).transition(.opacity) }
             }
@@ -42,7 +54,7 @@ struct ArtifactScreen: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(.fade, value: isGone)
         .animation(.fade, value: canShare)
-        .safeAreaInset(edge: .top, spacing: 0) { TopLine(title: title) }
+        .safeAreaInset(edge: .top, spacing: 0) { TopLine(title: title, rename: app.naming == Naming(chat: artifact, place: .top) ? { app.rename(artifact: artifact, of: project, $0, on: link) } : nil) { item.map { app.acts(for: $0, of: project, on: link, in: .top) } ?? [] } }
         .onPaper()
         .navigationTitle(title)
         .toolbar(.hidden, for: .navigationBar)
@@ -51,32 +63,59 @@ struct ArtifactScreen: View {
             Button("Cancel", role: .cancel) {}
         } message: { Text(verbatim: PhoneText.address($0)) }
         .inkQuestion()
-        .watching(chat, on: link)
+        .watching(isFromList ? nil : chat, on: link)
         // Again when the chat was left and is looked at anew: what was known of it is gone then.
         .task(id: "\(ObjectIdentifier(one)) \(link.isOn)") {
-            guard !isChatGone, link.isOn || one.about == nil else { return }
+            guard !isPlaceGone, link.isOn || one.about == nil else { return }
             await one.look()
             // (A new version that broke down behind the one on screen is tried again.)
             if canShare { show(one) }
         }
-        .onChange(of: "\(one.about?.version ?? 0) \(isGone)", initial: true) { show(one) }
+        .onChange(of: "\(one.about?.version ?? 0) \(picked ?? 0) \(isGone)", initial: true) { show(one) }
         .onChange(of: "\(isSharing) \(title) \(pages.last(where: \.isThere)?.version ?? 0)", initial: true) { app.shares[place] = canShare && !isSharing ? shares(one) : nil }
-        .onDisappear { app.shares[place] = nil }
-        .onAppear { if canShare { app.shares[place] = shares(one) } }
+        .onChange(of: "\(one.about?.versions?.map(\.version) ?? []) \(pages.last?.version ?? 0) \(isGone)", initial: true) { app.versions[place] = isGone ? nil : versions(one) }
+        // Nothing is taken back when this goes: an iPhone Duo that is turned or folded makes a new screen for the same page, and iOS may say that one
+        // went when it didn't. `AppModel` forgets it with the page.
+        .onAppear {
+            app.shares[place] = canShare && !isSharing ? shares(one) : nil
+            app.versions[place] = isGone ? nil : versions(one)
+        }
     }
 
     /// The new version is made ready behind the one on screen.
     private func show(_ one: PhoneArtifact) {
-        guard !one.isGone, !link.gone.contains(chat) else { return pages = [] }
+        guard !one.isGone, !isPlaceGone else { return pages = [] }
         // (The chat was left and is looked at anew: what is on screen stays until that Mac has said.)
-        guard let about = one.about, let version = about.version, pages.last?.version != version || (pages.last?.isBroken == true && pages.last?.isThere == false) else { return }
+        guard let about = about(one), let version = about.version, pages.last?.version != version || (pages.last?.isBroken == true && pages.last?.isThere == false) else { return }
         guard let new = ArtifactPage(one, about, version) else { return }
         pages = pages.filter(\.isThere).suffix(1) + [new]
     }
 
     private func comes(_ new: ArtifactPage) {
-        withAnimation(.fade) { new.isThere = true } completion: { pages.removeAll { $0 !== new && $0.version < new.version } }
+        // (What came after it is on its way over it.)
+        withAnimation(.fade) { new.isThere = true } completion: { if let at = pages.firstIndex(where: { $0 === new }) { pages.removeFirst(at) } }
     }
+
+    /// Of the version that is to be on screen.
+    private func about(_ one: PhoneArtifact) -> RemoteArtifact? {
+        guard var about = one.about, let picked, let old = about.versions?.first(where: { $0.version == picked }) else { return one.about }
+        // (Whether an older one is a single file isn't said.)
+        (about.version, about.view, about.file, about.isAlone) = (old.version, old.view, old.file, old.version == one.about?.version ? about.isAlone : nil)
+        return about
+    }
+
+    /// Nil: there is only one.
+    private func versions(_ one: PhoneArtifact) -> ArtifactVersions? {
+        guard let all = one.about?.versions, all.count > 1, let newest = one.about?.version else { return nil }
+        let shown = about(one)?.version ?? newest
+        return ArtifactVersions(all: all, shown: shown, pick: { pick($0 == newest ? nil : $0) }, makeLatest: shown == newest || !link.mayEditArtifacts(of: project) ? nil : {
+            Task {
+                if let problem = await link.edit(artifact: artifact, of: project, .makeLatest(version: shown)) { app.editProblem = problem } else { pick(nil) }
+            }
+        })
+    }
+
+    private func pick(_ version: Int?) { (picked, app.pickedVersions[place]) = (version, version) }
 
     @ViewBuilder private func waiting(_ one: PhoneArtifact) -> some View {
         if link.troubleText != nil { ScrollView { MacTrouble(link: link).padding(20) } }
@@ -301,6 +340,28 @@ private struct ArtifactView: UIViewRepresentable {
     func makeUIView(context: Context) -> WKWebView { page.makeView() }
     func updateUIView(_ web: WKWebView, context: Context) { (page.asks, page.comes) = (asks, comes) }
     static func dismantleUIView(_ web: WKWebView, coordinator: ArtifactPage) { coordinator.ends() }
+}
+
+/// The menu of its versions, the newest first.
+struct ArtifactVersions: View {
+    let all: [RemoteArtifactVersion]
+    let shown: Int
+    let pick: (Int) -> Void
+    /// Nil: it is.
+    let makeLatest: (() -> Void)?
+
+    var body: some View {
+        ForEach(all) { one in
+            Toggle(isOn: Binding { one.version == shown } set: { _ in pick(one.version) }) {
+                Text(verbatim: "v\(one.version) \u{00B7} \(PhoneText.ago(one.made))")
+                Text(verbatim: [one.by, one.note].filter { !$0.isEmpty }.joined(separator: " \u{00B7} "))
+            }
+        }
+        if let makeLatest {
+            Divider()
+            Button("Make v\(shown) the Latest", action: makeLatest)
+        }
+    }
 }
 
 // MARK: - Its card in a chat

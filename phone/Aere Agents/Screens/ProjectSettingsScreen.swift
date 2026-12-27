@@ -2,8 +2,8 @@
 //  ProjectSettingsScreen.swift
 //  Aere Agents
 //
-//  How a project is set up: the words its new chats start with, and the models it uses. What its Context tab has on the Mac beside this
-//  (tools, skills, sign-ins, folders) is done there.
+//  How a project is set up, as its Context tab has it on the Mac: its icon, the words its new chats start with, the models it uses, its folders,
+//  tools and skills, its memory, and what its threads do without asking. A new tool or skill, and signing in to one, is the Mac's to do.
 //
 
 import AereAgentKit
@@ -19,6 +19,12 @@ struct ProjectSettingsScreen: View {
     @State private var isSilent = false
     /// The model whose choices are on screen.
     @State private var opened: String?
+    @State private var picksIcon = false
+    /// How many changes are on their way: what that Mac says meanwhile is from before them.
+    @State private var going = 0
+    @State private var asksForNewChat = false
+    /// The folder whose × was pressed.
+    @State private var removes: RemoteProjectSettings.Folder?
     @FocusState private var isWriting: Bool
     @Environment(AppModel.self) private var app
     @Environment(\.verticalSizeClass) private var height
@@ -33,12 +39,9 @@ struct ProjectSettingsScreen: View {
             ListPage(title: "Settings") {
                 VStack(alignment: .leading, spacing: 0) {
                     MacTrouble(link: link, isInUse: true)
+                    if link.setsUpProjects { icon(found).disabled(!isThere) }
                     if let settings {
-                        instructions(settings).disabled(!isThere || isSaving).transition(.opacity)
-                        if !settings.models.isEmpty {
-                            heading("Models").padding(.top, 26)
-                            ForEach(settings.models) { model($0) }.disabled(!isThere).transition(.opacity)
-                        }
+                        all(of: settings, found)
                     } else if isSilent, isThere {
                         Button("Try Again") { Task { await look() } }.buttonStyle(.inkSmall).frame(maxWidth: .infinity, minHeight: 92).transition(.opacity)
                     } else if link.isOn || link.trouble == nil {
@@ -48,12 +51,54 @@ struct ProjectSettingsScreen: View {
                 .padding(.horizontal, 6)
                 .animation(.fade, value: settings == nil)
                 .animation(.fade, value: isSilent)
+                .animation(Feel.quiet.moving(isCalm) ?? .fade, value: picksIcon)
+                .motion(value: "\(settings?.folders?.map(\.path) ?? []) \(settings?.parts?.map(\.id) ?? []) \(settings?.allowed?.map(\.id) ?? [])")
                 .animation(Feel.quiet.moving(isCalm) ?? .fade, value: opened)
             }
             // Again when that Mac is back, when an agent there has said its models, when one was picked there, and when the instructions were saved.
             .task(id: "\(isThere) \(isSaving) \(link.agents?.count { link.options(for: $0.kind) != nil } ?? 0) \(found.threadModels?.sorted { $0.key < $1.key }.description ?? "")") { if isThere { await look() } }
+            // Changed on that Mac, or from another phone, while this is open.
+            .onChange(of: link.setups[project]) { if going == 0, let new = link.setups[project] { take(new) } }
+            .onDisappear { link.endSettings(of: project) }
+            .background {
+                Color.clear.alert("Remove \u{201C}\(app.short(removes?.name ?? ""))\u{201D} from this project?", isPresented: Binding { removes != nil } set: { if !$0 { removes = nil } }, presenting: removes) { folder in
+                    Button("Remove") { change { $0.folders?.removeAll { $0.path == folder.path } } _: { await link.change(folder: folder.path, of: project, .remove) } }
+                    Button("Cancel", role: .cancel) {}
+                } message: { _ in Text("The folder itself stays.") }
+                    .inkQuestion()
+            }
+            .background {
+                Color.clear.alert("Start a new coordinator chat?", isPresented: $asksForNewChat, presenting: found.coordinator?.id) { chat in
+                    Button("Start New Chat") { change(.newCoordinator(chat: chat)) }
+                    Button("Cancel", role: .cancel) {}
+                } message: { _ in Text("The old one is deleted. The threads stay.") }
+                    .inkQuestion()
+            }
         } else {
-            GoneView(text: "This project isn\u{2019}t on \(link.name) any more.")
+            GoneView(text: link.goneText(of: project))
+        }
+    }
+
+    @ViewBuilder private func all(of settings: RemoteProjectSettings, _ found: RemoteProject) -> some View {
+        instructions(settings).disabled(!isThere || isSaving).transition(.opacity)
+        if !settings.models.isEmpty {
+            heading("Models").padding(.top, 26)
+            ForEach(settings.models) { model($0) }.disabled(!isThere).transition(.opacity)
+        }
+        if let all = settings.folders { folders(all).disabled(!isThere).transition(.opacity) }
+        ForEach([("Plugins", "plugin"), ("Tools", "tool"), ("Skills", "skill")], id: \.1) { title, kind in
+            if let parts = settings.parts?.filter({ $0.kind == kind }), !parts.isEmpty {
+                heading(title).padding(.top, 26)
+                ForEach(parts) { part($0) }.disabled(!isThere).transition(.opacity)
+            }
+        }
+        if link.setsUpProjects, link.keepsNotes { MemoryRow(link: link, project: project).padding(.top, 20) }
+        if let allowed = settings.allowed, !allowed.isEmpty {
+            heading("Allowed without asking").padding(.top, 26)
+            ForEach(allowed) { allow($0) }.disabled(!isThere).transition(.opacity)
+        }
+        if link.setsUpProjects, found.coordinator != nil {
+            Button("Start a New Coordinator Chat") { asksForNewChat = true }.buttonStyle(.inkSmall).disabled(!isThere).padding(.top, 34).transition(.opacity)
         }
     }
 
@@ -65,9 +110,147 @@ struct ProjectSettingsScreen: View {
         isSilent = false
         guard let new = await link.settings(of: project) else { return isSilent = settings == nil && !Task.isCancelled }
         guard !Task.isCancelled else { return }
+        take(new)
+    }
+
+    private func take(_ new: RemoteProjectSettings) {
         settings = new
         // What is being written stays.
         if let mine = app.instructing[project], mine.text == mine.before || mine.text == new.instructions { app.instructing[project] = nil }
+    }
+
+    private func change(_ what: PhoneLink.ProjectChange) {
+        Task { if let problem = await link.change(project: project, what) { app.editProblem = problem } }
+    }
+
+    /// Here at once. What that Mac made of it comes after the last one.
+    private func change(_ now: (inout RemoteProjectSettings) -> Void, _ send: @escaping () async -> String?) {
+        if var new = settings {
+            now(&new)
+            settings = new
+        }
+        going += 1
+        Task {
+            let problem = await send()
+            if let problem { app.editProblem = problem }
+            let there = going == 1 ? await link.settings(of: project) : nil
+            going -= 1
+            // (What it said meanwhile, where it didn't answer.)
+            if going == 0, let now = there ?? link.setups[project] { take(now) }
+        }
+    }
+
+    // MARK: Its icon
+
+    @ViewBuilder private func icon(_ found: RemoteProject) -> some View {
+        let picked = ProjectMark(stored: found.icon).picked
+        Button {
+            Keyboard.putAway()
+            picksIcon.toggle()
+        } label: {
+            HStack(spacing: 13) {
+                ProjectMark(stored: found.icon, side: 46)
+                Text(verbatim: found.name).font(.headline).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                PenMark(.down, side: 12, weight: 3).rotationEffect(.degrees(picksIcon ? 180 : 0)).opacity(0.7)
+            }
+            .frame(minHeight: 56)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.pressRow)
+        .accessibilityLabel("Icon")
+        .accessibilityValue(picked.map { "\($0.shape), \($0.color)" } ?? "A picture")
+        .accessibilityHint(picksIcon ? "Hides the icons" : "Shows the icons")
+        if picksIcon {
+            let shape = picked?.shape ?? ProjectMark.shapes[0], color = picked?.color ?? ProjectMark.colors[0]
+            VStack(alignment: .leading, spacing: 8) {
+                choices(ProjectMark.colors, picked: picked?.color) { ("stamp:\(shape):\($0)", $0) }
+                Rectangle().fill(Color.line).frame(height: 1.5)
+                choices(ProjectMark.shapes, picked: picked?.shape) { ("stamp:\($0):\(color)", $0) }
+            }
+            .padding(.top, 6)
+            .transition(.opacity)
+        }
+        Color.clear.frame(height: 18)
+    }
+
+    private func choices(_ all: [String], picked: String?, _ what: @escaping (String) -> (stored: String, name: String)) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 48), spacing: 4)], alignment: .leading, spacing: 4) {
+            ForEach(all, id: \.self) { one in
+                let (stored, name) = what(one), isPicked = one == picked
+                Button { if !isPicked { change(.icon(stored)) } } label: {
+                    ProjectMark(stored: stored, side: 36).padding(4)
+                        .overlay { RoundedRectangle(cornerRadius: 15, style: .continuous).strokeBorder(Color.ink, lineWidth: 2.4).opacity(isPicked ? 1 : 0) }
+                        .frame(width: 48, height: 48)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.press)
+                .accessibilityLabel(name)
+                .accessibilityAddTraits(isPicked ? .isSelected : [])
+            }
+        }
+        .animation(.fade, value: picked)
+    }
+
+    // MARK: Its folders
+
+    @ViewBuilder private func folders(_ all: [RemoteProjectSettings.Folder]) -> some View {
+        heading("Folders").padding(.top, 26)
+        ForEach(all) { folder in
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 12) {
+                    PenMark(.folder, side: 21)
+                    words(folder.name, folder.isMissing == true ? "Can\u{2019}t find this folder" : folder.line, isProblem: folder.isMissing == true)
+                    cross("Remove \(folder.name)") { removes = folder }
+                }
+                if let isOwn = folder.ownCopy {
+                    Toggle(isOn: Binding { isOwn } set: { on in
+                        change { settings in if let index = settings.folders?.firstIndex(where: { $0.path == folder.path }) { settings.folders?[index].ownCopy = on } } _: { await link.change(folder: folder.path, of: project, .ownCopy(on)) }
+                    }) { Text("Own copy per thread").font(.subheadline).soft() }
+                        .padding(.leading, 33)
+                        .padding(.bottom, 6)
+                }
+            }
+            .transition(.opacity)
+        }
+        if link.takesPicks { Button("Add Folder") { app.sheet = .folder(mac: link.id, project: project) }.buttonStyle(.inkSmall).padding(.top, all.isEmpty ? 0 : 8) }
+    }
+
+    // MARK: Its tools and skills
+
+    private func part(_ part: RemoteProjectSettings.Part) -> some View {
+        Toggle(isOn: Binding { part.isOn } set: { on in
+            change { settings in if let index = settings.parts?.firstIndex(where: { $0.id == part.id }) { settings.parts?[index].isOn = on } } _: { await link.change(part: part.id, of: project, .turn(on: on)) }
+        }) { words(part.name, part.line, isProblem: part.isProblem == true) }
+            .contentShape(.rect)
+            .holds {
+                guard isThere else { return [] }
+                return [HoldAct(name: "Remove", icon: .bin, question: "Remove \u{201C}\(app.short(part.name))\u{201D} from this project?" + (part.kind == "skill" ? "" : " Its keys and sign-in go too.")) {
+                    change { $0.parts?.removeAll { $0.id == part.id } } _: { await link.change(part: part.id, of: project, .remove) }
+                }]
+            }
+            .transition(.opacity)
+    }
+
+    private func allow(_ rule: RemoteProjectSettings.Allowed) -> some View {
+        HStack(spacing: 12) {
+            words(rule.name, "")
+            cross("Ask again for \(rule.name)") { change { $0.allowed?.removeAll { $0.id == rule.id } } _: { await link.disallow(rule.id, in: project) } }
+        }
+        .transition(.opacity)
+    }
+
+    private func words(_ name: String, _ line: String, isProblem: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(verbatim: name).bold().lineLimit(2)
+            if !line.isEmpty { Text(verbatim: line).font(.subheadline).foregroundStyle(isProblem ? Color.signal : .inkSoft).lineLimit(2) }
+        }
+        .multilineTextAlignment(.leading)
+        .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func cross(_ name: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { PenMark(.close, side: 16, weight: 2.6).soft().frame(width: 44, height: 44).contentShape(.rect) }.buttonStyle(.press).accessibilityLabel(name)
     }
 
     // MARK: Instructions
@@ -173,6 +356,112 @@ struct ProjectSettingsScreen: View {
             }
             if let now = await link.settings(of: project) { settings = now }
         }
+    }
+}
+
+/// What its chats remember.
+private struct MemoryRow: View {
+    let link: PhoneLink
+    let project: UUID
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        let count = link.memory(of: project)?.count, hasProblem = link.unsavedNotes(of: project).contains { $0.problem != nil }
+        Button { app.sheet = .memory(mac: link.id, project: project) } label: {
+            HStack(spacing: 11) {
+                PenMark(.note, side: 21)
+                Text("Memory").bold().frame(maxWidth: .infinity, alignment: .leading)
+                if hasProblem { NeedDot() }
+                if let count, count > 0 { Text(verbatim: "\(count)").soft().monospacedDigit().contentTransition(.numericText()).transition(.opacity) }
+                PenMark(.next, side: 13, weight: 2.8).soft()
+            }
+            .frame(minHeight: 50)
+            .contentShape(.rect)
+            .animation(.fade, value: count)
+        }
+        .buttonStyle(.pressRow)
+        .accessibilityValue(hasProblem ? "One wasn\u{2019}t saved" : "")
+        .task { await link.followNotes() }
+    }
+}
+
+/// One of that Mac's folders, for the project. It opens at those that were used last.
+struct FolderSheet: View {
+    let link: PhoneLink
+    let project: UUID
+    @State private var path: [RemoteFolders.Folder] = []
+    @Environment(AppModel.self) private var app
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            FolderList(link: link, folder: nil) { path.append($0) }
+                .navigationTitle("Add a Folder")
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+                .navigationDestination(for: RemoteFolders.Folder.self) { folder in
+                    FolderList(link: link, folder: folder) { path.append($0) }
+                        .navigationTitle(folder.name)
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Choose") { choose(folder) }.disabled(!link.isOn).accessibilityLabel("Choose \(folder.name)") } }
+                }
+        }
+    }
+
+    private func choose(_ folder: RemoteFolders.Folder) {
+        dismiss()
+        Task { [app, link, project] in if let problem = await link.change(folder: folder.path, of: project, .add) { app.editProblem = problem } }
+    }
+}
+
+private struct FolderList: View {
+    let link: PhoneLink
+    /// Nil: where to begin.
+    let folder: RemoteFolders.Folder?
+    let open: (RemoteFolders.Folder) -> Void
+    @State private var look: RemoteFolders?
+    @State private var isSilent = false
+    @State private var tries = 0
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                if let trouble = link.troubleText { TroubleView(link: link, text: trouble).padding(.bottom, 14) }
+                if let look {
+                    let recent = look.recent ?? []
+                    ForEach(recent) { row($0) }
+                    if !recent.isEmpty { Text(verbatim: link.name).font(.system(.subheadline, design: .rounded, weight: .heavy)).soft().padding(.top, 18).padding(.bottom, 4).accessibilityAddTraits(.isHeader) }
+                    ForEach(look.folders.filter { one in !recent.contains { $0.path == one.path } }) { row($0) }
+                    if let problem = look.problem { Text(verbatim: problem).soft().frame(minHeight: 46) } else if look.folders.isEmpty { Text("No folders").soft().frame(minHeight: 46) }
+                } else if isSilent {
+                    Button("Try Again") { tries += 1 }.buttonStyle(.inkSmall).frame(maxWidth: .infinity, minHeight: 120)
+                } else if link.troubleText == nil { LoopMark(side: 26).frame(maxWidth: .infinity, minHeight: 120).accessibilityLabel("Loading") }
+            }
+            .frame(maxWidth: 640)
+            .frame(maxWidth: .infinity)
+            .padding(18)
+            .animation(.fade, value: look)
+        }
+        .onPaper()
+        .navigationBarTitleDisplayMode(.inline)
+        // Again when that Mac is back.
+        .task(id: "\(tries) \(link.isOn)") {
+            guard look == nil, link.isOn else { return }
+            isSilent = false
+            look = await link.folders(folder?.path)
+            isSilent = look == nil && !Task.isCancelled
+        }
+    }
+
+    private func row(_ one: RemoteFolders.Folder) -> some View {
+        Button { open(one) } label: {
+            HStack(spacing: 12) {
+                PenMark(.folder, side: 21)
+                Text(verbatim: one.name).bold().lineLimit(2).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                PenMark(.next, side: 13, weight: 2.8).soft()
+            }
+            .frame(minHeight: 48)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.pressRow)
     }
 }
 

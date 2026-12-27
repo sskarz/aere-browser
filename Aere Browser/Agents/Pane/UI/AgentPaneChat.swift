@@ -775,6 +775,10 @@ final class AgentPaneChat {
     /// again, and never lands in this Mac's box.
     /// Its files are in a folder of their own by now: this chat may be closed before another one goes on with it.
     private(set) var unsentFromAfar: [AgentPaneAfar] = []
+    /// When the last of them came to wait.
+    private var unsentFromAfarAt = Date.distantPast
+    /// They don't hold an update up for good, on a Mac nobody visits say.
+    var holdsUnsentFromAfar: Bool { !unsentFromAfar.isEmpty && -unsentFromAfarAt.timeIntervalSinceNow < 24 * 3600 }
     /// Those of them that are in `contentAfterWake`.
     private var afarAfterWake: [AgentPaneAfar] = []
     /// A message from another device: sent now, or queued. What waits in the box here stays there. False: this chat has nothing of it.
@@ -827,6 +831,7 @@ final class AgentPaneChat {
     private func holdFromAfar(_ messages: [AgentPaneAfar]) {
         guard !messages.isEmpty else { return }
         unsentFromAfar += messages
+        unsentFromAfarAt = Date()
         appendEntry(.notice(text: Self.unsentFromAfarNotice, isProblem: true))
         unsentNoticeID = entries.last?.id
         onChange?(.queue)
@@ -1272,6 +1277,8 @@ final class AgentPaneChat {
     @discardableResult
     func sendFromPerson(_ text: String, context: [AgentChatContent], contextNames: String?, takesFiles: Bool = true, afar: [AgentPaneAttachment]? = nil) -> Bool {
         holdQueueForNextMessage = false
+        let refused = refusedSignedOut
+        refusedSignedOut = nil
         guard !personQueue.isEmpty else {
             return send(text, context: context, contextNames: contextNames, takesFiles: takesFiles, queuedFiles: afar ?? [], fromAfar: afar.map { [AgentPaneAfar(text, files: $0)] } ?? [])
         }
@@ -1282,6 +1289,8 @@ final class AgentPaneChat {
             attachments.putBack(pending)
             return false
         }
+        // It was refused, and those that wait were written after it.
+        if afar != nil, text == refused, let id = personQueue.items.last?.id { personQueue.moveToFront(id) }
         sendPersonQueue()
         return true
     }
@@ -2311,7 +2320,7 @@ final class AgentPaneChat {
             guard phase == .starting else { return }
             agentInfo = info
             AgentChatRemoval.noteAgent(choice.kind, deletesSessions: info.canDeleteSessions)
-            let server = try launcher.mcpServer(for: handle.id)
+            let server = try launcher.mcpServer(for: handle.id, of: client)
             var options = AgentChatSessionOptions(mcpServer: server, projectFolder: nil, model: model)
             options.additionalDirectories = workplace.realFolders
             options.roleNote = ProjectMCPTools.roleNote(for: handle.id, kind: choice.kind)
@@ -3435,6 +3444,7 @@ final class AgentPaneChat {
         switch reason {
         case .endTurn:
             AgentPaneSignInMemory.set(choice.kind, needsSignIn: false)   // It answered, so it's signed in.
+            RemoteHostSignIns.shared.worked(choice.kind)
             if let command, silent {
                 appendEntry(.notice(text: Self.commandRanLine(agent: choice.displayName, command: command.name,
                                                               contextBefore: command.contextBefore, contextAfter: usage.contextUsed,
@@ -3512,6 +3522,14 @@ final class AgentPaneChat {
     /// (Coordinator inbox) How a turn ended, for the coordinator's card and note.
     enum TurnOutcome: Equatable { case finished, stopped, failed(String) }
 
+    /// The message its agent refused because it isn't signed in. The phone it is from sends it again.
+    private var refusedSignedOut: String?
+
+    /// What was written on another device waits here because its agent couldn't start signed out.
+    var waitsForSignIn: Bool {
+        !unsentFromAfar.isEmpty && entries.suffix(6).contains { if case .notice(let text, _) = $0.kind { text.hasPrefix("\(choice.displayName) isn't signed in.") } else { false } }
+    }
+
     private func turnFailed(_ error: Error) {
         guard phase == .running else { return }
         finishActivity()
@@ -3522,6 +3540,7 @@ final class AgentPaneChat {
             // and Settings link as a start that failed for it. Only Claude Code (seen doing it), and only when its words
             // are about signing in: a bare -32000 or another service's 401 keeps the agent's own words.
             AgentPaneSignInMemory.messageNeedsSignIn(choice.kind)
+            refusedSignedOut = entries.last { if case .user = $0.kind { $0.from == nil } else { false } }.flatMap { if case .user(let text, _) = $0.kind { text } else { nil } }
             text = Self.signedOutLine(choice.displayName, goesOn: entries.contains(where: Self.showsOutput))
         } else {
             text = Self.describe(error, agent: choice.displayName)
@@ -4924,7 +4943,7 @@ final class AgentPaneChat {
                 let info = try await self.sayingWhenAsked { try await client.start() }
                 guard self.phase == .starting else { return }
                 self.agentInfo = info
-                let server = try launcher.mcpServer(for: sessionID)
+                let server = try launcher.mcpServer(for: sessionID, of: client)
                 var options = AgentChatSessionOptions(mcpServer: server, projectFolder: nil, model: self.model)
                 options.additionalDirectories = self.workplace.realFolders
                 options.roleNote = ProjectMCPTools.roleNote(for: sessionID, kind: self.choice.kind)

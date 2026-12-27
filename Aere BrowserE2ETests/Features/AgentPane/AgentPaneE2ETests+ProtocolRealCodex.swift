@@ -37,7 +37,7 @@ extension AgentPaneE2ETests {
             if case .notSignedIn(let message) = error { throw XCTSkip("codex isn't signed in: \(message)") }
             throw error
         }
-        let mcp = try AgentPaneLauncher.shared.mcpServer(for: session.id)
+        let mcp = try AgentPaneLauncher.shared.mcpServer(for: session.id, of: client)
         _ = try await client.newSession(AgentChatSessionOptions(mcpServer: mcp, projectFolder: nil, model: "gpt-6-luna"))
 
         // Approve whatever codex asks (the test stands in for the person pressing Allow once).

@@ -248,7 +248,7 @@ enum AgentSessionCallers {
     nonisolated enum PaneKeyCaller: Equatable, Sendable {
         /// The helper runs under the chat's own agent program.
         case chatsOwnAgent
-        /// The chat's agent program or the helper's parent isn't known: allowed as before, and logged.
+        /// The chat's agent program or the helper's parent isn't known.
         case unknown
         /// The helper runs outside the chat's agent program: the key was taken from somewhere else.
         case outside

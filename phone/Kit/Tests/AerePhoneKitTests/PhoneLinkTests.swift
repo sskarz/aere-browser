@@ -1290,12 +1290,13 @@ final class PhoneLinkTests: XCTestCase {
         link.sleep()
         mac[\.switchesAgents] = true
         chat.state.status = "working"
+        chat.revision = 2
         mac[\.chats] = [old.id: chat]
         link.wake()
         await wait("at work") { link.isFresh && link.chats[old.id]?.state.status == "working" }
         XCTAssertFalse(link.mayGoOn(from: old.id))
         chat.state.status = "ready"
-        chat.revision = 2
+        chat.revision = 3
         mac.send(.chat(chat))
         await wait("done") { link.mayGoOn(from: old.id) }
 

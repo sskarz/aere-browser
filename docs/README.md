@@ -115,6 +115,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 [projects of another Mac, and the guide that sets it up](features/your-machines.md) ·
 [a Linux machine as the home of projects](features/linux-host.md) ·
 [Aere Agents for iPhone](features/iphone-app.md) ·
+[signing an agent in again from it](features/agent-sign-in-from-iphone.md) ·
 [Aere Browser for iPhone](features/iphone-browser.md) ·
 [the first runs of both iPhone apps](features/iphone-first-run.md) ·
 [how both iPhone apps look and move](features/iphone-look.md) ·
@@ -156,6 +157,7 @@ Each note says what was built, how it works in concrete terms, how it is tested 
 **Building, testing, releasing**
 [build flavors and parallel tests](features/build-flavors-and-parallel-testing.md) ·
 [updates and releases](features/updates-and-releases.md) ·
+[updating a Mac from the iPhone](features/update-from-iphone.md) ·
 [unit tier](features/unit-tier.md) ·
 [waiting without fixed sleeps](features/test-sleeps.md) ·
 [test consolidation](features/test-consolidation.md) ·
