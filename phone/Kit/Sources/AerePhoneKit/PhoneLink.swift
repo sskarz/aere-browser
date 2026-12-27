@@ -171,7 +171,7 @@ public final class PhoneLink: Identifiable {
     private var hint: PhoneTroubleText.Hint?
 
     /// Whether that Mac can tell this phone when an agent needs the person. Nil: it hasn't said (an Aere from before that).
-    public var canAlert: Bool? { offer?.isPossible }
+    public var canAlert: Bool? { offer?.arrives }
     private var offer: RemoteAlertOffer?
     public var hasAlerts: Bool { mac.alertKey != nil }
     /// The person is turning them on.
@@ -1405,7 +1405,7 @@ public final class PhoneLink: Identifiable {
         self.offer = offer
         // While it is being set up nothing of it is kept (`keepKey`).
         guard isAdded else { return }
-        let key = offer.isPossible ? offer.key : nil
+        let key = offer.arrives ? offer.key : nil
         // That Mac still sends them from before this phone was set up anew. Here nothing listens for them any more, so they are off.
         if let key, key.name != mac.alertKey, !wantsAlerts {
             forgetAlerts()

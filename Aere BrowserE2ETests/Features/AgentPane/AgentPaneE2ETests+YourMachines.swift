@@ -3326,13 +3326,13 @@ extension AgentPaneE2ETests {
 
     /// Instead of iCloud.
     final class AlertCarrier: RemoteAlertCarrier {
-        var sent: [String: (sealed: Data, address: String)] = [:]
+        var sent: [String: RemoteAlertPost] = [:]
         var fails = false
         var taken: [String] = []
         var cleaned: [String] = []
         func account() async -> Result<String, RemoteAlertProblem> { .success("me") }
-        func send(_ sealed: Data, to address: String, id: String) async -> Bool {
-            if !fails { sent[id] = (sealed, address) }
+        func send(_ post: RemoteAlertPost, id: String) async -> Bool {
+            if !fails { sent[id] = post }
             return !fails
         }
         func withdraw(_ ids: [String]) async -> Bool {
@@ -3387,8 +3387,8 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(carrier.sent.count, 1)
         let (id, sent) = try XCTUnwrap(carrier.sent.first)
         XCTAssertTrue(id.hasPrefix(try XCTUnwrap(carrier.cleaned.first)))
-        XCTAssertEqual(sent.address, key.name)
-        let alert = try XCTUnwrap(key.open(sent.sealed, id: id))
+        XCTAssertEqual(Array(sent.sealed.keys), [key.name])
+        let alert = try XCTUnwrap(key.open(XCTUnwrap(sent.sealed[key.name]), id: id))
         XCTAssertEqual(alert.project, space)
         XCTAssertEqual(alert.chat, coordinator.projectKey)
         XCTAssertEqual(alert.ask, coordinator.pendingPermission?.id)
@@ -3408,7 +3408,7 @@ extension AgentPaneE2ETests {
             await alerts.settled()
         }
         XCTAssertEqual(carrier.sent.count, 2)
-        let second = try XCTUnwrap(carrier.sent.first { $0.key != id }), other = try XCTUnwrap(key.open(second.value.sealed, id: second.key))
+        let second = try XCTUnwrap(carrier.sent.first { $0.key != id }), other = try XCTUnwrap(key.open(XCTUnwrap(second.value.sealed[key.name]), id: second.key))
         XCTAssertEqual(other.project, RemoteWire.noProject)
         XCTAssertEqual(other.chat, plain)
         phone.ask(.answer(id: "no2", chat: plain, request: try XCTUnwrap(other.ask), option: try XCTUnwrap(other.deny), words: nil))

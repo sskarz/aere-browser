@@ -176,6 +176,8 @@ public final class PhoneMacs {
 
     private func forget(_ link: PhoneLink) {
         link.onKeep = nil
+        // Else that Mac would go on writing alerts for this phone. One that isn't connected now does, until the phone is removed there too.
+        if link.hasAlerts { link.press({ .alerts(id: $0, on: false, account: nil) }) { _ in } }
         link.sleep()
         link.stopUploads()
         link.media.forget()

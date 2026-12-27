@@ -50,7 +50,7 @@ final class Alerts: NSObject {
         // iOS wants to be asked at each start: the phone's address for alerts can change.
         guard AppModel.shared.macs.links.contains(where: \.hasAlerts) else { return }
         UIApplication.shared.registerForRemoteNotifications()
-        Task { await checkAccount() }
+        Task { if await checkAccount() { try? await subscribe() } }
     }
 
     // MARK: On and off
@@ -77,10 +77,11 @@ final class Alerts: NSObject {
         static let notAnswering = Trouble(words: "iCloud isn\u{2019}t answering. Try again in a moment.")
     }
 
-    /// The person signed in to another Apple Account since: the alerts still go to the old one.
-    private func checkAccount() async {
-        guard let kept = UserDefaults.standard.string(forKey: Self.accountKey), case .success(let now) = await account() else { return }
+    /// Whether alerts still get here. False when the person signed in to another Apple Account since: they go on to the old one.
+    private func checkAccount() async -> Bool {
+        guard let kept = UserDefaults.standard.string(forKey: Self.accountKey), case .success(let now) = await account() else { return false }
         UserDefaults.standard.set(kept != now, forKey: Self.otherAccountKey)
+        return kept == now
     }
 
     /// The person switched them off in iOS's Settings since.
@@ -96,10 +97,9 @@ final class Alerts: NSObject {
         case .failure(let trouble): return .problem(trouble.words)
         }
         if let problem = await link.setAlerts(true, account: account) { return .problem(problem) }
-        // The Mac's answer came with the key the alerts are addressed to.
-        guard let key = link.mac.alertKey else { return .problem("This iPhone\u{2019}s keychain couldn\u{2019}t be written to. Unlock the phone and try again.") }
-        do { try await subscribe(to: key) } catch {
-            Self.note(error, "no subscription")
+        // The Mac's answer came with the key its alerts open with.
+        guard link.mac.alertKey != nil else { return .problem("This iPhone\u{2019}s keychain couldn\u{2019}t be written to. Unlock the phone and try again.") }
+        do { try await subscribe() } catch {
             _ = await link.setAlerts(false, account: nil)
             return .problem(Trouble.notAnswering.words)
         }
@@ -110,69 +110,56 @@ final class Alerts: NSObject {
     }
 
     func turnOff(for link: PhoneLink) async -> Outcome {
-        let key = link.mac.alertKey
         if let problem = await link.setAlerts(false, account: nil) { return .problem(problem) }
-        if let key { await unsubscribe(from: key) }
         restIfUnused(but: link)
         return .done
     }
 
-    /// Its Mac is taken off this phone. Without the subscription nothing rings, whether the Mac hears of it or not.
-    func forget(_ link: PhoneLink) {
-        guard let key = link.mac.alertKey else { return }
-        restIfUnused(but: link)
-        let time = UIApplication.shared.beginBackgroundTask()
-        Task {
-            await unsubscribe(from: key)
-            UIApplication.shared.endBackgroundTask(time)
-        }
-    }
-
-    private func restIfUnused(but link: PhoneLink) {
+    /// After the last Mac nothing rings here any more. The subscription stays: it is the person's, so another iPhone of theirs may live by it.
+    func restIfUnused(but link: PhoneLink) {
         if !AppModel.shared.macs.links.contains(where: { $0 !== link && $0.hasAlerts }) { UIApplication.shared.unregisterForRemoteNotifications() }
     }
 
     // MARK: iCloud
 
-    private static func ids(_ key: String) -> (new: String, over: String) { ("alert-" + key, "alert-over-" + key) }
-
-    /// iCloud pushes to this phone when a Mac puts an alert for it there, and quietly when it takes one back. A subscription belongs
-    /// to the person, not to the phone, so it asks for this phone's own alerts only.
-    private func subscribe(to key: String) async throws {
-        let zone = CKRecordZone(zoneName: RemoteAlertAccount.zone)
-        _ = try await database.save(zone)
-        func subscription(_ id: String, _ options: CKQuerySubscription.Options, _ info: CKSubscription.NotificationInfo) -> CKSubscription {
-            let mine = NSPredicate(format: "%K == %@", RemoteAlertAccount.address, key)
-            let subscription = CKQuerySubscription(recordType: RemoteAlertAccount.recordType, predicate: mine, subscriptionID: id, options: options)
-            subscription.zoneID = zone.zoneID
-            subscription.notificationInfo = info
-            return subscription
+    /// iCloud pushes to the person's iPhones when a Mac puts an alert there, and quietly when it takes one back. A subscription belongs
+    /// to the person, not to the phone, so there is one of each for all their phones; each opens what is for it. Made again when it is
+    /// gone: someone who deletes Aere's data in iCloud's settings takes it along.
+    private func subscribe() async throws {
+        do {
+            let zone = CKRecordZone(zoneName: RemoteAlertAccount.zone)
+            let there = Set(try await database.allSubscriptions().map(\.subscriptionID))
+            func subscription(_ id: String, _ options: CKQuerySubscription.Options, _ info: CKSubscription.NotificationInfo) -> CKSubscription {
+                let subscription = CKQuerySubscription(recordType: RemoteAlertAccount.recordType, predicate: NSPredicate(value: true), subscriptionID: id, options: options)
+                subscription.zoneID = zone.zoneID
+                subscription.notificationInfo = info
+                return subscription
+            }
+            let new = CKSubscription.NotificationInfo()
+            new.title = "An agent needs you"
+            new.alertBody = "Open Aere Agents to see what it asks."
+            new.soundName = "default"
+            new.category = PhoneAlertNote.plain
+            // The extension puts the words in.
+            new.shouldSendMutableContent = true
+            let over = CKSubscription.NotificationInfo()
+            over.shouldSendContentAvailable = true
+            let missing = [subscription("alert", .firesOnRecordCreation, new), subscription("alert-over", .firesOnRecordDeletion, over)].filter { !there.contains($0.subscriptionID) }
+            guard !missing.isEmpty else { return }
+            _ = try await database.save(zone)
+            #if DEBUG
+            // A new Development database learns what an alert is from the first one (docs/features/iphone-app.md, "Alerts").
+            let first = CKRecord(recordType: RemoteAlertAccount.recordType, recordID: CKRecord.ID(recordName: "first-" + UUID().uuidString, zoneID: zone.zoneID))
+            first[RemoteAlertAccount.field] = Data([0]) as NSData
+            _ = try? await database.save(first)
+            _ = try? await database.deleteRecord(withID: first.recordID)
+            #endif
+            let result = try await database.modifySubscriptions(saving: missing, deleting: [])
+            for saved in result.saveResults.values { _ = try saved.get() }
+        } catch {
+            Self.note(error, "no subscription")
+            throw error
         }
-        let new = CKSubscription.NotificationInfo()
-        new.title = "An agent needs you"
-        new.alertBody = "Open Aere Agents to see what it asks."
-        new.soundName = "default"
-        new.category = PhoneAlertNote.plain
-        // The extension puts the words in.
-        new.shouldSendMutableContent = true
-        let over = CKSubscription.NotificationInfo()
-        over.shouldSendContentAvailable = true
-        #if DEBUG
-        // A new Development database learns what an alert is from the first one (docs/features/iphone-app.md, "Alerts").
-        let first = CKRecord(recordType: RemoteAlertAccount.recordType, recordID: CKRecord.ID(recordName: "first-" + key, zoneID: zone.zoneID))
-        first[RemoteAlertAccount.field] = Data([0]) as NSData
-        first[RemoteAlertAccount.address] = "nobody" as NSString
-        _ = try? await database.save(first)
-        _ = try? await database.deleteRecord(withID: first.recordID)
-        #endif
-        let ids = Self.ids(key)
-        let result = try await database.modifySubscriptions(saving: [subscription(ids.new, .firesOnRecordCreation, new), subscription(ids.over, .firesOnRecordDeletion, over)], deleting: [])
-        for saved in result.saveResults.values { _ = try saved.get() }
-    }
-
-    private func unsubscribe(from key: String) async {
-        let ids = Self.ids(key)
-        do { _ = try await database.modifySubscriptions(saving: [], deleting: [ids.new, ids.over]) } catch { Self.note(error, "still subscribed") }
     }
 
     private static let log = Logger(subsystem: "com.sanskarthapa.Aere-Agents", category: "alerts")
