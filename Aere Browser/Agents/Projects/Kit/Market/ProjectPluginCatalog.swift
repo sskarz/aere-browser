@@ -35,6 +35,13 @@ nonisolated struct ProjectMarket: RawRepresentable, Codable, Hashable, Sendable 
         }
     }
 
+    /// The agent it belongs to; nil: one the person added to Aere.
+    var agent: String? {
+        if self == .directory { return ProjectMarket.claude.rawValue }
+        let agent = rawValue.split(separator: ":", maxSplits: 1).first.map(String.init)
+        return agent == "github" ? nil : agent
+    }
+
     /// Whose files are taken when several offer the same plugin.
     var order: Int {
         switch self {
@@ -118,7 +125,7 @@ nonisolated struct ProjectPluginListing: Codable, Equatable, Identifiable, Senda
     var homepage: URL?
     /// How often Claude Code says it was installed.
     var installs = 0
-    /// A picture on this Mac.
+    /// Its marketplace's picture of it: a file on this Mac (Codex's), or an address on Antigravity's server (`ProjectPluginIcons`).
     var logo: String?
     /// The preferred one first.
     var offers: [Offer]
@@ -162,6 +169,7 @@ nonisolated enum ProjectPluginCatalog {
             var found = listing(plugin, market: .antigravity, at: source)
             // (Each has a manifest of its own: what is said here is for people.)
             found?.offers[0].manifest = nil
+            found?.logo = words(plugin["logo"]).flatMap { ProjectPluginIcons.isWeb($0) ? $0 : nil }
             return found
         }
     }
@@ -212,7 +220,7 @@ nonisolated enum ProjectPluginCatalog {
                 let logo = words(look["logo"]) ?? words(look["composerIcon"])
                 return made(slug, name: words(look["displayName"]), summary: words(look["shortDescription"]) ?? words(look["longDescription"]),
                             maker: words(look["developerName"]), category: words(look["category"]), homepage: words(look["websiteUrl"]),
-                            logo: logo?.lowercased().hasSuffix(".png") == true ? logo : nil,
+                            logo: logo.flatMap { ProjectPluginIcons.isFile($0) ? $0 : nil },
                             offer: .init(market: from, source: source, version: words(plugin["localVersion"]) ?? words(plugin["version"])))
             }
         }

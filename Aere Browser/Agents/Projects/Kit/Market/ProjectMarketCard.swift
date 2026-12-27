@@ -2,10 +2,11 @@
 //  ProjectMarketCard.swift
 //  Aere Browser
 //
-//  (Project marketplace, 2026-12-22, Sanskar's pick "Add once, for every agent") "Add to <project>": the agents' own
-//  marketplaces as one, with search, five kinds and a filter by marketplace. A card opens what is known of its plugin
-//  (`ProjectPluginCard`), where it is added. Under them, for what isn't in any: a tool or a skill of the person's own, and
-//  another marketplace.
+//  (Project marketplace, 2026-12-22, Sanskar's pick "Add once, for every agent"; its window since 2026-12-26) The agents' own
+//  marketplaces as one: search and five kinds in the column at the left, and at the right a card for each plugin with its
+//  marketplace's picture and words, and the marks of the agents that offer it. A card opens what is known of its plugin
+//  (`ProjectPluginCard`), where it is added. At the foot of the column, for what isn't in any: a tool or a skill of the
+//  person's own, and the marketplaces, to look in only one or to add another.
 //
 
 import AppKit
@@ -15,37 +16,48 @@ import Foundation
 final class ProjectMarketItemView: PressableRowView {
     let listing: ProjectPluginListing
     var onOpen: (() -> Void)?
-    private let name = ScribbleLabels.body("", size: 14, swatch: .ink, weight: .semibold)
-    private let maker = ScribbleLabels.body("", size: 11.5)
-    private let summary = ScribbleLabels.body("", size: 12.5, swatch: .ink)
-    private let from = ScribbleLabels.body("", size: 11)
-    private let isAdded: Bool
+    private let picture: ProjectItemPictureView
+    private let name = ScribbleLabels.body("", size: 14.5, swatch: .ink, weight: .semibold)
+    private let summary = ScribbleLabels.body("", size: 13)
+    private let logos: [AgentBrandLogoView]
+    /// The marketplace of the person's own it is from: that one has no mark.
+    private let from = ScribbleLabels.body("", size: 11.5)
+    let isAdded: Bool
 
-    static let height: CGFloat = 132
+    static let height: CGFloat = 205
+    private static let edge: CGFloat = 15
 
     init(listing: ProjectPluginListing, isAdded: Bool, identifier: String) {
         self.listing = listing
         self.isAdded = isAdded
+        picture = ProjectItemPictureView(.plugin(name: listing.name, logo: listing.logo))
+        var brands: [AgentBrandLogo] = []
+        for market in listing.markets {
+            if let brand = market.agent.flatMap(AgentBrandLogo.forAgent), !brands.contains(brand) { brands.append(brand) }
+        }
+        logos = brands.map { AgentBrandLogoView(logo: $0, size: 15) }
         super.init(frame: .zero)
         ScribbleLabels.identify(self, identifier, label: listing.name)
         setAccessibilityElement(true)
         setAccessibilityRole(.button)
         setAccessibilityValue(isAdded ? "added" : "")
-        setAccessibilityHelp(listing.summary)
+        setAccessibilityHelp("\(listing.summary) \(listing.from)")
         name.stringValue = listing.name
-        maker.stringValue = isAdded ? "Added to this project" : listing.maker.map { "By \($0)" } ?? listing.kind?.rawValue ?? ""
-        if isAdded { maker.textColor = AereTheme.Swatch.ink.nsColor }
+        name.lineBreakMode = .byTruncatingTail
         summary.stringValue = listing.summary
         summary.lineBreakMode = .byWordWrapping
         summary.maximumNumberOfLines = 3
         summary.cell?.wraps = true
         summary.cell?.truncatesLastVisibleLine = true
-        from.stringValue = listing.from
-        for label in [name, maker, summary, from] {
+        from.stringValue = brands.isEmpty ? listing.markets.first?.name ?? "" : ""
+        from.lineBreakMode = .byTruncatingMiddle
+        for label in [name, summary, from] {
             label.setAccessibilityElement(false)
             addSubview(label)
         }
-        toolTip = listing.summary
+        addSubview(picture)
+        logos.forEach(addSubview)
+        toolTip = [listing.summary, listing.from].filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -55,69 +67,89 @@ final class ProjectMarketItemView: PressableRowView {
 
     override func layout() {
         super.layout()
-        let width = bounds.width - 24
-        name.frame = NSRect(x: 54, y: 12, width: width - 42, height: 18)
-        maker.frame = NSRect(x: 54, y: 30, width: width - 42, height: 15)
-        summary.frame = NSRect(x: 12, y: 54, width: width, height: 50)
-        from.frame = NSRect(x: 12, y: bounds.height - 24, width: width, height: 14)
+        let edge = Self.edge, width = bounds.width - 2 * edge
+        picture.place(NSRect(x: edge, y: edge, width: 46, height: 46))
+        name.frame = NSRect(x: edge - 2, y: 73, width: width + 4, height: 20)
+        summary.frame = NSRect(x: edge - 2, y: 93, width: width + 4, height: 56)
+        var x = edge
+        for logo in logos {
+            logo.frame = NSRect(x: x, y: bounds.height - edge - 15, width: 15, height: 15)
+            x += 22
+        }
+        from.frame = NSRect(x: edge - 2, y: bounds.height - edge - 16, width: width + 4, height: 16)
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        ScribbleCardPainter.drawCard(ctx, rect: bounds.insetBy(dx: 1, dy: 1), seed: AereTheme.seed(for: listing.id), dark: dark, radius: 10, offset: 0,
-                                     face: isHovering ? .paper : .card, lineWidth: isHovering ? 1.6 : AereTheme.hairline, wobble: 0.4)
-        ProjectPluginPicture.draw(ctx, listing.name, logo: listing.logo, in: NSRect(x: 12, y: 12, width: 32, height: 32), dark: dark)
-    }
-}
-
-/// A plugin's picture: its marketplace's, when that is on this Mac, else its first letter.
-@MainActor
-enum ProjectPluginPicture {
-    private static var kept: [String: NSImage] = [:]
-
-    static func draw(_ ctx: CGContext, _ name: String, logo: String?, in rect: NSRect, dark: Bool) {
-        if let logo, let image = image(logo) {
-            image.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-            return
-        }
-        ScribbleCardPainter.drawCard(ctx, rect: rect, seed: AereTheme.seed(for: name), dark: dark, radius: 8, offset: 0, face: .paper,
-                                     lineWidth: AereTheme.hairline, wobble: 0.4)
-        let letter = NSAttributedString(string: String(name.prefix(1)).uppercased(), attributes: [
-            .font: AereTheme.nsTitleFont(size: rect.height * 0.5, weight: .bold), .foregroundColor: AereTheme.Swatch.ink.nsColor,
+        let face = CGPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), cornerWidth: 12, cornerHeight: 12, transform: nil)
+        ScribbleFlat.fill(ctx, face, .settingsCard, dark: dark)
+        ScribbleFlat.stroke(ctx, face, isHovering ? .ink : .settingsLine, width: ScribbleFlat.softLine, dark: dark)
+        // (Drawn, not a button of its own: anywhere on the card opens the plugin, and there it is added.)
+        let words = NSAttributedString(string: isAdded ? "Added" : "Add", attributes: [
+            .font: AereTheme.nsBodyFont(size: 13, weight: .semibold), .foregroundColor: (isAdded ? AereTheme.Swatch.inkSecondary : .ink).resolved(dark: dark),
         ])
-        let size = letter.size()
-        letter.draw(at: NSPoint(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2))
-    }
-
-    private static func image(_ path: String) -> NSImage? {
-        if let image = kept[path] { return image }
-        guard let size = (try? FileManager.default.attributesOfItem(atPath: path))?[.size] as? NSNumber, size.intValue < 2_000_000,
-              let image = NSImage(contentsOfFile: path), image.isValid else { return nil }
-        if kept.count > 200 { kept = [:] }
-        kept[path] = image
-        return image
+        let size = words.size(), right = bounds.width - Self.edge
+        guard isAdded else {
+            let chip = CGRect(x: right - size.width - 24, y: Self.edge, width: size.width + 24, height: 29)
+            ScribbleFlat.fill(ctx, CGPath(roundedRect: chip, cornerWidth: 9, cornerHeight: 9, transform: nil), .settingsField, dark: dark)
+            return words.draw(at: NSPoint(x: chip.minX + 12, y: chip.midY - size.height / 2))
+        }
+        let middle = Self.edge + 14.5, x = right - size.width - 17, check = CGMutablePath()
+        check.addLines(between: [CGPoint(x: x, y: middle + 0.5), CGPoint(x: x + 3.8, y: middle + 4.5), CGPoint(x: x + 11, y: middle - 4.5)])
+        ScribbleFlat.stroke(ctx, check, .inkSecondary, width: 1.8, dark: dark)
+        words.draw(at: NSPoint(x: right - size.width, y: middle - size.height / 2))
     }
 }
 
-final class ProjectMarketCard: OverlayCardView {
+/// A quiet line at the foot of the column: something else to add, or where to look.
+final class ProjectSideButton: SettingsSidebarButton {
+    private let glyph: ScribbleGlyph
+    var words: String {
+        didSet {
+            guard words != oldValue else { return }
+            setAccessibilityLabel(words)
+            needsDisplay = true
+        }
+    }
+
+    init(_ words: String, glyph: ScribbleGlyph, identifier: String) {
+        self.glyph = glyph
+        self.words = words
+        super.init(identifier: identifier, label: words)
+        setAccessibilityRole(.button)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        drawFace(ctx, dark: dark, radius: 9)
+        ScribbleFlat.stroke(ctx, glyph.path(in: CGRect(x: 10, y: bounds.midY - 9, width: 18, height: 18), seed: AereTheme.seed(for: glyph.rawValue)),
+                            .settingsInkSecondary, width: 1.3, dark: dark)
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
+        let text = NSAttributedString(string: words, attributes: [.font: AereTheme.nsBodyFont(size: 13, weight: .medium), .paragraphStyle: style,
+                                                                  .foregroundColor: AereTheme.Swatch.settingsInkSecondary.resolved(dark: dark)])
+        let height = ceil(text.size().height)
+        text.draw(in: CGRect(x: 39, y: (bounds.midY - height / 2).rounded(), width: max(0, bounds.width - 45), height: height))
+    }
+}
+
+final class ProjectMarketCard: ProjectPanelCard {
     static let step = 60
 
     let searchBox = ScribbleFieldBox(identifier: "aere.market.search", placeholder: "Search")
-    private let subtitle = ScribbleLabels.body("Only for this project’s chats.", size: 12.5)
-    private(set) var kindButtons: [ScribbleNSButton] = []
-    let marketButton = ScribbleMenuButton(identifier: "aere.market.filter", title: "All marketplaces ▾")
-    private let listScroll = NSScrollView()
-    private let document = FlippedView()
+    private(set) var kindButtons: [SettingsTabButton] = []
     private(set) var items: [ProjectMarketItemView] = []
     let statusLabel = ScribbleLabels.body("", size: 12.5)
     let moreButton = ProjectTextLinkButton(title: "Show more", identifier: "aere.market.more")
-    private let footHint = ScribbleLabels.body("Not here? Add your own.", size: 12.5)
-    private(set) var ownButton: ScribbleNSButton!
-    private(set) var skillButton: ScribbleNSButton!
-    private(set) var anotherButton: ScribbleNSButton!
-    private(set) var closeButton: ScribbleIconButton!
-    // "Another marketplace…"
+    // The foot of the column
+    let ownButton = ProjectSideButton("Your Own Tool…", glyph: .plug, identifier: "aere.market.ownTool")
+    let skillButton = ProjectSideButton("Skill Folder…", glyph: .reader, identifier: "aere.market.ownSkill")
+    let marketButton = ProjectSideButton("Marketplaces…", glyph: .store, identifier: "aere.market.filter")
+    // "Another Marketplace…"
     let repoBox = ScribbleFieldBox(identifier: "aere.market.repo", placeholder: "A repository on GitHub, like owner/name")
     private(set) var repoAdd: ScribbleNSButton!
     private(set) var repoCancel: ScribbleNSButton!
@@ -137,6 +169,7 @@ final class ProjectMarketCard: OverlayCardView {
     var onOpen: ((ProjectPluginListing, ProjectMarket?) -> Void)?
     var onOwnTool: (() -> Void)?
     var onOwnSkill: (() -> Void)?
+    var popUpMenu: ((NSMenu, NSView) -> Void)?
 
     /// Where a person was, for when they come back from a plugin.
     struct Place {
@@ -148,17 +181,17 @@ final class ProjectMarketCard: OverlayCardView {
     }
 
     var place: Place {
-        .init(typed: searchBox.field.stringValue, filter: filter, picked: picked, limit: limit, scrolled: listScroll.contentView.bounds.minY)
+        .init(typed: searchBox.field.stringValue, filter: filter, picked: picked, limit: limit, scrolled: scroll.contentView.bounds.minY)
     }
 
     private var scrollAfterShow: CGFloat?
+    private var settling: InkSettle?
 
     /// `isAdded`: whether the project has it.
     init(project: String, market: ProjectMarketplace, place: Place = Place(), isAdded: @escaping (ProjectPluginListing) -> Bool) {
         self.market = market
         self.isAdded = isAdded
-        super.init(identifier: "aere.market", title: "Add to \(project)")
-        titleLabel.lineBreakMode = .byTruncatingTail
+        super.init(identifier: "aere.market", label: "Marketplace for \(project)", title: "Marketplace")
         filter = place.filter
         picked = place.picked
         limit = place.limit
@@ -166,22 +199,21 @@ final class ProjectMarketCard: OverlayCardView {
         searchBox.field.stringValue = place.typed
         searchBox.field.delegate = self
         repoBox.field.delegate = self
-        let kinds = [("Popular", "popular")] + ProjectPluginListing.Kind.allCases.map { ($0.rawValue, $0.rawValue.lowercased()) }
-        kindButtons = kinds.map { title, slug in
-            let button = ScribbleNSButton.make(title, identifier: "aere.market.kind.\(slug)", target: self, action: #selector(kindPressed(_:)))
-            button.look = .flat
+        kindButtons = Self.kinds.enumerated().map { index, kind in
+            let title = Self.title(of: kind)
+            let button = SettingsTabButton(title: title, icon: Self.icon(of: kind), tile: .settingsTileInk, identifier: "aere.market.kind.\(title.lowercased())")
+            button.target = self
+            button.action = #selector(kindPressed(_:))
+            button.onMove = { [weak self] step in self?.moveKind(from: index, by: step) }
             return button
         }
-        marketButton.menuProvider = { [weak self] in self?.marketMenu() ?? NSMenu() }
-        ownButton = .make("Your Own Tool…", identifier: "aere.market.ownTool", target: self, action: #selector(ownPressed))
-        skillButton = .make("Skill Folder…", identifier: "aere.market.ownSkill", target: self, action: #selector(skillPressed))
-        anotherButton = .make("Another Marketplace…", identifier: "aere.market.another", target: self, action: #selector(anotherPressed))
-        repoAdd = .make("Add", identifier: "aere.market.repo.add", style: .primary, target: self, action: #selector(repoAddPressed))
-        repoCancel = .make("Cancel", identifier: "aere.market.repo.cancel", target: self, action: #selector(repoCancelPressed))
-        closeButton = ScribbleIconButton(glyph: .close, identifier: "aere.market.close", label: "Close")
-        closeButton.target = self
-        closeButton.action = #selector(closePressed)
-        subtitle.lineBreakMode = .byTruncatingTail
+        for (button, action) in [(ownButton, #selector(ownPressed)), (skillButton, #selector(skillPressed)), (marketButton, #selector(marketPressed))] {
+            button.target = self
+            button.action = action
+        }
+        marketButton.setAccessibilityRole(.popUpButton)
+        repoAdd = .flat("Add", identifier: "aere.market.repo.add", style: .primary, target: self, action: #selector(repoAddPressed))
+        repoCancel = .flat("Cancel", identifier: "aere.market.repo.cancel", target: self, action: #selector(repoCancelPressed))
         for label in [statusLabel, repoStatus] {
             label.lineBreakMode = .byWordWrapping
             label.maximumNumberOfLines = 2
@@ -189,11 +221,6 @@ final class ProjectMarketCard: OverlayCardView {
         }
         ScribbleLabels.identify(statusLabel, "aere.market.status")
         ScribbleLabels.identify(repoStatus, "aere.market.repo.status")
-        listScroll.drawsBackground = false
-        listScroll.hasVerticalScroller = true
-        listScroll.autohidesScrollers = true
-        listScroll.scrollerStyle = .overlay
-        listScroll.documentView = document
         document.addSubview(moreButton)
         moreButton.onPress = { [weak self] in
             guard let self else { return }
@@ -201,8 +228,7 @@ final class ProjectMarketCard: OverlayCardView {
             self.showItems()
         }
         // (Typed: without it Swift takes some of these for `Any`.)
-        let parts: [NSView] = [searchBox, subtitle, marketButton, statusLabel, listScroll, footHint, ownButton, skillButton, anotherButton, repoBox,
-                               repoAdd, repoCancel, repoStatus, closeButton]
+        let parts: [NSView] = [searchBox, ownButton, skillButton, marketButton, statusLabel, repoBox, repoAdd, repoCancel, repoStatus]
         parts.forEach(addSubview)
         kindButtons.forEach(addSubview)
         onSubmit = { [weak self] in self?.submitted() }
@@ -233,15 +259,22 @@ final class ProjectMarketCard: OverlayCardView {
 
     private func showItems() {
         let shown = Array(found.prefix(limit)), added = Set(found.prefix(limit).filter(isAdded).map(\.id))
-        if items.map(\.listing) != shown || items.map({ $0.accessibilityValue() as? String == "added" }) != shown.map({ added.contains($0.id) }) {
-            items.forEach { $0.removeFromSuperview() }
-            items = shown.enumerated().map { index, listing in
-                let item = ProjectMarketItemView(listing: listing, isAdded: added.contains(listing.id), identifier: "aere.market.item.\(index)")
-                item.onOpen = { [weak self] in self?.onOpen?(listing, self?.picked) }
-                document.addSubview(item, positioned: .below, relativeTo: moreButton)
+        let old = items.map { ($0, InkSettle.place(of: $0)) }
+        // (One that stays keeps its view: it glides to its new place.)
+        let known = Dictionary(items.map { ($0.listing.id, $0) }, uniquingKeysWith: { first, _ in first })
+        items = shown.enumerated().map { index, listing in
+            let identifier = "aere.market.item.\(index)", isAdded = added.contains(listing.id)
+            if let item = known[listing.id], item.listing == listing, item.isAdded == isAdded {
+                ScribbleLabels.identify(item, identifier, label: listing.name)
                 return item
             }
+            let item = ProjectMarketItemView(listing: listing, isAdded: isAdded, identifier: identifier)
+            item.onOpen = { [weak self] in self?.onOpen?(listing, self?.picked) }
+            document.addSubview(item, positioned: .below, relativeTo: moreButton)
+            return item
         }
+        let staying = Set(items.map(ObjectIdentifier.init))
+        for (item, _) in old where !staying.contains(ObjectIdentifier(item)) { item.removeFromSuperview() }
         moreButton.isHidden = found.count <= limit
         let failed = market.failed.map(\.name)
         statusLabel.stringValue = if market.isLoading { market.listings.isEmpty ? "Reading your agents’ marketplaces…" : "Still reading some of the marketplaces…" }
@@ -254,9 +287,26 @@ final class ProjectMarketCard: OverlayCardView {
         layoutSubtreeIfNeeded()
         if let place = scrollAfterShow, !items.isEmpty {
             scrollAfterShow = nil
-            listScroll.contentView.scroll(to: NSPoint(x: 0, y: min(place, max(0, document.frame.height - listScroll.contentSize.height))))
-            listScroll.reflectScrolledClipView(listScroll.contentView)
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: min(place, max(0, document.frame.height - scroll.contentSize.height))))
+            scroll.reflectScrolledClipView(scroll.contentView)
         }
+        settle(from: old)
+    }
+
+    /// Only the ones on screen: the others are where they belong already.
+    private func settle(from old: [(ProjectMarketItemView, InkSettle.Place)]) {
+        guard window != nil, let run = InkSettle(in: self) else { return }
+        run.take(over: settling)
+        let seen = scroll.documentVisibleRect, places = Dictionary(old.map { (ObjectIdentifier($0.0), $0.1) }, uniquingKeysWith: { first, _ in first })
+        for item in items where item.frame.intersects(seen) {
+            guard let place = places[ObjectIdentifier(item)] else {
+                run.fadeIn(item)
+                continue
+            }
+            if place.frame.origin != item.frame.origin { run.glide(item, from: place) }
+        }
+        settling = run
+        run.start()
     }
 
     private func toTop() {
@@ -264,26 +314,53 @@ final class ProjectMarketCard: OverlayCardView {
         scrollAfterShow = 0
     }
 
-    private func showFilter() {
-        let chosen: String = switch filter {
+    private static let kinds: [ProjectPluginCatalog.Filter] = [.popular] + ProjectPluginListing.Kind.allCases.map { .kind($0) }
+
+    private static func title(of filter: ProjectPluginCatalog.Filter) -> String {
+        switch filter {
         case .popular: "Popular"
         case .kind(let kind): kind.rawValue
         }
-        for button in kindButtons {
-            button.style = button.title == chosen ? .primary : .secondary
-            button.setAccessibilityValue(button.title == chosen ? "selected" : "")
-        }
-        marketButton.title = "\(picked?.name ?? "All marketplaces") ▾"
     }
 
-    @objc private func kindPressed(_ sender: ScribbleNSButton) {
-        filter = ProjectPluginListing.Kind(rawValue: sender.title).map { .kind($0) } ?? .popular
-        // (Typing looks through every kind, so picking one means what was typed is done with.)
+    private static func icon(of filter: ProjectPluginCatalog.Filter) -> SettingsIcon {
+        switch filter {
+        case .popular: .star
+        case .kind(.work): .briefcase
+        case .kind(.design): .brush
+        case .kind(.data): .chart
+        case .kind(.coding): .code
+        case .kind(.writing): .pen
+        }
+    }
+
+    private func showFilter() {
+        // (Typing looks through every kind: none is chosen then.)
+        let isSearching = !searchBox.field.stringValue.isEmpty
+        for (button, kind) in zip(kindButtons, Self.kinds) {
+            button.isChosen = kind == filter && !isSearching
+            button.setAccessibilityValue(button.isChosen ? "selected" : "")
+        }
+        marketButton.words = picked?.name ?? "Marketplaces…"
+        marketButton.isChosen = picked != nil
+    }
+
+    @objc private func kindPressed(_ sender: SettingsTabButton) {
+        guard let index = kindButtons.firstIndex(where: { $0 === sender }) else { return }
+        filter = Self.kinds[index]
+        // (So picking a kind means what was typed is done with.)
         searchBox.field.stringValue = ""
         toTop()
         refresh()
     }
 
+    private func moveKind(from index: Int, by step: Int) {
+        guard kindButtons.indices.contains(index + step) else { return }
+        window?.makeFirstResponder(kindButtons[index + step])
+        kindButtons[index + step].performClick(nil)
+    }
+
+    /// Where to look, and which there are.
     func marketMenu() -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -304,6 +381,8 @@ final class ProjectMarketCard: OverlayCardView {
                 menu.addAction("Remove \(repo)", "aere.market.filter.remove.\(repo)") { [weak self] in self?.removeMarket(repo) }
             }
         }
+        menu.addItem(.separator())
+        menu.addAction("Another Marketplace…", "aere.market.another") { [weak self] in self?.anotherPressed() }
         return menu
     }
 
@@ -319,8 +398,8 @@ final class ProjectMarketCard: OverlayCardView {
 
     @objc private func ownPressed() { onOwnTool?() }
     @objc private func skillPressed() { onOwnSkill?() }
-    @objc private func closePressed() { onCancel?() }
-    @objc private func anotherPressed() {
+    @objc private func marketPressed() { popUpMenu?(marketMenu(), marketButton) }
+    private func anotherPressed() {
         showForm(true)
         focus(repoBox.field)
     }
@@ -338,7 +417,6 @@ final class ProjectMarketCard: OverlayCardView {
     private func showForm(_ isShown: Bool) {
         isAddingMarket = isShown
         [repoBox, repoAdd, repoCancel, repoStatus].forEach { $0?.isHidden = !isShown }
-        [footHint, ownButton, skillButton, anotherButton].forEach { $0?.isHidden = isShown }
         repoBox.field.stringValue = ""
         repoBox.field.isEditable = true
         repoAdd.isEnabled = true
@@ -402,74 +480,54 @@ final class ProjectMarketCard: OverlayCardView {
 
     // MARK: Layout
 
-    override func preferredSize(maxWidth: CGFloat) -> NSSize { NSSize(width: min(980, maxWidth), height: 760) }
-
     override func layout() {
         super.layout()
-        let r = contentRect
-        closeButton.frame = NSRect(x: r.maxX - 22, y: faceRect.minY + 14, width: 26, height: 26)
-        titleLabel.frame.size.width = min(titleLabel.frame.width, r.width - 40)
-        var y = r.minY - 4
-        subtitle.frame = NSRect(x: r.minX, y: y, width: r.width, height: 18)
-        y += 28
-        searchBox.frame = NSRect(x: r.minX, y: y, width: r.width, height: 38)
-        y += 48
-        let menu = min(marketButton.intrinsicContentSize.width, 220), height = marketButton.intrinsicContentSize.height
-        marketButton.frame = NSRect(x: r.maxX - menu, y: y, width: menu, height: height)
-        // (A narrow window has no room for all of them beside the menu: the others go under it.)
-        var x = r.minX, end = r.maxX - menu - 8
+        layoutTitle(beside: [])
+        // The column
+        let side = sideRect, inset = Self.inset, x = side.minX + inset, width = side.width - 2 * inset, row = SettingsTabButton.rowHeight
+        searchBox.frame = NSRect(x: x, y: side.minY + 15, width: width, height: 38)
+        var y = side.minY + 66
         for button in kindButtons {
-            let size = button.intrinsicContentSize
-            if x > r.minX, x + size.width > end {
-                x = r.minX
-                end = r.maxX
-                y += height + 6
-            }
-            button.frame = NSRect(x: x, y: y + (height - size.height) / 2, width: size.width, height: size.height)
-            x += size.width + 6
+            button.frame = NSRect(x: x, y: y, width: width, height: row)
+            y += row + 1
         }
-        y += height + 10
-        if !statusLabel.stringValue.isEmpty {
-            let height = min(36, ceil(statusLabel.sizeThatFits(NSSize(width: r.width, height: 60)).height))
-            statusLabel.frame = NSRect(x: r.minX, y: y, width: r.width, height: height)
-            y += height + 6
-        } else {
-            statusLabel.frame = .zero
+        let foot = [ownButton, skillButton, marketButton]
+        y = max(y + 8, side.maxY - inset - CGFloat(foot.count) * (row + 1))
+        for button in foot {
+            button.frame = NSRect(x: x, y: y, width: width, height: row)
+            y += row + 1
         }
-        let foot = r.maxY - 40
-        listScroll.frame = NSRect(x: r.minX, y: y, width: r.width, height: max(60, foot - 14 - y))
-        layoutItems()
+        // The page
+        let page = pageRect, left = page.minX + SettingsMetrics.inset, wide = max(0, page.width - 2 * SettingsMetrics.inset)
+        y = page.minY + 60
         if isAddingMarket {
             let add = repoAdd.intrinsicContentSize, cancel = repoCancel.intrinsicContentSize
-            repoAdd.frame = NSRect(x: r.maxX - add.width, y: foot, width: add.width, height: add.height)
-            repoCancel.frame = NSRect(x: repoAdd.frame.minX - 8 - cancel.width, y: foot, width: cancel.width, height: cancel.height)
-            let left = repoCancel.frame.minX - 12 - r.minX
-            repoBox.frame = NSRect(x: r.minX, y: foot, width: repoStatus.stringValue.isEmpty ? left : left * 0.5, height: 38)
-            repoStatus.frame = NSRect(x: repoBox.frame.maxX + 10, y: foot + 2, width: max(0, r.minX + left - repoBox.frame.maxX - 10), height: 34)
-        } else {
-            var right = r.maxX
-            for button in [anotherButton, skillButton, ownButton] as [ScribbleNSButton] {
-                let size = button.intrinsicContentSize
-                button.frame = NSRect(x: right - size.width, y: foot, width: size.width, height: size.height)
-                right -= size.width + 8
-            }
-            footHint.isHidden = right - r.minX < 150
-            footHint.frame = NSRect(x: r.minX, y: foot + 9, width: max(0, right - r.minX - 8), height: 18)
+            repoAdd.frame = NSRect(x: left + wide - add.width, y: y + (38 - add.height) / 2, width: add.width, height: add.height)
+            repoCancel.frame = NSRect(x: repoAdd.frame.minX - 8 - cancel.width, y: y + (38 - cancel.height) / 2, width: cancel.width, height: cancel.height)
+            repoBox.frame = NSRect(x: left, y: y, width: max(0, repoCancel.frame.minX - 10 - left), height: 38)
+            y += 44
+            repoStatus.frame = NSRect(x: left, y: y, width: wide, height: repoStatus.stringValue.isEmpty ? 0 : height(of: repoStatus, wide))
+            y += repoStatus.frame.height + 8
         }
+        statusLabel.frame = NSRect(x: left, y: y, width: wide, height: statusLabel.stringValue.isEmpty ? 0 : height(of: statusLabel, wide))
+        if !statusLabel.stringValue.isEmpty { y += statusLabel.frame.height + 8 }
+        scroll.frame = NSRect(x: page.minX, y: y, width: page.width, height: max(0, page.maxY - y - 4))
+        layoutItems()
     }
 
+    private func height(of label: NSTextField, _ width: CGFloat) -> CGFloat { min(36, ceil(label.sizeThatFits(NSSize(width: width, height: 60)).height)) }
+
     private func layoutItems() {
-        let width = listScroll.contentSize.width - 4, gap: CGFloat = 10
-        let columns = max(1, Int((width + gap) / (260 + gap))), side = floor((width - CGFloat(columns - 1) * gap) / CGFloat(columns))
+        let edge = SettingsMetrics.inset, width = scroll.contentSize.width - 2 * edge, gap: CGFloat = 12, step = ProjectMarketItemView.height + gap
+        let columns = max(1, Int((width + gap) / (184 + gap))), side = floor((width - CGFloat(columns - 1) * gap) / CGFloat(columns))
         for (index, item) in items.enumerated() {
-            item.frame = NSRect(x: CGFloat(index % columns) * (side + gap), y: CGFloat(index / columns) * (ProjectMarketItemView.height + gap), width: side,
-                                height: ProjectMarketItemView.height)
+            item.frame = NSRect(x: edge + CGFloat(index % columns) * (side + gap), y: 4 + CGFloat(index / columns) * step, width: side, height: ProjectMarketItemView.height)
         }
-        var bottom = CGFloat((items.count + columns - 1) / columns) * (ProjectMarketItemView.height + gap)
+        var bottom = 4 + CGFloat((items.count + columns - 1) / columns) * step + 8
         if !moreButton.isHidden {
-            moreButton.frame = NSRect(x: (width - moreButton.preferredWidth) / 2, y: bottom, width: moreButton.preferredWidth, height: 24)
-            bottom += 30
+            moreButton.frame = NSRect(x: edge + (width - moreButton.preferredWidth) / 2, y: bottom - 6, width: moreButton.preferredWidth, height: 24)
+            bottom += 32
         }
-        document.frame = NSRect(x: 0, y: 0, width: listScroll.contentSize.width, height: max(bottom, listScroll.contentSize.height))
+        document.frame = NSRect(x: 0, y: 0, width: scroll.contentSize.width, height: max(bottom, scroll.contentSize.height))
     }
 }

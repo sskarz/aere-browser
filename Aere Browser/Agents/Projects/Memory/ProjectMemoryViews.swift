@@ -2,8 +2,8 @@
 //  ProjectMemoryViews.swift
 //  Aere Browser
 //
-//  (Project memory, part 2, 2026-12-17) What the person sees of a project's memory, in the Context tab's Memory
-//  section (`ProjectContextView`):
+//  (Project memory, part 2, 2026-12-17) What the person sees of a project's memory, under Memory
+//  in the project's settings (`ProjectSettingsCard`):
 //
 //  - `ProjectMemoryRowView`: the index ("Index · MEMORY.md") and one row per note: its name, its one-line description,
 //    and who changed it last and when ("Saved by t3 (Claude Code) · Dec 17, 9:15 AM", "Your rule", "Changed outside
@@ -25,6 +25,8 @@ final class ProjectMemoryRowView: KeyedItemView {
     /// Earlier versions (newest first) and putting one back.
     var versions: (() -> [(title: String, url: URL)])?
     var onRestore: ((URL) -> Void)?
+    /// The line of the Context tab that has this row's menu.
+    weak var standIn: NSView?
     private let nameLabel = ScribbleLabels.body("", size: 15, swatch: .ink, weight: .medium)
     private let detailLabel = ScribbleLabels.body("", size: 13)
     private let lineLabel = ScribbleLabels.body("", size: 12.5, swatch: .inkFaint)

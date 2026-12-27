@@ -5,7 +5,7 @@ import Foundation
 import XCTest
 
 /// (Project instructions and the agents' own tools, 2026-12-22) The words the person wrote for a project reach its chats
-/// unchanged and no other chat; they are written, changed and deleted in the Context tab. A server the agents have everywhere is
+/// unchanged and no other chat; they are written, changed and deleted in the project's settings. A server the agents have everywhere is
 /// turned off for one project, moved into it and moved back.
 extension AgentPaneE2ETests {
     private func kitProject(_ name: String, agents: [AgentPaneAgentKind: OwnServersAgent] = [:]) throws -> (BrowserWindowController, NSWindow, Space, InMemoryProjectToolKeyStore) {
@@ -85,52 +85,63 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(rig.launcher.kits.allSatisfy { $0 == ProjectChatKit() })
     }
 
-    func testThePersonWritesChangesAndDeletesTheInstructionsInTheContextTab() async throws {
+    func testThePersonWritesChangesAndDeletesTheInstructions() async throws {
         _ = paneRig()
         let (controller, window, space, _) = try kitProject("Community words")
         _ = try await paneCoordinator(controller, space.id)
         let context = openContext(controller, window)
-        XCTAssertEqual(context.noInstructionsLine, "What every chat here should know.")
-        XCTAssertTrue(context.editInstructionsButton.isHidden)
+        XCTAssertEqual(context.instructions.text, "")
 
-        press("aere.context.instructions.write", in: window)
-        var card = try XCTUnwrap(controller.rootView.overlay?.card as? ProjectInstructionsCard)
-        XCTAssertEqual(card.countLabel.stringValue, "0 of \(ProjectInstructions.maxLength.formatted())")
-        driver.typeText("Keep posts short.", into: card.bodyBox.field)
-        XCTAssertEqual(card.countLabel.stringValue, "17 of \(ProjectInstructions.maxLength.formatted())")
-        await paneSnapshot(window, "project-instructions-card-light")
-        await paneSnapshot(window, "project-instructions-card-dark")
-        press("aere.instructionsCard.save", in: window)
+        press("aere.context.instructions", in: window)
+        var settings = try XCTUnwrap(controller.projectSettingsCard)
+        var box = settings.instructions
+        XCTAssertFalse(box.isEdited)
+        driver.typeText("Keep posts short.", into: box.bodyBox.field)
+        XCTAssertTrue(box.isEdited)
+        XCTAssertEqual(box.countLabel.stringValue, "17 of \(ProjectInstructions.maxLength.formatted())")
+        await paneSnapshot(window, "project-instructions-light")
+        await paneSnapshot(window, "project-instructions-dark")
+        press("aere.context.instructions.save", in: window)
+        XCTAssertEqual(ProjectInstructions.text(in: space.id), "Keep posts short.")
+        XCTAssertFalse(box.isEdited)
+        XCTAssertEqual(context.instructions.text, "Keep posts short.")
+
+        // Too long: it says so and stays.
+        box.bodyBox.text = String(repeating: "a", count: ProjectInstructions.maxLength + 1)
+        press("aere.context.instructions.save", in: window)
+        XCTAssertEqual(box.errorLabel.stringValue.hasPrefix("That’s 1 character too many."), true, box.errorLabel.stringValue)
+        XCTAssertEqual(ProjectInstructions.text(in: space.id), "Keep posts short.")
+
+        // Not saved: a card that is opened from here doesn't lose it, and closing asks once.
+        box.bodyBox.text = "Keep posts short. No emoji."
+        settings.select(.kit)
+        press("aere.context.tools.add", in: window)
+        XCTAssertTrue(controller.rootView.overlay?.card is ProjectMarketCard)
+        controller.dismissOverlay()
+        settings = try XCTUnwrap(controller.projectSettingsCard)
+        XCTAssertEqual(settings.section, .kit)
+        box = settings.instructions
+        XCTAssertEqual(box.bodyBox.text, "Keep posts short. No emoji.")
+        press("aere.projectSettings.close", in: window)
+        XCTAssertTrue(controller.projectSettingsCard === settings, "it stays the first time")
+        XCTAssertEqual(settings.section, .general)
+        XCTAssertFalse(box.errorLabel.stringValue.isEmpty)
+        press("aere.projectSettings.close", in: window)
         XCTAssertNil(controller.rootView.overlay)
         XCTAssertEqual(ProjectInstructions.text(in: space.id), "Keep posts short.")
-        XCTAssertEqual(context.instructionsRow.text, "Keep posts short.")
-        XCTAssertNil(context.noInstructionsLine)
         window.layoutIfNeeded()
-        await paneSnapshot(window, "project-instructions-row-light")
-        await paneSnapshot(window, "project-instructions-row-dark")
-
-        // Too long: the card says so and stays.
-        press("aere.context.instructions.edit", in: window)
-        card = try XCTUnwrap(controller.rootView.overlay?.card as? ProjectInstructionsCard)
-        XCTAssertEqual(card.bodyBox.text, "Keep posts short.")
-        card.bodyBox.text = String(repeating: "a", count: ProjectInstructions.maxLength + 1)
-        press("aere.instructionsCard.save", in: window)
-        XCTAssertEqual(card.errorLabel.stringValue.hasPrefix("That’s 1 character too many."), true)
-        press("aere.instructionsCard.cancel", in: window)
-        XCTAssertNil(controller.rootView.overlay)
-        XCTAssertEqual(ProjectInstructions.text(in: space.id), "Keep posts short.")
 
         // Its menu, ⌫ and Undo.
-        let menu = try rightClickMenu(on: context.instructionsRow)
+        let menu = try rightClickMenu(on: context.instructions)
         XCTAssertEqual(ItemMenuRule.problems(in: menu, needs: [.delete]), [], "\(menu.items.map(\.title))")
-        XCTAssertTrue(window.makeFirstResponder(context.instructionsRow))
+        XCTAssertTrue(window.makeFirstResponder(context.instructions))
         driver.pressKey("\u{7F}", keyCode: 51, in: window)
         XCTAssertEqual(ProjectInstructions.text(in: space.id), "")
-        XCTAssertNotNil(context.noInstructionsLine)
+        XCTAssertEqual(context.instructions.text, "")
         XCTAssertEqual(controller.undoToasts.last?.message, "Deleted the project’s instructions")
         controller.undoToasts.last?.onUndo?()
         XCTAssertEqual(ProjectInstructions.text(in: space.id), "Keep posts short.")
-        XCTAssertEqual(context.instructionsRow.text, "Keep posts short.")
+        XCTAssertEqual(context.instructions.text, "Keep posts short.")
     }
 
     func testAnAgentsOwnToolIsTurnedOffMovedHereAndMovedBack() async throws {
@@ -143,21 +154,22 @@ extension AgentPaneE2ETests {
         ProjectToolStarter.testCheck = { _, _ in .init(tools: ["send_message"]) }
         let coordinator = try await paneCoordinator(controller, space.id, message: "Hello")
         XCTAssertEqual(rig.launcher.clients.last?.sessionOptions?.hiddenServers, [])
-        let context = openContext(controller, window)
+        _ = openContext(controller, window)
+        let context = showProjectSettings(controller, window, at: .general)
 
-        // Closed until it is pressed; then a switch for each.
+        // Not read until their page is open; then a switch for each.
         XCTAssertEqual(claude.reads, 0, "the agents' settings aren't read before")
-        press("aere.context.shared.title", in: window)
-        let listed = await waitUntil { context.sharedTools.rows.count == 3 }
-        XCTAssertTrue(listed, context.sharedTools.noteLine)
-        XCTAssertEqual(context.sharedTools.rows.map(\.tool.name), ["discord", "github", "maps"])
-        XCTAssertEqual(context.sharedTools.rows.map { $0.toggle != nil }, [true, true, false], "Antigravity can't leave one out")
+        showProjectSettings(controller, window, at: .kit)
+        let listed = await waitUntil { context.sharedRows.count == 3 }
+        XCTAssertTrue(listed, context.card?.sharedTools.noteLine ?? "closed")
+        XCTAssertEqual(context.sharedRows.map(\.tool.name), ["discord", "github", "maps"])
+        XCTAssertEqual(context.sharedRows.map { $0.toggle != nil }, [true, true, false], "Antigravity can't leave one out")
         window.layoutIfNeeded()
         await paneSnapshot(window, "project-shared-tools-light")
         await paneSnapshot(window, "project-shared-tools-dark")
         press("aere.context.shared.1.switch", in: window)
         XCTAssertEqual(ProjectSharedTools.off(for: .claude, in: space.id), ["github"])
-        XCTAssertEqual(context.sharedTools.rows[1].lineLabel.stringValue, "Claude Code · Off in this project")
+        XCTAssertEqual(context.sharedRows[1].lineLabel.stringValue, "Claude Code · Off in this project")
         XCTAssertEqual(claude.servers.count, 2, "the agent's settings stay")
         let before = rig.launcher.clients.count
         XCTAssertTrue(coordinator.rest())
@@ -183,7 +195,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(ProjectKit.tools(in: space.id).isEmpty)
         claude.removeFails = false
         press("aere.addToolCard.0.move", in: window)
-        let moved = await waitUntil { controller.rootView.overlay == nil }
+        let moved = await waitUntil { context.isShown }
         XCTAssertTrue(moved, card.rows[0].problemLabel.stringValue)
         XCTAssertEqual(claude.servers.map(\.name), ["github"])
         let tool = try XCTUnwrap(ProjectKit.tools(in: space.id).first)

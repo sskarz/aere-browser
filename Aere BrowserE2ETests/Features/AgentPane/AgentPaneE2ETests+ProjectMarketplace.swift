@@ -4,7 +4,7 @@ import AppKit
 import Foundation
 import XCTest
 
-/// (Project marketplace, 2026-12-22) "+ Add" in the Context tab opens the agents' marketplaces as one: a person finds a plugin,
+/// (Project marketplace, 2026-12-22) "Marketplace" in the Context tab opens the agents' marketplaces as one: a person finds a plugin,
 /// sees what is in it, adds it with its key, updates, turns off and removes it; the project's next chat has its tools.
 extension AgentPaneE2ETests {
     private func marketProject(_ name: String) throws -> (BrowserWindowController, NSWindow, Space, InMemoryProjectToolKeyStore, URL) {
@@ -71,10 +71,10 @@ extension AgentPaneE2ETests {
         controller.refreshProjectDesk()
         window.layoutIfNeeded()
         let context = controller.projectDesk.threadsPanel.context
-        XCTAssertTrue(context.pluginRows.isEmpty)
+        XCTAssertTrue(context.tiles.isEmpty)
 
         // The marketplace, and finding one in it.
-        press("aere.context.tools.add", in: window)
+        press("aere.context.marketplace", in: window)
         let market = try XCTUnwrap(controller.rootView.overlay?.card as? ProjectMarketCard)
         let shown = await waitUntil { market.items.count == 2 }
         XCTAssertTrue(shown, market.statusLabel.stringValue)
@@ -82,6 +82,14 @@ extension AgentPaneE2ETests {
         window.layoutIfNeeded()
         await paneSnapshot(window, "project-market-light")
         await paneSnapshot(window, "project-market-dark")
+        XCTAssertEqual(market.kindButtons.map(\.tabTitle), ["Popular", "Work", "Design", "Data", "Coding", "Writing"])
+        press("aere.market.kind.design", in: window)
+        let none = await waitUntil { market.items.isEmpty }
+        XCTAssertTrue(none, "both are for work")
+        XCTAssertEqual(market.kindButtons.filter(\.isChosen).map(\.tabTitle), ["Design"])
+        press("aere.market.kind.popular", in: window)
+        let both = await waitUntil { market.items.count == 2 }
+        XCTAssertTrue(both)
         driver.typeText("ticket", into: market.searchBox.field)
         let filtered = await waitUntil { market.items.map(\.listing.id) == ["acme"] }
         XCTAssertTrue(filtered)
@@ -112,14 +120,15 @@ extension AgentPaneE2ETests {
         ProjectToolStarter.testCheck = { _, keys in keys["ACME_TOKEN"] == "secret-token" ? .init(tools: ["read", "write"]) : .init(problem: "It refused the key.") }
         driver.typeText("secret-token", into: details.keyBoxes[0].box.field)
         press("aere.pluginCard.save", in: window)
-        let added = await waitUntil { controller.rootView.overlay == nil && context.pluginRows.count == 1 }
+        let added = await waitUntil { controller.rootView.overlay == nil && context.tiles.map { $0.accessibilityLabel() } == ["Acme"] }
         XCTAssertTrue(added, details.statusLabel.stringValue)
         XCTAssertEqual(details.keyBoxes[0].box.field.stringValue, "", "the typed key doesn't stay in the field")
         let checked = await waitUntil { ProjectKit.tools(in: space.id).first?.toolCount == 2 }
         XCTAssertTrue(checked)
         let tool = try XCTUnwrap(ProjectKit.tools(in: space.id).first)
-        XCTAssertTrue(context.toolRows.isEmpty, "its tools are in its own row")
-        XCTAssertEqual(context.noToolsLine, "None of your own.")
+        let settings = showProjectSettings(controller, window, at: .kit)
+        XCTAssertEqual(settings.pluginRows.count, 1)
+        XCTAssertTrue(settings.toolRows.isEmpty, "its tools are in its own row")
         var stored = await keys.keys(of: tool.id, project: space.id)
         XCTAssertEqual(stored, ["ACME_TOKEN": "secret-token"])
         window.layoutIfNeeded()
@@ -144,8 +153,8 @@ extension AgentPaneE2ETests {
         ProjectMarketplace.testLists = [[card("acme", "Acme", "Reads and writes tickets", folder, version: "2.0"), other]]
         ProjectMarketplace.shared.load()
         controller.refreshProjectDesk()
-        XCTAssertTrue(context.pluginRows[0].item.hasUpdate)
-        var menu = try rightClickMenu(on: context.pluginRows[0])
+        XCTAssertTrue(settings.pluginRows[0].item.hasUpdate)
+        var menu = try rightClickMenu(on: settings.pluginRows[0])
         XCTAssertEqual(ItemMenuRule.problems(in: menu, needs: [.delete]), [], "\(menu.items.map(\.title))")
         try press("aere.context.plugins.0.update", in: menu)
         details = try XCTUnwrap(controller.rootView.overlay?.card as? ProjectPluginCard)
@@ -153,31 +162,31 @@ extension AgentPaneE2ETests {
         let newer = await waitUntil { details.state == .ready }
         XCTAssertTrue(newer, "\(details.state)")
         press("aere.pluginCard.save", in: window)
-        let updated = await waitUntil { ProjectPlugins.plugins(in: space.id).first?.version == "2.0" && controller.rootView.overlay == nil }
+        let updated = await waitUntil { ProjectPlugins.plugins(in: space.id).first?.version == "2.0" && settings.isShown }
         XCTAssertTrue(updated, details.statusLabel.stringValue)
         XCTAssertEqual(ProjectKit.tools(in: space.id).map(\.id), [tool.id])
         stored = await keys.keys(of: tool.id, project: space.id)
         XCTAssertEqual(stored, ["ACME_TOKEN": "secret-token"])
-        XCTAssertFalse(context.pluginRows[0].item.hasUpdate)
+        XCTAssertFalse(settings.pluginRows[0].item.hasUpdate)
 
         // Off: its tools too.
-        menu = try rightClickMenu(on: context.pluginRows[0])
+        menu = try rightClickMenu(on: settings.pluginRows[0])
         try press("aere.context.plugins.0.switch", in: menu)
         XCTAssertEqual(ProjectKit.tools(in: space.id).map(\.isOn), [false])
-        XCTAssertEqual(context.pluginRows[0].item.line, "Off · chats don’t load it")
-        menu = try rightClickMenu(on: context.pluginRows[0])
+        XCTAssertEqual(settings.pluginRows[0].item.line, "Off · chats don’t load it")
+        menu = try rightClickMenu(on: settings.pluginRows[0])
         try press("aere.context.plugins.0.switch", in: menu)
 
         // ⌫ takes it out, with its key; Undo brings both back.
         window.layoutIfNeeded()
-        XCTAssertTrue(window.makeFirstResponder(context.pluginRows[0]))
+        XCTAssertTrue(window.makeFirstResponder(settings.pluginRows[0]))
         driver.pressKey("\u{7F}", keyCode: 51, in: window)
         XCTAssertTrue(ProjectPlugins.plugins(in: space.id).isEmpty)
         XCTAssertTrue(ProjectKit.tools(in: space.id).isEmpty)
         XCTAssertEqual(controller.undoToasts.last?.message, "Removed Acme from the project")
         controller.undoToasts.last?.onUndo?()
         XCTAssertEqual(ProjectPlugins.plugins(in: space.id).map(\.name), ["Acme"])
-        XCTAssertEqual(context.pluginRows.count, 1)
+        XCTAssertEqual(settings.pluginRows.count, 1)
         let hasKey = await waitUntilAsync { await keys.keys(of: tool.id, project: space.id) == ["ACME_TOKEN": "secret-token"] }
         XCTAssertTrue(hasKey)
     }
@@ -189,7 +198,7 @@ extension AgentPaneE2ETests {
         _ = try await paneCoordinator(controller, space.id)
         controller.showProjectContext()
         controller.refreshProjectDesk()
-        press("aere.context.skills.add", in: window)
+        press("aere.context.marketplace", in: window)
         let market = try XCTUnwrap(controller.rootView.overlay?.card as? ProjectMarketCard)
         let shown = await waitUntil { market.items.count == 1 }
         XCTAssertTrue(shown)

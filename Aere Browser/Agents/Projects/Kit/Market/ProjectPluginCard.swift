@@ -32,6 +32,7 @@ final class ProjectPluginCard: OverlayCardView {
     private(set) var contents: ProjectPluginContents?
     private let listing: ProjectPluginListing
     private let savedKeys: Set<String>
+    private let picture: ProjectItemPictureView
     private let byLabel: NSTextField
     private let listScroll = NSScrollView()
     private let document = FlippedView()
@@ -62,6 +63,7 @@ final class ProjectPluginCard: OverlayCardView {
         self.listing = listing
         self.purpose = purpose
         self.savedKeys = savedKeys
+        picture = ProjectItemPictureView(.plugin(name: listing.name, logo: listing.logo))
         let maker = listing.maker.map { "By \($0) · " } ?? ""
         byLabel = ScribbleLabels.body("\(maker)\(listing.from)", size: 12.5)
         let page = listing.homepage ?? listing.offers.first?.source.page
@@ -88,7 +90,8 @@ final class ProjectPluginCard: OverlayCardView {
         listScroll.autohidesScrollers = true
         listScroll.scrollerStyle = .overlay
         listScroll.documentView = document
-        let parts: [NSView] = [byLabel, pageButton, listScroll, statusLabel, saveButton, cancelButton, retryButton]
+        titleLabel.lineBreakMode = .byTruncatingTail
+        let parts: [NSView] = [picture, byLabel, pageButton, listScroll, statusLabel, saveButton, cancelButton, retryButton]
         parts.forEach(addSubview)
         contents = known
         showContents()
@@ -315,7 +318,12 @@ final class ProjectPluginCard: OverlayCardView {
         let r = contentRect
         var y = r.minY - 4
         let page = pageButton.isHidden ? 0 : pageButton.preferredWidth
-        byLabel.frame = NSRect(x: r.minX, y: y, width: r.width - page - 6, height: 18)
+        // Its picture stands before its name and its maker.
+        let side: CGFloat = 46, beside = side + 13
+        picture.place(NSRect(x: r.minX, y: (titleLabel.frame.minY + y + 18 - side) / 2 + 1, width: side, height: side))
+        titleLabel.frame.origin.x += beside
+        titleLabel.frame.size.width -= beside
+        byLabel.frame = NSRect(x: r.minX + beside, y: y, width: max(0, r.width - beside - page - 6), height: 18)
         pageButton.frame = NSRect(x: r.maxX - page, y: y - 2, width: page, height: 22)
         y += 32
         let foot = r.maxY - 38, status = height(of: statusLabel, width: r.width)

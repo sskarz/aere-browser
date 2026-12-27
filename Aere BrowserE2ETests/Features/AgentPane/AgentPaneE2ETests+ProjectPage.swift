@@ -124,10 +124,11 @@ extension AgentPaneE2ETests {
         for gone in ["aere.menu.project.coordinator", "aere.menu.project.showsFinished", "aere.menu.project.allowed"] {
             XCTAssertNil(menu.item(withIdentifier: gone), gone)
         }
-        // Folders… opens the panel's Context tab.
+        // Folders… opens the project's settings there.
         _ = try await paneCoordinator(controller, space.id)
         menu.performActionForItem(at: menu.index(of: try XCTUnwrap(menu.item(withIdentifier: "aere.menu.project.folders"))))
-        XCTAssertEqual(controller.projectDesk.threadsPanel.tab, .context)
+        XCTAssertEqual(controller.projectSettingsCard?.section, .folders)
+        controller.dismissOverlay()
         // With its page shown: Close Project, which leaves the page.
         XCTAssertTrue(controller.showsProjectPage)
         let shownMenu = try XCTUnwrap(controller.projectMenu(space.id))
@@ -385,7 +386,7 @@ extension AgentPaneE2ETests {
 
     // MARK: Context
 
-    func testTheContextTabListsFoldersRulesAndAbout() async throws {
+    func testTheContextTabShowsWhatTheProjectHasAndItsSettingsTheRest() async throws {
         _ = paneRig()
         let (controller, window, space) = try pageProject("Context site", folder: false)
         setWindowWidth(window, 1_440)
@@ -395,29 +396,132 @@ extension AgentPaneE2ETests {
         window.layoutIfNeeded()
         let context = controller.projectDesk.threadsPanel.context
         XCTAssertFalse(context.isHidden)
-        for id in ["aere.context.folders", "aere.context.allowed", "aere.context.about", "aere.context.addFirstFolder"] {
+        for id in ["aere.context.instructions", "aere.context.marketplace", "aere.context.add", "aere.context.search", "aere.context.filter"] {
             XCTAssertNotNil(driver.findView(identifier: id, in: window), id)
         }
-        XCTAssertEqual(context.noFoldersLine, "No folders yet.")
-        XCTAssertEqual(context.noAllowedLine, "Threads ask before they act.")
-        XCTAssertTrue(context.aboutText.contains("0 threads"), context.aboutText)
-        XCTAssertNotNil(driver.findView(identifier: "aere.context.instructions", in: window), "the person's own instructions")
+        XCTAssertEqual(context.emptyLine, "No folders or notes yet.")
+        XCTAssertTrue(context.tiles.isEmpty)
 
-        // + Add a folder.
+        // The instructions open the settings; each page has its own.
+        press("aere.context.instructions", in: window)
+        let settings = try XCTUnwrap(controller.projectSettingsCard)
+        XCTAssertEqual(settings.section, .general)
+        XCTAssertEqual(settings.nameBlock.nameBox.field.stringValue, "Context site")
+        XCTAssertTrue(settings.aboutText.contains("0 threads"), settings.aboutText)
+        await paneSnapshot(window, "project-settings-general-light")
+        await paneSnapshot(window, "project-settings-general-dark")
+        for (section, line) in [(ProjectSettingsCard.Section.memory, "No notes yet."), (.kit, "No tools or skills yet."), (.folders, "No folders yet."),
+                                (.allowed, "Threads ask before they act.")] {
+            press("aere.projectSettings.tab.\(section.rawValue)", in: window)
+            XCTAssertEqual(settings.section, section)
+            let shown = [settings.noMemoryLine, settings.noKitLine, settings.noFoldersLine, settings.noAllowedLine]
+            XCTAssertTrue(shown.contains(line), "\(section): \(shown)")
+        }
+        // Its name, typed over; the switch for its notifications.
+        press("aere.projectSettings.tab.general", in: window)
+        driver.typeText("Context site 2", into: settings.nameBlock.nameBox.field)
+        XCTAssertTrue(window.makeFirstResponder(nil))
+        XCTAssertEqual(AereProjects.project(space.id)?.name, "Context site 2")
+        press("aere.projectSettings.notifications", in: window)
+        XCTAssertTrue(ProjectSpaces.isMuted(space.id))
+        press("aere.projectSettings.close", in: window)
+        XCTAssertNil(controller.rootView.overlay)
+
+        // + ▸ Folder…
         let folder = try makePlainFolder("context-docs")
         BrowserWindowController.testPickedFolders = { [folder] }
-        context.addFirstFolderButton.performClick(nil)
+        try press("aere.context.add.folder", in: context.addMenu())
         _ = await waitUntil(timeout: 5) { AereProjects.project(space.id)?.folders.count == 1 }
         controller.refreshProjectDesk()
         window.layoutIfNeeded()
-        XCTAssertEqual(context.folderRows.count, 1)
-        XCTAssertNotNil(driver.findView(identifier: "aere.context.folder.0", in: window))
-        XCTAssertEqual(context.folderRows[0].menu().items.last?.title, "Remove from Project")
+        XCTAssertEqual(context.listRows.count, 1)
+        XCTAssertNil(context.emptyLine)
+        let line = try XCTUnwrap(context.listRows.first)
+        XCTAssertEqual(line.accessibilityLabel(), folder.lastPathComponent)
+        XCTAssertEqual(try rightClickMenu(on: line).items.last?.title, "Remove from Project")
         await paneSnapshot(window, "agent-experience-a-context-light")
         await paneSnapshot(window, "agent-experience-a-context-dark")
+        // Its own page in the settings says how threads work in it.
+        let folders = showProjectSettings(controller, window, at: .folders)
+        XCTAssertEqual(folders.folderRows.count, 1)
+        XCTAssertNotNil(driver.findView(identifier: "aere.context.folder.0", in: window))
+        XCTAssertEqual(folders.folderRows[0].menu().items.last?.title, "Remove from Project")
     }
 
-    /// (Project memory, part 2) The Memory section: what an agent saved shows with who saved it; the person writes a
+    /// The Context tab's search, filter and order, and a tile that needs the person.
+    func testTheContextTabFindsFiltersAndSorts() async throws {
+        _ = paneRig()
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("context-find-\(UUID().uuidString)", isDirectory: true)
+        ProjectKit.folderOverride = base.appendingPathComponent("Kits", isDirectory: true)
+        ProjectKit.keys = InMemoryProjectToolKeyStore()
+        ProjectMemoryTool.folderOverride = base.appendingPathComponent("Memory", isDirectory: true)
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                ProjectKit.resetForTests()
+                ProjectMemoryTool.folderOverride = nil
+                ProjectMemoryTool.resetForTests()
+            }
+            try? FileManager.default.removeItem(at: base)
+        }
+        let (controller, window, space) = try pageProject("Find site", folder: false)
+        setWindowWidth(window, 1_440)
+        let folder = try makePlainFolder("zebra-docs")
+        AereProjects.edit(space.id) { $0.folders.append(self.paneFolder(folder)) }
+        var broken = ProjectTool(name: "Calendar", target: "npx calendar")
+        broken.problem = "It stopped right after it started."
+        _ = await ProjectKit.save(broken, keys: [:], in: space.id)
+        _ = await ProjectKit.save(ProjectTool(name: "Tickets", target: "npx tickets"), keys: [:], in: space.id)
+        _ = try ProjectMemoryStore.create("answers.md", text: "---\nname: Answers\ndescription: Keep them short\n---\nShort.\n",
+                                          by: ProjectMemoryAuthor(label: "coordinator", agent: "Claude Code"), in: ProjectMemoryTool.folder(for: space.id)).get()
+        ProjectMemoryTool.changed(space.id)
+        _ = try await paneCoordinator(controller, space.id)
+        controller.showProjectContext()
+        controller.refreshProjectDesk()
+        window.layoutIfNeeded()
+        let context = controller.projectDesk.threadsPanel.context
+        func tiles() -> [String?] { context.tiles.map { $0.accessibilityLabel() } }
+        func lines() -> [String?] { context.listRows.map { $0.accessibilityLabel() } }
+        XCTAssertEqual(tiles(), ["Calendar", "Tickets"])
+        XCTAssertEqual(Set(lines()), ["Answers", folder.lastPathComponent], "never the index")
+        XCTAssertFalse(context.marketTile.isHidden)
+
+        // By name, and what is picked.
+        press("aere.context.sort.name", in: window)
+        XCTAssertEqual(lines(), ["Answers", folder.lastPathComponent])
+        try press("aere.context.filter.notes", in: context.filterMenu())
+        XCTAssertEqual(tiles(), [])
+        XCTAssertEqual(lines(), ["Answers"])
+        XCTAssertTrue(context.instructions.isHidden)
+        try press("aere.context.filter.everything", in: context.filterMenu())
+
+        // Search looks through all of them; Esc ends it.
+        press("aere.context.search", in: window)
+        driver.typeText("tick", into: context.searchBox.field)
+        XCTAssertEqual(tiles(), ["Tickets"])
+        XCTAssertEqual(lines(), [])
+        XCTAssertTrue(context.marketTile.isHidden)
+        XCTAssertTrue(context.escapeInSearch())
+        XCTAssertEqual(tiles(), ["Calendar", "Tickets"])
+
+        // One that doesn't work leads to its row, which says why.
+        XCTAssertTrue(context.tiles[0].accessibilityPerformPress())
+        let settings = try XCTUnwrap(controller.projectSettingsCard)
+        XCTAssertEqual(settings.section, .kit)
+        XCTAssertEqual(settings.toolRows.first?.item.hasProblem, true)
+        controller.dismissOverlay()
+        // One that works opens; closed again, nothing is behind it. Opened from the settings, they are.
+        XCTAssertTrue(context.tiles[1].accessibilityPerformPress())
+        XCTAssertTrue(controller.rootView.overlay?.card is ProjectToolCard)
+        controller.dismissOverlay()
+        XCTAssertNil(controller.rootView.overlay)
+        let kit = showProjectSettings(controller, window, at: .kit)
+        XCTAssertTrue(kit.toolRows[1].accessibilityPerformPress())
+        XCTAssertTrue(controller.rootView.overlay?.card is ProjectToolCard)
+        controller.dismissOverlay()
+        XCTAssertEqual(kit.card?.section, .kit, "back where it was opened")
+    }
+
+    /// (Project memory, part 2) Memory in the project's settings: what an agent saved shows with who saved it; the person writes a
     /// note (theirs, as a rule), opens and changes it, deletes one with Undo and puts back an earlier version.
     func testTheMemorySectionShowsNotesAndThePersonManagesThem() async throws {
         _ = paneRig()
@@ -433,13 +537,9 @@ extension AgentPaneE2ETests {
         let (controller, window, space) = try pageProject("Memory site", folder: false)
         setWindowWidth(window, 1_440)
         _ = try await paneCoordinator(controller, space.id)
-        controller.showProjectContext()
-        controller.refreshProjectDesk()
-        window.layoutIfNeeded()
-        let context = controller.projectDesk.threadsPanel.context
-        XCTAssertNotNil(driver.findView(identifier: "aere.context.memory", in: window))
-        XCTAssertEqual(context.noMemoryLine, "No notes yet.")
-        XCTAssertTrue(context.forgetMemoryButton.isHidden)
+        let context = showProjectSettings(controller, window, at: .memory)
+        XCTAssertEqual(context.card?.noMemoryLine, "No notes yet.")
+        XCTAssertNil(driver.findView(identifier: "aere.context.memory.forget", in: window).flatMap { $0.isHiddenOrHasHiddenAncestor ? nil : $0 })
 
         // An agent's note: the index and the note, signed.
         let root = ProjectMemoryTool.folder(for: space.id)
@@ -451,19 +551,19 @@ extension AgentPaneE2ETests {
         window.layoutIfNeeded()
         XCTAssertEqual(context.memoryRows.map(\.item.name), ["Index", "Preferences"])
         XCTAssertTrue(context.memoryRows[1].item.line.hasPrefix("Saved by coordinator (Claude Code)"), context.memoryRows[1].item.line)
-        XCTAssertFalse(context.forgetMemoryButton.isHidden)
+        XCTAssertEqual(context.card?.forgetMemoryButton.isHiddenOrHasHiddenAncestor, false)
         XCTAssertNil(context.memoryRows[0].menu().items.first { $0.title == "Delete Note" }, "the index can't be deleted")
         XCTAssertEqual(context.memoryRows[1].menu().items.last?.title, "Delete Note")
 
-        // + New note: the person's rule.
-        context.newNoteButton.performClick(nil)
+        // New Note: the person's rule.
+        press("aere.context.memory.new", in: window)
         let card = try XCTUnwrap(controller.rootView.overlay?.card as? ProjectMemoryEditorCard)
         card.nameBox.field.stringValue = "Code review"
         card.descriptionBox.field.stringValue = "Every PR is reviewed before it merges"
         card.bodyBox.text = "An independent review agent checks every PR."
         card.ruleToggle.isOn = true
         card.saveClicked()
-        XCTAssertNil(controller.rootView.overlay, "saved and closed")
+        XCTAssertEqual(context.card?.section, .memory, "saved, and back in the settings")
         controller.refreshProjectDesk()
         let rule = try XCTUnwrap(ProjectMemoryStore.note("code-review.md", in: root)?.note)
         XCTAssertTrue(rule.isRule)
@@ -472,7 +572,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(context.memoryRows.contains { $0.item.name == "Code review" && $0.item.isRule && $0.item.line.hasPrefix("Your rule") })
 
         // A second note on the same subject is refused in the card, which stays.
-        context.newNoteButton.performClick(nil)
+        press("aere.context.memory.new", in: window)
         let twice = try XCTUnwrap(controller.rootView.overlay?.card as? ProjectMemoryEditorCard)
         twice.nameBox.field.stringValue = "Preferences"
         twice.descriptionBox.field.stringValue = "Something else"
@@ -523,7 +623,7 @@ extension AgentPaneE2ETests {
     }
 
     /// (Project memory, part 3) Tidy now runs the background tidy (an agent stand-in calling the real MCP tools on the
-    /// staged copy); the Memory section says what changed, the coordinator chat gets one quiet line, Undo puts the old
+    /// staged copy); the project's settings say what changed, the coordinator chat gets one quiet line, Undo puts the old
     /// set back, and the person can turn the tidy off for the project.
     func testTheMemorySectionTidiesAndUndoes() async throws {
         _ = paneRig()
@@ -540,18 +640,16 @@ extension AgentPaneE2ETests {
         let (controller, window, space) = try pageProject("Tidy site", folder: false)
         setWindowWidth(window, 1_440)
         let coordinator = try await paneCoordinator(controller, space.id)
-        controller.showProjectContext()
         let root = ProjectMemoryTool.folder(for: space.id)
         let agent = ProjectMemoryAuthor(label: "coordinator", agent: "Claude Code")
         _ = try ProjectMemoryStore.create("prefs.md", text: "---\nname: Preferences\ndescription: How the person likes answers\n---\nShort answers. Said yesterday.\n",
                                           by: agent, in: root).get()
         ProjectMemoryTool.changed(space.id)
-        controller.refreshProjectDesk()
-        window.layoutIfNeeded()
-        let context = controller.projectDesk.threadsPanel.context
+        let context = showProjectSettings(controller, window, at: .memory)
+        let settings = try XCTUnwrap(context.card)
         XCTAssertEqual(context.tidyLine?.hasPrefix("Tidies itself in the background after a day and 5 chats"), true, context.tidyLine ?? "none")
-        XCTAssertFalse(context.tidyNowButton.isHidden)
-        XCTAssertTrue(context.undoTidyButton.isHidden)
+        XCTAssertFalse(settings.tidyNowButton.isHidden)
+        XCTAssertTrue(settings.undoTidyButton.isHidden)
 
         ProjectMemoryTidy.agentOverride = { run in
             let result = await ProjectMCPTools.call("memory", arguments: [
@@ -559,7 +657,7 @@ extension AgentPaneE2ETests {
             ], session: run.sessionID!)
             return result["isError"] as? Bool != true
         }
-        context.tidyNowButton.performClick(nil)
+        settings.tidyNowButton.performClick(nil)
         let tidied = await waitUntil(timeout: 5) { ProjectMemoryStore.read("prefs.md", in: root)?.contains("2026-12-16") == true }
         XCTAssertTrue(tidied)
         let finished = await waitUntil(timeout: 5) { ProjectMemoryTidy.current == nil }
@@ -567,7 +665,7 @@ extension AgentPaneE2ETests {
         controller.refreshProjectDesk()
         window.layoutIfNeeded()
         XCTAssertEqual(context.tidyLine?.hasSuffix(": updated 1 note."), true, context.tidyLine ?? "none")
-        XCTAssertFalse(context.undoTidyButton.isHidden)
+        XCTAssertFalse(settings.undoTidyButton.isHidden)
         XCTAssertTrue(context.memoryRows.contains { $0.item.name == "Preferences" && $0.item.line.hasPrefix("Tidied in the background") })
         XCTAssertTrue(coordinator.entries.contains { entry in
             if case .notice(let text, false) = entry.kind { text.hasPrefix("Aere tidied this project’s memory in the background: updated 1 note.") } else { false }
@@ -575,7 +673,7 @@ extension AgentPaneE2ETests {
         await paneSnapshot(window, "project-memory-tidied-light")
 
         // Undo: the old set is back, and the tidied one is an earlier set.
-        context.undoTidyButton.performClick(nil)
+        settings.undoTidyButton.performClick(nil)
         let putBack = await waitUntil(timeout: 5) { ProjectMemoryStore.read("prefs.md", in: root)?.contains("Said yesterday.") == true }
         XCTAssertTrue(putBack)
         let saysPutBack = await waitUntil(timeout: 5) {
@@ -586,13 +684,13 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(ProjectMemoryTidy.earlierSets(space.id).count, 1)
 
         // Off for this project: the line says so; Tidy now still works.
-        context.tidyOffButton.performClick(nil)
+        press("aere.context.memory.tidySwitch", in: window)
         window.layoutIfNeeded()
         XCTAssertFalse(ProjectMemoryTidy.isOn(space.id))
         XCTAssertEqual(context.tidyLine?.hasPrefix("The background tidy is off for this project"), true, context.tidyLine ?? "none")
-        XCTAssertEqual(context.tidyOffButton.title, "Turn on")
-        XCTAssertFalse(context.tidyNowButton.isHidden)
-        context.tidyOffButton.performClick(nil)
+        XCTAssertFalse(settings.tidySwitch.isOn)
+        XCTAssertFalse(settings.tidyNowButton.isHidden)
+        press("aere.context.memory.tidySwitch", in: window)
         XCTAssertTrue(ProjectMemoryTidy.isOn(space.id))
     }
 

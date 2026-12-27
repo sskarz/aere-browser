@@ -139,7 +139,7 @@ enum ProjectToolStarter {
         }
     }
 
-    private static let signInWords = " You can in the project’s Context tab."
+    private static let signInWords = " You can in the project’s settings."
 
     /// `launch` with the person's sign-in; nil: there is none, or its headers already say who asks.
     private static func signedIn(_ launch: ProjectToolLaunch, _ tool: ProjectTool, in project: UUID, refused: String? = nil) async throws -> ProjectToolLaunch? {

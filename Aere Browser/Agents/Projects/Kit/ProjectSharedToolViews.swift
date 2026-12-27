@@ -4,19 +4,20 @@
 //
 //  (Project tools, 2026-12-22, part 3) The MCP servers the person's agents have everywhere, as a project shows them:
 //
-//    - `ProjectSharedToolsBox`, under the Context tab's own tools: "From your agents' own settings", closed until it is
-//      pressed (only then are the agents' settings read), with a switch for each. Off: only this project's chats go without it.
-//    - `ProjectAddToolCard`, what "+ Add" opens: the ones already on this Mac, each with Move Here, and "Set up a tool" for a
+//    - `ProjectSharedToolsBox`, "From your agents" under "Tools and skills" in the project's settings, with a switch for each (the
+//      agents' settings are read when that page opens). Off: only this project's chats go without it.
+//    - `ProjectAddToolCard`, what "Your Own Tool…" opens: the ones already on this Mac, each with Move Here, and "Set up a tool" for a
 //      new one (`ProjectToolCard`).
 //
 
 import AppKit
 import Foundation
 
-/// One server of the agents' own in the Context tab: "GitHub", "Claude Code and Codex", and its switch for this project.
+/// One server of the agents' own in the project's settings: "GitHub", "Claude Code and Codex", and its switch for this project.
 final class ProjectSharedToolRowView: FlippedDrawnView {
     let tool: ProjectSharedTool
     let toggle: ScribbleToggle?
+    private let picture = ProjectItemPictureView(.glyph(.plug))
     private let nameLabel: NSTextField
     let lineLabel = ScribbleLabels.body("", size: 13)
 
@@ -35,6 +36,7 @@ final class ProjectSharedToolRowView: FlippedDrawnView {
             label.setAccessibilityElement(false)
             addSubview(label)
         }
+        addSubview(picture)
         if let toggle { addSubview(toggle) }
     }
 
@@ -43,6 +45,7 @@ final class ProjectSharedToolRowView: FlippedDrawnView {
     func show(off: [String: [String]]) {
         let isOn = ProjectSharedTools.isOn(tool, off: off), without = ProjectSharedTools.agentsWithout(tool, off: off)
         toggle?.isOn = isOn
+        picture.isDim = !isOn
         let agents = ProjectSharedTools.names(tool.agents), stay = tool.agents.filter { !ProjectSharedTools.canTurnOff($0) }
         lineLabel.stringValue = if toggle == nil { "\(agents) · can’t be turned off for one project" }
             else if isOn { without.isEmpty ? agents : "\(agents) · Off here for \(ProjectSharedTools.names(without)) only" }
@@ -52,56 +55,53 @@ final class ProjectSharedToolRowView: FlippedDrawnView {
         setAccessibilityValue(lineLabel.stringValue)
     }
 
+    static let height: CGFloat = 56
+
     override func layout() {
         super.layout()
-        let size = toggle?.intrinsicContentSize ?? .zero
-        toggle?.frame = NSRect(x: bounds.width - size.width, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
-        let width = bounds.width - (toggle == nil ? 0 : size.width + 10)
-        nameLabel.frame = NSRect(x: 0, y: 4, width: width, height: 21)
-        lineLabel.frame = NSRect(x: 0, y: 25, width: width, height: 18)
+        picture.place(NSRect(x: 14, y: (bounds.height - 36) / 2, width: 36, height: 36))
+        let size = toggle?.intrinsicContentSize ?? .zero, right = bounds.width - SettingsMetrics.rowInset
+        toggle?.frame = NSRect(x: right - size.width, y: (bounds.height - size.height) / 2, width: size.width, height: size.height)
+        let width = max(0, right - 62 - (toggle == nil ? 0 : size.width + 10))
+        nameLabel.frame = NSRect(x: 62, y: 8, width: width, height: 21)
+        lineLabel.frame = NSRect(x: 62, y: 29, width: width, height: 18)
     }
 }
 
-/// "From your agents' own settings": closed, or a switch for each.
-final class ProjectSharedToolsBox: FlippedDrawnView {
+/// "From your agents": what they have everywhere, with a switch for each. The agents' settings are read when the page that
+/// shows it opens, never before.
+final class ProjectSharedToolsBox: FlippedDrawnView, SettingsMeasured {
     private enum State: Equatable { case closed, loading, open(ProjectSharedTools.Found) }
 
-    let titleButton = ProjectTextLinkButton(title: "", identifier: "aere.context.shared.title", size: 13)
-    private let note = ScribbleLabels.body("", size: 13)
+    private let note = SettingsText.note("")
     private(set) var rows: [ProjectSharedToolRowView] = []
     private var state = State.closed
     private var project: UUID?
     private var off: [String: [String]] = [:]
-    /// Its height changed.
-    var onResize: (() -> Void)?
-    /// Opened: what is on this Mac is wanted (`show`).
+    /// What is on this Mac is wanted (`show`).
     var onOpen: (() -> Void)?
     var onSwitch: ((ProjectSharedTool, Bool) -> Void)?
 
     init() {
         super.init(frame: .zero)
-        ScribbleLabels.identify(self, "aere.context.shared", label: "From your agents’ own settings")
+        ScribbleLabels.identify(self, "aere.context.shared", label: "From your agents")
         setAccessibilityElement(false)
         ScribbleLabels.identify(note, "aere.context.shared.note")
-        note.lineBreakMode = .byWordWrapping
-        note.maximumNumberOfLines = 3
-        note.cell?.wraps = true
-        titleButton.swatch = .inkSecondary
-        titleButton.onPress = { [weak self] in
-            guard let self else { return }
-            let opens = self.state == .closed
-            self.set(opens ? .loading : .closed)
-            if opens { self.onOpen?() }
-        }
-        addSubview(titleButton)
         addSubview(note)
-        set(.closed)
+        update()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     var isOpen: Bool { state != .closed }
     var noteLine: String { note.stringValue }
+
+    /// Its page is on screen.
+    func open() {
+        guard state == .closed else { return }
+        set(.loading)
+        onOpen?()
+    }
 
     func apply(project: UUID?, off: [String: [String]]) {
         self.off = off
@@ -113,7 +113,7 @@ final class ProjectSharedToolsBox: FlippedDrawnView {
         }
     }
 
-    /// What was found for `project`; nothing when another one is shown by now, or it was closed again.
+    /// What was found for `project`; nothing when another one is shown by now.
     func show(_ found: ProjectSharedTools.Found, for project: UUID) {
         if project == self.project, state != .closed { set(.open(found)) }
     }
@@ -132,7 +132,9 @@ final class ProjectSharedToolsBox: FlippedDrawnView {
             }
         }
         update()
-        onResize?()
+        guard window != nil, !rows.isEmpty, let run = InkSettle(in: self) else { return }
+        rows.forEach { run.fadeIn($0) }
+        run.start()
     }
 
     @objc private func switched(_ sender: ScribbleToggle) {
@@ -142,10 +144,6 @@ final class ProjectSharedToolsBox: FlippedDrawnView {
 
     private func update() {
         rows.forEach { $0.show(off: off) }
-        let count = Set(off.values.joined()).count
-        titleButton.title = "From your agents’ own settings\(count == 0 ? "" : " · \(count) off here") \(isOpen ? "▾" : "▸")"
-        titleButton.setAccessibilityLabel("From your agents’ own settings")
-        titleButton.setAccessibilityValue(isOpen ? "open" : "closed")
         note.stringValue = switch state {
         case .closed: ""
         case .loading: "Looking at what your agents have…"
@@ -153,29 +151,36 @@ final class ProjectSharedToolsBox: FlippedDrawnView {
             [found.tools.isEmpty ? "None." : "",
              found.unread.isEmpty ? "" : "Aere couldn’t read \(ProjectSharedTools.names(found.unread))’s settings."].filter { !$0.isEmpty }.joined(separator: " ")
         }
+        note.setAccessibilityLabel(note.stringValue)
         needsLayout = true
+        needsDisplay = true
+        settingsHeightChanged()
     }
-
-    private static let rowHeight: CGFloat = 48
 
     private func noteHeight(_ width: CGFloat) -> CGFloat {
-        note.stringValue.isEmpty ? 0 : ceil(note.sizeThatFits(NSSize(width: width, height: 60)).height)
+        let height = SettingsText.height(note, width - 2 * SettingsMetrics.rowInset)
+        return height == 0 ? 0 : max(SettingsMetrics.rowMinimum, height + 2 * SettingsMetrics.rowPadding)
     }
 
-    func height(width: CGFloat) -> CGFloat {
-        let note = noteHeight(width)
-        return 22 + (note == 0 ? 0 : note + 6) + CGFloat(rows.count) * Self.rowHeight
-    }
+    func height(forWidth width: CGFloat) -> CGFloat { CGFloat(rows.count) * ProjectSharedToolRowView.height + noteHeight(width) }
 
     override func layout() {
         super.layout()
-        titleButton.frame = NSRect(x: 0, y: 0, width: min(bounds.width, titleButton.preferredWidth), height: 22)
-        let height = noteHeight(bounds.width)
-        note.frame = NSRect(x: 0, y: 24, width: bounds.width, height: height)
-        var y: CGFloat = height == 0 ? 22 : 28 + height
+        var y: CGFloat = 0
         for row in rows {
-            row.frame = NSRect(x: 0, y: y, width: bounds.width, height: Self.rowHeight)
-            y += Self.rowHeight
+            row.frame = NSRect(x: 0, y: y, width: bounds.width, height: ProjectSharedToolRowView.height)
+            y += ProjectSharedToolRowView.height
+        }
+        let height = noteHeight(bounds.width), text = SettingsText.height(note, bounds.width - 2 * SettingsMetrics.rowInset)
+        note.frame = NSRect(x: SettingsMetrics.rowInset, y: y + (height - text) / 2, width: bounds.width - 2 * SettingsMetrics.rowInset, height: text)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        ctx.setFillColor(AereTheme.Swatch.settingsLine.cgColor(dark: AereTheme.Swatch.isDark(effectiveAppearance)))
+        for row in (rows as [NSView] + (noteLine.isEmpty ? [] : [note])).dropFirst() {
+            let top = row === note ? CGFloat(rows.count) * ProjectSharedToolRowView.height : row.frame.minY
+            ctx.fill(CGRect(x: 0, y: top - SettingsMetrics.separator / 2, width: bounds.width, height: SettingsMetrics.separator))
         }
     }
 }
@@ -375,26 +380,27 @@ final class ProjectAddToolCard: OverlayCardView {
 }
 
 extension BrowserWindowController {
-    func wireProjectSharedTools(_ context: ProjectContextView) {
-        context.sharedTools.onOpen = { [weak self, weak context] in
+    func wireProjectSharedTools(_ context: ProjectContextActions) {
+        context.onOpenShared = { [weak self] box in
             guard let project = self?.openProjectID else { return }
-            Task { @MainActor in
+            Task { @MainActor [weak self, weak box] in
                 let found = await ProjectSharedTools.find()
                 ProjectSharedTools.tidy(found, in: project)
                 self?.refreshProjectDesk()
-                context?.sharedTools.show(found, for: project)
+                box?.show(found, for: project)
             }
         }
-        context.sharedTools.onSwitch = { [weak self, weak context] tool, isOn in
+        context.onSwitchShared = { [weak self] tool, isOn, box in
             guard let self, let project = self.openProjectID else { return }
             let isSaved = ProjectSharedTools.turn(isOn, tool, in: project)
             if isSaved { return self.projectKitChanged(in: project) }
             self.refreshProjectDesk()
             // (Nothing changed, so the switch goes back.)
-            context?.sharedTools.apply(project: project, off: ProjectSharedTools.off(in: project))
+            box.apply(project: project, off: ProjectSharedTools.off(in: project))
             self.rootView.pageNotice.show(ProjectKit.saveFailure, kind: .problem)
         }
         context.onMoveBackTool = { [weak self] id in self?.moveProjectToolBack(id) }
+        context.onAddOwnTool = { [weak self] in self?.addProjectTool() }
     }
 
     /// "Your Own Tool…" in the marketplace.
@@ -455,7 +461,7 @@ extension BrowserWindowController {
 
     /// The open list, after something moved.
     private func refreshSharedTools(in project: UUID) {
-        guard let box = projectDeskStorage?.threadsPanel.context.sharedTools, box.isOpen else { return }
+        guard let box = projectSettingsCard?.sharedTools, box.isOpen else { return }
         Task { @MainActor [weak box] in box?.show(await ProjectSharedTools.find(), for: project) }
     }
 }

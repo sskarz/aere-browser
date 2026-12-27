@@ -6,7 +6,7 @@ A service that needs a sign-in gets a **Sign In** button on the plugin's row ([h
 
 ## For the person
 
-**+ Add** in the project's Context tab (at Tools, Skills or From the marketplace) opens **Add to <project>**: search, five kinds, and a menu to see one marketplace only. Popular leaves out what is only in Claude Code's wider directory (thousands, many hardly used); typing looks through all of them.
+The **Marketplace** tile in the project's Context tab, **+ ▸ Marketplace…** and **Marketplace** in the project's settings (Tools and skills) open it: search, Popular and five kinds down the side, and a menu to see one marketplace only or to add another. Popular leaves out what is only in Claude Code's wider directory (thousands, many hardly used); typing looks through all of them.
 
 A card opens the plugin's details. Aere fetches its files first, so the card shows what is in it and not only what its maker says:
 
@@ -15,9 +15,9 @@ A card opens the plugin's details. Aere fetches its files first, so the card sho
 - whether anything runs by itself in Claude Code's chats, and what (**See what it runs**, all of it, never cut);
 - its keys, each with who gets it, in its maker's words where it has some. They go to the Keychain. So does an address of the person's own ("your n8n's address"), which shows while it is typed. A setting its maker names a default for can be left empty.
 
-**Add to Project** adds it at once, then checks its tools in the background and says how it went. Its row (**From the marketplace**, above Tools) has **Details…**, **Update…** when its marketplace has another version, **Check Again**, **Turn Off** and **Remove from Project**, with Undo. Nothing updates by itself: a new version may run something new, so the person sees it first.
+**Add to Project** adds it at once, then checks its tools in the background and says how it went. Its tile is in the Context tab, its row in the project's settings; both have **Details…**, **Update…** when its marketplace has another version, **Check Again**, **Turn Off** and **Remove from Project**, with Undo. Nothing updates by itself: a new version may run something new, so the person sees it first.
 
-Under the list, for what isn't in any marketplace: **Your Own Tool…** and **Skill Folder…** (parts 1 and 2), and **Another Marketplace…**, which takes a GitHub repository with a `marketplace.json`. The menu of marketplaces removes one again.
+At the foot of the side, for what isn't in any marketplace: **Your Own Tool…** and **Skill Folder…** (parts 1 and 2), and **Marketplaces…**, whose menu shows one only, removes one, and has **Another Marketplace…**, which takes a GitHub repository with a `marketplace.json`.
 
 Aere says a change is for new chats, and for an open one when its agent next starts, as with tools.
 
@@ -31,6 +31,10 @@ Aere says a change is for new chats, and for an open one when its agent next sta
 | One the person added | the same file in that repository |
 
 They are read when the marketplace opens, at most once an hour (`ProjectMarketplace`). A list that can't be read is named, and an older one is kept. The same plugin in several marketplaces is one card (`ProjectPluginCatalog.merged`): plugins called the same are one. That goes for the agents' own, chosen lists. In the wider directory and in a marketplace the person added, anyone can use any name, so one from there joins a card only when its files are in the same repository; else it is a card of its own, with its repository in its id. A project's plugin is matched to its card by where its files are from (`ProjectPluginSource.isSamePlace`), never by name, so an update can't come from someone else.
+
+### Their pictures (`ProjectPluginIcons`)
+
+A card, a tile and a row show the picture the marketplace has for the plugin, on a white tile (many are black). Counted on 2026-12-26: Antigravity has one for 172 of its 176 plugins, on `www.gstatic.com`; Codex for 48 of 54, as files on this Mac; Claude Code's marketplace has no field for one, so its plugins have the picture another marketplace has for the same card, else their first letter. Only PNG and SVG from those two places are read, without cookies, up to 2 MB, only for what is on screen, and once: they are kept in the caches folder.
 
 ## What is fetched, and how it is read
 

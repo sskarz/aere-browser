@@ -35,6 +35,8 @@ nonisolated struct ProjectPlugin: Codable, Equatable, Identifiable, Sendable {
     var offered: String?
     var contents: ProjectPluginContents
     var isOn = true
+    /// Its marketplace's picture of it, as in its listing. Nil: it has none, or was added before Aere kept them.
+    var logo: String?
 
     /// Whether Claude Code has a use for the whole plugin (its servers are tools of the project).
     var hasFiles: Bool {
@@ -116,7 +118,7 @@ enum ProjectPlugins {
         guard old != nil || plugins(in: project).count < maxPlugins else { return "A project can have \(maxPlugins) plugins." }
         var plugin = ProjectPlugin(id: old?.id ?? freeID(for: listing, in: project), name: listing.name, summary: listing.summary, listing: listing.id,
                                    market: offer.market, source: download.source, version: download.contents.version ?? offer.version,
-                                   offered: offer.version, contents: download.contents, isOn: old?.isOn ?? true)
+                                   offered: offer.version, contents: download.contents, isOn: old?.isOn ?? true, logo: listing.logo ?? old?.logo)
         let had = tools(of: plugin.id, in: project)
         let tools = plugin.contents.servers.map { server in
             tool(server, of: plugin, keeping: had.first { $0.plugin?.server == server.name })
@@ -234,6 +236,13 @@ enum ProjectPlugins {
         plugins[index].isOn = isOn
         guard write(plugins, in: project) else { return }
         for tool in tools(of: id, in: project) { ProjectKit.setOn(isOn, tool.id, in: project) }
+    }
+
+    /// The marketplaces were read: plugins that have no picture yet get theirs.
+    static func keepLogos(in project: UUID) {
+        var plugins = plugins(in: project)
+        for index in plugins.indices where plugins[index].logo == nil { plugins[index].logo = ProjectMarketplace.shared.listing(of: plugins[index])?.logo }
+        if plugins != self.plugins(in: project) { _ = write(plugins, in: project) }
     }
 
     // MARK: Removing

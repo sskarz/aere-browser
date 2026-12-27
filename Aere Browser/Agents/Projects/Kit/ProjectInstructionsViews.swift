@@ -2,209 +2,159 @@
 //  ProjectInstructionsViews.swift
 //  Aere Browser
 //
-//  (Project instructions, 2026-12-22) The Context tab's Instructions section: the person's words in a box
-//  (`ProjectInstructionsRowView`), and the card that writes them (`ProjectInstructionsCard`). What the card says is what
-//  happens: agents get exactly these words.
+//  (Project instructions, 2026-12-22) Where the person writes what every chat of the project should know: a box in the project's
+//  settings (`ProjectSettingsCard`), with Save once something in it changed. What it says is what happens: agents get exactly
+//  these words.
 //
 
 import AppKit
 import Foundation
 
-/// The first lines of the project's instructions. A click, or Edit… in its menu, opens the card.
-final class ProjectInstructionsRowView: KeyedItemView {
-    private let label = ScribbleLabels.body("", size: 14, swatch: .ink)
+/// The box with the project's instructions, how long they are, and Save.
+final class ProjectInstructionsBox: FlippedDrawnView, SettingsMeasured {
+    let bodyBox = ScribbleCodeBox(identifier: "aere.context.instructions.body", placeholder: "Like: Keep posts short and friendly. Show me a draft before you post.",
+                                  font: AereTheme.nsBodyFont(size: 14), scrolls: true)
+    let countLabel = ScribbleLabels.body("", size: 12)
+    let errorLabel = SettingsText.note("")
+    private(set) var saveButton: ScribbleNSButton!
+    /// What the project had when it was last looked at.
+    private(set) var before = ""
+    /// Saves the words; why it couldn't (nil: saved).
+    var save: ((_ text: String, _ before: String) -> String?)?
+    private(set) var isReadOnly = false
 
     init() {
-        super.init(itemID: "instructions", kind: "instructions")
-        ScribbleLabels.identify(self, "aere.context.instructions.text", label: "Instructions")
-        setAccessibilityElement(true)
-        setAccessibilityRole(.group)
-        label.lineBreakMode = .byWordWrapping
-        label.maximumNumberOfLines = 8
-        label.cell?.wraps = true
-        label.cell?.truncatesLastVisibleLine = true
-        label.setAccessibilityElement(false)
-        addSubview(label)
-        itemMenu = { [weak self] in
-            var menu = ItemMenu()
-            if let open = self?.onOpen { menu.open = [.init("Edit…", "aere.context.instructions.menu.edit", open)] }
-            menu.delete = [.init("Delete Instructions", "aere.context.instructions.menu.delete") { [weak self] in self?.onDelete?() }]
-            return menu
-        }
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    var text: String { label.stringValue }
-
-    func show(_ text: String) {
-        guard text != label.stringValue else { return }
-        label.stringValue = text
-        setAccessibilityValue(text)
-        needsLayout = true
-    }
-
-    func height(width: CGFloat) -> CGFloat {
-        ceil(label.sizeThatFits(NSSize(width: width - 24, height: 400)).height) + 20
-    }
-
-    override func accessibilityPerformPress() -> Bool {
-        guard let onOpen else { return false }
-        onOpen()
-        return true
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        guard event.clickCount == 1, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
-        onOpen?()
-    }
-
-    override func layout() {
-        super.layout()
-        label.frame = bounds.insetBy(dx: 12, dy: 10)
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        // (Roomier project page) A flat tint, as every box on the page but the message box.
-        ctx.addPath(CGPath(roundedRect: bounds, cornerWidth: 9, cornerHeight: 9, transform: nil))
-        ctx.setFillColor(AereTheme.Swatch.field.cgColor(dark: AereTheme.Swatch.isDark(effectiveAppearance)))
-        ctx.fillPath()
-    }
-}
-
-/// "Instructions": what every chat in the project should know.
-final class ProjectInstructionsCard: OverlayCardView {
-    let bodyBox = ScribbleCodeBox(identifier: "aere.instructionsCard.body", placeholder: "Like: Keep posts short and friendly. Show me a draft before you post.",
-                                  font: AereTheme.nsBodyFont(size: 13), scrolls: true)
-    let countLabel = ScribbleLabels.body("", size: 11.5)
-    private let openChats = ScribbleLabels.body("Open chats may keep the old words.", size: 11.5)
-    let errorLabel = ScribbleLabels.body("", size: 11.5, swatch: .warningText)
-    private(set) var saveButton: ScribbleNSButton!
-    private(set) var cancelButton: ScribbleNSButton!
-    /// Saves the words; why it couldn't (nil: saved).
-    var save: ((String) -> String?)?
-    var onSaved: (() -> Void)?
-
-    init(text: String) {
-        super.init(identifier: "aere.instructionsCard", title: "Instructions")
-        bodyBox.text = text
+        super.init(frame: .zero)
         bodyBox.onChange = { [weak self] in self?.edited() }
-        countLabel.alignment = .right
-        for label in [openChats, errorLabel] {
-            label.lineBreakMode = .byWordWrapping
-            label.maximumNumberOfLines = 3
-            label.cell?.wraps = true
-        }
-        ScribbleLabels.identify(countLabel, "aere.instructionsCard.count")
-        ScribbleLabels.identify(errorLabel, "aere.instructionsCard.error")
-        saveButton = .make("Save", identifier: "aere.instructionsCard.save", style: .primary, target: self, action: #selector(saveClicked))
-        cancelButton = .make("Cancel", identifier: "aere.instructionsCard.cancel", target: self, action: #selector(cancelClicked))
-        [bodyBox, countLabel, openChats, errorLabel, saveButton, cancelButton].forEach(addSubview)
-        openChats.isHidden = text.isEmpty
+        ScribbleLabels.identify(countLabel, "aere.context.instructions.count")
+        ScribbleLabels.identify(errorLabel, "aere.context.instructions.error")
+        errorLabel.textColor = AereTheme.Swatch.warningText.nsColor
+        saveButton = .flat("Save", identifier: "aere.context.instructions.save", style: .primary, target: self, action: #selector(saveClicked))
+        let parts: [NSView] = [bodyBox, countLabel, errorLabel, saveButton]
+        parts.forEach(addSubview)
         edited()
-        focus(bodyBox.field)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    var isEdited: Bool { !isReadOnly && bodyBox.text != before }
+
+    /// The project's words now. What the person is writing stays.
+    func apply(_ text: String, isReadOnly: Bool) {
+        self.isReadOnly = isReadOnly
+        bodyBox.field.isEditable = !isReadOnly
+        guard text != before else { return edited() }
+        // (Written over somewhere else while this is being written: Save says so first.)
+        guard !isEdited || bodyBox.text == text else { return }
+        before = text
+        bodyBox.text = text
+        edited()
+    }
+
+    /// Words that weren't saved yet, back in the box.
+    func draft(_ text: String) {
+        bodyBox.text = text
+        edited()
+    }
+
+    func say(_ problem: String?) {
+        guard errorLabel.stringValue != problem ?? "" else { return }
+        errorLabel.stringValue = problem ?? ""
+        errorLabel.setAccessibilityLabel(errorLabel.stringValue)
+        settingsHeightChanged()
+    }
 
     private func edited() {
         let count = bodyBox.text.count
         countLabel.stringValue = "\(count.formatted()) of \(ProjectInstructions.maxLength.formatted())"
         countLabel.setAccessibilityLabel(countLabel.stringValue)
-        countLabel.textColor = (count > ProjectInstructions.maxLength ? AereTheme.Swatch.warningText : .inkSecondary).nsColor
+        countLabel.textColor = (count > ProjectInstructions.maxLength ? AereTheme.Swatch.warningText : .settingsInkSecondary).nsColor
         say(nil)
-    }
-
-    private func say(_ problem: String?) {
-        guard errorLabel.stringValue != problem ?? "" else { return }
-        errorLabel.stringValue = problem ?? ""
-        errorLabel.setAccessibilityLabel(errorLabel.stringValue)
-        superview?.needsLayout = true
-        needsLayout = true
+        guard saveButton.isHidden == isEdited else { return }
+        saveButton.isHidden = !isEdited
+        if isEdited, window != nil, let run = InkSettle(in: self) {
+            run.fadeIn(saveButton)
+            run.start()
+        }
     }
 
     @objc func saveClicked() {
+        guard isEdited else { return }
         // (What is being typed is in the field's editor until it ends.)
         let text = bodyBox.text
-        if let why = ProjectInstructions.problem(text) ?? save?(text) { return say(why) }
-        onSaved?()
+        if let why = ProjectInstructions.problem(text) ?? save?(text, before) { return say(why) }
     }
 
-    @objc private func cancelClicked() { onCancel?() }
+    /// Saved, or looked at again: these are the project's words now.
+    func settle(on text: String, replacesDraft: Bool = true) {
+        before = text
+        if replacesDraft { bodyBox.text = text }
+        edited()
+    }
+
+    /// ⌘Return saves, also from the text, where Return is a new line.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let isReturn = event.keyCode == 36 || event.keyCode == 76
+        guard isReturn, isEdited, event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command,
+              !isHiddenOrHasHiddenAncestor, window?.isKeyWindow == true else { return super.performKeyEquivalent(with: event) }
+        saveClicked()
+        return true
+    }
 
     // MARK: Layout
 
-    private static let boxHeight: CGFloat = 220
+    private static let boxHeight: CGFloat = 176, edge: CGFloat = 12
 
-    private func height(of label: NSTextField, width: CGFloat) -> CGFloat {
-        label.isHidden || label.stringValue.isEmpty ? 0 : ceil(label.sizeThatFits(NSSize(width: width, height: 100)).height)
-    }
-
-    override func preferredSize(maxWidth: CGFloat) -> NSSize {
-        let width = min(520, maxWidth), inner = width - AereTheme.shadowOffset - 2 - 2 * Self.padding
-        var h = 16 + titleLabel.fittingSize.height + 14 + Self.boxHeight + 8 + 16 + 6
-        for label in [openChats, errorLabel] {
-            let height = height(of: label, width: inner)
-            if height > 0 { h += height + 6 }
-        }
-        h += 6 + 40 + Self.padding + AereTheme.shadowOffset + 2
-        return NSSize(width: width, height: h)
+    func height(forWidth width: CGFloat) -> CGFloat {
+        let error = SettingsText.height(errorLabel, width - 2 * Self.edge)
+        return Self.edge + Self.boxHeight + 8 + (error == 0 ? 0 : error + 6) + 30 + 8
     }
 
     override func layout() {
         super.layout()
-        let r = contentRect
-        var y = r.minY
-        bodyBox.frame = NSRect(x: r.minX, y: y, width: r.width, height: Self.boxHeight)
+        let edge = Self.edge, width = bounds.width - 2 * edge
+        var y = edge
+        bodyBox.frame = NSRect(x: edge, y: y, width: width, height: Self.boxHeight)
         y += Self.boxHeight + 8
-        countLabel.frame = NSRect(x: r.minX, y: y, width: r.width, height: 16)
-        y += 16 + 6
-        for label in [openChats, errorLabel] {
-            let height = height(of: label, width: r.width)
-            label.frame = NSRect(x: r.minX, y: y, width: r.width, height: height)
-            if height > 0 { y += height + 6 }
-        }
-        y += 6
-        let save = saveButton.intrinsicContentSize, cancel = cancelButton.intrinsicContentSize
-        saveButton.frame = NSRect(x: r.maxX - save.width, y: y, width: save.width, height: save.height)
-        cancelButton.frame = NSRect(x: saveButton.frame.minX - 8 - cancel.width, y: y, width: cancel.width, height: cancel.height)
+        let error = SettingsText.height(errorLabel, width)
+        errorLabel.frame = NSRect(x: edge, y: y, width: width, height: error)
+        if error > 0 { y += error + 6 }
+        let size = saveButton.intrinsicContentSize
+        countLabel.frame = NSRect(x: edge + 2, y: y + 6, width: max(0, width - size.width - 10), height: 18)
+        saveButton.frame = NSRect(x: bounds.width - edge - size.width, y: y + (30 - size.height) / 2, width: size.width, height: size.height)
     }
 }
 
 extension BrowserWindowController {
-    func wireProjectInstructions(_ context: ProjectContextView) {
-        context.onEditInstructions = { [weak self] in self?.editProjectInstructions() }
+    func wireProjectInstructions(_ context: ProjectContextActions) {
+        context.onSaveInstructions = { [weak self] text, before in self?.saveProjectInstructions(text, before: before) }
         context.onDeleteInstructions = { [weak self] in self?.deleteProjectInstructions() }
     }
 
-    func editProjectInstructions() {
-        guard let project = openProject, !project.isArchived else { return }
-        let id = project.id
-        var before = ProjectInstructions.text(in: id)
-        let card = ProjectInstructionsCard(text: before)
-        card.save = { text in
-            guard AereProjects.project(id) != nil else { return "This project is gone." }
-            // (iPhone, 2026-12-25) On a phone, or in another window.
-            let now = ProjectInstructions.text(in: id)
-            guard now == before || now == text else {
-                before = now
-                return "They were changed somewhere else meanwhile. Save again to replace them."
-            }
-            return ProjectInstructions.save(text, in: id) ? nil : ProjectKit.saveFailure
+    private func saveProjectInstructions(_ text: String, before: String) -> String? {
+        guard let id = openProjectID, AereProjects.project(id) != nil else { return "This project is gone." }
+        let box = projectSettingsCard?.instructions
+        // (iPhone, 2026-12-25) On a phone, or in another window.
+        let now = ProjectInstructions.text(in: id)
+        guard now == before || now == text else {
+            box?.settle(on: now, replacesDraft: false)
+            return "They were changed somewhere else meanwhile. Save again to replace them."
         }
-        card.onCancel = { [weak self] in self?.dismissOverlay() }
-        card.onSaved = { [weak self] in
-            guard let self else { return }
-            self.dismissOverlay()
-            let now = ProjectInstructions.text(in: id)
-            guard now != before else { return self.refreshProjectDesk() }
-            // Saved empty is deleted, and can be undone the same.
-            if now.isEmpty { return self.deletedInstructions(before, of: id) }
-            self.projectKitChanged(in: id, says: false)
-            self.rootView.pageNotice.show("Saved. New chats in this project start with these words.", kind: .saved)
+        guard ProjectInstructions.save(text, in: id) else { return ProjectKit.saveFailure }
+        let saved = ProjectInstructions.text(in: id)
+        box?.settle(on: saved)
+        guard saved != now else {
+            refreshProjectDesk()
+            return nil
         }
-        presentCard(card, .centered)
+        // Saved empty is deleted, and can be undone the same.
+        if saved.isEmpty {
+            deletedInstructions(now, of: id)
+        } else {
+            projectKitChanged(in: id, says: false)
+            rootView.pageNotice.show("Saved. New chats in this project start with these words.", kind: .saved)
+        }
+        return nil
     }
 
     /// At once, with Undo.

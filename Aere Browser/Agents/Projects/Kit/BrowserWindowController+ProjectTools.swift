@@ -2,7 +2,7 @@
 //  BrowserWindowController+ProjectTools.swift
 //  Aere Browser
 //
-//  (Project tools, 2026-12-22) The Context tab's Tools section: adding, changing, checking, turning off and removing the
+//  (Project tools, 2026-12-22) A project's own tools: adding, changing, checking, turning off and removing the
 //  project's own MCP servers. Everything here is a press of the person's; no agent can reach it.
 //
 
@@ -11,8 +11,7 @@ import AppKit
 import Foundation
 
 extension BrowserWindowController {
-    func wireProjectTools(_ context: ProjectContextView) {
-        context.onAddTool = { [weak self] in self?.showProjectMarket() }
+    func wireProjectTools(_ context: ProjectContextActions) {
         context.onEditTool = { [weak self] id in self?.editProjectTool(id) }
         context.onCheckTool = { [weak self] id in self?.checkProjectTool(id) }
         context.onSwitchTool = { [weak self] id, isOn in

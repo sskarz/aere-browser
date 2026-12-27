@@ -59,6 +59,8 @@ nonisolated enum ScribbleGlyph: String {
     case more
     // (Learn Aere) An index card with its red rule's line and two lines of writing.
     case learn
+    // (Context tab, 2026-12-26) A project's own tool (a plug with its cord), and the marketplace (a stall under its awning).
+    case plug, store
 
     /// The red rule of Cue's card in the `.agent` glyph, as a filled shape.
     static func agentTip(in rect: CGRect) -> CGPath {
@@ -410,6 +412,31 @@ nonisolated enum ScribbleGlyph: String {
             path.addPath(ScribblePen.roughRoundedRect(board, radius: 1.5, seed: seed, wobble: 0.3, outline: true).cgPath)
             ScribblePen.stroke(path, CGPoint(x: board.midX - w * 0.2, y: board.maxY), CGPoint(x: board.midX - w * 0.36, y: r.midY + r.height * 0.3), seed: seed &+ 1)
             ScribblePen.stroke(path, CGPoint(x: board.midX + w * 0.2, y: board.maxY), CGPoint(x: board.midX + w * 0.36, y: r.midY + r.height * 0.3), seed: seed &+ 2)
+        case .plug:
+            let u = min(r.width, r.height) / 24
+            func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: r.midX + (x - 12) * u, y: r.midY + (y - 12) * u) }
+            ScribblePen.stroke(path, p(9, 4), p(9, 8.5), seed: seed)
+            ScribblePen.stroke(path, p(15, 4), p(15, 8.5), seed: seed &+ 1)
+            ScribblePen.stroke(path, p(6, 8.5), p(18, 8.5), seed: seed &+ 2)
+            path.move(to: p(7, 8.5))
+            path.addLine(to: p(7, 11.5))
+            path.addCurve(to: p(17, 11.5), control1: p(7, 18), control2: p(17, 18))
+            path.addLine(to: p(17, 8.5))
+            path.move(to: p(12, 16.4))
+            path.addCurve(to: p(15.5, 20.5), control1: p(12, 19.5), control2: p(13, 20.6))
+        case .store:
+            let u = min(r.width, r.height) / 24
+            func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: r.midX + (x - 12) * u, y: r.midY + (y - 12) * u) }
+            ScribblePen.stroke(path, p(6, 5), p(18, 5), seed: seed)
+            ScribblePen.stroke(path, p(6, 5), p(4, 9.5), seed: seed &+ 1)
+            ScribblePen.stroke(path, p(18, 5), p(20, 9.5), seed: seed &+ 2)
+            for x: CGFloat in [4, 9.33, 14.67] {
+                path.move(to: p(x, 9.5))
+                path.addCurve(to: p(x + 5.33, 9.5), control1: p(x + 0.8, 13), control2: p(x + 4.5, 13))
+            }
+            ScribblePen.stroke(path, p(4, 9.5), p(20, 9.5), seed: seed &+ 3)
+            path.addLines(between: [p(5.7, 12), p(5.7, 19), p(18.3, 19), p(18.3, 12)])
+            path.addLines(between: [p(10, 19), p(10, 14.8), p(14, 14.8), p(14, 19)])
         case .learn:
             let w = r.width * 0.62, h = r.height * 0.46
             let card = CGRect(x: r.midX - w / 2, y: r.midY - h / 2, width: w, height: h)
