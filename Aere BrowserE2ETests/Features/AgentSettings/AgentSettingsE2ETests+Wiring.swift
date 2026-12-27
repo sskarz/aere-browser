@@ -88,8 +88,8 @@ extension AgentSettingsE2ETests {
         XCTAssertTrue(AereAppController.shared.browserControllers.contains { $0 === browser })
     }
 
-    /// (2026-12-12) With "Use your coding agents in Aere" on, the tour has its own agents step after Customize (9 scenes;
-    /// 8 with it off): the agents found on this Mac with their logos, "Connect every agent" picked by default, "Let me
+    /// (2026-12-12) With "Use your coding agents in Aere" on, the tour has its own agents step after Customize (10 scenes;
+    /// 9 with it off): the agents found on this Mac with their logos, "Connect every agent" picked by default, "Let me
     /// pick" to choose; Next connects the picked ones, then moves on.
     func testOnboardingAgentsStepConnectsThePickedAgents() async throws {
         let connector = FakeAgentConnector()
@@ -101,11 +101,11 @@ extension AgentSettingsE2ETests {
         settle(controller)
         let window = try onboardingWindow(controller)
         XCTAssertNotNil(controller.agentsStep, "the feature registered the step")
-        XCTAssertEqual(controller.tourScenes.count, 8, "off: no agents step")
+        XCTAssertEqual(controller.tourScenes.count, 9, "off: no agents step")
         press("aere.onboarding.agentsToggle", in: window)
         XCTAssertTrue(controller.includesAgentsStep)
-        XCTAssertEqual(controller.tourScenes.count, 9)
-        XCTAssertEqual(driver.findView(identifier: "aere.onboarding.progress", in: window)?.accessibilityValue() as? String, "7 of 9")
+        XCTAssertEqual(controller.tourScenes.count, 10)
+        XCTAssertEqual(driver.findView(identifier: "aere.onboarding.progress", in: window)?.accessibilityValue() as? String, "8 of 10")
 
         press("aere.onboarding.nextButton", in: window)
         XCTAssertEqual(controller.timeline.scene, .agents)
@@ -116,7 +116,7 @@ extension AgentSettingsE2ETests {
         XCTAssertFalse(try XCTUnwrap(driver.findView(identifier: "aere.onboarding.agents", in: window)).isHiddenOrHasHiddenAncestor)
         XCTAssertNil(driver.findView(identifier: "aere.onboarding.agents.row.cursor", in: window), "Cursor is gone")
         XCTAssertEqual(agentValue("aere.onboarding.agents.mode.all", in: window), "selected")
-        XCTAssertEqual(driver.findView(identifier: "aere.onboarding.progress", in: window)?.accessibilityValue() as? String, "8 of 9")
+        XCTAssertEqual(driver.findView(identifier: "aere.onboarding.progress", in: window)?.accessibilityValue() as? String, "9 of 10")
         saveSnapshot(window: window, "onboarding-agents-step")
 
         // Let me pick: leave Antigravity out.
