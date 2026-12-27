@@ -4240,7 +4240,7 @@ final class AgentPaneChat {
                                                 && model == choice.models.first)
             applyRememberedOptions(knownMode: knownMode)
             onChange?(.options)
-            // (Project models) The Context tab's Models rows name models from this list.
+            // (Project models) The Models in a project's settings name models from this list.
             if projectSpaceID != nil { ProjectSpaces.changed() }
         case .commands(let list):
             commands = list

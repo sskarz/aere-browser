@@ -221,10 +221,10 @@ final class ScribbleCodeBox: ScribbleDrawnView, NSTextFieldDelegate {
         }
         if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
             // Esc closes the card the box sits in, unless something in it isn't saved (`leaveForm`).
-            (superview as? OverlayCardView)?.cancelOperation(nil)
+            enclosing(OverlayCardView.self)?.cancelOperation(nil)
             return true
         }
-        return (superview as? OverlayCardView)?.movesFocus(by: commandSelector) ?? false
+        return enclosing(OverlayCardView.self)?.movesFocus(by: commandSelector) ?? false
     }
 
     override func draw(_ dirtyRect: NSRect) {

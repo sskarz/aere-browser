@@ -2190,7 +2190,7 @@ final class AgentPaneController {
     }
 
     /// The new chat box starts again with the model, mode and thinking picked in it, and takes the keyboard only if it had it.
-    private func restartNewChatAsSet() {
+    func restartNewChatAsSet() {
         guard let chat else { return }
         let picks = chat.shownPicks, mode = chat.modeOfFirstMessage
         leavesKeyboard = !hasFocus

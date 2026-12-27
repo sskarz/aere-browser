@@ -47,7 +47,7 @@ extension ProjectContextView {
 }
 
 extension BrowserWindowController {
-    func wireProjectSignIn(_ context: ProjectContextView) {
+    func wireProjectSignIn(_ context: ProjectContextActions) {
         context.onSignInTool = { [weak self] id in self?.signInToProjectTool(id) }
         context.onSignOutTool = { [weak self] id in self?.signOutOfProjectTools([id]) }
         context.onSignInPlugin = { [weak self] id in
@@ -81,6 +81,8 @@ extension BrowserWindowController {
                         shown.isElsewhere = true
                         return ProjectToolSignIn.cancel(id)
                     }
+                    // (They would stand over the page.)
+                    shown.settings = self.closeProjectSettings()
                     self.openTab(url: url)
                     shown.tab = self.selectedItemID
                 }
@@ -98,7 +100,10 @@ extension BrowserWindowController {
             if let page = shown.tab, failure != .timedOut, self.workspace.items[page] != nil {
                 let wasInFront = self.selectedItemID == page && !self.isShowingAgentChat
                 self.closeTab(id: page)
-                if wasInFront, self.currentSpace.id == space { self.openProjectPage(project) }
+                if wasInFront, self.currentSpace.id == space {
+                    self.openProjectPage(project)
+                    if let place = shown.settings { self.showProjectSettings(at: place) }
+                }
             }
             if failure == nil { self.projectKitChanged(in: project, says: false) } else { self.refreshProjectDesk() }
             // (Another try took its place.)
@@ -118,6 +123,8 @@ extension BrowserWindowController {
     /// The tab its page is in.
     private final class ShownPage {
         var tab: UUID?
+        /// Where the person was in the project's settings.
+        var settings: ProjectSettingsCard.Place?
         var isElsewhere = false
     }
 
