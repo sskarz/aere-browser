@@ -1109,7 +1109,7 @@ def cx_prompt(msg):
     elif "elicit" in text:
         step = {"type": "mcpToolCall", "id": "m7", "server": "aere", "tool": "tabs", "arguments": {}, "status": "inProgress", "result": None, "error": None}
         cx_notify("item/started", {"threadId": thread, "turnId": turn_id, "item": step, "startedAtMs": 2})
-        answer = ask("mcpServer/elicitation/request", {"threadId": thread, "turnId": turn_id, "serverName": "aere", "mode": "form",
+        answer = ask("mcpServer/elicitation/request", {"threadId": thread, "turnId": turn_id, "serverName": "aere", "mode": "form", "_meta": {"codex_approval_kind": "mcp_tool_call"},
                                                          "message": "Allow aere to run tabs?", "requestedSchema": {"type": "object", "properties": {}}}, timeout=30)
         cx_notify("item/completed", {"threadId": thread, "turnId": turn_id, "item": dict(step, status="completed"), "completedAtMs": 3})
         delta("elicitation: " + str(answer.get("result", {}).get("action", "none")))

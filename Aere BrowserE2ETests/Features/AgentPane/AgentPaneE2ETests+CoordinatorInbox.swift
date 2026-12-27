@@ -145,6 +145,20 @@ extension AgentPaneE2ETests {
         thread.answerPermission(requestID: thread.pendingPermission?.id, optionID: "choice.0")
         let isTold = await waitUntil(timeout: 8) { has { if case .ended = $0 { true } else { false } } }
         XCTAssertTrue(isTold, "the turn that goes on with the answer has its end told")
+
+        // Codex's own questions: with all of them skipped no turn follows, so the end is told then.
+        let other = try await startPersonThread(controller, space.id, task: "[slow] Pick a name")
+        _ = await waitUntil(timeout: 8) { other.phase == .running && other.entries.count >= 2 }
+        let client = try XCTUnwrap(rig.launcher.clients.last)
+        client.emitForTests(.asked(AgentChatAsked(id: "q1", questions: [AgentChatQuestion(text: "Which name?", options: [.init(label: "Ink")])], text: "Which name?")))
+        _ = await waitUntil(timeout: 8) { other.pendingPermission != nil }
+        client.endSlowTurn()
+        _ = await waitUntil(timeout: 8) { other.phase == .ready }
+        func isCalledFinished() -> Bool { has { if case .ended(let thread, _, _, _) = $0 { thread == other.projectKey } else { false } } }
+        XCTAssertFalse(isCalledFinished())
+        other.answerPermission(requestID: other.pendingPermission?.id, optionID: AgentChatQuestion.skipID)
+        let skipped = await waitUntil(timeout: 8) { isCalledFinished() }
+        XCTAssertTrue(skipped)
     }
 
     /// (Second review) A quiet command sent while the thread's background work was still to be told doesn't swallow it:

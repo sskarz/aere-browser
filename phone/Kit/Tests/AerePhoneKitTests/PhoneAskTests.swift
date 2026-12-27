@@ -244,7 +244,10 @@ final class PhoneAskTests: XCTestCase {
         XCTAssertEqual(PhoneText.activity(entry), "make", "what runs comes first")
         XCTAssertFalse(PhoneText.waitsForPermission(entry))
 
-        (tool.status, tool.permission) = ("failed", "refused")
+        tool.permission = "refused"
+        entry.activity = RemoteActivity(tools: [tool], isRunning: true)
+        XCTAssertEqual(PhoneText.activity(entry), "Thinking", "the agent hasn't said yet that it ended")
+        tool.status = "failed"
         XCTAssertEqual(PhoneText.line(tool), "Didn\u{2019}t run: ls -la")
         XCTAssertFalse(tool.isFailure)
         tool.permission = nil

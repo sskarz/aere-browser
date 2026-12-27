@@ -151,7 +151,7 @@ public enum PhoneText {
     public static func isOver(_ state: RemoteChatState) -> Bool { state.turnSeconds == nil && ["ready", "resting", "failed"].contains(state.status) }
 
     /// The step that runs, else one that waits for the person's permission.
-    private static func runs(_ activity: RemoteActivity) -> RemoteTool? { activity.tools.last(where: \.runs) ?? activity.tools.last(where: \.isOpen) }
+    private static func runs(_ activity: RemoteActivity) -> RemoteTool? { activity.tools.last(where: \.runs) ?? activity.tools.last(where: \.waitsForPermission) }
 
     /// What Aere told an agent that took over from another. Nil: it is something else, or has a message in it too.
     public static func pickUp(_ entry: RemoteEntry) -> AgentPickUp? {

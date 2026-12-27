@@ -35,7 +35,7 @@ final class AgentPaneToolTextUnitTests: XCTestCase {
     }
 
     /// Bug class: a step that waited for the person looked as if it ran, and one they didn't allow as if it had failed.
-    func testAStepSaysHowItsPermissionStands() {
+    func testAStepSaysHowItsPermissionStands() throws {
         func asked(_ permission: AgentChatToolPermission?, _ status: AgentChatToolStatus, _ title: String = "npm test", summary: String? = nil) -> AgentChatToolCall {
             var step = call(title, "execute", status, summary: summary)
             step.permission = permission
@@ -46,6 +46,14 @@ final class AgentPaneToolTextUnitTests: XCTestCase {
         XCTAssertEqual(line(asked(.refused, .pending)), "Didn't run the tests", "the agent hasn't said so yet")
         XCTAssertEqual(line(asked(.refused, .completed)), "Ran the tests", "it ran all the same")
         XCTAssertEqual(line(asked(nil, .failed)), "Couldn't run the tests")
+
+        // Words without a verb, and Aere's own tools.
+        XCTAssertEqual(line(asked(.waiting, .pending, "x", summary: "Quietly tidy the cache")), "Waiting for you: Quietly tidy the cache")
+        XCTAssertEqual(line(asked(.refused, .failed, "x", summary: "Quietly tidy the cache")), "Didn't run: Quietly tidy the cache")
+        var page = call("mcp__aere__navigate", "mcp", .failed, detail: #"{"url":"https://example.org/"}"#)
+        let words = try XCTUnwrap(AgentPanePermissionText.stepLine(page))
+        page.permission = .refused
+        XCTAssertEqual(AgentPanePermissionText.stepLine(page), "Didn't run: " + words)
 
         let ran = asked(nil, .completed, "ls", summary: "List files"), no = asked(.refused, .failed), broken = asked(nil, .failed)
         func said(_ steps: [AgentChatToolCall]) -> String { AgentPaneActivity(tools: steps, isRunning: false).summary }

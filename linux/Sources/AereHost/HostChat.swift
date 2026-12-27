@@ -710,6 +710,10 @@ final class HostChat {
                     write(HostMessage(text: reply, isHidden: true), always: true)
                     turnsAlone = 0
                     go()
+                } else if coordinatorHearsLater, !isBusy, asks.isEmpty {
+                    // Nothing to say, so no turn follows whose end would be told.
+                    coordinatorHearsLater = false
+                    center.threadEnded(self, "Finished", lastWords)
                 }
             } else if let client {
                 let answer: AgentChatPermissionAnswer = option.map { .selected(optionID: $0) } ?? .answered(words ?? [])
@@ -778,6 +782,7 @@ final class HostChat {
     func resolved(_ note: String?) {
         // Also a turn that is only starting.
         stopAsked = true
+        coordinatorHearsLater = false
         let open = asks
         forms = [:]
         asks = []

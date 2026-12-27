@@ -151,7 +151,7 @@ struct AgentPaneActivity: Equatable {
         let refused = count > 1 ? tools.count(where: \.wasRefused) : 0
         if let done = AgentPaneToolText.summary(of: refused > 0 ? tools.filter { !$0.wasRefused } : tools, dropped: droppedTools) { parts.append(done) }
         if let seconds = thoughtSeconds { parts.append("thought \(seconds) s") }
-        if parts.isEmpty { return isRunning ? "Working…" : "Worked" }
+        if parts.isEmpty, refused == 0 { return isRunning ? "Working…" : "Worked" }
         let failed = tools.filter(\.isFailure).count
         // One step that failed already says so ("Couldn't run the tests").
         if failed > 0, count > 1 { parts.append("\(failed) failed") }
@@ -688,6 +688,8 @@ final class AgentPaneChat {
     var leavesSessionToDelete = false
     /// (Coordinator inbox) The thread called `report` during the turn that runs (or ran last): its end needs no card.
     var reportedThisTurn = false
+    /// The last turn ended with a question to the person: how it ended is told once they answered or skipped it.
+    var endWaitsForAnswer = false
     /// The person said no to the plan the agent asked about in this turn: the transcript's last row then, and how many steps it had.
     private var planDeclinedAt: (row: Int, steps: Int)?
     /// The turn is over (or as good as over) because the person declined its plan: nothing was done after that.
@@ -3238,6 +3240,7 @@ final class AgentPaneChat {
             return
         }
         reportedThisTurn = false
+        endWaitsForAnswer = false
         planDeclinedAt = nil
         // (Queueing) Antigravity's "Queued Messages" setting may have changed since the last turn.
         queueStyle = AgentPaneQueueStyle.of(choice.kind)
@@ -3705,7 +3708,11 @@ final class AgentPaneChat {
     /// The answers as one message, in Codex's own form: into the running turn (it may be waiting a little for them), else
     /// as the next one. Every question skipped: nothing to say.
     private func sendOpenAnswers(_ open: OpenForm) {
-        guard let raw = open.asked.reply(open.run.answers), let text = AgentChatAsked.readable(raw) else { return }
+        guard let raw = open.asked.reply(open.run.answers), let text = AgentChatAsked.readable(raw) else {
+            // No turn follows whose end would be told.
+            if endWaitsForAnswer, phase == .ready, permissionQueue.isEmpty { ProjectInbox.turnEnded(self, outcome: .finished) }
+            return
+        }
         guard phase == .running, canSteer, !stopAskedThisTurn, let client else { return deliverOpenAnswers(text, raw: raw) }
         // Here, where the person gave them: the agent may write on before it says it took them.
         let entry = placeAnswer(.user(text: text, context: nil), from: Self.codexAnswerSource, joinsTurn: true)

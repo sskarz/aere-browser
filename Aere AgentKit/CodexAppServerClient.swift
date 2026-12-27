@@ -1524,8 +1524,10 @@ public actor CodexAppServerClient: AgentChatClient {
             }
             let server = (params["serverName"] as? String) ?? "mcp"
             let message = AgentChatText.line((params["message"] as? String) ?? "Allow \(server) to continue?")
-            // It doesn't say which step it asks about: the only open one of that server.
-            let steps = tools.values.filter { $0.kind == "mcp" && $0.isOpen && $0.title.hasPrefix(server + ".") }
+            // Codex's own question before it calls a tool (a server may ask in the middle of one too). It doesn't say which step
+            // it is about: the only open one of that server.
+            let isApproval = (params["_meta"] as? [String: Any])?["codex_approval_kind"] as? String == "mcp_tool_call"
+            let steps = tools.values.filter { isApproval && $0.kind == "mcp" && $0.isOpen && $0.title.hasPrefix(server + ".") }
             let call = AgentChatToolCall(id: steps.count == 1 ? steps[0].id : "elicitation-\(nextPermission)", title: message, kind: "mcp", status: .pending,
                                          detail: AgentChatText.line("Server: \(server)"))
             ask(id: id, kind: .elicitation, call: call, options: [

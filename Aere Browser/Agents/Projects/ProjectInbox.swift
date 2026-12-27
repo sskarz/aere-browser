@@ -227,8 +227,10 @@ enum ProjectInbox {
             text = why
         }
         let shown = AgentAttentionCaption.singleLine(text, limit: endedCharacters)
-        // (2026-12-27) It asked the person something (`ask_person`), which waits without a turn: its question stands there already.
+        // (2026-12-27) It asked the person something (`ask_person`, Codex's own questions), which waits without a turn: its question
+        // stands there already.
         let asks = how == "Finished" && chat.pendingPermission != nil
+        chat.endWaitsForAnswer = asks
         if !asks { post(AgentPaneCard(kind: .ended(thread: chat.projectKey, from: ProjectCoordinator.threadLabel(chat), text: shown, how: how)), in: project) }
         let what = switch background {
         case .none where asks: "ended its turn"
