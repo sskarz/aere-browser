@@ -61,6 +61,21 @@ final class FakeAgentDriver: AgentDriving {
         try await webView.evaluateJavaScript(script)
     }
 
+    /// A ref the page doesn't have is an error here too, as with the real driver: the test then fails at its cause.
+    private func clickElement(_ ref: AgentRef, in tab: AgentTabID) async throws {
+        let script = """
+        (function () {
+          var el = document.querySelector('[data-ref="\(ref.rawValue)"]');
+          if (!el) { return false; }
+          el.click();
+          return true;
+        })()
+        """
+        guard try await evaluate(script, in: webView(tab)) as? Bool == true else {
+            throw AgentError(code: .staleRef, message: "No such ref \(ref) to click.", nextStep: nil)
+        }
+    }
+
     func attach(_ tab: AgentTabID) async throws {
         if let attachError { throw attachError }
         attached.append(tab)
@@ -84,7 +99,7 @@ final class FakeAgentDriver: AgentDriving {
 
     func click(_ tab: AgentTabID, ref: AgentRef) async throws -> AgentActionReply {
         try await record("click \(ref)")
-        _ = try await evaluate("document.querySelector('[data-ref=\"\(ref.rawValue)\"]')?.click(); 0", in: webView(tab))
+        try await clickElement(ref, in: tab)
         return reply("ok click \(ref)")
     }
 
@@ -131,7 +146,7 @@ final class FakeAgentDriver: AgentDriving {
         try await record("batch \(steps.map(\.tool.rawValue).joined(separator: ","))")
         for step in steps where step.tool == .click {
             if let ref = step.ref {
-                _ = try await evaluate("document.querySelector('[data-ref=\"\(ref.rawValue)\"]')?.click(); 0", in: webView(tab))
+                try await clickElement(ref, in: tab)
             }
         }
         return reply("ok batch")

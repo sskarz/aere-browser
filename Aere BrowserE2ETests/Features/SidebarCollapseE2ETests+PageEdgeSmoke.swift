@@ -104,11 +104,15 @@ extension SidebarCollapseE2ETests {
         if !collapsing { root.setSidebarCollapsed(true, animated: false) }
         root.layoutSubtreeIfNeeded()
 
-        let pressed = CACurrentMediaTime()
+        // What the key costs this thread, not the time that passes: a busy Mac adds only to the second. A wait costs no
+        // work: one that lets go of the turn fails the next line, one that holds it fails
+        // `scenarioFirstTickAlreadyMovesTheCardAndAHungPageDoesNotStretchAnything`.
+        let workStart = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
         XCTAssertTrue(driver.sendKeyEquivalent(characters: "s", modifierFlags: .command, keyCode: 1, in: window))
+        let work = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - workStart) / 1e9
         // No picture is waited for: the change is moving in the same turn as the key press.
         XCTAssertTrue(root.transitionIsRunning, "moving at once")
-        XCTAssertLessThan(CACurrentMediaTime() - pressed, 0.1)
+        XCTAssertLessThan(work, 0.1, "seconds of work from the key to the start of the move")
         XCTAssertEqual(root.isSidebarCollapsed, collapsing)
 
         var edges: [CGFloat] = []
