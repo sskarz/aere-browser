@@ -195,7 +195,8 @@ A machine's Options ▸ Its Agents May Use This Browser has the same choice: Ask
 
 **It Doesn't Show Up… ▸ Use an Address…** (`RemoteJoinGuide`) is for a server, a machine with Linux once that is offered, and a Mac that only SSH
 reaches. The person picks one from `~/.ssh/config` or Tailscale, or types its address; their own key and config are used, and on Linux the guide puts Aere there first.
-This opens one way: that machine doesn't open this one.
+This opens one way: that machine doesn't open this one. A Mac's row says so ("Connected one way. It can't open this Mac.", `RemoteSettingsView.isOneWay`), also if
+one that was connected both ways isn't allowed here any more. While that Mac answers, Connect below makes it both.
 
 Macs connected before beta 48 go on as they were. Once both have it, they show up on the page as "Opens only one way", and one Connect makes it both ways; the
 SSH address stays as a second way to reach it.
@@ -247,8 +248,9 @@ made.
   person's own new Mac. Known Macs aren't counted, and an Allow clears the count.
 - **What a device is stays.** A phone in the list stays one until it is removed: it can't be connected as a Mac (`RemoteHost.isPhone`). A Mac doesn't take itself for another one; one with the same key (set up from its backup)
   stays connected if it was before.
-- **A No counts, a Cancel doesn't.** Don't Allow for a device that asks and was allowed before takes it off the list; when nobody answers it stays. This Mac can still open that one, so its row says "Connected one way. It can't open this Mac.", and Connect is offered again (`RemoteSettingsView.isOneWay`). Cancel on the way to a Mac that is known here
-  already leaves both as they were (`RemotePairing.leave`).
+- **A No counts, a Cancel doesn't.** Don't Allow for a device that asks and was allowed before takes it off the list; when nobody answers it stays. Cancel on the way to a Mac that is known here
+  already leaves both as they were (`RemotePairing.leave`). So does a Connect that ends before the question is up: only a line whose person pressed Connect is
+  asked about again, and the Mac comes in by itself as before.
 - **It listens** (`RemoteDirectCenter`) to the network only while the page is open, or once a Mac is connected this way.
   Bonjour can be refused (macOS' question about the local network is open, or was answered with Don't Allow), and that ends the whole listener. Then
   Aere listens again without Bonjour, so Tailscale still works, and tries Bonjour later: after half a minute, then twice as long each time up to half

@@ -357,9 +357,9 @@ final class RemoteSettingsView: SettingsFormView {
         }
     }
 
-    /// This Mac opens it, and it can't open this one: the person here pressed Don't Allow when it asked again.
+    /// This Mac opens it, and it can't open this one: it was added by its SSH address, or it isn't allowed here any more. (Linux never opens a Mac.)
     static func isOneWay(_ machine: RemoteMachine) -> Bool {
-        guard machine.direct != nil, let host = machine.host, let identity = RemoteMachines.shared.link(machine.id)?.identity else { return false }
+        guard machine.isLinux != true, let host = machine.host, let identity = RemoteMachines.shared.link(machine.id)?.identity else { return false }
         return !(RemoteHost.shared.isSharing && RemoteHost.shared.isVouched(host, by: identity))
     }
 
