@@ -262,7 +262,8 @@ final class HomeCue: NSObject, UIGestureRecognizerDelegate {
         news = new
         stir()
         pose()
-        guard let old, back.window != nil, !place.onlyWorks else { return }
+        if back.window == nil { return stop() }
+        guard let old, !place.onlyWorks else { return }
         if new.needs > old.needs {
             play.perform(.knocks)
         } else if new.needs > 0 {

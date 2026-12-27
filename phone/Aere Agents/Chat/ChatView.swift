@@ -20,6 +20,10 @@ struct ChatView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
+    @Environment(\.verticalSizeClass) private var height
+    /// At the end of the page while its agent works: for Cue, who looks over the box then. (Not on a phone on its side.)
+    private var room: CGFloat { height == .compact ? 0 : 30 }
+
     private var shown: RemoteChat? { chat.flatMap { link.chats[$0] } }
     private var outgoing: [PhoneLink.Outgoing] { link.outgoing(project: project, chat: chat) }
 
@@ -141,15 +145,15 @@ struct ChatView: View {
                             Text("What should it do?").font(.headline2).fontDesign(.serif).soft().frame(maxWidth: .infinity).padding(.top, 70)
                         }
                         if there == nil, let chat, let earlier = link.earlier(of: chat) { PickUpLine(before: earlier.agentName, now: agentName(of: chat)) }
-                        if !outgoing.isEmpty { VStack(spacing: 8) { ForEach(outgoing) { OutgoingView(link: link, message: $0) } }.padding(.top, spaceToMessage) }
+                        if !outgoing.isEmpty { VStack(spacing: 8) { ForEach(outgoing) { OutgoingView(link: link, message: $0).environment(\.chatRow, $0.id) } }.padding(.top, spaceToMessage) }
                         if let signsIn { SignInCard(link: link, agent: signsIn, chat: chat).id("sign in \(signsIn)").transition(.opacity) }
                         if let line = UpdateLine(link) { line.transition(.opacity) }
                         // At the end: a chat opens at its newest line, and what is above that isn't on screen.
                         if let trouble = link.troubleText { TroubleView(link: link, text: trouble) }
                     }
-                    // For Cue, who looks over the box meanwhile.
-                    .padding(.bottom, work == nil ? tail : 30)
-                    .onChange(of: work == nil) { if work == nil { withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { tail = 0 } } }
+                    .padding(.bottom, work == nil ? tail : room)
+                    // (Also as the page is made anew: the turn can end while another page is over this one.)
+                    .onChange(of: work == nil, initial: true) { if work == nil { withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { tail = 0 } } }
                     .motion(value: UpdateLine(link) == nil)
                     .motion(value: signsIn)
                     .modifier(OnThePage())
@@ -200,7 +204,7 @@ struct ChatView: View {
                             }
                         } else if was.contentSize.height <= was.containerSize.height + 1, now.contentSize.height > was.contentSize.height, now.contentSize.height > now.containerSize.height + 1 {
                             // iOS keeps the end of a chat that is longer than the page. This one only now got longer. (Not by steps that were opened.)
-                            Task { if seen.came.timeIntervalSinceNow > -1 { rises += 1 } }
+                            Task { if unfolds == nil, seen.came.timeIntervalSinceNow > -1 { rises += 1 } }
                         }
                     }
                     // Once iOS is done: a chat that opens is at its top for a moment, and the button stayed.
@@ -283,12 +287,14 @@ struct ChatView: View {
         .environment(\.mediaHeights, heights)
         .environment(\.unfolding, unfolding)
         .environment(\.stampColor, ProjectMark(stored: link.project(project)?.icon).color)
-        .onChange(of: entries.last?.id, initial: true) { if opened == nil { opened = entries.last?.id } }
+        .onChange(of: entries.last?.id, initial: true) { if opened == nil || entries.isEmpty { opened = entries.last?.id } }
         .modifier(KnowsRefs(link: link, project: project))
         .onAppear {
             heights.changed = keepPlace
             unfolding.starts = { unfolds = Unfolds(row: $0, shows: $1, number: (unfolds?.number ?? 0) + 1) }
         }
+        // (They hold this page, which holds them.)
+        .onDisappear { (heights.changed, unfolding.starts) = (nil, nil) }
         .watching(chat, on: link)
         .onChange(of: shown?.state.isUnseen, initial: true) { if let chat { link.saySeen(chat) } }
     }
@@ -358,6 +364,7 @@ struct ChatView: View {
                 Bubble(text: one.text, acts: { app.acts(for: one, in: there, on: link) }).opacity(0.6)
                 Text("Next in line").font(.small).soft().frame(maxWidth: .infinity, alignment: .trailing)
             }
+            .environment(\.chatRow, one.id)
             .transition(.opacity)
         }
         // (The one before has nothing to say any more.)
@@ -367,7 +374,7 @@ struct ChatView: View {
             NeedNote(title: "Needs you on \(link.name)", line: what)
         } else if let work {
             // (15 is the page's own space above it.)
-            WorkLine(work: work, began: link.began[there.id]?.at).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tail = $0 + 15 + 30 }
+            WorkLine(work: work, began: link.began[there.id]?.at).onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tail = $0 + 15 + room }
         }
     }
 
@@ -621,7 +628,11 @@ private struct WriteBox: View {
         .onChange(of: keyboard > 0) { if keyboard > 0 { if isWriting, app.writer == nil { app.writer = own } } else if isMine { app.writer = nil } }
         // The box beside this one has the keyboard now: a "/" that is looked for here isn't typed any more.
         .onChange(of: app.writer) { if setup == .commands, !isMine, app.writer != nil || app.writes != nil { setup = nil } }
-        .onDisappear { if isMine { app.writer = nil } }
+        .onDisappear {
+            if isMine { app.writer = nil }
+            // Back on the page he comes as at the beginning.
+            cue?.show(.init())
+        }
         // Left in the field, iOS brings the keyboard back with this page, but over the bar: nothing makes room for it then.
         .onChange(of: app.path) {
             // (Another agent goes on with this one: the page is the same.)

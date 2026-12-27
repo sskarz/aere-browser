@@ -58,6 +58,7 @@ struct NoteLine: View {
             }
             .buttonStyle(.pressRow)
             .allowsHitTesting(opens || only != nil)
+            .accessibilityRemoveTraits(opens || only != nil ? [] : .isButton)
             .accessibilityLabel(line.spoken + (around.map { ", " + $0 } ?? "") + (needs ? ", needs you" : ""))
             .accessibilityHint(only != nil ? "Opens the thread" : !opens ? "" : isOpen ? "Hides the rest" : "Shows the rest")
             .accessibilityIdentifier("note")
@@ -71,6 +72,7 @@ struct NoteLine: View {
     }
 
     private func unfold() {
+        guard opens else { return }
         if let chatRow { unfolding?.starts?(chatRow, !isOpen) }
         withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { isOpen.toggle() }
     }

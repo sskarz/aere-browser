@@ -73,8 +73,8 @@ struct Bubble: View {
     @Environment(\.chatRow) private var chatRow
 
     private func unfold() {
-        // (It goes on where the button was: nothing has to come up.)
-        if let chatRow { unfolding?.starts?(chatRow, false) }
+        // Opened it goes on where the button was. Folded its beginning has to come up: the button stood below all of it.
+        if let chatRow { unfolding?.starts?(chatRow, isOpen) }
         withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { isOpen.toggle() }
     }
 
@@ -127,6 +127,7 @@ private struct ActivityView: View {
     private var isFailure: Bool { !tools.isEmpty && tools.allSatisfy { $0.status == "failed" } && tools.contains(where: \.isFailure) }
 
     private func unfold() {
+        guard !tools.isEmpty else { return }
         if let chatRow { unfolding?.starts?(chatRow, !isOpen) }
         withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { isOpen.toggle() }
     }
@@ -144,6 +145,7 @@ private struct ActivityView: View {
             }
             .buttonStyle(.pressRow)
             .allowsHitTesting(!tools.isEmpty)
+            .accessibilityRemoveTraits(tools.isEmpty ? .isButton : [])
             .accessibilityHint(tools.isEmpty ? "" : isOpen ? "Hides the steps" : "Shows the steps")
             if isOpen {
                 StepsView(steps: [entry], media: media)

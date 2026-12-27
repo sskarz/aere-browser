@@ -110,6 +110,7 @@ final class PhoneChatRowsTests: XCTestCase {
         XCTAssertEqual(read(rows([notice("Earlier messages aren't kept: Aere keeps the last 400 of a project chat."), first, answer(2)], inCoordinator: false)), ["0", "2"])
         XCTAssertEqual(read(rows([notice("\u{2026} Earlier lines"), first], inCoordinator: false)), ["0"])
         XCTAssertEqual(read(rows([said(0, "Mine"), first], inCoordinator: false)), ["0"])
+        XCTAssertEqual(read(rows([steps(0), first, steps(2)], inCoordinator: false)), ["0", "1 Started by the coordinator", "2"], "what came before it stays above")
         XCTAssertEqual(read(rows([said(0, "Do", from: "the coordinator's plan")], inCoordinator: false)), ["0 Started from the coordinator\u{2019}s plan"])
         let own = rows([said(0, "Mine", from: PhoneChatRow.forwarded), RemoteEntry(id: 1, kind: "notice", text: "Stopped.")], inCoordinator: false)
         XCTAssertEqual(own.map(\.part), [.person, .small])

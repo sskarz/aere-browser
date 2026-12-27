@@ -251,7 +251,9 @@ public struct PhoneChatRow: Equatable, Sendable, Identifiable {
             if entry.kind == "activity" || notes[index] != nil {
                 run.append(index)
             } else if !inCoordinator, isRelay(entry) {
-                if index == first { rows.append(PhoneChatRow(id: entry.id, kind: .startedBy(entry.from == "the coordinator's plan" ? "Started from the coordinator\u{2019}s plan" : "Started by the coordinator"))) }
+                guard index == first else { continue }
+                close()
+                rows.append(PhoneChatRow(id: entry.id, kind: .startedBy(entry.from == "the coordinator's plan" ? "Started from the coordinator\u{2019}s plan" : "Started by the coordinator")))
             } else {
                 close()
                 let isUnder = entry.kind == "notice" && entry.isProblem != true && !isSavedSteps(entry) && rows.last?.part == .person

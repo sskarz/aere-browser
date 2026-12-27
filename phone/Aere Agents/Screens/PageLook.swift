@@ -176,7 +176,7 @@ struct ThreadMark: View {
         ZStack {
             switch group {
             case "needsYou": Capsule().fill(Color.signal).frame(width: 3.4, height: side * 0.52).offset(y: -side * 0.14); Circle().fill(Color.signal).frame(width: 4, height: 4).offset(y: side * 0.34)
-            case "working": if isStill { NowMark(side: side - 4) } else { LoopMark(side: side - 3) }
+            case "working": if isStill { Squiggle(wave: side * 0.72).stroke(Color.ink, style: .init(lineWidth: 2.2, lineCap: .round)).frame(width: side, height: side * 0.55).clipped() } else { LoopMark(side: side - 3) }
             case "review": PenMark(.check, side: side, weight: 3).foregroundStyle(Color.good)
             case "resolved": PenMark(.check, side: side, weight: 2.4).foregroundStyle(Color.inkSoft)
             default: Circle().fill(Color.inkSoft.opacity(0.6)).frame(width: 6, height: 6)
@@ -185,12 +185,6 @@ struct ThreadMark: View {
         .frame(width: side, height: side)
         .accessibilityHidden(true)
     }
-}
-
-/// What goes on right now, where something else already moves for it.
-struct NowMark: View {
-    let side: CGFloat
-    var body: some View { Circle().strokeBorder(Color.ink, lineWidth: 2).overlay { Circle().fill(Color.signal).padding(side * 0.29) }.frame(width: side, height: side) }
 }
 
 /// How something is doing, at the end of its row.
