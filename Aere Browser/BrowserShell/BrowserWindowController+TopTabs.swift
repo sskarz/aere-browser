@@ -125,6 +125,8 @@ private final class TabsTravel {
     private var old: [InkGhostView] = []
     /// More would only be a flicker.
     private static let most = 40
+    /// When a face gives way to the tab itself.
+    private static let landing = InkSettle.T.panelLength * 0.45
 
     /// Before the change. nil: it is instant (nothing on screen, the test host, the sidebar hidden).
     init?(in root: BrowserRootView) {
@@ -167,7 +169,9 @@ private final class TabsTravel {
             tab.face.layer?.cornerRadius = 8
             root.addSubview(tab.face, positioned: .above, relativeTo: root.header)
             run.leave(tab.face, by: CGVector(dx: to.minX - tab.from.minX, dy: to.minY - tab.from.minY), fade: InkSettle.T.fadeOut,
-                      after: InkSettle.T.panelLength * 0.45)
+                      after: Self.landing)
+            // (Not there twice meanwhile.)
+            run.fadeIn(row, after: Self.landing)
         }
         run.start()
     }

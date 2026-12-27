@@ -8,7 +8,7 @@ One choice, `TabsPlace`: left, right or top. It is per Mac, for every window, an
 
 | Where | What |
 |---|---|
-| Settings ▸ Tabs & Spaces ▸ Tabs | Three pictures (`TabsPlacePicker`, `aere.settings.tabsPlace.left/right/top`) |
+| Settings ▸ Appearance ▸ Tabs | Three pictures (`TabsPlacePicker`, `aere.settings.tabsPlace.left/right/top`) |
 | The first run | "Where do you like your tabs?", left or top (scene `tabs`, after the import) |
 | View ▸ Tabs, the Command Bar, a right-click on an empty spot | The same choice |
 

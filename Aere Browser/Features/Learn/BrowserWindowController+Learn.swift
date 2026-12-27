@@ -239,7 +239,7 @@ extension BrowserWindowController {
         case .hide: return key(.toggleSidebar)
         case .reopen: return closedItems.isEmpty ? nil : key(.reopenClosedTab)
         case .paint: return command(.spaceColor)
-        case .side: return command(rootView.tabsOnTop ? .tabsOnSide : .sidebarSide)
+        case .side: return command(rootView.tabsOnTop ? (AereSettings.shared.tabsSide == .right ? .tabsOnRight : .tabsOnLeft) : .sidebarSide)
         case .reader: return pageToolIsAvailable(.reader) ? key(.reader) : nil
         case .ask: return hasPage ? key(.find) : nil
         case .summary: return hasPage ? key(.summarisePage) : nil

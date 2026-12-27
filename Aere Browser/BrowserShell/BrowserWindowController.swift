@@ -2132,10 +2132,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             + [.checkForUpdates, .reportBug, .showLibrary, .showDownloads]
             : AppCommand.allCases.filter { $0 != .makeLiveFolder || discoveredFeedURL != nil }
         // (Easel canvas round) An Easel or a Note has no page: the commands about the page in front aren't offered.
+        // What the tabs' place makes pointless.
+        let pointless: [AppCommand] = rootView.tabsOnTop ? [.tabsOnTop, .sidebarSide, .resetSidebarWidth]
+            : [AereSettings.shared.sidebarOnRight ? .tabsOnRight : .tabsOnLeft]
         let offered = (hasNoPageSelected ? all.filter { !AppCommand.selectedPageCommands.contains($0) } : all)
             .filter { $0 != .lockPrivateWindows && ($0 != .previewUpdateCard || AereBuildIdentity.current.isDev) }
             .filter { !AppCommand.pageToolCommands.contains($0) || pageToolIsAvailable($0) }
-            .filter { rootView.tabsOnTop ? ![.tabsOnTop, .sidebarSide, .resetSidebarWidth].contains($0) : $0 != .tabsOnSide }
+            .filter { !pointless.contains($0) }
         // (Apps 2026-12-10) "Lock Private Windows" only while a private window is open and unlocked.
         return PrivateLockController.shared.hasUnlockedPrivateWindows ? offered + [.lockPrivateWindows] : offered
     }
@@ -2235,7 +2238,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         case .highlightSelection:
             commandBar.dismiss()
             Self.highlightSelection(in: self)
-        case .backToPinnedURL, .muteTab, .sidebarSide, .tabsOnTop, .tabsOnSide, .resetSidebarWidth: runWindowCommand(command)
+        case .backToPinnedURL, .muteTab, .sidebarSide, .tabsOnTop, .tabsOnLeft, .tabsOnRight, .resetSidebarWidth: runWindowCommand(command)
         case .splitSideBySide, .splitStacked, .splitGrid: runSplitCommand(command)
         case .copyURL: copyURL()
         case .summarisePage: summarisePage()

@@ -391,7 +391,8 @@ extension BrowserWindowController {
         case .resetSidebarWidth: settings.setSidebarWidth(SidebarWidth.default)
         case .sidebarSide: settings.setTabsPlace(settings.sidebarOnRight ? .left : .right)
         case .tabsOnTop: settings.setTabsPlace(.top)
-        case .tabsOnSide: settings.setTabsPlace(settings.tabsSide)
+        case .tabsOnLeft: settings.setTabsPlace(.left)
+        case .tabsOnRight: settings.setTabsPlace(.right)
         default: break
         }
     }

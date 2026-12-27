@@ -474,7 +474,8 @@ enum AppCommand: String, CaseIterable, Equatable {
     case sidebarSide
     /// (Tabs on top) The tabs go across the top of the window, or back into the sidebar.
     case tabsOnTop
-    case tabsOnSide
+    case tabsOnLeft
+    case tabsOnRight
     /// (M13b) Copies the page's URL (⇧⌘C).
     case copyURL
     /// (M14 Capture) A picture of a region of the page (⇧⌘2), of the whole page, and a region sent straight to the
@@ -589,7 +590,7 @@ enum AppCommand: String, CaseIterable, Equatable {
 
     /// (M13a) Commands about the window and its tabs (View menu; also offered in incognito windows, as they record
     /// no browsing).
-    static let windowCommands: [AppCommand] = [.backToPinnedURL, .muteTab, .sidebarSide, .tabsOnTop, .tabsOnSide, .resetSidebarWidth, .splitSideBySide,
+    static let windowCommands: [AppCommand] = [.backToPinnedURL, .muteTab, .sidebarSide, .tabsOnTop, .tabsOnLeft, .tabsOnRight, .resetSidebarWidth, .splitSideBySide,
                                                .splitStacked, .splitGrid, .duplicateTab, .developerMode, .darkAppearance]
 
     /// (Easel canvas round) Commands that act on the page of the selected tab: with an Easel or a note (M14) selected
@@ -658,7 +659,8 @@ enum AppCommand: String, CaseIterable, Equatable {
         case .resetSidebarWidth: "Reset Sidebar Width"
         case .sidebarSide: "Move Sidebar to the Other Side"
         case .tabsOnTop: "Move Tabs to the Top"
-        case .tabsOnSide: "Move Tabs to the Side"
+        case .tabsOnLeft: "Move Tabs to the Left"
+        case .tabsOnRight: "Move Tabs to the Right"
         case .copyURL: "Copy URL"
         case .summarisePage: "Summarise Page"
         case .captureRegion: "Capture Region"
@@ -752,7 +754,8 @@ enum AppCommand: String, CaseIterable, Equatable {
         case .resetSidebarWidth: ["reset sidebar width", "sidebar width", "default sidebar width", "reset sidebar size",
                                   "sidebar size", "resize sidebar"]
         case .tabsOnTop: ["move tabs to the top", "tabs on top", "horizontal tabs", "tab bar", "top tabs"]
-        case .tabsOnSide: ["move tabs to the side", "tabs on the side", "vertical tabs", "sidebar tabs"]
+        case .tabsOnLeft: ["move tabs to the left", "tabs on the left", "left tabs", "tabs on the side", "vertical tabs", "sidebar tabs"]
+        case .tabsOnRight: ["move tabs to the right", "tabs on the right", "right tabs", "tabs on the side", "vertical tabs", "sidebar tabs"]
         case .sidebarSide: ["move sidebar to the other side", "sidebar on the right", "sidebar on the left", "right sidebar", "left sidebar",
                             "move sidebar", "switch sidebar side"]
         case .copyURL: ["copy url", "copy link", "copy address", "copy page url", "copy page link"]
