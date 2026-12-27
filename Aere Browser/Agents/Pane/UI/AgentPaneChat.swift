@@ -2832,6 +2832,7 @@ final class AgentPaneChat {
             let why: String
             if case .notSignedIn = error as? AgentChatError {
                 if isOnlyRead, resume == nil, !hasMessageWaiting { AgentPaneSignInMemory.foundSignedOut(choice.kind) } else { AgentPaneSignInMemory.set(choice.kind, needsSignIn: true) }
+                if AgentCredentials.isRealApp { AgentPaneSignInMemory.ask(choice.kind) }
                 why = Self.signedOutLine(choice.displayName, goesOn: hasCopy)
             } else {
                 why = Self.describe(error, agent: choice.displayName)
@@ -3898,6 +3899,7 @@ final class AgentPaneChat {
             // and Settings link as a start that failed for it. Only Claude Code (seen doing it), and only when its words
             // are about signing in: a bare -32000 or another service's 401 keeps the agent's own words.
             AgentPaneSignInMemory.messageNeedsSignIn(choice.kind)
+            if AgentCredentials.isRealApp { AgentPaneSignInMemory.ask(choice.kind) }
             refusedSignedOut = entries.last { if case .user = $0.kind { $0.from == nil } else { false } }.flatMap { if case .user(let text, _) = $0.kind { text } else { nil } }
             text = Self.signedOutLine(choice.displayName, goesOn: entries.contains(where: Self.showsOutput))
         } else {
