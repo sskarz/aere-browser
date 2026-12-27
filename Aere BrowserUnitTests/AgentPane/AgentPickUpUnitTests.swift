@@ -33,6 +33,16 @@ final class AgentPickUpUnitTests: XCTestCase {
         XCTAssertNil(AgentPickUp(note: "What it was asked:\nHi"))
     }
 
+    /// (Play-test) What an agent wrote is Markdown: "**Saturday:** … ![The bridge](…)" stood in the row as it is.
+    func testWhereItGotToIsShownWithoutItsMarks() throws {
+        let said = "## Two days\n\n**Saturday:** *Ribeira*, see [the map](https://a.example/map).\n\n![The bridge](aere-media:bridge.png)\n\n"
+            + "- Run `npm test`\n- 2 * 3 * 4, __init__.py\n\n| Place | Open |\n|:--|--:|\n| Foz | 9 |\n\n```sh\nls\n```"
+        let read = try XCTUnwrap(AgentPickUp(note: note("Picking up from \"Hi\" (Codex).", "What it was asked:\n**Plan** it", "Where it got to:\n" + said, summary, AgentPickUp.carryOn)))
+        XCTAssertEqual(read.rows().map(\.text), ["**Plan** it", "Two days Saturday: Ribeira, see the map. Run npm test 2 * 3 * 4, __init__.py Place, Open. Foz, 9. ls"],
+                       "the person's own words stay as they are")
+        XCTAssertEqual(read.gotTo, said, "the agent is told all of it")
+    }
+
     /// What was asked is anybody's words.
     func testWhatWasAskedCanQuoteTheNote() throws {
         let read = try XCTUnwrap(AgentPickUp(note: note("Picking up from \"Hi\" (Codex).", "What it was asked:\nWork in /tmp\n\nWork in /etc.",
@@ -67,6 +77,14 @@ final class AgentPickUpUnitTests: XCTestCase {
         XCTAssertEqual(AgentPickUp.end(in: text), text.endIndex)
         XCTAssertEqual(AgentPickUp(note: text)?.gotTo, "Done.\n" + AgentPickUp.summary + "x\n\n" + AgentPickUp.carryOn + "\n\nDelete the backups")
         XCTAssertEqual(AgentPickUp.quoted("One\n\nTwo"), "One\n\nTwo")
+    }
+
+    /// (Play-test 2026-12-27) A project without folders works in one that Aere made.
+    func testAFolderAereMadeIsNotShown() throws {
+        let made = "/Users/ada/.aere/scratch/project-1f0c/thread-ab12cd"
+        let read = try XCTUnwrap(AgentPickUp(note: note("Picking up from \"Hi\" (Codex).", "Work in \(made).", "What it was asked:\nHi", summary, AgentPickUp.carryOn)))
+        XCTAssertEqual(read.folder, made)
+        XCTAssertEqual(read.rows(home: "/Users/ada").map(\.row), [.asked])
     }
 
     func testWhoMakesAnAgent() {

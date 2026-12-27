@@ -139,6 +139,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(menu.rows.last?.item.title, AgentPickUp.footnote)
         await paneSnapshot(window, "agents-redesign-pr2-switch-agent-light")
         await paneSnapshot(window, "agents-redesign-pr2-switch-agent-dark")
+        let transcript = try paneView(controller).transcript, drawn = transcript.measuredRows
         paneClick(try paneFind("aere.agentPane.agent.codex", in: window), in: window)
         let switched = await waitUntil(timeout: 5) { panes.chat !== old && panes.chat?.choice.kind == .codex && panes.chat?.phase == .ready }
         XCTAssertTrue(switched, "\(panes.chats.map(\.choice.kind))")
@@ -150,8 +151,9 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(next.profileID, old.profileID, "(#2415) not the window's logins")
         XCTAssertEqual(next.entries.count, rows + 1, "all that was said, and the line")
 
+        XCTAssertLessThan(transcript.measuredRows - drawn, 2 * (rows + 1), "drawn once: a second time the line is there at once, its pen cut off")
+
         // The line, and what it opens to. No bubble.
-        let transcript = try paneView(controller).transcript
         let line = try XCTUnwrap(transcript.pickUpRows.first)
         XCTAssertEqual(transcript.pickUpRows.count, 1)
         XCTAssertEqual(line.line, "Codex picks up")

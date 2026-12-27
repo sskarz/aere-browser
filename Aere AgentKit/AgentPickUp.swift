@@ -99,11 +99,26 @@ nonisolated public struct AgentPickUp: Equatable, Sendable {
             let text = switch row {
             case .asked: asked
             case .last: last
-            case .gotTo: isUnread ? "\(agent ?? "The agent before") couldn't open what was said." : gotTo
-            case .folder: folder.map { Self.short($0, home: home) }
+            case .gotTo: isUnread ? "\(agent ?? "The agent before") couldn't open what was said." : gotTo.map(Self.plain)
+            // (A folder that Aere made for a project without one says nothing to the person: a long made-up name.)
+            case .folder: folder.flatMap { $0.contains("/scratch/project-") ? nil : Self.short($0, home: home) }
             }
             return text.map { (row, $0.split(whereSeparator: \.isWhitespace).joined(separator: " ")) }
         }
+    }
+
+    /// An agent's Markdown as the words alone: a row has no room for headings, lists, tables or pictures, and their marks would stand in it.
+    private static func plain(_ text: String) -> String {
+        let lines = text.split(whereSeparator: \.isNewline).compactMap { line -> String? in
+            let line = line.trimmingCharacters(in: .whitespaces)
+            guard !line.hasPrefix("```"), !line.hasPrefix("~~~") else { return nil }
+            guard line.hasPrefix("|") else { return line.replacingOccurrences(of: #"^(#{1,6}\s+|[-*+]\s+|>\s*)"#, with: "", options: .regularExpression) }
+            let cells = line.split(separator: "|").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            return cells.allSatisfy { $0.allSatisfy("-:".contains) } ? nil : cells.joined(separator: ", ") + "."
+        }
+        let marks = [(#"!\[[^\]]*\]\([^)]*\)"#, ""), (#"\[([^\]]+)\]\([^)]*\)"#, "$1"), (#"\*\*(.+?)\*\*"#, "$1"),
+                     (#"(?<![\w*])\*([^*\s][^*]*)\*(?![\w*])"#, "$1"), ("`+", "")]
+        return marks.reduce(lines.joined(separator: "\n")) { $0.replacingOccurrences(of: $1.0, with: $1.1, options: .regularExpression) }
     }
 
     private static func short(_ path: String, home: String?) -> String {

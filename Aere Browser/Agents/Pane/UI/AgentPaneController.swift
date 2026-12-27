@@ -3439,6 +3439,9 @@ final class AgentPaneController {
     /// `chat` is on screen where the one before it was, with what was in the box.
     private func show(_ chat: AgentPaneChat, wasHere: Bool, wasInPanel: Bool, words: String, files: AgentPaneCarriedFiles?) {
         if let files { chat.attachments.adopt(files) }
+        // (Play-test 2026-12-27) Its rows are drawn right here: told a moment later that they are new, the chat drew them all again, and the line
+        // was there at once instead of drawing itself.
+        chat.flush()
         if wasHere {
             view?.transcript.goesOn(as: ObjectIdentifier(chat))
             selectByItself(chat)

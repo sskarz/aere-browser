@@ -74,7 +74,7 @@ final class AgentPickUpRow: AgentPaneRowView {
         toggle.refusesFirstResponder = true
         words.maximumNumberOfLines = 1
         words.lineBreakMode = .byTruncatingTail
-        words.setAccessibilityElement(false)
+        words.cell?.setAccessibilityElement(false)  // (Of a label it is the cell that is read: the line was there twice.)
         stroke.setAccessibilityElement(false)
         ScribbleLabels.identify(details, "aere.agentPane.pickUpDetails.\(entry.id)", label: "What it was told")
         details.setAccessibilityElement(true)

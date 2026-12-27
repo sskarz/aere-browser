@@ -24,7 +24,8 @@ this as one large message also doesn't seem right". From three [mockups](https:/
 - **Nothing asks.** Picking an agent in the chip's menu switches at once, in a plain chat, a coordinator and a thread. The menu says who makes each
   agent (OpenCode: "Your provider") and "The one you pick reads this chat." That is all there is about where the words go.
 - **One line** (`AgentPickUpRow`; on the phone `PickUpLine`): the old logo, a red pen stroke, the new logo, "Codex picks up". Pressed, it opens to Asked,
-  Last, Got to and Folder. The note (`AgentPickUp`, one parser for the Mac and the phone) never stands in the chat as a message, unless a message of the person's is in it too.
+  Last, Got to and Folder: words only (no Markdown marks), and no row for a folder that Aere made itself.
+  The note (`AgentPickUp`, one parser for the Mac and the phone) never stands in the chat as a message, unless a message of the person's is in it too.
 - **It stays the same chat:** its place in the sidebar, its name, key, folder or own copy, number and everything on screen. The sessions of the agents before are deleted
   with it (`sessionsBefore`).
 - **When the new agent starts.** Was the last one cut off (a limit, Stop, an error, or still working), it carries on by itself (`AgentPaneChat.wasCutOff`, `AgentPickUp.carryOn`).
