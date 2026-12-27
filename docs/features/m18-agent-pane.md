@@ -21,9 +21,11 @@ Lessons #1711 to #1724, #1730 to #1748, 2316 to 2331 and 2399 in `docs/bugs-and-
 - **Aere doesn't steer the harness.** It gives the window, its skill and its MCP server, no system prompt, instructions or tool policy. What
   it sets is only what the agent lists and the person picked, in the chat, for a project or in Settings (see "Settings of a chat"). One
   exception, approved by the owner: a Codex project chat gets a fixed role note as developer instructions (`ProjectMCPTools.roleNote`,
-  2326, 2327).
+  2326, 2327). A project's own instructions, written by the person, go to its agents word for word
+  ([project-instructions.md](project-instructions.md)).
 - **Someone used to a harness's commands uses them here the same way.** Only the window differs.
 - **Nothing runs before it is needed:** no detection before `choices()` is asked, no agent before the pane was opened, none with Agents off.
+  Two exceptions after launch: Aere's own copy of Claude Code when it is behind (20 s later), and deletes of chats that an agent still owes.
 - **An agent dies with its chat**, and its key with it.
 - **Everything an agent sends is untrusted:** capped where it is stored, not where it is drawn (#1737), and shown as text.
 - **What the person answers must be there in full** (2399), and an answer goes only to the question that was on screen.
@@ -62,7 +64,8 @@ The pane knows only the contracts: `AgentChatClient` (`AgentChatContracts.swift`
   chunk (#1711). A malformed line is one `.failed` event.
 - Both clients: a failed `start()` closes the program (#1718), a closed client throws `.closed` (#1717), at most 16 permission requests wait
   and more are cancelled at once (`maxPendingPermissions`, #1716), "not logged in" becomes `notSignedIn`.
-- **ACP** (protocol 1): `session/new` sends the folder, Aere's MCP server, a project's servers and further folders, nothing else. Settings
+- **ACP** (protocol 1): `session/new` sends the folder, Aere's MCP server, a project's instructions, servers, plugins
+  and further folders. Settings
   are the agent's `configOptions`, or the older `models` and `modes`.
 - **Codex app-server:** Aere's server and its key go in `thread/start`'s per-thread config, over the pipe: nothing in argv, nothing in
   `~/.codex` (#1712). Starting or reopening a thread sends no approval policy and no sandbox; a turn sends them once a permission preset is
@@ -155,7 +158,8 @@ One task per agent, later presses join it.
 - Agent, model, options and permission chips show only what the agent lists. The last pick per agent is used again if it is still offered.
   A refused change says so and the old value stays.
 - **Permission mode:** new chats of every agent, Codex too, start in Settings' "New chats start in" (`AgentPanePermissionDefault`, Auto unless
-  changed). `match` finds the agent's own mode for it, and Auto without one falls back to accepting edits, never to a mode that asks nothing.
+  changed). `match` finds the agent's own mode for it, and Auto without one falls back to accepting edits, never to a mode that asks nothing
+  (Copilot's "autopilot" is one).
   With "The agent's own default", or when nothing fits, Aere sets none. A pick in a chat is for that chat.
 - **A reopened chat comes back in the mode it was in** (`AgentChatModes`), or a chat in Plan would come back in Auto and act. A mode that
   never asks isn't brought back. Until the agent is in its mode again no message goes (`owedMode`).
@@ -227,7 +231,7 @@ itself (themes, vim, editor, undo, export) and not listed. The lists are in code
 | close the chat | exit (quit) | – | exit (quit, q) | exit (quit) |
 | add files | – | mention | – | – |
 
-Copilot has clear, status, copy, help and exit. Codex's native calls: compact, review, mcp, status, goal, fork and its skills (`$name`).
+Copilot has clear, status, copy, help and exit. Codex's native calls: compact, review, mcp, status, goal, fork, `/skills` and the skills themselves (`$name`).
 
 - **The agent wins a name it shares with Aere.** An alias goes with its command, except those in `keptAliases`.
 - An Aere command runs at once and never reaches the agent; text after one that takes none stays in the box. In a project `/new` is a new
@@ -257,8 +261,8 @@ folders per agent are in the headers of `AgentToolsHarnesses.swift` and `AgentTo
 **A folder's `.mcp.json`** (`ClaudeProjectServers`): Claude Code asks in Terminal before it starts a folder's servers, so a chat asks too, on
 a card, before the agent starts, and again on waking if servers came.
 
-- The answer is written only where Claude Code keeps it, the folder's `.claude/settings.local.json` (2328), every other key kept, and hidden
-  from git through `.git/info/exclude`.
+- The answer is written only where Claude Code keeps it, the folder's `.claude/settings.local.json` (2328), every other key kept. A file Aere
+  created is hidden from git through `.git/info/exclude`, unless git ignores it already.
 - **Only the person's own answers count**, never the committed `.claude/settings.json`: a repository could switch its own servers on.
 - One answer frees every chat that waits on that folder, and an own copy shares it for the servers that are the same.
 - `CLAUDE_CONFIG_DIR` moves Claude Code's files; read them through `AgentToolsServices.claudeDir()`.
@@ -271,9 +275,10 @@ activity row, 50 plan steps, 400 rows (trimmed 100 at a time), 32 waiting questi
 
 What is dropped is said where it is missing. Trimming rows sends `.reloaded`, or the transcript keeps indexes that no longer match (#1738).
 
-**Gaps:** in a very small window the pane keeps a sliver, because the page keeps its minimum. Codex's `thread/list` may leave out threads that
-Aere itself started (not checked with a real Codex). Not tested: a real agent flooding the pane, VoiceOver on queued cards, trackpad drags
-of the divider.
+**Gaps:** Anthropic's terms for ACP with a subscription were unsettled in June 2026; the owner checks them before shipping. Copilot chats
+and `codex-acp` have no recorded run against the real programs. In a very small window the pane keeps a sliver, because the page keeps its
+minimum. Codex's `thread/list` may leave out threads that Aere itself started (not checked with a real Codex). Not tested: a real agent
+flooding the pane, VoiceOver on queued cards, trackpad drags of the divider.
 
 ## Tests
 
