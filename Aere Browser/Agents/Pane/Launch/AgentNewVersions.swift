@@ -95,17 +95,26 @@ enum AgentNewVersions {
 
 /// What an agent left running, for those that don't say (Antigravity, OpenCode, Copilot): a dev server ends with the agent's program.
 nonisolated enum AgentLeftCommands {
-    /// Whether a program under `pid` was started after `date` (the chat's first message: the agent's own helpers are up by then).
+    /// Whether a program under `pid` was started after `date` (the chat's first message: most of the agent's own helpers are up by then).
     static func areRunning(under pid: Int32, since date: Date) -> Bool {
         var left = [pid], seen: Set<Int32> = [pid]
         while let parent = left.popLast(), seen.count < 500 {
             for child in children(of: parent) where seen.insert(child).inserted {
-                if let started = startDate(child), started > date { return true }
+                if let started = startDate(child), started > date, !isHelper(name(child), of: name(parent)) { return true }
                 left.append(child)
             }
         }
         return false
     }
+
+    /// OpenCode starts `opencode-pty` with its first command and keeps it, and runs each command under it. Codex has such helpers too.
+    static func isHelper(_ program: String?, of parent: String?) -> Bool {
+        guard let program, let parent, !parent.isEmpty else { return false }
+        return program.hasPrefix(parent + "-")
+    }
+
+    /// (Its process name is cut off after 16 characters.)
+    private static func name(_ pid: Int32) -> String? { AgentBridgeCaller.executableName(pid) }
 
     private static func children(of pid: Int32) -> [Int32] {
         var list = [Int32](repeating: 0, count: 256)

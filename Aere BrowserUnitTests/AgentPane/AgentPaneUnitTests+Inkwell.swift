@@ -704,4 +704,21 @@ extension AgentPaneUnitTests {
         XCTAssertNotEqual(AgentProgramStamp([link.path]), second)
         XCTAssertNotEqual(AgentProgramStamp([one.path, two.path]), AgentProgramStamp([one.path]))
     }
+
+    /// A dev server that an agent left running keeps its chat on the old version; a helper of the agent's own doesn't (OpenCode's stays for good).
+    func testALeftCommandIsToldFromTheAgentsHelper() throws {
+        XCTAssertTrue(AgentLeftCommands.isHelper("opencode-pty", of: "opencode"))
+        XCTAssertTrue(AgentLeftCommands.isHelper("codex-code-mode-host", of: "codex"))
+        XCTAssertFalse(AgentLeftCommands.isHelper("python3.15", of: "opencode-pty"))
+        XCTAssertFalse(AgentLeftCommands.isHelper("opencode", of: "opencode"))
+        XCTAssertFalse(AgentLeftCommands.isHelper("node", of: nil))
+
+        let start = Date(timeIntervalSinceNow: -1), command = Process()
+        command.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        command.arguments = ["30"]
+        try command.run()
+        defer { command.terminate() }
+        XCTAssertTrue(AgentLeftCommands.areRunning(under: getpid(), since: start))
+        XCTAssertFalse(AgentLeftCommands.areRunning(under: getpid(), since: Date(timeIntervalSinceNow: 60)))
+    }
 }

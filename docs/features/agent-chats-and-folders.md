@@ -152,8 +152,10 @@ names in code; plain-language settings; anything missing is set up for the perso
     whenever it becomes idle.
   - **When nothing goes on in it.** A turn, a question, a permission, a command in the background (with eight seconds for what the agent
     says about it) and queued messages end first. Claude Code and Codex say what they left running. For the others Aere looks for programs
-    they started since the chat's first message (`AgentLeftCommands`); a helper that an agent starts late looks the same, and that
-    chat moves when it next rests. The chat on
+    they started since the chat's first message (`AgentLeftCommands`), but not a helper named after its parent (`opencode-pty`, which
+    stays after OpenCode's first command).
+    Any other helper that an agent starts late looks like a command, and that chat moves when it next rests. A server started with
+    `nohup` is no longer the agent's: it goes on when the chat moves. The chat on
     screen then starts at once, and shows as ready meanwhile. Any other rests, and its next message starts it. A new chat that
     nobody wrote in starts again as it was set.
   - **A version that doesn't start** is found out before any chat closes: it is started once by itself (again after ten minutes, and at every
