@@ -669,13 +669,14 @@ final class AgentPaneLauncher: AgentPaneLaunching {
 
     // MARK: MCP
 
-    func mcpServer(for sessionID: AgentSessionID) throws -> AgentChatMCPServer {
+    func mcpServer(for sessionID: AgentSessionID, of client: (any AgentChatClient)?) throws -> AgentChatMCPServer {
         guard let keys = AgentPaneServices.keys else { throw AgentChatError.launchFailed("Aere's chat keys aren't available.") }
         let helper = AgentBridgePeerRule.embeddedHelperURL
         guard FileManager.default.isExecutableFile(atPath: helper.path) else {
             throw AgentChatError.launchFailed("Aere's helper isn't available in this build.")
         }
         let key = keys.issueKey(for: sessionID)
+        keys.noteAgent(client, of: sessionID)
         return AgentChatMCPServer(command: helper.path, arguments: ["mcp"], environment: [
             AgentClientTokens.environmentName: key,
             // This app's own socket, and never start another Aere from the chat.

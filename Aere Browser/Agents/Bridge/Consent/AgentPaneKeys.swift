@@ -15,6 +15,7 @@
 //  here): "Always" answers can't apply to a chat key and a chat key can't be "remembered".
 //
 
+import AereAgentKit
 import CryptoKit
 import Foundation
 
@@ -25,6 +26,8 @@ final class AgentPaneKeys: AgentPaneSessionKeying {
     /// SHA-256 (hex) of a live key → its session. Only hashes are kept.
     private var liveByHash: [String: AgentSessionID] = [:]
     private var hashBySession: [AgentSessionID: String] = [:]
+    private struct Agent { weak var client: (any AgentChatClient)? }
+    private var agents: [AgentSessionID: Agent] = [:]
     /// Hashes of revoked keys (the last 2,000), so a stale helper gets a clear refusal.
     private var revoked: [String] = []
     private static let maxRevoked = 2000
@@ -51,7 +54,15 @@ final class AgentPaneKeys: AgentPaneSessionKeying {
         return liveByHash[Self.hash(key)]
     }
 
+    func noteAgent(_ client: (any AgentChatClient)?, of session: AgentSessionID) { agents[session] = Agent(client: client) }
+
+    /// The program the session's key was made for, while it runs. Not only chats have one: the memory's tidy does too.
+    func agentProcessIdentifier(of session: AgentSessionID) -> pid_t? {
+        agents[session]?.client?.processIdentifier.flatMap { $0 > 0 ? $0 : nil }
+    }
+
     func revokeKey(for session: AgentSessionID) {
+        agents[session] = nil
         if let hash = hashBySession.removeValue(forKey: session) {
             liveByHash[hash] = nil
             revoked.append(hash)

@@ -63,7 +63,7 @@ final class WorkspaceFoundBugsUnitTests: AereUnitTestCase {
         workspace.ungroupFolder(folder.id)
         try await launch()
         let saved = try XCTUnwrap(workspace.items[tab.id]?.interactionState, "the back/forward list is gone")
-        XCTAssertEqual(try JSONDecoder().decode(FakeTab.History.self, from: saved).current, page(2))
+        XCTAssertEqual(FakeTab.History(saved: saved)?.current, page(2))
     }
 
     // Found by the force-quit test, not the random one: docs/bugs-and-lessons.md 2215.
@@ -81,7 +81,7 @@ final class WorkspaceFoundBugsUnitTests: AereUnitTestCase {
         XCTAssertEqual(workspace.items[pinned.id]?.url, page(2), "a pinned tab keeps its address")
         for id in [today.id, pinned.id] {
             let list = try XCTUnwrap(workspace.items[id]?.interactionState)
-            XCTAssertEqual(try JSONDecoder().decode(FakeTab.History.self, from: list).current, page(3))
+            XCTAssertEqual(FakeTab.History(saved: list)?.current, page(3))
         }
     }
 

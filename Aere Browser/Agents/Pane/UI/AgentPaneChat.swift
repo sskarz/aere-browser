@@ -2320,7 +2320,7 @@ final class AgentPaneChat {
             guard phase == .starting else { return }
             agentInfo = info
             AgentChatRemoval.noteAgent(choice.kind, deletesSessions: info.canDeleteSessions)
-            let server = try launcher.mcpServer(for: handle.id)
+            let server = try launcher.mcpServer(for: handle.id, of: client)
             var options = AgentChatSessionOptions(mcpServer: server, projectFolder: nil, model: model)
             options.additionalDirectories = workplace.realFolders
             options.roleNote = ProjectMCPTools.roleNote(for: handle.id, kind: choice.kind)
@@ -4943,7 +4943,7 @@ final class AgentPaneChat {
                 let info = try await self.sayingWhenAsked { try await client.start() }
                 guard self.phase == .starting else { return }
                 self.agentInfo = info
-                let server = try launcher.mcpServer(for: sessionID)
+                let server = try launcher.mcpServer(for: sessionID, of: client)
                 var options = AgentChatSessionOptions(mcpServer: server, projectFolder: nil, model: self.model)
                 options.additionalDirectories = self.workplace.realFolders
                 options.roleNote = ProjectMCPTools.roleNote(for: sessionID, kind: self.choice.kind)

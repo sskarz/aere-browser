@@ -1125,10 +1125,53 @@ nonisolated final class AereStore: @unchecked Sendable {
         }
     }
 
+    /// Without the forms that were sent and what was typed (`SavedTabState`).
     func saveInteractionState(_ data: Data?, for itemID: UUID) {
         write("saveInteractionState") { db in
-            try db.run("UPDATE sidebar_items SET interaction_state = ? WHERE id = ?", [.optionalBlob(data), .uuid(itemID)])
+            try db.run("UPDATE sidebar_items SET interaction_state = ? WHERE id = ?",
+                       [.optionalBlob(data.flatMap { SavedTabState.forDisk($0) }), .uuid(itemID)])
         }
+    }
+
+    /// (2026-12-26) The same for the tabs saved before Aere left them out: once with every version of Aere (`build`), since an
+    /// older one may have written meanwhile. Whether there was anything; nil: it didn't get done, so it has to be tried again.
+    func cleanSavedTabs(build: String) async -> Bool? {
+        let mark = "SELECT value FROM meta WHERE key = 'saved_tabs_clean'"
+        let found: Bool? = await read(nil) { db in try db.scalarString(mark) == build ? false : try Self.cleanSavedTabs(db) }
+        guard let found else { return nil }
+        // (Of its own: what waits for the database comes in between.)
+        return await read(nil) { db in
+            let last = try db.scalarString(mark)
+            guard last != build else { return found }
+            // (Earlier states of the same tabs lie in the free pages.)
+            if try found || (last == nil && db.scalarInt("PRAGMA freelist_count") > 0) {
+                defer { try? db.execute("PRAGMA temp_store=MEMORY") }
+                try db.execute("PRAGMA temp_store=FILE; VACUUM")
+            }
+            try db.run("INSERT OR REPLACE INTO meta(key, value) VALUES ('saved_tabs_clean', ?)", [.text(build)])
+            _ = try db.scalarString("PRAGMA wal_checkpoint(TRUNCATE)")
+            return found
+        }
+    }
+
+    /// Whether anything had to be left out. The caller writes the file anew then.
+    static func cleanSavedTabs(_ db: SQLiteConnection) throws -> Bool {
+        var found = false
+        try db.transaction {
+            for table in ["sidebar_items", "archived_tabs"] {
+                for row in try db.rows("SELECT rowid FROM \(table) WHERE interaction_state IS NOT NULL", [], { $0.int64(0) }) {
+                    // (One at a time: together they can be large.)
+                    guard let state = try db.rows("SELECT interaction_state FROM \(table) WHERE rowid = ?", [.integer(row)], { $0.data(0) }).first else { continue }
+                    let kept = SavedTabState.forDisk(state)
+                    guard kept != state else { continue }
+                    try db.run("UPDATE \(table) SET interaction_state = ? WHERE rowid = ?", [.optionalBlob(kept), .integer(row)])
+                    found = true
+                }
+            }
+            // (A stop before the file is written anew: the next start does it.)
+            if found { try db.run("DELETE FROM meta WHERE key = 'saved_tabs_clean'") }
+        }
+        return found
     }
 
     // MARK: Windows (M9)
@@ -2026,7 +2069,7 @@ nonisolated final class AereStore: @unchecked Sendable {
                                                          archived_at, last_active_at, kind)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, [.uuid(record.id), .uuid(record.profileID), .optionalUUID(record.spaceID), .optionalText(record.url),
-                          .text(record.title), .optionalBlob(record.interactionState), .date(record.archivedAt),
+                          .text(record.title), .optionalBlob(record.interactionState.flatMap { SavedTabState.forDisk($0) }), .date(record.archivedAt),
                           .date(record.lastActiveAt), .text(record.kind)])
                 try db.run("DELETE FROM sidebar_items WHERE id = ?", [.uuid(record.id)])
             }

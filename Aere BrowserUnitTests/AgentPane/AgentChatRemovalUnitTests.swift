@@ -192,7 +192,7 @@ final class AgentChatRemovalUnitTests: AereUnitTestCase {
             try onMake()
             return client
         }
-        func mcpServer(for sessionID: AgentSessionID) throws -> AgentChatMCPServer { throw AgentChatError.closed }
+        func mcpServer(for sessionID: AgentSessionID, of client: (any AgentChatClient)?) throws -> AgentChatMCPServer { throw AgentChatError.closed }
     }
 
     /// (Review) Switched off at any step, for a profile that is gone too: nothing more is asked, what is left stays owed, and

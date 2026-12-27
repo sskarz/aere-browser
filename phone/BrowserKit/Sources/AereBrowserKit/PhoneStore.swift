@@ -44,6 +44,7 @@ public nonisolated final class PhoneStore: @unchecked Sendable {
         #endif
         file = folder.appending(path: "browser.sqlite")
         open()
+        cleanOldPlaces()
     }
 
     private let file: URL
@@ -68,7 +69,10 @@ public nonisolated final class PhoneStore: @unchecked Sendable {
         queue.sync {
             guard database == nil else { return false }
             open()
-            if database != nil { unwritten = Unwritten() }
+            if database != nil {
+                unwritten = Unwritten()
+                cleanOldPlaces()
+            }
             return database != nil
         }
     }
@@ -233,20 +237,43 @@ public nonisolated final class PhoneStore: @unchecked Sendable {
     }
 
     /// Files of their own, and in no backup: WebKit puts what was typed into forms there too.
-    private var places: URL { file.deletingLastPathComponent().appending(path: "Places", directoryHint: .isDirectory) }
+    private var places: URL { file.deletingLastPathComponent().appending(path: "Tab Places", directoryHint: .isDirectory) }
+    private var oldPlaces: URL { file.deletingLastPathComponent().appending(path: "Places", directoryHint: .isDirectory) }
     private func placeFile(_ tab: UUID) -> URL { places.appending(path: tab.uuidString, directoryHint: .notDirectory) }
 
-    /// How far a tab was scrolled and what is behind Back, as WebKit says it. Nil forgets it.
+    /// How far a tab was scrolled and what is behind Back, as WebKit says it, without the forms that were sent (`SavedTabState`). Nil forgets it.
     public func keepPlace(of tab: UUID, _ state: Data?, at address: URL?, website: UUID) {
-        guard let state, let address, let data = try? PropertyListEncoder().encode(Place(address: address.absoluteString, website: website, state: state)) else { return forgetPlace(of: tab) }
+        guard let state = state.flatMap({ SavedTabState.forDisk($0, keepsTyped: true) }), let address else { return forgetPlace(of: tab) }
+        queue.async { [self] in write(Place(address: address.absoluteString, website: website, state: state), to: tab.uuidString) }
+    }
+
+    @discardableResult private func write(_ place: Place, to name: String) -> Bool {
+        if !FileManager.default.fileExists(atPath: places.path) {
+            var folder = places, values = URLResourceValues()
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            values.isExcludedFromBackup = true
+            try? folder.setResourceValues(values)
+        }
+        return (try? PropertyListEncoder().encode(place).write(to: places.appending(path: name), options: .atomic)) != nil
+    }
+
+    /// (2026-12-26) Those kept before sent forms were left out. One goes once it is written anew: a full phone, or one that wasn't
+    /// unlocked yet, tries again at the next start.
+    private func cleanOldPlaces() {
         queue.async { [self] in
-            if !FileManager.default.fileExists(atPath: places.path) {
-                var folder = places, values = URLResourceValues()
-                try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                values.isExcludedFromBackup = true
-                try? folder.setResourceValues(values)
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: oldPlaces.path) else { return }
+            for name in names {
+                let old = oldPlaces.appending(path: name)
+                guard let data = try? Data(contentsOf: old) else { continue }
+                if var place = try? PropertyListDecoder().decode(Place.self, from: data), let state = SavedTabState.forDisk(place.state, keepsTyped: true),
+                   !FileManager.default.fileExists(atPath: places.appending(path: name).path) {
+                    place.state = state
+                    guard write(place, to: name) else { continue }
+                }
+                try? FileManager.default.removeItem(at: old)
             }
-            try? data.write(to: placeFile(tab), options: .atomic)
+            // (`rmdir`: only when it is empty.)
+            rmdir(oldPlaces.path)
         }
     }
 

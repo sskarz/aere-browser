@@ -2,8 +2,7 @@
 import Foundation
 import XCTest
 
-/// (Nightly 2026-12-15, SEC-B3) A chat's MCP key works only for a helper running under that chat's own agent program;
-/// when either side isn't known it works as before (and is logged).
+/// (Nightly 2026-12-15, SEC-B3) A chat's MCP key works only for a helper running under that chat's own agent program.
 extension AgentBridgeUnitTests {
     func testChainFollowsParentsAndStops() {
         // helper's parent 500 → claude 400 → adapter 300 → Aere 200 → launchd 1
@@ -29,5 +28,7 @@ extension AgentBridgeUnitTests {
         XCTAssertEqual(AgentSessionCallers.paneKeyCaller(agentPID: 300, callerChain: nil), .unknown, "Caller not readable")
         XCTAssertEqual(AgentSessionCallers.paneKeyCaller(agentPID: 300, callerChain: []), .unknown)
         XCTAssertEqual(AgentSessionCallers.paneKeyCaller(agentPID: 1, callerChain: terminal), .unknown, "launchd is never an agent")
+        XCTAssertEqual(AgentSessionCallers.paneKeyCaller(agentPID: 300, callerChain: AgentSessionCallers.chain(from: 1) { table[$0] }), .unknown,
+                       "A helper whose starter exited belongs to launchd")
     }
 }
