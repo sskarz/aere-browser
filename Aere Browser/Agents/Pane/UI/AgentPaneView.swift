@@ -421,6 +421,7 @@ final class AgentPaneView: ScribbleDrawnView {
     /// Cue, over what stands under the transcript (docs/features/cue-mascot.md), and where he stands.
     let cue = CuePerchView()
     private(set) var cueLedge: CuePerchView.Ledge?
+    private weak var cueStandsOn: NSView?
     /// (Agents redesign PR 2) The new chat box's heading, and "Recent" under the box.
     let empty = AgentPaneEmptyView(frame: .zero)
     let recentList = AgentPaneRecentList(frame: .zero)
@@ -554,6 +555,8 @@ final class AgentPaneView: ScribbleDrawnView {
         }
         cue.caret = { [weak self] in self.flatMap { $0.composer.caret(in: $0.cue) } }
         cue.standsOver(transcript)
+        cue.typedLength = { [weak self] in self?.composer.string.count ?? 0 }
+        cue.onBump = { [weak self] in self?.cueStandsOn?.bump(by: $0) }
         refreshStyle()
     }
 
@@ -704,17 +707,24 @@ final class AgentPaneView: ScribbleDrawnView {
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
         let ok = acceptsDrop(sender)
         composerCard.isDropTarget = ok
+        cue.isOffered = ok
         return ok ? .copy : []
     }
 
     override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation { acceptsDrop(sender) ? .copy : [] }
-    override func draggingExited(_ sender: NSDraggingInfo?) { composerCard.isDropTarget = false }
-    override func draggingEnded(_ sender: NSDraggingInfo) { composerCard.isDropTarget = false }
+    override func draggingExited(_ sender: NSDraggingInfo?) { endDrop() }
+    override func draggingEnded(_ sender: NSDraggingInfo) { endDrop() }
+
+    private func endDrop() {
+        composerCard.isDropTarget = false
+        cue.isOffered = false
+    }
 
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-        composerCard.isDropTarget = false
-        guard acceptsDrop(sender) else { return false }
-        return onDropFiles?(sender.draggingPasteboard) ?? false
+        endDrop()
+        guard acceptsDrop(sender), onDropFiles?(sender.draggingPasteboard) == true else { return false }
+        cue.swallowed()
+        return true
     }
 
     // MARK: Layout
@@ -810,6 +820,7 @@ final class AgentPaneView: ScribbleDrawnView {
         cue.frame = bounds
         let hasCue = !isThreadPane && mode != .unavailable && page?.isArchived != true
         cueLedge = nil
+        cueStandsOn = composerCard
         let canWrite = switch opening { case .history(_, let why): why == nil; case .empty, .chat: true; case nil: false }
         let showsComposer = mode == .chat || canWrite
         settleQuestionBox()
@@ -870,7 +881,8 @@ final class AgentPaneView: ScribbleDrawnView {
                 ?? (queueHeight > 0 ? queueView.frame.minY : composerCard.frame.minY)
             edge = top
             if hasCue, bottom - CuePerchView.room - y > 90 {
-                cueLedge = .init(point: CGPoint(x: composerX + 54, y: top))
+                cueLedge = .init(point: CGPoint(x: composerX + 54, y: top), sides: composerX...composerX + max(0, fieldWidth))
+                cueStandsOn = !plan.isHidden ? plan : permissionCard ?? (queueHeight > 0 ? queueView : composerCard)
                 bottom -= CuePerchView.room
             }
         }
@@ -914,7 +926,7 @@ final class AgentPaneView: ScribbleDrawnView {
             projectHero.frame = NSRect(x: floor(shownMidX - shownWidth / 2), y: top, width: max(0, shownWidth), height: hh)
             top += hh + gap
             composerCard.frame = NSRect(x: composerX, y: top, width: composerWidth, height: ch)
-            if standsHere { cueLedge = .init(point: CGPoint(x: composerCard.frame.midX, y: top), isNew: true, isLarge: true) }
+            if standsHere { cueLedge = .init(point: CGPoint(x: composerCard.frame.midX, y: top), isNew: true, isLarge: true, sides: composerX...composerX + max(0, fieldWidth)) }
             top += ch + 14
             let linkWidth = changeInContextButton.textWidth + 4
             let lineWidth = folderLineLabel.isHidden ? 0 : min(composerWidth - linkWidth - 24, ceil(folderLineLabel.attributedStringValue.size().width) + 4)
@@ -945,7 +957,8 @@ final class AgentPaneView: ScribbleDrawnView {
             var top = y + max(16, (room - fixed - rh) * 0.38)
             empty.frame = NSRect(x: left + pad, y: top, width: inner, height: eh)
             top += eh + gap
-            if standsHere { cueLedge = .init(point: CGPoint(x: floor(shownMidX), y: top), isNew: true, isLarge: isInTab, isWhole: isWhole) }
+            if standsHere { cueLedge = .init(point: CGPoint(x: floor(shownMidX), y: top), isNew: true, isLarge: isInTab, isWhole: isWhole,
+                                                    sides: isWhole ? nil : composerX...composerX + max(0, fieldWidth)) }
             if showsComposer {
                 composerCard.frame = NSRect(x: composerX, y: top, width: composerWidth, height: ch)
                 if hasFolderLine { folderLine.frame = NSRect(x: lineX, y: top + ch + 6, width: lineWidth, height: AgentPaneFolderLine.height) }

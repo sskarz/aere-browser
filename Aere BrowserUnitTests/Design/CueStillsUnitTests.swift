@@ -84,6 +84,29 @@ final class CueStillsUnitTests: AereUnitTestCase {
         }
     }
 
+    /// Every pair of eyes and what else he can show, and him bent, squashed, turning over and with his ear down.
+    func testFaces() throws {
+        var poses: [(CueFace, (CueBody) -> Void)] = CueFace.Eyes.allCases.map { (CueFace(eyes: $0), { _ in }) }
+        poses += [(CueFace(tilt: 3, mark: .bang), { _ in }), (CueFace(eyes: .sad, tilt: -3, bend: 0.38, mark: .question), { _ in }),
+                  (CueFace(eyes: .happy, tilt: -4, isStamped: true), { _ in }), (CueFace(tilt: -5, thinks: true), { _ in }), (CueFace(tilt: -2, hasWords: true), { _ in }),
+                  (CueFace(tilt: -2, hasWords: true, hears: true), { _ in }), (CueFace(eyes: .tired, tilt: -9, bend: 0.12, isDry: true), { _ in }),
+                  (CueFace(eyes: .shut, tilt: -9, isPale: true), { _ in }), (CueFace(), { $0.set(.squash, to: 0.6) }), (CueFace(), { $0.set(.turn, to: 1.1) }),
+                  (CueFace(), { $0.set(.turn, to: .pi) }), (CueFace(eyes: .happy, tilt: 6), { $0.set(.ear, to: 1) }), (CueFace(tilt: 160), { $0.set(.bend, to: -0.5) })]
+        let columns = 8, cell = NSSize(width: 130, height: 140)
+        try shoot("faces", NSSize(width: cell.width * CGFloat(columns), height: cell.height * CGFloat((poses.count + columns - 1) / columns)), scale: 2) { paper in
+            for (index, pose) in poses.enumerated() {
+                let cue = CueStageView(castsShadow: true)
+                cue.frame = NSRect(x: cell.width * CGFloat(index % columns), y: cell.height * CGFloat(index / columns), width: cell.width, height: cell.height)
+                paper.addSubview(cue)
+                pose.1(cue.figure.play.body)
+                cue.figure.stand(at: CGPoint(x: cell.width / 2 - 8, y: 130), scale: 0.95, feel: nil)
+                cue.figure.rise(to: CueArt.size.height * 0.95, feel: nil)
+                cue.figure.play.face = pose.0
+                pose.1(cue.figure.play.body)
+            }
+        }
+    }
+
     func testTeacher() throws {
         try shoot("teacher", NSSize(width: 110, height: 90)) { paper in
             let cue = CueTeacherView()
@@ -109,6 +132,17 @@ final class CueStillsUnitTests: AereUnitTestCase {
                     pane.mode = hasBox ? .chat : .newChat
                     pane.showsEmpty = hasBox
                     paper.addSubview(pane)
+                }
+            }
+            for (name, phrase) in [("thinks", "thinking"), ("writes", "writing")] {
+                try shoot("chat-\(place)-\(name)", size, scale: 2) { paper in
+                    let pane = AgentPaneView(frame: paper.bounds)
+                    pane.isInTab = isInTab
+                    pane.mode = .chat
+                    pane.showsEmpty = false
+                    pane.transcript.reload(said)
+                    paper.addSubview(pane)
+                    pane.cue.show(.working, finish: nil, chat: AnyHashable(1), doing: .init(phrase))
                 }
             }
             for (name, status) in moods {

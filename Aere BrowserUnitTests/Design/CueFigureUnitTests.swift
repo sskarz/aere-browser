@@ -254,11 +254,69 @@ final class CueFigureUnitTests: AereUnitTestCase {
         XCTAssertGreaterThan(cue.figure.look.y, 0.8, "down at the question")
     }
 
-    func testHeTakesNoClicksAndSaysNothing() {
+    /// (2026-12-27) A press on him is his; one beside him, or on words behind him, is the chat's.
+    func testHeTakesClicksOnlyOnHimself() {
         let cue = perch()
         cue.frame = NSRect(x: 0, y: 0, width: 600, height: 600)
+        XCTAssertTrue(cue.hitTest(NSPoint(x: 100, y: 380)) === cue)
+        XCTAssertNil(cue.hitTest(NSPoint(x: 160, y: 380)), "beside him")
+        XCTAssertNil(cue.hitTest(NSPoint(x: 100, y: 410)), "under the edge")
+        cue.hasWords = { _ in true }
         XCTAssertNil(cue.hitTest(NSPoint(x: 100, y: 380)))
+        cue.hasWords = { _ in false }
+        cue.stand(on: nil, feel: nil, isResized: false)
+        XCTAssertNil(cue.hitTest(NSPoint(x: 100, y: 380)), "he isn't there")
         XCTAssertFalse(cue.isAccessibilityElement())
+        XCTAssertFalse(cue.mouseDownCanMoveWindow)
+    }
+
+    func testHeShowsWhatKindOfWorkItIs() {
+        for (phrase, loop, thinks, words) in [("thinking", .think, true, false), ("reading files", .read, false, false), ("using the browser", .read, false, false),
+                                              ("writing", .write, false, true), ("editing files", .write, false, true),
+                                              ("running a command", nil, false, false)] as [(String, CueFigure.Loop?, Bool, Bool)] {
+            let cue = perch()
+            cue.show(.working, finish: nil, chat: chat, doing: .init(phrase))
+            XCTAssertEqual(cue.figure.loop, loop, phrase)
+            XCTAssertEqual([cue.figure.face.thinks, cue.figure.face.hasWords], [thinks, words], phrase)
+            cue.show(.ready, finish: nil, chat: chat)
+            XCTAssertNil(cue.figure.loop, phrase)
+        }
+    }
+
+    func testTwoMoreLookOverTheEdgeWhileSeveralToolsRun() async {
+        let cue = perch()
+        cue.stand(on: .init(point: CGPoint(x: 100, y: 400), sides: 46...500), feel: nil, isResized: false)
+        cue.show(.working, finish: nil, chat: chat)
+        cue.show(.working, finish: nil, chat: chat, tools: 3)
+        XCTAssertEqual(cue.figures.count, 1, "not for a moment only")
+        let isThere = await waitUntil(timeout: 3) { cue.figures.count == 3 && cue.figures[2].up > 0 }
+        XCTAssertTrue(isThere)
+        cue.show(.ready, finish: nil, chat: chat)
+        XCTAssertLessThan(cue.figures[1].up, 0)
+    }
+
+    func testAPlanThatIsUsedUpAndThereAgain() async {
+        let cue = perch()
+        cue.show(.working, finish: nil, chat: chat)
+        cue.show(.failed, finish: nil, chat: chat, spentUntil: Date().addingTimeInterval(0.2))
+        XCTAssertEqual(cue.mood, .spent)
+        XCTAssertTrue(cue.figure.face.isDry)
+        let isFilled = await waitUntil(timeout: 4) { cue.mood == .rest }
+        XCTAssertTrue(isFilled)
+        cue.show(.failed, finish: nil, chat: chat)
+        XCTAssertEqual(cue.mood, .rest, "that is over")
+        cue.show(.working, finish: nil, chat: chat)
+        cue.show(.failed, finish: nil, chat: chat)
+        XCTAssertEqual(cue.mood, .stuck, "something else")
+    }
+
+    func testAMacThatIsntThere() {
+        let cue = perch()
+        cue.show(nil, finish: nil, chat: chat, isAway: true)
+        XCTAssertEqual(cue.mood, .away)
+        XCTAssertTrue(cue.figure.face.isPale)
+        cue.show(.ready, finish: nil, chat: chat)
+        XCTAssertEqual(cue.figure.face, CueFace())
     }
 
     // MARK: The voice helper

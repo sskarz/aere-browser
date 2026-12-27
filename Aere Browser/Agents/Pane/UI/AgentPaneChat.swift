@@ -3999,6 +3999,12 @@ final class AgentPaneChat {
         }
     }
 
+    /// How many tools run now.
+    var runningTools: Int {
+        guard phase == .running, case .activity(let activity)? = entries.last?.kind else { return 0 }
+        return activity.tools.count { $0.status == .inProgress }
+    }
+
     /// (2026-12-14) A shell step that runs Aere's own command line (`aere read`, `~/bin/aere click 3`): the agent is
     /// using the browser, not "running a command".
     static func isAereCommand(_ title: String) -> Bool {

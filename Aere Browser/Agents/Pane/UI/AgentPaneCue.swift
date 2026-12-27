@@ -6,22 +6,41 @@
 //  stands on it (a card that asks something, the plan, what waits). Large in a new chat, between its heading and the box;
 //  the box takes him along when the first message goes. He shows what the agent does:
 //
-//    at rest     looks at what is being typed, or at the pointer when it is near; asleep after a while
-//    at work     looks at the pen of the working line
-//    needs you   comes up with a red "!" and looks at the question
-//    done        happy eyes and a red check, for a moment
-//    stopped     a red "?"
+//    at rest     looks at what is being typed, or at the pointer when it is near; fidgets once, asleep after a while
+//    at work     thinks under a cloud, reads line by line, writes his card full, or looks at the pen of the working line; two
+//                more look over the edge while several tools run at once
+//    needs you   comes up with a red "!", looks at the question, knocks, and leans to the answer under the pointer
+//    done        turns over: happy eyes and a red check, for a moment; after a long job he jumps for joy
+//    stopped     hangs his head, a red "?"; when a plan is used up the ink of his red line is out until it is there again
+//    another Mac that isn't there  asleep and pale
 //    another chat  goes down and comes up again
 //    in the way  the pointer is on him and words of the chat are behind him: he goes down until it leaves
 //
-//  His view covers the pane under its boxes and takes no clicks. Nothing of him moves by itself: what he does later (sleep,
-//  blink, stop being happy) is one work item each.
+//  (2026-12-27) A person can play with him: tap, hold down, stroke, pull along the edge, pull out and throw (`CuePlay`).
+//
+//  His view covers the pane under its boxes; only he himself takes clicks. What he does later (sleep, blink, knock, stop being
+//  happy) is one work item each.
 //
 
 import AppKit
 
 final class CuePerchView: CueStageView {
-    enum Mood: String { case rest, work, ask = "needs you", done, stuck }
+    enum Mood: String { case rest, work, ask = "needs you", done, stuck, spent = "used up", away }
+
+    /// What the agent does while it works.
+    enum Doing {
+        case think, read, write, other
+
+        /// From the words of the working line (`AgentPaneChat.workingLabel`).
+        init(_ phrase: String) {
+            self = switch phrase {
+            case "thinking": .think
+            case "writing", "editing files", "making an artifact", "working on an artifact": .write
+            case "using the browser", "searching", _ where ["reading", "looking", "checking"].contains(where: phrase.hasPrefix): .read
+            default: .other
+            }
+        }
+    }
 
     /// What he looks over.
     struct Ledge: Equatable {
@@ -32,6 +51,8 @@ final class CuePerchView: CueStageView {
         var isLarge = false
         /// All of him shows: he stands under the heading (a new chat with no box yet).
         var isWhole = false
+        /// The edge, from one end to the other: he can be pulled along it.
+        var sides: ClosedRange<CGFloat>?
 
         var scale: CGFloat { isNew ? (isLarge ? 1.12 : 0.95) : 0.6 }
         /// How much of him shows over the edge.
@@ -48,7 +69,16 @@ final class CuePerchView: CueStageView {
         return (gap, gap >= up + 6)
     }
     static let happyLength: TimeInterval = 2.4
-    static let sleepsAfter: TimeInterval = 8
+    /// After a job this long he jumps for joy.
+    static let bigJob: TimeInterval = 120
+    private static let joyLength: TimeInterval = 3.7
+    static let sleepsAfter: TimeInterval = 9.5
+    private static let fidgetsAfter: TimeInterval = 4.2
+    private static let knocksAfter: [TimeInterval] = [5, 7]
+    /// Longer than it takes to write his card full (`CueLayers.writeLength`).
+    private static let pageLength: TimeInterval = 5.2
+    /// What he does at work he does at least this long.
+    private static let doesFor: TimeInterval = 1.2
     private static let duckLength: TimeInterval = 0.15
     /// How long the pointer is gone before he comes back.
     static let backAfter: TimeInterval = 0.35
@@ -70,6 +100,41 @@ final class CuePerchView: CueStageView {
     private var chat: AnyHashable?
     private var stoodFor: AnyHashable?
     private var lastFinish: Date?
+    /// When the turn that runs began.
+    private var began: Date?
+    private var doing = Doing.other
+    private var doingSince = Date.distantPast
+    /// Several tools run at once.
+    private var isMany = false
+    /// The plan was used up and is there again.
+    private var isFilled = false
+    /// Words were in the box: how many characters at most.
+    private var typedMost = 0
+    private var hasFidgeted = false
+    private static var saidHello = false
+
+    /// Two more of him, for work on several things. Made when they are needed.
+    private var mates: [CueFigure] = []
+    private static let mateSize: CGFloat = 0.8
+    /// From him, in the icon's units.
+    private static let mateX: [CGFloat] = [84, 158]
+    override var figures: [CueFigure] { [figure] + mates }
+
+    /// What is before the edge (his fingertips, he himself in the hand): over everything else of the pane.
+    private let frontView = CueFrontView()
+
+    /// A file is held over the pane.
+    var isOffered = false {
+        didSet {
+            guard isOffered != oldValue else { return }
+            stir()
+            pose()
+        }
+    }
+    /// The edge under him gets a push (points).
+    var onBump: ((CGFloat) -> Void)?
+    /// How long the text in the box is.
+    var typedLength: () -> Int = { 0 }
 
     /// Where the pen of the working line is, and the caret in a box with words in it (in this view).
     var pen: () -> CGPoint? = { nil }
@@ -79,12 +144,16 @@ final class CuePerchView: CueStageView {
     private var pointer: CGPoint?
     private var pointerArea: NSTrackingArea?
 
-    private enum Later: Hashable { case calm, sleep, blink, comeUp, comeBack }
+    private enum Later: Hashable { case calm, sleep, blink, comeUp, comeBack, does, knock, page, fill }
     private var later: [Later: DispatchWorkItem] = [:]
     private var lastStir = Date.distantPast
 
     init() {
         super.init(castsShadow: true)
+        frontView.cue = self
+        figure.onFront = { [weak self] isUsed in self?.setFront(isUsed) }
+        figure.play.onTouch = { [weak self] in self?.stir() }
+        figure.play.onBump = { [weak self] in self?.onBump?($0) }
         // (Nothing of him shows until he has a place: a thread's panel never gives him one.)
         figure.cut(at: 3)
         figure.rise(to: Self.under, feel: nil)
@@ -94,36 +163,127 @@ final class CuePerchView: CueStageView {
 
     // MARK: What the agent does
 
-    /// `finish`: when the chat's last turn ended well.
-    func show(_ status: AgentPaneChatStatus.Kind?, finish: Date?, chat: AnyHashable?) {
-        let isSame = chat == self.chat
+    /// `finish`: when the chat's last turn ended well. `began`: when the one that runs began. `spentUntil`: the plan is used up, and
+    /// when it is there again (`distantFuture`: nobody knows).
+    func show(_ status: AgentPaneChatStatus.Kind?, finish: Date?, chat: AnyHashable?, began: Date? = nil, doing: Doing = .other, tools: Int = 0,
+              spentUntil: Date? = nil, isAway: Bool = false) {
+        let isSame = chat == self.chat, old = agentMood
         self.chat = chat
+        if !isSame {
+            (self.began, typedMost) = (nil, 0)
+            cancel(.does)
+        }
+        if let began { self.began = began }
+        if status != .failed || !isSame { isFilled = false }
+        let isSpent = status == .failed && spentUntil.map { $0 > Date() } ?? false && !isFilled
+        if isSame, old == .spent, status == .failed, !isSpent { isFilled = true }
         let new: Mood = switch status {
+        case _ where isAway: .away
         case .working, .waiting: .work
         case .needsYou: .ask
-        case .failed: .stuck
+        case .failed: isSpent ? .spent : isFilled ? .rest : .stuck
         case .starting, .ready, .resting, .ended, nil: .rest
         }
+        if new == .work { does(doing, isMany: tools > 1, atOnce: !isSame || old != .work) }
         // (While he works or asks, a finish waits: the chat may say so a moment before it is ready.)
         let finished = new == .rest && finish.map { $0 > lastFinish ?? .distantPast } ?? false
         if !isSame || finished { lastFinish = finish }
         guard new != agentMood || !isSame || finished else { return }
         let celebrates = finished && isSame && finish.map { Date().timeIntervalSince($0) < Self.happyLength } == true
+        let isBig = celebrates && self.began.map { Date().timeIntervalSince($0) > Self.bigJob } ?? false
         agentMood = new
-        if celebrates || new != .rest || !isSame { setHappy(celebrates) }
+        if celebrates || new != .rest || !isSame { setHappy(celebrates, for: isBig ? Self.joyLength : Self.happyLength) }
+        if new == .rest { self.began = nil }
         stir()
         pose()
+        new == .ask ? planKnock(0) : cancel(.knock)
+        if new == .spent, let spentUntil, spentUntil != .distantFuture { planFill(at: spentUntil) } else { cancel(.fill) }
+        guard isSame else { return }
+        if celebrates {
+            act(.finishes(isBig: isBig))
+        } else if isFilled, old == .spent {
+            act(.isFilled)
+        } else if new == .stuck {
+            act(.fails)
+        } else if old == .away {
+            act(.isBack)
+        }
     }
 
-    private func setHappy(_ on: Bool) {
+    private func setHappy(_ on: Bool, for length: TimeInterval) {
         isHappy = on
         cancel(.calm)
         guard on else { return }
-        plan(.calm, in: Self.happyLength) { cue in
+        plan(.calm, in: length) { cue in
             cue.isHappy = false
             cue.stir()
             cue.pose()
         }
+    }
+
+    /// Whatever it is, he keeps at it for a moment: tools come and go many times a second.
+    private func does(_ new: Doing, isMany many: Bool, atOnce: Bool) {
+        guard new != doing || many != isMany else { return cancel(.does) }
+        func change(_ cue: CuePerchView) {
+            (cue.doing, cue.isMany, cue.doingSince) = (new, many, Date())
+            if !atOnce { cue.pose() }
+        }
+        cancel(.does)
+        let left = Self.doesFor - Date().timeIntervalSince(doingSince)
+        // (More of him come only when it isn't over at once.)
+        guard !atOnce, left > 0 || many && !isMany else { return change(self) }
+        plan(.does, in: many && !isMany ? Self.doesFor : left, change)
+    }
+
+    private func planKnock(_ count: Int) {
+        guard count < Self.knocksAfter.count, isOnStage else { return cancel(.knock) }
+        plan(.knock, in: Self.knocksAfter[count]) { cue in
+            guard cue.agentMood == .ask else { return }
+            // (Not while someone is about to answer.)
+            if cue.pointer.map({ $0.y < cue.ledge?.point.y ?? 0 }) ?? true { cue.act(.knocks) }
+            cue.planKnock(count + 1)
+        }
+    }
+
+    private func planFill(at date: Date) {
+        plan(.fill, in: max(0, date.timeIntervalSinceNow) + 1) { cue in
+            guard cue.agentMood == .spent else { return }
+            cue.isFilled = true
+            cue.agentMood = .rest
+            cue.stir()
+            cue.pose()
+            cue.act(.isFilled)
+        }
+    }
+
+    // MARK: What a person does
+
+    /// He does it where he can be seen.
+    private func act(_ act: CuePlay.Act) {
+        guard ledge != nil, !isDucked, !isAside else { return }
+        figure.play.perform(act)
+    }
+
+    /// A message went off.
+    func sent() {
+        typedMost = 0
+        stir()
+        act(.sees)
+    }
+
+    /// Stop was pressed.
+    func stopped() { act(.stops) }
+
+    /// The person answered what he asked.
+    func answered(yes: Bool) {
+        cancel(.knock)
+        act(yes ? .agrees : .refuses)
+    }
+
+    /// Files were dropped on the pane.
+    func swallowed() {
+        stir()
+        act(.swallows)
     }
 
     // MARK: Where he stands
@@ -133,6 +293,9 @@ final class CuePerchView: CueStageView {
         let old = ledge, isOther = stoodFor != chat && !(old?.isNew == true && new?.isNew == true)
         stoodFor = chat
         ledge = new
+        // (Pulled along the edge he stays there, in this chat.)
+        if isOther || new == nil { figure.play.recall() } else if old?.isNew != new?.isNew { figure.play.goHome() }
+        figure.sides = new?.sides
         guard let new else {
             isAside = false
             cancel(.comeBack)
@@ -196,54 +359,118 @@ final class CuePerchView: CueStageView {
     private func pose() {
         figure.fadeIfReduced()
         let mood = mood
-        guard let ledge, !isDucked, !isAside else { return figure.rise(to: Self.under, feel: .quiet) }
-        let sleeps = isAsleep && mood == .rest && !ledge.isNew
-        figure.rise(to: ledge.isNew ? ledge.up : up)
-        let tilt: CGFloat = switch mood {
-        case .rest: sleeps ? -9 : -6
-        case .work: -1
-        case .ask: 3
-        case .done: -4
-        case .stuck: 6
+        figure.play.mood = switch mood {
+        case .rest, .done: isAsleep ? .sleeps : .rests
+        case .work: .works
+        case .ask: .asks
+        case .stuck, .spent: .isStuck
+        case .away: .isAway
         }
-        figure.show(.init(eyes: mood == .done ? .happy : sleeps ? .shut : .open, tilt: tilt, isStamped: mood == .done,
-                          mark: mood == .ask ? .bang : mood == .stuck ? .question : nil))
+        defer { poseMates() }
+        guard let ledge, !isDucked, !isAside else {
+            figure.loop = nil
+            cancel(.page)
+            figure.rise(to: Self.under, feel: .quiet)
+            return
+        }
+        figure.rise(to: ledge.isNew ? ledge.up : up)
+        var face = face
+        if isOffered, !face.eyes.isLine { face.eyes = .wide }
+        figure.show(face)
+        figure.loop = if mood == .work { switch doing { case .think: .think; case .read: .read; case .write: .write; case .other: nil } } else { nil }
+        planPage()
         planBlink()
         watch()
+        if ledge.isNew, !ledge.isWhole, mood == .rest, !Self.saidHello, figure.canMove {
+            Self.saidHello = true
+            act(.hello)
+        }
+    }
+
+    private var face: CueFace {
+        switch mood {
+        case .rest where isAsleep && ledge?.isNew != true: .init(eyes: .shut, tilt: -11, bend: 0.14)
+        case .rest: .init()
+        case .work: switch doing {
+            case .think: .init(tilt: -5, thinks: true)
+            case .write: .init(tilt: -2, hasWords: true)
+            case .read, .other: .init(tilt: -1)
+            }
+        case .ask: .init(tilt: 3, mark: .bang)
+        case .done: .init(eyes: .happy, tilt: -4, isStamped: true)
+        case .stuck: .init(eyes: .sad, tilt: -3, bend: 0.38, mark: .question)
+        case .spent: .init(eyes: .tired, tilt: -9, bend: 0.12, isDry: true)
+        case .away: .init(eyes: .shut, tilt: -9, isPale: true)
+        }
     }
 
     /// How much of him shows over a box in a chat.
     private var up: CGFloat {
         switch mood {
         case .rest: isAsleep ? 33 : 36
-        case .work: 41
+        // (What he writes is low on his card.)
+        case .work: doing == .write ? 54 : 41
         case .ask: 52
         case .done: 50
         case .stuck: 44
+        case .spent, .away: 33
+        }
+    }
+
+    /// Two more, smaller, to the right of him.
+    private func poseMates() {
+        let k = ledge?.scale ?? 0, x = (ledge?.point.x ?? 0) + figure.play.offset.x
+        let hasRoom = ledge?.sides.map { x + (Self.mateX[1] + 45) * k < $0.upperBound } ?? false
+        let shows = isMany && mood == .work && !isDucked && !isAside && ledge?.isNew == false && hasRoom
+        guard shows || !mates.isEmpty else { return }
+        if mates.isEmpty {
+            mates = Self.mateX.map { _ in
+                let mate = CueFigure(castsShadow: true)
+                mate.view = self
+                mate.cut(at: 3)
+                mate.rise(to: Self.under, feel: nil)
+                mate.layOut()
+                return mate
+            }
+        }
+        for (index, mate) in mates.enumerated() {
+            if shows, let ledge {
+                mate.stand(at: CGPoint(x: x + Self.mateX[index] * k, y: ledge.point.y), scale: Self.mateSize * k, feel: mate.up > 0 ? .quiet : nil)
+            }
+            mate.show(.init(tilt: index == 0 ? 3 : -4))
+            mate.loop = shows ? (index == 0 ? .read : .followPen) : nil
+            mate.rise(to: shows ? 41 * Self.mateSize : Self.under, feel: shows ? .hop : .quiet)
         }
     }
 
     /// Where he looks.
     private func watch() {
         guard let ledge, !isDucked, !isAside else { return }
+        var lean: CGFloat = 0
+        defer { figure.play.lean = lean }
+        // (What he does then has its own look.)
+        guard figure.loop == nil else { return }
+        if isOffered { return figure.look(0.4, 0.8) }
         switch mood {
         case .work:
             if let pen = pen() { return figure.look(at: pen) }
         case .ask:
-            // At the answer under the pointer, else at the question.
+            // At the answer under the pointer, else at the question. He leans to one answer as much as to another: which it is, is
+            // the person's to say.
             guard let pointer, pointer.y > ledge.point.y, figure.canMove else { return figure.look(0.35, 0.9) }
+            lean = min(7, max(-7, (pointer.x - ledge.point.x - figure.play.offset.x) / 30))
             return figure.look(at: pointer)
         case .rest where !isAsleep || ledge.isNew:
             if let caret = caret() { return figure.look(at: caret) }
             if let pointer, isNear(pointer), figure.canMove { return figure.look(at: pointer) }
-        case .rest, .done, .stuck: break
+        case .rest, .done, .stuck, .spent, .away: break
         }
         figure.look(0, 0)
     }
 
     private func isNear(_ point: CGPoint) -> Bool {
         guard let ledge else { return false }
-        return hypot(point.x - ledge.point.x, point.y - ledge.point.y) < (ledge.isNew ? 900 : 190)
+        return hypot(point.x - ledge.point.x - figure.play.offset.x, point.y - ledge.point.y) < (ledge.isNew ? 900 : 190)
     }
 
     // MARK: Out of the way
@@ -259,13 +486,19 @@ final class CuePerchView: CueStageView {
         }
     }
 
+    /// What he takes of the view, with the others while they are there.
+    private var spot: NSRect? {
+        guard let ledge else { return nil }
+        let k = ledge.scale, half = CueArt.size.width / 2 * k + 6, x = ledge.point.x + figure.play.offset.x
+        let right = mates.last.map { $0.up > 0 } == true ? Self.mateX[1] * k : 0
+        return NSRect(x: x - half, y: ledge.point.y - up - 4, width: 2 * half + right, height: up + 4)
+    }
+
     /// Down while the pointer is on him and words are behind him, so that they can be read and selected. At the end of a chat
     /// there are none, and he stays.
     private func makeWay() {
-        guard let ledge, pointer != nil || isAside else { return }
-        let width = CueArt.size.width * ledge.scale + 12
-        let spot = NSRect(x: ledge.point.x - width / 2, y: ledge.point.y - up - 4, width: width, height: up + 4)
-        if let pointer, !ledge.isNew, spot.contains(pointer), hasWords(spot) {
+        guard let spot, pointer != nil || isAside, figure.play.state == .sits else { return }
+        if let pointer, ledge?.isNew == false, spot.contains(pointer), hasWords(spot) {
             cancel(.comeBack)
             guard !isAside else { return }
             isAside = true
@@ -284,27 +517,52 @@ final class CuePerchView: CueStageView {
     /// Something is going on by him: he is awake, for a while.
     func stir() {
         lastStir = Date()
+        hasFidgeted = false
         if isAsleep {
             isAsleep = false
             pose()
         }
-        if later[.sleep] == nil { planSleep(in: Self.sleepsAfter) }
+        if later[.sleep] == nil { planSleep(in: Self.fidgetsAfter) }
     }
 
-    /// Something was typed.
+    /// Something was typed, or the box was emptied.
     func typed() {
+        let length = typedLength(), key = NSApp.currentEvent.flatMap { $0.type == .keyDown ? $0.keyCode : nil }
+        typedMost = max(typedMost, length)
         stir()
         watch()
+        guard length == 0 else { return }
+        // (Deleted, not sent.)
+        if typedMost > 12, key == 51 || key == 117, mood == .rest { act(.wonders) }
+        typedMost = 0
     }
 
     private func planSleep(in wait: TimeInterval) {
         guard agentMood == .rest, isOnStage else { return }
         plan(.sleep, in: wait) { cue in
             guard cue.agentMood == .rest, !cue.isAsleep else { return }
-            let left = Self.sleepsAfter - Date().timeIntervalSince(cue.lastStir)
-            guard left <= 0.1 else { return cue.planSleep(in: left) }
-            cue.isAsleep = true
-            cue.pose()
+            let quiet = Date().timeIntervalSince(cue.lastStir)
+            if quiet >= Self.sleepsAfter - 0.1 {
+                cue.isAsleep = true
+                cue.pose()
+                if cue.ledge?.isNew == false { cue.act(.dozes) }
+            } else if quiet >= Self.fidgetsAfter - 0.1 {
+                if !cue.hasFidgeted, cue.figure.play.isStill { cue.act(.fidgets(.random(in: 0...2))) }
+                cue.hasFidgeted = true
+                cue.planSleep(in: Self.sleepsAfter - quiet)
+            } else {
+                cue.planSleep(in: Self.fidgetsAfter - quiet)
+            }
+        }
+    }
+
+    /// His card is full: he turns it over and goes on.
+    private func planPage() {
+        guard mood == .work, doing == .write, figure.mayLoop else { return cancel(.page) }
+        guard later[.page] == nil else { return }
+        plan(.page, in: Self.pageLength) { cue in
+            cue.act(.turnsPage)
+            cue.planPage()
         }
     }
 
@@ -345,6 +603,30 @@ final class CuePerchView: CueStageView {
     override func updateMotion() {
         super.updateMotion()
         planBlink()
+        planPage()
+    }
+
+    // MARK: Before the edge
+
+    private func setFront(_ isUsed: Bool) {
+        CueFigure.quietly {
+            if isUsed, let superview {
+                frontView.frame = frame
+                superview.addSubview(frontView, positioned: .above, relativeTo: nil)
+                frontView.layer?.addSublayer(figure.front)
+            } else {
+                frontView.removeFromSuperview()
+                figure.canvas.addSublayer(figure.front)
+            }
+            figure.front.frame = bounds
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        guard frontView.superview != nil else { return }
+        frontView.frame = frame
+        CueFigure.quietly { figure.front.frame = bounds }
     }
 
     // MARK: The pointer
@@ -363,12 +645,82 @@ final class CuePerchView: CueStageView {
         makeWay()
         guard figure.canMove else { return }
         if isNear(point) { stir() }
+        if takes(point) { NSCursor.arrow.set() }
+        figure.play.pointer(at: isAside || isDucked ? nil : point, time: event.timestamp)
         watch()
     }
 
     override func mouseExited(with event: NSEvent) {
         pointer = nil
+        figure.play.pointer(at: nil, time: event.timestamp)
         makeWay()
         watch()
+    }
+
+    // MARK: A finger on him
+
+    /// A press here is his: on him, and not on words of the chat behind him.
+    func takes(_ point: CGPoint) -> Bool {
+        guard !isHidden, ledge != nil, !isDucked, !isAside, figure.play.isOn(point) else { return false }
+        return figure.play.isOut || spot.map { !hasWords($0) } ?? false
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        // (The chat scrolls, and has its menu, also where he is.)
+        switch NSApp.currentEvent?.type {
+        case .scrollWheel, .rightMouseDown, .otherMouseDown, .magnify, .smartMagnify, .swipe, .rotate: nil
+        default: takes(convert(point, from: superview)) ? self : nil
+        }
+    }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        pointer = point
+        figure.play.down(at: point)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        pointer = point
+        figure.play.moved(to: point)
+        if figure.play.state == .held { NSCursor.closedHand.set() }
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if figure.play.state == .held { NSCursor.arrow.set() }
+        figure.play.up()
+        poseMates()
+    }
+}
+
+/// Over the pane, for what of Cue is before the edge. Only he himself takes clicks.
+private final class CueFrontView: FlippedView {
+    weak var cue: CuePerchView?
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layerContentsRedrawPolicy = .never
+        setAccessibilityElement(false)
+        setAccessibilityHidden(true)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { cue.flatMap { $0.figure.play.isOut ? $0.hitTest(point) : nil } }
+}
+
+extension NSView {
+    /// Something lands or knocks on it: it gives way a little and comes back.
+    func bump(by points: CGFloat) {
+        guard let plan = ToastMotion.plan(for: self), !plan.reduced else { return }
+        let bump = CueLayers.keys("transform.translation.y", (0...20).map { step in
+            let t = CGFloat(step) / 20
+            return points * sin(.pi * 1.5 * t) * (1 - t) * (1 - t) * 2
+        }, 0.3)
+        bump.isAdditive = true
+        layer?.add(bump, forKey: "bump")
     }
 }

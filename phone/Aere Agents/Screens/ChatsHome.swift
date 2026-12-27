@@ -73,7 +73,7 @@ private struct Greeting: View {
     var body: some View {
         let needs = app.needsSomething
         VStack(spacing: 12) {
-            if !isLow { HomeMac(needs: app.needsCount, isWorking: isWorking, isAway: isAway).scaleEffect(1.12).padding(.vertical, 6).transition(.opacity) }
+            if !isLow { HomeMac(needs: app.needsCount, isWorking: isWorking, isAway: isAway).scaleEffect(1.12).padding(.vertical, 6).zIndex(1).transition(.opacity) }
             Button { app.show(.needs) } label: {
                 Text(title).font(.display).fontDesign(.serif).multilineTextAlignment(.center).contentTransition(.opacity).frame(minHeight: 44).contentShape(.rect)
             }
@@ -89,35 +89,47 @@ private struct Greeting: View {
     }
 }
 
-/// The phone, the Mac, and Cue behind it: up while something needs the person, and its eyes are on it. Loops run along the cord only while an agent works.
+/// The phone, the Mac, and Cue behind it (`HomeCue`): up while something needs the person. Loops run along the cord only while an agent works.
 struct HomeMac: View {
     let needs: Int
     let isWorking: Bool
     let isAway: Bool
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
+    /// How far Cue pushes the Mac down.
+    @State private var push: CGFloat = 0
+
     private static let size = CGSize(width: 132, height: 118)
 
     var body: some View {
         let pen = StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round)
         ZStack {
-            CueMark(look: needs > 0 ? CGSize(width: -0.7, height: 0.8) : CGSize(width: 0, height: 0.3), isShut: isAway, blinks: true)
-                .scaleEffect(0.058).position(x: 85, y: needs > 0 ? 39 : 57)
-            RoundedRectangle(cornerRadius: 7, style: .continuous).fill(isAway ? Color.line : .pictureBlue).stroke(Color.ink, style: pen).frame(width: 82, height: 54).position(x: 83, y: 69)
-            Path { path in
-                path.addLines([CGPoint(x: 75, y: 96), CGPoint(x: 73, y: 107), CGPoint(x: 93, y: 107), CGPoint(x: 91, y: 96)])
-                path.move(to: CGPoint(x: 65, y: 108))
-                path.addLine(to: CGPoint(x: 101, y: 108))
+            HomeCueView(view: HomeCue.shared.back)
+            Group {
+                RoundedRectangle(cornerRadius: 7, style: .continuous).fill(isAway ? Color.line : .pictureBlue).stroke(Color.ink, style: pen).frame(width: 82, height: 54).position(x: 83, y: 69 + push)
+                Path { path in
+                    path.addLines([CGPoint(x: 75, y: 96), CGPoint(x: 73, y: 107), CGPoint(x: 93, y: 107), CGPoint(x: 91, y: 96)])
+                    path.move(to: CGPoint(x: 65, y: 108))
+                    path.addLine(to: CGPoint(x: 101, y: 108))
+                }
+                .fill(Color.card).stroke(Color.ink, style: pen)
+                TimelineView(.animation(minimumInterval: 1 / 30, paused: !isWorking || isCalm)) { time in
+                    Cord(curl: isAway ? 0 : isWorking ? 1 : 0.22, run: (time.date.timeIntervalSinceReferenceDate / 1.6).truncatingRemainder(dividingBy: 1))
+                        .stroke(Color.signal.opacity(isAway ? 0.35 : 1), style: .init(lineWidth: 3.2, lineCap: .round))
+                }
+                RoundedRectangle(cornerRadius: 5.5, style: .continuous).fill(Color.pictureCoral).stroke(Color.ink, lineWidth: 3.6).frame(width: 21, height: 37).position(x: 14.5, y: 92.5)
             }
-            .fill(Color.card).stroke(Color.ink, style: pen)
-            TimelineView(.animation(minimumInterval: 1 / 30, paused: !isWorking || isCalm)) { time in
-                Cord(curl: isAway ? 0 : isWorking ? 1 : 0.22, run: (time.date.timeIntervalSinceReferenceDate / 1.6).truncatingRemainder(dividingBy: 1))
-                    .stroke(Color.signal.opacity(isAway ? 0.35 : 1), style: .init(lineWidth: 3.2, lineCap: .round))
-            }
-            RoundedRectangle(cornerRadius: 5.5, style: .continuous).fill(Color.pictureCoral).stroke(Color.ink, lineWidth: 3.6).frame(width: 21, height: 37).position(x: 14.5, y: 92.5)
+            .allowsHitTesting(false)
+            HomeCueView(view: HomeCue.shared.front).allowsHitTesting(false)
         }
         .frame(width: Self.size.width, height: Self.size.height)
-        .animation(isCalm ? .fade : Feel.panel.animation, value: needs > 0)
+        .onChange(of: HomeCue.News(needs: needs, isWorking: isWorking, isAway: isAway), initial: true) { HomeCue.shared.show($1) }
+        .task {
+            HomeCue.shared.onBump = { points in
+                withAnimation(.easeOut(duration: 0.06)) { push = points / 2 } completion: { withAnimation(Feel.panel.animation) { push = 0 } }
+            }
+            await HomeCue.shared.live()
+        }
         .animation(isCalm ? .fade : Feel.soft.animation, value: isWorking)
         .animation(.fade, value: isAway)
         .environment(\.layoutDirection, .leftToRight)
