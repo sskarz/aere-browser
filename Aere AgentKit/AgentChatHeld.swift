@@ -22,8 +22,8 @@ nonisolated public struct AgentChatHeld: Sendable, Equatable {
     private var action: String
 
     /// The message that follows a yes. In Aere's words only: Codex's reviewer goes by what the person says, so nothing of the
-    /// agent's stands in it. What is allowed says the review itself.
-    public static let goAhead = "I allow what was held back, this once. Go ahead."
+    /// agent's stands in it, and it is no leave for anything that the review before it doesn't name.
+    public static let goAhead = "Go ahead with what you were just told I allow, this once. Nothing else that was refused is allowed."
 
     public func isSame(as other: AgentChatHeld) -> Bool {
         func shown(_ held: AgentChatHeld) -> AgentChatToolCall { held.request.toolCall }
@@ -34,6 +34,8 @@ nonisolated public struct AgentChatHeld: Sendable, Equatable {
         .init(id: "decline", name: "Don't allow", kind: "reject_once"),
         .init(id: "accept", name: "Allow once", kind: "allow_once"),
     ]
+    /// Codex's word for a yes names the files of a change, not what changes, and of a tool only its name.
+    private static let wider = ["applyPatch": "Allow these files once", "mcpToolCall": "Allow this tool once"]
 
     /// `steps`: the chat's steps by id. Nil: nothing was refused, or it can't be read (nothing half read is offered).
     init?(codexReview params: [String: Any], steps: [String: AgentChatToolCall]) {
@@ -52,17 +54,21 @@ nonisolated public struct AgentChatHeld: Sendable, Equatable {
             call.title = AgentChatText.line(command)
             call.take(input: ["command": command, "cwd": text("cwd") ?? ""])
         case "execve":
-            guard let program = text("program") else { return nil }
-            let words = action["argv"] as? [String] ?? []
-            // (The first word is the name it was called by, which can be another one.)
-            let command = ([program] + words.dropFirst()).map(Self.quoted).joined(separator: " ")
+            guard let program = text("program"), let words = action["argv"] as? [String], let called = words.first else { return nil }
+            // Some programs do what the name they are called by says.
+            func file(_ path: String) -> Substring? { path.split(separator: "/").last }
+            let name = file(called) == file(program) ? [] : ["exec", "-a", called]
+            let command = (name + [program] + words.dropFirst()).map(Self.quoted).joined(separator: " ")
             call.title = AgentChatText.line(command)
             call.take(input: ["command": command, "cwd": text("cwd") ?? ""])
         case "writeStdin":
             guard let typed = text("stdin") else { return nil }
             call.kind = "other"
             call.title = AgentChatText.line("Type into a running command: " + typed)
-            call.take(input: ["text": typed])
+            // (What runs is in its step.)
+            let running = step.flatMap { steps[$0] }.flatMap(Self.command)
+            call.take(input: ["text": typed, "into": running.map(Self.unwrapped) ?? "", "cwd": text("cwd") ?? ""])
+            if running == nil { call.isInputCut = true }
         case "applyPatch":
             let files = action["files"] as? [String] ?? []
             guard !files.isEmpty else { return nil }
@@ -99,7 +105,8 @@ nonisolated public struct AgentChatHeld: Sendable, Equatable {
               let approval = try? JSONSerialization.data(withJSONObject: ["threadId": thread, "event": event]) else { return nil }
         self.approval = approval
         // What nobody could read whole can't be allowed.
-        let options = Self.options.filter { $0.id == "decline" || !(call.isInputCut || call.areChangesCut) }
+        var options = Self.options.filter { $0.id == "decline" || !(call.isInputCut || call.areChangesCut) }
+        if options.count > 1, let wider = Self.wider[type] { options[1].name = wider }
         request = AgentChatPermissionRequest(id: "held-" + id, toolCall: call, options: options)
         request.isHeld = true
     }
@@ -127,6 +134,12 @@ nonisolated public struct AgentChatHeld: Sendable, Equatable {
         }
         event["action"] = spelled
         return event
+    }
+
+    /// What a step of the chat runs, if all of it was kept.
+    private static func command(of step: AgentChatToolCall) -> String? {
+        let input = (try? JSONSerialization.jsonObject(with: Data((step.input ?? step.detail ?? "").utf8))) as? [String: Any]
+        return input?["command"] as? String
     }
 
     private static func fileAddress(_ path: String) -> String? {

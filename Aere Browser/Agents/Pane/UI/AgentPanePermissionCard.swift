@@ -463,7 +463,11 @@ enum AgentPanePermissionText {
             return command + "  (in \((folder as NSString).abbreviatingWithTildeInPath))"
         }
         if call.kind == "edit", call.paths.count > 1 { return "Change \(call.paths.count) files: " + call.paths.joined(separator: ", ") }
-        if let text = input["text"] as? String { return "Type into a running command: " + text }
+        if let text = input["text"] as? String {
+            guard let running = input["into"] as? String, !running.isEmpty else { return "Type into a running command: " + text }
+            let folder = input["cwd"] as? String ?? ""
+            return "Type into " + running + (folder.isEmpty || folder == cwd ? "" : "  (in \((folder as NSString).abbreviatingWithTildeInPath))") + ": " + text
+        }
         return input.isEmpty ? call.title : call.title + "  " + readable(input, limit: AgentChatToolCall.maxInputCharacters)
     }
 

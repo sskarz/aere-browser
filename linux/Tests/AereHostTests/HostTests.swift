@@ -254,11 +254,13 @@ final class HostTests: XCTestCase {
         known.take(input: ["to": "Ann"])
         var changed = AgentChatToolCall(id: "changed", title: "", kind: "edit", status: .inProgress)
         changed.diffs = [AgentChatDiff(path: "/etc/hosts", oldText: "a", newText: "b")]
+        var running = AgentChatToolCall(id: "running", title: "", kind: "execute", status: .inProgress)
+        running.take(input: ["command": "/bin/zsh -lc 'python3'", "cwd": "/repo"])
         func held(_ action: [String: Any], step: String? = "i1", review id: String = "r1") -> AgentChatHeld? {
             var said: [String: Any] = ["threadId": "t", "turnId": "u", "reviewId": id, "startedAtMs": 1, "completedAtMs": 2, "decisionSource": "agent", "action": action,
                                        "review": ["status": "denied", "riskLevel": "high", "userAuthorization": "low", "rationale": "Why not."]]
             said["targetItemId"] = step
-            return AgentChatHeld(codexReview: said, steps: ["known": known, "changed": changed])
+            return AgentChatHeld(codexReview: said, steps: ["known": known, "changed": changed, "running": running])
         }
         func back(_ held: AgentChatHeld?) throws -> [String: Any] {
             let all = try JSONSerialization.jsonObject(with: XCTUnwrap(held).approval) as? [String: Any]
@@ -270,9 +272,11 @@ final class HostTests: XCTestCase {
         let patch: [String: Any] = ["type": "applyPatch", "cwd": "/repo", "files": ["/etc/hosts"]]
         let more: [String: Any] = ["type": "requestPermissions", "reason": NSNull(), "permissions": ["network": ["enabled": true], "fileSystem": files]]
         let program: [String: Any] = ["type": "execve", "source": "shell", "program": "/bin/rm", "argv": ["rm", "a b"], "cwd": "/repo"]
-        for (action, step, title, allows) in [(typed, "i1", "Type into a running command: yes", true), (network, "i1", "Connect to a.example:443", true), (tool, "known", "Mail.send", true),
+        let renamed: [String: Any] = ["type": "execve", "source": "shell", "program": "/bin/busybox", "argv": ["rm", "-rf", "x"], "cwd": "/repo"]
+        for (action, step, title, allows) in [(typed, "running", "Type into a running command: yes", true), (typed, "i1", "Type into a running command: yes", false), (network, "i1", "Connect to a.example:443", true), (tool, "known", "Mail.send", true),
                                               (tool, "i1", "Mail.send", false), (patch, "changed", "Change /etc/hosts", true), (patch, "i1", "Change /etc/hosts", false),
-                                              (more, "i1", "More access", true), (program, "i1", "/bin/rm 'a b'", true)] as [([String: Any], String, String, Bool)] {
+                                              (more, "i1", "More access", true), (program, "i1", "/bin/rm 'a b'", true),
+                                              (renamed, "i1", "exec -a rm /bin/busybox -rf x", true)] as [([String: Any], String, String, Bool)] {
             let one = try XCTUnwrap(held(action, step: step), title)
             XCTAssertEqual(one.request.toolCall.title.trimmingCharacters(in: .whitespaces), title)
             XCTAssertEqual(one.request.options.contains { $0.id == "accept" }, allows, "\(title): only what is shown whole can be allowed")
@@ -280,6 +284,12 @@ final class HostTests: XCTestCase {
                 try one.approval.write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(action["type"]!)-\(step).json"))
             }
         }
+        // The button says what Codex takes a yes for: the files or the tool, not what would change or be sent.
+        for (action, step, name) in [(patch, "changed", "Allow these files once"), (tool, "known", "Allow this tool once"), (program, "i1", "Allow once")] {
+            XCTAssertEqual(try XCTUnwrap(held(action, step: step)).request.options.last?.name, name)
+        }
+        XCTAssertNil(held(["type": "execve", "source": "shell", "program": "/bin/rm", "cwd": "/repo"]), "called by no name")
+        XCTAssertTrue(try XCTUnwrap(held(typed, step: "running")?.request.toolCall.input).contains(#""into":"python3""#))
         XCTAssertEqual(try back(held(typed))["cwd"] as? String, "file:///my%20work/%C3%A9")
         XCTAssertEqual(try back(held(network))["protocol"] as? String, "socks5_tcp")
         let wanted = try XCTUnwrap((back(held(more))["permissions"] as? [String: Any])?["file_system"] as? [String: Any])
