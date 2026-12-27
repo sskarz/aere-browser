@@ -45,7 +45,7 @@ nonisolated public enum RemoteDeviceKind: String, Codable, Equatable, Sendable {
     case mac, phone
 
     /// What a device calls itself. One this Aere doesn't know may do as little as a phone.
-    init(said: String?) { self = said == nil || said == RemoteDeviceKind.mac.rawValue ? .mac : .phone }
+    public init(said: String?) { self = said == nil || said == RemoteDeviceKind.mac.rawValue ? .mac : .phone }
 }
 
 nonisolated public enum RemoteRefusal: String, Codable, Equatable, Sendable {

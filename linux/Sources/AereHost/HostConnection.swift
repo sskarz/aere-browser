@@ -54,12 +54,15 @@ final class HostConnection {
         guard !isWaiting, let greeting = RemoteWire.read(RemoteGreeting.self, from: line) else { return }
         guard let step = handshake?.receive(greeting) else { return }
         // Before the answer goes out. One that is refused anyway doesn't count.
-        if case .hello(_, _, let id, _, _, _) = greeting, case .send = step, !center.devices.mayTry(id, on: self) { return refuse(.tryLater) }
+        if case .hello(_, _, let id, _, _, let kind) = greeting, case .send = step {
+            // A phone may do less (`RemotePhoneLimits`), and nothing here holds it to that yet.
+            guard RemoteDeviceKind(said: kind) == .mac else { return refuse(.hostIsOlder) }
+            guard center.devices.mayTry(id, on: self) else { return refuse(.tryLater) }
+        }
         switch step {
         case .send(let greeting): sendLine(RemoteWire.line(greeting))
         case .refuse(let why): refuse(why)
         case .proved(let device, let name, let kind, let code):
-            // A phone may do less (`RemotePhoneLimits`), and nothing here holds it to that yet.
             guard kind == .mac else { return refuse(.hostIsOlder) }
             center.devices.proved(self, device: device, name: name, code: code)
         }

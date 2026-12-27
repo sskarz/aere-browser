@@ -140,7 +140,14 @@ final class HostDevices {
         let before = list
         list.removeAll { $0.id == device }
         list.append(HostDevice(id: device, name: RemoteNames.cleaned(name), allowedAt: Date(), voucher: identity.voucher(for: device)))
-        if save() { return nil }
+        if save() {
+            // It may be waiting at its number: that question is answered.
+            if let asking, asking.device == device {
+                self.asking = nil
+                asking.connection?.refuse(.tryLater)
+            }
+            return nil
+        }
         list = before
         return .init("It couldn't be written down on this machine. Is its disk full?")
     }

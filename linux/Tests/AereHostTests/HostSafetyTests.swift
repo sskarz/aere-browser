@@ -178,6 +178,35 @@ final class HostSafetyTests: XCTestCase {
         XCTFail("nobody can be asked about any more")
     }
 
+    /// Whoever is refused in any case doesn't keep the next one out either.
+    func testMacsThatAreRefusedAnywayDontCount() throws {
+        machine = try Machine()
+        for _ in 0..<6 {
+            let phone = try Mac(machine), old = try Mac(machine)
+            XCTAssertEqual(phone.greet(kind: .phone), .refused(.hostIsOlder))
+            XCTAssertEqual(old.greet(change: { if case .hello(_, _, let id, let name, let sealed, let kind) = $0 {
+                .hello(version: 0, oldest: 0, device: id, name: name, sealed: sealed, kind: kind) } else { $0 } }), .refused(.deviceIsOlder))
+            phone.close()
+            old.close()
+        }
+        let next = try Mac(machine)
+        macs.append(next)
+        guard case .showCode = next.greet() else { return XCTFail("nobody can be asked about any more") }
+    }
+
+    /// `aere devices add` for a Mac that waits at its number: the question goes, and the next one can be asked about.
+    func testAMacThatIsAddedIsNotAskedAboutAnyMore() throws {
+        machine = try Machine()
+        let identity = RemoteIdentity(), waiting = try Mac(machine, identity: identity)
+        macs.append(waiting)
+        guard case .showCode = waiting.greet() else { return XCTFail("it came in") }
+        XCTAssertEqual(machine.run(["devices", "add", identity.id, "Studio"]).status, 0)
+        let next = try Mac(machine), known = try Mac(machine, identity: identity)
+        macs += [next, known]
+        guard case .showCode = next.greet() else { return XCTFail("the old question is still open") }
+        guard case .welcome = known.greet() else { return XCTFail("it was added") }
+    }
+
     func testStopSaysGoodbyeAndLasts() throws {
         machine = try Machine()
         let identity = RemoteIdentity()
