@@ -73,6 +73,12 @@ struct WritingPage<Content: View>: View {
     /// By a finger, or it still runs on.
     @State private var isMoving = false
 
+    /// How far it is below its end, or below its start where all of it fits.
+    nonisolated private static func past(_ page: ScrollGeometry) -> CGFloat {
+        let top = page.contentOffset.y + page.contentInsets.top
+        return min(top, top + page.containerSize.height - page.contentSize.height)
+    }
+
     var body: some View {
         ScrollViewReader { page in
             ScrollView { content.putsKeyboardAway().id(WritingPlace.top) }
@@ -82,8 +88,12 @@ struct WritingPage<Content: View>: View {
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
                 .onChange(of: toTop) { withAnimation { page.scrollTo(WritingPlace.top, anchor: .top) } }
                 // The card grows as the keyboard goes, and iOS left the page where it was: past its end, with the question cut off at the top.
-                .onScrollPhaseChange { _, now in isMoving = now.isScrolling }
-                .onScrollGeometryChange(for: CGFloat.self) { min($0.contentOffset.y + $0.contentInsets.top, $0.contentOffset.y + $0.contentInsets.top + $0.containerSize.height - $0.contentSize.height) } action: { _, past in
+                // (Under a finger once that is up.)
+                .onScrollPhaseChange { _, now, at in
+                    isMoving = now.isScrolling
+                    if !isMoving, Self.past(at.geometry) > 1 { page.scrollTo(WritingPlace.top, anchor: .bottom) }
+                }
+                .onScrollGeometryChange(for: CGFloat.self) { Self.past($0) } action: { _, past in
                     if past > 1, !isMoving { page.scrollTo(WritingPlace.top, anchor: .bottom) }
                 }
         }

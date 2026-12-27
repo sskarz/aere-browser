@@ -484,7 +484,8 @@ struct FingerPan: UIGestureRecognizerRepresentable {
             guard let pan = recognizer as? UIPanGestureRecognizer else { return true }
             // (The way so far. The speed is that of the last few points only, and 0 under a slow finger.)
             let way = pan.translation(in: pan.view?.window), speed = pan.velocity(in: pan.view?.window)
-            let by = way == .zero ? speed : way
+            // (Not `== .zero`: on an open iPhone Duo it is off by a hair, either way.)
+            let by = hypot(way.x, way.y) < 1 ? speed : way
             self.way = abs(by.x) > abs(by.y) ? .sideways : .upright
             if self.way == .sideways, slides(under: pan) { return false }
             return begins(self.way, self.way == .sideways ? by.x : by.y)
