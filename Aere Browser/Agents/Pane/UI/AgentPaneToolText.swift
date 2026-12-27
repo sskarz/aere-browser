@@ -29,6 +29,14 @@ enum AgentPaneToolText {
         var verb: Verb?
         var rest: String
 
+        func text(for call: AgentChatToolCall) -> String {
+            guard call.waitsForPermission || call.wasRefused else { return text(for: call.status) }
+            guard let verb else { return AgentPaneToolText.asked(text(for: call.status), call) }
+            // (Permissions) It runs only once the person says yes, and after a no it never did.
+            let start = (call.wasRefused ? "Didn't " : "Waiting to ") + verb.base.lowercased()
+            return AgentPaneToolText.capitalized(rest.isEmpty ? start : start + " " + rest)
+        }
+
         func text(for status: AgentChatToolStatus) -> String {
             guard let verb else { return AgentPaneToolText.capitalized(rest) }
             let word: String
@@ -42,6 +50,12 @@ enum AgentPaneToolText {
             let line = tail.isEmpty ? word : word + " " + tail
             return AgentPaneToolText.capitalized(line)
         }
+    }
+
+    /// (Permissions) A step whose words have no verb to put in another form. (Whether a plan was approved is the answer's business.)
+    static func asked(_ words: String, _ call: AgentChatToolCall) -> String {
+        guard call.plan == nil else { return words }
+        return call.waitsForPermission ? "Waiting for you: \(words)" : call.wasRefused ? "Didn't run: \(words)" : words
     }
 
     /// `rest` with each known verb that starts a later part of a list (after ", ", "and ", "then ") put in the tense.
@@ -111,7 +125,7 @@ enum AgentPaneToolText {
 
     /// The step as a sentence in its tense.
     static func line(for call: AgentChatToolCall) -> String {
-        AgentAttentionCaption.singleLine(phrase(for: call).text(for: call.status), limit: 160)
+        AgentAttentionCaption.singleLine(phrase(for: call).text(for: call), limit: 160)
     }
 
     /// The call as the agent sent it, when the sentence hides it (a command, an unusual title); nil when the sentence

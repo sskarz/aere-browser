@@ -71,6 +71,10 @@ extension AgentPaneUnitTests {
         XCTAssertNil(AgentPanePermissionDefault.reopened("bypassPermissions", in: claude))
         XCTAssertNil(AgentPanePermissionDefault.reopened("bypassPermissions", in: option(["default", "plan", "auto", "bypassPermissions"], now: "bypassPermissions")),
                      "also when the agent went back to it by itself")
+        let copilot = option(["agent", "plan", "autopilot"], now: "agent")
+        XCTAssertNil(AgentPanePermissionDefault.auto.match(copilot), "autopilot asks nothing: the agent's own default stays")
+        XCTAssertNil(AgentPanePermissionDefault.reopened("autopilot", in: copilot))
+        XCTAssertEqual(AgentPanePermissionDefault.reopened("plan", in: copilot), "plan")
         XCTAssertNil(AgentPanePermissionDefault.reopened("gone", in: claude))
         XCTAssertNil(AgentPanePermissionDefault.reopened(nil, in: claude), "never seen, and the agent says it isn't planning")
         XCTAssertEqual(AgentPanePermissionDefault.reopened(nil, in: option(["default", "plan"], now: "plan")), "plan", "the agent says so")

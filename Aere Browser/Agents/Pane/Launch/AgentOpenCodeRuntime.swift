@@ -51,7 +51,7 @@ nonisolated enum AgentOpenCodeRuntime {
         [home + "/.opencode/bin"]
     }
 
-    enum Failure: LocalizedError, Equatable {
+    enum Failure: AgentRuntimeFailure, LocalizedError, Equatable {
         case downloadFailed(String)
         case checksumMismatch
         case unpackFailed(String)
@@ -106,60 +106,27 @@ nonisolated enum AgentOpenCodeRuntime {
 
     /// Downloads, verifies and unpacks the pinned build into `folder`. Returns the program's path.
     static func install(progress: @escaping @Sendable (String) -> Void = { _ in }) async throws -> String {
-        let manager = FileManager.default
-        let folder = folder
-        do {
-            try manager.createDirectory(at: folder, withIntermediateDirectories: true)
-        } catch {
-            throw Failure.unpackFailed("its folder couldn't be made")
-        }
-        let staging = folder.appendingPathComponent(".staging-\(UUID().uuidString.lowercased())", isDirectory: true)
-        try? manager.createDirectory(at: staging, withIntermediateDirectories: true)
-        defer { try? manager.removeItem(at: staging) }
-
-        let source = source
-        let archive = staging.appendingPathComponent("opencode.zip")
         progress("Downloading OpenCode…")
-        do {
-            try await AgentNodeRuntime.download(source.url, to: archive, label: "OpenCode", progress: progress)
-        } catch AgentNodeRuntime.Failure.downloadFailed(let why) {
-            throw Failure.downloadFailed(why)
-        }
-
-        progress("Checking the OpenCode download…")
-        guard let digest = AgentNodeRuntime.sha256Hex(of: archive), !source.sha256.isEmpty,
-              digest.caseInsensitiveCompare(source.sha256) == .orderedSame else {
-            try? manager.removeItem(at: archive)
-            log.error("opencode checksum mismatch")
-            throw Failure.checksumMismatch
-        }
-
-        progress("Unpacking OpenCode…")
-        let unpacked = staging.appendingPathComponent("unpacked", isDirectory: true)
-        try? manager.createDirectory(at: unpacked, withIntermediateDirectories: true)
-        let env = ["HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin", "LANG": "en_US.UTF-8"]
-        // ditto (not unzip): keeps the program's mode and refuses entries that would land outside `unpacked`.
-        let unzip = await AgentDetector.run("/usr/bin/ditto", ["-x", "-k", archive.path, unpacked.path],
-                                            environment: env, timeout: 180, keepsTail: true, includeErrors: true)
-        guard unzip.status == 0 else {
-            throw Failure.unpackFailed(unzip.timedOut ? "it took too long" : AgentAdapterInstaller.summarize(unzip.output))
-        }
-        let program = unpacked.appendingPathComponent(programName)
-        var isDirectory: ObjCBool = false
-        guard manager.fileExists(atPath: program.path, isDirectory: &isDirectory), !isDirectory.boolValue,
-              (try? manager.destinationOfSymbolicLink(atPath: program.path)) == nil else {
-            throw Failure.unpackFailed("the program wasn't in the archive")
-        }
-        // Set the executable bit on the verified file in case an archive ever comes without it (rwxr-xr-x, as released).
-        guard (try? manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)) != nil,
-              manager.isExecutableFile(atPath: program.path) else {
-            throw Failure.unpackFailed("the program couldn't be made runnable")
-        }
-        let final = programURL
-        // rename(2) replaces a copy already there in one step (staging is in the same folder), so a failed move leaves
-        // the old copy working instead of none.
-        guard rename(program.path, final.path) == 0 else {
-            throw Failure.unpackFailed("it couldn't be moved into place")
+        try await AgentNodeRuntime.fetch("OpenCode", from: source, into: folder, archive: "opencode.zip", failure: Failure.self,
+                                         progress: progress) { unpacked in
+            let manager = FileManager.default
+            let program = unpacked.appendingPathComponent(programName)
+            var isDirectory: ObjCBool = false
+            guard manager.fileExists(atPath: program.path, isDirectory: &isDirectory), !isDirectory.boolValue,
+                  (try? manager.destinationOfSymbolicLink(atPath: program.path)) == nil else {
+                throw Failure.unpackFailed("the program wasn't in the archive")
+            }
+            // Set the executable bit on the verified file in case an archive ever comes without it (rwxr-xr-x, as released).
+            guard (try? manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)) != nil,
+                  manager.isExecutableFile(atPath: program.path) else {
+                throw Failure.unpackFailed("the program couldn't be made runnable")
+            }
+            let final = programURL
+            // rename(2) replaces a copy already there in one step (staging is in the same folder), so a failed move leaves
+            // the old copy working instead of none.
+            guard rename(program.path, final.path) == 0 else {
+                throw Failure.unpackFailed("it couldn't be moved into place")
+            }
         }
         log.notice("opencode \(version, privacy: .public) installed")
         guard let path = installedProgram() else { throw Failure.unpackFailed("it isn't runnable") }

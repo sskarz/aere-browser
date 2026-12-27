@@ -35,6 +35,7 @@ nonisolated extension ManagedItems {
         .init(source: .row("AgentPaneAnswersRow"), reason: "A part of a chat’s transcript. It goes with the chat."),
         .init(source: .row("ProjectNoteLineRow"), reason: "A part of a chat’s transcript. It goes with the chat."),
         .init(source: .row("AgentPaneRelayRow"), reason: "A part of a chat’s transcript. It goes with the chat."),
+        .init(source: .row("AgentPaneWaitingRow"), reason: "A part of a chat’s transcript. It goes with the chat."),
         .init(source: .row("AgentPickUpRow"), reason: "A part of a chat’s transcript. It goes with the chat."),
         .init(source: .row("AgentPaneMenuRow"), reason: "A choice in one of the agent pane’s own menus."),
         .init(source: .row("AgentPaneQueue.Row"), reason: "A message written while the agent works, waiting above the box. Its row has Edit (back into the box) and ×; it leaves once the agent reads it."),

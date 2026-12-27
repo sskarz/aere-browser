@@ -336,7 +336,7 @@ public enum PhoneWork: Equatable, Sendable {
         guard let last else { return "thinking" }
         if last.kind == "agent" { return "writing" }
         if case .artifact(let artifact)? = RemoteCard(last)?.kind, artifact.state == "making" { return "making an artifact" }
-        guard let tool = last.activity?.tools.last(where: { $0.status == "inProgress" || $0.status == "pending" }) else { return "thinking" }
+        guard let tool = last.activity?.tools.last(where: \.runs) else { return PhoneText.waitsForPermission(last) ? "waiting for you" : "thinking" }
         // (Its own name for it is "mcp__aere__read" or "aere.read": the page, the project, an artifact.)
         if tool.title.hasPrefix("aere.") || tool.title.contains("mcp__aere") { return "using Aere" }
         return switch tool.kind {

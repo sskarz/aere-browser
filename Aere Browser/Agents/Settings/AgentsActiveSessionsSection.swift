@@ -260,14 +260,7 @@ final class AgentsActiveSessionsSection: AgentsSectionView {
 
     // MARK: Layout
 
-    override func height(forWidth width: CGFloat) -> CGFloat { plan(width: width, apply: false) }
-
-    override func layout() {
-        super.layout()
-        _ = plan(width: bounds.width, apply: true)
-    }
-
-    private func plan(width: CGFloat, apply: Bool) -> CGFloat {
+    override func plan(width: CGFloat, apply: Bool) -> CGFloat {
         var y: CGFloat = 0
         y += headerBlock(width: width, apply: apply)
         if !emptyLabel.isHidden {

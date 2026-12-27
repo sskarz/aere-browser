@@ -67,7 +67,6 @@ final class FakeDirectMac {
         var onEnd: (() -> Void)?
         weak var other: Wire?
         private var isOver = false
-        private var keeps: Wire?
         func send(_ data: Data) { let other = other; DispatchQueue.main.async { MainActor.assumeIsolated { other?.onData?(data) } } }
         func close() {
             guard !isOver else { return }

@@ -10,28 +10,27 @@
 import AppKit
 import Foundation
 
-final class StoreIssueCard: OverlayCardView {
+/// A card with a title, a message and one OK button.
+class OneButtonCard: OverlayCardView {
     let messageLabel: NSTextField
     private(set) var okButton: ScribbleNSButton!
     var onDone: (() -> Void)?
+    private let width: CGFloat
 
-    init(issue: AereStore.OpenIssue) {
-        messageLabel = ScribbleLabels.body(issue.message, size: 13, swatch: .ink)
-        super.init(identifier: "aere.storeIssueCard", title: issue.title)
+    init(identifier: String, title: String, message: String, messageID: String, okID: String, width: CGFloat) {
+        messageLabel = ScribbleLabels.body(message, size: 13, swatch: .ink)
+        self.width = width
+        super.init(identifier: identifier, title: title)
         messageLabel.lineBreakMode = .byWordWrapping
         messageLabel.maximumNumberOfLines = 0
-        messageLabel.identifier = NSUserInterfaceItemIdentifier("aere.storeIssueMessage")
-        messageLabel.setAccessibilityIdentifier("aere.storeIssueMessage")
-        okButton = .make("OK", identifier: "aere.storeIssueOKButton", style: .primary, target: self,
-                         action: #selector(okClicked))
+        ScribbleLabels.identify(messageLabel, messageID)
+        okButton = .make("OK", identifier: okID, style: .primary, target: self, action: #selector(okClicked))
         [messageLabel, okButton].forEach(addSubview)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     @objc private func okClicked() { onDone?() }
-
-    private let width: CGFloat = 400
 
     override func preferredSize(maxWidth: CGFloat) -> NSSize {
         let cardWidth = min(width, maxWidth)
@@ -50,4 +49,13 @@ final class StoreIssueCard: OverlayCardView {
         let ok = okButton.intrinsicContentSize
         okButton.frame = NSRect(x: rect.maxX - ok.width, y: rect.minY + height + 16, width: ok.width, height: ok.height)
     }
+}
+
+final class StoreIssueCard: OneButtonCard {
+    init(issue: AereStore.OpenIssue) {
+        super.init(identifier: "aere.storeIssueCard", title: issue.title, message: issue.message,
+                   messageID: "aere.storeIssueMessage", okID: "aere.storeIssueOKButton", width: 400)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 }

@@ -214,10 +214,10 @@ final class HostAgents {
     }
 
     /// The mode in which an agent works on its own and asks when something is risky, as new chats on the Mac start. Nil: the agent
-    /// lists none, and keeps its own default.
+    /// lists none, and keeps its own default. Copilot's "autopilot" asks nothing, so it isn't one.
     static func autoMode(in option: AgentChatConfigOption) -> String? {
         func edits(_ text: String) -> Bool { text.contains("accept") || text.contains("edit") }
-        return (option.choices.first { words($0).contains("auto") && !edits(words($0)) } ?? option.choices.first { edits(words($0)) && !words($0).contains("plan") })?.value
+        return (option.choices.first { words($0).contains("auto") && !words($0).contains("autopilot") && !edits(words($0)) } ?? option.choices.first { edits(words($0)) && !words($0).contains("plan") })?.value
     }
 
     /// The mode in which it only plans.

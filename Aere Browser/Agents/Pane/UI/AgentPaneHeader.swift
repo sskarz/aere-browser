@@ -10,45 +10,13 @@
 import AppKit
 
 /// A short line being written by a red pen: a name is on its way (the header, the sidebar's row).
-final class AgentNamingPen: FlippedView {
+final class AgentNamingPen: InkFeedView {
     static let size = NSSize(width: 74, height: 20)
-    private let mark = InkFeedLayer()
-    /// (Tests.)
-    var isAnimating: Bool { mark.isAnimating }
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        wantsLayer = true
-        layer?.addSublayer(mark)
-        setAccessibilityElement(false)
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-    override var isHidden: Bool { didSet { updateAnimation() } }
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        updateAnimation()
-    }
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        needsLayout = true
-    }
 
     override func layout() {
         super.layout()
-        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        mark.frame = bounds
-        mark.configure(geometry: .init(penX: bounds.width - 5, midY: bounds.midY, amplitude: 3.4, wavelength: 17, lineWidth: 1.7, fadeLeft: 22),
-                       ink: AereTheme.Swatch.inkSecondary.cgColor(dark: dark), penColor: AereTheme.Swatch.accent.cgColor(dark: dark))
-        updateAnimation()
-    }
-
-    private func updateAnimation() {
-        let runs = window != nil && !isHidden && !AereTheme.reduceMotion
-        guard runs != isAnimating else { return }
-        if runs { mark.start() } else { mark.stop() }
+        show(.init(penX: bounds.width - 5, midY: bounds.midY, amplitude: 3.4, wavelength: 17, lineWidth: 1.7, fadeLeft: 22),
+             ink: .inkSecondary, pen: .accent)
     }
 }
 

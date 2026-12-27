@@ -391,7 +391,6 @@ final class SmoothnessDemoVideoE2ETests: AereE2ETestCase {
     private func sectionStateBlends() async throws {
         AereMotion.holdsClock = true
         let mine = tabs.suffix(3).map { $0 }       // the Studio tabs
-        let panel = bwc.commandBar.panel
         for (slow, label) in Self.speeds {
             AereMotion.finishAll()
             // Tab switch: the new page fades in over the old one, no reload.
@@ -426,6 +425,7 @@ final class SmoothnessDemoVideoE2ETests: AereE2ETestCase {
             try await still()
             AereMotion.durationOverride = AereMotion.Kind.commandBarIn.duration
             bwc.showCommandBar(.newTab)
+            let panel = bwc.commandBar.panel
             try await Task.sleep(for: .milliseconds(300))
             try await motion(.commandBarIn, slow: slow, panels: [panel])
             try await still(0.5, panels: [panel])

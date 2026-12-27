@@ -47,57 +47,13 @@ final class RealSiteRenderingE2ETests: AereE2ETestCase {
 
     // MARK: Loading (same rules as RealSitesE2ETests)
 
-    private static func isNetworkProblem(_ failure: NavigationFailure) -> Bool {
-        guard failure.domain == NSURLErrorDomain else { return false }
-        return [NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost, NSURLErrorCannotFindHost,
-                NSURLErrorCannotConnectToHost, NSURLErrorDNSLookupFailed, NSURLErrorTimedOut,
-                NSURLErrorInternationalRoamingOff, NSURLErrorDataNotAllowed].contains(failure.code)
-    }
-
-    private static func looksLikeBotWall(_ title: String) -> Bool {
-        let lower = title.lowercased()
-        return ["just a moment", "attention required", "access denied", "are you a robot", "verify you are human",
-                "unusual traffic", "request blocked", "403 forbidden", "too many requests", "before you continue",
-                "blocked", "captcha", "security check"].contains { lower.contains($0) }
-    }
-
-    private func waitForRealLoad(of tab: BrowserTabHandle, url: URL, timeout: TimeInterval = 45) async throws {
-        let host = url.host() ?? url.absoluteString
-        var sawLoading = false
-        var settled = false
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            if tab.state.isLoading { sawLoading = true }
-            if tab.state.isCrashed || tab.state.navigationFailure != nil
-                || (!tab.state.isLoading && tab.state.url != nil && (sawLoading || !tab.state.title.isEmpty)) {
-                settled = true
-                break
-            }
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-        if settled, tab.state.title.isEmpty, tab.state.navigationFailure == nil {
-            _ = await waitUntil(timeout: 3) { !tab.state.title.isEmpty }
-        }
-        if Self.looksLikeBotWall(tab.state.title) {
-            _ = await waitUntil(timeout: 20, pollIntervalMilliseconds: 200) {
-                !Self.looksLikeBotWall(tab.state.title) && !tab.state.isLoading
-            }
-        }
-        if let failure = tab.state.navigationFailure, Self.isNetworkProblem(failure) {
-            throw XCTSkip("\(host) is unreachable from this Mac: \(failure.title) (\(failure.domain) \(failure.code))")
-        }
-        if Self.looksLikeBotWall(tab.state.title) {
-            throw XCTSkip("\(host) answered with a bot check or block page (\"\(tab.state.title)\"), not the site")
-        }
-        if !settled { throw XCTSkip("\(host) didn't finish loading within \(Int(timeout)) s") }
-        XCTAssertFalse(tab.state.isCrashed, "\(host): the web content process crashed")
-        XCTAssertNil(tab.state.navigationFailure, "\(host): \(tab.state.navigationFailure?.title ?? "")")
-    }
+    /// Words that also mean a block page here.
+    private static let walls = ["before you continue", "blocked", "captcha", "security check"]
 
     private func openSite(_ site: Site) async throws -> BrowserTabHandle {
         let url = try XCTUnwrap(URL(string: site.address))
         let tab = try browser.openTab(url: url)
-        try await waitForRealLoad(of: tab, url: url)
+        try await waitForRealLoad(of: tab, url: url, alsoWalls: Self.walls)
         // Late fonts, images and layout.
         try await Task.sleep(for: .seconds(2))
         return tab

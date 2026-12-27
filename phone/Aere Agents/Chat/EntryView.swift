@@ -183,7 +183,7 @@ private struct StepView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text(PhoneText.step(tool)).foregroundStyle(tool.isFailure ? Color.signal : .inkSoft)
+            Text(PhoneText.line(tool)).foregroundStyle(tool.isFailure ? Color.signal : .inkSoft)
             if tool.title != PhoneText.step(tool), !tool.title.isEmpty {
                 Text(verbatim: tool.title).font(.system(.caption, design: .monospaced)).fontDesign(.monospaced).lineLimit(4).textSelection(.enabled)
             }

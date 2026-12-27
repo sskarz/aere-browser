@@ -27,6 +27,9 @@ final class AgentDriverE2ETests: AereE2ETestCase {
         for tab in agentTabs { tab.state.agentControl = nil }
         agentTabs.removeAll()
         AgentDriver.shared.resetForTests()
+        // Its window outlives the test, and the end of a session empties every window: the next test's page would find
+        // no place in it.
+        AgentOffscreenHost.shared.resetForTests()
         AgentNavigationHooks.gate = savedGate
         savedGate = nil
         try super.tearDownWithError()

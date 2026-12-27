@@ -238,7 +238,8 @@ nonisolated enum PageLookScript {
         return result;
       };
       /// Light drawn over the page's ground (YouTube's ambient mode): wide, takes no clicks. It turns with the ground it lies on.
-      const isGlow = (canvas) => getComputedStyle(canvas).pointerEvents === 'none' && canvas.getBoundingClientRect().width >= innerWidth * 0.9;
+      /// `aereShare`: VideoGlow's is wider than YouTube's.
+      const isGlow = (canvas) => getComputedStyle(canvas).pointerEvents === 'none' && canvas.getBoundingClientRect().width * (canvas.aereShare || 1) >= innerWidth * 0.9;
       //<walk>
       /// Marks what is on the stack and in it, until `until`. An entry: the element, whether it inherits "keep", its
       /// parent's text colour.

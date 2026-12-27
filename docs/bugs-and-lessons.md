@@ -6971,6 +6971,15 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `testCancelLeavesAKnownMacAsItWas`, `testDontAllowEndsWhatWasAllowedBefore`, `testOnlyAnAnswerTakesADeviceOffTheList`, `testAMacThatIsConnectedFromHereIsNotAskedAboutAnyMore`.
 - **Lesson:** Undoing a step needs to know what was there before it.
 
+### 2465. YouTube emptied the battery in the dark (2026-12-27)
+- **Area:** Power, video
+- **Symptom:** The battery drained much faster while YouTube played. Power tests had found nothing.
+- **Root Cause:** Not the video. YouTube's dark page draws a glow around the player: a 40 px blur over two small canvases, one fading in over the other 15 times a second. The window server computes the blur again for each step, which costs more than decoding and showing 4K at 60 frames.
+- **Files / Symbols:** `VideoGlow`.
+- **Fix / Mitigation:** Aere blurs the small picture once and paints the fade itself, in 25 steps instead of 75 (`docs/features/video-power.md`).
+- **Verification:** `testTheGlowAroundAVideoLooksTheSameWithoutItsBlur`; chip power on YouTube's real page, on the Mac mini: the glow costs 0.14 W instead of 0.79.
+- **Lesson:** Measure the page people use, in the look they use it in: the tests had played YouTube's bare embed, which has no glow. And switch parts off one by one before believing a suspect; the 120 Hz setting, the favourite, was innocent. The first version of the fix read YouTube's canvases, which are locked; its test page had drawn its own colours. A copy of a page must copy what the page isn't allowed to do, too.
+
 ### 2466. Moving WebKit's folder, and what keeps other programs out of it (2026-12-27)
 - **Area:** Persistence / WebKit / signing
 - **Symptom:** None reported. The database and WebKit's folder lay outside what macOS guards for an app.
@@ -7007,7 +7016,43 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `testOnlyTheNewestStepListRuns`, `testOnlyTheNewestStepsTurn`, `testStepsAboveACardRunOnlyAsLongAsTheyDo`.
 - **Lesson:** Count what moves at once on a screen in a long turn, not in a chat with one step.
 
-### 2470. The iPhone showed a coordinator's chat as a pile of cards (2026-12-27)
+### 2470. A step nobody had allowed looked as if it ran, or had failed (2026-12-27)
+- **Area:** Agent pane, projects, Aere Agents
+- **Symptom:** While its permission card waited, a command read "Running a command" with a turning ring. After "Don't allow" it read "Couldn't run a command" in red and counted as failed. A thread that had asked the person something read "finished without a report" in the coordinator's chat, right by its waiting question.
+- **Root Cause:** Agents know four states of a step (waiting to start, running, done, failed) and use them for these too. Only Aere knows that the person was asked and what they said. A question of `ask_person` holds no turn, so its thread's turn ends while it waits.
+- **Files / Symbols:** `AgentChatToolCall.permission`, `AgentPaneChat.notePermission`, `AgentPaneToolText`, `RemoteTool.permission`, `HostChat.notePermission`, `PhoneText.line`, `ProjectInbox.turnEnded`, `HostChat.endTurn`.
+- **Fix / Mitigation:** The step keeps how its permission stands: "Waiting to run the tests" with nothing turning, "Didn't run the tests" in the usual colour. One that an agent calls done after a no still reads as done. Codex doesn't say which step its approval of an MCP call is for: it is the only open one of that server, or none. No "finished" line while the thread's question waits; the coordinator hears "ended its turn. It is waiting for the person to answer a question.", and the turn after the answer is told as usual, or the end itself if the person skipped the questions.
+- **Verification:** `testAStepKnowsHowItsPermissionStands`, `testAStepSaysHowItsPermissionStands` (Mac and iPhone), `testCodexApprovalsBecomePermissionRequests`, `testAThreadWhoseQuestionStillWaitsIsNotCalledFinished` (Mac and Linux), `testAThreadsQuestionIsAnsweredOnTheCoordinatorsCard`.
+- **Lesson:** An agent's word for a state isn't always the person's. What Aere knows better, it says itself.
+
+### 2471. Switching between Tabs and Agents took a second with a long chat (2026-12-27)
+- **Area:** Agent chats
+- **Symptom:** Sanskar: going from Tabs to Agents and back "gets really slow" with a busy or long chat. Measured with 130 questions: Aere stood still for 1.0 s on the way there and 0.65 s on the way back; with 3 questions 0.08 and 0.06 s.
+- **Root Cause:** The chat's view is thrown away on leaving and made again on coming back, and the transcript made a view for every message, also those far out of sight. Leaving set `isInTab` to false first, which drew the whole chat again in the style beside a page just before it went. AppKit then took as long again to lay out and free all those views.
+- **Files / Symbols:** `AgentPaneTranscriptView.makeNear`, `AgentPaneWaitingRow`, `AgentPaneController.dismissView`.
+- **Fix / Mitigation:** Only the rows near what is in view are made, the others when the reader comes near them. What goes isn't drawn again. `docs/features/long-chats.md`.
+- **Verification:** `AgentPaneLongChatUnitTests`.
+- **Lesson:** Measure with a chat as long as real ones get. Markdown and text layout looked like the cause and were a small part; the number of views was the cause.
+
+### 2472. The working threads' marks stood still after a look at a tab (2026-12-27)
+- **Area:** Project page, Core Animation
+- **Symptom:** Back on a project's page after a while with a video in a tab, the small wave beside each working thread was frozen.
+- **Root Cause:** Core Animation drops a layer's animations when its view leaves the window. A row of the threads list started its wave only when it was set up, and a list with nothing new isn't set up again on return. In the reported picture both waves stand exactly where the loop starts, so the animation was gone, not paused.
+- **Files / Symbols:** `InkFeedView`, `ProjectThreadsRowView`, `ArtifactTrailView`, `AgentNamingPen`.
+- **Fix / Mitigation:** `InkFeedView` holds the wave and starts it whenever it can be seen: back in a window, unhidden, the window uncovered. Otherwise nothing runs. The naming pen and an artifact's making card, which had their own copies of this, use it too.
+- **Verification:** `testATrailRunsOnlyWhereItCanBeSeen`, `testAWorkingThreadStillMovesWhenItsListComesBack`.
+- **Lesson:** An endless animation belongs to the view being seen, not to the moment its content was set.
+
+### 2473. A chat read further up moved on every trip to Tabs and back (2026-12-27)
+- **Area:** Agent pane, long chats
+- **Symptom:** With a chat open beside a page and scrolled up, each trip to the Agents side and back left the text some six questions further up. Before #2471 it jumped to the chat's end.
+- **Root Cause:** The same view goes from beside the page to the whole window. A change of its width kept the words at the top in place, but the change of its look right before (`AgentPaneTranscriptView.style`) made every row higher or lower and left the scroll position as it was.
+- **Files / Symbols:** `AgentPaneTranscriptView.style`, `readingPlace`, `scroll(to:)`.
+- **Fix / Mitigation:** The change of look holds the same place as the change of width. An answer drawn in another look has new views, so the place also knows which part of the answer it is in. A place that is held comes before following the end.
+- **Verification:** `testTripsBetweenAPageAndTheAgentsSideKeepWhatIsRead`, `testATripKeepsTheWordsInALongAnswerWithCode`, `testATripFromJustAboveTheEndComesBackThere`; found by hand with 130 questions.
+- **Lesson:** Whatever gives rows another height keeps the reader's place, not only a new width.
+
+### 2474. The iPhone showed a coordinator's chat as a pile of cards (2026-12-27)
 - **Area:** Aere Agents
 - **Symptom:** Every thread's whole report stood as a card in the coordinator's chat, each started thread had a box, and a thread's chat showed what the coordinator wrote to it. On the Mac the same chat is easy to read.
 - **Root Cause:** The Mac's rules for what shares a line, what folds and what stays out live in its AppKit rows. The phone drew each entry by itself.

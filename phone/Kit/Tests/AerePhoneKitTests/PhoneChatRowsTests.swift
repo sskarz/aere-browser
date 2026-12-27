@@ -147,6 +147,8 @@ final class PhoneChatRowsTests: XCTestCase {
         var own = steps(1, kind: "mcp", running: true)
         own.activity?.tools[0].title = "mcp__aere__read"
         XCTAssertEqual(what([own]), .turn(what: "using Aere"))
+        own.activity?.tools[0].permission = "waiting"
+        XCTAssertEqual(what([own]), .turn(what: "waiting for you"))
         XCTAssertEqual(what([card(1, #""artifact":{"_0":{"state":"making","title":"Plan","version":1,"by":"","note":"","isFromThread":false}}"#)]), .turn(what: "making an artifact"))
         XCTAssertEqual(what([report(1, 1, "Paint"), update(2, "t1", "t2"), steps(3, running: true)]), .turn(what: "reading 2 reports"))
         XCTAssertEqual(what([update(2, "t1"), answer(3), steps(4, kind: "execute", running: true)]), .turn(what: "running a command"))

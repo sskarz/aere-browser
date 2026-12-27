@@ -126,11 +126,21 @@ extension AgentPaneUnitTests {
         XCTAssertTrue(asked)
         let request = try XCTUnwrap(log.permissions.last)
         XCTAssertEqual(request.toolCall.title, "Allow aere to run tabs?")
+        XCTAssertEqual(request.toolCall.id, "m7", "the step it asks about")
         XCTAssertEqual(request.options.map(\.id), ["accept", "decline"])
         await client.respond(to: request.id, with: .selected(optionID: "accept"))
         _ = try await turn.value
         let reported = await waitUntil { log.text.contains("elicitation: accept") }
         XCTAssertTrue(reported, log.text)
+        // What the person said no to is no failure.
+        try await ask(client, "notallowed")
+        let declined = log.events.compactMap { event -> AgentChatToolCall? in
+            switch event {
+            case .toolCall(let call), .toolCallUpdate(let call): call.id == "c3" ? call : nil
+            default: nil
+            }
+        }.last
+        XCTAssertEqual(declined?.wasRefused, true)
         await client.close()
     }
 
