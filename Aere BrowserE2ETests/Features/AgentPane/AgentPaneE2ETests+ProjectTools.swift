@@ -6,7 +6,7 @@ import XCTest
 
 /// (Project tools, 2026-12-22) A project's own MCP servers: only its chats are given them, Aere's REAL helper starts them
 /// (a program and a web address) with keys the agent never sees, one that can't start says so and stops nothing, and the
-/// person adds, changes, turns off and removes them in the Context tab.
+/// person adds, changes, turns off and removes them in the project's settings.
 extension AgentPaneE2ETests {
     /// A small MCP server in `sh`: `say` answers with its key and with whether Aere's own key reached it.
     private static let serverScript = #"""
@@ -205,7 +205,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(wrong.problem?.contains("refused the key (401)"), true, "\(wrong)")
     }
 
-    func testThePersonAddsChangesTurnsOffAndRemovesAToolInTheContextTab() async throws {
+    func testThePersonAddsChangesTurnsOffAndRemovesAToolInTheProjectsSettings() async throws {
         let rig = paneRig()
         let (controller, window, space, keys) = try toolsProject("Community tools")
         ItemUndo.seconds = 60
@@ -215,11 +215,8 @@ extension AgentPaneE2ETests {
         _ = try await paneCoordinator(controller, space.id)
         let pane = try paneView(controller)
         pane.composer.insertText("half a message", replacementRange: pane.composer.selectedRange())
-        controller.showProjectContext()
-        controller.refreshProjectDesk()
-        window.layoutIfNeeded()
-        let context = controller.projectDesk.threadsPanel.context
-        XCTAssertEqual(context.noToolsLine, "No tools yet.")
+        let context = showProjectSettings(controller, window, at: .kit)
+        XCTAssertEqual(context.card?.noKitLine, "No tools or skills yet.")
 
         // + Add: what is missing is said in the card; a tool that doesn't work isn't added by the first press.
         press("aere.context.tools.add", in: window)
@@ -256,8 +253,8 @@ extension AgentPaneE2ETests {
         driver.typeText("secret-token", into: row.valueBox.field)
         XCTAssertEqual(card.saveButton.title, "Add to Project", "another key is another try")
         press("aere.toolCard.save", in: window)
-        let added = await waitUntil { controller.rootView.overlay == nil }
-        XCTAssertTrue(added, "checked, added and closed")
+        let added = await waitUntil { context.isShown }
+        XCTAssertTrue(added, "checked, added, and back in the settings")
         XCTAssertEqual(row.valueBox.field.stringValue, "", "the typed key doesn't stay in the field")
         controller.refreshProjectDesk()
         window.layoutIfNeeded()
@@ -267,7 +264,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(stored, ["DISCORD_TOKEN": "secret-token"])
         XCTAssertEqual(context.toolRows.map(\.item.line), ["2 tools · this project only"])
         XCTAssertEqual(context.toolRows.map(\.item.detail), ["Runs npx · key in your Keychain"])
-        XCTAssertNil(context.noToolsLine)
+        XCTAssertNil(context.card?.noKitLine)
         // The project's box had started before the tool was there, and nothing was sent in it: it starts again with the
         // tool, and what is typed stays.
         func boxIsGiven(_ names: [String]) async -> Bool {
@@ -289,7 +286,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(edit.keyRows[0].valueBox.field.stringValue, "")
         driver.typeText("Our Discord", into: edit.nameBox.field)
         press("aere.toolCard.save", in: window)
-        let changed = await waitUntil { controller.rootView.overlay == nil }
+        let changed = await waitUntil { context.isShown }
         XCTAssertTrue(changed, "\(edit.status)")
         XCTAssertEqual(checkedWith.last, ["DISCORD_TOKEN": "secret-token"], "checked with the saved key")
         XCTAssertEqual(ProjectKit.tools(in: space.id).map(\.name), ["Our Discord"])
