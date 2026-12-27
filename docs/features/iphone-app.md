@@ -4,7 +4,7 @@ The person reads, writes to and answers the agents that work in Aere on their Ma
 line as another Mac does ([Your Machines](your-machines.md)), with Tailscale's own app for use away from home
 and on a Wi-Fi that keeps devices apart.
 
-**State:** on TestFlight for Sanskar only. Alerts are written, but have never reached a real phone. Not there yet: an iPad layout.
+**State:** on TestFlight for Sanskar, and sent to Apple's beta review for a public link (2026-12-26). Alerts are written, but have never reached a real phone. Not there yet: an iPad layout.
 
 ## Two apps
 
@@ -251,7 +251,7 @@ relay can carry the same sealed bytes: only `RemoteAlertCarrier` and the way in 
 ## TestFlight
 
 `tools/phone-testflight.sh` archives both apps and uploads them for the team's own testers (`--dry-run` stops at the signed `.ipa`; `browser` or `agents`
-for one of them). It runs on the build Mac with the account signed in to Xcode, or an App Store Connect key, and looks at what came out: a TestFlight
+for one of them). A build for outside testers and a public link needs `--outside`: Apple never gives the others to anyone but the team. It runs on the build Mac with the account signed in to Xcode, or an App Store Connect key, and looks at what came out: a TestFlight
 build is on iCloud's Production side, so it shares Spaces with a released Aere that has Sync, never with Aere Browser Dev.
 
 Once, by the owner:
@@ -267,7 +267,7 @@ Once, by the owner:
 On the Mac, Aere's own code for a phone (*Connect an iPhone…* under Your Machines) is hidden until the app is out. A phone on the same Wi-Fi finds the Mac without it. For a tester whose
 Wi-Fi keeps devices apart: `defaults write com.sanskarthapa.Aere-Browser aere.machines.offersPhone -bool YES`, then start Aere again.
 
-`PrivacyInfo.xcprivacy` in each app says why it uses the two kinds of iOS call that Apple wants a reason for: its own settings, and in Aere Browser the dates of its own downloads.
+`PrivacyInfo.xcprivacy` in each app says why it uses the kinds of iOS call that Apple wants a reason for: its own settings, the dates of its own files (downloads in Aere Browser, picked photos in Aere Agents), and in Aere Browser the time since the start of the phone, to measure how long something took.
 
 ## Code
 
