@@ -187,6 +187,8 @@ final class BrowserModel {
     @ObservationIgnored private var noteTimer: Task<Void, Never>?
     @ObservationIgnored private var privateData: WKWebsiteDataStore?
     @ObservationIgnored var cover: UIWindow?
+    /// The windows under the cover: nothing in them is read out until it goes.
+    @ObservationIgnored private var unread: [UIWindow] = []
     /// How private tabs were left whose pages aren't ready.
     @ObservationIgnored private var privatePlaces: [UUID: Data] = [:]
     /// For `turnVideos`.
@@ -484,11 +486,17 @@ final class BrowserModel {
         window.isHidden = false
         window.layoutIfNeeded()
         cover = window
+        // VoiceOver and Speak Screen would read a page out through a window that lies over it.
+        window.accessibilityViewIsModal = true
+        unread = scene.windows.filter { $0 !== window && !$0.accessibilityElementsHidden }
+        for window in unread { window.accessibilityElementsHidden = true }
     }
 
     func uncoverPrivate() {
         guard let window = cover else { return }
         cover = nil
+        for window in unread { window.accessibilityElementsHidden = false }
+        unread = []
         UIView.animate(withDuration: 0.2) { window.alpha = 0 } completion: { _ in window.isHidden = true }
     }
 

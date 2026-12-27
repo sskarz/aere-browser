@@ -6941,3 +6941,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** The workspace remembers which titles aren't saved yet. At the start, and when it comes back from the tabs put away, a note's row takes its name from the note, so rows that lost theirs before get it back. A note whose text can't be read keeps the name its row has.
 - **Verification:** `ItemDeletionUnitTests`: `testANotesNameIsSavedWithItsText`, `testANoteThatLostItsNameGetsItBack`, `testANoteThatCantBeReadKeepsItsName`.
 - **Lesson:** "Has it changed?" must be asked against what was saved, never against what is on the screen.
+
+### 2461. A locked private page could still be read by a screen reader on the iPhone (2026-12-26)
+- **Area:** Aere Browser for iPhone, private tabs
+- **Symptom:** With the private tabs locked and covered, a test tool still found the page's text. Nobody reported it, and it was never in a released build.
+- **Root Cause:** The cover is a window of its own. SwiftUI's `.isModal` trait on what is in it says nothing about the windows below, so their elements stayed in reach.
+- **Files / Symbols:** `BrowserModel.coverPrivate`, `uncoverPrivate`, `unread`.
+- **Fix / Mitigation:** The cover's window is modal itself, and the windows under it hide their elements until it goes.
+- **Verification:** The same test tool, by hand in the simulator. VoiceOver isn't in the simulator.
+- **Lesson:** What is covered isn't hidden. Whatever locks something must also take it from the accessibility tree.
