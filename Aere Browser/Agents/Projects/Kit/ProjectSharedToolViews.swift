@@ -272,6 +272,7 @@ final class ProjectAddToolCard: OverlayCardView {
     init(project: String) {
         subtitle = ScribbleLabels.body("Only chats in \(project) will have it.", size: 12.5)
         super.init(identifier: "aere.addToolCard", title: "Add a tool")
+        keepsTabInside = true
         ScribbleLabels.identify(note, "aere.addToolCard.note")
         note.setAccessibilityElement(true)
         subtitle.lineBreakMode = .byTruncatingTail

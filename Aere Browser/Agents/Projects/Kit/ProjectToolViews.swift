@@ -185,6 +185,7 @@ final class ProjectToolCard: OverlayCardView {
     init(editing tool: ProjectTool? = nil) {
         isEdit = tool != nil
         super.init(identifier: "aere.toolCard", title: tool == nil ? "Add a tool" : "Edit tool")
+        keepsTabInside = true
         nameBox.field.stringValue = tool?.name ?? ""
         targetBox.field.stringValue = tool?.target ?? ""
         nameBox.field.delegate = self

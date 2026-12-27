@@ -529,6 +529,26 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(controller.rootView.overlay?.card is ProjectToolCard)
         controller.dismissOverlay()
         XCTAssertEqual(kit.card?.section, .kit, "back where it was opened")
+        controller.dismissOverlay()
+
+        // The keyboard: → and ← go along the tiles; ⌫ takes one away, and the keyboard is on the one that took its place, not back in
+        // the chat, which starts again without the tool.
+        window.layoutIfNeeded()
+        XCTAssertTrue(window.makeFirstResponder(context.tiles[0]))
+        driver.pressKey("\u{F703}", keyCode: 124, in: window)
+        XCTAssertTrue(window.firstResponder === context.tiles[1])
+        driver.pressKey("\u{F702}", keyCode: 123, in: window)
+        XCTAssertTrue(window.firstResponder === context.tiles[0])
+        driver.pressKey("\u{7F}", keyCode: 51, in: window)
+        XCTAssertEqual(tiles(), ["Tickets"])
+        XCTAssertTrue(window.firstResponder === context.tiles[0], "\(String(describing: window.firstResponder))")
+
+        // The time has room when it gets longer.
+        let row = context.listRows[0], shown = row.whenLabel
+        shown.frame.size.width = 1
+        row.showTime()
+        window.layoutIfNeeded()
+        XCTAssertGreaterThanOrEqual(shown.frame.width, shown.attributedStringValue.size().width)
     }
 
     /// (Project memory, part 2) Memory in the project's settings: what an agent saved shows with who saved it; the person writes a

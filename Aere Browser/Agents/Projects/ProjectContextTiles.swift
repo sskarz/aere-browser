@@ -173,6 +173,13 @@ final class ProjectContextTileView: ProjectContextItemView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    /// ← and → too: they stand beside each other.
+    override func keyDown(with event: NSEvent) {
+        guard window?.firstResponder === self, event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+              [123, 124].contains(event.keyCode) else { return super.keyDown(with: event) }
+        list?.move(from: self, by: event.keyCode == 124 ? 1 : -1)
+    }
+
     static func market() -> ProjectContextTileView {
         let tile = ProjectContextTileView(itemID: "marketplace", kind: "marketplace", isMarket: true)
         ScribbleLabels.identify(tile, "aere.context.marketplace", label: "Marketplace")
@@ -235,7 +242,7 @@ final class ProjectContextListRowView: ProjectContextItemView {
     var key: String { "\(itemKind):\(itemID)" }
     private let nameLabel = ScribbleLabels.body("", size: 15, swatch: .ink, weight: .medium)
     private let whatLabel = ScribbleLabels.body("", size: 13)
-    private let whenLabel = ScribbleLabels.body("", size: 13)
+    let whenLabel = ScribbleLabels.body("", size: 13)
     let moreButton: ScribbleIconButton
     private var glyph = ScribbleGlyph.folder
     private var changed: Date?
@@ -287,6 +294,7 @@ final class ProjectContextListRowView: ProjectContextItemView {
     /// It goes on while the tab is open.
     func showTime() {
         whenLabel.stringValue = changed.map { Self.when($0) } ?? ""
+        needsLayout = true // "9m ago" to "10m ago" needs more room.
         setAccessibilityValue([what, whenLabel.stringValue].filter { !$0.isEmpty }.joined(separator: ", "))
     }
 

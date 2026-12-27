@@ -115,6 +115,15 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
         XCTAssertEqual(list[1].markets, [.own("codex", "mine")])
     }
 
+    /// The card names the marketplace whose version it adds, not always the first.
+    func testACardSaysWhichMarketplacesVersionItAdds() {
+        let card = listing("notion", [offer("a/b"), offer("a/c", market: .codex), offer("a/d", market: .directory)])
+        XCTAssertEqual(card.from, "From Claude Code · also in Codex")
+        XCTAssertEqual(card.showing(card.offers[1]).from, "From Codex · also in Claude Code")
+        XCTAssertEqual(card.showing(card.offers[1]).offers.map(\.source.repo), ["a/c", "a/b", "a/d"])
+        XCTAssertTrue(card.showing(card.offers[2]).from.hasPrefix("From \(ProjectMarket.directory.name) · also in Claude Code"))
+    }
+
     func testOnePluginInSeveralMarketplacesIsOneCard() throws {
         let file = [listing("notion", [offer("anthropics/claude-plugins-official", "external/notion")])]
         let command = ProjectPluginCatalog.claudeList(json("""

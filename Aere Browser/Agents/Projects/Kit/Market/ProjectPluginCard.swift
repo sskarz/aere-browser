@@ -69,6 +69,7 @@ final class ProjectPluginCard: OverlayCardView {
         let page = listing.homepage ?? listing.offers.first?.source.page
         pageButton = ProjectTextLinkButton(title: "Open its page", identifier: "aere.pluginCard.page", size: 11.5)
         super.init(identifier: "aere.pluginCard", title: listing.name)
+        keepsTabInside = true
         ScribbleLabels.identify(statusLabel, "aere.pluginCard.status")
         for label in [statusLabel, keyHint] { wrap(label, lines: 4) }
         byLabel.lineBreakMode = .byTruncatingTail

@@ -138,7 +138,7 @@ extension BrowserWindowController {
         let update = plugin.flatMap { ProjectMarketplace.shared.update(for: $0) }
         guard let offer = update ?? listing.offers.first(where: { $0.market == plugin?.market ?? picked }) ?? listing.offers.first else { return }
         let saved = Set(plugin.map { ProjectPlugins.tools(of: $0.id, in: project).flatMap(\.keyNames) } ?? [])
-        let card = ProjectPluginCard(listing: listing, purpose: plugin == nil ? .add : update != nil ? .update : .added, known: plugin?.contents,
+        let card = ProjectPluginCard(listing: listing.showing(offer), purpose: plugin == nil ? .add : update != nil ? .update : .added, known: plugin?.contents,
                                      savedKeys: saved, backTitle: back == nil ? "Close" : "Back")
         // What was fetched, until it is added or the card goes.
         var fetched: ProjectPluginDownload?

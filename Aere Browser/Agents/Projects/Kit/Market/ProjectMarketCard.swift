@@ -279,7 +279,7 @@ final class ProjectMarketCard: ProjectPanelCard {
         let failed = market.failed.map(\.name)
         statusLabel.stringValue = if market.isLoading { market.listings.isEmpty ? "Reading your agents’ marketplaces…" : "Still reading some of the marketplaces…" }
             else if market.listings.isEmpty { "Aere couldn’t read the marketplaces. Check your connection, then open this again." }
-            else if !failed.isEmpty { "Couldn’t read \(failed.joined(separator: ", ")) this time." }
+            else if !failed.isEmpty { "Couldn’t read \(failed.formatted(.list(type: .and))) this time." }
             else if found.isEmpty { "Nothing here by that name." }
             else { "" }
         statusLabel.setAccessibilityLabel(statusLabel.stringValue)

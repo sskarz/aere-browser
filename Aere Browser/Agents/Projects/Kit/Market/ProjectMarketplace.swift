@@ -88,8 +88,8 @@ final class ProjectMarketplace {
             }
             guard let self else { return }
             self.isLoading = false
-            // (With nothing read, opening it again tries again.)
-            self.readAt = self.listings.isEmpty ? nil : Date()
+            // (With one of them not read, opening it again tries again; what was read stays meanwhile.)
+            self.readAt = self.listings.isEmpty || !self.failed.isEmpty ? nil : Date()
             self.tell()
         }
     }

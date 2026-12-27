@@ -27,7 +27,7 @@ extension BrowserWindowController {
     func projectKitChanged(in project: UUID, says: Bool = true) {
         refreshProjectDesk()
         if let box = agentPaneController.chat, box.projectSpaceID == project, box.isNewChat || box.isNewCoordinatorBox {
-            agentPaneController.restartNewChat()
+            agentPaneController.restartNewChatAsSet()
         }
         if says { sayWhenKitApplies(in: project) }
     }

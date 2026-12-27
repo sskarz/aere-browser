@@ -212,6 +212,7 @@ final class ProjectMemoryEditorCard: OverlayCardView {
     init(title: String, isIndex: Bool, name: String = "", description: String = "", body: String = "", isRule: Bool = false) {
         self.isIndex = isIndex
         super.init(identifier: "aere.memoryEditor", title: title)
+        keepsTabInside = true
         nameBox.field.stringValue = name
         descriptionBox.field.stringValue = description
         bodyBox.text = body

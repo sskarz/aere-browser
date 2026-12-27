@@ -134,9 +134,16 @@ nonisolated struct ProjectPluginListing: Codable, Equatable, Identifiable, Senda
 
     /// "From Claude Code · also in Codex": the first is the one Aere adds.
     var from: String {
-        let names = markets.filter { $0 != .directory || !markets.contains(.claude) }.map(\.name)
+        let names = markets.filter { $0 != .directory || $0 == markets.first || !markets.contains(.claude) }.map(\.name)
         guard let first = names.first, names.count > 1 else { return "From \(names.first ?? "")" }
         return "From \(first) · also in \(names.dropFirst().joined(separator: ", "))"
+    }
+
+    /// The same plugin with `offer` as the one it is from, for the card that adds that one.
+    func showing(_ offer: Offer) -> ProjectPluginListing {
+        var listing = self
+        listing.offers = [offer] + offers.filter { $0.market != offer.market }
+        return listing
     }
 }
 
