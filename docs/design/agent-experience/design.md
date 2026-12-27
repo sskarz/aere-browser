@@ -102,7 +102,7 @@ Removed from this row: `···` (now ▾), the "resting" / "ready" word, the "Co
 Gone from the menu: "Change coordinator agent…" (the composer's agent chip does it), "Show threads that finished" (the panel's Resolved group), "Things threads may do without asking…" (Context tab).
 ## Threads panel
 The Threads tab reads top to bottom: search, Artifacts shelf, then the four groups. It is one scrolling list; the tab row and search stay pinned.
-**Tab row** (52 pt, in the header band): "Threads" and "Context", the selected one underlined in red, then **+** (`aere.threads.newThread`, "New thread") at the right. + opens a small card under it: a task field, the agent chip (last used), Start. The thread starts exactly as `start_thread` would, from the person.
+**Tab row** (52 pt, in the header band): "Threads" and "Context", the selected one underlined in red, then **+** (`aere.threads.newThread`, "New thread") at the right. + opens a small card under it: a task field, the agent chip (the project's agent for threads), Start. The thread starts exactly as `start_thread` would, from the person.
 **Search** (`aere.threads.search`, placeholder "Search threads and artifacts", 32 pt tall). Matching is case- and accent-insensitive, every word must match somewhere, and these fields count:
  | Field
  | Example query

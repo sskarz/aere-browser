@@ -344,11 +344,17 @@ final class AppModel {
     /// that one isn't swapped.
     var addressee: Addressee? { addressee(in: .new) }
 
-    /// Of a new thread: one of the agents on its project's Mac.
+    /// Of a new thread: one of the agents on its project's Mac, and the project's own until another is picked.
     func addressee(in box: MessageBox) -> Addressee? {
         let message = self[box], all = addressees(in: box)
         if let picked = message.addressee, all.contains(picked) || !message.isEmpty { return all.contains(picked) ? picked : nil }
-        return last.flatMap { all.contains($0) ? $0 : nil } ?? all.first { !isSignedOut($0) } ?? all.first
+        return projectsAgent(in: box).flatMap { all.contains($0) ? $0 : nil } ?? last.flatMap { all.contains($0) ? $0 : nil } ?? all.first { !isSignedOut($0) } ?? all.first
+    }
+
+    /// The one its project's threads use. Nil: it is no thread, or that Mac doesn't say.
+    private func projectsAgent(in box: MessageBox) -> Addressee? {
+        guard case .thread(let mac, let project) = box else { return nil }
+        return shown[mac]?.project(project)?.threadAgent.map { .agent(mac: mac, $0) }
     }
 
     func addressees(in box: MessageBox) -> [Addressee] {

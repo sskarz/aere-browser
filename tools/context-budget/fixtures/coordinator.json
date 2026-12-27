@@ -112,6 +112,7 @@
       "inputSchema" : {
         "properties" : {
           "agent" : {
+            "description" : "Leave out for the project's own, the person's pick. Set it only if they ask for another.",
             "enum" : [
               "claude",
               "codex",
@@ -145,9 +146,6 @@
             "type" : "string"
           }
         },
-        "required" : [
-          "agent"
-        ],
         "type" : "object"
       },
       "name" : "start_thread"
@@ -236,7 +234,6 @@
                 }
               },
               "required" : [
-                "agent",
                 "task"
               ],
               "type" : "object"

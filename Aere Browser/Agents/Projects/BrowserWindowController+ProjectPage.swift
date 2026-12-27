@@ -64,6 +64,8 @@ extension BrowserWindowController {
             let ready = ProjectSpaces.availableKinds
             return AgentThreadCommand.aliases.map(\.kind).filter { ready?.contains($0) ?? true }
         }
+        // The one its settings say, as for the coordinator's threads.
+        panel.defaultAgent = { [weak self] in self?.openProject.flatMap { ProjectModels.threadAgent(of: $0) } ?? AgentPaneLastAgent.load() }
         panel.rowMenu = { [weak self] id in self?.threadRowMenu(id) }
         panel.keyboard.keys = { [weak self, weak panel] target in
             switch target {

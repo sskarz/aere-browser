@@ -2283,7 +2283,7 @@ extension AgentPaneE2ETests {
 
     /// (iPhone, 2026-12-25) A project's menu and its settings, from a phone.
     func testThePhoneChangesAProject() async throws {
-        let (rig, controller, _, space, coordinator, _) = try await machinesRig()
+        let (rig, controller, _, space, coordinator, _) = try await machinesRig(hasCodex: true)
         let phone = try await allowedPhone(), old = try XCTUnwrap(AereProjects.project(space))
         // (An agent that hasn't said its models yet has none to pick.)
         AgentPaneOptionsMemory.remember(FakePaneChatClient.sampleOptions, for: .claude)
@@ -2347,6 +2347,20 @@ extension AgentPaneE2ETests {
         let automatic = await done("o4")
         XCTAssertNil(automatic)
         XCTAssertNil(ProjectModels.picked(.thread, coordinator.choice.kind, in: space))
+        // Another agent's: from then on it is the one threads start with, also when that model was picked there before.
+        XCTAssertEqual(now()?.threadAgent, coordinator.choice.kind.rawValue)
+        AgentPaneOptionsMemory.remember(FakePaneChatClient.sampleOptions, for: .codex)
+        ProjectModels.pick(other.value, for: .thread, .codex, in: space)
+        phone.ask(.project(id: "o5", .model(project: space, option: "thread.codex", value: other.value)))
+        let moved = await done("o5")
+        XCTAssertNil(moved)
+        _ = await waitUntil(timeout: 5) { now()?.threadAgent == "codex" }
+        XCTAssertEqual(now()?.threadAgent, "codex")
+        phone.ask(.projectSettings(id: "s3", project: space))
+        _ = await waitUntil(timeout: 5) { phone.settings["s3"] != nil }
+        let threads = (phone.settings["s3"] ?? nil)?.models.filter { $0.id.hasPrefix("thread.") }
+        XCTAssertEqual(threads?.first?.id, "thread.codex")
+        XCTAssertEqual(threads?.first?.name, "Threads")
 
         // Put away: out of the phone's list, and all of it still here.
         phone.ask(.project(id: "a1", .archive(project: space)))

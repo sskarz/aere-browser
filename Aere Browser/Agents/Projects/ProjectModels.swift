@@ -12,6 +12,10 @@
 //    - Picked: kept per agent, since a project's threads can use any agent. It stays until the person changes it; if the
 //      agent stops offering it, Automatic takes over.
 //
+//  Threads can use any agent, so their setting is an agent and its model together (`threadAgent`): a pick in the Threads menu
+//  sets both, and that is what a new thread starts with (the coordinator's, + in the panel, the phone's). Until the person
+//  picks, it is the coordinator's agent. What was picked for the other agents counts when a thread is asked for with one.
+//
 //  When it counts: the coordinator takes a change at once. A thread takes the project's model when it starts or wakes,
 //  unless the person picked one in that thread's own box (`AgentPaneChat.pickedModel`). The coordinator's own model chip
 //  is this setting too. None of it touches the model remembered for chats outside projects.
@@ -29,7 +33,8 @@ enum ProjectModelRole: String, CaseIterable {
 
 @MainActor
 enum ProjectModels {
-    /// [project id: ["coordinator.codex": the model's value]]; an agent that isn't there is on Automatic.
+    /// [project id: ["coordinator.codex": the model's value]]; an agent that isn't there is on Automatic. And the threads'
+    /// agent ("threadAgent": "opencode").
     static let key = "aere.projects.models"
 
     /// Whether Aere can tell this agent's bigger models from its smaller ones.
@@ -51,23 +56,55 @@ enum ProjectModels {
     /// Keeps the person's pick; nil goes back to Automatic.
     static func pick(_ value: String?, for role: ProjectModelRole, _ kind: AgentPaneAgentKind, in project: UUID) {
         guard picked(role, kind, in: project) != value else { return }
+        keep(value, at: slot(role, kind), in: project)
+    }
+
+    private static func keep(_ value: String?, at slot: String, in project: UUID) {
         var all = AereSettings.shared.defaults.dictionary(forKey: key) ?? [:]
         var mine = all[project.uuidString] as? [String: String] ?? [:]
-        mine[slot(role, kind)] = value
+        mine[slot] = value
         all[project.uuidString] = mine.isEmpty ? nil : mine
         AereSettings.shared.defaults.set(all, forKey: key)
         ProjectSpaces.changed()
     }
 
-    /// The same, and a coordinator that is there takes it at once; threads when they start or wake.
+    /// The same, and a coordinator that is there takes it at once; threads when they start or wake. For threads `kind` is
+    /// from now on their agent too.
     static func use(_ value: String?, for role: ProjectModelRole, _ kind: AgentPaneAgentKind, in project: UUID) {
         let before = picked(role, kind, in: project)
         pick(value, for: role, kind, in: project)
+        // (Automatic with the coordinator's agent is how it was at first: it follows the coordinator again.)
+        if role == .thread { setThreadAgent(value == nil && AereProjects.project(project).flatMap({ agent(of: $0) }) == kind ? nil : kind, in: project) }
         guard role == .coordinator, let chat = ProjectSpaces.coordinator(in: project), chat.choice.kind == kind else { return }
         chat.takeProjectModel { putBack(before, insteadOf: value, for: role, kind, in: project) }
     }
 
-    /// The agent a project's rows are about: its coordinator's (its threads use it too unless told otherwise).
+    // MARK: The threads' agent
+
+    /// Beside the models' slots ("thread.codex").
+    private static let threadAgentSlot = "threadAgent"
+
+    /// The one the person picked for threads (nil: the coordinator's).
+    static func pickedThreadAgent(in project: UUID) -> AgentPaneAgentKind? {
+        let all = AereSettings.shared.defaults.dictionary(forKey: key)
+        return (all?[project.uuidString] as? [String: String])?[threadAgentSlot].flatMap(AgentPaneAgentKind.init(rawValue:))
+    }
+
+    private static func setThreadAgent(_ kind: AgentPaneAgentKind?, in project: UUID) {
+        guard pickedThreadAgent(in: project) != kind else { return }
+        keep(kind?.rawValue, at: threadAgentSlot, in: project)
+    }
+
+    /// What a new thread starts with unless another agent is asked for. A picked one that isn't set up any more stays:
+    /// starting says so, rather than another agent doing the work unasked.
+    static func threadAgent(of project: AereProject) -> AgentPaneAgentKind? { pickedThreadAgent(in: project.id) ?? agent(of: project) }
+
+    /// The agent `role`'s row is about.
+    static func agent(for role: ProjectModelRole, of project: AereProject) -> AgentPaneAgentKind? {
+        role == .thread ? threadAgent(of: project) : agent(of: project)
+    }
+
+    /// The coordinator's agent.
     static func agent(of project: AereProject) -> AgentPaneAgentKind? {
         ProjectSpaces.coordinator(in: project.id)?.choice.kind ?? project.coordinator ?? AgentPaneLastAgent.load()
             ?? AgentPaneAgentKind.allCases.first { ProjectSpaces.availableKinds?.contains($0) ?? false }
@@ -102,7 +139,7 @@ enum ProjectModels {
         return short.isEmpty ? name : short
     }
 
-    /// The row for `role`, about `kind` (the coordinator's agent).
+    /// The row for `role`, about `kind` (`agent(for:of:)`).
     static func row(_ role: ProjectModelRole, _ kind: AgentPaneAgentKind, in project: UUID) -> ProjectModelsView.Row {
         let agent = AereAgent(kind: kind).displayName
         let pick = picked(role, kind, in: project)

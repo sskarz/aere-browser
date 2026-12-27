@@ -30,7 +30,7 @@ extension AgentPaneE2ETests {
         let list = await projectRequest(mcp, "tools/list")
         let start = (((list?["result"] as? [String: Any])?["tools"] as? [[String: Any]]) ?? []).first { $0["name"] as? String == "start_thread" }
         let schema = start?["inputSchema"] as? [String: Any]
-        XCTAssertEqual(schema?["required"] as? [String], ["agent"], "the task is a note now: the person's message can say it all")
+        XCTAssertNil(schema?["required"], "the project has its own agent for threads, and the person's message can say it all")
         XCTAssertNotNil((schema?["properties"] as? [String: Any])?["pass_on"])
 
         // start_thread forwards the person's latest message by default; the task goes with it as the coordinator's note.

@@ -75,7 +75,8 @@ enum RemoteHostProjectSettings {
             guard let (role, kind) = part(option), let offered = models(of: project).first(where: { $0.id == option }), offered.takes(value) else {
                 return "That model isn\u{2019}t offered any more."
             }
-            if offered.value != value { ProjectModels.use(value.isEmpty ? nil : value, for: role, kind, in: id) }
+            // (A model of another agent than the threads have now is a change of agent, also when it was picked there before.)
+            if offered.value != value || role == .thread && ProjectModels.threadAgent(of: project) != kind { ProjectModels.use(value.isEmpty ? nil : value, for: role, kind, in: id) }
         default: return RemotePhoneLimits.onlyOnTheMac
         }
         return nil
@@ -199,12 +200,13 @@ enum RemoteHostProjectSettings {
 
     // MARK: Models
 
-    /// The coordinator's, and one for the threads of each agent that is ready here: that of the project's own agent first.
+    /// The coordinator's, and one for the threads of each agent that is ready here: "Threads", first, is that of the agent they use.
     private static func models(of project: AereProject) -> [RemoteOption] {
         let ready = RemoteHostProjects.ready.map(\.kind)
         guard let main = ProjectModels.agent(of: project) ?? ready.first else { return [] }
-        return ([(ProjectModelRole.coordinator, main), (.thread, main)] + ready.filter { $0 != main }.map { (.thread, $0) }).compactMap { role, kind in
-            option(role, kind, in: project.id, name: role == .coordinator || kind == main ? role.title : "\(AereAgent(kind: kind).displayName) threads")
+        let used = ProjectModels.pickedThreadAgent(in: project.id) ?? main
+        return ([(ProjectModelRole.coordinator, main), (.thread, used)] + ready.filter { $0 != used }.map { (.thread, $0) }).compactMap { role, kind in
+            option(role, kind, in: project.id, name: role == .coordinator || kind == used ? role.title : "\(AereAgent(kind: kind).displayName) threads")
         }
     }
 

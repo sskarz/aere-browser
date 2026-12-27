@@ -21,31 +21,35 @@ extension BrowserWindowController {
     func projectModelRows(for project: AereProject) -> [ProjectModelsView.Row] {
         // The Threads menu lists the agents set up here: look once if nobody has yet.
         if ProjectSpaces.availableKinds == nil, ProjectSpaces.availableKindsCheckedAt == nil { lookForAvailableAgents() }
-        guard let kind = ProjectModels.agent(of: project) else { return [] }
-        return ProjectModelRole.allCases.map { ProjectModels.row($0, kind, in: project.id) }
+        return ProjectModelRole.allCases.compactMap { role in
+            ProjectModels.agent(for: role, of: project).map { ProjectModels.row(role, $0, in: project.id) }
+        }
     }
 
     /// The coordinator's menu is its agent's models. Threads can use any agent, so theirs has the other agents set up here
-    /// too, a submenu each.
+    /// too, a submenu each. What is picked there is the threads' agent and model at once, so one row in all of it is ticked
+    /// (and the submenu it is in).
     func projectModelMenu(_ role: ProjectModelRole, for project: AereProject) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
         guard let main = ProjectModels.agent(of: project) else { return menu }
-        addModels(of: main, role, project.id, to: menu)
+        let used = ProjectModels.agent(for: role, of: project)
+        addModels(of: main, role, project.id, to: menu, isUsed: main == used)
         guard role == .thread else { return menu }
-        let others = AgentPaneAgentKind.allCases.filter { $0 != main && ProjectSpaces.availableKinds?.contains($0) ?? false }
+        let others = AgentPaneAgentKind.allCases.filter { $0 != main && ($0 == used || ProjectSpaces.availableKinds?.contains($0) ?? false) }
         guard !others.isEmpty else { return menu }
         menu.addItem(.separator())
         for kind in others {
             let submenu = NSMenu()
             submenu.autoenablesItems = false
-            addModels(of: kind, role, project.id, to: submenu)
+            addModels(of: kind, role, project.id, to: submenu, isUsed: kind == used)
             menu.addSubmenu("\(AereAgent(kind: kind).displayName) Threads", "aere.context.models.agent.\(kind.rawValue)", submenu)
+            menu.items.last?.state = kind == used ? .on : .off
         }
         return menu
     }
 
-    private func addModels(of kind: AgentPaneAgentKind, _ role: ProjectModelRole, _ project: UUID, to menu: NSMenu) {
+    private func addModels(of kind: AgentPaneAgentKind, _ role: ProjectModelRole, _ project: UUID, to menu: NSMenu, isUsed: Bool) {
         let agent = AereAgent(kind: kind).displayName
         let option = AgentPaneOptionsMemory.last(for: kind).first(where: \.isModel)
         let prefix = "aere.context.models.\(role.rawValue).\(kind.rawValue)"
@@ -57,7 +61,7 @@ extension BrowserWindowController {
         }
         let title = ProjectModels.hasAutomatic(kind) ? "Automatic" + (now.map { " (\($0))" } ?? "") : "Same as Other \(agent) Chats"
         menu.addAction(title, "\(prefix).automatic") { [weak self] in self?.pickProjectModel(nil, for: role, kind, in: project) }
-            .state = pick == nil ? .on : .off
+            .state = isUsed && pick == nil ? .on : .off
         menu.addItem(.separator())
         guard let option else {
             let note = NSMenuItem(title: "\(agent) lists its models once it has started", action: nil, keyEquivalent: "")
@@ -69,7 +73,7 @@ extension BrowserWindowController {
             menu.addAction(choice.name, "\(prefix).\(index)") { [weak self] in
                 self?.pickProjectModel(choice.value, for: role, kind, in: project)
             }
-            .state = pick == choice.value ? .on : .off
+            .state = isUsed && pick == choice.value ? .on : .off
         }
     }
 
