@@ -98,10 +98,10 @@ final class TopTabsE2ETests: AereE2ETestCase {
         XCTAssertFalse(NSApp.isActive)
     }
 
-    /// A link's new tab stands at the right of the tab it came from, right of the whole split if that is one, and however many
-    /// come, the open tab stays in sight.
+    /// A link's new tab stands at the right of the tab it came from, and however many come, or however narrow the window gets, the
+    /// open tab stays in sight.
     func testALinksTabOpensAtTheRightOfItsTab() async throws {
-        let (_, browser) = try onTop()
+        let (window, browser) = try onTop()
         let workspace = try workspace, space = browser.currentSpace, top = browser.rootView.sidebar.top
         let first = try await openTabAndWait(fixtureURL("/page-a?title=One")), second = try await openTabAndWait(fixtureURL("/page-a?title=Two"))
         let third = try await openTabAndWait(fixtureURL("/page-a?title=Three"))
@@ -122,6 +122,9 @@ final class TopTabsE2ETests: AereE2ETestCase {
         for _ in 0..<5 { _ = workspace.openTab(url: fixtureURL("/page-b"), in: space, after: first.id, load: false) }
         let stays = await waitUntil(timeout: 3) { isInSight(third.id) }
         XCTAssertTrue(stays, "The tabs that come don't push it out")
+        window.setContentSize(NSSize(width: window.frame.width - 200, height: window.frame.height))
+        browser.rootView.layoutSubtreeIfNeeded()
+        XCTAssertTrue(isInSight(third.id), "Nor does a narrower window")
     }
 
     /// Pinned tabs are icons at the start, a folder opens a card, its open tab stands beside it, and everything follows the names,

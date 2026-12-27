@@ -755,7 +755,7 @@ enum AppCommand: String, CaseIterable, Equatable {
                                   "sidebar size", "resize sidebar"]
         case .tabsOnTop: ["move tabs to the top", "tabs on top", "horizontal tabs", "tab bar", "top tabs"]
         case .tabsOnLeft: ["move tabs to the left", "tabs on the left", "left tabs", "tabs on the side", "vertical tabs", "sidebar tabs"]
-        case .tabsOnRight: ["move tabs to the right", "tabs on the right", "right tabs", "tabs on the side", "vertical tabs", "sidebar tabs"]
+        case .tabsOnRight: ["move tabs to the right", "tabs on the right", "right tabs"]
         case .sidebarSide: ["move sidebar to the other side", "sidebar on the right", "sidebar on the left", "right sidebar", "left sidebar",
                             "move sidebar", "switch sidebar side"]
         case .copyURL: ["copy url", "copy link", "copy address", "copy page url", "copy page link"]
