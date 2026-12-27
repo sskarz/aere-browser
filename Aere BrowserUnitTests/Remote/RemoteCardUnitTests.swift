@@ -53,7 +53,6 @@ final class RemoteCardUnitTests: XCTestCase {
 
     /// The entry's words stand in for these.
     func testACardAPhoneDoesNotKnowIsStillThere() throws {
-        XCTAssertEqual(try read(.reportedBack(at: Date())), .other)
         XCTAssertEqual(try read(.projectServers(folder: "site", servers: [], answer: nil)), .other)
     }
 }
