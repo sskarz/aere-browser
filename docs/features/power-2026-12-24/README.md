@@ -26,9 +26,9 @@ December 26. Chip watts above the browser's own idle. The lower six: median of t
 (a) Against the idle before the phases only. Another app was busy during the idle after them (0.33 W instead of 0.18), which would have
 made Aere look better: 0.49, 0.49 and 0.40.
 (b) From the first night: this part of Safari's repeat no longer fitted.
-(c) **In doubt, to be measured again: don't quote the local file.** The test's own server sent it without a speed limit, and WebKit then
-fetched 2.9 GB a minute, Chrome 66 MB. A later test on the same Mac (PR 430) had WebKit at 0.43 to 0.50 W in total that way and 0.35 W at
-20 Mbit/s, and Chrome at 0.39 to 0.42 W without a limit. How the others fetch it isn't known.
+(c) **In doubt, to be measured again: don't quote the local file.** The test's own server sent it without a speed limit. In a later test on
+the same Mac (PR 430, a bare WebKit view) WebKit then fetched 2.9 GB a minute and took 0.43 to 0.50 W in total, and 0.35 W at 20 Mbit/s. Chrome
+fetched 66 MB and took 0.39 to 0.42 W without a limit; with one it wasn't measured. That explains a part of the gap here, not all of it.
 
 - **Reading: two groups.** Helium, Aere, Ardia and Dia take 0.56 to 0.62 W; Safari, Chrome, Aside, Firefox and Zen 0.83 to 1.16. The Verge showed
   a moving ad in Chrome, Firefox, Zen and Aside that day and none in the low group, so ad blocking is probably a large part of it. Not separated.
@@ -36,7 +36,7 @@ fetched 2.9 GB a minute, Chrome 66 MB. A later test on the same Mac (PR 430) had
 - **Scrolling and tab switches:** Aere, Chrome and, for scrolling, Safari are level. The medians of the other six are higher, clearly so for Zen,
   Helium and Ardia in scrolling and for Ardia, Dia and Aside in switching. Firefox is close to Chrome in both.
 - **The local file** came out highest for Aere and Safari, four times Chrome's that day and twice on the first night. Part of that is the
-  test's own doing (c), so it doesn't show a weak spot of Aere yet.
+  test's own doing (c); how much of a gap is left is open.
 - **Ardia and Dia pay for tab switches in their own window**: 150 and 103 CPU ms a second above the keys alone, Chrome 39.
 
 **How far to trust it.** Rounds of one browser differ by up to 0.16 W, Helium's YouTube by 0.33 (1.16, then 0.83; one of macOS's jobs ran a little
@@ -77,7 +77,7 @@ Median of two runs and the range. All 18 runs counted.
 | Scrolling | 0.39 (0.36 to 0.42) | 0.39 (0.36 to 0.42) | 0.43 (0.42 to 0.44) |
 | Two tab switches a second | 0.24 (0.24 to 0.25) | 0.20 (0.19 to 0.22) | 0.46 (0.45 to 0.48) |
 
-- **Safari does beat Chrome where people spend their time**: 10 % less for reading, 18 % less for YouTube. Chrome wins the
+- **Safari does beat Chrome where people spend their time**: 10 % less for reading, 18 % less for YouTube. Chrome came out lower for the
   local file (c) and nonstop tab switching, and the second was half of what the earlier comparison measured. On the 26th Chrome's YouTube
   came closer to this Safari figure (0.52), but not with idle included (0.76 against 0.65).
 - **Aere is lowest for reading.** The Verge showed a video ad in Chrome and Safari and none in Aere, so ad blocking is
@@ -95,9 +95,9 @@ Median of two runs and the range. All 18 runs counted.
   that time is not known (redrawing its toolbar and tabs, or a picture of the page, are guesses).
 - **The test wasn't hard on Safari.** With ⌘1 and ⌘2 it took 0.43 W; a normal window took 1.00 W, more than the private one.
   Scrolling was the same in all three.
-- **The local file** costs Aere and Safari twice what it costs Chrome, for the same CPU time (about 57 ms a second in the helpers)
-  but 0.27 W of CPU power against 0.06. Both play it through WebKit. Part of the cause is the test (c); YouTube at
-  1440p, probably another codec, goes the other way.
+- **The local file** came out at twice Chrome's for Aere and Safari, for the same CPU time (about 57 ms a second in the helpers)
+  but 0.27 W of CPU power against 0.06. Both play it through WebKit. Part of the cause is the test (c), the
+  rest isn't known. YouTube at 1440p, probably another codec, goes the other way.
 - Some Aere and Safari runs started at 30 frames a second and others at 60, without Low Power Mode; Chrome never did. The reading mix
   and YouTube came out alike either way. Cause not known.
 
