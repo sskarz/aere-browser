@@ -88,20 +88,19 @@ struct StartPage: View {
         GeometryReader { space in
             // (Under the card that shows a move.)
             let low = top + 26 + (model.coach.move == nil ? 0 : 58), start = hasField ? max(0, min(low, space.size.height - 68)) : low, room = min(space.size.height, edge ?? .infinity) - start - 16 - (hasField ? 68 : 0)
-            // What there is no room for stays away: a search with its keyboard leaves little of a small screen.
-            let hasWords = room >= line + 72, high = min(130, room - (hasWords ? line + 12 : 0)), hasDrawing = high >= 40
+            // What there is no room for stays away: a search with its keyboard leaves little of a small screen. The room for it comes and
+            // goes bit by bit, as the card grows under a finger: nothing jumps, and nothing comes after the card.
+            let said = min(line + 12, max(0, room - 60)), hasWords = said == line + 12, high = min(130, room - said), hasDrawing = high >= 40, tall = max(0, min(high, high * 2 - 40))
             VStack(spacing: 0) {
-                drawing.frame(height: hasDrawing ? high : 0).opacity(hasDrawing ? 1 : 0)
-                words.frame(height: hasWords ? line : 0).padding(.top, hasWords ? 12 : 0).opacity(hasWords ? 1 : 0).accessibilityHidden(!hasWords)
-                if hasField { field.padding(.top, hasDrawing || hasWords ? 16 : 0).transition(.opacity) }
+                drawing.frame(height: tall).animation(hasDrawing ? Animation.fade : nil) { $0.opacity(hasDrawing ? 1 : 0) }
+                Color.clear.frame(height: said).overlay(alignment: .bottom) { words.frame(height: line).animation(hasWords ? Animation.fade : nil) { $0.opacity(hasWords ? 1 : 0) }.accessibilityHidden(!hasWords) }
+                if hasField { field.padding(.top, min(16, tall * 0.4)).transition(.opacity) }
             }
             .padding(.horizontal, 24)
             .padding(.top, start)
             .frame(maxWidth: .infinity, alignment: .top)
             .opacity(hasSettled ? 1 : 0)
             .animation(.fade, value: hasSettled)
-            .animation(.fade, value: hasWords)
-            .animation(.fade, value: hasDrawing)
         }
         .animation(.fade, value: hasField)
         .animation(Feel.panel.moving(isCalm), value: model.coach.move == nil)
