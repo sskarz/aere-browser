@@ -118,15 +118,18 @@ final class Mac {
         }
     }
 
-    /// The handshake. `onCode`: what the person at the machine does with the digits.
-    func greet(onCode: ((String) -> Void)? = nil) -> RemoteDeviceHandshake.Step? {
-        var handshake = RemoteDeviceHandshake(identity: identity, name: name, knownHost: nil)
-        send(RemoteWire.line(handshake.hello))
+    /// The handshake. `onCode`: what the person at the machine does with the digits. `isBegunOnly`: it leaves before it proves its key.
+    /// `change`: of what it says first.
+    func greet(isBegunOnly: Bool = false, kind: RemoteDeviceKind = .mac, change: (RemoteGreeting) -> RemoteGreeting = { $0 }, onCode: ((String) -> Void)? = nil) -> RemoteDeviceHandshake.Step? {
+        var handshake = RemoteDeviceHandshake(identity: identity, name: name, kind: kind, knownHost: nil)
+        send(RemoteWire.line(change(handshake.hello)))
         while let line = line(within: 15) {
             guard let greeting = RemoteWire.read(RemoteGreeting.self, from: line) else { continue }
             let step = handshake.receive(greeting)
             switch step {
-            case .send(let next): send(RemoteWire.line(next))
+            case .send(let next):
+                if isBegunOnly { return step }
+                send(RemoteWire.line(next))
             case .showCode(let code):
                 guard let onCode else { return step }
                 onCode(code)

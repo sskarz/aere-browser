@@ -32,7 +32,9 @@ For an agent it names only which one. That agent's own updater runs, with nothin
   It is said when a phone connects and when something changed. An older phone skips it. A phone asks nothing of a Mac that never said it.
 - **Once nothing is in the way** is `QuietUpdate` with looser rules (`obstacle(_:asked:)`): the agents done for 20 seconds, nobody at the Mac
   for two minutes or the screen locked, no question open, nothing that would get lost. It needn't be night, and other devices may be in use.
-  It looks every five seconds. A page that holds it up is asked again after a minute. The wish lives in memory only.
+  It looks every five seconds. A page that holds it up is asked again after a minute. The wish lives in memory only, and goes with the phone
+  that had it: removed, or sharing or agents switched off (`RemoteHostUpdates.forget`). "Now" goes the same way until Sparkle is told.
+  Another phone that wants the same update still gets it, once nothing is in the way.
 - **Now** is held to what the person was shown. An agent that began meanwhile, or a page with something typed in it, and nothing happens
   but that the phone shows the new list. After a download the pages are asked again. A sheet has to be closed at the Mac. A page's own
   "Leave this page?" never stands there unanswered: it gets Leave if the person was told of it, else Stay.

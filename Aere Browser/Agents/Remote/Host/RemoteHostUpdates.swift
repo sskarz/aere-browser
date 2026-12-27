@@ -40,6 +40,10 @@ final class RemoteHostUpdates {
     static let didNotQuit = "Aere stayed open there. Something on that Mac may be waiting for an answer."
 
     private var wish: Wish?
+    /// The phone that pressed last. Its wish goes with it.
+    private var wisher: String?
+    /// Those that wait for the same update: for them it goes in once nothing is in the way.
+    private var waiting: Set<String> = []
     private var problem: String? { didSet { (problemAt, problemBuild) = (Self.time, center.newer?.build) } }
     private var problemAt: TimeInterval = 0, problemBuild: String?
     /// Those who pressed have seen it by then.
@@ -57,6 +61,8 @@ final class RemoteHostUpdates {
     }
 
     private var leaving = Leaving.no
+    /// Which restart was the last to be a moment away.
+    private var restart = 0
     var isLeaving: Bool { leaving != .no }
     /// "Now" asks the pages: when they last had nothing to lose, and whether they are being asked again.
     private var pagesAskedAt: TimeInterval?, isAskingPages = false
@@ -68,6 +74,8 @@ final class RemoteHostUpdates {
     private(set) lazy var agents = RemoteHostAgentUpdates { [weak self] in self?.changed() }
     /// Tests drive the update card without Sparkle.
     var speaksInTests = false
+    /// (Tests) What the open pages answer.
+    var pagesInTests: (() async -> Bool)?
     private var isPossible: Bool { speaksInTests || AereAppController.shared.updater.isActive }
 
     // MARK: What a phone is told
@@ -153,8 +161,9 @@ final class RemoteHostUpdates {
     // MARK: What a phone may do
 
     /// Nil: that is done, or begins now.
-    func take(_ ask: RemoteUpdateAsk) async -> String? {
+    func take(_ ask: RemoteUpdateAsk, from device: String) async -> String? {
         guard isPossible else { return RemotePhoneLimits.onlyOnTheMac }
+        guard isLetIn(device) else { return RemoteHost.isNotLetIn }
         defer { changed() }
         if case .agent(let kind) = ask {
             // It would end in the middle.
@@ -174,27 +183,52 @@ final class RemoteHostUpdates {
             if case .whenDone = wish { drop() }
             return nil
         case .whenDone(let build):
+            waits(device, for: build)
             if let problem = problem(with: build) { return problem.words }
-            wish = .whenDone(build: build)
+            if wish?.build != build { waiting = [] }
+            (wish, wisher) = (.whenDone(build: build), device)
+            waiting.insert(device)
             pageHolds = false
             follow()
             return nil
         case .now(let build, let stopping, let others):
+            waits(device, for: build)
             if let problem = problem(with: build) { return problem.words }
             let stopping = Set(stopping), others = Set(others)
             if let problem = whatCame(besides: stopping, others) { return problem }
             if !others.contains(RemoteUpdate.Other.page.rawValue) {
                 let mayGo = await pagesMayGo()
+                // The pages took a moment.
+                guard isLetIn(device) else { return RemoteHost.isNotLetIn }
                 pageHolds = !mayGo
                 guard mayGo else { return Self.aPageHolds }
-                // The pages took a moment.
                 if let problem = self.problem(with: build) { return problem.words }
                 if let problem = whatCame(besides: stopping, others) { return problem }
             }
             pagesAskedAt = Self.time
-            wish = .now(build: build, stopping: stopping, others: others)
+            if wish?.build != build { waiting = [] }
+            (wish, wisher) = (.now(build: build, stopping: stopping, others: others), device)
             return nil
         }
+    }
+
+    private func isLetIn(_ device: String) -> Bool { AereSettings.shared.agentsEnabled && RemoteHost.shared.isStillAllowed(device) }
+
+    /// Pressed while another phone's restart is a moment away: if that one is called off, this phone's wish is still there.
+    private func waits(_ device: String, for build: String) {
+        if leaving == .soon, wish?.build == build { waiting.insert(device) }
+    }
+
+    /// `device` is let in no more. Nil: none is.
+    func forget(_ device: String? = nil) {
+        if let device { waiting.remove(device) } else { waiting = [] }
+        guard let wish, device == nil || device == wisher else { return }
+        if let next = waiting.first {
+            (self.wish, wisher) = (.whenDone(build: wish.build), next)
+            follow()
+        } else { drop() }
+        // Sparkle hasn't been told yet.
+        if leaving == .soon { stays() } else { changed() }
     }
 
     /// `words` nil: nothing is left to do. Itself nil: it is the one that is offered.
@@ -214,6 +248,7 @@ final class RemoteHostUpdates {
     }
 
     private func pagesMayGo() async -> Bool {
+        if let pagesInTests { return await pagesInTests() }
         let tabs = LeavePageGate.tabsThatMayAsk(AereAppController.shared.engine.openTabs)
         return await withCheckedContinuation { continuation in
             var isOver = false
@@ -239,7 +274,7 @@ final class RemoteHostUpdates {
     }
 
     private func drop() {
-        wish = nil
+        (wish, wisher, waiting) = (nil, nil, [])
         pageHolds = false
         timer?.invalidate()
         timer = nil
@@ -267,11 +302,13 @@ final class RemoteHostUpdates {
             if !leavesPages, pagesAskedAt.map({ Self.time - $0 > 5 }) ?? true { return askPagesAgain(for: build) }
             pageHolds = false
             leaving = .soon
+            restart += 1
+            let restart = restart
             // The answer to the press goes out first.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
                 MainActor.assumeIsolated {
                     // (Pressed at the Mac meanwhile.)
-                    guard self.leaving == .soon else { return }
+                    guard self.leaving == .soon, self.restart == restart else { return }
                     guard self.center.canInstallWaiting else {
                         self.drop()
                         return self.stays()
@@ -341,7 +378,7 @@ final class RemoteHostUpdates {
         let held = held
         self.held = []
         for one in held {
-            guard let device = one.connection.device, RemoteHost.shared.isStillAllowed(device) else { continue }
+            guard let device = one.connection.device, isLetIn(device) else { continue }
             one.connection.take(one.request)
         }
         changed()
@@ -357,6 +394,6 @@ final class RemoteHostUpdates {
 
     func resetForTests() {
         drop()
-        (problem, leaving, held, speaksInTests, pagesAskedAt, isAskingPages) = (nil, .no, [], false, nil, false)
+        (problem, leaving, held, speaksInTests, pagesInTests, pagesAskedAt, isAskingPages) = (nil, .no, [], false, nil, nil, false)
     }
 }
