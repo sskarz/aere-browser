@@ -221,6 +221,7 @@ Compared feature by feature on 2026-12-26.
 - **Several iPhones**: iCloud's subscriptions belong to the person, and it pushes to all their devices. So a question is one record for all phones
   that want alerts (`RemoteAlertPost`), and there is one pair of subscriptions for all of them. A record per phone would ring every phone once for each.
   A phone that a record isn't for (alerts on for another Mac only) puts it into the list without a sound.
+  One that turns alerts on while a question is out hears of the next one.
 - **From whom**: the key that opened an alert says which Mac it is from, not the alert.
 - **Over**: the Mac deletes the record when the question is answered. The phone hears that quietly, when iOS lets it, and takes the alert
   away; opening the app does the same. At its next start Aere deletes what a quit left behind.
@@ -242,7 +243,8 @@ Before a release:
 3. Look what the person's other Macs show: an app that uses the same container and takes pushes
    [is reported](https://developer.apple.com/forums/thread/853420) to get them too, for good. The owner chose Sync's container all the same (2026-12-27), so
    other Macs with Sync on most likely say "An agent needs you" as well. Aere Browser on the iPhone never asks to show notifications, so it shows none.
-4. Look that Development's `AereAlert` has one field, `sealed`, then deploy the schema. It can't be taken back. This is a deploy of its own after Sync's
+4. Look that Development's `AereAlert` has one field, `sealed` (a `to` is from a build before 2026-12-27: delete it there first), then deploy the schema,
+   also if the console lists no changes: the [subscriptions](https://developer.apple.com/forums/thread/853177) go with it. It can't be taken back. This is a deploy of its own after Sync's
    first one: each deploy adds what is new in Development.
 
 Until step 4 is done a released app doesn't offer alerts (`Alerts.areOut`): turning them on would fail each time. Debug builds do. A phone that already had them from a Debug build can still turn them off. `areOut` goes with step 4.

@@ -78,13 +78,15 @@ final class PhoneAlertTests: XCTestCase {
 
     /// Up to beta 54 a Mac writes one for each phone, which this app doesn't read.
     @MainActor func testAMacThatSendsThemTheOldWayNeedsANewerAere() async throws {
-        let mac = FakeMac()
+        let mac = FakeMac(), macs = try macs(mac, alerts: true), link = macs.links[0]
         mac[\.offer] = RemoteAlertOffer(isPossible: true, key: mac.identity.alertKey(for: "phone"), way: nil)
-        let macs = try macs(mac), link = macs.links[0]
+        XCTAssertTrue(link.hasAlerts)
+        XCTAssertFalse(macs.wantsNoAlerts)
         macs.wake()
-        await wait("an offer") { link.canAlert != nil }
+        await wait("told to stop") { mac.requests.contains { if case .alerts(_, false, nil) = $0 { true } else { false } } }
         XCTAssertEqual(link.canAlert, false)
         XCTAssertFalse(link.hasAlerts)
+        XCTAssertTrue(macs.wantsNoAlerts)
         let old = try XCTUnwrap(RemoteWire.read(RemoteAlertOffer.self, from: Data(#"{"isPossible":true}"#.utf8)))
         XCTAssertFalse(old.arrives)
     }
@@ -194,6 +196,7 @@ final class PhoneAlertTests: XCTestCase {
         let mac = FakeMac(), macs = PhoneMacs(file: file, world: mac.world())
         XCTAssertTrue(macs.links.isEmpty)
         XCTAssertFalse(macs.isOver(alert(mac)), "nothing is known yet")
+        XCTAssertFalse(macs.wantsNoAlerts)
         try FileManager.default.removeItem(at: file)
         try JSONEncoder().encode([PhoneMac(mac.link)]).write(to: file)
         macs.wake()

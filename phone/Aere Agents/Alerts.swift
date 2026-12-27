@@ -48,7 +48,12 @@ final class Alerts: NSObject {
             UNNotificationCategory(identifier: PhoneAlertNote.plain, actions: [], intentIdentifiers: []),
         ])
         // iOS wants to be asked at each start: the phone's address for alerts can change.
-        guard AppModel.shared.macs.links.contains(where: \.hasAlerts) else { return }
+        let macs = AppModel.shared.macs
+        guard macs.links.contains(where: \.hasAlerts) else {
+            // The last Mac may have turned them off. Else those for the person's other iPhones would still be listed here.
+            if macs.wantsNoAlerts { UIApplication.shared.unregisterForRemoteNotifications() }
+            return
+        }
         UIApplication.shared.registerForRemoteNotifications()
         Task { if await checkAccount() { try? await subscribe() } }
     }
@@ -249,8 +254,9 @@ extension Alerts: UNUserNotificationCenterDelegate {
     /// The app is on screen. The list shows what needs the person anyway, so only a line comes down, and none for what they look at.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         let chat = PhoneAlert(in: notification.request.content.userInfo)?.alert.chat
+        let isQuiet = notification.request.content.interruptionLevel == .passive
         let answer = Answer<UNNotificationPresentationOptions> { completionHandler($0) }
-        Task { @MainActor in answer.give(chat != nil && AppModel.shared.isShowing(chat) ? [] : [.banner, .list]) }
+        Task { @MainActor in answer.give(chat != nil && AppModel.shared.isShowing(chat) ? [] : isQuiet ? [.list] : [.banner, .list]) }
     }
 }
 

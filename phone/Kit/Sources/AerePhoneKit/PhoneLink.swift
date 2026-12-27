@@ -1406,9 +1406,11 @@ public final class PhoneLink: Identifiable {
         // While it is being set up nothing of it is kept (`keepKey`).
         guard isAdded else { return }
         let key = offer.arrives ? offer.key : nil
-        // That Mac still sends them from before this phone was set up anew. Here nothing listens for them any more, so they are off.
-        if let key, key.name != mac.alertKey, !wantsAlerts {
+        // That Mac still sends them from before this phone was set up anew, or in the way of an older Aere. Here nothing opens them,
+        // so they are off there too.
+        if let sent = offer.key, !offer.arrives || (sent.name != mac.alertKey && !wantsAlerts) {
             forgetAlerts()
+            onKeep?()
             press({ .alerts(id: $0, on: false, account: nil) }) { _ in }
             return
         }

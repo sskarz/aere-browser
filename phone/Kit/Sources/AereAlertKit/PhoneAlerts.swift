@@ -25,7 +25,7 @@ public struct PhoneAlert: Codable, Equatable, Sendable {
 
     public enum Found: Equatable, Sendable {
         case opened(PhoneAlert)
-        /// iCloud rings every iPhone of the person, and this one is only for others of them.
+        /// iCloud rings every iPhone of the person, and this one is for others of them, or from a Mac that was taken off this one.
         case forAnother
         /// It may be for this one: the keychain can't be read yet, or it isn't in order.
         case unreadable

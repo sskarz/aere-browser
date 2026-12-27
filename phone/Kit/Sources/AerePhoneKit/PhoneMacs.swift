@@ -176,7 +176,8 @@ public final class PhoneMacs {
 
     private func forget(_ link: PhoneLink) {
         link.onKeep = nil
-        // Else that Mac would go on writing alerts for this phone. One that isn't connected now does, until the phone is removed there too.
+        // Else that Mac would go on writing alerts for this phone. One that isn't connected now does, until the phone is removed there
+        // too; they are listed without a sound (`PhoneAlert.Found.forAnother`).
         if link.hasAlerts { link.press({ .alerts(id: $0, on: false, account: nil) }) { _ in } }
         link.sleep()
         link.stopUploads()
@@ -186,6 +187,9 @@ public final class PhoneMacs {
     }
 
     // MARK: Alerts
+
+    /// Certain that nothing should ring here: not so while the list can't be read.
+    public var wantsNoAlerts: Bool { !isUnread && !links.contains(where: \.hasAlerts) }
 
     private func link(of alert: PhoneAlert) -> PhoneLink? { links.first { $0.mac.alertKey == alert.key } }
 

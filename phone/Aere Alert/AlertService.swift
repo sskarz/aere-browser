@@ -52,7 +52,7 @@ final class AlertService: UNNotificationServiceExtension {
             }
             switch PhoneAlert.find(in: record, id: id, keys: KeychainPhoneKeys(service: PhoneAlertKeys.service, group: PhoneAlertKeys.accessGroup)) {
             case .opened(let alert): delivery.finish { PhoneAlertNote.fill($0, with: alert) }
-            case .forAnother: delivery.finish { PhoneAlertNote.hush($0, title: "An agent asked something", body: "Your other iPhone has the question.") }
+            case .forAnother: delivery.finish { PhoneAlertNote.hush($0, title: "An agent asked something", body: "It isn\u{2019}t for this iPhone.") }
             case .unreadable: delivery.finish()
             }
         }
