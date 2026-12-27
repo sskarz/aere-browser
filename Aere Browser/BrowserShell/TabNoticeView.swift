@@ -304,8 +304,9 @@ final class TabNoticeView: ScribbleDrawnView {
         }
         if let usernameBox, let passwordBox {
             // Tab goes from the user name to the password, then on to whatever else the keyboard may reach here, and round.
-            let stops: [NSView] = [usernameBox.field, passwordBox.field] + [rememberToggle, secondaryButton, primaryButton].compactMap { $0 }
-            for (stop, next) in zip(stops, stops.dropFirst() + [usernameBox.field]) { stop.nextKeyView = next }
+            let reachable: [NSView?] = [usernameBox.field, passwordBox.field, rememberToggle, secondaryButton, primaryButton]
+            let stops = reachable.compactMap { $0 }
+            for (index, stop) in stops.enumerated() { stop.nextKeyView = stops[(index + 1) % stops.count] }
         }
     }
 
