@@ -56,7 +56,7 @@ struct ChatView: View {
     }
 
     private var entries: [RemoteEntry] {
-        let all = PhoneText.shown(there.map(link.entries) ?? [])
+        let all = PhoneText.shown(there.map(link.entries) ?? [], isOver: there.map { PhoneText.isOver($0.state) } ?? false)
         // The card says so, and here it isn't done in that Mac's Settings.
         return signsIn == nil ? all : all.filter { !PhoneText.saysSignedOut($0) }
     }
@@ -312,7 +312,7 @@ struct ChatView: View {
             AskCard(title: ask.question?.text ?? PhoneText.step(ask.tool), line: "", asking: Asking(mac: link.id, project: project, chat: chat, place: "ask \(chat)"))
         } else if let what = PhoneText.waitsAtTheMac(there.state) {
             NeedNote(title: "Needs you on \(link.name)", line: what)
-        } else if ["working", "starting", "waiting"].contains(there.state.status), there.entries.last?.activity?.isRunning != true {
+        } else if ["working", "starting", "waiting"].contains(there.state.status), entries.last?.activity?.isRunning != true {
             WorkingLine(text: there.state.line.isEmpty ? "Working" : there.state.line).font(.subheadline).soft()
         }
     }

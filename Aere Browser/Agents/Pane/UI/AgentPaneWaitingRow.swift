@@ -35,8 +35,9 @@ final class AgentPaneWaitingRow: AgentPaneRowView {
 
     init(entry: AgentPaneEntry, isNote: Bool, isHidden: Bool, isStart: Bool, isOpen: Bool, known: Known?) {
         // (In the order the transcript's `makeRow` asks.)
+        isPickUp = AgentPickUpRow.isPickUp(entry)
+        let isNote = isNote && !isPickUp
         self.isNote = isNote
-        isPickUp = !isNote && AgentPickUpRow.isPickUp(entry)
         let hides = isHidden && !isNote && !isPickUp
         self.isStart = hides && isStart
         isNothing = hides && !isStart

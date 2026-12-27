@@ -501,3 +501,121 @@ nonisolated enum AgentPaneMarkdownParser {
         return out.map { $0.replacingOccurrences(of: "\\|", with: "|") }
     }
 }
+
+// MARK: - Addresses
+
+/// The addresses of links that stand in angle brackets, as Markdown has them when there are spaces in them, "[Open the mockup](</Users/me/My
+/// Files/index.html>)", and paths written without them, "[notes](/Users/me/My Files/a.md)". Every agent writes some, Codex all of its own.
+nonisolated enum AgentPaneMarkdownAddress: Equatable {
+    /// `end`: the place after its ")".
+    case whole(String, end: Int)
+    /// More of it has to come.
+    case coming
+    /// No address, or one that Markdown reads as it is: its first characters say so.
+    case none
+    /// It began like one and isn't.
+    case broken
+
+    /// A line can be long and hold many "](" (an agent may be steered into writing one): each is looked at only so far.
+    static let longest = 4_096
+    /// So many `broken` ones in a line, and the rest stays as typed.
+    static let mostBroken = 8
+
+    /// What stands in the brackets that open at `at`.
+    static func read(_ all: [Character], at: Int) -> Self {
+        guard at < all.count, all[at] == "(" else { return .none }
+        let stop = min(all.count, at + longest)
+        guard let first = all[(at + 1)..<stop].firstIndex(where: { $0 != " " }) else { return .none }
+        if all[first] == "<" {
+            guard let close = all[(first + 1)..<stop].firstIndex(where: { "<>\n".contains($0) }) else { return stop < all.count ? .broken : .coming }
+            guard all[close] == ">", close > first + 1 else { return .broken }
+            var next = close + 1
+            func skipSpaces() { while next < stop, all[next] == " " { next += 1 } }
+            skipSpaces()
+            // (A title.)
+            if next < stop, all[next] == "\"" || all[next] == "'" {
+                guard let end = all[(next + 1)..<stop].firstIndex(of: all[next]) else { return stop < all.count ? .broken : .coming }
+                next = end + 1
+                skipSpaces()
+            }
+            guard next < stop else { return stop < all.count ? .broken : .coming }
+            return all[next] == ")" ? .whole(String(all[(first + 1)..<close]), end: next + 1) : .broken
+        }
+        guard isPath(all[first..<min(stop, first + 7)]) else { return .none }
+        guard let found = AgentPaneMediaText.address(all, at: at, before: stop) else {
+            return stop < all.count || all[at..<stop].contains(where: \.isNewline) ? .broken : .coming
+        }
+        return .whole(found.address, end: found.end)
+    }
+
+    private static func isPath(_ start: some Sequence<Character>) -> Bool {
+        let start = String(start)
+        return start.hasPrefix("/") && !start.hasPrefix("//") || start.hasPrefix("~/") || start.lowercased().hasPrefix("file://")
+    }
+
+    /// `text` with those addresses as `AttributedString(markdown:)` takes them: "[notes](/Users/me/My%20Files/a.md)". The rest stays.
+    static func spelledOut(_ text: String) -> String {
+        guard text.contains("](") else { return text }
+        let all = Array(text)
+        var out: [Character] = []
+        out.reserveCapacity(all.count + 32)
+        /// Where the last run of so many ticks starts: one with none after it opens no code.
+        var lastTicks: [Int: Int] = [:]
+        var tick = all.firstIndex(of: "`") ?? all.count
+        while tick < all.count {
+            let ticks = all[tick...].prefix { $0 == "`" }.count
+            if ticks > 0 { lastTicks[ticks] = tick }
+            tick += max(1, ticks)
+        }
+        /// The "[" that are open: whether each is a picture's.
+        var opens: [Bool] = []
+        var at = 0, broken = 0
+        while at < all.count {
+            var end = at + 1
+            switch all[at] {
+            case "\\": end = min(at + 2, all.count)
+            case "`":
+                // Code, when as many ticks close it.
+                func run(_ from: Int) -> Int { all[from...].prefix { $0 == "`" }.count }
+                let ticks = run(at)
+                end = at + ticks
+                guard lastTicks[ticks, default: 0] >= end else { break }
+                var next = end
+                while all[next] != "`" || run(next) != ticks { next += all[next] == "`" ? run(next) : 1 }
+                end = next + ticks
+            case "[": opens.append(at > 0 && all[at - 1] == "!")
+            case "]":
+                guard let isPicture = opens.popLast(), at + 1 < all.count, all[at + 1] == "(", broken < mostBroken else { break }
+                let found = read(all, at: at + 1)
+                guard case .whole(let address, let after) = found else {
+                    if found != .none { broken += 1 }
+                    break
+                }
+                out += "](" + encoded(address) + ")"
+                // (No link stands in another link's words.)
+                if !isPicture { opens = [] }
+                at = after
+                continue
+            default: break
+            }
+            out += all[at..<end]
+            at = end
+        }
+        return String(out)
+    }
+
+    /// What can't stand in an address is written as "%20" and the like; what is written so already stays.
+    private static func encoded(_ address: String) -> String {
+        let isPath = isPath(address.prefix(7)), all = Array(address.utf8)
+        // "#L12" behind a path is a line. Any other "#" is the name's.
+        let line = isPath ? address.range(of: #"#L\d+(C\d+)?(-L?\d+(C\d+)?)?$"#, options: .regularExpression).map { address.utf8.distance(from: address.startIndex, to: $0.lowerBound) } : nil
+        let plain = Set(("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~/:@!$*+,;=" + (isPath ? "" : "?#&'[]")).utf8)
+        let digits = Set("0123456789abcdefABCDEF".utf8)
+        var out = ""
+        for (index, byte) in all.enumerated() {
+            let isWritten = byte == UInt8(ascii: "%") && index + 2 < all.count && digits.contains(all[index + 1]) && digits.contains(all[index + 2])
+            if plain.contains(byte) || isWritten || index == line { out.unicodeScalars.append(Unicode.Scalar(byte)) } else { out += "%" + (byte < 16 ? "0" : "") + String(byte, radix: 16, uppercase: true) }
+        }
+        return out
+    }
+}

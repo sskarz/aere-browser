@@ -5,6 +5,7 @@
 //  An agent's answer: headings, lists, code, tables. The text is the agent's, so it is drawn as text only (`PhoneBlock`).
 //
 
+import AereAgentKit
 import AerePhoneKit
 import Foundation
 import SwiftUI
@@ -42,7 +43,7 @@ extension EnvironmentValues {
     @Entry var refs = PhoneRefs(nil)
 }
 
-/// The threads and pull requests that a project's chats name can be pressed.
+/// The threads, pull requests and artifacts that a project's chats name can be pressed.
 struct KnowsRefs: ViewModifier {
     let link: PhoneLink
     let project: UUID
@@ -50,8 +51,12 @@ struct KnowsRefs: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .environment(\.refs, PhoneRefs(link.project(project)))
+            .environment(\.refs, PhoneRefs(link.project(project), artifacts: link.artifacts(of: project)))
             .environment(\.openURL, OpenURLAction { url in
+                if let id = PhoneRefs.artifact(in: url), let artifact = link.artifacts(of: project).first(where: { $0.id == id }) {
+                    app.open(artifact: id, in: artifact.chat, of: project, on: link.id)
+                    return .handled
+                }
                 guard let thread = PhoneRefs.thread(in: url) else { return .systemAction }
                 app.openThread(thread, of: project, on: link.id)
                 return .handled
@@ -68,7 +73,7 @@ private struct BlockView: View {
     /// Bold, italic, code and links inside a line. Only web and mail links stay links, and those to what the project has.
     private func inline(_ text: String) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
-        let line = (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+        let line = (try? AttributedString(markdown: PhoneText.markdown(text), options: options)) ?? AttributedString(text)
         return refs.linked(line, code: line.runs.filter { $0.inlinePresentationIntent?.contains(.code) == true }.map(\.range))
     }
 

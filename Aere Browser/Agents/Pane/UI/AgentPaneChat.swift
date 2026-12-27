@@ -123,6 +123,14 @@ struct AgentPaneActivity: Equatable {
     var thoughtEnded: Date?
     var isRunning = true
 
+    /// A step that hasn't said it ended.
+    var hasOpenStep: Bool { tools.contains { $0.status == .pending || $0.status == .inProgress } }
+
+    mutating func stop() {
+        isRunning = false
+        if thoughtStarted != nil, thoughtEnded == nil { thoughtEnded = Date() }
+    }
+
     var thoughtSeconds: Int? {
         guard let start = thoughtStarted else { return nil }
         let end = thoughtEnded ?? Date()
@@ -2309,8 +2317,7 @@ final class AgentPaneChat {
             after.tools = Array(before.tools[(step.tool + 1)...])
             after.isRunning = before.isRunning
             before.tools.removeSubrange(step.tool...)
-            before.isRunning = false
-            if before.thoughtStarted != nil, before.thoughtEnded == nil { before.thoughtEnded = Date() }
+            before.stop()
         } else {
             before.tools.remove(at: step.tool)
         }
@@ -2324,6 +2331,12 @@ final class AgentPaneChat {
             nextEntryID += 1
         }
         let wasLast = step.entry == entries.count - 1
+        // (The step that was taken out may have been the last that ran.)
+        for index in rows.indices where !wasLast || index < rows.count - 1 {
+            guard case .activity(var activity) = rows[index].kind, activity.isRunning, !activity.hasOpenStep else { continue }
+            activity.stop()
+            rows[index].kind = .activity(activity)
+        }
         entries.replaceSubrange(step.entry...step.entry, with: rows)
         if wasLast, !rows.isEmpty {
             for index in step.entry..<entries.count { markDirty(index) }
@@ -3002,11 +3015,11 @@ final class AgentPaneChat {
     /// thread's question): the agent gets it, the person sees the agent's answer. A thread the coordinator started
     /// with no message of the person's shows one line for its first one instead ("Started by the coordinator").
     /// (Review) Exact senders only: a hand-off from a chat titled "thread pool fix" isn't hidden. The coordinator chat
-    /// hides nothing (a thread's question there stays a labelled bubble): `AgentPaneTranscript.hidesRelays`.
+    /// hides nothing (a thread's question there is a note's line, `ProjectNoteLine`): `AgentPaneTranscript.hidesRelays`.
     static func isHiddenRelay(_ entry: AgentPaneEntry) -> Bool {
         guard case .user = entry.kind, let from = entry.from else { return false }
         if from == "the coordinator" || from == "the coordinator's plan" { return true }
-        return from.range(of: #"^thread t[0-9]+$"#, options: .regularExpression) != nil
+        return AereInlineRefs.threadLabel(from: from) != nil
     }
 
     /// (2026-12-17) What goes after a forwarded message, in the same prompt: Aere's line saying whose words they are, and
@@ -4509,7 +4522,8 @@ final class AgentPaneChat {
             defer { claimAwaitingCards(); queueSawStep(call); showWhatItMade(call); media.stepEnded(raw) }
             // (2026-12-14) A step that finishes after the agent already wrote more (Antigravity does) is updated where it
             // is, in its own row: it used to start a new row with a copy of the step, and its first copy spun forever.
-            if updateEarlierTool(call) { return }
+            // A command left running ends in a later turn.
+            if updateEarlierTool(call, inThisTurn: false) { return }
             updateActivity { activity in
                 if let index = activity.tools.lastIndex(where: { $0.id == call.id }) {
                     Self.merge(call, into: &activity.tools[index])
@@ -4713,23 +4727,30 @@ final class AgentPaneChat {
         if merged.kind.isEmpty || merged.kind == "other", !call.kind.isEmpty { merged.kind = call.kind }
     }
 
-    /// How far back (rows) an update looks for its step in this turn's earlier activity rows.
+    /// How far back (rows) a step sent again is looked for in this turn's earlier activity rows.
     private static let earlierToolSearch = 60
 
-    /// (2026-12-14) Updates `call` in an activity row of this turn that is no longer the open one. False when it isn't
+    /// (2026-12-14) Updates `call` in an activity row (of this turn) that is no longer the open one. False when it isn't
     /// there (the open row, or a new call, takes it).
-    private func updateEarlierTool(_ call: AgentChatToolCall) -> Bool {
+    private func updateEarlierTool(_ call: AgentChatToolCall, inThisTurn: Bool = true) -> Bool {
         var index = entries.count - 1
-        var looked = 0
-        while index >= 0, looked < Self.earlierToolSearch {
+        var looked = 0, isEarlierTurn = false
+        while index >= 0, looked < Self.earlierToolSearch || !inThisTurn {
             defer { index -= 1; looked += 1 }
             switch entries[index].kind {
-            case .user where Self.startsTurn(entries[index]): return false
+            case .user where Self.startsTurn(entries[index]):
+                if inThisTurn { return false }
+                isEarlierTurn = true
             case .activity(var activity):
                 guard let at = activity.tools.lastIndex(where: { $0.id == call.id }) else { continue }
+                var call = call
+                // Its turn is over, and nothing would stop it again (`settleTurnTools`).
+                if isEarlierTurn, ![.completed, .failed].contains(call.status) { call.status = activity.tools[at].status }
                 // The open row (the last, still running) is `updateActivity`'s.
                 if index == entries.count - 1, activity.isRunning { return false }
                 Self.merge(call, into: &activity.tools[at])
+                // (Its last step ended, and something else stands below it.)
+                if activity.isRunning, !activity.hasOpenStep { activity.stop() }
                 entries[index].kind = .activity(activity)
                 markDirty(index)
                 return true
@@ -4751,12 +4772,8 @@ final class AgentPaneChat {
             case .activity(var activity):
                 // (Play-test 2026-12-16) The row itself stops too: one with a card under it ("Started t1") isn't the last
                 // row, so `finishActivity` never reached it and it read "Working · 2 steps" for good.
-                guard activity.isRunning
-                    || activity.tools.contains(where: { $0.status == .pending || $0.status == .inProgress }) else { continue }
-                if activity.isRunning {
-                    activity.isRunning = false
-                    if activity.thoughtStarted != nil, activity.thoughtEnded == nil { activity.thoughtEnded = Date() }
-                }
+                guard activity.isRunning || activity.hasOpenStep else { continue }
+                if activity.isRunning { activity.stop() }
                 for tool in activity.tools.indices where activity.tools[tool].status == .pending || activity.tools[tool].status == .inProgress {
                     activity.tools[tool].status = failed ? .failed : .completed
                 }
@@ -4767,11 +4784,11 @@ final class AgentPaneChat {
         }
     }
 
-    /// The open activity row stops ticking (answer text came, or the turn ended).
-    private func finishActivity() {
-        guard let last = entries.indices.last, case .activity(var activity) = entries[last].kind, activity.isRunning else { return }
-        activity.isRunning = false
-        if activity.thoughtStarted != nil, activity.thoughtEnded == nil { activity.thoughtEnded = Date() }
+    /// The open activity row stops ticking (answer text came, or the turn ended). `unlessBusy`: not while a step of it runs.
+    private func finishActivity(unlessBusy: Bool = false) {
+        guard let last = entries.indices.last, case .activity(var activity) = entries[last].kind, activity.isRunning,
+              !(unlessBusy && activity.hasOpenStep) else { return }
+        activity.stop()
         entries[last].kind = .activity(activity)
         markDirty(last)
     }
@@ -4796,6 +4813,8 @@ final class AgentPaneChat {
             revealAll()
             endStreamingReply()
         }
+        // What comes next gets a row of its own below this one (a card, a note), so the steps above are over.
+        finishActivity(unlessBusy: true)
         var entry = AgentPaneEntry(id: nextEntryID, kind: kind)
         if case .agent = kind, Self.settlesStreamingText, phase == .running, !isReplayingHistory {
             entry.isStreaming = true

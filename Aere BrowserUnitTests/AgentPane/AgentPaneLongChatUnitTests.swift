@@ -98,7 +98,11 @@ final class AgentPaneLongChatUnitTests: AereUnitTestCase {
     }
 
     /// The same places as when every row is there from the start (a window as high as the chat).
-    func testRowsMadeBitByBitStandAsIfMadeTogether() {
+    func testRowsMadeBitByBitStandAsIfMadeTogether() { standAsIfMadeTogether(hidesRelays: true) }
+    /// (There a thread's message is a line, and shares it with the notes next to it.)
+    func testRowsMadeBitByBitStandAsIfMadeTogetherInACoordinatorsChat() { standAsIfMadeTogether(hidesRelays: false) }
+
+    private func standAsIfMadeTogether(hidesRelays: Bool) {
         var entries = [entry(.user(text: "The brief\nof many\nlines", context: nil), from: "the coordinator")] + chat(5)
         let thread = UUID()
         func card(_ kind: AgentPaneCard.Kind) -> AgentPaneEntry { entry(.card(AgentPaneCard(kind: kind))) }
@@ -110,16 +114,16 @@ final class AgentPaneLongChatUnitTests: AereUnitTestCase {
                         card(.report(thread: thread, from: "t1 · Title", text: "Done.")), entry(.agent(text: "Good \(round)."))]
             entries += chat(3)
         }
-        let whole = transcript(entries, height: 60_000)
+        let whole = transcript(entries, height: 60_000, hidesRelays: hidesRelays)
         XCTAssertEqual(made(whole).count, entries.count)
-        let bits = transcript(entries)
+        let bits = transcript(entries, hidesRelays: hidesRelays)
         XCTAssertLessThan(made(bits).count, 60)
         while visible(bits).minY > 0 { scroll(bits, to: max(0, visible(bits).minY - 200)) }
         for (index, (one, other)) in zip(bits.rows, whole.rows).enumerated() where !(one is AgentPaneWaitingRow) {
             XCTAssertEqual(one.frame, other.frame, "row \(index), \(type(of: one))")
         }
         XCTAssertTrue(bits.rows.allSatisfy { !($0 is AgentPaneWaitingRow) || $0.frame.height == 0 })
-        XCTAssertEqual((bits.rows[0] as? AgentPaneRelayRow)?.line, "Started by the coordinator")
+        XCTAssertEqual((bits.rows[0] as? AgentPaneRelayRow)?.line, hidesRelays ? "Started by the coordinator" : nil)
         XCTAssertEqual(bits.noteRows.map { $0.line?.text }, whole.noteRows.map { $0.line?.text })
         XCTAssertEqual(bits.noteRows.map { $0.steps.map(\.entry.id) }, whole.noteRows.map { $0.steps.map(\.entry.id) })
     }

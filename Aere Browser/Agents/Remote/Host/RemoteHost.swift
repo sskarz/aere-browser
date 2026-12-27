@@ -87,7 +87,7 @@ final class RemoteHost {
         /// It could open this Mac before, one way: that stays if nothing comes of this.
         var wasKnown: Bool
     }
-    /// Known here, and yet to be asked about the next time they come (`RemoteRequest.askAgain`).
+    /// Known here, and to be asked about when its person presses Connect again (`RemoteRequest.askAgain`). When it comes by itself it is let in as before.
     private var toAskAgain: Set<String> = []
     private var refusals = 0
     private var quietUntil = Date.distantPast
@@ -169,6 +169,8 @@ final class RemoteHost {
     /// The other Mac doesn't know this one, so its person has to see digits.
     func askAgain(_ device: String, on connection: RemoteHostConnection) {
         toAskAgain.insert(device)
+        // That press is over; the one that raises the question comes on a line of its own.
+        connection.line?.isToConnect = false
         connection.end(.removed)
     }
 
@@ -242,7 +244,7 @@ final class RemoteHost {
     /// It is allowed here and needn't be asked about: its place in `devices`.
     /// With the switch off it is as if nobody had ever been allowed: the person is asked, and their yes turns it on.
     private func known(_ device: String, on connection: RemoteHostConnection) -> Int? {
-        guard isSharing, !(connection.isDirect && toAskAgain.contains(device)) else { return nil }
+        guard isSharing, !(connection.line?.isToConnect == true && toAskAgain.contains(device)) else { return nil }
         let list = devices
         guard let index = list.firstIndex(where: { $0.id == device && $0.isUnconfirmed != true }),
               connection.identity?.vouched(for: device, kind: list[index].isPhone ? .phone : .mac, list[index].voucher) == true else { return nil }

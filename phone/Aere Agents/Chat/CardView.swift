@@ -77,10 +77,9 @@ struct CardView: View {
         }
     }
 
-    /// How that thread is now, not when it was started.
+    /// How that thread is now, not when it was started. That it works is said in the lists: here only the chat's own work moves.
     @ViewBuilder private func state(of thread: UUID) -> some View {
         switch link.isFresh ? link.thread(thread)?.group : nil {
-        case "working": InkLine().frame(width: 44, height: 14)
         case "needsYou": NeedDot()
         case "review": PenMark(.check, side: 18).foregroundStyle(Color.good)
         default: PenMark(.next, side: 14).opacity(0.5)
@@ -119,7 +118,7 @@ struct CardView: View {
 }
 
 /// Quiet words, some of which open a thread.
-private enum QuietLine {
+enum QuietLine {
     static func text(_ pieces: [(words: String, thread: UUID?)]) -> AttributedString {
         pieces.reduce(into: AttributedString()) { line, piece in
             var words = AttributedString(piece.words)
