@@ -38,7 +38,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(instructions.contains("You work right in"), instructions)
         XCTAssertTrue(instructions.contains("t2 and the coordinator also work there: change only the files your task is about."), instructions)
 
-        // The Context tab says the folder is shared.
+        // The project's settings say the folder is shared.
         let row = ProjectFolderRowView(identifier: "aere.test.folder", path: "/tmp/x")
         row.apply(AereProject.Folder(path: "/tmp/x", mode: .inPlace, isGit: false), missing: false)
         XCTAssertTrue((row.accessibilityValue() as? String ?? "").contains(ProjectFolderRowView.sharedLabel))

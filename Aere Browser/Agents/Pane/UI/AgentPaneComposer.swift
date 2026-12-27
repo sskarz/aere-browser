@@ -12,7 +12,7 @@
 //  (`aere.agentPane.modelChip`), its permission level (`aere.agentPane.permissions`) and its thinking level
 //  (`aere.agentPane.options`). The agent chip's menu picks the agent of a new chat, or continues a chat in a new one with
 //  another agent. The model chip reads the agent's own list ("Default model" until it is known). Folders aren't chips:
-//  a project's folders (and whether each thread gets its own copy) are set in the project's Context tab / Edit project
+//  a project's folders (and whether each thread gets its own copy) are set in the project's settings / Edit project
 //  sheet, like Claude Projects; a chat outside a project picks its folder from + → Folder before its first message, and
 //  the header line under the title says where it works. Chips that don't fit on one line go on to a second.
 //

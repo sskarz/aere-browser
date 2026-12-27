@@ -89,14 +89,14 @@ A lit project row means this page is on screen:
 ### Project menu
 
 The menu has Rename… (`aere.menu.project.rename`, the name field in place), Change Icon… (`.icon`, the icon popover),
-Folders… (`.folders`, the panel's Context tab), Mute Notifications (`aere.menu.muteProject`) and Archive (`.archive`;
+Folders… (`.folders`, the project's settings), Mute Notifications (`aere.menu.muteProject`) and Archive (`.archive`;
 Unarchive `.unarchive` when archived).
 
 These items are gone:
 
 - Change coordinator agent… (the composer's agent chip does it).
 - Show threads that finished (the panel's Resolved group).
-- Things threads may do without asking… (the Context tab).
+- Things threads may do without asking… (the project's settings).
 
 `BrowserWindowController+Projects.swift` marks where Delete project… goes (PR B).
 
@@ -205,28 +205,37 @@ A thread's own chat says "Reported back to the coordinator · 2:31 PM" where it 
 
 ### Context tab (`ProjectContextView.swift`)
 
-- **Instructions** (`aere.context.instructions`, "Edit" `aere.context.instructions.edit`, 2026-12-22): what the person wrote for
-  every chat of the project, sent to its agents word for word (`docs/features/project-instructions.md`).
-- **From the marketplace** (`aere.context.plugins`, "+ Add" `aere.context.plugins.add`, 2026-12-22; only when there are any): a
-  row per plugin the project has (`aere.context.plugins.N`; `docs/features/project-marketplace.md`). "+ Add" here, at Tools and
-  at Skills opens the marketplace (`aere.market`).
-- **Tools** (`aere.context.tools`, "+ Add" `aere.context.tools.add`, 2026-12-22): MCP servers only this project's chats load, and
-  a switch for each one the agents have everywhere (`aere.context.shared`; `docs/features/project-tools.md`). A tool or a
-  plugin that wants the person to sign in has a button on its row (`aere.context.tools.N.action`; `docs/features/project-sign-in.md`).
-- **Skills** (`aere.context.skills`, "+ Add" `aere.context.skills.add`, 2026-12-22): skills only this project's chats load, a
-  row each (`aere.context.skills.N`; `docs/features/project-skills.md`).
-- **Folders** (`aere.context.folders`, "+ Add" `aere.context.addFolder`): one row per folder (`aere.context.folder.N`)
-  with its glyph, name, parent path and "Own copy per thread", or "Threads share this folder" when threads work right in it (2026-12-18, `docs/features/thread-safety.md`).
-  - **The row's ··· menu**: Show in Finder, Own copy per thread, Work right in it, and Remove from project.
-  - **A missing folder** says "Can't find this folder" and offers Locate….
-  - **No folders**: "No folders yet." and "+ Add a folder".
-  - **Dropping a folder** on the tab adds it.
-- **Models** (`aere.context.models`, 2026-12-22, `ProjectModels.swift`): the coordinator's model and the threads', each a
-  button with a menu. See [Project models](project-models.md).
-- **Allowed without asking** (`aere.context.allowed`): PR 97's rules, one row each (`aere.context.allowed.<rule>`), with
-  × to take a rule back. Empty: "Threads ask before they act."
-- **About** (`aere.context.about`): "Made Dec 13 · N threads", and "Coordinator: X · change it from the chat's agent
-  chip". Artifact counts and sizes come with PR C.
+(Redesigned 2026-12-26: what the project has, as pictures and one list. Everything there is to set is in its settings, below.)
+
+- **Instructions** (`aere.context.instructions`): the first lines of what the person wrote
+  (`docs/features/project-instructions.md`). A click opens the project's settings.
+- **+** (`aere.context.add`: Marketplace…, Folder…, Note, Your Own Tool…, Skill Folder…), **search** (`aere.context.search`, Esc
+  ends it) and a **filter** (`aere.context.filter`: Everything, Tools, Skills, Folders, Notes).
+- **Tools and skills**: a tile each, with the picture its marketplace shows. One that is off is faint; one that needs the person
+  (a sign-in, a problem) has a red mark and leads to its row in the settings. The last tile is **Marketplace**
+  (`aere.context.marketplace`), always there.
+- **Folders and notes**: one list, by **Name** or by when they were **Edited** (`aere.context.sort.name`, `.edited`). A click opens
+  one; the right-click menu and ⌫ do what they do everywhere.
+- **Dropping a folder** on the tab adds it.
+
+### A project's settings (`ProjectSettingsCard.swift`, `aere.projectSettings`)
+
+Opened by the instructions, by a tile that needs the person, and by Folders… and "Things threads may do without asking…" in the
+project's menu. Pages down the side, like Aere's own settings:
+
+- **General**: icon, name, "Made Dec 13 · N threads" (`aere.context.about`), the instructions (saved with Save; closing with
+  something unsaved asks once), the models (`aere.context.models.*`, [Project models](project-models.md)), Notifications, Archive
+  and Delete….
+- **Memory** (`docs/features/project-memory.md`): the notes, New Note, Tidy by itself with Tidy Now and Undo, and Forget….
+- **Tools and skills**: Marketplace, a row for each plugin (`aere.context.plugins.N`), tool (`aere.context.tools.N`) and skill
+  (`aere.context.skills.N`) with its switch, and a switch for each tool the agents have everywhere (`aere.context.shared`). Agents'
+  settings are read when this page opens, never before.
+- **Folders**: a row each (`aere.context.folder.N`) with "Own copy per thread" or "Threads share this folder"
+  (`docs/features/thread-safety.md`), Locate… for one that is missing, and Add Folder….
+- **Allowed**: PR 97's rules (`aere.context.allowed.<rule>`), with × to take one back. Empty: "Threads ask before they act."
+
+A card that is opened from here (a tool, a note, the marketplace) takes its place; when it closes the settings are back at the same
+page, with what was typed and not saved (`ProjectSettingsReturn`).
 
 Aere adds no prompts of its own: the instructions are the person's words, unchanged.
 
@@ -249,7 +258,7 @@ Aere adds no prompts of its own: the instructions are the person's words, unchan
     (`aere.projectSheet.stamp.*`), 6 inks (`.color.*`) and "Use a picture…" (`.usePicture`).
   - A new project starts as a star in a random ink.
 - **Folders (optional)**: a drop zone, "Drop folders here or Add folder…" (`.dropZone`, `.addFolder`). Folder rows are the
-  Context tab's rows, with the own-copy choice in their ···.
+  project settings' rows, with the own-copy choice in their ···.
 - **Buttons**: Cancel, and Create, which stays off until the name has a letter.
 - **No coordinator menu**: the first message's agent chip picks the coordinator.
 

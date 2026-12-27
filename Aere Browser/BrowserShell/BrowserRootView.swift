@@ -254,6 +254,7 @@ final class BrowserRootView: NSView {
         card.onCancel = onDismiss
         view.frame = bounds
         addSubview(view)
+        if card.showsNoticesAbove { addSubview(pageNotice, positioned: .above, relativeTo: nil) }
         // An Undo still on offer stays in view and can be pressed: its few seconds go on under a card.
         subviews.filter { $0 is UndoToastView }.forEach { addSubview($0, positioned: .above, relativeTo: nil) }
         overlay = view

@@ -1,6 +1,6 @@
 # Project models (2026-12-22)
 
-Each project has a model for its coordinator and one for its threads: Context tab ▸ **Models**
+Each project has a model for its coordinator and one for its threads: the project's settings ▸ General ▸ **Models**
 (`ProjectModelsView`, `aere.context.models.coordinator` / `.thread`). Both start on **Automatic**.
 
 ## Automatic
