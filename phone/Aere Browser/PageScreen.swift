@@ -88,20 +88,21 @@ struct StartPage: View {
         GeometryReader { space in
             // (Under the card that shows a move.)
             let low = top + 26 + (model.coach.move == nil ? 0 : 58), start = hasField ? max(0, min(low, space.size.height - 68)) : low, room = min(space.size.height, edge ?? .infinity) - start - 16 - (hasField ? 68 : 0)
-            // What there is no room for stays away: a search with its keyboard leaves little of a small screen.
-            let hasWords = room >= line + 72, high = min(130, room - (hasWords ? line + 12 : 0)), hasDrawing = high >= 40
+            // What there is no room for stays away: a search with its keyboard leaves little of a small screen. The room for it comes and
+            // goes bit by bit, as the card grows under a finger: nothing jumps, and nothing comes after the card.
+            let hasWords = room >= line + 72, said = (line + 12) * min(1, max(0, (room - line - 48) / 24)), high = min(130, room - said), hasDrawing = high >= 40, tall = max(0, min(high, high * 4 - 120))
             VStack(spacing: 0) {
-                drawing.frame(height: hasDrawing ? high : 0).opacity(hasDrawing ? 1 : 0)
-                words.frame(height: hasWords ? line : 0).padding(.top, hasWords ? 12 : 0).opacity(hasWords ? 1 : 0).accessibilityHidden(!hasWords)
-                if hasField { field.padding(.top, hasDrawing || hasWords ? 16 : 0).transition(.opacity) }
+                // (Quickly gone: what little room is left would press it flat meanwhile.)
+                drawing.frame(height: tall).animation(hasDrawing ? .fade : .easeOut(duration: 0.04)) { $0.opacity(hasDrawing ? 1 : 0) }
+                // (Cut to the room they have by then: let go, the card is still growing while they come.)
+                Color.clear.frame(height: said).overlay(alignment: .top) { words.frame(height: line).padding(.top, 12).animation(.fade) { $0.opacity(hasWords ? 1 : 0) }.accessibilityHidden(!hasWords) }.clipped()
+                if hasField { field.padding(.top, min(16, tall * 0.4)).transition(.opacity) }
             }
             .padding(.horizontal, 24)
             .padding(.top, start)
             .frame(maxWidth: .infinity, alignment: .top)
             .opacity(hasSettled ? 1 : 0)
             .animation(.fade, value: hasSettled)
-            .animation(.fade, value: hasWords)
-            .animation(.fade, value: hasDrawing)
         }
         .animation(.fade, value: hasField)
         .animation(Feel.panel.moving(isCalm), value: model.coach.move == nil)
@@ -126,7 +127,7 @@ struct StartPage: View {
     private var field: some View {
         HStack(spacing: 11) {
             PenMark(.search).foregroundStyle(Color.ink)
-            Text("Search or address").font(.title3.weight(.semibold)).soft().lineLimit(1).minimumScaleFactor(0.5)
+            Text("Search or address").font(.title3.weight(.semibold)).soft().lineLimit(1).minimumScaleFactor(0.3)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 16)
