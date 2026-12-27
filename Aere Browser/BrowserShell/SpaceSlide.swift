@@ -520,6 +520,8 @@ final class SpaceSlideController: NSObject {
             ghost.isFloating = sidebar.isFloating
             ghost.acrossHeader = sidebar.acrossHeader
             for part in ghost.top.commonParts { part.alphaValue = 0 }
+            // (Its page would bring its own tools over the address, which stays.)
+            ghost.addressPill.onToolsVisibilityChange = nil
         }
         ghost.headerInset = sidebar.headerInset
         ghost.showsEaselButton = sidebar.showsEaselButton
