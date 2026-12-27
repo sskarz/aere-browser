@@ -77,6 +77,8 @@ From the play-test with the real agents on 2026-12-16: Antigravity signed in, an
   "Check again". So a sign-in in a terminal shows by itself. Each ask runs OpenCode's local service for about 1.7 s.
 - **Tried with the real OpenCode** 2.5.1 and 2.6.7 on Linux with made-up sign-ins: the order, the accounts, signing one of
   several out. An OpenCode that is already running (a chat's) sees the change at once.
-- **The other rows.** Codex's row says "Signed out" when its own line does. Claude Code's "Signed out" goes away when it was
-  signed in somewhere else (`AgentPaneSignInMemory.heard`). Antigravity and Copilot can't be asked outside a chat, so theirs
+- **The other rows.** Codex's row says "Signed out" when its own line does. Claude Code's and Codex's "Signed out" goes
+  away when it was signed in somewhere else, if the agent itself said "signed out" since (`AgentPaneSignInMemory.heard`; it is
+  asked when the chat fails and when Settings comes to the front). A sign-in that the service refuses still looks like one to
+  the agent, so then it takes the row's "Sign in…" or a chat that works. Antigravity and Copilot can't be asked outside a chat, so theirs
   goes away with a sign-in from Aere or the next chat that starts.

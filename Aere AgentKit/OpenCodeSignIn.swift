@@ -43,6 +43,9 @@ nonisolated public struct OpenCodeIntegration: Sendable, Equatable {
     public var choices: [OpenCodeSignInChoice]
     /// OpenCode already has a sign-in (not a key) for it.
     public var signedIn: Bool
+    /// None of them works any more: it has to be signed in again.
+    var hasEnded = false
+    public var isWorking: Bool { signedIn && !hasEnded }
 
     /// OpenCode's own account (OpenCode 2.5.1 and 2.6.7: name "OpenCode", method "OpenCode account").
     public static let ownID = "opencode"
@@ -216,7 +219,12 @@ nonisolated public final class OpenCodeSignInServer: @unchecked Sendable {
     }
 
     /// The accounts that are signed in, in the same order.
-    public func accounts() async throws -> [OpenCodeAccount] { Self.accounts(try await list()) }
+    public func accounts() async throws -> [OpenCodeAccount] {
+        let list = try await list()
+        // Still loading: that isn't "none".
+        guard !list.isEmpty else { throw OpenCodeSignInError.badResponse("OpenCode's provider list stayed empty.") }
+        return Self.accounts(list)
+    }
 
     private func list() async throws -> [[String: Any]] {
         let deadline = Date().addingTimeInterval(Self.listTimeout)
@@ -340,8 +348,8 @@ nonisolated public final class OpenCodeSignInServer: @unchecked Sendable {
                 choices.append(OpenCodeSignInChoice(integrationID: id, methodID: methodID, label: label, answer: answer))
             }
             guard !choices.isEmpty else { continue }
-            let signedIn = signIns(of: entry).contains { !hasEnded($0) }
-            result.append(OpenCodeIntegration(id: id, name: name.isEmpty ? id : name, choices: choices, signedIn: signedIn))
+            let had = signIns(of: entry)
+            result.append(OpenCodeIntegration(id: id, name: name.isEmpty ? id : name, choices: choices, signedIn: !had.isEmpty, hasEnded: !had.isEmpty && had.allSatisfy(hasEnded)))
         }
         return result.sorted { OpenCodeIntegration.isBefore(($0.id, $0.name), ($1.id, $1.name)) }
     }

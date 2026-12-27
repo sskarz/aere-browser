@@ -296,7 +296,7 @@ final class AgentSignInSheetController: NSObject {
                 .trimmingCharacters(in: .whitespaces)
             let label = own.lowercased().contains(integration.name.lowercased()) || integration.name.isEmpty
                 ? own : "\(integration.name) · \(own)"
-            return (choice, integration.signedIn ? "\(label) ✓" : label, integration.signedIn)
+            return (choice, integration.isWorking ? "\(label) ✓" : label, integration.isWorking)
         }
     }
 

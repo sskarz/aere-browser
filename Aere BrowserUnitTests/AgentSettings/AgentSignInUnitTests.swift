@@ -1,5 +1,5 @@
 @testable import Aere_Browser
-import AereAgentKit
+@testable import AereAgentKit
 import Darwin
 import Foundation
 import XCTest
@@ -335,6 +335,16 @@ final class AgentSignInUnitTests: AereUnitTestCase {
         XCTAssertNil(picks(others + [provider("opencode", "OpenCode", "OpenCode account", isIn: true)]).primary, "it is signed in already")
     }
 
+    /// One that ended has no ✓ in the sheet, and a phone may still renew it.
+    func testAnEndedOpenCodeAccountIsOneToSignInAgain() throws {
+        let ended: [String: Any] = ["id": "openai", "name": "OpenAI", "methods": [["type": "oauth", "id": "code", "label": "Codex device code"]],
+                                    "connections": [["type": "credential", "id": "cred_1", "method": "oauth", "label": "me", "status": ["status": "needs_auth", "message": "x"]]]]
+        let other: [String: Any] = ["id": "github-copilot", "name": "GitHub Copilot", "methods": [["type": "oauth", "id": "a", "label": "Login"]], "connections": [[String: Any]]()]
+        let list = OpenCodeSignInServer.integrations([ended, other])
+        XCTAssertEqual(AgentSignInSheetController.openCodePicks(list).map(\.signedIn), [false, false])
+        XCTAssertEqual(RemoteHostSignIns.ways(list).map(\.choice.id), ["openai"], "what was signed in here before")
+    }
+
     func testOpenCodesAccountsAreItsSignInsNotItsKeys() {
         let list: [[String: Any]] = [
             ["id": "openai", "name": "OpenAI", "methods": [], "connections": [
@@ -401,6 +411,10 @@ final class AgentSignInUnitTests: AereUnitTestCase {
         AgentPaneSignInMemory.messageNeedsSignIn(.claude)
         AgentPaneSignInMemory.heard(.claude, isSignedIn: true)
         XCTAssertEqual(AgentPaneSignInMemory.signedOutInSettings, [.claude], "what it said the time before doesn't count")
+        AgentPaneSignInMemory.heard(.claude, isSignedIn: false)
+        AgentPaneSignInMemory.messageNeedsSignIn(.claude)
+        AgentPaneSignInMemory.heard(.claude, isSignedIn: true)
+        XCTAssertEqual(AgentPaneSignInMemory.signedOutInSettings, [.claude], "refused again: somebody else's account, say")
     }
 
     func testOpenCodeListensOnlyOnThisMac() {

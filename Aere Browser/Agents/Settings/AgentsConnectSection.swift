@@ -171,25 +171,19 @@ final class AgentsConnectSection: AgentsSectionView {
 
     @objc private func signInMemoryChanged() { render() }
 
-    @objc private func windowBecameKey() { checkSignedOut() }
+    @objc private func windowBecameKey(_ note: Notification) {
+        if let key = note.object as? NSWindow, key === window { checkSignedOut() }
+    }
 
     private var askedClaudeAt: Date?
 
     /// Claude Code's row says "Signed out": asks it whether that is still so (Codex's own line asks for Codex; the others
     /// can't say outside a chat).
     private func checkSignedOut() {
-        guard agentsOn, window != nil, AgentPaneSignInMemory.signedOutInSettings.contains(.claude), let launcher = AgentPaneServices.launcher,
-              AgentCredentials.isRealApp || !(launcher is AgentPaneLauncher) || AgentPaneServices.testSignInRoute != nil,
+        guard agentsOn, window?.isVisible == true, AgentPaneSignInMemory.signedOutInSettings.contains(.claude),
               askedClaudeAt.map({ Date().timeIntervalSince($0) >= AgentAccountsSectionView.codexRefreshInterval }) ?? true else { return }
         askedClaudeAt = Date()
-        Task {
-            guard case .acp(let launch)? = await launcher.signInRoute(.claude) else { return }
-            switch await ClaudeCodeAccount.read(launch: launch) {
-            case .signedOut?: AgentPaneSignInMemory.heard(.claude, isSignedIn: false)
-            case .signedIn?: AgentPaneSignInMemory.heard(.claude, isSignedIn: true)
-            case nil: break
-            }
-        }
+        AgentPaneSignInMemory.ask(.claude)
     }
 
     /// Shows `view` under `target`'s row whenever that agent is on this Mac.

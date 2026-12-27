@@ -52,8 +52,9 @@ final class OpenCodeAccountsView: FlippedDrawnView {
         ScribbleLabels.identify(problem, "aere.settings.agents.openCodeAccounts.problem")
         AgentsLayout.wrap(problem)
         addSubview(problem)
-        observer = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
+        observer = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main) { [weak self] note in
+            let key = note.object.map { ObjectIdentifier($0 as AnyObject) }
+            MainActor.assumeIsolated { if let self, let window = self.window, key == ObjectIdentifier(window) { self.refresh() } }
         }
         render()
     }
@@ -76,7 +77,7 @@ final class OpenCodeAccountsView: FlippedDrawnView {
 
     /// Asks OpenCode again. `force`: also when it was asked just now (after a sign-in or sign-out).
     func refresh(force: Bool = false) {
-        guard window != nil, !isHiddenOrHasHiddenAncestor, AereSettings.shared.agentsEnabled, let launcher = AgentPaneServices.launcher,
+        guard window?.isVisible == true, !isHiddenOrHasHiddenAncestor, AereSettings.shared.agentsEnabled, let launcher = AgentPaneServices.launcher,
               AgentCredentials.isRealApp || !(launcher is AgentPaneLauncher) || AgentPaneServices.testSignInRoute != nil else { return }
         if !force, let askedAt, Date().timeIntervalSince(askedAt) < Self.refreshInterval { return }
         askedAt = Date()
@@ -88,13 +89,15 @@ final class OpenCodeAccountsView: FlippedDrawnView {
             guard let self, self.generation == mine else { return }
             // No answer (an OpenCode too old to say, or one that didn't start): what it said before stands.
             Self.lastSaid = found ?? Self.lastSaid ?? []
+            if found?.contains(where: { !$0.hasEnded }) == true { RemoteHostSignIns.shared.isBackHere(.opencode) }
             self.render()
         }
     }
 
     /// OpenCode's sign-in service for as long as `body` runs. Nil: it couldn't be asked.
     private static func withServer<T: Sendable>(_ launcher: any AgentPaneLaunching, _ body: (OpenCodeSignInServer) async throws -> T) async -> T? {
-        guard case .openCode(let program, let environment, let folder)? = await launcher.signInRoute(.opencode) else { return nil }
+        guard case .openCode(let program, let environment, let folder)? = await launcher.signInRoute(.opencode),
+              AereSettings.shared.agentsEnabled else { return nil }
         let server = OpenCodeSignInServer(program: program, environment: environment, workingDirectory: folder)
         let answer: T?
         do {
@@ -134,20 +137,22 @@ final class OpenCodeAccountsView: FlippedDrawnView {
         problem.stringValue = ""
         render()
         Task { [weak self] in
-            // Asked after it: OpenCode says "done" for an account it doesn't know too.
             let left = await Self.withServer(launcher) { server in
                 try await server.signOut(account)
-                return try await server.accounts()
+                // It is signed out, whether or not OpenCode then says what is left.
+                return try? await server.accounts()
             }
-            if let left {
-                Self.lastSaid = left
-                if left.allSatisfy(\.hasEnded) { RemoteHostSignIns.shared.signedOutHere(.opencode) }
+            let isOut = left.map { $0?.contains { $0.credentialID == account.credentialID } != true } ?? false
+            if isOut {
+                // (Only this one is taken out: another sign-out may have ended meanwhile.)
+                Self.lastSaid?.removeAll { $0.credentialID == account.credentialID }
+                if Self.lastSaid?.isEmpty != false { RemoteHostSignIns.shared.signedOutHere(.opencode) }
             }
             guard let self else { return }
             self.generation += 1
             self.askedAt = Date()
             self.signingOut.remove(account.credentialID)
-            if left?.contains(where: { $0.credentialID == account.credentialID }) ?? true {
+            if !isOut {
                 self.problem.stringValue = "OpenCode couldn’t sign out of \(Self.name(account)). Try again."
             }
             self.render()
