@@ -140,6 +140,16 @@ final class ProjectPluginCard: OverlayCardView {
     // MARK: What is in it
 
     private func showContents() {
+        // What has the keyboard is made anew here, or taken out and put back: it keeps it, or Tab would start from the window.
+        let writesIn = keyBoxes.first { $0.box.field.currentEditor() != nil }?.name, isOnScripts = window?.firstResponder === scriptsButton
+        defer {
+            if let field = keyBoxes.first(where: { $0.name == writesIn })?.box.field {
+                window?.makeFirstResponder(field)
+                field.currentEditor()?.selectedRange = NSRange(location: (field.stringValue as NSString).length, length: 0)
+            } else if isOnScripts, scriptsButton.superview != nil {
+                window?.makeFirstResponder(scriptsButton)
+            }
+        }
         let typed = Dictionary(keyBoxes.map { ($0.name, $0.box.field.stringValue) }, uniquingKeysWith: { first, _ in first })
         document.subviews.forEach { $0.removeFromSuperview() }
         lines = []

@@ -112,12 +112,19 @@ extension AgentPaneE2ETests {
         window.layoutIfNeeded()
         await paneSnapshot(window, "project-plugin-card-light")
         await paneSnapshot(window, "project-plugin-card-dark")
-        // What it runs can be selected: Tab from there stays in the card, and Return adds nothing.
+        // What it runs is shown under a key that is half typed: the key and the keyboard stay.
+        XCTAssertTrue(window.makeFirstResponder(details.keyBoxes[0].box.field))
+        driver.typeKeys("abc", in: window)
         press("aere.pluginCard.scripts", in: window)
         window.layoutIfNeeded()
+        XCTAssertNotNil(details.keyBoxes[0].box.field.currentEditor(), "\(String(describing: window.firstResponder))")
+        driver.typeKeys("d", in: window)
+        XCTAssertEqual(details.keyBoxes[0].box.field.stringValue, "abcd")
+        // It can be selected: Tab from there stays in the card, and Return adds nothing.
         let runs = try XCTUnwrap(details.scriptLabel)
         XCTAssertTrue(runs.stringValue.contains("echo hello"), runs.stringValue)
-        XCTAssertTrue(window.makeFirstResponder(runs))
+        runs.selectText(nil)
+        XCTAssertNotNil(runs.currentEditor())
         driver.pressKey("\r", keyCode: 36, in: window)
         XCTAssertEqual(details.statusLabel.stringValue, "")
         for _ in 1...4 {
@@ -125,6 +132,7 @@ extension AgentPaneE2ETests {
             let editor = window.firstResponder as? NSTextView, view = editor?.delegate as? NSView ?? window.firstResponder as? NSView
             XCTAssertTrue(view?.isDescendant(of: details) ?? false, "\(String(describing: window.firstResponder))")
         }
+        details.keyBoxes[0].box.field.stringValue = ""
         press("aere.pluginCard.save", in: window)
         XCTAssertEqual(details.statusLabel.stringValue, "Paste the key for ACME_TOKEN.")
         XCTAssertTrue(ProjectPlugins.plugins(in: space.id).isEmpty)
