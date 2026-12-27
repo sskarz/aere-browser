@@ -370,6 +370,8 @@ final class AereAppController {
         ReadingFeatures.install()
         // (Ink Nudge) The back / forward swipe's question to every page: did it handle the wheel itself?
         HistorySwipePageFeature.install()
+        // YouTube's glow around a video, for much less power.
+        VideoGlow.install()
         // (M18) Agents: each area's entry point (nothing runs while Settings ▸ Agents is off).
         AgentsFeature.install()
         let initialOptions = AereLaunchOptions.current
