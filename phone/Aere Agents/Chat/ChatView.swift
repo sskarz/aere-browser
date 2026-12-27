@@ -213,6 +213,15 @@ struct ChatView: View {
                 .onChange(of: outgoing.map(\.id)) { old, new in
                     if let last = new.last, !old.contains(last) { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } }
                 }
+                // Another agent picked it up here: the keyboard goes at the same moment, and iOS keeps the place from before the new line and message.
+                .onChange(of: chat) {
+                    guard let chat, app.picksUp == chat else { return }
+                    Task {
+                        rises += 1
+                        try? await Task.sleep(for: .milliseconds(400))
+                        if seen.gap > 1, !seen.isUnderFinger { rises += 1 }
+                    }
+                }
             }
             // A new one once its messages are there: the one that showed the wait ends up below them, on an empty page. (A chat that was asleep comes
             // without them first, and stayed at its top.)
