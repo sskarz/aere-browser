@@ -7015,3 +7015,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** The step keeps how its permission stands: "Waiting to run the tests" with nothing turning, "Didn't run the tests" in the usual colour. One that an agent calls done after a no still reads as done. Codex doesn't say which step its approval of an MCP call is for: it is the only open one of that server, or none. No "finished" line while the thread's question waits; the coordinator hears "ended its turn. It is waiting for the person to answer a question.", and the turn after the answer is told as usual, or the end itself if the person skipped the questions.
 - **Verification:** `testAStepKnowsHowItsPermissionStands`, `testAStepSaysHowItsPermissionStands` (Mac and iPhone), `testCodexApprovalsBecomePermissionRequests`, `testAThreadWhoseQuestionStillWaitsIsNotCalledFinished` (Mac and Linux), `testAThreadsQuestionIsAnsweredOnTheCoordinatorsCard`.
 - **Lesson:** An agent's word for a state isn't always the person's. What Aere knows better, it says itself.
+
+### 2471. The working threads' marks stood still after a look at a tab (2026-12-27)
+- **Area:** Project page, Core Animation
+- **Symptom:** Back on a project's page after a while with a video in a tab, the small wave beside each working thread was frozen.
+- **Root Cause:** Core Animation drops a layer's animations when its view leaves the window. A row of the threads list started its wave only when it was set up, and a list with nothing new isn't set up again on return. In the reported picture both waves stand exactly where the loop starts, so the animation was gone, not paused.
+- **Files / Symbols:** `InkFeedView`, `ProjectThreadsRowView`, `ArtifactTrailView`, `AgentNamingPen`.
+- **Fix / Mitigation:** `InkFeedView` holds the wave and starts it whenever it can be seen: back in a window, unhidden, the window uncovered. Otherwise nothing runs. The naming pen and an artifact's making card, which had their own copies of this, use it too.
+- **Verification:** `testATrailRunsOnlyWhereItCanBeSeen`, `testAWorkingThreadStillMovesWhenItsListComesBack`.
+- **Lesson:** An endless animation belongs to the view being seen, not to the moment its content was set.
