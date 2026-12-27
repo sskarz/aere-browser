@@ -82,6 +82,10 @@ struct ChatView: View {
     @State private var place = Place()
     @State private var seen = Seen()
     @State private var heights = MediaHeights()
+    @State private var unfolding = Unfolding()
+    /// A row that opens or folds: until that is over iOS doesn't hold the end of the page, or what was pressed would leave the finger.
+    @State private var unfolds: Unfolds?
+    private struct Unfolds: Equatable { let row: AnyHashable, shows: Bool, number: Int }
     /// The newest entry when the page opened: what comes after it draws itself.
     @State private var opened: Int?
     /// The newest line is far below.
@@ -108,6 +112,8 @@ struct ChatView: View {
         /// Until then the end stays in sight, however often the box grows: the chips come a moment after the files.
         var follows = Date.distantPast
         var isUnderFinger: Bool { scroll.map { $0.isTracking || $0.isDecelerating } == true }
+        /// How high each row is.
+        var rows: [AnyHashable: CGFloat] = [:]
         /// The first message there was when the page last changed its size.
         var first: Int?
         /// The newest one, how many were on their way, and when either last changed.
@@ -194,6 +200,7 @@ struct ChatView: View {
                     if isAway != seen.isFar { Task { if isAway != seen.isFar { isAway = seen.isFar } } }
                 }
                 .defaultScrollAnchor(.bottom)
+                .defaultScrollAnchor(unfolds == nil ? .bottom : .top, for: .sizeChanges)
                 .defaultScrollAnchor(.top, for: .alignment)
                 // (What came without making the page higher.)
                 .onChange(of: entries.last) { (seen.last, seen.came) = (entries.last, .now) }
@@ -214,6 +221,19 @@ struct ChatView: View {
                     }
                 }
                 .onChange(of: place) { page.scrollTo(Self.place, anchor: .top) }
+                .onChange(of: unfolds) {
+                    guard let now = unfolds else { return }
+                    Task {
+                        // What opened under the box comes up, no further than it has to. (Once it is laid out.)
+                        try? await Task.sleep(for: .milliseconds(30))
+                        if now.shows, !seen.isUnderFinger, let row = now.row.base as? Row.ID {
+                            let room = seen.scroll.map { $0.bounds.height - $0.adjustedContentInset.top - $0.adjustedContentInset.bottom } ?? 0
+                            withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { page.scrollTo(row, anchor: seen.rows[now.row, default: 0] > room ? .top : nil) }
+                        }
+                        try? await Task.sleep(for: .milliseconds(450))
+                        if unfolds == now { unfolds = nil }
+                    }
+                }
                 // A question comes in below: to it, unless the person reads further up.
                 .onChange(of: shown?.state.ask?.id) { if shown?.state.ask != nil, seen.end - seen.bottom < 150 { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } } }
                 // The line broke: said at the end, which the box and the keyboard may cover.
@@ -252,10 +272,14 @@ struct ChatView: View {
         }
         .onPaper()
         .environment(\.mediaHeights, heights)
+        .environment(\.unfolding, unfolding)
         .environment(\.stampColor, ProjectMark(stored: link.project(project)?.icon).color)
         .onChange(of: entries.last?.id, initial: true) { if opened == nil { opened = entries.last?.id } }
         .modifier(KnowsRefs(link: link, project: project))
-        .onAppear { heights.changed = keepPlace }
+        .onAppear {
+            heights.changed = keepPlace
+            unfolding.starts = { unfolds = Unfolds(row: $0, shows: $1, number: (unfolds?.number ?? 0) + 1) }
+        }
         .watching(chat, on: link)
         .onChange(of: shown?.state.isUnseen, initial: true) { if let chat { link.saySeen(chat) } }
     }
@@ -316,6 +340,8 @@ struct ChatView: View {
                     else if let row = row.row { self.row(row, in: there) }
                 }
                 .padding(.top, row.gap)
+                .environment(\.chatRow, row.id)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { seen.rows[row.id] = $0 }
             }
         }
         ForEach(link.waiting(in: there)) { one in

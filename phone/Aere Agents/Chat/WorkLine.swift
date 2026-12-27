@@ -25,7 +25,7 @@ struct WorkLine: View {
                 InkLine(color: .ink, line: 2.2).frame(width: 44, height: 16)
                     .overlay(alignment: .trailing) { Circle().fill(Color.signal).frame(width: 6, height: 6).offset(x: 3) }
                 // (By hand the line is wider than the words: at the largest letters it would leave the page.)
-                if !textSize.isAccessibilitySize { Text(phrase).font(.custom("Noteworthy-Bold", size: 17, relativeTo: .body)).lineLimit(1).fixedSize().contentTransition(.opacity) }
+                if !textSize.isAccessibilitySize { Text(phrase).font(.custom("Noteworthy-Bold", size: 17, relativeTo: .body)).fontDesign(nil).lineLimit(1).fixedSize().contentTransition(.opacity) }
                 TimelineView(.periodic(from: began ?? .now, by: 1)) { time in
                     let clock = PhoneWork.clock(time.date.timeIntervalSince(began ?? time.date))
                     ViewThatFits(in: .horizontal) {

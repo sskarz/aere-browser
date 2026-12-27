@@ -69,13 +69,21 @@ struct Bubble: View {
     @Environment(\.stampColor) private var stamp
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var isCalm
+    @Environment(\.unfolding) private var unfolding
+    @Environment(\.chatRow) private var chatRow
+
+    private func unfold() {
+        // (It goes on where the button was: nothing has to come up.)
+        if let chatRow { unfolding?.starts?(chatRow, false) }
+        withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { isOpen.toggle() }
+    }
 
     var body: some View {
         let folded = PhoneText.folded(text)
         VStack(alignment: .leading, spacing: 6) {
             if !text.isEmpty { Text(verbatim: isOpen ? text : folded?.shown ?? text).lineSpacing(3) }
             if let folded {
-                Button { withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { isOpen.toggle() } } label: {
+                Button { unfold() } label: {
                     Text(isOpen ? "Show less" : folded.hiddenLines > 0 ? "Show \(folded.hiddenLines) more \(folded.hiddenLines == 1 ? "line" : "lines")" : "Show all").frame(minHeight: 44).contentShape(.rect)
                 }
                 // (The bubble's own edge is room enough around the words.)
@@ -111,14 +119,21 @@ private struct ActivityView: View {
     let media: ChatMedia
     @State private var isOpen = false
     @Environment(\.accessibilityReduceMotion) private var isCalm
+    @Environment(\.unfolding) private var unfolding
+    @Environment(\.chatRow) private var chatRow
 
     private var tools: [RemoteTool] { entry.activity?.tools ?? [] }
     /// Nothing of it worked. (A plan the person said no to is no failure.)
     private var isFailure: Bool { !tools.isEmpty && tools.allSatisfy { $0.status == "failed" } && tools.contains(where: \.isFailure) }
 
+    private func unfold() {
+        if let chatRow { unfolding?.starts?(chatRow, !isOpen) }
+        withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { isOpen.toggle() }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Button { withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { isOpen.toggle() } } label: {
+            Button { unfold() } label: {
                 HStack(alignment: .firstTextBaseline, spacing: 9) {
                     if !tools.isEmpty { PenMark(.next, side: 12, weight: 2.8).rotationEffect(.degrees(isOpen ? 90 : 0)).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 } }
                     Text(PhoneText.activity(entry)).multilineTextAlignment(.leading).lineLimit(isOpen ? nil : 2).contentTransition(.opacity)
@@ -135,7 +150,7 @@ private struct ActivityView: View {
                     .padding(.leading, 14)
                     .overlay(alignment: .leading) { Capsule().fill(Color.inkSoft.opacity(0.35)).frame(width: 1.4) }
                     .padding(.leading, 5)
-                    .padding(.bottom, 6)
+                    .padding(.bottom, 16)
                     .transition(.opacity)
             }
         }

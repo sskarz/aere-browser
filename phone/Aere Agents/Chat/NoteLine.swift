@@ -24,6 +24,8 @@ struct NoteLine: View {
     @Environment(AppModel.self) private var app
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.unfolding) private var unfolding
+    @Environment(\.chatRow) private var chatRow
 
     private var count: Int { steps.reduce(0) { $0 + ($1.activity.map { $0.tools.count + max(0, $0.dropped) } ?? 0) } }
     /// How long it thought, where that is all it did.
@@ -38,7 +40,7 @@ struct NoteLine: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Button { if let only { open(only) } else { withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { isOpen.toggle() } } } label: {
+            Button { if let only { open(only) } else { unfold() } } label: {
                 HStack(alignment: textSize.isAccessibilitySize ? .top : .center, spacing: 8) {
                     mark
                     HStack(alignment: .firstTextBaseline, spacing: 7) {
@@ -66,6 +68,11 @@ struct NoteLine: View {
         .animation(.fade, value: line)
         .animation(.fade, value: needs)
         .onAppear { isDrawn = true }
+    }
+
+    private func unfold() {
+        if let chatRow { unfolding?.starts?(chatRow, !isOpen) }
+        withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { isOpen.toggle() }
     }
 
     // MARK: The line
@@ -127,7 +134,8 @@ struct NoteLine: View {
         .padding(.leading, 14)
         .overlay(alignment: .leading) { Capsule().fill(Color.inkSoft.opacity(0.35)).frame(width: 1.4) }
         .padding(.leading, 8)
-        .padding(.bottom, 6)
+        // (What comes next stands close to a folded line.)
+        .padding(.bottom, 16)
     }
 
     private func row(_ thread: PhoneNoteLine.Thread, opens: Bool) -> some View {
