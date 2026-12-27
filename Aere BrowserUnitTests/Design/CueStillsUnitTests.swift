@@ -103,6 +103,8 @@ final class CueStillsUnitTests: AereUnitTestCase {
                 cue.figure.rise(to: CueArt.size.height * 0.95, feel: nil)
                 cue.figure.play.face = pose.0
                 pose.1(cue.figure.play.body)
+                // (Drawn as he is now: a new face has put him straight.)
+                cue.figure.arrive()
             }
         }
     }

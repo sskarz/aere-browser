@@ -292,7 +292,7 @@ final class CueFigureUnitTests: AereUnitTestCase {
         XCTAssertEqual(cue.figures.count, 1, "not for a moment only")
         // (The pane says it again every second, and with every step of the agent.)
         let isThere = await waitUntil(timeout: 3) {
-            cue.show(.working, finish: nil, chat: chat, tools: 3)
+            cue.show(.working, finish: nil, chat: self.chat, tools: 3)
             return cue.figures.count == 3 && cue.figures[2].up > 0
         }
         XCTAssertTrue(isThere)
@@ -346,7 +346,10 @@ final class CueFigureUnitTests: AereUnitTestCase {
     func testPulledAlongHeIsAtHisPlaceInTheNextChat() {
         let cue = perch()
         cue.stand(on: .init(point: CGPoint(x: 100, y: 400), sides: 0...600), feel: nil, isResized: false)
+        // (He is drawn once he has his colors, and here only when he is told to.)
+        cue.figure.layOut()
         pull(cue, by: 80)
+        cue.figure.arrive()
         XCTAssertEqual(cue.figure.play.offset.x, 80, accuracy: 1)
         XCTAssertEqual(cue.figure.carry.position.x, 80, accuracy: 1)
         cue.show(.ready, finish: nil, chat: "another")
