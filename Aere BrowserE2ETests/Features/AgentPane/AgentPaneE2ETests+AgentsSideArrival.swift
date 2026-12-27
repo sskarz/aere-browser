@@ -110,8 +110,8 @@ extension AgentPaneE2ETests {
         let panes = controller.agentPaneController
         controller.switchToSpace(second)
         let chat = try await talkOnAgentsSide(controller, window, "Fix the login")
-        try paneOpenMenu("model", in: window)
-        XCTAssertEqual(panes.openMenuName, "model")
+        try paneOpenMenu("add", in: window)
+        XCTAssertEqual(panes.openMenuName, "add")
         controller.flipProjectSide()
         XCTAssertEqual(controller.projectSide, .tabs)
         XCTAssertNil(panes.openMenuName)
@@ -119,8 +119,8 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 3) { controller.showsProjectDesk && panes.chat === chat }
         window.layoutIfNeeded()
         XCTAssertNil(driver.findView(identifier: "aere.agentPane.menu", in: window))
-        try paneOpenMenu("model", in: window)
-        XCTAssertEqual(panes.openMenuName, "model")
+        try paneOpenMenu("add", in: window)
+        XCTAssertEqual(panes.openMenuName, "add")
         panes.view?.closeMenu()
     }
 
