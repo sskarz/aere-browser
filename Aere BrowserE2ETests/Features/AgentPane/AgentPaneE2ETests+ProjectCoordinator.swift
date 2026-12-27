@@ -895,6 +895,8 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(source.phase == .closed, "the first thread goes on until the person ends it")
 
         // One line, not the note as a message.
+        // (Rows are drawn a moment after their entries come.)
+        _ = await waitUntil(timeout: 2) { panes.threadPane?.view?.transcript.pickUpRows.isEmpty == false }
         window.layoutIfNeeded()
         let line = try XCTUnwrap(panes.threadPane?.view?.transcript.pickUpRows.first)
         XCTAssertEqual(line.line, "Claude Code picks up")
