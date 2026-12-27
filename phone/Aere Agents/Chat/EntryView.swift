@@ -15,7 +15,7 @@ struct EntryView: View {
     let link: PhoneLink
     let project: UUID
     let chat: UUID
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
 
     private var media: ChatMedia { ChatMedia(link: link, chat: chat) }
 
@@ -76,7 +76,7 @@ struct Bubble: View {
     var note = ""
     /// What holding it offers. Nil or empty: what every message does.
     var acts: (() -> [HoldAct])?
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 5) {

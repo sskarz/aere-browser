@@ -22,7 +22,7 @@ struct PickUpLine: View {
     @State private var isOpen = false
     /// How far the pen is, whether the new agent's logo landed and the words stand.
     @State private var isDrawn = false
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     private var opens: Bool { !told.isEmpty || earlier != nil }
