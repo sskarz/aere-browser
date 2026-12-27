@@ -92,7 +92,11 @@ extension AgentPaneE2ETests {
         try await update(rig, to: "3")
         let closedWhileAsking = await waitUntil(timeout: 0.3) { !second.isAlive }
         XCTAssertFalse(closedWhileAsking)
+        // (A press right after the card came is ignored.)
+        let card = try XCTUnwrap(paneView(controller).permissionCard)
+        _ = await waitUntil(timeout: 2) { card.isGuardOver }
         paneClick(try paneFind("aere.agentPane.permission.allow_once", in: window), in: window)
+        XCTAssertNil(chat.pendingPermission)
         let movedAgain = await movedOn(chat, from: second, rig)
         XCTAssertTrue(movedAgain)
         XCTAssertEqual(second.answers, [.selected(optionID: "allow")])
@@ -139,6 +143,7 @@ extension AgentPaneE2ETests {
         let (controller, window, chat, old) = try await openTalkedInChat(rig)
         chat.setOption("model", value: "opus")
         _ = await waitUntil(timeout: 3) { old.optionChanges.contains { $0.value == "opus" } && chat.changingOption == nil }
+        let mode = try XCTUnwrap(chat.permissionOption?.currentValue)  // (the one new chats start in)
         rig.launcher.loadsFailAfterReplay = true
         try await update(rig, to: "2")
         let resting = await waitUntil(timeout: 5) { old.closed && chat.phase == .resting && !chat.isTakingNewVersion && rig.launcher.liveClients.isEmpty }
@@ -150,12 +155,14 @@ extension AgentPaneE2ETests {
         try await paneSend("again", controller: controller, window: window)
         let answered = await waitUntil(timeout: 5) { self.paneTranscriptText(controller).contains("You said: again") && chat.phase == .ready }
         XCTAssertTrue(answered)
-        XCTAssertEqual(rig.launcher.liveClients.last?.optionChanges.map(\.value), ["opus"])
+        XCTAssertEqual(rig.launcher.liveClients.last?.optionChanges.map(\.value), ["opus", mode])
     }
 
     func testWhatIsSentOrPickedDuringTheMoveIsKept() async throws {
         let rig = paneRig()
         let (controller, window, chat, old) = try await openTalkedInChat(rig)
+        let mode = try XCTUnwrap(chat.permissionOption?.currentValue)  // (the one new chats start in)
+        XCTAssertEqual(old.optionChanges.map(\.value), [mode])
         rig.launcher.holdsLoads = true
         try await update(rig, to: "2")
         _ = await waitUntil(timeout: 5) { chat.phase == .starting && rig.launcher.liveClients.last?.loaded.isEmpty == false }
@@ -173,7 +180,7 @@ extension AgentPaneE2ETests {
         let new = try XCTUnwrap(rig.launcher.liveClients.last)
         XCTAssertTrue(new !== old)
         XCTAssertEqual(new.prompts.count, 1)
-        XCTAssertEqual(new.optionChanges.map(\.value), ["haiku"])
+        XCTAssertEqual(new.optionChanges.map(\.value), ["haiku", mode])
         XCTAssertEqual(paneTranscriptText(controller).components(separatedBy: "U: while it moves").count - 1, 1)
     }
 
