@@ -12,7 +12,11 @@ extension MediaE2ETests {
     /// anew or takes away is let go.
     func testTheGlowAroundAVideoLooksTheSameWithoutItsBlur() async throws {
         _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
-        fixtureServer.registerRoute("/glow") { _ in .html(Self.glowPage) }
+        let page = Self.glowPage.replacingOccurrences(of: "LOCK", with: fixtureURL("/glow-lock.svg", secondary: true).absoluteString)
+        fixtureServer.registerRoute("/glow") { _ in .html(page) }
+        fixtureServer.registerRoute("/glow-lock.svg") { _ in
+            LocalHTTPFixtureServer.HTTPResponse(contentType: "image/svg+xml", body: Data("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1\" height=\"1\"/>".utf8))
+        }
         let url = fixtureURL("/glow"), hosts = VideoGlow.hosts
         defer { VideoGlow.hosts = hosts }
 
@@ -21,6 +25,8 @@ extension MediaE2ETests {
         _ = await waitUntil { (try? self.webView(of: theirs).window) != nil }
         let untouched = await glow(of: theirs, "typeof window.__aereGlow") as? String
         XCTAssertEqual(untouched, "undefined", "Other sites don't get the script")
+        let locked = try await js("(() => { try { over.getContext('2d').getImageData(0, 0, 1, 1); return false; } catch { return true; } })()", in: theirs) as? Bool
+        XCTAssertEqual(locked, true, "YouTube's canvases hold another site's pictures: they can be drawn, not read")
         // Halfway from one picture to the other.
         try await holdFade(in: theirs)
         let original = try await glowColors(in: theirs)
@@ -37,7 +43,7 @@ extension MediaE2ETests {
         XCTAssertTrue(still, "YouTube's own fade asks for no frames")
         try await holdFade(in: ours)
         let halfway = await waitUntilAsync(timeout: 5) {
-            await self.glow(of: ours, "window.__aereGlow.glow.fade ? Math.abs(window.__aereGlow.glow.fade.step / window.__aereGlow.glow.fade.steps - 0.5) < 0.02 : false") as? Bool == true
+            await self.glow(of: ours, "window.__aereGlow.glow.fade ? Math.abs(window.__aereGlow.glow.fade.step / window.__aereGlow.glow.fade.steps - 0.5) < 0.03 : false") as? Bool == true
         }
         XCTAssertTrue(halfway, "The fade is held halfway")
         for (theirs, ours) in zip(original, try await glowColors(in: ours)) {
@@ -97,11 +103,12 @@ extension MediaE2ETests {
     #cinematics>div{display:flex;width:100%;height:100%}#box{position:relative;width:100%;height:100%;filter:blur(40px);transform:scale(1.5,2)}
     #box canvas{position:absolute;width:100%;height:100%}#player{background:#222}</style></head><body>
     <div id="cinematics"><div><div id="box"><canvas width="110" height="75"></canvas><canvas width="110" height="75"></canvas></div></div></div>
+    <img id="lock" src="LOCK" hidden>
     <video id="player" src="/media/sample.mp4" muted autoplay loop playsinline></video>
     <script>
     let scenes = [['#d02040', '#3060d0'], ['#208030', '#c0a020']], shown = scenes[0], fade = null, holds = false;
     const box = document.getElementById('box'), [under, over] = box.querySelectorAll('canvas');
-    const draw = (canvas, [left, right]) => { const pen = canvas.getContext('2d'); pen.fillStyle = left; pen.fillRect(0, 0, 55, 75); pen.fillStyle = right; pen.fillRect(55, 0, 55, 75); };
+    const draw = (canvas, [left, right]) => { const pen = canvas.getContext('2d'); pen.fillStyle = left; pen.fillRect(0, 0, 55, 75); pen.fillStyle = right; pen.fillRect(55, 0, 55, 75); pen.drawImage(document.getElementById('lock'), 0, 0); };
     const next = () => {
       const first = shown === scenes[0];
       draw(under, shown); shown = scenes[(scenes.indexOf(shown) + 1) % scenes.length]; draw(over, shown);
@@ -109,7 +116,7 @@ extension MediaE2ETests {
       fade.onfinish = next;
       setTimeout(() => { if (holds && first) { fade.pause(); fade.currentTime = 350; } }, 350);
     };
-    next();
+    addEventListener('load', next);
     </script></body></html>
     """
 }

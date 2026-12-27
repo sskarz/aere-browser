@@ -6,12 +6,10 @@
 //  plays: 1.50 W, 0.69 without it (docs/features/video-power.md). It is two pictures of 110 x 75 pixels, the new one fading
 //  in over the old one in 75 steps, under a 40 px blur, and macOS works out the whole blur again for every step.
 //
-//  The same glow, cheaper: the new picture is blurred once, small, and blended here, in one canvas of Aere's own. A step is
-//  drawn only when a colour would change by about one level of 255, never more often than YouTube's own steps. In a quiet
-//  scene that is a few in five seconds.
+//  The same glow, cheaper: the new picture is blurred once, small, and fades in here in 25 steps, in one canvas of Aere's own.
 //
-//  Aere's isolated world, YouTube's main frame only, and nothing of the page is replaced: its pictures are read, its own are
-//  hidden and its fade made still. Whatever isn't built as expected is left as YouTube draws it.
+//  Aere's isolated world, YouTube's main frame only, and nothing of the page is replaced: its pictures are drawn over, its
+//  own are hidden and its fade made still. Whatever isn't built as expected is left as YouTube draws it.
 //
 
 import Foundation
@@ -42,7 +40,9 @@ final class VideoGlow: AerePageFeature {
       if (window.__aereGlow) { return; }
       /// `drawn`: how many steps were painted (tests).
       const state = window.__aereGlow = { glow: null, drawn: 0, failed: '' };
-      const STEPS = 75;
+      /// YouTube takes 75. Its pictures are never brighter than 111 of 255 and blurred, so one of 25 changes a colour by
+      /// four levels at the very most, mostly by less than one.
+      const STEPS = 25;
       let timer = 0, until = 0, ended = 0;
 
       // ---- The glow in the page
@@ -63,85 +63,67 @@ final class VideoGlow: AerePageFeature {
           && a.effect.getKeyframes().every((key) => 'opacity' in key);
       });
       const isPlaying = () => [...document.querySelectorAll('video')].some((v) => !v.paused && !v.ended);
+      /// The miniplayer hides everything but the video, and in full screen it can lie over all of it.
+      const isSeen = (canvas) => getComputedStyle(canvas).visibility !== 'hidden' && ![...document.querySelectorAll('video')].some((v) => {
+        const r = v.getBoundingClientRect();
+        return r.left <= 0 && r.top <= 0 && r.right >= innerWidth && r.bottom >= innerHeight;
+      });
 
-      // ---- Pictures: four floats a pixel, colours times their alpha, 0...255
-      const pen = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
-      const read = (canvas) => {
-        if (pen.canvas.width !== canvas.width || pen.canvas.height !== canvas.height) { pen.canvas.width = canvas.width; pen.canvas.height = canvas.height; }
-        pen.clearRect(0, 0, canvas.width, canvas.height);
-        pen.drawImage(canvas, 0, 0);
-        return pen.getImageData(0, 0, canvas.width, canvas.height).data;
+      // ---- Pictures
+      // Only ever drawn, never read: YouTube paints the glow from preview pictures of another site, which locks its canvases.
+      const sheet = (w, h) => {
+        const canvas = document.createElement('canvas');
+        canvas.width = w; canvas.height = h;
+        return canvas.getContext('2d', { colorType: 'float16' });
       };
-      const weights = (sigma) => {
-        const reach = Math.ceil(3 * sigma), all = [];
-        for (let i = -reach; i <= reach; i++) { all.push(Math.exp(-i * i / (2 * sigma * sigma))); }
-        const sum = all.reduce((a, b) => a + b, 0);
-        return all.map((w) => w / sum);
+      const put = (pen, canvas, alpha = 1, x = 0, y = 0, how = 'lighter') => {
+        pen.globalCompositeOperation = how; pen.globalAlpha = alpha;
+        pen.drawImage(canvas, x, y);
       };
-      /// `raw` blurred as the box would be, with room around it for what the blur spreads.
-      const blurred = (raw, size) => {
-        const { w, h, padX, padY, across, down } = size, W = w + 2 * padX, H = h + 2 * padY;
-        const rows = new Float32Array(W * h * 4), out = new Float32Array(W * H * 4);
-        for (let y = 0; y < h; y++) {
-          for (let x = 0; x < w; x++) {
-            const from = (y * w + x) * 4, alpha = raw[from + 3] / 255;
-            for (let i = 0; i < across.length; i++) {
-              const to = (y * W + x + i) * 4, k = across[i];
-              rows[to] += raw[from] * alpha * k; rows[to + 1] += raw[from + 1] * alpha * k;
-              rows[to + 2] += raw[from + 2] * alpha * k; rows[to + 3] += raw[from + 3] * k;
-            }
-          }
-          for (let i = 0; i < down.length; i++) {
-            const k = down[i], from = y * W * 4, to = (y + i) * W * 4;
-            for (let n = 0; n < W * 4; n++) { out[to + n] += rows[from + n] * k; }
-          }
+      /// Alpha has 255 levels: two shares that aren't whole ones would add up to more or less than the picture.
+      const share = (part) => Math.round(part * 255) / 255;
+      /// A blur is a picture laid over itself, half and half, moved a little further each time: six times come close to a
+      /// Gauss curve. How far, for a blur of `sigma` pixels.
+      const moves = (sigma) => [1, 2, 3, 4, 5, 5].map((far) => far * sigma / Math.sqrt(20));
+      const sum = (all) => all.reduce((a, b) => a + b, 0);
+      /// The canvas blurred as the box would be, with room around it for what the blur spreads.
+      const blurred = (canvas, size) => {
+        let from = sheet(size.W, size.H), to = sheet(size.W, size.H);
+        put(from, canvas, 1, size.padX - sum(size.across) / 2, size.padY - sum(size.down) / 2);
+        for (const [x, y] of [...size.across.map((far) => [far, 0]), ...size.down.map((far) => [0, far])]) {
+          put(to, from.canvas, share(0.5), 0, 0, 'copy');
+          put(to, from.canvas, 1 - share(0.5), x, y);
+          [from, to] = [to, from];
         }
-        return out;
+        return from.canvas;
       };
-      /// The largest change of any colour, in levels of 255.
-      const distance = (a, b) => {
-        let most = 0;
-        for (let n = 0; n < a.length; n++) { const d = Math.abs(a[n] - b[n]); if (d > most) { most = d; } }
-        return most;
-      };
-      const blend = (a, b, part) => {
-        const out = new Float32Array(a.length);
-        for (let n = 0; n < a.length; n++) { out[n] = a[n] + (b[n] - a[n]) * part; }
-        return out;
-      };
-      const paint = (glow, picture) => {
-        const image = glow.image, data = image.data;
-        for (let n = 0; n < data.length; n += 4) {
-          const alpha = picture[n + 3], up = alpha > 0 ? 255 / alpha : 0;
-          data[n] = picture[n] * up; data[n + 1] = picture[n + 1] * up; data[n + 2] = picture[n + 2] * up; data[n + 3] = alpha;
-        }
-        glow.pen.putImageData(image, 0, 0);
-        glow.shown = picture;
+      const paint = (glow, picture, over = null, part = 0) => {
+        put(glow.pen, picture, 1 - share(part), 0, 0, 'copy');
+        if (over) { put(glow.pen, over, share(part)); }
         state.drawn++;
       };
+      const shown = (glow) => { const copy = sheet(glow.size.W, glow.size.H); put(copy, glow.canvas); return copy.canvas; };
 
       // ---- Aere's canvas
       const measure = (glow) => {
         const w = glow.over.width, h = glow.over.height;
-        const across = weights(glow.radius * w / glow.box.clientWidth), down = weights(glow.radius * h / glow.box.clientHeight);
-        const padX = (across.length - 1) / 2, padY = (down.length - 1) / 2;
-        glow.size = { w, h, across, down, padX, padY };
+        const across = moves(glow.radius * w / glow.box.clientWidth), down = moves(glow.radius * h / glow.box.clientHeight);
+        const padX = Math.ceil(sum(across) / 2) + 1, padY = Math.ceil(sum(down) / 2) + 1, W = w + 2 * padX, H = h + 2 * padY;
+        glow.size = { w, h, across, down, padX, padY, W, H };
         glow.wide = glow.box.clientWidth; glow.high = glow.box.clientHeight;
         const canvas = glow.canvas;
-        canvas.width = w + 2 * padX; canvas.height = h + 2 * padY;
+        canvas.width = W; canvas.height = H;
         // PageLook goes by the width of YouTube's own.
-        canvas.aereShare = w / canvas.width;
+        canvas.aereShare = w / W;
         canvas.style.cssText = 'position:absolute;pointer-events:none;left:' + (-100 * padX / w) + '%;top:' + (-100 * padY / h) + '%;width:'
-          + (100 * canvas.width / w) + '%;height:' + (100 * canvas.height / h) + '%';
-        glow.image = glow.pen.createImageData(canvas.width, canvas.height);
+          + (100 * W / w) + '%;height:' + (100 * H / h) + '%';
       };
       const takeOver = (glow) => {
         glow.canvas = document.createElement('canvas');
         glow.canvas.setAttribute('aria-hidden', 'true');
         glow.pen = glow.canvas.getContext('2d');
         measure(glow);
-        glow.raw = read(glow.under);
-        paint(glow, blurred(glow.raw, glow.size));
+        paint(glow, blurred(glow.under, glow.size));
         glow.before = [glow.box, glow.under, glow.over].map((el) => {
           const name = el === glow.box ? 'filter' : 'visibility';
           return { el, name, value: el.style.getPropertyValue(name), priority: el.style.getPropertyPriority(name) };
@@ -171,9 +153,9 @@ final class VideoGlow: AerePageFeature {
 
       // ---- A fade
       const begin = (glow, animation) => {
-        const raw = read(glow.over), from = glow.shown, to = blurred(raw, glow.size), { easing, duration } = animation.effect.getComputedTiming();
-        glow.raw = raw;
-        glow.fade = { animation, easing, from, to, step: 0, steps: Math.min(STEPS, Math.ceil(distance(from, to))), length: duration };
+        const from = shown(glow), to = blurred(glow.over, glow.size), { easing, duration } = animation.effect.getComputedTiming();
+        const theirs = +(/^steps\((\d+)/.exec(easing) || [])[1] || STEPS;
+        glow.fade = { animation, easing, from, to, step: 0, steps: Math.min(STEPS, theirs), length: duration };
         // Nobody sees YouTube's own any more: without steps it asks for no frames.
         animation.effect.updateTiming({ easing: 'steps(1)' });
       };
@@ -182,7 +164,10 @@ final class VideoGlow: AerePageFeature {
         const { animation, from, to, steps, length } = glow.fade, held = animation.playState === 'paused';
         const at = held || animation.playState === 'running' ? Math.min(length, animation.currentTime || 0) : length;
         const step = Math.floor(at / length * steps);
-        if (step !== glow.fade.step) { glow.fade.step = step; paint(glow, step === steps ? to : blend(from, to, step / steps)); }
+        if (step !== glow.fade.step) {
+          glow.fade.step = step;
+          if (step === steps) { paint(glow, to); } else { paint(glow, from, to, step / steps); }
+        }
         if (at >= length) { glow.fade = null; ended = performance.now(); return 0; }
         return held ? 0 : Math.max(16, (steps ? Math.min(length, (step + 1) / steps * length) : length) - at + 1);
       };
@@ -200,20 +185,18 @@ final class VideoGlow: AerePageFeature {
         if (state.glow && (found.wide !== found.box.clientWidth || found.high !== found.box.clientHeight)) {
           // Another size of the player: the blur stays as wide on the page as it was.
           measure(found);
-          const to = blurred(found.raw, found.size);
+          const to = blurred(found.over, found.size);
           if (found.fade) { Object.assign(found.fade, { from: to, to, steps: 0, step: 0 }); }
           paint(found, to);
         }
-        // The miniplayer hides everything but the video: nothing to paint for.
-        if (state.glow && getComputedStyle(found.canvas).visibility === 'hidden') { return playing ? 500 : 0; }
+        if (state.glow && !isSeen(found.canvas)) { return playing ? 500 : 0; }
         // Not longer than half a second: a jump in the video starts another fade.
         const next = found.fade ? go(found) : 0;
         if (next) { return Math.min(500, next); }
         if (state.glow && !found.fade && performance.now() - ended > 1000) {
           // A new picture without a fade: a jump while the video stands.
           ended = performance.now() - 750;
-          const raw = read(found.over);
-          if (raw.some((v, n) => v !== found.raw[n])) { found.raw = raw; paint(found, blurred(raw, found.size)); }
+          paint(found, blurred(found.over, found.size));
         }
         if (playing) { return performance.now() - ended < 750 ? 50 : 250; }
         return waits ? 250 : 0;

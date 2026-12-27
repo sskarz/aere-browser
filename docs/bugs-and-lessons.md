@@ -6967,6 +6967,6 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Symptom:** The battery drained much faster while YouTube played. Power tests had found nothing.
 - **Root Cause:** Not the video. YouTube's dark page draws a glow around the player: a 40 px blur over two small canvases, one fading in over the other 15 times a second. The window server computes the blur again for each step, which costs more than decoding and showing 4K at 60 frames.
 - **Files / Symbols:** `VideoGlow`.
-- **Fix / Mitigation:** Aere blurs the small picture once and paints the blend itself, in as few steps as can't be seen (`docs/features/video-power.md`).
+- **Fix / Mitigation:** Aere blurs the small picture once and paints the fade itself, in 25 steps instead of 75 (`docs/features/video-power.md`).
 - **Verification:** `testTheGlowAroundAVideoLooksTheSameWithoutItsBlur`; chip power of single parts of the page switched off, on the Mac mini.
-- **Lesson:** Measure the page people use, in the look they use it in: the tests had played YouTube's bare embed, which has no glow. And switch parts off one by one before believing a suspect; the 120 Hz setting, the favourite, was innocent.
+- **Lesson:** Measure the page people use, in the look they use it in: the tests had played YouTube's bare embed, which has no glow. And switch parts off one by one before believing a suspect; the 120 Hz setting, the favourite, was innocent. The first version of the fix read YouTube's canvases, which are locked; its test page had drawn its own colours. A copy of a page must copy what the page isn't allowed to do, too.
