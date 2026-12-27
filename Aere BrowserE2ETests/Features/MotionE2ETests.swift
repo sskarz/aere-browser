@@ -134,6 +134,7 @@ final class MotionE2ETests: AereE2ETestCase {
         try await motion("StateBlendsSmoke.testOverlayIsInstantByDefaultUnderTheTestHost", blends: true) { try await overlayIsInstantByDefaultUnderTheTestHost() }
         try await motion("StateBlendsSmoke.testCommandBarFadesInAndOutAndTakesNoClicksWhileLeaving", blends: true) { try await commandBarFadesInAndOutAndTakesNoClicksWhileLeaving() }
         try await motion("StateBlendsSmoke.testCommandBarIsInstantByDefault", blends: true) { try await commandBarIsInstantByDefault() }
+        try await motion("StateBlends.lockingAPrivateWindowLeavesNoCommandBarBehind", blends: true) { try await lockingAPrivateWindowLeavesNoCommandBarBehind() }
         try await motion("StateBlendsSmoke.testPeekGrowsInAndFadesOutOnceWithItsTabClosed (#517)", blends: true) { try await peekGrowsInAndFadesOutOnceWithItsTabClosed() }
         try await motion("StateBlendsSmoke.testFindBarFadesInAndOutAndReopensCleanly", blends: true) { try await findBarFadesInAndOutAndReopensCleanly() }
     }
