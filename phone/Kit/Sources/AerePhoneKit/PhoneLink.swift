@@ -149,6 +149,12 @@ public final class PhoneLink: Identifiable {
     public private(set) var looksForAgents = false
     /// The chats on screen.
     public private(set) var chats: [UUID: RemoteChat] = [:]
+    /// When the turn that runs in a chat began, by this phone's clock.
+    public private(set) var began: [UUID: Began] = [:]
+    public struct Began: Equatable, Sendable {
+        public var turn: Int?
+        public var at: Date
+    }
     /// Not there any more.
     public private(set) var gone: Set<UUID> = []
     public private(set) var outgoing: [Outgoing] { didSet { onKeep?() } }
@@ -496,10 +502,13 @@ public final class PhoneLink: Identifiable {
         old.mac.alertKey = nil
     }
 
-    /// What waits for the person there. Nothing while it can't be asked: it may have been answered at the Mac. Only the moment it takes
-    /// to connect again, after a look at another app, doesn't count.
+    /// What it last said still holds: that something works there, or waits. Only the moment it takes to connect again, after a look at
+    /// another app, doesn't count.
+    public var isCurrent: Bool { isFresh || (trouble == nil && mac.seen.map { Date().timeIntervalSince($0) < 600 } == true) }
+
+    /// What waits for the person there. Nothing while it can't be asked: it may have been answered at the Mac.
     public var needs: [PhoneNeed] {
-        guard isFresh || (trouble == nil && mac.seen.map { Date().timeIntervalSince($0) < 600 } == true) else { return [] }
+        guard isCurrent else { return [] }
         return projects.flatMap { project in
             project.chats.filter { $0.group == "needsYou" }.map { PhoneNeed(mac: id, project: project, thread: $0) }
         } + edited(mac.chats ?? []).filter { $0.group == "needsYou" }.map { PhoneNeed(mac: id, project: nil, thread: $0) }
@@ -912,7 +921,7 @@ public final class PhoneLink: Identifiable {
             chats[change.chat] = chat
             came(chat)
         case .gone(let key):
-            chats[key] = nil
+            (chats[key], began[key]) = (nil, nil)
             // Opened here before that Mac has started it: it comes by itself then.
             guard !outgoing.contains(where: { $0.startsChat == true && $0.chat == key }), unstarted[key.uuidString] == nil else { return }
             gone.insert(key)
@@ -985,7 +994,7 @@ public final class PhoneLink: Identifiable {
         watching[chat] = nil
         most[chat] = nil
         fetching.remove(chat)
-        chats[chat] = nil
+        (chats[chat], began[chat]) = (nil, nil)
         chatOptions[chat] = nil
         chatCommands[chat] = nil
         fullness[chat] = nil
@@ -1637,10 +1646,19 @@ public final class PhoneLink: Identifiable {
     private func holdsRefused(_ chat: UUID) -> Bool { outgoing.contains { $0.refused != nil && $0.problem == nil && $0.chat == chat } }
 
     private func came(_ chat: RemoteChat) {
+        keepBeginning(of: chat)
         let isFirst = heardOf.insert(chat.id).inserted
         tidy(after: chat)
         waitWithRefused(anew: isFirst ? chat.id : nil)
         if holdsRefused(chat.id) { goOn() }
+    }
+
+    /// The Mac says how long a turn runs, once: later news of the same turn has the number from then. The earliest beginning is right.
+    private func keepBeginning(of chat: RemoteChat) {
+        guard let seconds = chat.state.turnSeconds else { return began[chat.id] = nil }
+        let at = Date().addingTimeInterval(-min(max(0, seconds), 864_000))
+        if let known = began[chat.id], known.turn == chat.state.turn, known.at <= at.addingTimeInterval(0.5) { return }
+        began[chat.id] = Began(turn: chat.state.turn, at: at)
     }
 
     /// Nil: that chat has to be looked into first. Else whether it goes; one that is needless goes away.

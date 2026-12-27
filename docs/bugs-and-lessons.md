@@ -7051,3 +7051,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** The change of look holds the same place as the change of width. An answer drawn in another look has new views, so the place also knows which part of the answer it is in. A place that is held comes before following the end.
 - **Verification:** `testTripsBetweenAPageAndTheAgentsSideKeepWhatIsRead`, `testATripKeepsTheWordsInALongAnswerWithCode`, `testATripFromJustAboveTheEndComesBackThere`; found by hand with 130 questions.
 - **Lesson:** Whatever gives rows another height keeps the reader's place, not only a new width.
+
+### 2474. The iPhone showed a coordinator's chat as a pile of cards (2026-12-27)
+- **Area:** Aere Agents
+- **Symptom:** Every thread's whole report stood as a card in the coordinator's chat, each started thread had a box, and a thread's chat showed what the coordinator wrote to it. On the Mac the same chat is easy to read.
+- **Root Cause:** The Mac's rules for what shares a line, what folds and what stays out live in its AppKit rows. The phone drew each entry by itself.
+- **Files / Symbols:** `PhoneChatRow.rows`, `PhoneNoteLine`, `NoteLine`, `ChatView.standing`.
+- **Fix / Mitigation:** The rules are in the phone's Kit, without any drawing, and have the Mac's cases as tests.
+- **Verification:** `PhoneChatRowsTests`.
+- **Lesson:** Parity is not the same entries, it is the same page. Put both apps' screens of one real chat beside each other.

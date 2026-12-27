@@ -24,15 +24,22 @@ struct PickUpLine: View {
     @State private var isDrawn = false
     private let app = AppModel.shared
     @Environment(\.accessibilityReduceMotion) private var isCalm
+    @Environment(\.unfolding) private var unfolding
+    @Environment(\.chatRow) private var chatRow
 
     private var opens: Bool { !told.isEmpty || earlier != nil }
     private var line: String { now.map(AgentPickUp.line) ?? "Picks up" }
     private var other: String? { before == now ? nil : before }
     private var isThere: Bool { !isNew || isDrawn }
 
+    private func unfold() {
+        if let chatRow { unfolding?.starts?(chatRow, !isOpen) }
+        withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { isOpen.toggle() }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Button { withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { isOpen.toggle() } } label: {
+            Button { unfold() } label: {
                 HStack(spacing: 8) {
                     if let other, now != nil {
                         AgentMark(kind: other, side: 18)

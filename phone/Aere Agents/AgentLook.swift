@@ -52,6 +52,9 @@ struct ProjectMark: View {
         return stamp.count == 3 ? symbols[stamp[1]] ?? "star.fill" : "star.fill"
     }
 
+    /// Nil: ink, or a picture.
+    var color: Color? { stored?.hasPrefix("stamp:") != true || picked == nil ? nil : name.map { Color($0) } }
+
     private var name: ColorResource? {
         switch stamp.last {
         case "red": .stampRed
