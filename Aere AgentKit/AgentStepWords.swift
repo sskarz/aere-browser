@@ -357,10 +357,15 @@ nonisolated public enum AgentStepWords {
     /// An address as a person reads it: "learn.chatgpt.com/docs/agents". Never what may be a key: a name and password before the
     /// site, what follows "?" or "#", and a long part of letters and digits.
     public static func page(_ link: String) -> String? {
-        guard let parts = URLComponents(string: link), var host = parts.host, !host.isEmpty else { return nil }
+        // (What was cut inside may be a password whose "@" is gone, or a key without its end. No site's name is that long.)
+        let isCut = link.hasSuffix("…")
+        guard let parts = URLComponents(string: isCut ? String(link.dropLast()) : link), var host = parts.host, !host.isEmpty, host.count <= 253,
+              !isCut || !parts.path.isEmpty else { return nil }
         if host.hasPrefix("www.") { host.removeFirst(4) }
-        let folders = parts.path.split(separator: "/").map(String.init)
-        let shown = folders.prefix { !mayBeKey($0) }
+        let path = parts.path.prefix { $0 != ";" }
+        var folders = path.split(separator: "/").map(String.init)
+        if isCut, path.count == parts.path.count, !path.hasSuffix("/") { folders[folders.count - 1] = "" }
+        let shown = folders.prefix { !$0.isEmpty && !mayBeKey($0) }
         return oneLine(([host] + shown + (shown.count < folders.count ? ["…"] : [])).joined(separator: "/"), limit: 100)
     }
 
@@ -399,18 +404,32 @@ nonisolated public enum AgentStepWords {
         let words = text.split(separator: " ", maxSplits: 2).map(String.init)
         if words.count == 3, ["sh", "bash", "zsh"].contains(lastPart(words[0])), words[1].hasPrefix("-"), words[1].contains("c") {
             let inner = commands(in: words[2])
-            return inner.count == 1 && inner[0].count == 1 ? inner[0][0] : words[2]
+            return inner.count == 1 && inner[0].words.count == 1 && !inner[0].hasArrows ? inner[0].words[0] : words[2]
         }
         return text
     }
 
+    /// One command of a shell line, its words without the quotes.
+    private struct Command {
+        var words: [String] = []
+        /// The file that what it prints goes to.
+        var writes: String?
+        /// Something of it goes to a file, or comes from one.
+        var hasArrows = false
+    }
+
     /// The commands of a shell line and their words, without the quotes, which may change inside a word
-    /// (`-g '"'!b'"'` in a shell's `-c`). A line that was cut may end inside a quote.
-    private static func commands(in line: String) -> [[String]] {
-        var out: [[String]] = [[]], word: String?, quote: Character?
+    /// (`-g '"'!b'"'` in a shell's `-c`). A line that was cut may end inside a quote. What follows a line with `<<` is text.
+    private static func commands(in line: String) -> [Command] {
+        var out = [Command()], word: String?, quote: Character?, hasText = false
+        /// The next word is a file: where the output goes, or another one.
+        var file: Bool?
         func endWord() {
-            if let done = word { out[out.count - 1].append(done) }
+            guard let done = word else { return }
             word = nil
+            guard let isOutput = file else { return out[out.count - 1].words.append(done) }
+            file = nil
+            if isOutput, !done.hasPrefix("/dev/") { out[out.count - 1].writes = done }
         }
         var rest = line[...]
         while let next = rest.popFirst() {
@@ -423,15 +442,27 @@ nonisolated public enum AgentStepWords {
             case ("\\", "\""):
                 let escaped = rest.first.map { "\"\\$`".contains($0) } == true ? rest.removeFirst() : next
                 word = (word ?? "") + String(escaped)
+            case ("<", nil), (">", nil), ("&", nil) where next != "&" || rest.first == ">":
+                // (The 2 of "2>" belongs to the arrow: that is no output.)
+                let number = word.flatMap { !$0.isEmpty && $0.allSatisfy(\.isNumber) ? $0 : nil }
+                if number != nil { word = nil }
+                endWord()
+                var arrow = String(next)
+                while let more = rest.first, "<>&|-".contains(more) { arrow.append(rest.removeFirst()) }
+                if arrow.hasPrefix("<<"), !arrow.hasPrefix("<<<") { hasText = true }
+                file = arrow.contains(">") && !arrow.hasSuffix("&") && (number ?? "1") == "1"
+                out[out.count - 1].hasArrows = true
             case (";", nil), ("&", nil), ("|", nil), ("\n", nil):
                 endWord()
-                out.append([])
+                file = nil
+                if next == "\n", hasText { rest = "" }
+                out.append(Command())
             case (_, nil) where next.isWhitespace: endWord()
             default: word = (word ?? "") + String(next)
             }
         }
         endWord()
-        return out.filter { !$0.isEmpty }
+        return out.filter { !$0.words.isEmpty || $0.hasArrows }
     }
 
     /// (Security review N5, SEC-E3) Whether a shell step's input holds the same command as the one shown (`literal`): its
@@ -464,18 +495,18 @@ nonisolated public enum AgentStepWords {
         guard !line.isEmpty else { return Phrase(verb: verb("run"), rest: "a command", isVague: true) }
         if isAereCommand(line) { return Phrase(verb: verb("use"), rest: "the browser") }
         for command in commands(in: line) {
-            var words = command
+            var words = command.words
             while let first = words.first, first == "env" || first == "sudo" || first == "time" || first == "nohup"
                     || (first.contains("=") && !first.hasPrefix("-")) { words.removeFirst() }
             guard let first = words.first else { continue }
             let program = lastPart(first)
             if program == "cd" || program == "export" || program == "source" || program == "set" { continue }
-            return commandPhrase(program, Array(words.dropFirst()))
+            return commandPhrase(program, Array(words.dropFirst()), writes: command.writes)
         }
         return Phrase(verb: verb("run"), rest: "a command")
     }
 
-    private static func commandPhrase(_ program: String, _ args: [String]) -> Phrase {
+    private static func commandPhrase(_ program: String, _ args: [String], writes: String?) -> Phrase {
         // Plain words (no flags, nor the value of a flag that takes one: `git -C dir`, `rg -t swift`, `head -n 20`).
         let valued: Set<String>
         switch program {
@@ -493,10 +524,7 @@ nonisolated public enum AgentStepWords {
         }
         let sub = plain.first ?? ""
         // A redirect writes a file (`cat > notes.md << 'EOF'`, `echo hi >> log.txt`).
-        if let arrow = args.firstIndex(where: { $0 == ">" || $0 == ">>" }), arrow + 1 < args.count,
-           ["cat", "echo", "printf", "tee"].contains(program) {
-            return Phrase(verb: verb("write"), rest: lastPart(args[arrow + 1]))
-        }
+        if let writes, ["cat", "echo", "printf"].contains(program) { return Phrase(verb: verb("write"), rest: lastPart(writes)) }
         if program == "tee", let path = plain.first { return Phrase(verb: verb("write"), rest: lastPart(path)) }
         func target(_ fallback: String) -> String { plain.last.map(lastPart) ?? fallback }
         switch program {
@@ -539,7 +567,8 @@ nonisolated public enum AgentStepWords {
             return args.contains("test") ? Phrase(verb: verb("run"), rest: "the tests") : Phrase(verb: verb("build"), rest: "the project")
         case "pytest", "jest", "vitest", "rspec": return Phrase(verb: verb("run"), rest: "the tests")
         case "python", "python3", "node", "ruby", "perl", "bash", "sh", "zsh", "deno", "osascript":
-            if let script = plain.first, script.contains(".") || script.contains("/") { return Phrase(verb: verb("run"), rest: lastPart(script)) }
+            // (With `-c` the word is the code itself.)
+            if !args.contains(where: { ["-c", "-e", "-lc"].contains($0) }), let script = plain.first, script.contains(".") || script.contains("/") { return Phrase(verb: verb("run"), rest: lastPart(script)) }
             return Phrase(verb: verb("run"), rest: "a script")
         case "echo", "printf": return Phrase(verb: verb("print"), rest: "a message")
         case "pwd": return Phrase(verb: verb("check"), rest: "the current folder")
@@ -561,7 +590,9 @@ nonisolated public enum AgentStepWords {
         case "tar": return Phrase(verb: verb(args.contains { ($0.hasPrefix("-") && $0.contains("x")) || $0.hasPrefix("x") } ? "unpack" : "pack"), rest: "files")
         case "jq": return Phrase(verb: verb("read"), rest: "JSON")
         case "sed", "awk":
-            return args.contains("-i") ? Phrase(verb: verb("edit"), rest: target("a file")) : Phrase(verb: verb("read"), rest: target("a file"))
+            if args.contains("-i") { return Phrase(verb: verb("edit"), rest: target("a file")) }
+            // (Its first word says what it does.)
+            return Phrase(verb: verb("read"), rest: plain.count > 1 ? target("a file") : "text")
         default: return Phrase(verb: verb("run"), rest: "a command")
         }
     }
@@ -684,8 +715,11 @@ nonisolated public enum AgentStepWords {
     /// From the first of `steps` to the last that ended. Nil: nobody knows, or it is under a second.
     public static func seconds(of steps: [some AgentStepSaid]) -> Int? {
         guard let from = steps.compactMap(\.began).min(), let to = steps.compactMap(\.ended).max(), to.timeIntervalSince(from) >= 1 else { return nil }
-        return Int(to.timeIntervalSince(from))
+        return whole(to.timeIntervalSince(from))
     }
+
+    /// Whole seconds. (Another machine may send any number as a time.)
+    static func whole(_ seconds: TimeInterval) -> Int { Int(min(max(seconds, 0), 1e9)) }
 
     /// Each step by its place, a helper's own right under it.
     public static func ordered(_ steps: [some AgentStepSaid]) -> [Int] {

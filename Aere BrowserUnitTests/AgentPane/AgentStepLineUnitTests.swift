@@ -311,7 +311,15 @@ final class AgentStepLineUnitTests: XCTestCase {
     func testAnAddressNeverShowsWhatMayBeAKey() {
         XCTAssertEqual(AgentStepWords.page("https://me:secret@www.apple.com/mac/?token=1"), "apple.com/mac")
         XCTAssertEqual(AgentStepWords.page("https://hooks.example.com/services/T0/a8Fh29sKq01LmZx77Pq0Z"), "hooks.example.com/services/T0/…")
+        XCTAssertEqual(AgentStepWords.page("git+https://aere.app/a?key=1"), "aere.app/a")
+        XCTAssertEqual(AgentStepWords.page("https://aere.app/a;session=x/b"), "aere.app/a")
+        XCTAssertEqual(AgentStepWords.page("https://aere.app/docs#token=x"), "aere.app/docs")
         XCTAssertNil(AgentStepWords.page("not an address"))
+        // Cut: a password may have lost its "@", a key its end.
+        XCTAssertNil(AgentStepWords.page("https://aB1aB1aB1aB1…"))
+        XCTAssertNil(AgentStepWords.page("https://" + String(repeating: "aB1", count: 100)))
+        XCTAssertEqual(AgentStepWords.page("https://aere.app/docs/aB1aB1aB…"), "aere.app/docs/…")
+        XCTAssertEqual(AgentStepWords.page("https://aere.app/docs/?key=aB1…"), "aere.app/docs")
     }
 
     func testTheLineNeverHasAnAddressWithItsQuery() {
@@ -321,6 +329,40 @@ final class AgentStepLineUnitTests: XCTestCase {
             XCTAssertTrue(line.rest.contains("site.com/cb"), line.rest)
             XCTAssertFalse(line.rest.contains("SECRET") || line.rest.contains("pw"), line.rest)
         }
+    }
+
+    func testWhereACommandsOutputGoesIsNoPartOfIt() {
+        for (command, words) in [
+            ("cat src/a.rs 2>/dev/null", "Reading a.rs"), ("tail -n 50 log.txt 2>&1", "Reading log.txt"), ("cat a.rs > /dev/null", "Reading a.rs"),
+            ("cat a.rs 2>errors.txt", "Reading a.rs"), ("cat a.rs 1> b.rs", "Writing b.rs"), ("rm -f a.txt &>/dev/null", "Deleting a.txt"),
+            ("touch a.txt >&2", "Creating a.txt"), ("cat < a.txt", "Reading a file"), ("echo a 2>/dev/null >>c\\ d.txt", "Writing c d.txt"),
+            ("cat > notes.md << 'EOF'\nrm b\nEOF", "Writing notes.md"), ("cd a <<EOF\nrm b\nEOF", "Running a command"), ("grep '2>1' a.txt", "Searching for “2>1”"),
+            ("bash -lc 'cat a.rs 2>/dev/null'", "Reading a.rs"), ("cd a 2>/dev/null; ls", "Listing files"), ("cd a &>/dev/null && ls", "Listing files"),
+            ("sed 's/a/b/'", "Reading text"), ("python3 -c 'print(1.5)'", "Running a script"),
+        ] {
+            XCTAssertEqual(says(run("1", command)), words, command)
+        }
+        // Not the same command as without the arrow.
+        XCTAssertEqual(AgentStepWords.shellCommand("bash -c 'ls' > a"), "'ls' > a")
+        XCTAssertEqual(AgentStepWords.shellCommand("bash -c ls; >a"), "ls; >a")
+        XCTAssertEqual(AgentStepWords.shellCommand("bash -c 'ls -la'"), "ls -la")
+    }
+
+    func testAClockThatWasPutBackAndAnyTimeAreFine() {
+        var line = AgentStepLine()
+        let now = Play.date(5000), before = Play.date(100)
+        func look(_ step: Step, at now: Date) -> AgentStepLine.Shown {
+            let next = line.look(at: now, .init(steps: [AgentLineStep(step)]), holding: 6) { "Doodling" }
+            XCTAssertGreaterThan(next.again, now)
+            return next.shown
+        }
+        XCTAssertEqual(look(run("1", "ls"), at: now).sentence, "Listing files")
+        XCTAssertEqual(look(run("2", "git push"), at: before).sentence, "Pushing changes")
+        var old = run("3", "ls")
+        old.began = Date(timeIntervalSince1970: -1e300)
+        XCTAssertNotNil(look(old, at: now).clock(at: now))
+        old.ended = Date(timeIntervalSince1970: 1e300)
+        XCTAssertNotNil(AgentStepWords.seconds(of: [old]))
     }
 
     func testEveryTenseHasItsWords() {

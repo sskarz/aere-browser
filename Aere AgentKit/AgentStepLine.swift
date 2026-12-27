@@ -94,7 +94,7 @@ nonisolated public struct AgentStepLine {
         public func clock(at now: Date) -> String? {
             guard !isStill, let from else { return nil }
             let seconds = (to ?? now).timeIntervalSince(from)
-            return seconds < AgentStepLine.clockFrom ? nil : AgentStepWords.clock(Int(seconds))
+            return seconds < AgentStepLine.clockFrom ? nil : AgentStepWords.clock(AgentStepWords.whole(seconds))
         }
     }
 
@@ -129,11 +129,15 @@ nonisolated public struct AgentStepLine {
     private var phrase = 0, phraseAt = Date.distantPast
     /// When a step without a name was first seen.
     private var vagueSince: [String: Date] = [:]
+    private var lookedAt = Date.distantPast
 
     public init() {}
 
     /// What stands there now, and when to look again if nothing happens before. `playful`: the next words.
     public mutating func look(at now: Date, _ work: Work, holding seconds: TimeInterval, playful: () -> String) -> (shown: Shown, again: Date) {
+        // (The clock was put back: nothing it remembers has a time any more.)
+        if now < lookedAt { self = AgentStepLine() }
+        lookedAt = now
         var again = now.addingTimeInterval(seconds)
         func look(at date: Date) { if date > now { again = min(again, date) } }
         var want: Shown, isAtOnce = shown.map { $0.isByHand || $0.isStill } ?? true
