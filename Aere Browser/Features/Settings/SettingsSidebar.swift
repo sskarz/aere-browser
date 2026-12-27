@@ -30,6 +30,8 @@ enum SettingsSectionGroup: Int, CaseIterable {
 /// A section's icon, drawn in a 16-point square.
 enum SettingsIcon {
     case gear, window, tabs, magnifier, keyboard, lock, key, film, globe, sparkle, terminal, machines, sync
+    // (A project's settings, 2026-12-26)
+    case note, puzzle, folder, shield, star, briefcase, brush, chart, code, pen
 
     func path() -> CGPath {
         let path = CGMutablePath()
@@ -102,6 +104,59 @@ enum SettingsIcon {
             path.move(to: CGPoint(x: 3, y: 9.7))
             path.addCurve(to: CGPoint(x: 12.6, y: 11), control1: CGPoint(x: 4.4, y: 14.1), control2: CGPoint(x: 10.2, y: 14.8))
             line(12.8, 14, 12.8, 11, 9.8, 11)
+        case .note:
+            path.addRect(CGRect(x: 3.5, y: 2, width: 9, height: 12))
+            line(5.8, 5.2, 10.2, 5.2)
+            line(5.8, 8, 10.2, 8)
+            line(5.8, 10.8, 8.4, 10.8)
+        case .puzzle:
+            line(2.5, 6, 5.6, 6)
+            path.addArc(center: CGPoint(x: 7, y: 4.6), radius: 1.9, startAngle: .pi * 0.75, endAngle: .pi * 0.25, clockwise: false)
+            path.addLine(to: CGPoint(x: 11, y: 6))
+            path.addLine(to: CGPoint(x: 11, y: 8.6))
+            path.addArc(center: CGPoint(x: 12.4, y: 10), radius: 1.9, startAngle: .pi * 1.25, endAngle: .pi * 0.75, clockwise: false)
+            path.addLine(to: CGPoint(x: 11, y: 14))
+            path.addLine(to: CGPoint(x: 2.5, y: 14))
+            path.addLine(to: CGPoint(x: 2.5, y: 6))
+        case .folder:
+            line(2, 12.8, 2, 3.6, 6, 3.6, 7.6, 5.4, 14, 5.4, 14, 12.8, 2, 12.8)
+        case .shield:
+            path.move(to: CGPoint(x: 8, y: 1.8))
+            path.addLine(to: CGPoint(x: 13, y: 3.6))
+            path.addLine(to: CGPoint(x: 13, y: 7.6))
+            path.addCurve(to: CGPoint(x: 8, y: 14.2), control1: CGPoint(x: 13, y: 11), control2: CGPoint(x: 10.8, y: 13.2))
+            path.addCurve(to: CGPoint(x: 3, y: 7.6), control1: CGPoint(x: 5.2, y: 13.2), control2: CGPoint(x: 3, y: 11))
+            path.addLine(to: CGPoint(x: 3, y: 3.6))
+            path.closeSubpath()
+            line(5.8, 7.8, 7.4, 9.5, 10.3, 6.2)
+        case .star:
+            let points = (0..<10).map { index -> CGPoint in
+                let angle = CGFloat(index) * .pi / 5 - .pi / 2, radius: CGFloat = index.isMultiple(of: 2) ? 6.4 : 2.8
+                return CGPoint(x: 8 + cos(angle) * radius, y: 8.4 + sin(angle) * radius)
+            }
+            path.addLines(between: points)
+            path.closeSubpath()
+        case .briefcase:
+            path.addRect(CGRect(x: 2, y: 5, width: 12, height: 8.5))
+            line(5.8, 5, 5.8, 2.8, 10.2, 2.8, 10.2, 5)
+            line(2, 8.8, 14, 8.8)
+        case .brush:
+            line(13.4, 2.4, 7.4, 8.8)
+            path.move(to: CGPoint(x: 7.4, y: 8.8))
+            path.addCurve(to: CGPoint(x: 2.6, y: 13.4), control1: CGPoint(x: 4.4, y: 8.2), control2: CGPoint(x: 5, y: 12.6))
+            path.addCurve(to: CGPoint(x: 7.4, y: 8.8), control1: CGPoint(x: 6.6, y: 14.6), control2: CGPoint(x: 9.4, y: 11.6))
+        case .chart:
+            line(2.4, 2.4, 2.4, 13.6, 13.8, 13.6)
+            line(5.4, 11, 5.4, 8.4)
+            line(8.4, 11, 8.4, 5.6)
+            line(11.4, 11, 11.4, 3.4)
+        case .code:
+            line(5.4, 4.4, 1.8, 8, 5.4, 11.6)
+            line(10.6, 4.4, 14.2, 8, 10.6, 11.6)
+            line(9.2, 3, 6.8, 13)
+        case .pen:
+            line(2.6, 13.4, 3.4, 10.2, 11.2, 2.4, 13.6, 4.8, 5.8, 12.6, 2.6, 13.4)
+            line(9.4, 4.2, 11.8, 6.6)
         }
         return path
     }

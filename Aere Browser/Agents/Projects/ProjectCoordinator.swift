@@ -390,7 +390,7 @@ enum ProjectCoordinator {
         }
     }
 
-    // MARK: Allowed without asking (the Context tab)
+    // MARK: Allowed without asking (the project's settings)
 
     /// What threads of `projectID` may do without asking (the person picked "Always allow in this project"): rules,
     /// each a low-risk tool kind (`read`, `search`, `edit`) or one exact command (`execute:<command>`). Kept by Aere
@@ -515,7 +515,7 @@ enum ProjectCoordinator {
 
     /// The option a thread's question is answered with on its own, when the person said threads may do that without
     /// asking. (Review) Always the agent's allow-once option, so Aere stays the one gate and taking it back (in
-    /// the Context tab's "Allowed without asking") works at once. Nil: the person is asked. Never for the coordinator's
+    /// the project's settings ▸ Allowed) works at once. Nil: the person is asked. Never for the coordinator's
     /// own questions (those are always asked).
     static func standingAnswer(for request: AgentChatPermissionRequest, in chat: AgentPaneChat) -> String? {
         guard let project = chat.projectSpaceID, !chat.isCoordinator, let rule = rule(for: request, in: chat),

@@ -4,7 +4,7 @@
 
 ## For the person
 
-The project's **Context tab ▸ Skills ▸ + Add** opens the [marketplace](project-marketplace.md). **Skill Folder…** there opens a file panel: pick the folder that holds the SKILL.md (hidden folders show, because agents keep theirs in places like `~/.claude/skills`). Aere copies it. What was picked stays as it is.
+**Skill Folder…**, in the [marketplace](project-marketplace.md) and under **+** in the project's Context tab, opens a file panel: pick the folder that holds the SKILL.md (hidden folders show, because agents keep theirs in places like `~/.claude/skills`). Aere copies it. What was picked stays as it is.
 
 Each row shows the skill's name and description. A click opens its SKILL.md in the person's editor. The `···` menu or right-click has **Open**, **Show in Finder**, **Turn Off** and **Remove from Project** (it goes to the Trash, with Undo).
 
@@ -60,4 +60,4 @@ A skill can hold scripts, and an agent may run them as it runs any command: unde
 
 ## Tests
 
-`ProjectSkillsUnitTests` (what may be added, off, removed and back, the copies: layouts, read-only, made again, tidied, gone with the project; OpenCode's variable), `AgentPaneUnitTests.testCodexIsGivenAProjectsSkills`, and `AgentPaneE2ETests+ProjectSkills` (who is given them, the Context tab).
+`ProjectSkillsUnitTests` (what may be added, off, removed and back, the copies: layouts, read-only, made again, tidied, gone with the project; OpenCode's variable), `AgentPaneUnitTests.testCodexIsGivenAProjectsSkills`, and `AgentPaneE2ETests+ProjectSkills` (who is given them, the project's settings).
