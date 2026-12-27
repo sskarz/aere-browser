@@ -2192,7 +2192,7 @@ final class AgentPaneController {
     }
 
     /// The new chat box starts again with the model, mode and thinking picked in it, and takes the keyboard only if it had it.
-    private func restartNewChatAsSet() {
+    func restartNewChatAsSet() {
         guard let chat else { return }
         let picks = chat.shownPicks, mode = chat.modeOfFirstMessage
         leavesKeyboard = !hasFocus
@@ -2502,6 +2502,7 @@ final class AgentPaneController {
             // (Decision cards) Several choices, or the person's own words.
             asked.onWords = { [weak self, weak chat] words in
                 guard let self, let chat, chat === self.chat else { return }
+                self.view?.cue.answered(yes: true)
                 chat.answerQuestion(requestID: request.id, words: words)
             }
             card = asked
@@ -2513,6 +2514,7 @@ final class AgentPaneController {
         let requestID = request.id
         card.onAnswer = { [weak self, weak chat] option in
             guard let self, let chat, chat === self.chat else { return }
+            self.view?.cue.answered(yes: !request.refuses(option))
             chat.answerPermission(requestID: requestID, optionID: option)
         }
         nameAsThreadPane(card)
@@ -2559,8 +2561,10 @@ final class AgentPaneController {
 
     /// What Cue shows (docs/features/cue-mascot.md).
     private func refreshCue() {
-        view?.cue.show(chat.map { status(of: $0).kind }, finish: chat.flatMap { $0.lastTurnWentWell ? $0.lastTurnEndedAt : nil },
-                       chat: chat.map { AnyHashable(ObjectIdentifier($0)) })
+        let status = chat.map { status(of: $0).kind }
+        view?.cue.show(status, finish: chat.flatMap { $0.lastTurnWentWell ? $0.lastTurnEndedAt : nil }, chat: chat.map { AnyHashable(ObjectIdentifier($0)) },
+                       began: chat?.turnStartedAt, doing: .init(chat?.workingLabel ?? ""), tools: status == .working ? chat?.runningTools ?? 0 : 0,
+                       spentUntil: status == .failed || chat?.lastTurnFailed == true ? chat?.usage.spentUntil : nil)
     }
 
     /// The working mark under the last row: what the agent does now and the seconds so far.
@@ -2711,6 +2715,7 @@ final class AgentPaneController {
                 return
             }
             queuedMessages += 1
+            pane.cue.sent()
             chat.usedInSpace = browser.currentSpaceID
             if let session = chat.openSessionID {
                 AgentPaneContext.audit(gathered, session: session, agentName: chat.choice.displayName)
@@ -2749,6 +2754,7 @@ final class AgentPaneController {
             return
         }
         sentMessages += 1
+        pane.cue.sent()
         chat.usedInSpace = browser.currentSpaceID
         if let session = chat.openSessionID {
             AgentPaneContext.audit(gathered, session: session, agentName: chat.choice.displayName)
@@ -2763,6 +2769,7 @@ final class AgentPaneController {
     /// Esc / Stop.
     func cancelTurn() {
         guard let chat, chat.isBusy else { return }
+        view?.cue.stopped()
         chat.cancel()
     }
 
@@ -2790,7 +2797,7 @@ final class AgentPaneController {
             }
         }
         escCancels += 1
-        chat.cancel()
+        cancelTurn()
         return true
     }
 

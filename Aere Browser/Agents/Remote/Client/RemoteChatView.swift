@@ -111,6 +111,8 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         }
         cue.caret = { [weak self] in self.flatMap { $0.composerCard.textView.caret(in: $0.cue) } }
         cue.standsOver(transcript)
+        cue.typedLength = { [weak self] in self?.composerCard.textView.string.count ?? 0 }
+        cue.onBump = { [weak self] in (self?.card ?? self?.composerCard)?.bump(by: $0) }
         [transcript, cue, emptyLabel, waitingLabel, composerCard].forEach(addSubview)
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: RemoteMachineLink.chatDidChange, object: nil, queue: .main) { [weak self] note in
@@ -376,7 +378,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
 
     private func refreshWorking() {
         cue.show(isOn ? shown.flatMap { RemoteIn.status($0.state.status) } : nil, finish: lastFinish,
-                 chat: place.map { AnyHashable($0.chat ?? $0.project) })
+                 chat: place.map { AnyHashable($0.chat ?? $0.project) }, began: turn?.began, isAway: !isOn && shown != nil)
         let status = shown?.state.status, holds = shown?.state.ask.map { $0.holdsTurn ?? true } ?? false
         if !isOn {
             transcript.setWorking(phrase: nil, seconds: nil)
@@ -411,13 +413,19 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
             asked.holdsTurn = ask.holdsTurn ?? true
             asked.onMove = { [weak self] way, _ in self?.answer(id) { press, chat in .move(id: press, chat: chat, request: id, back: way == .back) } }
             asked.onStop = { [weak self] in self?.stopPressed() }
-            asked.onWords = { [weak self] words in self?.answer(id) { press, chat in .answer(id: press, chat: chat, request: id, option: nil, words: words) } }
+            asked.onWords = { [weak self] words in
+                self?.cue.answered(yes: true)
+                self?.answer(id) { press, chat in .answer(id: press, chat: chat, request: id, option: nil, words: words) }
+            }
             new = asked
         } else {
             new = AgentPanePermissionCard(request: request, agentName: state.agentName)
             new.planView?.markdown.onOpenLink = { [weak self] url in self?.openLink(url) }
         }
-        new.onAnswer = { [weak self] option in self?.answer(id) { press, chat in .answer(id: press, chat: chat, request: id, option: option, words: nil) } }
+        new.onAnswer = { [weak self] option in
+            self?.cue.answered(yes: !request.refuses(option))
+            self?.answer(id) { press, chat in .answer(id: press, chat: chat, request: id, option: option, words: nil) }
+        }
         setCard(new)
     }
 
@@ -475,6 +483,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         sending.append((mine, text))
         composerCard.textView.string = ""
         composerCard.textView.didChangeText()
+        cue.sent()
         let folder = folder?.path, agent = agent?.kind
         link.press({
             if place.isNew, let chat = place.chat { return .newChat(id: $0, chat: chat, folder: folder, agent: agent, text: text) }
@@ -502,7 +511,10 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         transcript.scrollToBottom()
     }
 
-    @objc private func stopPressed() { press { id, chat in .stop(id: id, chat: chat) } }
+    @objc private func stopPressed() {
+        cue.stopped()
+        press { id, chat in .stop(id: id, chat: chat) }
+    }
 
     private func pressed(_ card: AgentPaneCard, _ action: String) {
         func open(_ thread: UUID?) { if let thread { onOpenThread?(thread) } }
@@ -549,14 +561,14 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
     var controlsRect: NSRect { NSRect(x: 0, y: transcript.restingEnd, width: bounds.width, height: max(0, bounds.height - transcript.restingEnd)) }
 
     /// Cue looks over the card, else over the box.
-    private func placeCue(x: CGFloat, bottom: inout CGFloat) {
+    private func placeCue(x: CGFloat, sides: ClosedRange<CGFloat>, bottom: inout CGFloat) {
         guard !isThread else { return }
         let isResized = cue.frame.size != bounds.size
         cue.frame = bounds
         var ledge: CuePerchView.Ledge?
         if card != nil || !composerCard.isHidden, bottom > 90 + CuePerchView.room {
             let top = card.map { $0.frame.minY + $0.sheetRect.minY } ?? composerCard.frame.minY
-            ledge = .init(point: CGPoint(x: x, y: top))
+            ledge = .init(point: CGPoint(x: x, y: top), sides: sides)
             bottom = min(bottom, top - 8 - CuePerchView.room)
         }
         // (He glides when a card comes or goes. A box that grows with what is typed is there at once, and he with it.)
@@ -595,7 +607,8 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         // (The box of a closed chat is see-through.)
         let behind = edge == nil || (card == nil && composerCard.isArchivedOff) ? 0 : AgentPaneTranscriptView.behind
         let end = (edge ?? bottom) + behind
-        placeCue(x: x + 54, bottom: &bottom)
+        // (What waits stands beside him.)
+        placeCue(x: x + 54, sides: x...x + (card == nil && !waitingLabel.isHidden ? 96 : width), bottom: &bottom)
         transcript.column = .init(x: x, width: width)
         transcript.place(NSRect(x: 0, y: 0, width: bounds.width, height: max(0, end)), foot: max(0, end - bottom), behind: behind)
         let lines = AgentPaneRowView.textHeight(emptyLabel, width: min(width, 380))

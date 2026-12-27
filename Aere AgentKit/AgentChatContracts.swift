@@ -509,6 +509,9 @@ nonisolated public struct AgentChatPermissionRequest: Sendable, Equatable {
         self.form = form
     }
 
+    /// Whether this answer is a no.
+    public func refuses(_ option: String) -> Bool { options.first { $0.id == option }?.kind.hasPrefix("reject") ?? false }
+
     /// (iPhone, 2026-12-23) What each agent client puts in the ids of its questions. A count alone starts again with every
     /// agent, and an answer that comes late from another device would then land on another question.
     static func newRun() -> String { String(UUID().uuidString.prefix(8)).lowercased() }

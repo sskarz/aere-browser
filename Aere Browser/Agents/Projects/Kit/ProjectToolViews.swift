@@ -2,7 +2,7 @@
 //  ProjectToolViews.swift
 //  Aere Browser
 //
-//  (Project tools, 2026-12-22) The Context tab's Tools section: a row per tool of the project (`ProjectToolRowView`), and
+//  (Project tools, 2026-12-22) "Tools and skills" in a project's settings: a row per tool of the project (`ProjectToolRowView`), and
 //  the card that adds or changes one (`ProjectToolCard`). The card tries the tool before it is added, as an agent would
 //  start it, and says what it found. A key is typed into a field that shows dots, goes to the Keychain, and is never shown
 //  again: changing a tool offers to replace it, not to read it.
@@ -68,7 +68,6 @@ extension ProjectContextView {
 final class ProjectToolRowView: ProjectKitItemView {
     private(set) var item: ProjectContextView.ToolItem
     var onCheck: (() -> Void)?
-    var onSwitch: ((Bool) -> Void)?
     var onMoveBack: (() -> Void)?
     var onSignOut: (() -> Void)?
 
@@ -82,7 +81,7 @@ final class ProjectToolRowView: ProjectKitItemView {
 
     func apply(_ item: ProjectContextView.ToolItem) {
         self.item = item
-        show(.init(name: item.name, line: item.line, detail: item.detail, isOn: item.isOn, hasProblem: item.hasProblem, glyph: .puzzle,
+        show(.init(name: item.name, line: item.line, detail: item.detail, isOn: item.isOn, hasProblem: item.hasProblem, picture: .glyph(.plug),
                    action: item.signIn.action))
     }
 
@@ -186,6 +185,7 @@ final class ProjectToolCard: OverlayCardView {
     init(editing tool: ProjectTool? = nil) {
         isEdit = tool != nil
         super.init(identifier: "aere.toolCard", title: tool == nil ? "Add a tool" : "Edit tool")
+        keepsTabInside = true
         nameBox.field.stringValue = tool?.name ?? ""
         targetBox.field.stringValue = tool?.target ?? ""
         nameBox.field.delegate = self

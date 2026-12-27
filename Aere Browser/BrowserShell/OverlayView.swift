@@ -111,6 +111,9 @@ class OverlayCardView: ScribbleDrawnView, NSTextFieldDelegate {
     /// while ⌃ is held (the ⌃Tab switcher): there every click carries ⌃, and a click beside it cancels it.
     var controlClickIsRightClick: Bool { true }
 
+    /// The page's notices stand over the card while it is up (it stays open for what it does).
+    var showsNoticesAbove: Bool { false }
+
     /// Called once when the card leaves the window (dismissed, replaced, or the Space changed).
     func overlayDidDismiss() {}
 

@@ -94,7 +94,8 @@ extension BrowserWindowController {
         panel.onOpenArtifact = { [weak self] id in self?.openArtifact(id) }
         panel.artifactMenu = { [weak self] id, card in self?.artifactCardMenu(id, card: card) }
         panel.popUpMenu = { [weak self] menu, view in self?.popUpProjectMenu(menu, from: view) }
-        let context = panel.context
+        let context = panel.context.actions
+        wireProjectSettings(context)
         wireProjectMemory(context)
         wireProjectPlugins(context)
         wireProjectTools(context)
@@ -143,16 +144,7 @@ extension BrowserWindowController {
                 return true
             }
         }
-        desk.archivedStrip.onUnarchive = { [weak self] in
-            guard let self, let id = self.openProjectID else { return }
-            desk.settling {
-                AereProjects.edit(id) { $0.isArchived = false }
-                self.refreshProjectDesk()
-            }
-            self.rootView.pageNotice.show("\(AereProjects.project(id)?.name ?? "The project") is back.", kind: .saved)
-            if self.hasAgentPaneController { self.agentPaneController.projectContextChanged() }
-            self.refreshProjectDesk()
-        }
+        desk.archivedStrip.onUnarchive = { [weak self] in self?.unarchiveOpenProject() }
     }
 
     // MARK: State
@@ -179,6 +171,8 @@ extension BrowserWindowController {
         }
         // (PR C) An artifact open beside the chat never stays over another profile's chats.
         if let profile = desk.viewer?.profileID, profile != currentSpace.profileID { desk.closeViewer() }
+        // (Not while the page is still opening: they may have been opened with it.)
+        if let settings = projectSettingsCard, settings.model.project != openProjectID { closeProjectSettings() }
         guard let project = openProject, shown.map({ $0.projectSpaceID == project.id }) ?? true else {
             desk.showsThreads = false
             if openProjectID == nil, desk.pageProjectID != nil {
@@ -221,7 +215,11 @@ extension BrowserWindowController {
                                 panelShown: desk.panelWanted))
         // (Inkwell review) A chat that already reported its usage shows its ring as soon as the page shows it.
         desk.header.usageButton.show(shown?.usage)
-        if desk.threadsPanel.tab == .context { desk.threadsPanel.context.apply(contextModel(for: project)) }
+        let settings = projectSettingsCard
+        guard desk.threadsPanel.tab == .context || settings != nil else { return }
+        let context = contextModel(for: project)
+        if desk.threadsPanel.tab == .context { desk.threadsPanel.context.apply(context) }
+        settings?.apply(context)
     }
 
     /// "t3 · Fix export".
@@ -239,21 +237,19 @@ extension BrowserWindowController {
         let artifacts = AereArtifacts.list(projectID: project.id, profileID: project.profileID).map(\.id)
         let about = "Made \(made) · \(threads) \(threads == 1 ? "thread" : "threads")"
             + (artifacts.isEmpty ? "" : " · " + ArtifactLook.summary(count: artifacts.count, bytes: ArtifactLook.bytes(of: artifacts)))
-        let agent = ProjectSpaces.coordinator(in: project.id)?.choice.displayName
-            ?? project.coordinator.map { AereAgent(kind: $0).displayName }
-        let coordinator = agent.map { "Coordinator: \($0) · change it from the chat's agent chip" }
-            ?? "Coordinator: the agent you pick in the chat's agent chip"
         let memory = ProjectMemoryTool.items(for: project.id)
-        return .init(project: project.id, instructions: ProjectInstructions.text(in: project.id),
+        let missing = Set(project.folders.map(\.path).filter(ProjectFolderPresence.isMissing))
+        return .init(project: project.id, name: project.name, icon: project.icon, isMuted: ProjectSpaces.isMuted(project.id), instructions: ProjectInstructions.text(in: project.id),
                      plugins: ProjectPlugins.plugins(in: project.id).map { ProjectContextView.PluginItem($0, in: project.id) },
                      // (A plugin's tools are in its row.)
                      tools: ProjectKit.tools(in: project.id).filter { $0.plugin == nil }.map { ProjectContextView.ToolItem($0) },
                      sharedOff: ProjectSharedTools.off(in: project.id),
                      skills: ProjectSkills.skills(in: project.id), folders: project.folders,
-                     missing: Set(project.folders.map(\.path).filter(ProjectFolderPresence.isMissing)),
+                     missing: missing,
+                     folderDates: ProjectFolderPresence.dates.filter { date in project.folders.contains { $0.path == date.key } },
                      models: projectModelRows(for: project),
                      allowed: ProjectCoordinator.allowedKinds(in: project.id).map { .init(kind: $0, name: ProjectCoordinator.kindName($0)) },
-                     about: about, coordinator: coordinator, isArchived: project.isArchived,
+                     about: about, isArchived: project.isArchived,
                      memory: memory, tidy: tidyLine(project.id, memory: memory))
     }
 
@@ -368,7 +364,7 @@ extension BrowserWindowController {
         desk.threadsPanel.focusSearch()
     }
 
-    /// "Folders…", "Change in Context": the panel's Context tab.
+    /// "Change in Context": the panel's Context tab.
     /// (Also while the page is still opening: the tab is chosen now and shows with the page.)
     func showProjectContext() {
         guard let desk = projectDeskStorage, openProjectID != nil else { return }
@@ -451,6 +447,7 @@ extension BrowserWindowController {
             desk.threadsPanel.escapeInSearch()
             return true
         }
+        if desk.threadsPanel.tab == .context, desk.threadsPanel.context.escapeInSearch() { return true }
         if artifactViewerEscape() { return true }
         if projectPageBack() { return true }
         guard desk.showsOnlyPanel else { return false }
