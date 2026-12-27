@@ -1563,7 +1563,7 @@ final class AgentPaneTranscriptView: NSScrollView {
         NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification, object: contentView)
         // VoiceOver was turned on while the chat is open: it needs every row.
         voiceOver = NSWorkspace.shared.observe(\.isVoiceOverEnabled) { [weak self] _, _ in
-            Task { @MainActor in self?.makeNear() }
+            Task { @MainActor [weak self] in self?.makeNear() }
         }
     }
     private var voiceOver: NSKeyValueObservation?
