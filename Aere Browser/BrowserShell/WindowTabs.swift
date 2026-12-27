@@ -153,8 +153,7 @@ final class WindowTabs {
 
     /// Closes a tab, an Easel or a note. Today tabs go away (⇧⌘T reopens them); pinned tabs and favorites only unload. An
     /// Easel or a note closes the same way in its section, except that a Today one is archived (never lost).
-    /// `next`: the tab to go to instead (nil: its opener, else its neighbour).
-    func close(_ id: UUID, goingTo next: UUID? = nil) {
+    func close(_ id: UUID) {
         guard let item = workspace.items[id], item.kind == .tab || item.kind == .easel || item.kind == .note else { return }
         // A tab in a folder remembers its spot so ⇧⌘T puts it back there.
         let spot = workspace.closedTabSpot(of: item)
@@ -162,7 +161,7 @@ final class WindowTabs {
         let reopenable = item.kind == .tab && item.section == .today && item.dataProfileID == nil
         let closed = reopenable ? closedTabPage(of: item) : nil
         let name = TabTitleCenter.center(for: workspace).name(of: id)
-        if selectedItemID == id { moveSelection(to: next.flatMap { workspace.items[$0] == nil ? nil : $0 } ?? fallbackSelection(closing: item)) }
+        if selectedItemID == id { moveSelection(to: fallbackSelection(closing: item)) }
         workspace.closeItem(id)
         if let closed {
             closedItems.push(.tab(url: closed.url, spot: spot, history: closed.history, name: name), profileID: item.profileID)

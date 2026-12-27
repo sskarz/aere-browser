@@ -76,8 +76,7 @@ final class FloatingSidebarController {
 
     /// The pointer left the window.
     func pointerLeftWindow() {
-        // (Tabs on top, full screen) It is over the menu bar, which came with the tabs: they go when that goes.
-        guard root.floatsSidebar, root.isSidebarRevealed, hold == .none, !(root.tabsOnTop && root.fullScreenBars.isWatching) else { return }
+        guard root.floatsSidebar, root.isSidebarRevealed, hold == .none else { return }
         scheduleHide()
     }
 

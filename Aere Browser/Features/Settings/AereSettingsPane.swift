@@ -104,6 +104,7 @@ final class AereSettingsPaneView: SettingsFormView {
     var askDownloadsToggle: ScribbleToggle! { toggle("askDownloadLocationToggle") }
     var notificationRequestsToggle: ScribbleToggle! { toggle("notificationRequestsToggle") }
     var addressesToggle: ScribbleToggle! { toggle("addressesToggle") }
+    var sidebarOnRightToggle: ScribbleToggle! { toggle("sidebarOnRightToggle") }
     var autoPiPToggle: ScribbleToggle! { toggle("autoPiPToggle") }
     var refreshRateToggle: ScribbleToggle! { toggle("refreshRateToggle") }
     var showEaselButtonToggle: ScribbleToggle! { toggle("showEaselButtonToggle") }
@@ -226,11 +227,11 @@ final class AereSettingsPaneView: SettingsFormView {
             onOff("websitesMatchLookToggle", "Websites match", { Self.settings.websitesMatchLook }, { Self.settings.websitesMatchLook = $0 }),
         ]),
         ("Sidebar", [
-            SettingsRowSpec(label: "Tabs", control: .tabsPlace(identifier: "aere.settings.tabsPlace", selected: { Self.settings.tabsPlace },
-                                                               set: { Self.settings.setTabsPlace($0) }),
-                            tutorial: .sidebarSide, otherWords: "position left right top horizontal vertical"),
+            SettingsRowSpec(label: "Position", control: .sides(identifier: "aere.settings.sidebarOnRightToggle", label: "Show the sidebar on the right",
+                                                               isOn: { Self.settings.sidebarOnRight }, set: { Self.settings.setSidebarOnRight($0) }),
+                            tutorial: .sidebarSide),
             // The same change as View ▸ Reset Sidebar Width.
-            button("resetSidebarWidthButton", "Sidebar width", "Reset", isEnabled: { Self.settings.sidebarWidth != SidebarWidth.default && Self.settings.tabsPlace != .top }) { Self.settings.setSidebarWidth(SidebarWidth.default) },
+            button("resetSidebarWidthButton", "Sidebar width", "Reset", isEnabled: { Self.settings.sidebarWidth != SidebarWidth.default }) { Self.settings.setSidebarWidth(SidebarWidth.default) },
             onOff("showEaselButtonToggle", "Show New Sketchbook button in the sidebar", { Self.settings.showsEaselButton },
                   { Self.settings.setShowsEaselButton($0) }),
         ]),

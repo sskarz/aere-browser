@@ -198,9 +198,12 @@ extension SidebarLayoutE2ETests {
         // The removed compact-mode setting: a stored "on" opens this launch's windows collapsed, then the key is gone.
         let settings = AereSettings.shared
         settings.defaults.set(true, forKey: AereSettings.legacyCompactModeKey)
+        // (And tabs on top, removed after beta 53: such a Mac has its sidebar again.)
+        settings.defaults.set(true, forKey: AereSettings.legacyTabsOnTopKey)
         AereSettings.reload(for: AereLaunchOptions.current)
         XCTAssertTrue(AereSettings.shared.legacyCompactModeWasOn)
         XCTAssertNil(AereSettings.shared.defaults.object(forKey: AereSettings.legacyCompactModeKey), "The key is removed at once")
+        XCTAssertNil(AereSettings.shared.defaults.object(forKey: AereSettings.legacyTabsOnTopKey))
         let migrated = try XCTUnwrap(AereAppController.shared.openBrowserWindow())
         XCTAssertTrue(migrated.rootView.isSidebarCollapsed, "A window of that launch opens collapsed")
         XCTAssertEqual(layoutValue(migrated), "left collapsed")
@@ -250,8 +253,8 @@ extension SidebarLayoutE2ETests {
 
         let (settingsWindow, pane) = openSettings()
         defer { settingsWindow.orderOut(nil) }
-        XCTAssertEqual(driver.findView(identifier: "aere.settings.tabsPlace.left", in: settingsWindow)?.accessibilityValue() as? String, "on")
-        XCTAssertTrue(driver.pressElement(identifier: "aere.settings.tabsPlace.right", in: settingsWindow))
+        XCTAssertFalse(pane.sidebarOnRightToggle.isOn)
+        XCTAssertTrue(driver.pressElement(identifier: "aere.settings.sidebarOnRightToggle", in: settingsWindow))
         XCTAssertTrue(AereSettings.shared.sidebarOnRight)
         XCTAssertEqual(layoutValue(browser), "right")
         XCTAssertEqual(root.sidebar.frame.maxX, root.bounds.width - b, accuracy: 0.5, "Sidebar on the right")

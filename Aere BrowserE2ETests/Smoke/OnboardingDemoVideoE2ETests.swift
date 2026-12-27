@@ -69,7 +69,7 @@ final class OnboardingDemoVideoE2ETests: AereE2ETestCase {
         let marks = Dictionary(summary.marks.map { ($0.name, $0.time) }, uniquingKeysWith: { first, _ in first })
         let offsets: [String: [TimeInterval]] = [
             "welcome": [1.4, 3.2, 4.6, 6.0], "spaces": [3.4, 4.6], "split": [3.6], "peek": [3.2, 4.2],
-            "littleArc": [4.3], "import": [2.8, 4.4, 8.8], "tabs": [1.9], "customize": [2.6, 5.4, 7.6], "done": [3.4], "browser": [0.2, 2.4],
+            "littleArc": [4.3], "import": [2.8, 4.4, 8.8], "customize": [2.6, 5.4, 7.6], "done": [3.4], "browser": [0.2, 2.4],
         ]
         for scene in OnboardingScene.allCases.map(\.id) + ["browser"] {
             guard let start = marks[scene] else { continue }

@@ -284,9 +284,9 @@ final class OnboardingE2ETests: AereE2ETestCase {
         XCTAssertEqual(controller.bar.nextButton.title, "Get Started")
         XCTAssertTrue(controller.bar.backButton.isHidden)
 
-        // (2026-12-12) The agents step is only part of the tour when its Customize toggle is on: 9 scenes here.
+        // (2026-12-12) The agents step is only part of the tour when its Customize toggle is on: 8 scenes here.
         XCTAssertFalse(controller.includesAgentsStep)
-        XCTAssertEqual(controller.tourScenes.count, 9)
+        XCTAssertEqual(controller.tourScenes.count, 8)
         let tour = controller.tourScenes
         for scene in tour.dropFirst() {
             press("aere.onboarding.nextButton", in: window)
@@ -303,9 +303,8 @@ final class OnboardingE2ETests: AereE2ETestCase {
             XCTAssertEqual(canvas.accessibilityValue() as? String, scene.id)
             XCTAssertEqual(driver.elementLabel(identifier: "aere.onboarding.progress", in: window), "Progress")
             XCTAssertEqual(driver.findView(identifier: "aere.onboarding.progress", in: window)?.accessibilityValue() as? String,
-                           "\((tour.firstIndex(of: scene) ?? 0) + 1) of 9")
+                           "\((tour.firstIndex(of: scene) ?? 0) + 1) of 8")
             XCTAssertEqual(controller.importPanel.isHidden, scene != .importData)
-            XCTAssertEqual(controller.rootView.tabsPanel.isHidden, scene != .tabs)
             XCTAssertEqual(controller.customizePanel.isHidden, scene != .customize)
             saveSnapshot(window: window, "m8-scene-\(scene.id)")
         }
@@ -318,7 +317,7 @@ final class OnboardingE2ETests: AereE2ETestCase {
         // Arrow keys and Return move too.
         settle(controller)
         sendKey(123, characters: "\u{F702}", to: window)
-        XCTAssertEqual(controller.timeline.scene, .tabs)
+        XCTAssertEqual(controller.timeline.scene, .importData)
         settle(controller)
         sendKey(124, characters: "\u{F703}", to: window)
         XCTAssertEqual(controller.timeline.scene, .customize)
@@ -613,7 +612,7 @@ final class OnboardingE2ETests: AereE2ETestCase {
         XCTAssertFalse(workspace.items.values.contains { $0.title.hasPrefix("From ") }, "Nothing half-imported")
         // Onboarding carries on.
         press("aere.onboarding.nextButton", in: window)
-        XCTAssertEqual(controller.timeline.scene, .tabs)
+        XCTAssertEqual(controller.timeline.scene, .customize)
     }
 
     // MARK: Customize

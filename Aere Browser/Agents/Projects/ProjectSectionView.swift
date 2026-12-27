@@ -68,14 +68,6 @@ final class ProjectSectionView: FlippedView {
     var onMachinePlus: ((UUID, NSView) -> Void)?
 
     let sideSwitch = ProjectSideSwitch()
-    /// (Tabs on top) In a column of its own: the Agents tab stands for the switch, and for who needs an answer.
-    var standsAlone = false {
-        didSet {
-            guard standsAlone != oldValue else { return }
-            if let model { answerCard.apply(model.side == .tabs && !standsAlone ? model.attention : nil) }
-            needsLayout = true
-        }
-    }
     private let projectsLabel = ProjectSectionView.smallCaps("PROJECTS")
     /// (Your Machines) This Mac's heading, in the place of "PROJECTS" while there are others under it.
     private(set) var thisMacHeading: MachineHeadingView?
@@ -187,7 +179,7 @@ final class ProjectSectionView: FlippedView {
             return
         }
         sideSwitch.apply(side: model.side, attention: model.waitingCount)
-        answerCard.apply(model.side == .tabs && !standsAlone ? model.attention : nil)
+        answerCard.apply(model.side == .tabs ? model.attention : nil)
         let answers = !answerCard.isHidden
         // Chats out of view have no row: the same list as before is no change of places.
         let next = moves && rebuildsRows ? Self.placeIDs(model) : []
@@ -623,13 +615,10 @@ final class ProjectSectionView: FlippedView {
         }
         let agents = model.side == .agents
         var y: CGFloat = 0
-        sideSwitch.isHidden = standsAlone
-        if !standsAlone {
-            sideSwitch.frame = NSRect(x: 0, y: y, width: width, height: ProjectSideSwitch.height)
-            y += ProjectSideSwitch.height + 10
-        }
+        sideSwitch.frame = NSRect(x: 0, y: y, width: width, height: ProjectSideSwitch.height)
+        y += ProjectSideSwitch.height + 10
 
-        answerCard.isHidden = agents || standsAlone || model.attention == nil
+        answerCard.isHidden = agents || model.attention == nil
         if !answerCard.isHidden {
             answerCard.frame = NSRect(x: 0, y: y, width: width, height: ProjectAnswerCard.height)
             y += ProjectAnswerCard.height + 4

@@ -77,18 +77,12 @@ protocol SidebarDraggable: NSView {
     var dragItemID: UUID { get }
 }
 
-/// (Tabs on top) Holds rows of a sidebar somewhere else: a folder's card, the agents' column.
-protocol SidebarOutpost: NSView {
-    var homeSidebar: SidebarView? { get }
-}
-
 extension NSView {
     /// The sidebar this view sits in, if any.
     var enclosingSidebar: SidebarView? {
         var cursor = superview
         while let view = cursor {
             if let sidebar = view as? SidebarView { return sidebar }
-            if let part = view as? SidebarOutpost { return part.homeSidebar }
             cursor = view.superview
         }
         return nil
@@ -251,7 +245,6 @@ extension SidebarView: NSDraggingSource {
         let canFavorite = canDrop?(itemID, .section(.favorite, index: nil)) ?? false
         dragState?.canFavorite = canFavorite
         view?.alphaValue = 0.45
-        view?.enclosingCard?.stepAside()
         if !foreign { onDragActivity?(itemID) }
     }
 
@@ -260,7 +253,7 @@ extension SidebarView: NSDraggingSource {
     /// the rows don't jump under the pointer of an ordinary reorder.
     private func openFavoritesSlotIfAimedAt(_ p: NSPoint) {
         guard dragState?.canFavorite == true, favoritesGrid.tiles.isEmpty, !favoritesGrid.showsDropSlot else { return }
-        let zone = isAcross ? favoritesZone : NSRect(x: 0, y: addressPill.frame.maxY, width: bounds.width,
+        let zone = NSRect(x: 0, y: addressPill.frame.maxY, width: bounds.width,
                           height: scrollView.frame.minY + 26 - addressPill.frame.maxY)
         guard zone.contains(p) else { return }
         favoritesGrid.showsDropSlot = true
@@ -271,7 +264,6 @@ extension SidebarView: NSDraggingSource {
     private func endDrag() {
         let ended = dragState
         dragState?.sourceView?.alphaValue = 1
-        dragState?.sourceView?.enclosingCard?.onCancel?()
         dragState = nil
         if let ended, !ended.isForeign {
             if Self.tracksDragsInProcess { _ = dragElsewhere?(ended.itemID, nil, false) }
@@ -312,7 +304,6 @@ extension SidebarView: NSDraggingSource {
         guard let target = updateDrop(atWindowPoint: point) else {
             return routesElsewhere ? (dragElsewhere?(itemID, point, true) ?? false) : false
         }
-        if isAcross { top.dropped = (itemID, point, CACurrentMediaTime()) }
         return onDrop?(itemID, target) ?? false
     }
 
@@ -321,11 +312,6 @@ extension SidebarView: NSDraggingSource {
         let clip = scrollView.contentView
         let local = clip.convert(point, from: nil)  // The clip view is flipped like the list: y grows downwards.
         guard clip.bounds.contains(local) else { return }
-        if isAcross {
-            let margin = DividerPileView.width + 6
-            if local.x < clip.bounds.minX + margin { top.scroll(by: 10) } else if local.x > clip.bounds.maxX - margin { top.scroll(by: -10) }
-            return
-        }
         let edge: CGFloat = 18
         var origin = clip.bounds.origin
         if local.y < clip.bounds.minY + edge {
@@ -349,16 +335,11 @@ extension SidebarView: NSDraggingSource {
         let pasteboardItem = SidebarDragPayload.pasteboardItem(itemID: itemID, url: payload?.url, title: payload?.title ?? "",
                                                               profile: payload?.profile)
         let draggingItem = NSDraggingItem(pasteboardWriter: pasteboardItem)
-        var image = NSImage(size: view.bounds.size)
+        let image = NSImage(size: view.bounds.size)
         if let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
-            let pale = view.alphaValue
-            if isAcross { view.alphaValue = 1 }
             view.cacheDisplay(in: view.bounds, to: bitmap)
-            view.alphaValue = pale
             image.addRepresentation(bitmap)
         }
-        // It goes over other tabs and the page.
-        if isAcross { image = TopTabs.onPaper(image, dark: AereTheme.Swatch.isDark(effectiveAppearance)) }
         draggingItem.setDraggingFrame(view.bounds, contents: image)
         let session = view.beginDraggingSession(with: [draggingItem], event: event, source: self)
         session.animatesToStartingPositionsOnCancelOrFail = true
@@ -441,14 +422,8 @@ extension SidebarView: NSDraggingSource {
             dropIndicator.show(nil, target: nil)
             projectDropHint.show(title: "Drop to make a project", note: "A new project that works in \(name). Your tabs stay where they are.")
         }
-        let height = ProjectDropHint.height
-        if isAcross {
-            // Below the lines there is only the page: the words stand over the first one.
-            projectDropHint.frame = NSRect(x: addressPill.frame.midX - 170, y: 2, width: 340, height: height)
-            projectDropHint.isHidden = false
-            return
-        }
         let width = scrollView.frame.width - 8
+        let height = ProjectDropHint.height
         // (Play-test) At the bottom of the list: the switch and the project's header stay in sight.
         projectDropHint.frame = NSRect(x: scrollView.frame.minX + 4, y: max(scrollView.frame.minY + 8, scrollView.frame.maxY - height - 8),
                                        width: width, height: height)
@@ -512,7 +487,7 @@ extension SidebarView: NSDraggingSource {
         let p = convert(point, from: nil)
 
         // Space dots: move the tab to that Space.
-        for dot in spaceDots where !dot.isCurrent && !dot.isHidden {
+        for dot in spaceDots where !dot.isCurrent {
             let frame = dot.convert(dot.bounds, to: self)
             if frame.insetBy(dx: -2, dy: -4).contains(p) {
                 return (.space(dot.entry.id), .ring(frame.insetBy(dx: 1, dy: 1)))
@@ -524,8 +499,6 @@ extension SidebarView: NSDraggingSource {
         if grid.height > 0, grid.insetBy(dx: -4, dy: -7).contains(p) {
             return favoritesTarget(at: favoritesGrid.convert(p, from: self))
         }
-
-        if isAcross { return lineTarget(atWindowPoint: point) }
 
         // The tab list. (Flip side) Not while a project shows its Agents side (no tab rows there).
         guard scrollView.frame.contains(p), !hidesTabSections else { return nil }
@@ -634,11 +607,10 @@ extension SidebarView: NSDraggingSource {
             return (.section(.favorite, index: nil), .box(convert(favoritesGrid.bounds, from: favoritesGrid)))
         }
         // The tile under the point (nearest row, then nearest column), and which half of it.
-        let columns = favoritesGrid.oneLine.map { max(1, $0) } ?? FavoritesGridView.columns
         let rowHeight = FavoritesGridView.tileHeight + 8
-        let rowCount = isAcross ? 1 : (tiles.count + columns - 1) / columns
+        let rowCount = (tiles.count + FavoritesGridView.columns - 1) / FavoritesGridView.columns
         let row = min(max(0, Int(p.y / rowHeight)), rowCount - 1)
-        let rowTiles = tiles.enumerated().filter { $0.offset / columns == row }
+        let rowTiles = tiles.enumerated().filter { $0.offset / FavoritesGridView.columns == row }
         guard let nearest = rowTiles.min(by: { abs($0.element.frame.midX - p.x) < abs($1.element.frame.midX - p.x) })
         else { return nil }
         let tile = nearest.element
