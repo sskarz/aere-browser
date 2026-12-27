@@ -915,7 +915,7 @@ extension CaptureE2ETests {
         // A fixed 1 s sleep measured a transient once (305 -> 396 MB; 12 captures in a row stay flat within 1 MB, so
         // nothing piles up): wait until the footprint stops moving (3 samples within 4 MB), then measure.
         // A settled footprint can still be about 90 MB higher once, and stay so or not. What piles up comes with every
-        // capture. So the four are measured in two halves, and only a rise in both is growth.
+        // capture. So they are measured in three pairs, and what counts is the rise in the middle.
         func settledFootprintMB() async throws -> Double {
             var samples: [Double] = []
             for _ in 0..<40 {  // at most 10 s
@@ -927,17 +927,17 @@ extension CaptureE2ETests {
         }
         var footprints = [try await settledFootprintMB()]
         var height = 0
-        for _ in 0..<2 {
+        for _ in 0..<3 {
             for _ in 0..<2 { height = await one() }
             footprints.append(try await settledFootprintMB())
         }
         let steps = footprints.map { String(format: "%.0f", $0) }.joined(separator: " -> ")
-        print("CAPTURE-QA-METRIC memory: 2 + 2 whole-page captures (\(height) px tall) footprint \(steps) MB (card closed)")
+        print("CAPTURE-QA-METRIC memory: 3 x 2 whole-page captures (\(height) px tall) footprint \(steps) MB (card closed)")
         XCTAssertNil(browser.capture.card)
         XCTAssertNil(browser.capture.picture, "The picture's bytes are let go when its card closes")
-        let rises = zip(footprints, footprints.dropFirst()).map { $1 - $0 }
-        // 60 MB for four captures, as before: 30 for each two.
-        XCTAssertLessThan(rises.min() ?? .infinity, 30, "Repeated captures don't pile up: \(steps) MB")
+        let rises = zip(footprints, footprints.dropFirst()).map { $1 - $0 }.sorted()
+        // 15 MB a capture.
+        XCTAssertLessThan(rises[1], 30, "Repeated captures don't pile up: \(steps) MB")
     }
 
 }

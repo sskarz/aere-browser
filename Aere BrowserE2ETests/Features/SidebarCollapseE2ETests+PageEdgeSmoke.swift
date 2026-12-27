@@ -105,7 +105,7 @@ extension SidebarCollapseE2ETests {
         root.layoutSubtreeIfNeeded()
 
         // What the key costs this thread, not the time that passes: a busy Mac adds only to the second. A wait costs no
-        // work: one that lets go of the turn fails the next line, one that holds it fails
+        // work: a move that starts later fails the next line, a wait for the page fails
         // `scenarioFirstTickAlreadyMovesTheCardAndAHungPageDoesNotStretchAnything`.
         let workStart = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
         XCTAssertTrue(driver.sendKeyEquivalent(characters: "s", modifierFlags: .command, keyCode: 1, in: window))

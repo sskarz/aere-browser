@@ -71,6 +71,8 @@ final class AgentPaneCodeShadeUnitTests: AereUnitTestCase {
                 XCTAssertGreaterThan(lines.count, 6)
                 XCTAssertEqual(drawn.count, lines.count, "a box of its own on every line")
                 for (box, line) in zip(drawn, lines) { XCTAssertEqual(Double(box), Double(line), accuracy: 1, "\(drawn), \(lines)") }
+                // (In a list the marker's font makes its line higher.)
+                if !markdown.hasPrefix("-") { for box in drawn { XCTAssertEqual(Double(box), Double(drawn[drawn.count - 1]), accuracy: 1, "\(drawn)") } }
             }
         }
     }

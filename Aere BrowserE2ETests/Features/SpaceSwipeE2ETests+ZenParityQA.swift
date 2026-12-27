@@ -121,7 +121,10 @@ extension SpaceSwipeE2ETests {
 
     /// When `.began` is lost and the first `.changed` (or `.stationary`) arrives over the page card, the gesture must
     /// be marked `.rejected` so later `.changed` events crossing onto the sidebar never hijack it.
+    /// Runs with the swipe log on.
     func scenarioMissingBeganPageOriginatedGestureNeverHijacks() throws {
+        SwipeLog.isEnabled = true
+        defer { SwipeLog.isEnabled = false }
         let window = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
         let (browser, spaces) = try qaThreeSpaces()
         let pagePt = qaPagePoint(browser)
@@ -781,7 +784,7 @@ extension SpaceSwipeE2ETests {
         let base = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
         var t = 0.0
 
-        for targetWidth in [CGFloat(200), CGFloat(420)] {
+        for targetWidth in [CGFloat(200), SidebarWidth.default, CGFloat(420)] {
             AereSettings.shared.setSidebarWidth(targetWidth)
             window.layoutIfNeeded()
             XCTAssertEqual(sidebar.bounds.width, targetWidth, accuracy: 1.0, "Sidebar resized to \(targetWidth)")
