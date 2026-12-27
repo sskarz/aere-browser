@@ -133,7 +133,13 @@ final class AppModel {
             pagesChanged()
         }
     }
-    private var pathsNow: [Tab: [Page]] = [:]
+    private var pathsNow: [Tab: [Page]] = [:] {
+        didSet {
+            // Of artifacts that are open no more.
+            let open = Set(pathsNow.values.joined())
+            for page in Set(shares.keys).union(versions.keys).union(pickedVersions.keys) where !open.contains(page) { (shares[page], versions[page], pickedVersions[page]) = (nil, nil, nil) }
+        }
+    }
     /// Here the pages go first, tried on 12-25: iOS lays them out while the keyboard goes, and what changed after it in the same press was often
     /// missed. The buttons over them stayed those of the page that was left.
     private func pagesChanged() {
@@ -177,8 +183,8 @@ final class AppModel {
     var shares: [Page: [HoldAct]] = [:]
     /// And its versions.
     var versions: [Page: ArtifactVersions] = [:]
-    /// Which screen says both. Turning an iPhone Duo makes a new one for the same page.
-    @ObservationIgnored var artifactScreens: [Page: UUID] = [:]
+    /// And the older one the person looks at.
+    @ObservationIgnored var pickedVersions: [Page: Int] = [:]
     var asking: Asking? {
         get { askingNow }
         set { if newValue != askingNow { Keyboard.putAway(); held = nil }; askingNow = newValue }

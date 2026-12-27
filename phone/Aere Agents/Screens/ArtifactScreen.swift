@@ -26,15 +26,17 @@ struct ArtifactScreen: View {
     /// Where a link that was pressed leads.
     @State private var leads: URL?
     @State private var isSharing = false
-    /// An older version the person looks at. Nil: the newest, also the next one.
+    /// An older version the person looks at. Nil: the newest, also the next one. (`AppModel.pickedVersions` has it for the screen that comes after this one.)
     @State private var picked: Int?
-    @State private var me = UUID()
     @Environment(AppModel.self) private var app
     @Environment(\.openURL) private var openURL
 
+    init(link: PhoneLink, project: UUID, chat: UUID, artifact: UUID, picked: Int?) {
+        (self.link, self.project, self.chat, self.artifact) = (link, project, chat, artifact)
+        _picked = State(initialValue: picked)
+    }
+
     private var place: Page { .artifact(mac: link.id, project: project, chat: chat, artifact) }
-    /// The one that went may say so after this one came: what this one offers stays.
-    private var isMine: Bool { app.artifactScreens[place] == me }
     private var isFromList: Bool { chat == project }
     /// Nobody says anything of it here any more.
     private var isPlaceGone: Bool { isFromList ? project != RemoteWire.noProject && link.isFresh && link.project(project) == nil : link.gone.contains(chat) }
@@ -70,13 +72,11 @@ struct ArtifactScreen: View {
             if canShare { show(one) }
         }
         .onChange(of: "\(one.about?.version ?? 0) \(picked ?? 0) \(isGone)", initial: true) { show(one) }
-        .onChange(of: "\(isSharing) \(title) \(pages.last(where: \.isThere)?.version ?? 0)") { if isMine { app.shares[place] = canShare && !isSharing ? shares(one) : nil } }
-        .onChange(of: "\(one.about?.versions?.map(\.version) ?? []) \(pages.last?.version ?? 0) \(isGone)") { if isMine { app.versions[place] = isGone ? nil : versions(one) } }
-        .onDisappear { if isMine { (app.artifactScreens[place], app.shares[place], app.versions[place]) = (nil, nil, nil) } }
+        .onChange(of: "\(isSharing) \(title) \(pages.last(where: \.isThere)?.version ?? 0)", initial: true) { app.shares[place] = canShare && !isSharing ? shares(one) : nil }
+        .onChange(of: "\(one.about?.versions?.map(\.version) ?? []) \(pages.last?.version ?? 0) \(isGone)", initial: true) { app.versions[place] = isGone ? nil : versions(one) }
+        // Nothing is taken back when this goes: an iPhone Duo that is turned or folded makes a new screen for the same page, and iOS may say that one
+        // went when it didn't. `AppModel` forgets it with the page.
         .onAppear {
-            // An iPhone Duo was turned or folded: this one took the other's place, with the older version that was looked at there.
-            if !isMine, picked == nil, let was = app.versions[place], was.shown != was.all.map(\.version).max() { picked = was.shown }
-            app.artifactScreens[place] = me
             app.shares[place] = canShare && !isSharing ? shares(one) : nil
             app.versions[place] = isGone ? nil : versions(one)
         }
@@ -108,12 +108,14 @@ struct ArtifactScreen: View {
     private func versions(_ one: PhoneArtifact) -> ArtifactVersions? {
         guard let all = one.about?.versions, all.count > 1, let newest = one.about?.version else { return nil }
         let shown = about(one)?.version ?? newest
-        return ArtifactVersions(all: all, shown: shown, pick: { picked = $0 == newest ? nil : $0 }, makeLatest: shown == newest || !link.mayEditArtifacts(of: project) ? nil : {
+        return ArtifactVersions(all: all, shown: shown, pick: { pick($0 == newest ? nil : $0) }, makeLatest: shown == newest || !link.mayEditArtifacts(of: project) ? nil : {
             Task {
-                if let problem = await link.edit(artifact: artifact, of: project, .makeLatest(version: shown)) { app.editProblem = problem } else { picked = nil }
+                if let problem = await link.edit(artifact: artifact, of: project, .makeLatest(version: shown)) { app.editProblem = problem } else { pick(nil) }
             }
         })
     }
+
+    private func pick(_ version: Int?) { (picked, app.pickedVersions[place]) = (version, version) }
 
     @ViewBuilder private func waiting(_ one: PhoneArtifact) -> some View {
         if link.troubleText != nil { ScrollView { MacTrouble(link: link).padding(20) } }
