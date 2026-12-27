@@ -129,7 +129,7 @@ enum PageMark: Equatable, View {
         case .none: EmptyView()
         case .project(let icon): ProjectMark(stored: icon, side: 27)
         case .agent(let kind): AgentMark(kind: kind).frame(width: 26)
-        case .thread(let group): ThreadMark(group: group).frame(width: 26)
+        case .thread(let group): ThreadMark(group: group, isStill: true).frame(width: 26)
         }
     }
 }
@@ -169,12 +169,14 @@ struct AgentMark: View {
 struct ThreadMark: View {
     let group: String
     var side: CGFloat = 18
+    /// Over its own chat, where the line at the end moves.
+    var isStill = false
 
     var body: some View {
         ZStack {
             switch group {
             case "needsYou": Capsule().fill(Color.signal).frame(width: 3.4, height: side * 0.52).offset(y: -side * 0.14); Circle().fill(Color.signal).frame(width: 4, height: 4).offset(y: side * 0.34)
-            case "working": LoopMark(side: side - 3)
+            case "working": if isStill { Squiggle(wave: side * 0.72).stroke(Color.ink, style: .init(lineWidth: 2.2, lineCap: .round)).frame(width: side, height: side * 0.55).clipped() } else { LoopMark(side: side - 3) }
             case "review": PenMark(.check, side: side, weight: 3).foregroundStyle(Color.good)
             case "resolved": PenMark(.check, side: side, weight: 2.4).foregroundStyle(Color.inkSoft)
             default: Circle().fill(Color.inkSoft.opacity(0.6)).frame(width: 6, height: 6)
@@ -208,7 +210,7 @@ struct ListPage<Content: View>: View {
     let title: String
     @ViewBuilder var content: Content
     @State private var isScrolled = false
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.barLift) private var lift
 
     var body: some View {
@@ -250,7 +252,7 @@ struct PageSearch: View {
     let name: String
     @Binding var words: String
     @FocusState private var isSearching: Bool
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
 
     var body: some View {
         HStack(spacing: 8) {

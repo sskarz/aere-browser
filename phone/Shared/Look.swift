@@ -126,7 +126,7 @@ private struct StandsAtBottom: ViewModifier {
             .offset(y: max(0, down - Floating.height))
             .frame(maxWidth: .infinity)
             // (Into iOS's strip at the side too: it would end in an edge there.)
-            .background { LinearGradient(colors: [.paper.opacity(0), .paper.opacity(0.94)], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.6)).ignoresSafeArea(.container, edges: [.bottom, .horizontal]).allowsHitTesting(false) }
+            .background { LinearGradient(colors: [.paper.opacity(0), .paper], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.45)).ignoresSafeArea(.container, edges: [.bottom, .horizontal]).allowsHitTesting(false) }
     }
 }
 

@@ -30,6 +30,14 @@ struct ChatMedia {
 final class MediaHeights { var changed: ((_ old: CGRect, _ new: CGRect) -> Void)? }
 extension EnvironmentValues { @Entry var mediaHeights: MediaHeights? }
 
+/// Something in a row is about to open or fold under the finger: what was pressed stays there. `shows`: what opens has to be seen.
+final class Unfolding { var starts: ((_ row: AnyHashable, _ shows: Bool) -> Void)? }
+extension EnvironmentValues {
+    @Entry var unfolding: Unfolding?
+    /// The row of the page this stands in.
+    @Entry var chatRow: AnyHashable?
+}
+
 struct MediaView: View {
     let names: [PhoneMediaName]
     let from: ChatMedia
