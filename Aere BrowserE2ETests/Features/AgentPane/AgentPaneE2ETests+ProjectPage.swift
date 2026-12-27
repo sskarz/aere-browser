@@ -417,10 +417,19 @@ extension AgentPaneE2ETests {
             let shown = [settings.noMemoryLine, settings.noKitLine, settings.noFoldersLine, settings.noAllowedLine]
             XCTAssertTrue(shown.contains(line), "\(section): \(shown)")
         }
-        // Its name, typed over; the switch for its notifications.
+        // A name that is typed stays when the settings close with ×.
         press("aere.projectSettings.tab.general", in: window)
         XCTAssertTrue(window.makeFirstResponder(settings.nameBlock.nameBox.field))
-        driver.typeText("Context site 2", into: settings.nameBlock.nameBox.field)
+        driver.typeText("Context site 1", into: settings.nameBlock.nameBox.field)
+        press("aere.projectSettings.close", in: window)
+        XCTAssertNil(controller.rootView.overlay)
+        XCTAssertEqual(AereProjects.project(space.id)?.name, "Context site 1")
+        let again = showProjectSettings(controller, window, at: .general)
+        let renamed = try XCTUnwrap(again.card)
+        // Its name, typed over; the switch for its notifications.
+        press("aere.projectSettings.tab.general", in: window)
+        XCTAssertTrue(window.makeFirstResponder(renamed.nameBlock.nameBox.field))
+        driver.typeText("Context site 2", into: renamed.nameBlock.nameBox.field)
         XCTAssertTrue(window.makeFirstResponder(nil))
         XCTAssertEqual(AereProjects.project(space.id)?.name, "Context site 2")
         press("aere.projectSettings.notifications", in: window)

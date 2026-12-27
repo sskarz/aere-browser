@@ -238,6 +238,9 @@ final class ProjectContextListRowView: ProjectContextItemView {
     private let whenLabel = ScribbleLabels.body("", size: 13)
     let moreButton: ScribbleIconButton
     private var glyph = ScribbleGlyph.folder
+    private var changed: Date?
+    private var what = ""
+    private weak var row: KeyedItemView?
 
     override init(itemID: String, kind: String) {
         moreButton = ScribbleIconButton(glyph: .more, identifier: "aere.context.list.more", label: "Options")
@@ -263,10 +266,12 @@ final class ProjectContextListRowView: ProjectContextItemView {
         nameLabel.stringValue = item.name
         whatLabel.stringValue = item.what
         whatLabel.textColor = (item.hasProblem ? AereTheme.Swatch.warningText : .inkSecondary).nsColor
-        whenLabel.stringValue = item.changed.map { Self.when($0) } ?? ""
+        changed = item.changed
+        what = item.what
         glyph = item.glyph
         (item.row as? ProjectMemoryRowView)?.standIn = self
-        setAccessibilityValue([item.what, whenLabel.stringValue].filter { !$0.isEmpty }.joined(separator: ", "))
+        showTime()
+        row = item.row
         toolTip = item.row.toolTip
         itemMenu = item.row.itemMenu
         onOpen = item.row.onOpen
@@ -274,6 +279,15 @@ final class ProjectContextListRowView: ProjectContextItemView {
         onRename = item.row.onRename
         needsLayout = true
         needsDisplay = true
+    }
+
+    /// What the row in the settings offers VoiceOver. (Asked for only then: a note's menu reads its versions on disk.)
+    override func accessibilityCustomActions() -> [NSAccessibilityCustomAction]? { row?.accessibilityCustomActions() }
+
+    /// It goes on while the tab is open.
+    func showTime() {
+        whenLabel.stringValue = changed.map { Self.when($0) } ?? ""
+        setAccessibilityValue([what, whenLabel.stringValue].filter { !$0.isEmpty }.joined(separator: ", "))
     }
 
     /// "Now", "44m ago", "3h ago", "Dec 20".

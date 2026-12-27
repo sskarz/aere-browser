@@ -32,6 +32,8 @@ enum ProjectPluginIcons {
     /// Two points to a pixel for the largest it is drawn (50 points).
     nonisolated static let side = 104
     nonisolated static let maxBytes = 2 * 1_048_576
+    /// A small file can be a huge picture.
+    nonisolated private static let maxPixels = 4096
     private static let maxKept = 400
 
     private static var kept: [String: Icon] = [:]
@@ -102,7 +104,7 @@ enum ProjectPluginIcons {
         if let testFetch { return try await testFetch(url) }
         // (Tests never ask the web.)
         guard !AereLaunchOptions.current.isXCTestHost else { throw CancellationError() }
-        return try await ProjectPluginDownload.get(url, limit: maxBytes)
+        return try await ProjectPluginDownload.get(url, limit: maxBytes, staysOnHost: true)
     }
 
     /// Nil in tests: they leave nothing behind.
@@ -129,13 +131,17 @@ enum ProjectPluginIcons {
         }
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: side * 2,
                                         kCGImageSourceCreateThumbnailWithTransform: true]
-        if let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0,
-           let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) {
+        if let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0 {
+            guard CGImageSourceGetType(source) as String? == "public.png",
+                  let size = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let width = size[kCGImagePropertyPixelWidth] as? Int, let height = size[kCGImagePropertyPixelHeight] as? Int,
+                  max(width, height) <= maxPixels,
+                  let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
             guard let place = fitted(CGSize(width: image.width, height: image.height)) else { return nil }
             context.draw(image, in: place)
         } else {
-            // (Drawings: ImageIO doesn't read them.)
-            guard let image = NSImage(data: data), image.isValid, let place = fitted(image.size) else { return nil }
+            // (Drawings: ImageIO doesn't read them. Nothing else is tried.)
+            guard String(decoding: data.prefix(4096), as: UTF8.self).contains("<svg"), let image = NSImage(data: data), image.isValid, let place = fitted(image.size) else { return nil }
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
             image.draw(in: place, from: .zero, operation: .sourceOver, fraction: 1)
@@ -146,6 +152,7 @@ enum ProjectPluginIcons {
         func alpha(_ x: Int, _ y: Int) -> UInt8 { bytes[y * row + x * 4 + 3] }
         // (Nothing at all: a drawing this Mac can't read.)
         guard stride(from: 0, to: side, by: 4).contains(where: { y in stride(from: 0, to: side, by: 4).contains { alpha($0, y) > 0 } }) else { return nil }
+        defer { withExtendedLifetime(context) {} }
         let edges = [alpha(middle, edge), alpha(middle, side - 1 - edge), alpha(edge, middle), alpha(side - 1 - edge, middle)]
         return Icon(image: image, fillsTile: edges.allSatisfy { $0 > 240 })
     }

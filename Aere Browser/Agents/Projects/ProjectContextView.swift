@@ -168,7 +168,8 @@ final class ProjectContextView: FlippedDrawnView, NSTextFieldDelegate {
     // MARK: What it shows
 
     func apply(_ model: Model) {
-        guard model != self.model else { return }
+        // (A minute later nothing else may have changed.)
+        guard model != self.model else { return showTimes() }
         let isSameProject = model.project == self.model.project
         self.model = model
         if !isSameProject {
@@ -177,6 +178,13 @@ final class ProjectContextView: FlippedDrawnView, NSTextFieldDelegate {
         }
         rows.show(model)
         showList(settles: isSameProject)
+    }
+
+    private func showTimes() { listRows.forEach { $0.showTime() } }
+
+    override func viewDidUnhide() {
+        super.viewDidUnhide()
+        showTimes()
     }
 
     private var typed: String { searchBox.isHidden ? "" : searchBox.field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -265,7 +273,8 @@ final class ProjectContextView: FlippedDrawnView, NSTextFieldDelegate {
                 case .everything: "No folders or notes yet."
                 case .folders: "No folders yet."
                 case .notes: "No notes yet."
-                case .tools, .skills: ""
+                case .tools: tiles.isEmpty && marketTile.isHidden ? "No tools." : ""
+                case .skills: tiles.isEmpty && marketTile.isHidden ? "No skills." : ""
                 }
             }
         emptyLabel.setAccessibilityLabel(emptyLabel.stringValue)

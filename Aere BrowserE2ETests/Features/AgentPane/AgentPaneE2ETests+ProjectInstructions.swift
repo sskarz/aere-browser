@@ -107,13 +107,13 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(context.instructions.text, "Keep posts short.")
 
         // Too long: it says so and stays.
-        box.bodyBox.text = String(repeating: "a", count: ProjectInstructions.maxLength + 1)
+        driver.typeText(String(repeating: "a", count: ProjectInstructions.maxLength + 1), into: box.bodyBox.field)
         press("aere.context.instructions.save", in: window)
         XCTAssertEqual(box.errorLabel.stringValue.hasPrefix("That’s 1 character too many."), true, box.errorLabel.stringValue)
         XCTAssertEqual(ProjectInstructions.text(in: space.id), "Keep posts short.")
 
         // Not saved: a card that is opened from here doesn't lose it, and closing asks once.
-        box.bodyBox.text = "Keep posts short. No emoji."
+        driver.typeText("Keep posts short. No emoji.", into: box.bodyBox.field)
         settings.select(.kit)
         press("aere.context.tools.add", in: window)
         XCTAssertTrue(controller.rootView.overlay?.card is ProjectMarketCard)
@@ -128,6 +128,22 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(box.errorLabel.stringValue.isEmpty)
         press("aere.projectSettings.close", in: window)
         XCTAssertNil(controller.rootView.overlay)
+        press("aere.context.instructions", in: window)
+        XCTAssertEqual(controller.projectSettingsCard?.instructions.bodyBox.text, "Keep posts short.", "thrown away")
+        // Anything else that takes the settings away keeps it.
+        driver.typeText("Keep posts very short.", into: try XCTUnwrap(controller.projectSettingsCard).instructions.bodyBox.field)
+        controller.rootView.dismissOverlay()
+        press("aere.context.instructions", in: window)
+        XCTAssertEqual(controller.projectSettingsCard?.instructions.bodyBox.text, "Keep posts very short.")
+        // Written over somewhere else meanwhile: Save says so first.
+        XCTAssertTrue(ProjectInstructions.save("From the phone.", in: space.id))
+        press("aere.context.instructions.save", in: window)
+        XCTAssertEqual(ProjectInstructions.text(in: space.id), "From the phone.")
+        press("aere.context.instructions.save", in: window)
+        XCTAssertEqual(ProjectInstructions.text(in: space.id), "Keep posts very short.")
+        XCTAssertTrue(ProjectInstructions.save("Keep posts short.", in: space.id))
+        controller.dismissOverlay()
+        controller.refreshProjectDesk()
         XCTAssertEqual(ProjectInstructions.text(in: space.id), "Keep posts short.")
         window.layoutIfNeeded()
 

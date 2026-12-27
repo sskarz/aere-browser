@@ -243,6 +243,8 @@ extension FilterListManager {
 nonisolated final class CappedFetcher: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let limit: Int
     private let allowLoopbackHTTP: Bool
+    /// The only server it may end up on, when there is one.
+    private let host: String?
     private let lock = NSLock()
     private var data = Data()
     private var response: HTTPURLResponse?
@@ -251,8 +253,9 @@ nonisolated final class CappedFetcher: NSObject, URLSessionDataDelegate, @unchec
     private var dataTask: URLSessionDataTask?
     private var cancelled = false
 
-    init(limit: Int, allowLoopbackHTTP: Bool = AereLaunchOptions.current.isXCTestHost) {
+    init(limit: Int, allowLoopbackHTTP: Bool = AereLaunchOptions.current.isXCTestHost, host: String? = nil) {
         self.limit = limit
+        self.host = host
         self.allowLoopbackHTTP = allowLoopbackHTTP
     }
 
@@ -289,7 +292,7 @@ nonisolated final class CappedFetcher: NSObject, URLSessionDataDelegate, @unchec
                     willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest,
                     completionHandler: @escaping (URLRequest?) -> Void) {
-        guard let target = request.url,
+        guard let target = request.url, host == nil || target.host() == host,
               FilterListManager.isAllowedURL(target, allowLoopbackHTTP: allowLoopbackHTTP) else {
             lock.withLock { failure = "refused" }
             completionHandler(nil)

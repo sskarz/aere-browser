@@ -43,7 +43,7 @@ final class ProjectInstructionsBox: FlippedDrawnView, SettingsMeasured {
     func apply(_ text: String, isReadOnly: Bool) {
         self.isReadOnly = isReadOnly
         bodyBox.field.isEditable = !isReadOnly
-        guard text != before else { return edited() }
+        guard text != before else { return showState() }
         // (Written over somewhere else while this is being written: Save says so first.)
         guard !isEdited || bodyBox.text == text else { return }
         before = text
@@ -51,9 +51,18 @@ final class ProjectInstructionsBox: FlippedDrawnView, SettingsMeasured {
         edited()
     }
 
-    /// Words that weren't saved yet, back in the box.
-    func draft(_ text: String) {
-        bodyBox.text = text
+    /// Words that weren't saved yet, and what the project had when they were begun.
+    struct Draft {
+        let text: String
+        let before: String
+    }
+
+    var unsaved: Draft? { bodyBox.text == before ? nil : Draft(text: bodyBox.text, before: before) }
+
+    /// Back in the box. (Written over somewhere else since: Save says so first.)
+    func take(_ draft: Draft) {
+        before = draft.before
+        bodyBox.text = draft.text
         edited()
     }
 
@@ -65,11 +74,15 @@ final class ProjectInstructionsBox: FlippedDrawnView, SettingsMeasured {
     }
 
     private func edited() {
+        say(nil)
+        showState()
+    }
+
+    private func showState() {
         let count = bodyBox.text.count
         countLabel.stringValue = "\(count.formatted()) of \(ProjectInstructions.maxLength.formatted())"
         countLabel.setAccessibilityLabel(countLabel.stringValue)
         countLabel.textColor = (count > ProjectInstructions.maxLength ? AereTheme.Swatch.warningText : .settingsInkSecondary).nsColor
-        say(nil)
         guard saveButton.isHidden == isEdited else { return }
         saveButton.isHidden = !isEdited
         if isEdited, window != nil, let run = InkSettle(in: self) {
@@ -159,7 +172,7 @@ extension BrowserWindowController {
 
     /// At once, with Undo.
     private func deleteProjectInstructions() {
-        guard let project = openProjectID else { return }
+        guard let project = openProjectID, openProject?.isArchived == false else { return }
         let text = ProjectInstructions.text(in: project)
         guard !text.isEmpty else { return }
         guard ProjectInstructions.save("", in: project) else { return rootView.pageNotice.show(ProjectKit.saveFailure, kind: .problem) }

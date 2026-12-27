@@ -61,8 +61,6 @@ final class ProjectSettingsCard: ProjectPanelCard {
     /// Where a person was, for when they come back.
     struct Place {
         var section = Section.general
-        /// Instructions that weren't saved yet.
-        var draft: String?
         var scrolled: CGFloat = 0
     }
 
@@ -105,6 +103,7 @@ final class ProjectSettingsCard: ProjectPanelCard {
     private(set) var earlierSetsButton: ScribbleNSButton!
     private(set) var forgetMemoryButton: ScribbleNSButton!
     private var earlierRow: SettingsRowView!
+    private var forgetRow: SettingsRowView!
     private let memoryEndGroup = SettingsGroupView([])
     // Tools and skills
     private let kitGroup = SettingsGroupView("Only in this project", [])
@@ -128,14 +127,18 @@ final class ProjectSettingsCard: ProjectPanelCard {
         makePages()
         wire()
         apply(model)
-        if let draft = place.draft { instructions.draft(draft) }
+        if !model.isArchived, let project = model.project, let draft = Self.drafts.removeValue(forKey: project) { instructions.take(draft) }
         showSection()
         if let chosen = tabButtons.first(where: \.isChosen) { focus(chosen) }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    var place: Place { .init(section: section, draft: instructions.isEdited ? instructions.bodyBox.text : nil, scrolled: scroll.contentView.bounds.minY) }
+    var place: Place { .init(section: section, scrolled: scroll.contentView.bounds.minY) }
+
+    /// Instructions that weren't saved when the settings closed, by project: they are in the box again the next time, unless the
+    /// person threw them away.
+    private static var drafts: [UUID: ProjectInstructionsBox.Draft] = [:]
 
     // MARK: What it is made of
 
@@ -187,7 +190,8 @@ final class ProjectSettingsCard: ProjectPanelCard {
         tidyGroup.setBlocks([SettingsRowView(rowID: "aere.context.memory.tidySwitch", label: "Tidy by itself", notes: [tidyLabel],
                                              controls: [undoTidyButton, allowTidyButton, tidyNowButton, tidySwitch])])
         earlierRow = SettingsRowView(rowID: "aere.context.memory.earlierSets", label: "Earlier memory", controls: [earlierSetsButton])
-        memoryEndGroup.setBlocks([earlierRow, SettingsRowView(rowID: "aere.context.memory.forget", label: "Forget everything", controls: [forgetMemoryButton])])
+        forgetRow = SettingsRowView(rowID: "aere.context.memory.forget", label: "Forget everything", controls: [forgetMemoryButton])
+        memoryEndGroup.setBlocks([earlierRow, forgetRow])
         let groups: [Section: [SettingsGroupView]] = [
             .general: [SettingsGroupView([nameBlock]), SettingsGroupView("Instructions", [instructions]), modelsGroup, SettingsGroupView([notifications, archiveRow, delete])],
             .memory: [tidyGroup, notesGroup, memoryEndGroup],
@@ -255,7 +259,8 @@ final class ProjectSettingsCard: ProjectPanelCard {
         tidySwitch.isHidden = isArchived
         tidySwitch.isOn = model.tidy?.isOn ?? true
         earlierRow.isHidden = model.tidy == nil || model.tidy?.isRunning == true
-        memoryEndGroup.isHidden = !hasNotes && model.memory.isEmpty
+        forgetRow.isHidden = !hasNotes && model.memory.isEmpty
+        memoryEndGroup.isHidden = earlierRow.isHidden && forgetRow.isHidden
         notesGroup.setBlocks(rows.memory.isEmpty ? [noMemory] : rows.memory.map { ProjectRowBlock.around($0) { ProjectMemoryRowView.preferredHeight } })
         // The others
         let kit: [ProjectKitItemView] = rows.plugins as [ProjectKitItemView] + rows.tools + rows.skills
@@ -395,6 +400,8 @@ final class ProjectSettingsCard: ProjectPanelCard {
     }
 
     private var held: String?
+    /// The person closed it, knowing that something wasn't saved.
+    private var throwsAway = false
 
     /// Esc puts a name back that is being typed. Instructions that aren't saved: the first time only says so.
     override func leaveForm() -> Bool {
@@ -403,15 +410,31 @@ final class ProjectSettingsCard: ProjectPanelCard {
             field.stringValue = model.name
             return true
         }
-        guard instructions.isEdited, instructions.bodyBox.text != held else { return false }
+        return holdsInstructions()
+    }
+
+    /// (Going with the pointer keeps a name, as going to another page does.)
+    override func staysOnClick() -> Bool {
+        commitName()
+        return holdsInstructions()
+    }
+    override var staysForClickBeside: Bool { staysOnClick() }
+
+    private func holdsInstructions() -> Bool {
+        guard instructions.isEdited, instructions.bodyBox.text != held else {
+            throwsAway = true
+            return false
+        }
         held = instructions.bodyBox.text
         select(.general)
         instructions.say("Not saved yet. Once more throws it away.")
         return true
     }
-    override var staysForClickBeside: Bool { leaveForm() }
 
-    override func overlayDidDismiss() { commitName() }
+    override func overlayDidDismiss() {
+        commitName()
+        if !throwsAway, let project = model.project, AereProjects.project(project) != nil { Self.drafts[project] = instructions.unsaved }
+    }
 
     // MARK: What is shown (tests)
 

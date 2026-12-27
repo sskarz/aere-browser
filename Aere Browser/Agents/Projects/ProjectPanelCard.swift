@@ -34,7 +34,10 @@ class ProjectPanelCard: OverlayCardView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    @objc private func closePressed() { if !leaveForm() { onCancel?() } }
+    @objc private func closePressed() { if !staysOnClick() { onCancel?() } }
+
+    /// × was pressed, or beside the card: true keeps it open (something in it isn't saved).
+    func staysOnClick() -> Bool { leaveForm() }
 
     /// What was done is said over the window, not behind it.
     override var showsNoticesAbove: Bool { true }
