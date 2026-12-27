@@ -44,6 +44,8 @@ him with it.
 | another chat is picked | goes down and comes up again |
 | the pointer is on him, words are behind him | goes down until it has left for 0.35 s |
 
+Of another Mac's chat Aere knows only that it works, asks, is done or can't go on: there he looks at the pen, whatever the agent does.
+
 A message that goes off, a file held over the pane and dropped, words that are deleted again: he sees it. In the first new chat after a launch
 he looks round first and waves.
 
@@ -65,7 +67,8 @@ he looks round first and waves.
   (`CuePerchView.gap`), and he goes where he no longer fits.
 - He shows only once he has a place, and stays under the edge until he is given one. After a slide between Spaces he is simply
   there (`CuePerchView.arrive`): the picture that slid had him in it already.
-- `AgentPaneController.refreshWorking` says what the agent does. "Done" is a turn that ended well (`lastTurnWentWell`): not one
+- `AgentPaneController.refreshWorking` says what the agent does, every second and with each of its steps. A plan is used up when the last turn
+  went wrong and a limit is reached (`lastTurnFailed`, `AgentChatUsage.spentUntil`): most agents are ready again after it. "Done" is a turn that ended well (`lastTurnWentWell`): not one
   that was stopped, nor one that ended before the chat was opened. Another Mac says it of its chats (`RemoteChatState.wentWell`).
 - The button's states come with the sidebar's content (`ProjectSectionModel.agents`): every chat and project of the profile.
 - His view covers the pane under its boxes and is hidden from VoiceOver. A click is his only on himself, and only while no words of the

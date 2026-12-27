@@ -726,6 +726,8 @@ final class AgentPaneChat {
     private(set) var lastTurnEndedAt: Date?
     /// It ended because the agent was done, with nothing gone wrong.
     private(set) var lastTurnWentWell = false
+    /// It ended because something went wrong. (`turnProblem` is only until somebody looks.)
+    private(set) var lastTurnFailed = false
     /// When a reopened chat was last used, as its record says.
     var usedBefore: Date?
     private let madeAt = Date()
@@ -3570,6 +3572,7 @@ final class AgentPaneChat {
         // An agent may also say what went wrong and then end its turn as usual.
         if case .failed(let why) = outcome { turnProblem = why } else if outcome == .finished, case .notice(let why, true)? = entries.last?.kind { turnProblem = why } else { turnProblem = nil }
         lastTurnWentWell = outcome == .finished && turnProblem == nil
+        lastTurnFailed = turnProblem != nil
         if outcome == .finished, backgroundTasks > 0, projectSpaceID != nil, !isCoordinator {
             backgroundHold = .waiting
             // What comes out of the background is news of its own, also when this turn reported.
@@ -4290,6 +4293,7 @@ final class AgentPaneChat {
             if wasInTurn {
                 lastTurnEndedAt = Date()
                 lastTurnWentWell = false
+                lastTurnFailed = true
             }
             dropOpenForms()
             forgetForms()
