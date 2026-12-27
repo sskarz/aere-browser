@@ -92,3 +92,4 @@ _t | tracking parameter
 _zenPinnedInitialState | field in another browser's session file
 _name | field in Firefox's search engine file
 _urls | field in Firefox's search engine file
+transform.rotation.z | Core Animation's documented key path for a layer's turn
