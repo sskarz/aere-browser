@@ -81,7 +81,7 @@ final class TopTabsE2ETests: AereE2ETestCase {
         root.layoutSubtreeIfNeeded()
         XCTAssertEqual(lineIDs(browser), [first.id, second.id])
 
-        try runCommand("tabs on the side", in: browser)
+        try runCommand("tabs on the left", in: browser)
         XCTAssertEqual(layout(browser), "left")
         root.layoutSubtreeIfNeeded()
         XCTAssertEqual(root.sidebar.frame, sideSidebar, "The sidebar there was, to the point")
@@ -93,9 +93,35 @@ final class TopTabsE2ETests: AereE2ETestCase {
         AereSettings.shared.setTabsPlace(.right)
         XCTAssertEqual(layout(browser), "right")
         AereSettings.shared.setTabsPlace(.top)
-        try runCommand("tabs on the side", in: browser)
+        try runCommand("tabs on the right", in: browser)
         XCTAssertEqual(layout(browser), "right")
         XCTAssertFalse(NSApp.isActive)
+    }
+
+    /// A link's new tab stands at the right of the tab it came from, right of the whole split if that is one, and however many
+    /// come, the open tab stays in sight.
+    func testALinksTabOpensAtTheRightOfItsTab() async throws {
+        let (_, browser) = try onTop()
+        let workspace = try workspace, space = browser.currentSpace, top = browser.rootView.sidebar.top
+        let first = try await openTabAndWait(fixtureURL("/page-a?title=One")), second = try await openTabAndWait(fixtureURL("/page-a?title=Two"))
+        let third = try await openTabAndWait(fixtureURL("/page-a?title=Three"))
+        browser.selectTab(id: first.id)
+        let link = workspace.openTab(url: fixtureURL("/page-b"), in: space, after: first.id, load: false)
+        let another = workspace.openTab(url: fixtureURL("/page-b"), in: space, after: first.id, load: false)
+        XCTAssertEqual(lineIDs(browser), [first.id, another.id, link.id, second.id, third.id])
+        for _ in 0..<30 { _ = workspace.openTab(url: fixtureURL("/page-b"), in: space, after: first.id, load: false) }
+        XCTAssertEqual(Array(lineIDs(browser).prefix(1)), [first.id])
+        XCTAssertTrue(top.tabs.overflows)
+        func isInSight(_ id: UUID) -> Bool {
+            let row = top.line.first { ($0 as? SidebarDraggable)?.dragItemID == id }
+            return row.map { $0.visibleRect.width > $0.bounds.width - 1 } ?? false
+        }
+        browser.selectTab(id: third.id)
+        let shown = await waitUntil(timeout: 3) { isInSight(third.id) }
+        XCTAssertTrue(shown, "What is opened is brought in")
+        for _ in 0..<5 { _ = workspace.openTab(url: fixtureURL("/page-b"), in: space, after: first.id, load: false) }
+        let stays = await waitUntil(timeout: 3) { isInSight(third.id) }
+        XCTAssertTrue(stays, "The tabs that come don't push it out")
     }
 
     /// Pinned tabs are icons at the start, a folder opens a card, its open tab stands beside it, and everything follows the names,

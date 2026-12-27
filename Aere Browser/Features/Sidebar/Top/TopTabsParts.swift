@@ -140,6 +140,8 @@ final class TopTabsParts: NSObject {
         var ghosts: [(picture: InkGhostView, section: NSView)] = []
         var sameSpace: Bool
         var selectionChanged: Bool
+        /// The open tab stood clear of both ends.
+        var wasInSight = false
     }
 
     /// Before the rows of `next` take the place of those there are.
@@ -152,6 +154,7 @@ final class TopTabsParts: NSObject {
         }
         let kept = Set((next.pinned + next.today).map(\.id))
         let gone = zip(s.content.pinned + s.content.today, s.pinnedRows + s.todayRows).filter { !kept.contains($0.0.id) }.map(\.1)
+        change.wasInSight = selectedRow.map { $0.frame.minX >= inSight.lowerBound && $0.frame.maxX <= inSight.upperBound } ?? false
         guard !gone.isEmpty else { return change }
         if held == nil, hover.hasPointer { held = .init(tab: tabs.tab, named: tabs.named) }
         guard s.settlesChanges, s.swipeOffset == 0, InkSettle(in: s) != nil else { return change }
@@ -202,6 +205,9 @@ final class TopTabsParts: NSObject {
             scroll(to: s.listView.frame.width, animated: false)
             showSelected(animated: false)
         } else if change.selectionChanged {
+            showSelected(animated: true)
+        } else if change.wasInSight {
+            // Tabs that came or went beside it don't push it out.
             showSelected(animated: true)
         }
         contentDidChange()
@@ -478,12 +484,23 @@ final class TopTabsParts: NSObject {
     private func showSelected(animated: Bool) {
         let s = sidebar
         guard let selected = s.content.selectedID else { return }
-        func isIt(_ row: NSView) -> Bool { (row as? SidebarDraggable)?.dragItemID == selected }
-        if let row = s.pinnedRows.first(where: isIt) { row.scrollToVisible(row.bounds) }
-        guard canScroll, let row = line.first(where: isIt) else { return }
-        let seen = s.scrollView.contentView.bounds, margin = DividerPileView.width + 4
-        if row.frame.minX < seen.minX + margin { scroll(to: row.frame.minX - margin, animated: animated) }
-        if row.frame.maxX > seen.maxX - margin { scroll(to: row.frame.maxX + margin - seen.width, animated: animated) }
+        if let row = s.pinnedRows.first(where: { ($0 as? SidebarDraggable)?.dragItemID == selected }) { row.scrollToVisible(row.bounds) }
+        guard canScroll, let row = selectedRow else { return }
+        let clear = inSight, margin = clear.lowerBound - s.scrollView.contentView.bounds.minX
+        if row.frame.minX < clear.lowerBound { scroll(to: row.frame.minX - margin, animated: animated) }
+        if row.frame.maxX > clear.upperBound { scroll(to: row.frame.maxX + margin - s.scrollView.contentView.bounds.width, animated: animated) }
+    }
+
+    /// The open tab, if it is in the line.
+    private var selectedRow: NSView? {
+        guard let selected = sidebar.content.selectedID else { return nil }
+        return line.first { ($0 as? SidebarDraggable)?.dragItemID == selected }
+    }
+
+    /// What of the line isn't under a pile.
+    private var inSight: ClosedRange<CGFloat> {
+        let seen = sidebar.scrollView.contentView.bounds, margin = DividerPileView.width + 4
+        return seen.minX + margin...max(seen.minX + margin, seen.maxX - margin)
     }
 
     @objc private func scrolled(_ note: Notification) { updatePiles() }

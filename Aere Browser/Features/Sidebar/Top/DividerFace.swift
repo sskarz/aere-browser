@@ -198,7 +198,7 @@ final class DividerPileView: ScribbleDrawnButton {
             let rect = CGRect(x: isLeading ? inset : -20 - inset, y: y, width: bounds.width + 20, height: bounds.height - y)
             let paper = AereTheme.Swatch.paper.cgColor(dark: dark)
             ctx.saveGState()
-            ctx.clip(to: CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height - TopTabs.join + 1))
+            ctx.clip(to: CGRect(x: 0, y: 0, width: bounds.width, height: bounds.height - TopTabs.join - 0.5))
             ctx.addPath(CGPath(roundedRect: rect.insetBy(dx: 1, dy: 1), cornerWidth: 9, cornerHeight: 9, transform: nil))
             ctx.setFillColor(paper)
             ctx.fillPath()
