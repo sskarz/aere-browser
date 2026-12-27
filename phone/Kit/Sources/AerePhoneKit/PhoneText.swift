@@ -101,9 +101,53 @@ public enum PhoneText {
         return RemoteNames.oneLine(text ?? "Used a tool")
     }
 
-    /// The same among the steps of a chat, with how the person's permission for it stands.
+    /// The same among the steps of a chat, with how the person's permission for it stands: in the Mac's words, where it says them.
     public static func line(_ tool: RemoteTool) -> String {
-        tool.waitsForPermission ? "Waiting for you: \(step(tool))" : tool.wasRefused && tool.plan == nil ? "Didn\u{2019}t run: \(step(tool))" : step(tool)
+        if let line = tool.line.map({ RemoteNames.oneLine(visible($0)) }), !line.isEmpty { return line }
+        let ours = handsOn(tool), what = ours?.what ?? step(tool)
+        return (ours == nil ? "" : "Aere: ") + (tool.waitsForPermission ? "Waiting for you: \(what)" : tool.wasRefused && tool.plan == nil ? "Didn\u{2019}t run: \(what)" : what)
+    }
+
+    /// One of Aere's own tools that gives words to another agent. `key`: where in its input they are.
+    private static func handsOn(_ tool: RemoteTool) -> (what: String, key: String)? {
+        let title = tool.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        // (Claude Code's, Codex's and OpenCode's names for them. A command can have any title.)
+        guard tool.kind != "execute", let start = ["mcp__aere__", "aere.", "aere_"].first(where: title.hasPrefix) else { return nil }
+        return switch title.dropFirst(start.count) {
+        case "start_thread": ("start a thread", "task")
+        case "message_thread": ("message a thread", "text")
+        case "ask_coordinator": ("ask the coordinator something", "question")
+        case "report": ("report back to the coordinator", "text")
+        default: nil
+        }
+    }
+
+    /// What stands under an opened step's line.
+    public struct Opened: Equatable, Sendable {
+        public var line: String
+        /// What it gave to another agent.
+        public var handedOn: String?
+        /// The call as the agent sent it, where the line doesn't say it.
+        public var call: String?
+        public var output: String?
+    }
+
+    public static func opened(_ tool: RemoteTool) -> Opened {
+        let line = Self.line(tool), title = tool.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let ours = handsOn(tool) {
+            let input = (tool.detail?.data(using: .utf8)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+            let words = (input?[ours.key] as? String).map { visible($0).trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+            // What Aere answers is for the agent, unless it didn't work.
+            return Opened(line: words.isEmpty ? line : line.components(separatedBy: " \u{00B7} ")[0], handedOn: words.isEmpty ? nil : words, output: tool.isFailure ? output(tool) : nil)
+        }
+        let isSaid = title.isEmpty || line.localizedCaseInsensitiveContains(title) || tool.kind != "execute" && tool.line?.hasPrefix("Aere: ") == true
+        return Opened(line: line, call: isSaid ? nil : title, output: output(tool))
+    }
+
+    /// What the agent did before that Mac's Aere was started again: only its words are left (`ProjectChatStore.savedStepsPrefix`).
+    public static func savedSteps(_ entry: RemoteEntry) -> String? {
+        let start = "Earlier: "
+        return entry.kind == "notice" && entry.text.hasPrefix(start) ? String(entry.text.dropFirst(start.count)) : nil
     }
 
     /// Nothing runs in these steps until the person allows one.

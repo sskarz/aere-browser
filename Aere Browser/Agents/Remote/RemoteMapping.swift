@@ -33,7 +33,7 @@ enum RemoteOut {
             return out
         case .activity(let activity):
             var out = RemoteEntry(id: entry.id, kind: "activity", text: activity.summary)
-            out.activity = RemoteActivity(tools: activity.tools.map(tool), dropped: activity.droppedTools, thought: activity.thought,
+            out.activity = RemoteActivity(tools: activity.tools.map(step), dropped: activity.droppedTools, thought: activity.thought,
                                           // A thought that goes on is counted there; sent every second it would never be quiet.
                                           thoughtSeconds: activity.thoughtEnded == nil ? nil : activity.thoughtSeconds,
                                           isRunning: activity.isRunning)
@@ -82,6 +82,14 @@ enum RemoteOut {
         case .projectServers(_, let servers, _): "This folder's MCP servers: " + servers.map(\.shownName).joined(separator: ", ")
         case .answered(_, let answers): answers.map { "\($0.topic): \($0.line)" }.joined(separator: "\n")
         }
+    }
+
+    /// One of a chat's steps, with the words this Mac's own chat has for it.
+    static func step(_ call: AgentChatToolCall) -> RemoteTool {
+        var tool = Self.tool(call)
+        // (A plan has words of its own there.)
+        if call.plan == nil { tool.line = AgentPanePermissionText.stepLine(call).map { "Aere: " + AgentAttentionCaption.singleLine($0, limit: 160) } ?? AgentPaneToolText.line(for: call) }
+        return tool
     }
 
     static func tool(_ call: AgentChatToolCall) -> RemoteTool {

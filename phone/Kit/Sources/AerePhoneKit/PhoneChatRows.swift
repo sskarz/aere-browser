@@ -170,7 +170,7 @@ public struct PhoneNoteLine: Equatable, Sendable {
             if let before = known[one.label] { (one.id, one.title) = (before.id, before.title) } else if let there = thread(one.label) { (one.id, one.title) = (there.id, there.title) }
             return one
         }
-        for (index, entry) in entries.enumerated() where entry.kind != "activity" {
+        for (index, entry) in entries.enumerated() where !PhoneChatRow.isSteps(entry) {
             guard var note = notes[index] else {
                 run = []
                 continue
@@ -241,14 +241,14 @@ public struct PhoneChatRow: Equatable, Sendable, Identifiable {
         /// Steps and lines that follow each other: the first line has the steps of all.
         func close() {
             defer { run = [] }
-            let own = run.filter { lines[$0] != nil }, steps = run.map { entries[$0] }.filter { $0.kind == "activity" }
+            let own = run.filter { lines[$0] != nil }, steps = run.map { entries[$0] }.filter(isSteps)
             for index in own { if let line = lines[index] { rows.append(PhoneChatRow(id: entries[index].id, kind: .note(line, steps: index == own.first ? steps : []))) } }
             if own.isEmpty { rows += steps.map { PhoneChatRow(id: $0.id, kind: .entry($0, isUnder: false)) } }
         }
         // (A Mac can say something before the first message. Not where it says that earlier ones are gone.)
         let first = entries.firstIndex { $0.kind == "user" }.flatMap { first in isWhole && !entries[..<first].contains(where: isCut) ? first : nil }
         for (index, entry) in entries.enumerated() {
-            if entry.kind == "activity" || notes[index] != nil {
+            if isSteps(entry) || notes[index] != nil {
                 run.append(index)
             } else if !inCoordinator, isRelay(entry) {
                 guard index == first else { continue }
@@ -256,7 +256,7 @@ public struct PhoneChatRow: Equatable, Sendable, Identifiable {
                 rows.append(PhoneChatRow(id: entry.id, kind: .startedBy(entry.from == "the coordinator's plan" ? "Started from the coordinator\u{2019}s plan" : "Started by the coordinator")))
             } else {
                 close()
-                let isUnder = entry.kind == "notice" && entry.isProblem != true && !isSavedSteps(entry) && rows.last?.part == .person
+                let isUnder = entry.kind == "notice" && entry.isProblem != true && rows.last?.part == .person
                 rows.append(PhoneChatRow(id: entry.id, kind: .entry(entry, isUnder: isUnder)))
             }
         }
@@ -279,12 +279,11 @@ public struct PhoneChatRow: Equatable, Sendable, Identifiable {
         case "activity": .line
         case "agent": .answer
         case "card": if case .away? = RemoteCard(entry)?.kind { .divider } else { .card }
-        default: Self.isSavedSteps(entry) ? .line : .small
+        default: Self.isSteps(entry) ? .line : .small
         }
     }
 
-    /// A chat that was asleep has its steps as words (`ProjectChatStore.savedStepsPrefix`).
-    private static func isSavedSteps(_ entry: RemoteEntry) -> Bool { entry.kind == "notice" && entry.text.hasPrefix("Earlier: ") }
+    static func isSteps(_ entry: RemoteEntry) -> Bool { entry.kind == "activity" || PhoneText.savedSteps(entry) != nil }
 
     /// The space to a message that comes below the last of `rows`.
     public static func gapToMessage(below rows: [PhoneChatRow]) -> Double { rows.last.map { gap(from: $0.part, to: .person) } ?? 0 }

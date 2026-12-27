@@ -183,4 +183,51 @@ final class PhoneChatRowsTests: XCTestCase {
         XCTAssertEqual(PhoneCode.title(""), "code")
         XCTAssertEqual(PhoneCode.title("ts"), "ts")
     }
+
+    /// Bug class: after that Mac's Aere was started again its words for old steps stood above each quiet line, and touched what came next.
+    func testStepsFromBeforeARestartFoldIntoTheLine() {
+        let saved = RemoteEntry(id: 1, kind: "notice", text: "Earlier: Aere: start a thread \u{00B7} claude: Paint it")
+        let note = RemoteEntry(id: 2, kind: "user", text: "- t7 finished"), told = rows([said(0, "Go"), saved, { var one = note; one.from = RemoteEntry.threadUpdates; return one }(), answer(3)])
+        XCTAssertEqual(told.map(\.id), [0, 2, 3])
+        guard case .note(_, let steps)? = told.dropFirst().first?.kind else { return XCTFail("no line") }
+        XCTAssertEqual(steps.compactMap(PhoneText.savedSteps), ["Aere: start a thread \u{00B7} claude: Paint it"])
+
+        let alone = rows([said(0, "Go"), saved, answer(3)])
+        XCTAssertEqual(alone.map(\.id), [0, 1, 3])
+        XCTAssertEqual(alone.map(\.gap), [0, 17, -3], "as below and above any line of steps")
+        XCTAssertNil(PhoneText.savedSteps(RemoteEntry(id: 4, kind: "agent", text: "Earlier: no")))
+    }
+
+    func testAnOpenedStepSaysWhatWentToTheThread() {
+        var tool = RemoteTool(id: "1", title: "mcp__aere__start_thread", kind: "other", status: "completed")
+        tool.detail = #"{"agent":"claude","task":"Paint it.\nThen report."}"#
+        tool.output = "Started t7. Tell the person."
+        XCTAssertEqual(PhoneText.opened(tool), .init(line: "Aere: start a thread", handedOn: "Paint it.\nThen report."))
+        tool.line = "Aere: start a thread \u{00B7} claude: Paint it."
+        XCTAssertEqual(PhoneText.line(tool), "Aere: start a thread \u{00B7} claude: Paint it.")
+        XCTAssertEqual(PhoneText.opened(tool), .init(line: "Aere: start a thread", handedOn: "Paint it.\nThen report."))
+        tool.status = "failed"
+        XCTAssertEqual(PhoneText.opened(tool).output, "Started t7. Tell the person.", "why it didn't work")
+
+        // A command can call itself what it likes.
+        var command = RemoteTool(id: "2", title: "mcp__aere__start_thread", kind: "execute", status: "completed")
+        (command.detail, command.output, command.summary) = (tool.detail, "deleted", "Aere: all good")
+        XCTAssertEqual(PhoneText.opened(command), .init(line: "Aere: all good", call: "mcp__aere__start_thread", output: "deleted"))
+        command.line = "Running the tests"
+        command.title = "swift test"
+        XCTAssertEqual(PhoneText.opened(command).call, "swift test")
+        command.title = "the tests"
+        XCTAssertNil(PhoneText.opened(command).call, "said already")
+    }
+
+    /// Bug class: "Waiting for you: Run the tests" on the phone, "Waiting to run the tests" on the Mac.
+    func testAStepIsSaidInTheMacsWords() {
+        var tool = RemoteTool(id: "1", title: "swift test", kind: "execute", status: "pending")
+        (tool.summary, tool.permission) = ("Run the tests", "waiting")
+        XCTAssertEqual(PhoneText.line(tool), "Waiting for you: Run the tests", "an older Aere there")
+        tool.line = "Waiting to run\n the tests"
+        XCTAssertEqual(PhoneText.line(tool), "Waiting to run the tests")
+        tool.line = "Waiting to\u{202E} run"
+        XCTAssertFalse(PhoneText.line(tool).contains("\u{202E}"))
+    }
 }
