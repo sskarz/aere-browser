@@ -197,14 +197,16 @@ final class HostChat {
             guard let client else { throw AgentChatError.closed }
             let text = ([summary].compactMap { $0 } + messages.map(Self.forAgent)).joined(separator: "\n\n")
             var refused = 0
-            while !allowedHeld.isEmpty {
+            // With its own message only, not with one of the person's that came before it.
+            while messages.contains(where: Self.goesAhead), !allowedHeld.isEmpty {
                 do { try await client.allowHeld(allowedHeld.removeFirst()) } catch {
                     refused += 1
                     say(problem: "\(kind.name) didn't take what you allowed. It may hold it back again.")
                 }
             }
             // Then there is nothing to go ahead with.
-            guard refused == 0 || refused < messages.count || messages.contains(where: { $0.text != AgentChatHeld.goAhead }) else { return endTurn("Stopped") }
+            guard refused == 0 || refused < messages.count || !messages.allSatisfy(Self.goesAhead) else { return endTurn("Stopped") }
+            guard !stopAsked else { return endTurn("Stopped") }
             let before = turnEnds
             let stop = try await client.prompt([.text(text)])
             // Its last words may still be on their way.
@@ -248,6 +250,8 @@ final class HostChat {
     private func endTurn(_ outcome: String) {
         guard !center.isClosing else { return }
         record.isInTurn = nil
+        // Its message went with this turn, which may never have begun.
+        if !record.waiting.contains(where: Self.goesAhead) { allowedHeld = [] }
         endReply()
         settleRows(failed: outcome != "Finished")
         dropAsks()
@@ -278,6 +282,8 @@ final class HostChat {
     func stop() {
         guard isBusy else { return }
         stopAsked = true
+        allowedHeld = []
+        record.waiting.removeAll(where: Self.goesAhead)
         guard let client else { return }
         Task { await client.cancel() }
     }
@@ -687,6 +693,8 @@ final class HostChat {
     static let maxHeld = 5
     /// Allowed by the person, for the agent to hear before the next message.
     private var allowedHeld: [Data] = []
+    /// The message that follows it.
+    private static func goesAhead(_ message: HostMessage) -> Bool { message.isHidden && message.text == AgentChatHeld.goAhead }
 
     private func hold(_ new: AgentChatHeld) {
         if new.isWholeStep { notePermission(new.request, .refused) }
@@ -876,7 +884,8 @@ final class HostChat {
         let persons = record.waiting.filter { $0.from == nil && !$0.isHidden }
         for message in persons { say("Not sent, because Aere on this machine stopped first: \(message.text.prefix(4_000))") }
         // What other agents said waits for the next message: nothing starts to work by itself after a restart.
-        record.waiting.removeAll { $0.from == nil && !$0.isHidden }
+        // (What the person allowed isn't kept, so its message says nothing.)
+        record.waiting.removeAll { $0.from == nil && !$0.isHidden || Self.goesAhead($0) }
         guard record.isInTurn == true else { return }
         record.isInTurn = nil
         append(notice("Cut off here, because Aere on this machine stopped. Write to let it go on.", isProblem: true))

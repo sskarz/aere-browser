@@ -51,7 +51,8 @@
 #   noend   (codex) commands that end without saying so, one that runs and one that waits for the person ("noend oldcodex": it can't
 #           list what runs); reports how often it was asked what runs
 #   held    (codex, with --reviews) in Auto the agent's own reviewer refuses `git push`, as codex-cli 0.180 says it, and the turn goes on;
-#           "go ahead" then tells what thread/approveGuardianDeniedAction was given ("held both": two refusals)
+#           "go ahead" then tells what thread/approveGuardianDeniedAction was given ("held both": two refusals;
+#           "held cancel": the turn then waits for Stop)
 #   inkwell (Inkwell) usage: ACP usage_update + the answer's usage and _meta.quota (+ quota/status_update with --usage);
 #           codex thread/tokenUsage/updated + account/rateLimits/updated
 #
@@ -1045,6 +1046,9 @@ def cx_prompt(msg):
                 "status": "denied", "riskLevel": "high", "userAuthorization": "low", "rationale": "Nobody asked for it."}))
             cx_notify("item/completed", {"threadId": thread, "turnId": turn_id, "completedAtMs": 6, "item": dict(item, status="declined")})
         delta("went on without it")
+        if "cancel" in text:
+            cancelled.wait(30)
+            status = "interrupted"
     elif "settings" in text:
         delta("settings: " + json.dumps(state["turn_params"], sort_keys=True))
     elif "echo" in text:

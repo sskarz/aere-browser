@@ -3459,6 +3459,7 @@ final class AgentPaneChat {
         if phase == .waiting {
             // Not started yet: it leaves the line.
             cancelCount += 1
+            takeBackAllowed()
             releaseSlot()
             appendEntry(.notice(text: Self.stoppedBeforeItStarted, isProblem: false))
             settleQueueAfterTurn(.stopped)
@@ -3477,6 +3478,7 @@ final class AgentPaneChat {
         guard phase == .running, let client else { return }
         cancelCount += 1
         stopAskedThisTurn = true
+        takeBackAllowed()
         cancelAllPermissions(client)
         Task { await client.cancel() }
     }
@@ -3695,11 +3697,20 @@ final class AgentPaneChat {
         placeAnswer(.notice(text: "Allowed once: \(what)", isProblem: false))
         allowedHeld.append(held.approval)
         let text = AgentChatHeld.goAhead
-        // At rest, its agent hears both once it is awake.
-        guard phase == .running || phase == .ready, let client else { return deliverOpenAnswers(text, raw: text) }
+        // It hears both together: at rest once it is awake, and where its turn takes no message after that.
+        guard phase == .ready || phase == .running && canSteer && !stopAskedThisTurn, let client else {
+            return deliverOpenAnswers(text, raw: text)
+        }
         Task { [weak self] in
             if await self?.passOnAllowed(client) == true { self?.sendCardAnswer(text, raw: text) }
         }
+    }
+
+    /// The person pressed Stop: what they allowed and the agent hasn't heard yet is gone, with its message.
+    private func takeBackAllowed() {
+        guard !allowedHeld.isEmpty else { return }
+        allowedHeld = []
+        queuedMessages.removeAll { $0.from == Self.codexAnswerSource && $0.text == AgentChatHeld.goAhead }
     }
 
     /// False: it didn't take one, and heard of no other.

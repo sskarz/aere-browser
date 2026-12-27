@@ -341,6 +341,23 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(mac.texts(chat).count, count)
     }
 
+    /// Allowed while a turn runs, it waits for the end of that turn. Stop takes it back: no later message brings it along.
+    func testStopTakesBackWhatWasAllowed() throws {
+        machine = try Machine()
+        try machine.addCodex("--reviews")
+        let mac = try allowedMac()
+        let (project, chat) = try start(mac, "held cancel", agent: "codex")
+        XCTAssertTrue(mac.until { mac.texts(chat).last == "went on without it" && mac.chats[chat]?.state.ask != nil })
+        XCTAssertNil(mac.press { .answer(id: $0, chat: chat, request: mac.chats[chat]?.state.ask?.id ?? "", option: "accept", words: nil) })
+        XCTAssertTrue(mac.until { mac.chats[chat]?.state.ask == nil })
+        XCTAssertNil(mac.press { .stop(id: $0, chat: chat) })
+        XCTAssertTrue(mac.until { mac.isIdle(chat) })
+        // The stand-in then tells what it has heard of.
+        XCTAssertNil(mac.press { .send(id: $0, project: project, chat: chat, text: "Go ahead") })
+        XCTAssertTrue(mac.until { mac.texts(chat).last == "approved: null" }, "\(mac.texts(chat))")
+        XCTAssertFalse(mac.texts(chat).contains { $0.hasPrefix("approved: {") }, "\(mac.texts(chat))")
+    }
+
     func testStepsAboveACardRunOnlyAsLongAsTheyDo() throws {
         machine = try Machine()
         let mac = try allowedMac()
