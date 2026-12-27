@@ -15,10 +15,12 @@
 //      GET    /api/integration/{id}/connect/oauth/{attempt}            → {status: pending | complete | failed {message} | expired}
 //      POST   /api/integration/{id}/connect/oauth/{attempt}/complete   {code} (a code-based sign-in, or the pasted address)
 //      DELETE /api/integration/{id}/connect/oauth/{attempt}            Cancel
+//      DELETE /api/credential/{credential}                             signs one account out (answers 204, nothing else)
 //
-//  Only OAuth sign-ins are offered here: API keys stay in Settings' "Your own keys", which OpenCode already reads. Aere
-//  never calls /api/credential (it lists the stored secrets) or anything else, talks only to 127.0.0.1, and OpenCode
-//  keeps the sign-in in its own files. The integration API is marked experimental in OpenCode 2.5.1: an OpenCode that
+//  Only OAuth sign-ins are offered here: API keys stay in Settings' "Your own keys", which OpenCode already reads. The
+//  provider list also says which accounts are signed in (their id and label, no secret). Aere never READS /api/credential
+//  (it lists the stored secrets) or calls anything else, talks only to 127.0.0.1, and OpenCode keeps the sign-in in its
+//  own files. The integration API is marked experimental in OpenCode 2.5.1: an OpenCode that
 //  doesn't answer it gets "Update OpenCode" (`OpenCodeSignInError.unsupported`).
 //
 
@@ -41,6 +43,29 @@ nonisolated public struct OpenCodeIntegration: Sendable, Equatable {
     public var choices: [OpenCodeSignInChoice]
     /// OpenCode already has a sign-in (not a key) for it.
     public var signedIn: Bool
+
+    /// OpenCode's own account (OpenCode 2.5.1 and 2.6.7: name "OpenCode", method "OpenCode account").
+    public static let ownID = "opencode"
+
+    /// The order they are shown in: OpenCode's own account, the plans many people have, then the rest by name.
+    static func isBefore(_ one: (id: String, name: String), _ other: (id: String, name: String)) -> Bool {
+        let first = [ownID, "openai", "github-copilot", "google-ai-plan", "xai"]
+        let places = [one, other].map { first.firstIndex(of: $0.id) ?? first.count }
+        return places[0] == places[1] ? one.name.localizedCaseInsensitiveCompare(other.name) == .orderedAscending : places[0] < places[1]
+    }
+}
+
+/// An account OpenCode is signed in to. It can have several, also of one provider.
+nonisolated public struct OpenCodeAccount: Sendable, Equatable {
+    /// OpenCode's name for the stored sign-in, to sign it out. It opens nothing.
+    public var credentialID: String
+    public var integrationID: String
+    /// "OpenAI"
+    public var provider: String
+    /// Whose it is, where OpenCode knows ("me@example.com").
+    public var label: String?
+    /// OpenCode says it has to be signed in again.
+    public var hasEnded: Bool
 }
 
 /// One browser sign-in of a provider, with the answers its form needs (its defaults, or the first option).
@@ -183,10 +208,17 @@ nonisolated public final class OpenCodeSignInServer: @unchecked Sendable {
 
     // MARK: Questions
 
-    /// The providers with a browser sign-in, by name. OpenCode listens before its list is ready: 2.5.1 answers with an
+    /// The providers with a browser sign-in, OpenCode's own first. OpenCode listens before its list is ready: 2.5.1 answers with an
     /// empty list at first, then adds providers as they load. So this asks until the list stays the same for three
     /// answers in a row (an empty one never counts), or `listTimeout` passes.
     public func integrations() async throws -> [OpenCodeIntegration] {
+        Self.integrations(try await list())
+    }
+
+    /// The accounts that are signed in, in the same order.
+    public func accounts() async throws -> [OpenCodeAccount] { Self.accounts(try await list()) }
+
+    private func list() async throws -> [[String: Any]] {
         let deadline = Date().addingTimeInterval(Self.listTimeout)
         var last: [String] = []
         var same = 0
@@ -195,10 +227,14 @@ nonisolated public final class OpenCodeSignInServer: @unchecked Sendable {
             guard let list = data as? [[String: Any]] else {
                 throw OpenCodeSignInError.badResponse("OpenCode's provider list wasn't readable.")
             }
-            let ids = list.compactMap { $0["id"] as? String }
-            same = !ids.isEmpty && ids == last ? same + 1 : 1
-            last = ids
-            if (!ids.isEmpty && same >= 3) || Date() >= deadline { return Self.integrations(list) }
+            // (A provider can be there before its ways to sign in are: OpenCode's own is, for a moment.)
+            let now = list.map { entry in
+                ([entry] + ((entry["methods"] as? [[String: Any]]) ?? []) + ((entry["connections"] as? [[String: Any]]) ?? []))
+                    .map { $0["id"] as? String ?? "" }.joined(separator: " ")
+            }
+            same = !now.isEmpty && now == last ? same + 1 : 1
+            last = now
+            if (!now.isEmpty && same >= 3) || Date() >= deadline { return list }
             try await Task.sleep(for: .milliseconds(250))
         }
     }
@@ -224,6 +260,11 @@ nonisolated public final class OpenCodeSignInServer: @unchecked Sendable {
                            body: ["code": code])
     }
 
+    /// Signs one account out: OpenCode forgets that sign-in.
+    public func signOut(_ account: OpenCodeAccount) async throws {
+        _ = try await send("DELETE", ["api", "credential", account.credentialID])
+    }
+
     public func cancel(_ attempt: OpenCodeSignInAttempt) async {
         _ = try? await send("DELETE", ["api", "integration", attempt.integrationID, "connect", "oauth", attempt.attemptID])
     }
@@ -236,9 +277,15 @@ nonisolated public final class OpenCodeSignInServer: @unchecked Sendable {
             && text.unicodeScalars.allSatisfy { $0.isASCII && (CharacterSet.alphanumerics.contains($0) || "._-".unicodeScalars.contains($0)) }
     }
 
+    /// What Aere may ask: the integration routes, and of the stored sign-ins only to forget one (reading them gives secrets).
+    static func mayAsk(_ method: String, _ segments: [String]) -> Bool {
+        guard segments.first == "api", segments.count >= 2, segments.allSatisfy(isSafeSegment) else { return false }
+        return segments[1] == "integration" || (method == "DELETE" && segments[1] == "credential" && segments.count == 3)
+    }
+
     /// One request; the answer's `data` member (or nil for 204). Never sent anywhere but the server's 127.0.0.1 port.
     private func send(_ method: String, _ segments: [String], body: [String: Any]? = nil) async throws -> Any? {
-        guard segments.first == "api", segments.count >= 2, segments[1] == "integration", segments.allSatisfy(Self.isSafeSegment),
+        guard Self.mayAsk(method, segments),
               let base = lock.withLock({ closed ? nil : base }) else {
             if lock.withLock({ closed }) { throw AgentSignInError.cancelled }
             throw OpenCodeSignInError.badResponse("Aere refused an unexpected request.")
@@ -279,7 +326,7 @@ nonisolated public final class OpenCodeSignInServer: @unchecked Sendable {
 
     // MARK: Reading the answers
 
-    /// The providers that have at least one OAuth method whose form Aere can answer, by name.
+    /// The providers that have at least one OAuth method whose form Aere can answer, OpenCode's own first.
     public static func integrations(_ list: [[String: Any]]) -> [OpenCodeIntegration] {
         var result: [OpenCodeIntegration] = []
         for entry in list.prefix(2000) {
@@ -293,12 +340,34 @@ nonisolated public final class OpenCodeSignInServer: @unchecked Sendable {
                 choices.append(OpenCodeSignInChoice(integrationID: id, methodID: methodID, label: label, answer: answer))
             }
             guard !choices.isEmpty else { continue }
-            let connections = (entry["connections"] as? [[String: Any]]) ?? []
-            let signedIn = connections.contains { $0["type"] as? String == "credential" && $0["method"] as? String == "oauth" }
+            let signedIn = signIns(of: entry).contains { !hasEnded($0) }
             result.append(OpenCodeIntegration(id: id, name: name.isEmpty ? id : name, choices: choices, signedIn: signedIn))
         }
-        return result.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        return result.sorted { OpenCodeIntegration.isBefore(($0.id, $0.name), ($1.id, $1.name)) }
     }
+
+    /// The signed-in accounts of every provider. Keys aren't among them.
+    public static func accounts(_ list: [[String: Any]]) -> [OpenCodeAccount] {
+        list.prefix(2000).flatMap { entry -> [OpenCodeAccount] in
+            guard let id = entry["id"] as? String else { return [] }
+            let name = String(AgentChatText.line((entry["name"] as? String) ?? "").prefix(80))
+            return signIns(of: entry).prefix(20).compactMap { signIn in
+                guard let credential = signIn["id"] as? String, isSafeSegment(credential) else { return nil }
+                // "default" is OpenCode's own word where it doesn't know whose it is.
+                let label = String(AgentChatText.line((signIn["label"] as? String) ?? "").prefix(120))
+                return OpenCodeAccount(credentialID: credential, integrationID: id, provider: name.isEmpty ? id : name,
+                                       label: label.isEmpty || label == "default" ? nil : label, hasEnded: hasEnded(signIn))
+            }
+        }
+        .sorted { OpenCodeIntegration.isBefore(($0.integrationID, $0.provider), ($1.integrationID, $1.provider)) }
+    }
+
+    /// A provider's connections that are sign-ins (not keys, nor from the environment).
+    private static func signIns(of entry: [String: Any]) -> [[String: Any]] {
+        ((entry["connections"] as? [[String: Any]]) ?? []).filter { $0["type"] as? String == "credential" && $0["method"] as? String == "oauth" }
+    }
+
+    private static func hasEnded(_ signIn: [String: Any]) -> Bool { (signIn["status"] as? [String: Any])?["status"] as? String == "needs_auth" }
 
     /// The answers a method's form needs: each field's default, else its first option; nil when a required field has
     /// neither (Aere doesn't ask for typed answers here). A field whose `when` doesn't hold for the answers so far is

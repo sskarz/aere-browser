@@ -315,6 +315,94 @@ final class AgentSignInUnitTests: AereUnitTestCase {
         XCTAssertTrue(lines.contains("DELETE /api/integration/code-plan/connect/oauth/\(code.attemptID)"))
     }
 
+    /// Bug class (2026-12-27): the first provider by name, DigitalOcean, looked like the answer.
+    func testOpenCodesOwnAccountComesFirstAndIsTheOnlyOneThatCanLookPicked() {
+        func provider(_ id: String, _ name: String, _ label: String, isIn: Bool = false) -> [String: Any] {
+            ["id": id, "name": name, "methods": [["type": "oauth", "id": "browser", "label": label]],
+             "connections": isIn ? [["type": "credential", "id": "cred_\(id)", "method": "oauth", "label": "default"]] : []]
+        }
+        let own = provider("opencode", "OpenCode", "OpenCode account")
+        let others = [provider("digitalocean", "DigitalOcean", "Login with DigitalOcean"), provider("xai", "xAI", "xAI login"), provider("gitlab", "GitLab Duo", "GitLab Duo"),
+                      provider("github-copilot", "GitHub Copilot", "Login with GitHub Copilot"), provider("openai", "OpenAI", "Sign in with ChatGPT")]
+        func picks(_ list: [[String: Any]]) -> (ids: [String], primary: Int?) {
+            let picks = AgentSignInSheetController.openCodePicks(OpenCodeSignInServer.integrations(list))
+            return (picks.map(\.choice.integrationID), AgentSignInSheetController.openCodePrimary(picks.map { ($0.choice, $0.signedIn) }))
+        }
+        XCTAssertEqual(picks(others + [own]).ids, ["opencode", "openai", "github-copilot", "xai", "digitalocean", "gitlab"])
+        XCTAssertEqual(picks(others + [own]).primary, 0)
+        XCTAssertEqual(picks(others).ids.first, "openai")
+        XCTAssertNil(picks(others).primary, "without OpenCode's own account none looks picked")
+        XCTAssertNil(picks(others + [provider("opencode", "OpenCode", "OpenCode account", isIn: true)]).primary, "it is signed in already")
+    }
+
+    func testOpenCodesAccountsAreItsSignInsNotItsKeys() {
+        let list: [[String: Any]] = [
+            ["id": "openai", "name": "OpenAI", "methods": [], "connections": [
+                ["type": "credential", "id": "cred_1", "method": "oauth", "label": "work"],
+                ["type": "credential", "id": "cred_2", "method": "oauth", "label": "default", "status": ["status": "needs_auth", "message": "Sign in again"]],
+                ["type": "credential", "id": "cred_3", "method": "key", "label": "sk-…"],
+                ["type": "credential", "id": "../x", "method": "oauth", "label": "bad"],
+                ["type": "env", "name": "OPENAI_API_KEY"],
+            ]],
+            ["id": "opencode", "name": "OpenCode", "methods": [], "connections": [["type": "credential", "id": "cred_4", "method": "oauth", "label": "me@example.test"]]],
+        ]
+        XCTAssertEqual(OpenCodeSignInServer.accounts(list), [
+            OpenCodeAccount(credentialID: "cred_4", integrationID: "opencode", provider: "OpenCode", label: "me@example.test", hasEnded: false),
+            OpenCodeAccount(credentialID: "cred_1", integrationID: "openai", provider: "OpenAI", label: "work", hasEnded: false),
+            OpenCodeAccount(credentialID: "cred_2", integrationID: "openai", provider: "OpenAI", label: nil, hasEnded: true),
+        ])
+    }
+
+    /// Signing one account out is the only thing Aere asks of OpenCode's stored sign-ins: reading them gives secrets.
+    func testOpenCodeSignsOneAccountOut() async throws {
+        let scratch = try scratch()
+        let wrapper = scratch.folder.appendingPathComponent("opencode"), log = scratch.path("opencode.log")
+        try "#!/bin/sh\nexec /usr/bin/python3 '\(try script.path)' --opencode \"$@\"\n".write(to: wrapper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: wrapper.path)
+        func server() -> OpenCodeSignInServer {
+            OpenCodeSignInServer(program: wrapper, environment: ["PATH": "/usr/bin:/bin", "HOME": scratch.folder.path, "OPENCODE_FAKE_LOG": log], workingDirectory: scratch.folder)
+        }
+        let first = server()
+        try await first.start()
+        let had = try await first.accounts()
+        XCTAssertEqual(had.map(\.label), ["me"])
+        try await first.signOut(try XCTUnwrap(had.first))
+        let left = try await first.accounts()
+        await first.close()
+        XCTAssertEqual(left, [])
+        let next = server()
+        try await next.start()
+        let later = try await next.accounts()
+        await next.close()
+        XCTAssertEqual(later, [], "it stays signed out")
+        let asked = try String(contentsOfFile: log, encoding: .utf8).split(separator: "\n").filter { $0.contains("credential") }
+        XCTAssertEqual(asked, ["DELETE /api/credential/cred_already"])
+
+        XCTAssertTrue(OpenCodeSignInServer.mayAsk("GET", ["api", "integration"]))
+        for (method, path) in [("GET", ["api", "credential"]), ("GET", ["api", "credential", "cred_1"]), ("POST", ["api", "credential"]), ("DELETE", ["api", "credential"]),
+                               ("DELETE", ["api", "credential", "cred_1", "x"]), ("DELETE", ["api", "credential", ".."]), ("DELETE", ["api", "session", "x"])] {
+            XCTAssertFalse(OpenCodeSignInServer.mayAsk(method, path), "\(method) \(path)")
+        }
+    }
+
+    /// "Signed out" goes away once the agent was signed in somewhere else, but not because an agent still holds a sign-in its service refuses.
+    func testSignedInSomewhereElse() {
+        AgentPaneSignInMemory.clear()
+        defer { AgentPaneSignInMemory.clear() }
+        AgentPaneSignInMemory.heard(.claude, isSignedIn: false)
+        XCTAssertEqual(AgentPaneSignInMemory.signedOutInSettings, [], "only a chat finds an agent signed out")
+        AgentPaneSignInMemory.messageNeedsSignIn(.claude)
+        AgentPaneSignInMemory.heard(.claude, isSignedIn: true)
+        XCTAssertEqual(AgentPaneSignInMemory.signedOutInSettings, [.claude], "the sign-in that was refused")
+        AgentPaneSignInMemory.heard(.claude, isSignedIn: false)
+        AgentPaneSignInMemory.heard(.claude, isSignedIn: true)
+        XCTAssertEqual(AgentPaneSignInMemory.signedOutInSettings, [])
+        XCTAssertEqual(AgentPaneSignInMemory.load(), [])
+        AgentPaneSignInMemory.messageNeedsSignIn(.claude)
+        AgentPaneSignInMemory.heard(.claude, isSignedIn: true)
+        XCTAssertEqual(AgentPaneSignInMemory.signedOutInSettings, [.claude], "what it said the time before doesn't count")
+    }
+
     func testOpenCodeListensOnlyOnThisMac() {
         XCTAssertEqual(OpenCodeSignInServer.listeningAddress(in: "opencode server listening on http://127.0.0.1:4096"),
                        URL(string: "http://127.0.0.1:4096"))

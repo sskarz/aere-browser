@@ -169,6 +169,7 @@ final class AgentCredentials {
                 } catch AgentSignInError.badResponse(let text) {
                     return "Codex couldn't finish the sign-in: \(text)"
                 }
+                AgentPaneSignInMemory.set(.codex, needsSignIn: false)
                 RemoteHostSignIns.shared.signedInHere(.codex)
                 return Task.isCancelled ? Self.message(for: .cancelled) : nil
             case .connectOpenRouter:

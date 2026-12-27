@@ -59,7 +59,12 @@
 //  sign-in in Aere's sign-in sheet (`AgentSignInSheetController`, 2026-12-16), whichever copy of the agent it is. Nothing
 //  opens Terminal any more.
 //
+//  (2026-12-27) OpenCode's row carries the accounts it is signed in to (`OpenCodeAccountsView`), and its button reads "Add
+//  account…": it chats without one, and can have several. "Signed out" goes away by itself when the agent was signed in
+//  somewhere else, a terminal say (`checkSignedOut`).
+//
 
+import AereAgentKit
 import AppKit
 import Foundation
 
@@ -84,6 +89,12 @@ final class AgentsConnectSection: AgentsSectionView {
     let refreshButton: ScribbleNSButton
     /// (Agents redesign PR 1) How many services "Your own keys" holds, for OpenCode's line (nil: not read yet).
     var openCodeServices: Int? { didSet { if openCodeServices != oldValue { render() } } }
+    /// The accounts OpenCode is signed in to (nil: being asked for the first time).
+    var openCodeAccounts: [OpenCodeAccount]? = [] { didSet { if openCodeAccounts != oldValue { render() } } }
+    /// Codex itself says it isn't signed in.
+    var codexIsSignedOut = false { didSet { if codexIsSignedOut != oldValue { render() } } }
+    /// Who is signed in may have changed here (a finished sign-in), or "Check again" was pressed.
+    var onSignInsChanged: (() -> Void)?
     let unavailableLabel = ScribbleLabels.body("Connecting agents isn't available in this build.", size: 12, swatch: .settingsInkSecondary)
     let messageLabel = AgentsLayout.valueLabel()
     /// A view shown under an agent's row while that agent is on this Mac (the ChatGPT sign-in under Codex).
@@ -154,14 +165,35 @@ final class AgentsConnectSection: AgentsSectionView {
         }
         // A chat can find an agent signed out (or signed in) while this page is open.
         NotificationCenter.default.addObserver(self, selector: #selector(signInMemoryChanged), name: AgentPaneSignInMemory.didChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(windowBecameKey), name: NSWindow.didBecomeKeyNotification, object: nil)
         render()
     }
 
     @objc private func signInMemoryChanged() { render() }
 
+    @objc private func windowBecameKey() { checkSignedOut() }
+
+    private var askedClaudeAt: Date?
+
+    /// Claude Code's row says "Signed out": asks it whether that is still so (Codex's own line asks for Codex; the others
+    /// can't say outside a chat).
+    private func checkSignedOut() {
+        guard agentsOn, window != nil, AgentPaneSignInMemory.signedOutInSettings.contains(.claude), let launcher = AgentPaneServices.launcher,
+              AgentCredentials.isRealApp || !(launcher is AgentPaneLauncher) || AgentPaneServices.testSignInRoute != nil,
+              askedClaudeAt.map({ Date().timeIntervalSince($0) >= AgentAccountsSectionView.codexRefreshInterval }) ?? true else { return }
+        askedClaudeAt = Date()
+        Task {
+            guard case .acp(let launch)? = await launcher.signInRoute(.claude) else { return }
+            switch await ClaudeCodeAccount.read(launch: launch) {
+            case .signedOut?: AgentPaneSignInMemory.heard(.claude, isSignedIn: false)
+            case .signedIn?: AgentPaneSignInMemory.heard(.claude, isSignedIn: true)
+            case nil: break
+            }
+        }
+    }
+
     /// Shows `view` under `target`'s row whenever that agent is on this Mac.
-    func setAccessory(_ view: NSView, for target: AgentConnectTarget, height: @escaping (CGFloat) -> CGFloat) {
-        guard let agent = AereAgent(target: target) else { return }
+    func setAccessory(_ view: NSView, for agent: AereAgent, height: @escaping (CGFloat) -> CGFloat) {
         accessories[agent]?.removeFromSuperview()
         accessories[agent] = view
         accessoryHeights[agent] = height
@@ -203,6 +235,7 @@ final class AgentsConnectSection: AgentsSectionView {
 
     override func refresh() {
         guard agentsOn, window != nil, hasConnector else { render(); return }
+        checkSignedOut()
         // (Nightly review) Read recently: still draw again, for an agent the pane has just seen signed out.
         if let loadedAt, Date().timeIntervalSince(loadedAt) < AgentsLayout.staleAfter { render(); return }
         reload()
@@ -396,6 +429,7 @@ final class AgentsConnectSection: AgentsSectionView {
             if signedIn {
                 AgentPaneSignInMemory.set(agent.paneKind, needsSignIn: false)
                 RemoteHostSignIns.shared.signedInHere(agent.paneKind)
+                self.onSignInsChanged?()
             }
             self.setMessage(signedIn ? "You're signed in to \(agent.displayName). Start a new chat with it." : "")
             self.render()
@@ -451,7 +485,7 @@ final class AgentsConnectSection: AgentsSectionView {
         let action: String? = switch state(of: agent).button {
         case .connect?: "Connect"
         case .setUp?: "Set It Up"
-        case .signIn?: "Sign In…"
+        case .signIn?: agent == .opencode ? "Add Account…" : "Sign In…"
         case nil: nil
         }
         if let action { menu.own.append(.action(.init(action, "aere.menu.agent.connect") { [weak self] in self?.press(agent) })) }
@@ -512,6 +546,9 @@ final class AgentsConnectSection: AgentsSectionView {
     @objc private func refreshPressed() {
         guard agentsOn, hasConnector, working == nil, !isLoading else { return }
         AgentPaneServices.launcher?.forgetDetection()
+        askedClaudeAt = nil
+        checkSignedOut()
+        onSignInsChanged?()
         reload()
     }
 
@@ -635,6 +672,8 @@ final class AgentsConnectSection: AgentsSectionView {
             if AgentPaneSignInMemory.signedOutInSettings.contains(agent.paneKind) {
                 return ("Signed out", "signedOut", .signIn)
             }
+            // (Its line under the row has the button.)
+            if agent == .codex, state.connected == true, codexIsSignedOut { return ("Signed out", "connected", nil) }
             // OpenCode chats without an account (free and local models, the person's keys), so it never turns out signed
             // out: its ready row offers the accounts it can add.
             if agent.connectTarget == nil { return (readyLine(agent), "ready", agent == .opencode ? .signIn : nil) }
@@ -651,6 +690,12 @@ final class AgentsConnectSection: AgentsSectionView {
         case .antigravity: return "✓ Ready · your Google account"
         case .copilot: return "✓ Ready · your GitHub account"
         case .opencode:
+            guard let openCodeAccounts else { return "✓ Ready" }
+            let accounts = openCodeAccounts.count { !$0.hasEnded }
+            if accounts > 0 {
+                let services = openCodeServices.map { $0 == 0 ? "" : $0 == 1 ? " · 1 service below" : " · \($0) services below" } ?? ""
+                return "✓ Ready · " + (accounts == 1 ? "1 account" : "\(accounts) accounts") + services
+            }
             let services = switch openCodeServices {
             case nil: ""
             case 0?: " · none yet"
@@ -685,8 +730,8 @@ final class AgentsConnectSection: AgentsSectionView {
                 connectButtons[agent]?.title = "Set it up"
                 connectButtons[agent]?.setAccessibilityLabel("Set up \(agent.displayName)")
             case .signIn?:
-                connectButtons[agent]?.title = "Sign in…"
-                connectButtons[agent]?.setAccessibilityLabel("Sign in to \(agent.displayName)")
+                connectButtons[agent]?.title = agent == .opencode ? "Add account…" : "Sign in…"
+                connectButtons[agent]?.setAccessibilityLabel(agent == .opencode ? "Add an account to OpenCode" : "Sign in to \(agent.displayName)")
             default:
                 connectButtons[agent]?.title = "Connect"
                 connectButtons[agent]?.setAccessibilityLabel("Connect \(agent.displayName)")
@@ -764,7 +809,7 @@ final class AgentsConnectSection: AgentsSectionView {
             if let accessory = accessories[agent], !accessory.isHidden, let measure = accessoryHeights[agent] {
                 let height = measure(rowWidth - textX)
                 if apply { accessory.frame = NSRect(x: textX, y: y - 2, width: rowWidth - textX, height: height) }
-                y += height + 6
+                y += height > 0 ? height + 6 : 0
             }
         }
         let messageHeight = AgentsLayout.height(of: messageLabel, width: width)

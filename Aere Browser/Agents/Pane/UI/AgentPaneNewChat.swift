@@ -43,6 +43,8 @@ enum AgentPaneSignInMemory {
     static let didOfferAgain = Notification.Name("aere.agentPane.signInMemory.didOfferAgain")
     /// Agents whose MESSAGE failed because they're signed out.
     private static var failedOnMessage: Set<AgentPaneAgentKind> = []
+    /// Signed-out agents that say so themselves (`heard`).
+    private static var saidSignedOut: Set<AgentPaneAgentKind> = []
 
     static func load() -> Set<AgentPaneAgentKind> { kinds }
 
@@ -57,7 +59,15 @@ enum AgentPaneSignInMemory {
             kinds.remove(kind)
             settingsKinds.remove(kind)
             failedOnMessage.remove(kind)
+            saidSignedOut.remove(kind)
         }
+    }
+
+    /// (2026-12-27) What `kind` itself answered when asked. Signed out and then signed in again, in a terminal say: it isn't signed out any
+    /// more. Its "signed in" alone doesn't count: a sign-in the service refuses still looks like one to the agent.
+    static func heard(_ kind: AgentPaneAgentKind, isSignedIn: Bool) {
+        guard settingsKinds.contains(kind) else { return }
+        if !isSignedIn { saidSignedOut.insert(kind) } else if saidSignedOut.contains(kind) { set(kind, needsSignIn: false) }
     }
 
     /// (2026-12-25) `kind` isn't signed in, as Aere found out by itself: nobody tried to chat with it, so the agent menu keeps it, and says why
@@ -93,6 +103,7 @@ enum AgentPaneSignInMemory {
         kinds = []
         settingsKinds = []
         failedOnMessage = []
+        saidSignedOut = []
     }
 }
 

@@ -23,8 +23,8 @@ OpenCode's server). Only a finished sign-in clears the row's "Signed out".
 - Aere never reads, copies or stores an agent's sign-in. It reads only the address, the code and the exit status of a
   login program, and the output is never logged.
 - A terminal method's `env` is never applied. An older `_meta["terminal-auth"]` command must be an absolute path to a program.
-- OpenCode: only `/api/integration…` routes on 127.0.0.1 (never `/api/credential`, which lists secrets); ids are checked
-  segment by segment. The API is marked experimental in OpenCode 2.5.1; an OpenCode without it gets "Update OpenCode".
+- OpenCode: only `/api/integration…` routes on 127.0.0.1, and `DELETE /api/credential/{id}` to sign one account out
+  (`mayAsk`; never reading `/api/credential`, which lists secrets); ids are checked segment by segment. The API is marked experimental in OpenCode 2.5.1; an OpenCode without it gets "Update OpenCode".
 - Antigravity terms §6: third-party UI over ACP with the unmodified agy and its own Google sign-in is allowed; token
   reuse is not. Google's "Make sure that you downloaded this app from Google" page is Google's usual check for agy.
 
@@ -39,7 +39,7 @@ OpenCode's server). Only a finished sign-in clears the row's "Signed out".
 - Copilot CLI 1.0.125 says it is signed out when a chat starts. Its one method is `copilot-login`, with an absolute path in
   `_meta["terminal-auth"]`. `copilot login` opens github.com's authorize page and returns to 127.0.0.1; it showed no code.
 - Codex CLI 0.177.3 also says so when a chat starts; "Sign in with ChatGPT" opens auth.openai.com.
-- OpenCode 2.5.1 chats without an account, so its ready row always has "Sign in…" for adding one. Its provider list is
+- OpenCode 2.5.1 chats without an account, so its ready row always has "Add account…". Its provider list is
   empty for about 0.3 s after the server listens and can still grow after that: Aere waits until it settles. GitHub
   Copilot's form requires an Enterprise address only when Enterprise is picked (`when`): Aere leaves such fields out.
 - A chat that finds an agent signed out updates its row in a Settings window that is already open.
@@ -64,3 +64,19 @@ From the E2E tests (fake agent): choosing a way in light and dark, waiting with 
 From the play-test with the real agents on 2026-12-16: Antigravity signed in, and Claude Code waiting for the code from claude.ai.
 
 ![Antigravity signed in](media/agent-sign-in/real-antigravity-done.jpg) ![Claude Code waiting](media/agent-sign-in/real-claude-code-waiting.jpg)
+
+## OpenCode's accounts (2026-12-27)
+
+- **Order.** OpenCode's own account (id `opencode`) comes first and is the only button that can be the black one that Return
+  presses; then OpenAI, GitHub Copilot, Google's plan and xAI, then the rest by name (`OpenCodeIntegration.isBefore`). When
+  its own is missing or signed in already, no button looks picked. The list was by name before, so DigitalOcean looked like
+  the answer. The phone's list has the same order.
+- **What the row shows.** Every account, a line each with Sign Out…. OpenCode can hold several, also of one provider. Whose
+  it is comes from its `label` ("default" means it doesn't know: "Signed in"); `needs_auth` reads "Sign-in ended".
+- **When it is asked.** Settings comes to the front (at most every 5 s), a sign-in finishes, an account is signed out, or
+  "Check again". So a sign-in in a terminal shows by itself. Each ask runs OpenCode's local service for about 1.7 s.
+- **Tried with the real OpenCode** 2.5.1 and 2.6.7 on Linux with made-up sign-ins: the order, the accounts, signing one of
+  several out. An OpenCode that is already running (a chat's) sees the change at once.
+- **The other rows.** Codex's row says "Signed out" when its own line does. Claude Code's "Signed out" goes away when it was
+  signed in somewhere else (`AgentPaneSignInMemory.heard`). Antigravity and Copilot can't be asked outside a chat, so theirs
+  goes away with a sign-in from Aere or the next chat that starts.

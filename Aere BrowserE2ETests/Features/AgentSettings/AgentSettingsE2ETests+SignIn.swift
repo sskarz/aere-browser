@@ -103,7 +103,7 @@ extension AgentSettingsE2ETests {
             press("aere.settings.agents.connect.claudeCode", in: window)
             let (controller, panel) = try await signInSheet("choose")
             XCTAssertTrue(window.attachedSheet === panel, "a sheet on the Settings window, not a separate window")
-            XCTAssertEqual(launcher.signIns, [.claude])
+            XCTAssertEqual(Set(launcher.signIns), [.claude])
             XCTAssertEqual(sheetText("aere.agentSignIn.title", panel), "Sign in to Claude Code")
             XCTAssertEqual(controller.view.methodButtons.map(\.title),
                            ["Continue with Fake", "Fake Account · Pro plan", "Sign in with a code instead"],
@@ -214,8 +214,9 @@ extension AgentSettingsE2ETests {
         }
     }
 
-    /// (2026-12-16, real play-test) OpenCode never turns out signed out, so its ready row has "Sign in…" for adding an
-    /// account: its own providers, though its list starts empty. A chat that finds another agent signed out changes that
+    /// (2026-12-16, real play-test) OpenCode never turns out signed out, so its ready row has "Add account…": its own
+    /// providers, though its list starts empty. (2026-12-27) The accounts are under the row, each with Sign Out…, and follow
+    /// what another program does. A chat that finds another agent signed out changes that
     /// agent's row in a Settings window that is already open.
     func testOpenCodeAddsAnAccountFromItsReadyRow() async throws {
         relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
@@ -233,8 +234,10 @@ extension AgentSettingsE2ETests {
         let program = folder.appendingPathComponent("opencode")
         try "#!/bin/sh\nexec /usr/bin/python3 '\(script.path)' --opencode \"$@\"\n".write(to: program, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: program.path)
-        launcher.signInRoutes[.opencode] = .openCode(program: program, environment: ["PATH": "/usr/bin:/bin", "HOME": folder.path],
+        launcher.signInRoutes[.opencode] = .openCode(program: program, environment: ["PATH": "/usr/bin:/bin", "HOME": folder.path, "OPENCODE_FAKE_OWN": "1"],
                                                      workingDirectory: folder)
+        OpenCodeAccountsView.resetForTests()
+        let interval = OpenCodeAccountsView.refreshInterval
         let saved = AgentPaneServices.launcher
         AgentPaneServices.launcher = launcher
         addTeardownBlock {
@@ -242,6 +245,8 @@ extension AgentSettingsE2ETests {
                 AgentSignInSheetController.current?.finish(signedIn: false)
                 AgentPaneServices.launcher = saved
                 AgentPaneSignInMemory.clear()
+                OpenCodeAccountsView.refreshInterval = interval
+                OpenCodeAccountsView.resetForTests()
             }
         }
         AereSettings.shared.setAgentsEnabled(true)
@@ -251,7 +256,17 @@ extension AgentSettingsE2ETests {
         let status = "aere.settings.agents.connectStatus.opencode"
         let ready = await waitUntil(timeout: 5) { self.agentValue(status, in: window) == "ready" && self.isShown(row, in: window) }
         XCTAssertTrue(ready, "value: \(agentValue(status, in: window) ?? "nil")")
-        XCTAssertEqual((driver.findView(identifier: row, in: window) as? NSButton)?.title, "Sign in…")
+        XCTAssertEqual((driver.findView(identifier: row, in: window) as? NSButton)?.title, "Add account…")
+        func accounts() -> [String] {
+            (0..<5).compactMap { index in
+                let base = "aere.settings.agents.openCodeAccount.\(index)"
+                guard isShown(base + ".remove", in: window), let title = agentText(base + ".title", in: window), let whose = agentText(base + ".status", in: window) else { return nil }
+                return "\(title): \(whose)"
+            }
+        }
+        let listed = await waitUntil(timeout: 10) { accounts() == ["Already: me"] }
+        XCTAssertTrue(listed, "\(accounts())")
+        XCTAssertEqual(agentText(status, in: window), "✓ Ready · 1 account")
         XCTAssertFalse(isShown("aere.settings.agents.connect.copilot", in: window), "Copilot says by itself when it is signed out")
         AgentPaneSignInMemory.set(.copilot, needsSignIn: true)
         XCTAssertEqual(agentValue("aere.settings.agents.connectStatus.copilot", in: window), "signedOut", "the open page follows the chat")
@@ -261,9 +276,10 @@ extension AgentSettingsE2ETests {
         press(row, in: window)
         let (controller, panel) = try await signInSheet("choose")
         XCTAssertEqual(controller.view.methodButtons.map(\.title),
-                       ["Already · Sign in ✓", "Code Plan · Device code", "Fake Plan · Sign in with Fake"])
+                       ["OpenCode account", "Already · Sign in ✓", "Code Plan · Device code", "Fake Plan · Sign in with Fake"])
+        XCTAssertEqual(controller.view.methodButtons.map(\.keyEquivalent), ["\r", "", "", ""], "OpenCode's own account is the answer")
         saveSnapshot(window: panel, "agent-sign-in-opencode")
-        press("aere.agentSignIn.method.2", in: panel)
+        press("aere.agentSignIn.method.3", in: panel)
         _ = try await signInSheet("done")
         XCTAssertEqual(AgentSignInSheetController.openedURLs.map(\.host), ["fake.example.test"])
         press("aere.agentSignIn.done", in: panel)
@@ -271,6 +287,34 @@ extension AgentSettingsE2ETests {
         XCTAssertTrue(closed)
         XCTAssertEqual(agentValue("aere.settings.agents.connectMessage", in: window), "You're signed in to OpenCode. Start a new chat with it.")
         XCTAssertEqual(agentValue(status, in: window), "ready")
+        let added = await waitUntil(timeout: 10) { accounts() == ["Already: me", "Fake Plan: Signed in"] }
+        XCTAssertTrue(added, "the account just added: \(accounts())")
+        XCTAssertEqual(agentText(status, in: window), "✓ Ready · 2 accounts")
+        saveSnapshot(window: window, "agent-settings-opencode-accounts")
+
+        try await scenario("Sign Out… asks, then signs that one account out") {
+            press("aere.settings.agents.openCodeAccount.0.remove", in: window)
+            let ask = try XCTUnwrap(ItemDeleteConfirm.last)
+            XCTAssertEqual(ask.questionLabel.stringValue, "Sign OpenCode out of Already (me)? You can sign in again in your browser. Its chats stay.")
+            ask.confirm()
+            let gone = await waitUntil(timeout: 10) { accounts() == ["Fake Plan: Signed in"] }
+            XCTAssertTrue(gone, "\(accounts())")
+        }
+
+        try await scenario("Signed out and in somewhere else, a terminal say: the row follows when Settings comes to the front") {
+            OpenCodeAccountsView.refreshInterval = 0
+            let file = folder.appendingPathComponent("accounts.json")
+            func comesBack(with accounts: String) throws {
+                try accounts.write(to: file, atomically: true, encoding: .utf8)
+                NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+            }
+            try comesBack(with: "{\"already\": []}")
+            let none = await waitUntil(timeout: 10) { accounts().isEmpty && !(self.agentText(status, in: window) ?? "").contains("account") }
+            XCTAssertTrue(none, "\(accounts())")
+            try comesBack(with: "{\"already\": [], \"opencode\": [{\"type\": \"credential\", \"id\": \"cred_own\", \"method\": \"oauth\", \"label\": \"you@example.test\"}]}")
+            let own = await waitUntil(timeout: 10) { accounts() == ["OpenCode account: you@example.test"] }
+            XCTAssertTrue(own, "\(accounts())")
+        }
     }
 
     /// Dark mode: the sheet's card, ink and text follow the appearance.
