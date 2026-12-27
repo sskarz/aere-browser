@@ -299,6 +299,7 @@ extension AgentSettingsE2ETests {
             ask.confirm()
             let gone = await waitUntil(timeout: 10) { accounts() == ["Fake Plan: Signed in"] }
             XCTAssertTrue(gone, "\(accounts())")
+            XCTAssertNotEqual(agentValue("aere.settings.agents.connectMessage", in: window), "", "one is still signed in")
         }
 
         try await scenario("Signed out and in somewhere else, a terminal say: the row follows when Settings comes to the front") {
@@ -311,9 +312,13 @@ extension AgentSettingsE2ETests {
             try comesBack(with: "{\"already\": []}")
             let none = await waitUntil(timeout: 10) { accounts().isEmpty && !(self.agentText(status, in: window) ?? "").contains("account") }
             XCTAssertTrue(none, "\(accounts())")
+            XCTAssertEqual(agentValue("aere.settings.agents.connectMessage", in: window), "", "it doesn't go on saying \"You're signed in\"")
             try comesBack(with: "{\"already\": [], \"opencode\": [{\"type\": \"credential\", \"id\": \"cred_own\", \"method\": \"oauth\", \"label\": \"you@example.test\"}]}")
             let own = await waitUntil(timeout: 10) { accounts() == ["OpenCode account: you@example.test"] }
             XCTAssertTrue(own, "\(accounts())")
+            try comesBack(with: "{\"already\": [{\"type\": \"credential\", \"id\": \"cred_x\", \"method\": \"oauth\", \"label\": \"me\", \"status\": {\"status\": \"needs_auth\"}}]}")
+            let ended = await waitUntil(timeout: 10) { accounts() == ["Already: Sign-in ended · me"] }
+            XCTAssertTrue(ended, "which one: \(accounts())")
         }
     }
 

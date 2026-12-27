@@ -181,7 +181,7 @@ final class OpenCodeAccountsView: FlippedDrawnView {
         let base = "aere.settings.agents.openCodeAccount.\(index)", id = account.credentialID, leaving = signingOut.contains(id)
         let title = ScribbleLabels.body(Self.name(account), size: 12, swatch: .ink, weight: .medium)
         ScribbleLabels.identify(title, base + ".title")
-        let status = AgentsLayout.valueLabel(leaving ? "Signing out…" : account.hasEnded ? "Sign-in ended" : account.label ?? "Signed in", size: 12)
+        let status = AgentsLayout.valueLabel(leaving ? "Signing out…" : account.hasEnded ? ["Sign-in ended", account.label].compactMap { $0 }.joined(separator: " · ") : account.label ?? "Signed in", size: 12)
         status.lineBreakMode = .byTruncatingTail
         status.maximumNumberOfLines = 1
         AgentsLayout.expose(status, base + ".status", value: leaving ? "signingOut" : account.hasEnded ? "ended" : "signedIn")

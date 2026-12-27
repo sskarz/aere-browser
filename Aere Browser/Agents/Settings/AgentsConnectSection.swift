@@ -90,7 +90,13 @@ final class AgentsConnectSection: AgentsSectionView {
     /// (Agents redesign PR 1) How many services "Your own keys" holds, for OpenCode's line (nil: not read yet).
     var openCodeServices: Int? { didSet { if openCodeServices != oldValue { render() } } }
     /// The accounts OpenCode is signed in to (nil: being asked for the first time).
-    var openCodeAccounts: [OpenCodeAccount]? = [] { didSet { if openCodeAccounts != oldValue { render() } } }
+    var openCodeAccounts: [OpenCodeAccount]? = [] {
+        didSet {
+            guard openCodeAccounts != oldValue else { return }
+            if messageLabel.stringValue == Self.signedInLine(.opencode), openCodeAccounts?.contains(where: { !$0.hasEnded }) == false { setMessage("") }
+            render()
+        }
+    }
     /// Codex itself says it isn't signed in.
     var codexIsSignedOut = false { didSet { if codexIsSignedOut != oldValue { render() } } }
     /// Who is signed in may have changed here (a finished sign-in), or "Check again" was pressed.
@@ -425,7 +431,7 @@ final class AgentsConnectSection: AgentsSectionView {
                 RemoteHostSignIns.shared.signedInHere(agent.paneKind)
                 self.onSignInsChanged?()
             }
-            self.setMessage(signedIn ? "You're signed in to \(agent.displayName). Start a new chat with it." : "")
+            self.setMessage(signedIn ? Self.signedInLine(agent) : "")
             self.render()
         }
     }
@@ -625,6 +631,8 @@ final class AgentsConnectSection: AgentsSectionView {
         if !on { working = nil; workingIsSetup = false; workingIsDisconnect = false; workingIsUpdate = false }
         super.setAgentsOn(on)
     }
+
+    private static func signedInLine(_ agent: AereAgent) -> String { "You're signed in to \(agent.displayName). Start a new chat with it." }
 
     private func setMessage(_ text: String) {
         messageLabel.stringValue = text
