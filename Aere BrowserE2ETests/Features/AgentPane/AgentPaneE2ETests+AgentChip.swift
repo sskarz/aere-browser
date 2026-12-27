@@ -390,8 +390,8 @@ extension AgentPaneE2ETests {
         try await paneSend("and make it blue", controller: controller, window: window)
         _ = await paneWaitTurn(controller)
         XCTAssertEqual(old.phase, .closed)
-        var isThere = false
-        XCTAssertTrue(FileManager.default.fileExists(atPath: copy.path, isDirectory: &isThere) && isThere, "it isn't removed with the one before")
+        var isThere: ObjCBool = false
+        XCTAssertTrue(FileManager.default.fileExists(atPath: copy.path, isDirectory: &isThere) && isThere.boolValue, "it isn't removed with the one before")
         paneCloseChat(controller)
     }
 }

@@ -87,7 +87,7 @@ struct PickUpLine: View {
     }
 
     /// From one agent to the next, with a head like an arrow's: the Mac's `AgentPickUpStroke`.
-    private struct Stroke: Shape {
+    nonisolated private struct Stroke: Shape {
         func path(in rect: CGRect) -> Path {
             Path { pen in
                 pen.move(to: CGPoint(x: 2, y: 8.5))

@@ -132,7 +132,7 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { gone.hasFailed }
         XCTAssertTrue(gone.isUnread)
         panes.switchAgent(of: gone, to: codex)
-        _ = await waitUntil(timeout: 8) { panes.chat !== gone && !note(panes.chat ?? gone).isEmpty }
+        _ = await waitUntil(timeout: 8) { panes.chat !== gone && !self.note(panes.chat ?? gone).isEmpty }
         let next = try XCTUnwrap(panes.chat)
         XCTAssertEqual(next.choice.kind, .codex)
         XCTAssertTrue(note(next).contains("What was said there can't be read: Claude Code couldn't open it."), note(next))
@@ -157,7 +157,7 @@ extension AgentPaneE2ETests {
         let early = await waitUntil(timeout: 0.4) { panes.chat !== slow }
         XCTAssertFalse(early, "it waits")
         rig.launcher.holdsLoads = false
-        _ = await waitUntil(timeout: 8) { panes.chat !== slow && !note(panes.chat ?? slow).isEmpty }
+        _ = await waitUntil(timeout: 8) { panes.chat !== slow && !self.note(panes.chat ?? slow).isEmpty }
         let after = try XCTUnwrap(panes.chat)
         XCTAssertTrue(note(after).contains("Two days in Porto"), note(after))
         XCTAssertTrue(EarlierChats.has(after.projectKey))
