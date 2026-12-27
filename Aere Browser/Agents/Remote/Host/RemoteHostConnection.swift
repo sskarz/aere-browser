@@ -277,7 +277,7 @@ final class RemoteHostConnection {
         keep(Task { @MainActor [weak self] in
             for one in earlier { await one?.value }
             guard host.isStillAllowed(device) else {
-                self?.send(.done(id: id, problem: "That Mac doesn\u{2019}t let this one in any more."))
+                self?.send(.done(id: id, problem: RemoteHost.isNotLetIn))
                 return
             }
             // Sent twice while the first was still on its way.

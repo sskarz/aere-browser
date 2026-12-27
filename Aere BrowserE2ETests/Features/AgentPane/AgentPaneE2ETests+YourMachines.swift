@@ -2922,6 +2922,35 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(refused, RemotePhoneLimits.onlyOnTheMac)
     }
 
+    /// Removed, or none is let in any more: what a phone wanted goes with it.
+    func testAnUpdateDoesntWaitForAPhoneThatIsGone() async throws {
+        _ = try await machinesRig()
+        let center = AereUpdateCenter.shared, updates = RemoteHostUpdates.shared, offer = AereUpdateCenter.Offer.preview
+        center.resetForTests()
+        updates.speaksInTests = true
+        updates.agents.newest = { _ in nil }
+        addTeardownBlock { @MainActor in
+            center.resetForTests()
+            [AereUpdateCenter.namesKey, QuietUpdate.lastKey].forEach { AereSettings.shared.defaults.removeObject(forKey: $0) }
+        }
+        center.showReadyOnQuit(offer) {}
+        func waits(_ id: String) async throws {
+            let phone = try await allowedPhone()
+            phone.ask(.update(id: id, .whenDone(build: offer.build)))
+            _ = await waitUntil(timeout: 10) { phone.answer(to: id) != nil }
+            XCTAssertEqual(phone.answer(to: id), .some(nil))
+            XCTAssertEqual(updates.now()?.waits, true)
+        }
+        try await waits("1")
+        let device = try XCTUnwrap(RemoteHost.shared.devices.first { $0.isPhone }?.id)
+        RemoteHost.shared.remove(device)
+        XCTAssertNil(updates.now()?.waits)
+        try await waits("2")
+        RemoteHost.shared.setSharing(false)
+        XCTAssertNil(updates.now()?.waits)
+        XCTAssertEqual(center.newer, offer, "it is still offered here")
+    }
+
     nonisolated private final class MediaAskLog: @unchecked Sendable {
         private let lock = NSLock()
         private var asked: [String] = []

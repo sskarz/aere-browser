@@ -41,6 +41,7 @@ final class RemoteHost {
     static let didChange = Notification.Name("aere.remoteHost.didChange")
     static let sharingKey = "aere.machines.shares"
     static let devicesKey = "aere.machines.allowedDevices"
+    static let isNotLetIn = "That Mac doesn\u{2019}t let this one in any more."
     /// How long a new device's question waits for the person.
     static var answerTimeout: TimeInterval = 300
     /// After a Don't Allow, how long until anyone new may ask again; twice as long after each one more.
@@ -181,6 +182,7 @@ final class RemoteHost {
         RemoteSetupHost.shared.forget(device: device)
         RemoteHostFiles.shared.forget(device: device)
         RemoteHostSignIns.shared.stopAll(of: device)
+        RemoteHostUpdates.shared.forget(device)
     }
 
     func changed() {
@@ -325,6 +327,8 @@ final class RemoteHost {
     func endAll(_ why: RemoteEnding) {
         RemoteHostSignIns.shared.stopAll()
         for connection in connections { connection.end(why) }
+        // (Quitting may be the restart they asked for.)
+        if why != .quitting { RemoteHostUpdates.shared.forget() }
     }
 
     /// The device proved its key. A known one comes in; a new one has to be allowed by the person here.
