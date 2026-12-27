@@ -44,19 +44,22 @@ nonisolated enum DownloadActivity: Equatable, Sendable {
         return paused > 0 ? .paused(count: paused) : .idle
     }
 
+    /// What the button is called.
+    static let label = "Downloads and Library"
+
     /// Read by VoiceOver and shown as the tooltip.
     var summary: String {
         switch self {
         case .idle:
-            return "Library"
+            return Self.label
         case .downloading(let count, let progress):
             let what = count == 1 ? "Downloading" : "Downloading \(count) files"
             guard let progress else { return "\(what)…" }
             return "\(what) — \(Int((progress * 100).rounded())) %"
         case .unseen(let count):
-            return count == 1 ? "Library — 1 new download" : "Library — \(count) new downloads"
+            return count == 1 ? "1 new download" : "\(count) new downloads"
         case .paused(let count):
-            return count == 1 ? "Library — 1 download paused" : "Library — \(count) downloads paused"
+            return count == 1 ? "1 download paused" : "\(count) downloads paused"
         }
     }
 
@@ -98,7 +101,7 @@ final class DownloadsActivityButton: ScribbleIconButton {
     private var occlusionObserver: NSObjectProtocol?
 
     init() {
-        super.init(glyph: .library, identifier: "aere.sidebar.libraryButton", label: "Library")
+        super.init(glyph: .library, identifier: "aere.sidebar.libraryButton", label: DownloadActivity.label)
         refreshDescription()
     }
 
@@ -163,8 +166,8 @@ final class DownloadsActivityButton: ScribbleIconButton {
     private func refreshDescription() {
         let text = activity.summary
         toolTip = text
-        // The label stays "Library"; what the downloads are doing is the help text and the value.
-        setAccessibilityLabel("Library")
+        // The label stays; what the downloads are doing is the help text and the value.
+        setAccessibilityLabel(DownloadActivity.label)
         setAccessibilityHelp(text)
         switch activity {
         case .idle: setAccessibilityValue("idle")

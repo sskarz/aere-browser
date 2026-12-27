@@ -2,11 +2,11 @@
 //  LibraryCard.swift
 //  Aere Browser
 //
-//  (2026-12-14, Library drawer; owner-approved design) The Library as a drawer over the sidebar's column
-//  (`aere.libraryCard`, ⇧⌘L, Window ▸ Library, the Command Bar's "Library", the footer's Library button). It replaced
-//  the floating M14 Library card. A paper panel about 470 pt wide, 8 pt from the window's edges, 2.5 pt ink border and
-//  the checker shadow of every Aere card:
-//  - LEFT an 84 pt icon rail (a slightly darker paper, a hairline on its right): the sections stacked and centred
+//  (2026-12-14, Library drawer; owner-approved design. 2026-12-27: it pushes in, docs/features/library-push.md) The Library
+//  (`aere.libraryCard`): a drawer at the window's leading edge that moves the sidebar and the page aside as it comes
+//  (`LibraryPush`), so nothing is covered and nothing turns. ⇧⌘L, Window ▸ Library, the Command Bar's "Library", and the last
+//  row of the recent downloads (`RecentDownloadsCard`), which the sidebar's shelf button opens. While it is open that button closes it.
+//  - LEFT an icon rail, a hairline on its right: the sections stacked and centred
 //    (`aere.library.section.<name>`: Downloads, History, Reading List, Highlights, Notes, Sketchbooks, Captures,
 //    Artifacts), each a 22 pt Scribble glyph
 //    over a small label; a red hand-drawn loop round the chosen one; the back arrow at the bottom closes
@@ -142,7 +142,7 @@ enum LibraryListItem {
     var height: CGFloat {
         switch self {
         case .header: LibraryHeaderCell.height
-        case .download: 58
+        case .download: DownloadRows.height
         case .archived: 52
         case .visit, .reading, .highlight: 48
         case .note: LibraryNoteCardCell.height
@@ -169,7 +169,7 @@ enum LibraryListItem {
     }
 }
 
-final class LibraryCard: OverlayCardView {
+final class LibraryCard: OverlayCardView, DownloadListCard {
     let searchBox = ScribbleFieldBox(identifier: "aere.librarySearchField", placeholder: "Search Downloads…")
     let rail = LibraryRailView()
     private(set) var tabs: [LibrarySection: LibraryTabButton] = [:]
@@ -177,7 +177,7 @@ final class LibraryCard: OverlayCardView {
     let wave = InkLayerView()
     private(set) var waveShape: CAShapeLayer!
     let historyFilter = LibraryFilterControl()
-    private let emptyLabel = ScribbleLabels.body("", size: 12.5)
+    let emptyLabel = ScribbleLabels.body("", size: 12.5)
     private let noticeLabel = ScribbleLabels.body("", size: 11, swatch: .inkSecondary, weight: .medium)
     let openFolderLink = LibraryLinkButton(title: "Open folder", identifier: "aere.library.openDownloadsFolder")
     let clearDownloadsLink = LibraryLinkButton(title: "Clear", identifier: "aere.library.clearDownloads")
@@ -229,23 +229,32 @@ final class LibraryCard: OverlayCardView {
     /// The text of the notice line (tests).
     private(set) var noticeText = ""
 
+    /// The drawer is at the window's right edge (a sidebar on the right): the rail is at that edge, too.
+    var isTrailing = false {
+        didSet {
+            rail.top = isTrailing ? LibraryRailView.margin : LibraryRailView.belowLights
+            needsLayout = true
+        }
+    }
+
     // Motion (LibraryDrawerMotion.swift).
-    /// The sidebar's tab list, which turns away like a page while the drawer opens (nil: nothing to lift).
-    var pageSource: (() -> NSView?)?
-    /// The drawer opens from the window's right edge (a sidebar on the right).
-    var opensFromTrailingEdge = false
-    var pageLift: LibraryPageLiftView?
-    var liftedList: NSView?
+    /// What pushes the window's sidebar and page aside for the drawer (nil in a test's own drawer).
+    weak var push: LibraryPush?
     var motionRun: LibraryDrawerRun?
+    var switchSettle: InkSettle?
+    /// What differs between sections beside the list.
+    var partsOfSection: [NSView] { [titleLabel, historyFilter, createButton, emptyLabel, detailBox] }
     enum Motion { case none, `in`, out, reducedIn, reducedOut }
     /// The last entrance / exit and how it ran (tests).
     var lastMotion = Motion.none
     var entrancesPlayed = 0
     var exitsPlayed = 0
     var switchesPlayed = 0
-    var isMoving: Bool { motionRun != nil }
+    var isMoving: Bool { motionRun != nil || push?.isMoving == true }
 
-    static let width: CGFloat = 470
+    /// The rail, the pane's card and the gap to the sidebar.
+    static let width: CGFloat = LibraryRailView.width + 340 + 4
+    /// Above and below the pane's card, like the page's.
     static let inset: CGFloat = 8
     static let detailHeight: CGFloat = 148
 
@@ -421,39 +430,22 @@ final class LibraryCard: OverlayCardView {
     /// Also called when something was just taken off the list or put back, so the next ⌫ is about the row that is there now.
     func downloadsChanged() {
         let items = downloadsProvider()
-        // Read what rows show, so the observation re-runs when any of it changes.
-        let signature = items.map { "\($0.id)|\($0.displayName)|\(LibraryFormat.status(of: $0))|\($0.canPause)\($0.canRetry)|\($0.destination?.path ?? "")|\($0.originalFilename ?? "")" }
-            .joined(separator: "\n")
+        let signature = DownloadRows.signature(of: items)
         guard signature != downloadsSignature else { return }
         downloadsSignature = signature
         var next = content
         next.downloads = items.map(LibraryDownloadEntry.init(item:))
         content = next
-        // (Review) Progress alone updates the rows in place: rebuilding every cell on each tick lost a click, a drag
-        // or a hover on another row. A new, finished or removed download (or another state) rebuilds the list. The
-        // rows' shape is noted even before the drawer is in its window (the list it builds then shows this content).
-        let structure = items.map { "\($0.id)|\($0.displayName)|\($0.status)|\($0.canPause)\($0.canRetry)|\($0.destination?.path ?? "")" }
-            .joined(separator: "\n")
+        // The rows' shape is noted even before the drawer is in its window (the list it builds then shows this content).
+        let structure = DownloadRows.structure(of: items)
         let sameRows = structure == downloadsStructure
         downloadsStructure = structure
         guard window != nil else { return }
         if section == .downloads {
-            if sameRows { updateDownloadRowsInPlace(items) } else { refresh(resetScroll: false) }
+            if sameRows { DownloadRows.update(list.cellsInOrder, from: items) } else { refresh(resetScroll: false) }
         } else if !sameRows {
             shown = content.filtered(by: searchWords)
             for (key, tab) in tabs { tab.setCount(shown.total(key)) }
-        }
-    }
-
-    private func updateDownloadRowsInPlace(_ items: [DownloadItem]) {
-        let byID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        for cell in list.cellsInOrder {
-            guard let row = cell as? LibraryRowView, let raw = row.identifier?.rawValue,
-                  raw.hasPrefix("aere.libraryRow.downloads."),
-                  let id = UUID(uuidString: String(raw.dropFirst("aere.libraryRow.downloads.".count))), let item = byID[id] else { continue }
-            row.detailLabel.stringValue = Self.downloadDetail(item)
-            if item.status == .inProgress { row.progressLine = max(0, item.progress) }
-            row.setAccessibilityValue(LibraryFormat.status(of: item))
         }
     }
 
@@ -473,6 +465,7 @@ final class LibraryCard: OverlayCardView {
     /// Chooses a section (the window remembers it).
     func select(_ section: LibrarySection) {
         guard sections.contains(section), section != self.section else { return }
+        let start = beginSwitch()
         startOver()
         self.section = section
         for (key, tab) in tabs { tab.isChosen = key == section }
@@ -481,16 +474,18 @@ final class LibraryCard: OverlayCardView {
         refresh(resetScroll: true)
         rail.needsLayout = true
         rail.layoutSubtreeIfNeeded()
-        playSwitch()
+        playSwitch(from: start)
     }
 
     /// History's filter (the window may open History on "Tabs put away").
     func setFilter(_ filter: LibraryHistoryFilter) {
         guard filter != self.filter else { return }
+        let start = section == .history ? beginSwitch() : nil
         startOver()
         self.filter = filter
         historyFilter.set(filter)
         refresh(resetScroll: true)
+        playSwitch(from: start, isSection: false)
     }
 
     /// Other entries are coming: a name being typed is kept, and no entry is marked.
@@ -657,7 +652,7 @@ final class LibraryCard: OverlayCardView {
         guard items.indices.contains(index) else { return NSView() }
         switch items[index] {
         case .header(let title, let slug): return LibraryHeaderCell(title: title, identifier: "aere.library.header.\(slug)")
-        case .download(let entry): return downloadRow(entry)
+        case .download(let entry): return DownloadRows.row(entry.item, actions: actions)
         case .archived(let entry): return archivedRow(entry)
         case .visit(let entry): return visitRow(entry)
         case .reading(let entry): return readingRow(entry)
@@ -670,80 +665,6 @@ final class LibraryCard: OverlayCardView {
     }
 
     private func rowID(_ section: LibrarySection, _ id: UUID) -> String { "aere.libraryRow.\(section.rawValue).\(id.uuidString)" }
-
-    /// "1.2 MB · Done · 3:42 PM" (finished), "Downloading 42 % · 3:42 PM" (running).
-    static func downloadDetail(_ item: DownloadItem, now: Date = Date()) -> String {
-        var parts: [String] = []
-        if item.status == .finished, let destination = item.destination,
-           let size = (try? FileManager.default.attributesOfItem(atPath: destination.path))?[.size] as? NSNumber {
-            parts.append(LibraryFormat.size(size.int64Value))
-        }
-        parts.append(LibraryFormat.state(of: item))
-        parts.append(LibraryFormat.time(item.startedAt, now: now))
-        return parts.joined(separator: " · ")
-    }
-
-    private func downloadRow(_ entry: LibraryDownloadEntry) -> NSView {
-        let item = entry.item
-        let id = item.id.uuidString
-        var buttons: [LibraryRowView.ButtonSpec] = []
-        switch item.status {
-        case .inProgress, .paused:
-            // (Decisions 2026-12-13) Pause (running) / Resume (paused) beside Cancel.
-            if item.canPause {
-                buttons.append(.init(glyph: .pause, identifier: "aere.libraryPauseButton.downloads.\(id)", label: "Pause") { [weak self] in
-                    self?.actions.pauseDownload(item)
-                })
-            } else if item.status == .paused {
-                buttons.append(.init(glyph: .play, identifier: "aere.libraryResumeButton.downloads.\(id)", label: "Resume") { [weak self] in
-                    self?.actions.resumeDownload(item)
-                })
-            }
-            buttons.append(.init(glyph: .close, identifier: "aere.libraryCancelButton.downloads.\(id)", label: "Cancel Download") { [weak self] in
-                self?.actions.cancelDownload(item)
-            })
-        case .finished:
-            if item.originalFilename != nil {
-                buttons.append(.init(glyph: .undo, identifier: "aere.library.download.keepOriginal.\(id)", label: "Keep Original Name") { [weak self] in
-                    self?.actions.keepOriginalDownloadName(item)
-                })
-            }
-            buttons.append(.init(glyph: .folder, identifier: "aere.libraryRevealButton.downloads.\(id)", label: "Show in Finder") { [weak self] in
-                self?.actions.revealDownload(item)
-            })
-            buttons.append(.init(glyph: .close, identifier: "aere.libraryRemoveButton.downloads.\(id)", label: "Remove from List",
-                                 removesAtOnce: true) { [weak self] in
-                self?.actions.removeDownload(item)
-            })
-        default:
-            // (Decisions 2026-12-13) A failed download that can be asked for again offers Try Again.
-            if item.canRetry {
-                buttons.append(.init(glyph: .reload, identifier: "aere.libraryRetryButton.downloads.\(id)", label: "Try Again") { [weak self] in
-                    self?.actions.retryDownload(item)
-                })
-            }
-            buttons.append(.init(glyph: .close, identifier: "aere.libraryRemoveButton.downloads.\(id)", label: "Remove from List",
-                                 removesAtOnce: true) { [weak self] in
-                self?.actions.removeDownload(item)
-            })
-        }
-        let finished = item.status == .finished
-        let row = LibraryRowView(identifier: rowID(.downloads, item.id), title: item.displayName, detail: Self.downloadDetail(item),
-                                 leading: FileTypeTagView(fileName: item.displayName, seed: AereTheme.seed(for: id)), buttons: buttons,
-                                 primaryLabel: finished ? "Open" : "")
-        if item.status == .inProgress {
-            row.progressLine = max(0, item.progress)
-        }
-        row.isInert = !finished
-        if finished {
-            row.onPrimary = { [weak self] in self?.actions.openDownload(item) }
-            row.dragFileURL = item.destination
-        }
-        row.contextMenu = { [weak self] in self?.menu(for: .download(entry)) }
-        // What the row says it is doing: "Finished", "Downloading… 42 %", "Paused — 42 %", "Cancelled", "Failed".
-        row.setAccessibilityValue(LibraryFormat.status(of: item))
-        return row
-    }
 
     private func archivedRow(_ entry: LibraryArchivedEntry) -> NSView {
         let record = entry.record
@@ -907,7 +828,7 @@ final class LibraryCard: OverlayCardView {
 
     // MARK: Menus and keys
 
-    private static func isWeb(_ url: URL?) -> Bool { ["http", "https"].contains(url?.scheme?.lowercased() ?? "") }
+    static func isWeb(_ url: URL?) -> Bool { ["http", "https"].contains(url?.scheme?.lowercased() ?? "") }
 
     /// What Return and ⌫ do on an entry. (Return opens, so renaming is in the menu.)
     func keys(for item: LibraryListItem) -> ItemRowKeys {
@@ -916,9 +837,7 @@ final class LibraryCard: OverlayCardView {
         case .header:
             return ItemRowKeys()
         case .download(let entry):
-            let item = entry.item
-            return ItemRowKeys(open: item.status == .finished ? { actions.openDownload(item) } : nil,
-                               delete: item.status.isActive ? nil : { actions.removeDownload(item) })
+            return DownloadRows.keys(entry.item, actions: actions)
         case .archived(let entry):
             return ItemRowKeys(open: { actions.restoreArchived(entry) }, delete: { actions.deleteArchived(entry) })
         case .visit(let entry):
@@ -951,7 +870,7 @@ final class LibraryCard: OverlayCardView {
         case .header:
             return nil
         case .download(let entry):
-            return downloadMenu(entry.item)
+            return DownloadRows.menu(entry.item, actions: actions)
         case .archived(let entry):
             let noun = entry.record.kind == "note" ? "Note" : entry.record.kind == "easel" ? "Sketchbook" : "Tab"
             return ItemMenu(open: [.init("Restore", id("restore")) { actions.restoreArchived(entry) }],
@@ -1006,31 +925,6 @@ final class LibraryCard: OverlayCardView {
                 }
             }
         }
-    }
-
-    /// Right-click on a download. What it can't do in its state isn't there, except Open and Show in Finder (grey until the
-    /// file is complete).
-    func downloadMenu(_ item: DownloadItem) -> NSMenu? {
-        let actions = actions
-        func id(_ name: String) -> String { "aere.library.menu.\(name)" }
-        let finished = item.status == .finished
-        var own: [ItemMenu.Entry] = [
-            .action(.init("Show in Finder", id("reveal"), isEnabled: finished) { actions.revealDownload(item) }),
-            .action(.init("Copy Download Link", id("copyLink"), isEnabled: Self.isWeb(item.sourceURL)) { actions.copyDownloadLink(item) }),
-        ]
-        if item.canPause { own.append(.action(.init("Pause", id("pause")) { actions.pauseDownload(item) })) }
-        if item.status == .paused { own.append(.action(.init("Resume", id("resume")) { actions.resumeDownload(item) })) }
-        if item.canRetry { own.append(.action(.init("Try Again", id("retry")) { actions.retryDownload(item) })) }
-        if finished, item.originalFilename != nil {
-            own.append(.action(.init("Keep Original Name", id("keepOriginalName")) { actions.keepOriginalDownloadName(item) }))
-        }
-        if item.status.isActive { own.append(.action(.init("Cancel Download", id("cancel")) { actions.cancelDownload(item) })) }
-        var menu = ItemMenu(open: [.init("Open", id("open"), isEnabled: finished) { actions.openDownload(item) }], own: own)
-        if !item.status.isActive {
-            menu.delete = [.init("Remove from List", id("remove")) { actions.removeDownload(item) }]
-            if finished { menu.delete.insert(.init("Move to Trash", id("trash")) { actions.trashDownload(item) }, at: 0) }
-        }
-        return menu.build()
     }
 
     // MARK: Actions
@@ -1116,23 +1010,28 @@ final class LibraryCard: OverlayCardView {
         NSSize(width: min(Self.width, maxWidth), height: 600)
     }
 
-    /// The drawer's face: the whole view less the checker shadow.
+    /// The pane's card, beside the rail. (The rail is on the window's own paper: nothing is drawn under it.)
     override var faceRect: NSRect {
-        let off = AereTheme.shadowOffset
-        return NSRect(x: 1.5, y: 1.5, width: bounds.width - off - 3, height: bounds.height - off - 3)
+        let width = max(0, bounds.width - LibraryRailView.width - 4)
+        return NSRect(x: isTrailing ? 4 : LibraryRailView.width, y: Self.inset, width: width, height: max(0, bounds.height - 2 * Self.inset))
+            .insetBy(dx: 1.5, dy: 1.5)
     }
 
-    /// The pane's column (right of the rail).
+    /// What the pane holds.
     private var paneRect: NSRect {
         let face = faceRect
-        let left = face.minX + LibraryRailView.width + 20
-        return NSRect(x: left, y: face.minY + 20, width: max(0, face.maxX - 18 - left), height: max(0, face.height - 34))
+        return NSRect(x: face.minX + 18, y: face.minY + 16, width: max(0, face.width - 36), height: max(0, face.height - 30))
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        ScribbleCardPainter.drawCard(ctx, rect: faceRect, seed: AereTheme.seed(for: "aere.libraryCard"),
+                                     dark: AereTheme.Swatch.isDark(effectiveAppearance), offset: 0)
     }
 
     override func layout() {
         super.layout()
-        let face = faceRect
-        rail.frame = NSRect(x: face.minX + 1.5, y: face.minY + 1.5, width: LibraryRailView.width, height: face.height - 3)
+        rail.frame = NSRect(x: isTrailing ? bounds.width - LibraryRailView.width : 0, y: 0, width: LibraryRailView.width, height: bounds.height)
         let pane = paneRect
         // The create pill on the title row, right-aligned (the title gives it room); under the empty line when empty.
         let createSize = createButton.intrinsicContentSize

@@ -454,7 +454,7 @@ extension BrowserWindowController {
     }
 
     private func noteKeyTagClick(_ event: NSEvent) {
-        guard !isIncognito, AereTips.mode() != .off, let superview = rootView.superview, rootView.overlay == nil,
+        guard !isIncognito, AereTips.mode() != .off, let superview = rootView.superview, rootView.overlay == nil || downloadsMenu != nil,
               let hit = rootView.hitTest(superview.convert(event.locationInWindow, from: nil)), let tag = keyTag(of: hit),
               let place = learnRect(hit), !AereSettings.shared.shortcuts.combos(for: tag.shortcut).isEmpty, AereTips.book.noteClick(on: tag.rawValue) else { return }
         // After what the click does, and never over Cue's card.
@@ -467,12 +467,12 @@ extension BrowserWindowController {
     private func keyTag(of view: NSView) -> KeyTag? {
         let sidebar = rootView.sidebar, header = rootView.header
         if let button = view as? NSButton, !button.isEnabled { return nil }
+        if view is DownloadsMenuLibraryRow { return .library }
         switch view {
         case sidebar.newTabButton: return .newTab
         case sidebar.tidyTabsButton: return .group
         case sidebar.readerModeButton: return .reader
         case sidebar.aiButton: return .summary
-        case sidebar.libraryButton: return .library
         case header.sidebarToggle: return .sidebar
         case header.backButton: return .back
         case header.forwardButton: return .forward

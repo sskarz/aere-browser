@@ -217,8 +217,8 @@ final class LibraryTabButton: ScribbleDrawnButton {
     }
 }
 
-/// The drawer's left column: a slightly darker paper with a hairline on its right, the sections stacked and centred,
-/// the red loop round the chosen one, and the back arrow at the bottom (`aere.library.close`).
+/// The drawer's column at the window's edge, on the window's own paper: the sections stacked and centred, the red loop
+/// round the chosen one, and the back arrow at the bottom (`aere.library.close`). Empty paper in it moves the window.
 final class LibraryRailView: FlippedDrawnView {
     let loop = InkLayerView()
     private(set) var loopShape: CAShapeLayer!
@@ -227,6 +227,13 @@ final class LibraryRailView: FlippedDrawnView {
     private let seed = AereTheme.seed(for: "aere.library.rail")
 
     static let width: CGFloat = 84
+    static let margin: CGFloat = 16
+    /// Under the window's buttons, which stay in the corner above the rail.
+    static let belowLights: CGFloat = 50
+    /// Where the sections may start.
+    var top = belowLights { didSet { needsLayout = true } }
+
+    override var mouseDownCanMoveWindow: Bool { true }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -259,13 +266,13 @@ final class LibraryRailView: FlippedDrawnView {
         var size = LibraryTabButton.size
         var gap: CGFloat = 6
         // (PR C) Too many sections for a short window: they close up, so none sits under the back arrow.
-        let room = bounds.height - 8 - 48
+        let room = bounds.height - top - 48
         if tabs.count > 0, CGFloat(tabs.count) * (size.height + gap) - gap > room {
             gap = 0
             size.height = min(size.height, floor(room / CGFloat(tabs.count)))
         }
         let total = CGFloat(tabs.count) * size.height + CGFloat(max(0, tabs.count - 1)) * gap
-        var y = max(gap == 0 ? 8 : 16, (bounds.height - total) / 2 - 10)
+        var y = max(top, (bounds.height - total) / 2 - 10)
         for tab in tabs {
             tab.frame = NSRect(x: (bounds.width - size.width) / 2, y: y, width: size.width, height: size.height)
             y += size.height + gap
@@ -278,20 +285,6 @@ final class LibraryRailView: FlippedDrawnView {
             loopShape.path = loopPath(around: chosen)
             CATransaction.commit()
         }
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        // Slightly darker paper than the pane.
-        ctx.setFillColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark).copy(alpha: dark ? 0.22 : 0.16)!)
-        ctx.fill(bounds)
-        let line = ScribblePen.linePoints(from: CGPoint(x: bounds.maxX - 0.5, y: 6), to: CGPoint(x: bounds.maxX - 0.5, y: bounds.maxY - 6),
-                                          seed: seed, wobble: 0.3)
-        ctx.addPath(ScribblePen.curve(through: line).cgPath)
-        ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
-        ctx.setLineWidth(AereTheme.hairline)
-        ctx.strokePath()
     }
 }
 

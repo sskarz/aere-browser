@@ -213,9 +213,11 @@ final class OverlayView: ScribbleDrawnView {
         case centered
         /// Next to `anchor` (root-view coordinates), opening above it if there's room.
         case anchored(NSRect)
-        /// (2026-12-14) A drawer over the sidebar's column: full height minus `inset`, from the window's leading edge
-        /// (`trailing`: its right edge, for a sidebar on the right). No scrim: the page stays in view beside it.
-        case drawer(trailing: Bool, inset: CGFloat)
+        /// As tall as the window, at its leading edge (`trailing`: its right edge, for a sidebar on the right), with the
+        /// sidebar and the page pushed aside beside it (LibraryPush.swift: `drawerOffset`). No scrim.
+        case drawer(trailing: Bool)
+        /// Where the closure puts the card (the recent downloads menu at its button).
+        case placed((OverlayCardView) -> Void)
     }
 
     let card: OverlayCardView
@@ -238,7 +240,26 @@ final class OverlayView: ScribbleDrawnView {
         onDismiss = nil
     }
 
-    override func hitTest(_ point: NSPoint) -> NSView? { isOutgoing ? nil : super.hitTest(point) }
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard !isOutgoing, let hit = super.hitTest(point) else { return nil }
+        // (What is beside a drawer: this view itself. In the root view's coordinates, which it fills.)
+        return hit === self && passesThrough(convert(point, from: superview)) ? nil : hit
+    }
+
+    /// Whether a click beside the card goes to what is there instead of closing the card (the sidebar beside a drawer).
+    var passesThrough: (NSPoint) -> Bool = { _ in false }
+
+    var isDrawer: Bool { if case .drawer = placement { true } else { false } }
+    /// How far a drawer has the window's content pushed aside: it comes in at the edge by as much.
+    var drawerOffset: CGFloat = 0 {
+        didSet { if drawerOffset != oldValue, isDrawer { placeDrawer() } }
+    }
+
+    private func placeDrawer() {
+        guard case .drawer(let trailing) = placement else { return }
+        let width = min(card.preferredSize(maxWidth: bounds.width).width, bounds.width)
+        card.frame = NSRect(x: trailing ? bounds.width + drawerOffset : drawerOffset - width, y: 0, width: width, height: bounds.height)
+    }
 
     init(card: OverlayCardView, placement: Placement, identifier: String = "aere.overlay") {
         self.card = card
@@ -280,11 +301,11 @@ final class OverlayView: ScribbleDrawnView {
         switch placement {
         case .centered:
             origin = NSPoint(x: (bounds.width - width) / 2, y: max(margin, (bounds.height - height) * 0.32))
-        case .drawer(let trailing, let inset):
-            let drawerWidth = min(size.width, bounds.width - 2 * inset)
-            let drawerHeight = max(0, bounds.height - 2 * inset)
-            card.frame = NSRect(x: trailing ? bounds.width - inset - drawerWidth : inset, y: inset, width: drawerWidth,
-                                height: drawerHeight)
+        case .drawer:
+            return placeDrawer()
+        case .placed(let place):
+            // (On its way out it stays where it is.)
+            if !isOutgoing { place(card) }
             return
         case .anchored(let anchor):
             // (M13a) A control in the right half (a sidebar on the right) gets the card's right edge on its own,
