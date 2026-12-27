@@ -6962,6 +6962,15 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `SavedTabStateUnitTests` with WebKit's own states, `testWhatTabsSavedOfFormsGoes`, `SavedTabStateTests` in the iPhone package.
 - **Lesson:** Before an opaque value from a framework goes to disk, look at what is in it. "Where the tab was" can be everything the person did there.
 
+### 2463. Cancel on the way to a Mac that was connected already took the connection away (2026-12-27)
+- **Area:** Your Machines
+- **Symptom:** Found by reading. Somebody who pressed Connect for a Mac that is known here already, and then Cancel, was forgotten on that Mac. Beside it: Don't Allow for a device that had been allowed before left it in the list.
+- **Root Cause:** Cancel was written for a Mac nobody knew before the press: then both sides forget it. Don't Allow was written for a device that isn't in the list.
+- **Files / Symbols:** `RemotePairing.leave`, `RemoteHost.answer`.
+- **Fix / Mitigation:** Only what this press began is undone. Don't Allow takes a known device off the list; a question nobody answered doesn't. The rules for new devices are written down in `docs/features/your-machines.md`.
+- **Verification:** `testCancelLeavesAKnownMacAsItWas`, `testDontAllowEndsWhatWasAllowedBefore`, `testOnlyAnAnswerTakesADeviceOffTheList`, `testAMacThatIsConnectedFromHereIsNotAskedAboutAnyMore`.
+- **Lesson:** Undoing a step needs to know what was there before it.
+
 ### 2465. YouTube emptied the battery in the dark (2026-12-27)
 - **Area:** Power, video
 - **Symptom:** The battery drained much faster while YouTube played. Power tests had found nothing.
@@ -6970,3 +6979,39 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** Aere blurs the small picture once and paints the fade itself, in 25 steps instead of 75 (`docs/features/video-power.md`).
 - **Verification:** `testTheGlowAroundAVideoLooksTheSameWithoutItsBlur`; chip power on YouTube's real page, on the Mac mini: the glow costs 0.14 W instead of 0.79.
 - **Lesson:** Measure the page people use, in the look they use it in: the tests had played YouTube's bare embed, which has no glow. And switch parts off one by one before believing a suspect; the 120 Hz setting, the favourite, was innocent. The first version of the fix read YouTube's canvases, which are locked; its test page had drawn its own colours. A copy of a page must copy what the page isn't allowed to do, too.
+
+### 2466. Moving WebKit's folder, and what keeps other programs out of it (2026-12-27)
+- **Area:** Persistence / WebKit / signing
+- **Symptom:** None reported. The database and WebKit's folder lay outside what macOS guards for an app.
+- **Root Cause:** An app without the sandbox gets no protection for `Application Support` or `~/Library/WebKit/<bundle id>`. WebKit has no public way to name another folder.
+- **Files / Symbols:** `ProtectedStorage`, `AereLaunchOptions.protectedRoot`, `tools/sync-signing.py`, `tools/make-aere-browser-dmg.sh`.
+- **Fix / Mitigation:** A release keeps them in its app group container. WebKit's folder is moved whole and leaves a link, which WebKit and its processes follow. A folder and its link change places in one step (`renamex_np` with `RENAME_SWAP`), so an older Aere never finds nothing and starts anew.
+- **Verification:** `ProtectedStorageUnitTests`. In a virtual Mac with macOS 27.3 and System Integrity Protection on: an unrelated app, a LaunchAgent, Terminal and `sudo` were all refused, by the new and the old paths, also after a restart; Aere, a changed build of it and beta 53 (same team) got in without a question.
+- **Lesson:** Test a protection of macOS' with System Integrity Protection on; the usual test image has it off. And look at what a read returned, not at whether a question came: macOS refused all of these without asking.
+
+### 2467. Codex's commands seemed to run for ever (2026-12-27)
+- **Area:** Agent pane, Codex
+- **Symptom:** In a long turn every command had a turning ring, 16 minutes on, while Aere's own steps between them had ended.
+- **Root Cause:** Aere took a command as running until Codex sent its `item/completed`. On the Mac mini Codex 0.179.0 sends that late when the login shell leaves a process behind that holds the output: after the next step, or after the turn. Upstream reports know ends that never come (openai/codex #64531). Which of these it was in the reported chat isn't known.
+- **Files / Symbols:** `CodexAppServerClient.commandStarted`, `checkCommands`, `AgentPaneChat.updateEarlierTool`.
+- **Fix / Mitigation:** Aere asks Codex which commands still run and ends the others. One that really runs keeps its ring. An end that comes in a later turn goes to the step's own row.
+- **Verification:** `testACommandThatNeverSaysItEndedIsEndedWhenCodexNoLongerRunsIt`, `testACodexThatCantSayWhatRunsIsLeftAlone`, `testAStepThatEndsInALaterTurnEndsWhereItStands`.
+- **Lesson:** "It hasn't said it ended" isn't "it runs". Where the other side can be asked, ask.
+
+### 2468. Codex's links stood there as typed (2026-12-27)
+- **Area:** Agent pane, Markdown, on the Mac and the iPhone
+- **Symptom:** `[Open the mockup](</Users/…/Application Support/…/index.html>)` showed with its brackets and its whole path.
+- **Root Cause:** `escapingHTML` writes `\<` for every `<`, so an address in angle brackets was none any more. Paths were no links at all. A bare `<https://…>` kept its brackets, and the link took the ">" along (`…/docs%3E`).
+- **Files / Symbols:** `AgentPaneMarkdownAddress`, `AereInlineRefs.filePath`, `AgentPaneController.showFile`, `ArtifactRender.linkParts`, `PhoneText.markdown`, `AgentPaneMarkdownStyle.escapingHTML`.
+- **Fix / Mitigation:** Such addresses are spelled out before the text is read, also while it streams. A file of an artifact opens the artifact in Aere; any other is shown in Finder, never opened. The iPhone opens artifacts only.
+- **Verification:** `AgentPaneInlineLinksUnitTests`, `AgentPaneStreamingMarkdownUnitTests`, `PhoneProjectSetupTests`.
+- **Lesson:** Each agent writes its own Markdown. Try a new agent's real answers, not only the forms the others use.
+
+### 2469. Every "Thinking" line went on turning (2026-12-27)
+- **Area:** Agent pane, Aere Agents
+- **Symptom:** A coordinator started three threads: three lines read "Thinking" with a turning ring, each thread's card had a wave, and "Working" moved below them.
+- **Root Cause:** A row of steps stopped only when answer text came or the turn ended. A card or a note below it left it running.
+- **Files / Symbols:** `AgentPaneChat.appendEntry`, `updateEarlierTool`, `HostChat.append`, `settleRows`, `PhoneText.shown`, `CardView.state`.
+- **Fix / Mitigation:** A row with something below it stops once none of its steps runs, on the Mac and the Linux host, and in the iPhone app for Macs with an older Aere. A thread's card in a chat no longer moves; the lists show who works.
+- **Verification:** `testOnlyTheNewestStepListRuns`, `testOnlyTheNewestStepsTurn`, `testStepsAboveACardRunOnlyAsLongAsTheyDo`.
+- **Lesson:** Count what moves at once on a screen in a long turn, not in a chat with one step.

@@ -25,8 +25,38 @@ struct ChatView: View {
 
     private var box: MessageBox { .chat(mac: link.id, project: project, chat == link.project(project)?.coordinator?.id ? nil : chat) }
 
+    /// The chat this one goes on from with another agent, until its Mac has it with all that was said: that stays on the page.
+    private var before: RemoteChat? {
+        guard let chat, shown?.entries.isEmpty != false, !link.gone.contains(chat) else { return nil }
+        // (The Mac lets go of it a moment before it shows the new one.)
+        return link.earlier(of: chat).flatMap { link.chats[$0.chat] } ?? kept.flatMap { $0.next == chat ? $0.chat : nil }
+    }
+    @State private var kept: (next: UUID, chat: RemoteChat)?
+    /// What the page shows.
+    private var there: RemoteChat? { before ?? shown }
+
+    /// An entry, or the line where another agent took over while the chat was open here (by the chat that went on). That one stays the
+    /// same, with its pen, once its Mac says it too.
+    private struct Row: Identifiable {
+        enum ID: Hashable { case entry(Int), pickUp(UUID) }
+        let id: ID
+        let entry: RemoteEntry?
+    }
+
+    private func rows(of there: RemoteChat, _ chat: UUID) -> [Row] {
+        let isBefore = there.id != chat
+        var rows = entries.map { Row(id: .entry($0.id), entry: $0) }, one = isBefore ? app.wentOn[chat] : chat
+        for index in rows.indices.reversed() {
+            guard let now = one, let before = app.wentOn[now] else { break }
+            guard let entry = rows[index].entry, PhoneText.agentBefore(entry) != nil else { continue }
+            rows[index] = Row(id: .pickUp(now), entry: entry)
+            one = before
+        }
+        return rows + (isBefore ? [Row(id: .pickUp(chat), entry: nil)] : [])
+    }
+
     private var entries: [RemoteEntry] {
-        let all = PhoneText.shown(shown.map(link.entries) ?? [])
+        let all = PhoneText.shown(there.map(link.entries) ?? [], isOver: there.map { PhoneText.isOver($0.state) } ?? false)
         // The card says so, and here it isn't done in that Mac's Settings.
         return signsIn == nil ? all : all.filter { !PhoneText.saysSignedOut($0) }
     }
@@ -82,14 +112,14 @@ struct ChatView: View {
                     // page. What comes at once is little (`PhoneLink.firstEntries`).
                     VStack(alignment: .leading, spacing: 15) {
                         if let chat {
-                            if let shown { all(of: shown, chat) }
+                            if let there { all(of: there, chat) }
                             else if link.gone.contains(chat) { NoticeView(text: link.archived.contains { $0.id == project } ? link.goneText(of: project) : "This chat isn\u{2019}t on \(link.name) any more.") }
                             // (Not for one that starts with a message here: that Mac has nothing of it yet.)
                             else if link.trouble == nil, link.start(of: chat) == nil { LoopMark(side: 34).frame(maxWidth: .infinity).padding(.top, 60) }
                         } else if outgoing.isEmpty {
                             Text("What should it do?").font(.headline2).fontDesign(.serif).soft().frame(maxWidth: .infinity).padding(.top, 70)
                         }
-                        if entries.isEmpty, let chat { from(chat) }
+                        if there == nil, let chat, let earlier = link.earlier(of: chat) { PickUpLine(before: earlier.agentName, now: agentName(of: chat)) }
                         ForEach(outgoing) { OutgoingView(link: link, message: $0) }
                         if let signsIn { SignInCard(link: link, agent: signsIn, chat: chat).id("sign in \(signsIn)").transition(.opacity) }
                         if let line = UpdateLine(link) { line.transition(.opacity) }
@@ -183,29 +213,29 @@ struct ChatView: View {
                 .onChange(of: outgoing.map(\.id)) { old, new in
                     if let last = new.last, !old.contains(last) { withAnimation { page.scrollTo(Self.all, anchor: .bottom) } }
                 }
+                // Another agent picked it up here: iOS may keep the place from before the new line and message.
+                .onChange(of: chat) {
+                    guard let chat, app.picksUp == chat else { return }
+                    Task {
+                        rises += 1
+                        try? await Task.sleep(for: .milliseconds(400))
+                        if seen.gap > 1, !seen.isUnderFinger { rises += 1 }
+                    }
+                }
             }
             // A new one once its messages are there: the one that showed the wait ends up below them, on an empty page. (A chat that was asleep comes
             // without them first, and stayed at its top.)
             .id(entries.isEmpty)
-            .opacity(next == nil ? 1 : 0)
-            // As the next page begins, until it takes this one's place.
-            if let next {
-                VStack(alignment: .leading, spacing: 15) {
-                    from(next)
-                    ForEach(link.outgoing(project: project, chat: next)) { OutgoingView(link: link, message: $0) }
-                }
-                .modifier(OnThePage())
-                .frame(maxHeight: .infinity, alignment: .top)
-                .transition(.opacity)
-            }
         }
-        .animation(.fade, value: next)
+        .animation(.fade, value: app.wentOn)
+        .watching(shown?.entries.isEmpty == false ? nil : chat.flatMap { link.earlier(of: $0)?.chat }, on: link)
+        .onChange(of: before?.entries, initial: true) { kept = before.flatMap { before in chat.map { ($0, before) } } }
         .scrollDismissesKeyboard(.interactively)
         .overlay { SetupVeil(isDark: setup != nil, isOn: setup != nil) { Keyboard.putAway(); setup = nil } }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             Group {
                 if let closed = shown?.state.closed { InkBar { Text(closed).font(.subheadline).soft().padding(.horizontal, 16).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading) }.standsAtBottom() }
-                else { WriteBox(link: link, box: box, chat: chat, placeholder: placeholder, setup: $setup, draft: Binding { link.draft(project: project, chat: chat) } set: { link.setDraft($0, project: project, chat: chat) }) { send($0) } }
+                else { WriteBox(link: link, box: box, chat: chat, before: before?.state, placeholder: placeholder, setup: $setup, draft: Binding { link.draft(project: project, chat: chat) } set: { link.setDraft($0, project: project, chat: chat) }) { send($0) } }
             }
             .overlay(alignment: .top) { if setup == nil { jump.transition(.opacity) } }
         }
@@ -232,11 +262,18 @@ struct ChatView: View {
         seen.scroll?.contentOffset.y += new.height - old.height
     }
 
-    /// The chat that goes on from this one and is about to be here.
-    private var next: UUID? { app.goingOn.flatMap { $0.chat == chat ? $0.next : nil } }
+    /// `entry`: what the Mac says of it. Nil: that is still to come. `chat`: the one that went on there.
+    private func pickUp(_ entry: RemoteEntry?, in chat: UUID, of there: RemoteChat) -> some View {
+        PickUpLine(before: entry.flatMap(PhoneText.agentBefore) ?? there.state.agentName,
+                   now: entry.map { PhoneText.agentAfter($0, in: there.entries, now: there.state.agentName) } ?? agentName(of: chat),
+                   told: entry.flatMap(PhoneText.pickUp)?.rows() ?? [],
+                   earlier: entry == nil ? nil : there.state.earlier.map { .chat(mac: link.id, project: RemoteWire.noProject, $0) }, isNew: app.picksUp == chat)
+    }
 
-    @ViewBuilder private func from(_ chat: UUID) -> some View {
-        if let earlier = link.earlier(of: chat) { FromEarlier(agent: earlier.agentName, text: "", link: link, chat: chat) }
+    /// Of a chat its Mac hasn't got yet.
+    private func agentName(of chat: UUID) -> String? {
+        let kind = link.start(of: chat)?.agent
+        return link.agents?.first { $0.kind == kind }?.name ?? kind ?? link.thread(chat)?.agentName
     }
 
     private var jump: some View {
@@ -252,26 +289,31 @@ struct ChatView: View {
             .accessibilityHidden(!isAway)
     }
 
-    @ViewBuilder private func all(of shown: RemoteChat, _ chat: UUID) -> some View {
-        if (shown.hidden ?? 0) > 0 {
-            ZStack { if link.isFetching(chat) { LoopMark() } else { Button("Show Earlier") { link.showMore(chat) }.buttonStyle(.inkSmall).disabled(!link.isOn) } }.frame(maxWidth: .infinity, minHeight: 44)
-        } else if shown.isCut {
+    /// `there`: `chat`, or the one before it.
+    @ViewBuilder private func all(of there: RemoteChat, _ chat: UUID) -> some View {
+        if (there.hidden ?? 0) > 0 {
+            ZStack { if link.isFetching(there.id) { LoopMark() } else { Button("Show Earlier") { link.showMore(there.id) }.buttonStyle(.inkSmall).disabled(!link.isOn) } }.frame(maxWidth: .infinity, minHeight: 44)
+        } else if there.isCut {
             Text("Earlier messages are on \(link.name).").font(.small).soft().frame(maxWidth: .infinity)
         }
-        ForEach(entries) { EntryView(entry: $0, link: link, project: project, chat: chat) }
-        ForEach(link.waiting(in: shown)) { one in
+        ForEach(rows(of: there, chat)) { row in
+            if case .pickUp(let next) = row.id { pickUp(row.entry, in: next, of: there) }
+            else if let entry = row.entry { EntryView(entry: entry, link: link, project: project, chat: there.id) }
+        }
+        ForEach(link.waiting(in: there)) { one in
             VStack(spacing: 15) {
-                Bubble(text: one.text, acts: { app.acts(for: one, in: shown, on: link) }).opacity(0.6)
+                Bubble(text: one.text, acts: { app.acts(for: one, in: there, on: link) }).opacity(0.6)
                 Text("Next in line").font(.small).soft().frame(maxWidth: .infinity, alignment: .trailing)
             }
             .transition(.opacity)
         }
-        if let ask = shown.state.ask {
+        // (The one before has nothing to say any more.)
+        if there.id != chat { EmptyView() } else if let ask = there.state.ask {
             AskCard(title: ask.question?.text ?? PhoneText.step(ask.tool), line: "", asking: Asking(mac: link.id, project: project, chat: chat, place: "ask \(chat)"))
-        } else if let what = PhoneText.waitsAtTheMac(shown.state) {
+        } else if let what = PhoneText.waitsAtTheMac(there.state) {
             NeedNote(title: "Needs you on \(link.name)", line: what)
-        } else if ["working", "starting", "waiting"].contains(shown.state.status), shown.entries.last?.activity?.isRunning != true {
-            WorkingLine(text: shown.state.line.isEmpty ? "Working" : shown.state.line).font(.subheadline).soft()
+        } else if ["working", "starting", "waiting"].contains(there.state.status), entries.last?.activity?.isRunning != true {
+            WorkingLine(text: there.state.line.isEmpty ? "Working" : there.state.line).font(.subheadline).soft()
         }
     }
 }
@@ -369,6 +411,8 @@ private struct WriteBox: View {
     let box: MessageBox
     /// Nil: as `ChatView.chat`.
     let chat: UUID?
+    /// Of the chat this one goes on from, until its Mac has it.
+    let before: RemoteChatState?
     let placeholder: String
     @Binding var setup: Setup?
     /// Kept by the link: this view comes and goes with the page.
@@ -393,18 +437,20 @@ private struct WriteBox: View {
     private var isEmpty: Bool { draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && app.files(in: box).isEmpty }
 
     var body: some View {
-        let state = chat.flatMap { link.chats[$0]?.state }, next = app.nextAgent(of: chat), after = app.goingOn.flatMap { $0.chat == chat ? link.start(of: $0.next) : nil }, agent = nextKind(next) ?? after?.agent ?? state?.agent ?? chat.flatMap { link.thread($0)?.agent }
+        let state = chat.flatMap { link.chats[$0]?.state }, next = app.nextAgent(of: chat), agent = nextKind(next) ?? state?.agent ?? chat.flatMap { link.thread($0)?.agent }
         // Of a new chat its Mac hasn't got yet: what was picked for it here.
-        let start = state != nil ? nil : chat.flatMap { link.start(of: $0) }, isOwnCopy = state?.isOwnCopy ?? start?.setup?.ownCopy
-        let options = next == nil ? chat.flatMap { link.options(in: $0) } ?? [] : app.options(of: next), folder = (state?.folder ?? start?.folder).map { RemoteFolders.Folder(path: $0, name: ($0 as NSString).lastPathComponent) }
+        let start = state != nil ? nil : chat.flatMap { link.start(of: $0) }, isOwnCopy = state?.isOwnCopy ?? start?.setup?.ownCopy ?? before?.isOwnCopy
+        // The agent that just took over here, until its Mac says how it works: the chips stay as they were.
+        let its = chat.flatMap { link.options(in: $0) }, taking = next == nil && its == nil && chat.map { app.wentOn[$0] != nil && !link.couldGoOn(from: $0) } == true ? agent.map { Addressee.agent(mac: link.id, $0) } : nil
+        let options = next == nil && taking == nil ? its ?? [] : app.options(of: next ?? taking), folder = (state?.folder ?? start?.folder ?? before?.folder).map { RemoteFolders.Folder(path: $0, name: ($0 as NSString).lastPathComponent) }
         let canStop = chat != nil && state.map { PhoneText.canStop($0) } == true, ends: CGFloat = canStop && !isEmpty ? 96 : 52
         // On a phone on its side, over the keyboard, there is room for the files or for how it works.
         let isTight = height == .compact && isOverKeyboard && app.hasFiles(in: box)
         // How it works, once there is something to send, or it was asked for. An agent that was picked for the next message stays in sight.
         // Another agent can take over, or was picked to. That's all there is to pick where its own can't open the chat.
         let mayGoOn = chat.map { link.mayGoOn(from: $0) } == true, couldGoOn = chat.map { link.couldGoOn(from: $0) } == true
-        let hasKeyboard = isOverKeyboard && isMine, hasChips = !isTight && (next != nil || after == nil && (!options.isEmpty || couldGoOn) && ((isMine && keyboard > 0) || !isEmpty || setup == .who))
-        let name = next == nil ? state?.agentName ?? "" : app.name(of: next)
+        let hasKeyboard = isOverKeyboard && isMine, hasChips = !isTight && (next != nil || (!options.isEmpty || couldGoOn || taking != nil) && ((isMine && keyboard > 0) || !isEmpty || setup == .who))
+        let name = next == nil && taking == nil ? state?.agentName ?? "" : app.name(of: next ?? taking)
         // An Aere there that takes no files: only who it is, and how it works.
         let hasAdd = link.takesFiles || !options.isEmpty || next != nil || couldGoOn
         // The card has the room of the keyboard.
@@ -432,7 +478,7 @@ private struct WriteBox: View {
                     if hasChips {
                         SetupChips(name: app.isSignedOut(next) ? "Sign in to \(name)" : name, options: options, setup: asks) { if let agent { AgentMark(kind: agent, side: 19) } }
                             // Room for Stop and Send from the start: they come and go, and the chips keep their place and what they say.
-                            .disabled(!link.isOn).padding(.leading, hasAdd ? 42 : 7).padding(.trailing, chat == nil ? 52 : 96)
+                            .disabled(!link.isOn).allowsHitTesting(taking == nil).padding(.leading, hasAdd ? 42 : 7).padding(.trailing, chat == nil ? 52 : 96)
                             .modifier(ComesLate(waits: isMine || setup == .who)).transition(.leavesAtOnce)
                     }
                 }
@@ -444,14 +490,13 @@ private struct WriteBox: View {
                         if !canStop || !isEmpty {
                             SendButton(isOn: !isEmpty && app.coming[box]?.isEmpty != false && chat.map(link.isTakingBack) != true && (next == nil || mayGoOn), height: hasChips ? 48 : tall) {
                                 if app.runsCommand(in: box, open: { asks.wrappedValue = $0 }) { return }
+                                // (As any other message: the keyboard stays.)
+                                let text = app.spelled(draft, in: box)
                                 if let chat, next != nil {
-                                    // A correction that iOS still has for the last word belongs to it.
-                                    Keyboard.putAway()
-                                    let text = app.spelled(draft, in: box)
                                     draft = ""
                                     app.goOn(from: chat, with: text)
                                 } else {
-                                    send(app.spelled(draft, in: box))
+                                    send(text)
                                     draft = ""
                                 }
                             }
@@ -484,7 +529,11 @@ private struct WriteBox: View {
         .onChange(of: app.writer) { if setup == .commands, !isMine, app.writer != nil || app.writes != nil { setup = nil } }
         .onDisappear { if isMine { app.writer = nil } }
         // Left in the field, iOS brings the keyboard back with this page, but over the bar: nothing makes room for it then.
-        .onChange(of: app.path) { (isWriting, setup) = (false, nil) }
+        .onChange(of: app.path) {
+            // (Another agent goes on with this one: the page is the same.)
+            if let chat, app.picksUp == chat, app.path.last == .chat(mac: link.id, project: RemoteWire.noProject, chat) { return setup = nil }
+            (isWriting, setup) = (false, nil)
+        }
         // A question opened over this page.
         .onChange(of: app.asking) { if app.asking != nil { (isWriting, setup) = (false, nil) } }
     }

@@ -74,6 +74,8 @@ final class ConnectingMac {
     var refusesProjects: String?
     /// It does what is asked, and the line drops before it can say so.
     var dropsBeforeAnswering = false
+    /// It is slow to say that it is there.
+    var isSlow = false
 
     /// What the app asked of it once it was let in.
     private(set) var requests: [RemoteRequest] = []
@@ -171,7 +173,8 @@ final class ConnectingMac {
         answer = .knows
         hostLine.peer = "the app"
         hostLine.answer(RemoteWire.line(RemoteGreeting.welcome(app: "1.0.0-beta.48")))
-        sayProjects()
+        // Anything it says is a sign of life.
+        if !isSlow { sayProjects() }
     }
 
     /// Don't Allow, and every other no.
@@ -193,7 +196,7 @@ final class ConnectingMac {
     private func take(_ request: RemoteRequest) {
         requests.append(request)
         switch request {
-        case .ping: say(.pong)
+        case .ping: if !isSlow { say(.pong) }
         case .forgetMe, .askAgain:
             answer = .asks
             say(.ended(.removed))
@@ -552,12 +555,61 @@ extension AgentPaneE2ETests {
         let mine = await RemoteMac.identity()
         RemoteHost.shared.allow(other.identity.id, name: "Studio", by: try XCTUnwrap(mine))
         page.refresh()
-        XCTAssertEqual(page.foundRows.first?.notes.first?.stringValue, "Opens only one way until now. Connect opens both.")
+        XCTAssertEqual(page.foundRows.first?.notes.first?.stringValue, "Opens only one way. Connect opens both.")
         other.answer = .knows
         try pressConnect(page)
         _ = await waitUntil(timeout: 5) { RemoteMachines.shared.list.count == 1 }
         XCTAssertEqual(RemoteMachines.shared.list.map(\.name), ["Studio"])
         XCTAssertNil(pairingCode)
+    }
+
+    /// Cancel, just then: both know each other as before.
+    func testCancelLeavesAKnownMacAsItWas() async throws {
+        let (_, _, page, other) = try await connectRig()
+        let mine = await RemoteMac.identity()
+        RemoteHost.shared.allow(other.identity.id, name: "Studio", by: try XCTUnwrap(mine))
+        (other.answer, other.isSlow) = (.knows, true)
+        page.refresh()
+        try pressConnect(page)
+        _ = await waitUntil(timeout: 5) { other.has(.ping) }
+        XCTAssertTrue(other.has(.ping), "it is being reached")
+        RemotePairing.shared.cancel()
+        _ = await waitUntil(timeout: 1) { other.has(.forgetMe) }
+        XCTAssertFalse(other.has(.forgetMe))
+        XCTAssertEqual(RemotePairing.shared.state, .idle)
+        XCTAssertEqual(RemoteHost.shared.devices.map(\.id), [other.identity.id])
+        other.isSlow = false
+        try pressConnect(page)
+        _ = await waitUntil(timeout: 5) { RemoteMachines.shared.list.count == 1 }
+        XCTAssertEqual(RemoteMachines.shared.list.map(\.name), ["Studio"], "and it connects without a number")
+    }
+
+    /// What is a phone in the list here stays one, whichever side connects.
+    func testAPhoneInTheListStaysAPhone() async throws {
+        let (_, _, page, other) = try await connectRig()
+        let mine = await RemoteMac.identity()
+        let phone = RemoteAllowedDevice(id: other.identity.id, name: "iPhone", allowedAt: Date(), voucher: try XCTUnwrap(mine).voucher(for: other.identity.id, kind: .phone),
+                                        kind: RemoteDeviceKind.phone.rawValue)
+        RemoteHost.shared.setDevices([phone])
+        for answer in [ConnectingMac.Answer.knows, .asks] {
+            other.answer = answer
+            try pressConnect(page)
+            if case .asks = answer {
+                _ = await waitUntil(timeout: 5) { self.pairingCode != nil }
+                try press(page.pairingView.allowButton)
+                other.letIn()
+            }
+            _ = await waitUntil(timeout: 5) { page.problemRow != nil }
+            XCTAssertEqual(page.problemRow?.notes.first?.stringValue, "It is in the list on this Mac as an iPhone. Remove it from the list, then connect again.")
+            XCTAssertEqual(RemoteHost.shared.devices, [phone])
+            XCTAssertEqual(RemoteMachines.shared.list, [])
+            RemotePairing.shared.dismiss()
+        }
+        XCTAssertFalse(RemoteHost.shared.allow(other.identity.id, name: "Studio", by: try XCTUnwrap(mine)))
+        // It is asked about as what it is.
+        await other.come()
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil }
+        XCTAssertEqual(RemoteHost.shared.asking?.isPhone, true)
     }
 
     /// It lets this Mac in at once, but this one has never seen it: that could be anyone under a known name. Both are asked.
@@ -709,6 +761,75 @@ extension AgentPaneE2ETests {
         await other.come()
         _ = await waitUntil(timeout: 5) { other.refusal != nil }
         XCTAssertEqual(other.refusal, .tryLater)
+    }
+
+    /// Don't Allow counts for one that was allowed before too. No answer changes nothing.
+    func testDontAllowEndsWhatWasAllowedBefore() async throws {
+        let (_, _, page, other) = try await connectRig()
+        let mine = await RemoteMac.identity()
+        RemoteHost.shared.allow(other.identity.id, name: "Studio", by: try XCTUnwrap(mine))
+        await other.come()
+        _ = await waitUntil(timeout: 5) { other.isWelcome }
+        for isAnswered in [false, true] {
+            RemoteHost.answerTimeout = isAnswered ? 300 : 0.5
+            other.ask(.askAgain)
+            _ = await waitUntil(timeout: 5) { other.hasEnded != nil }
+            await other.come()
+            _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil }
+            if isAnswered { try press(page.pairingView.denyButton) }
+            _ = await waitUntil(timeout: 5) { other.refusal != nil }
+            XCTAssertEqual(other.refusal, isAnswered ? .denied : .unanswered)
+            XCTAssertEqual(RemoteHost.shared.devices.map(\.id), isAnswered ? [] : [other.identity.id])
+            guard !isAnswered else { break }
+            await other.come(isPressed: false)
+            _ = await waitUntil(timeout: 5) { other.isWelcome }
+            XCTAssertTrue(other.isWelcome, "as before")
+        }
+    }
+
+    /// This Mac opens it, and it isn't allowed here: its row says so, and one Connect makes it both ways again.
+    func testAMacThatCantOpenThisOneIsShownAsOneWay() async throws {
+        let (_, window, page, other) = try await connectRig()
+        let (machine, link) = try await connected(page, other)
+        XCTAssertFalse(RemoteSettingsView.isOneWay(machine))
+        RemoteHost.shared.remove(other.identity.id)
+        _ = await waitUntil(timeout: 5) { page.foundRows.count == 1 }
+        XCTAssertTrue(link.isOn, "this Mac opens it as before")
+        XCTAssertEqual(page.machineRows.map { $0.notes.first?.stringValue }, ["Connected one way. It can\u{2019}t open this Mac. 1 project"])
+        XCTAssertEqual(page.foundRows.map { $0.notes.first?.stringValue }, ["Opens only one way. Connect opens both."])
+        saveSnapshot(window: window, "connect-one-way-light")
+        var changed = machine
+        changed.direct = nil
+        XCTAssertTrue(RemoteSettingsView.isOneWay(changed), "one that was added by its SSH address too")
+        changed.isLinux = true
+        XCTAssertFalse(RemoteSettingsView.isOneWay(changed), "Linux never opens a Mac")
+
+        _ = try await connected(page, other)
+        _ = await waitUntil(timeout: 5) { page.foundRows.isEmpty }
+        XCTAssertEqual(page.machineRows.map { $0.notes.first?.stringValue }, ["Connected. 1 project"])
+        XCTAssertEqual(page.foundRows.count, 0)
+        XCTAssertEqual(RemoteHost.shared.devices.map(\.id), [other.identity.id])
+    }
+
+    /// Its person pressed Connect, and it ended before the question was up here. By itself it comes in as before; the next press asks.
+    func testAConnectThatEndsEarlyLeavesAKnownMacAsItWas() async throws {
+        let (_, _, _, other) = try await connectRig()
+        let mine = await RemoteMac.identity()
+        RemoteHost.shared.allow(other.identity.id, name: "Studio", by: try XCTUnwrap(mine))
+        await other.come()
+        _ = await waitUntil(timeout: 5) { other.isWelcome }
+        other.ask(.askAgain)
+        _ = await waitUntil(timeout: 5) { other.hasEnded != nil }
+        // On a line of its own, and on the one of the press, which is still open.
+        for isNew in [false, true] {
+            if isNew { await other.come(isPressed: false) } else { other.comeOnTheSameLine() }
+            _ = await waitUntil(timeout: 5) { other.isWelcome || other.refusal != nil }
+            XCTAssertTrue(other.isWelcome, isNew ? "a new line" : "the same line")
+            XCTAssertNil(RemoteHost.shared.asking)
+        }
+        await other.come()
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil }
+        XCTAssertEqual(RemoteHost.shared.asking?.code, other.code)
     }
 
     /// Nobody is at the other Mac, or at this one.

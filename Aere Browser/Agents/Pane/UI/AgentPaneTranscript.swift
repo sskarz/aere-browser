@@ -726,7 +726,9 @@ final class AgentPaneExpansionMemory {
     var openMessages: Set<Int> = []
     /// (Question card) "You answered" cards the person folded.
     var foldedAnswers: Set<Int> = []
-    func clear() { activities = [:]; openSteps = []; openMessages = []; foldedAnswers = [] }
+    /// (2026-12-27) "Codex picks up" lines opened to what it was told.
+    var openPickUps: Set<Int> = []
+    func clear() { activities = [:]; openSteps = []; openMessages = []; foldedAnswers = []; openPickUps = [] }
 }
 
 /// One step of the trail: a dot on the line while it runs (a red ring) or when it failed (red), the verb, the call's title; a click shows its input, output and file changes.
@@ -1555,8 +1557,21 @@ final class AgentPaneTranscriptView: NSScrollView {
         return visible.maxY >= document.frame.height - 24
     }
 
+    /// Another agent has the chat now: what it said so far stays where it is, and the line that says so comes in under it.
+    func goesOn(as chat: ObjectIdentifier) { goesOnAs = chat }
+    private var goesOnAs: ObjectIdentifier?
+
     /// Replaces every row (a different chat, or the same one trimmed / shown again: then opened trails stay open).
     func reload(_ entries: [AgentPaneEntry], chat: ObjectIdentifier? = nil) {
+        let goesOn = chat != nil && chat == goesOnAs && chat != shownChat
+        goesOnAs = nil
+        // (Going back takes the line away: that fades.)
+        if goesOn, !rows.isEmpty, entries.count > rows.count, let last = entries.indices.last(where: { AgentPickUpRow.isPickUp(entries[$0]) }),
+           last >= rows.count {
+            shownChat = chat
+            reload(Array(entries[..<last]), chat: chat)
+            return apply(entries, changed: IndexSet(integersIn: last..<entries.count))
+        }
         let leaving = chat == shownChat ? nil : chatLeaving()
         defer { if let leaving { fade(leaving) } }
         if chat != shownChat { expansion.clear() }
@@ -1580,10 +1595,9 @@ final class AgentPaneTranscriptView: NSScrollView {
         // opened tool step above had scrolled the bottom out of view.
         let sentNow = changed.contains { index in
             guard index >= rows.count, index < entries.count, case .user = entries[index].kind else { return false }
-            // (Nobody sent Aere's note, and another agent's message isn't shown: they don't move the view.)
+            // (Nobody sent Aere's note or another agent's message: they don't move the view.)
             // (Review) Nor does a forward: the person didn't send it from here.
-            return entries[index].from != AgentPaneChat.aereNoteSource && entries[index].from != AgentPaneChat.forwardedSource
-                && !hides(entries[index])
+            return !isNote(entries[index]) && entries[index].from != AgentPaneChat.forwardedSource && !hides(entries[index])
         }
         // (Review) "Started by …" only for the chat's real first message: none once earlier ones were trimmed away.
         let firstMessage = entries.firstIndex { if case .user = $0.kind { true } else { false } }.flatMap { first in
@@ -1600,7 +1614,7 @@ final class AgentPaneTranscriptView: NSScrollView {
         let width = rowWidth
         for index in changed.sorted() where index < entries.count {
             let entry = entries[index]
-            if index >= rows.count || ProjectNoteLine.isNote(entry) { notesChanged = true }
+            if index >= rows.count || isNote(entry) { notesChanged = true }
             if case .activity = entry.kind { stepsChanged = true }
             if index < rows.count, sameRow(rows[index].entry, entry) {
                 rows[index].update(entry)
@@ -1621,17 +1635,24 @@ final class AgentPaneTranscriptView: NSScrollView {
             heights[index] = rows[index].height(forWidth: width)
             measuredRows += 1
         }
+        let pickUps = AgentPickUpRow.agents(in: entries, now: agentName)
+        for (index, agents) in pickUps where index < rows.count { (rows[index] as? AgentPickUpRow)?.agents = agents }
         let arrived = notesChanged ? layOutNotes(entries, width: width, from: known) : []
         if notesChanged || stepsChanged || order.count != rows.count { joinSteps() }
         place()
         if follow { scrollToBottom() }
-        if !isReloading { for (threads, row) in arrived { onNotes?(threads, row) } }
+        guard !isReloading else { return }
+        for (threads, row) in arrived { onNotes?(threads, row) }
+        for case let row as AgentPickUpRow in rows.dropFirst(known) where !row.entry.isReplayed {
+            row.layoutSubtreeIfNeeded()
+            row.reveal()
+        }
     }
 
     /// Gives each note row its line (or none, when a line above has it), and the threads of the entries from `known` on.
     private func layOutNotes(_ entries: [AgentPaneEntry], width: CGFloat, from known: Int) -> [([ProjectNoteLine.Thread], ProjectNoteLineRow)] {
         guard rows.contains(where: { $0 is ProjectNoteLineRow }) else { return [] }
-        let lines = ProjectNoteLine.lines(entries)
+        let lines = ProjectNoteLine.lines(entries) { [project = linkContext?.projectID] in project.map(AgentPaneThreadRefs.threads) ?? [:] }
         var arrived: [([ProjectNoteLine.Thread], ProjectNoteLineRow)] = []
         for (index, row) in rows.enumerated() {
             guard let row = row as? ProjectNoteLineRow else { continue }
@@ -1691,7 +1712,7 @@ final class AgentPaneTranscriptView: NSScrollView {
     private static func kind(of row: AgentPaneRowView) -> AgentPaneStyle.Part {
         switch row {
         case let user as AgentPaneUserRow: user.isFromAgent ? .card : .person
-        case is ProjectNoteLineRow, is AgentPaneActivityRow: .line
+        case is ProjectNoteLineRow, is AgentPaneActivityRow, is AgentPickUpRow: .line
         case is AgentPaneAgentRow: .answer
         case let notice as AgentPaneNoticeRow: notice.isSavedSteps ? .line : .small
         case is AwaySummaryRow, is AgentPaneRelayRow: .divider
@@ -1707,12 +1728,17 @@ final class AgentPaneTranscriptView: NSScrollView {
     }
 
     private func sameRow(_ a: AgentPaneEntry, _ b: AgentPaneEntry) -> Bool {
-        Self.sameKind(a.kind, b.kind) && ProjectNoteLine.isNote(a) == ProjectNoteLine.isNote(b) && hides(a) == hides(b)
+        Self.sameKind(a.kind, b.kind) && isNote(a) == isNote(b) && hides(a) == hides(b)
+            && AgentPickUpRow.isPickUp(a) == AgentPickUpRow.isPickUp(b)
     }
 
+    /// The agent of the shown chat, as its line says it when it picked the chat up ("Codex picks up"). Set before `reload` / `apply`.
+    var agentName: String?
+
     /// (2026-12-17, review) Whether messages between agents are left out: in threads and plain chats, not in the
-    /// coordinator's chat (a thread's question there stays a labelled bubble). Set before `reload` / `apply`.
+    /// coordinator's chat (a thread's question there is a note's line). Set before `reload` / `apply`.
     var hidesRelays = true
+    private func isNote(_ entry: AgentPaneEntry) -> Bool { ProjectNoteLine.isNote(entry, inCoordinator: !hidesRelays) }
     /// (Codex's questions) What a question card says already is left out everywhere.
     private func hides(_ entry: AgentPaneEntry) -> Bool {
         AgentPaneChat.isShownByCard(entry) || hidesRelays && AgentPaneChat.isHiddenRelay(entry)
@@ -1734,7 +1760,8 @@ final class AgentPaneTranscriptView: NSScrollView {
     private func makeRow(_ entry: AgentPaneEntry) -> AgentPaneRowView {
         let row: AgentPaneRowView
         switch entry.kind {
-        case _ where ProjectNoteLine.isNote(entry):
+        case _ where AgentPickUpRow.isPickUp(entry): row = AgentPickUpRow(entry: entry)
+        case _ where isNote(entry):
             let note = ProjectNoteLineRow(entry: entry)
             note.onOpen = { [weak self] card in self?.onCardAction?(card, "open") }
             row = note
@@ -1773,6 +1800,7 @@ final class AgentPaneTranscriptView: NSScrollView {
         }
         (row as? AgentPaneActivityRow)?.memory = expansion
         (row as? AgentPaneUserRow)?.memory = expansion
+        (row as? AgentPickUpRow)?.memory = expansion
         (row as? AgentPaneAnswersRow)?.memory = expansion
         if let agent = row as? AgentPaneAgentRow {
             agent.onOpenLink = { [weak self] url in self?.onOpenLink?(url) }
@@ -1967,6 +1995,9 @@ final class AgentPaneTranscriptView: NSScrollView {
 
     /// (2026-12-16) The note lines on show (tests).
     var noteRows: [ProjectNoteLineRow] { rows.compactMap { $0 as? ProjectNoteLineRow }.filter { $0.line != nil } }
+
+    /// The lines where another agent picked the chat up (tests).
+    var pickUpRows: [AgentPickUpRow] { rows.compactMap { $0 as? AgentPickUpRow } }
 
     /// (PR 4) The card rows (tests).
     var cardRows: [AgentPaneCardRow] { rows.compactMap { $0 as? AgentPaneCardRow } }

@@ -143,7 +143,7 @@ enum AgentChatRemoval {
         // (One that couldn't be reopened has no session, only the one it was to reopen.)
         if let id = chat.listedSessionID {
             AgentPaneClosedChats.add(id)
-            if let saved = AgentPaneRecentChats.load().first(where: { $0.sessionID == id && $0.kind == chat.choice.kind }) {
+            if let saved = AgentPaneRecentChats.load().first(where: { $0.sessionID == id && $0.kind == chat.listedKind }) {
                 window?.noteClosedAgentChat(saved)
             }
         }
@@ -161,7 +161,7 @@ enum AgentChatRemoval {
     /// The chats of `kind` that hold `sessionID`: live on it, or still starting on it (reopening it).
     static func chats(holding sessionID: String, kind: AgentPaneAgentKind, in controller: AgentPaneController) -> [AgentPaneChat] {
         controller.chats.filter { chat in
-            chat.choice.kind == kind && chat.phase != .closed
+            chat.listedKind == kind && chat.phase != .closed
                 && chat.listedSessionID == sessionID
         }
     }
@@ -275,7 +275,8 @@ enum AgentChatRemoval {
         entry.timer?.cancel()
         let ids = entry.sessionIDs
         // What it went on from goes with it, but not a chat that was opened from there since (`forget` looks).
-        let earlier = Set(entry.saved?.earlierSessions ?? []).union(entry.aside.flatMap(\.chat.sessionsBefore)).subtracting(ids)
+        let own = ids.map { Session(kind: entry.kind, id: $0) }
+        let earlier = Set(((entry.saved?.sessionsBefore ?? []) + entry.aside.flatMap(\.chat.sessionsBefore)).map { Session(kind: $0.kind, id: $0.id) }).subtracting(own)
         let closing = entry.aside.map(\.chat)
         let folders = Set([entry.saved?.cwd].compactMap { $0 } + closing.compactMap { $0.sessionWorkingFolder ?? $0.resume?.cwd })
         // (2026-12-25) Its folder of its own goes with it, once nothing writes there any more.
@@ -308,7 +309,7 @@ enum AgentChatRemoval {
         // (Review) A project's thread that holds the same session keeps it: only Aere's plain-chat records go.
         let kept = ids.filter { belongsToProject($0, kind: entry.kind) }
         kept.forEach(AgentPaneClosedChats.remove)
-        forget(ids.union(earlier).subtracting(kept).map { Session(kind: entry.kind, id: $0) }, profileID: entry.profileID, askAgents: askAgent,
+        forget(earlier.union(own).filter { !($0.kind == entry.kind && kept.contains($0.id)) }, profileID: entry.profileID, askAgents: askAgent,
                told: entry.saidItKeeps ? [entry.kind] : [], after: entry.aside.map(\.chat), saved: entry.saved, window: entry.window)
     }
 
@@ -343,7 +344,7 @@ enum AgentChatRemoval {
         }
         // (One that another machine started has the key it got there.)
         let keys = gone.map { ArtifactCards.chatKey($0.kind, sessionID: $0.id) } + chats.filter { chat in
-            chat.projectSpaceID == nil && chat.agentSessionID.map { gone.contains(Session(kind: chat.choice.kind, id: $0)) } ?? false
+            chat.projectSpaceID == nil && chat.listedSessionID.map { gone.contains(Session(kind: chat.listedKind, id: $0)) } ?? false
         }.map(\.projectKey) + [saved].compactMap { $0 }.filter { gone.contains(Session(kind: $0.kind, id: $0.sessionID)) }.map(\.wireKey)
         // The chat that went on from one of them has its key now.
         let others = Set(AgentPaneRecentChats.load().map(\.wireKey))

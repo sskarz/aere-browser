@@ -63,6 +63,12 @@ public enum PhoneText {
     /// What Copy and Share give of a message or an answer.
     public static func shared(_ text: String) -> String { AgentPaneMediaText.shared(text) }
 
+    /// A line of an answer as `AttributedString(markdown:)` reads all of its links.
+    public static func markdown(_ line: String) -> String { AgentPaneMarkdownAddress.spelledOut(line) }
+
+    /// "t3" when that thread of the project sent the message, not the person.
+    public static func thread(sending entry: RemoteEntry) -> String? { AereInlineRefs.threadLabel(from: entry.from) }
+
     /// A link without the name and password that may stand before its site: "https://bank.example@evil.example" looks like the bank's.
     public static func withoutName(_ url: URL) -> URL? {
         guard url.scheme?.lowercased() != "mailto" else { return url }
@@ -101,11 +107,11 @@ public enum PhoneText {
     }
 
     /// A chat's entries for people. Aere tells a coordinator about its threads in a message to the agent: where a card right above already
-    /// says it, nothing is left of that, else one line.
-    public static func shown(_ entries: [RemoteEntry]) -> [RemoteEntry] {
+    /// says it, nothing is left of that, else one line. `isOver`: no turn runs (`isOver(_:)`).
+    public static func shown(_ entries: [RemoteEntry], isOver: Bool = false) -> [RemoteEntry] {
         /// The threads whose cards came since somebody last said something.
         var said = Set<String>()
-        return entries.compactMap { entry in
+        var shown: [RemoteEntry] = entries.compactMap { entry in
             guard entry.isOnCard != true, entry.from != RemoteEntry.cardAnswers else { return nil }
             if entry.kind == "user", entry.from == RemoteEntry.threadUpdates {
                 var names: [String] = []
@@ -123,13 +129,37 @@ public enum PhoneText {
             else if entry.kind != "activity", entry.kind != "card" { said = [] }
             return entry
         }
+        // Steps with something below them are over, unless one of them still runs. (An older Aere on the Mac says they run until the turn ends.)
+        for index in shown.indices where shown[index].activity?.isRunning == true && (isOver || index < shown.count - 1 && shown[index].activity.flatMap(runs) == nil) {
+            shown[index].activity?.isRunning = false
+        }
+        return shown
     }
 
-    /// What Aere told an agent that took over from another: the agent before, "Claude Code". Nil: it is something else.
+    /// No turn runs in the chat.
+    public static func isOver(_ state: RemoteChatState) -> Bool { state.turnSeconds == nil && ["ready", "resting", "failed"].contains(state.status) }
+
+    /// The step that runs.
+    private static func runs(_ activity: RemoteActivity) -> RemoteTool? { activity.tools.last { $0.status == "inProgress" || $0.status == "pending" } }
+
+    /// What Aere told an agent that took over from another. Nil: it is something else, or has a message in it too.
+    public static func pickUp(_ entry: RemoteEntry) -> AgentPickUp? {
+        // (Only from Aere itself: a message of another agent's can begin with the same words.)
+        guard entry.kind == "user", let from = entry.from, from.hasPrefix("your chat with ") || from.hasSuffix(" (hand-off)") || from.hasPrefix("Aere · "), let note = AgentPickUp(note: entry.text) else { return nil }
+        return AgentPickUp.end(in: entry.text).map { entry.text[$0...].allSatisfy(\.isWhitespace) } ?? true ? note : nil
+    }
+
+    /// The agent before, "Claude Code", where another one took over. Nil: `entry` is something else.
     public static func agentBefore(_ entry: RemoteEntry) -> String? {
+        if let before = pickUp(entry)?.agent { return before }
         let start = "your chat with "
         guard entry.kind == "user", let from = entry.from, from.hasPrefix(start), from.count > start.count else { return nil }
         return String(from.dropFirst(start.count))
+    }
+
+    /// The agent that took over there: a chat can go from one to the next more than once. `now`: the chat's own.
+    public static func agentAfter(_ entry: RemoteEntry, in entries: [RemoteEntry], now: String?) -> String? {
+        entries.drop { $0.id != entry.id }.dropFirst().lazy.compactMap(agentBefore).first ?? now
     }
 
     /// What the person has to do at the Mac, where nothing here can answer it: its browser waits for a site, or a folder brings tools
@@ -163,7 +193,7 @@ public enum PhoneText {
     /// "4 steps", "Thought for 12 s, 4 steps": an activity that is over, when the Mac sent no words for it.
     public static func activity(_ entry: RemoteEntry) -> String {
         guard let activity = entry.activity else { return entry.text }
-        if activity.isRunning { return activity.tools.last { $0.status == "inProgress" || $0.status == "pending" }.map(step) ?? "Thinking" }
+        if activity.isRunning { return runs(activity).map(step) ?? "Thinking" }
         if !entry.text.isEmpty { return entry.text }
         let count = activity.tools.count + max(0, activity.dropped)
         return count == 0 ? "Thought about it" : count == 1 ? "1 step" : "\(count) steps"
@@ -176,7 +206,7 @@ extension RemoteTool {
 }
 
 extension RemoteNames {
-    static func oneLine(_ text: String, limit: Int = 200) -> String {
+    public static func oneLine(_ text: String, limit: Int = 200) -> String {
         let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         return line.count > limit ? String(line.prefix(limit)) + "\u{2026}" : line
     }

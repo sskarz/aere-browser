@@ -213,12 +213,19 @@ enum RemoteHostProjects {
             }
             return nil
         }
-        var place = AgentChatWorkplace.none
         if let source {
             guard !source.isBusy, source.pendingPermission == nil else { return "\(source.choice.displayName) is still at work in that chat. Stop it first, or wait until it is done." }
-            place = await AgentPaneController.placeToGoOn(from: source)
-            guard source.phase != .closed else { return RemoteHostActions.gone }
-        } else if let folder, !folder.isEmpty {
+            // As picked in the chat's own agent menu here, under the key it has on the phone.
+            guard let next = await pane.handOver(source, to: choice, key: key) else { return RemoteHostActions.couldNotStart }
+            guard next.takeFromAfar(message) else {
+                await pane.goBack(from: next)
+                return RemoteHostActions.cantTake
+            }
+            RemoteHostOptions.setUp(next, with: picks, from: offered)
+            return nil
+        }
+        var place = AgentChatWorkplace.none
+        if let folder, !folder.isEmpty {
             let path = RemoteFolderLook.whole(folder, home: home), url = URL(fileURLWithPath: path, isDirectory: true)
             guard await offMain({ AgentWorkplaceMemory.isFolder(path) }) else { return "There is no folder \(RemoteFolderLook.short(path, home: home)) there." }
             place = await ProjectSpaces.workplace(for: url, ownCopy: setup?.ownCopy ?? (AgentWorkplaceMemory.mode == .ownCopy))
@@ -226,15 +233,13 @@ enum RemoteHostProjects {
             let home = home, recent = recentFolders()
             if await offMain({ !isPhone || RemoteFolderLook.isOffered(path, home: home, recent: recent) }) { AgentWorkplaceMemory.noteRecent(url) }
         }
-        guard let chat = pane.startChat(choice, workplace: place, shows: false, profileID: source?.profileID) else { return RemoteHostActions.couldNotStart }
+        guard let chat = pane.startChat(choice, workplace: place, shows: false) else { return RemoteHostActions.couldNotStart }
         // Nothing went out under its first key yet: it starts with the next turn of the main loop.
         chat.keepGivenKey(key)
-        if let source { chat.openingNote = (BrowserWindowController.handOffNote(for: source, messageFollows: true), EarlierChats.switchSource + source.choice.displayName) }
         guard chat.takeFromAfar(message) else {
             pane.closeChat(chat, ask: false, reselect: false)
             return RemoteHostActions.cantTake
         }
-        if let source { EarlierChats.carry(from: source, to: chat) }
         // As picked in the box before the agent said what it has: only what it offered last time.
         RemoteHostOptions.setUp(chat, with: picks, from: offered)
         ProjectSpaces.changed()
@@ -264,7 +269,9 @@ enum RemoteHostProjects {
     }
 
     private static func isFirst(_ message: AgentPaneAfar, of chat: AgentPaneChat) -> Bool {
-        let said = chat.entries.lazy.compactMap { if case .user(let text, _) = $0.kind, $0.from == nil { AgentPaneAfar(text, files: $0.attachments) } else { nil } }.first
+        // (One that took over from another agent shows what was said with that one too.)
+        let start = chat.entries.lastIndex { EarlierChats.isNote(from: $0.from) } ?? chat.entries.startIndex
+        let said = chat.entries[start...].lazy.compactMap { if case .user(let text, _) = $0.kind, $0.from == nil { AgentPaneAfar(text, files: $0.attachments) } else { nil } }.first
         // (Its files keep the ids they had on the phone: with another photo it is another one, whatever it says.)
         return (said ?? chat.personQueue.items.first.map { AgentPaneAfar($0.text, files: $0.files) }).map { $0.text == message.text && $0.files.map(\.id) == message.files.map(\.id) } ?? !chat.hasFailed
     }

@@ -1382,6 +1382,10 @@ extension AgentPaneE2ETests {
         private(set) var events: [RemoteEvent] = []
         private(set) var code: String?
         private(set) var isIn = false
+        private(set) var refusal: RemoteRefusal?
+        /// It goes away before it proves its key.
+        var leavesAtTheNumber = false
+        private(set) var numbersSeen = 0
         private var handshake: RemoteDeviceHandshake?
         private var connection: RemoteHostConnection?
 
@@ -1389,6 +1393,7 @@ extension AgentPaneE2ETests {
             connection?.closed()
             isIn = false
             code = nil
+            refusal = nil
             events = []
             handshake = RemoteDeviceHandshake(identity: identity, name: "Sam\u{2019}s iPhone", kind: kind, knownHost: nil)
             connection = RemoteHost.shared.open(caller: nil, send: { [weak self] line in
@@ -1399,9 +1404,12 @@ extension AgentPaneE2ETests {
         private func hear(_ line: Data) {
             if isIn { return RemoteWire.read(RemoteNumbered.self, from: line)?.event.map { events.append($0) } ?? () }
             switch RemoteWire.read(RemoteGreeting.self, from: line).flatMap({ handshake?.receive($0) }) {
-            case .send(let greeting): connection?.receive(RemoteWire.line(greeting))
+            case .send(let greeting):
+                numbersSeen += 1
+                leavesAtTheNumber ? connection?.closed() : connection?.receive(RemoteWire.line(greeting))
             case .showCode(let code): self.code = code
             case .welcome: isIn = true
+            case .refused(let why): refusal = why
             default: break
             }
         }
@@ -1483,6 +1491,104 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { phone.answer(to: "after") != nil }
         XCTAssertFalse(RemoteHost.shared.connections.contains { $0.offersBrowser })
         XCTAssertEqual(RemoteHostBrowsers.shared.macs, [])
+    }
+
+    /// Only so many new devices may begin within a while. One that is allowed isn't counted, and an Allow clears the count.
+    func testNewDevicesMayBeginOnlySoOften() async throws {
+        _ = try await machinesRig()
+        let known = try await allowedPhone(), new = Phone(), another = Phone()
+        func begin(_ times: Int) async {
+            new.leavesAtTheNumber = true
+            for _ in 0..<times {
+                let seen = new.numbersSeen
+                new.connect(as: .mac)
+                _ = await waitUntil(timeout: 5) { new.numbersSeen > seen }
+                XCTAssertEqual(new.numbersSeen, seen + 1)
+                XCTAssertNil(RemoteHost.shared.asking)
+            }
+            new.leavesAtTheNumber = false
+        }
+        await begin(RemoteHost.maxTries - 1)
+        another.connect(as: .mac)
+        _ = await waitUntil(timeout: 5) { another.code != nil }
+        XCTAssertNil(RemoteHost.shared.answer(allow: true, code: try XCTUnwrap(another.code)))
+        await begin(RemoteHost.maxTries)
+        let last = Phone()
+        for device in [new, last] {
+            device.connect(as: .mac)
+            _ = await waitUntil(timeout: 5) { device.refusal != nil }
+            XCTAssertEqual(device.refusal, .tryLater)
+            XCTAssertNil(RemoteHost.shared.asking)
+        }
+        XCTAssertEqual(last.numbersSeen, 0)
+        for _ in 0...RemoteHost.maxTries {
+            known.connect()
+            _ = await waitUntil(timeout: 5) { known.isIn }
+            XCTAssertTrue(known.isIn, "it comes and goes as before")
+        }
+        // One that comes directly has tries of its own.
+        let studio = ConnectingMac()
+        await studio.come(isOwn: true)
+        _ = await waitUntil(timeout: 5) { studio.code != nil }
+        XCTAssertNotNil(studio.code)
+    }
+
+    /// Devices try again by themselves. Those that come while another one is asked about don't keep the next one out.
+    func testDevicesThatComeWhileOneIsAskedAboutDontCount() async throws {
+        _ = try await machinesRig()
+        let asking = Phone(), other = Phone(), next = Phone()
+        asking.connect()
+        _ = await waitUntil(timeout: 5) { asking.code != nil }
+        for _ in 0..<(RemoteHost.maxTries + 2) {
+            other.connect(as: .mac)
+            _ = await waitUntil(timeout: 5) { other.refusal != nil }
+            XCTAssertEqual(other.refusal, .tryLater)
+        }
+        asking.leave()
+        XCTAssertNil(RemoteHost.shared.asking)
+        next.connect()
+        _ = await waitUntil(timeout: 5) { next.code != nil }
+        XCTAssertNotNil(next.code)
+    }
+
+    /// Nobody answers a question about a device that is in the list: it stays there. Don't Allow takes it off.
+    func testOnlyAnAnswerTakesADeviceOffTheList() async throws {
+        _ = try await machinesRig()
+        let phone = Phone()
+        (RemoteHost.answerTimeout, RemoteHost.coolDown) = (0.5, 0)
+        // Without this Mac's word it is asked about.
+        RemoteHost.shared.setDevices([RemoteAllowedDevice(id: phone.identity.id, name: "iPhone", allowedAt: Date(), kind: RemoteDeviceKind.phone.rawValue)])
+        phone.connect()
+        _ = await waitUntil(timeout: 5) { phone.refusal != nil }
+        XCTAssertEqual(phone.refusal, .denied)
+        XCTAssertEqual(RemoteHost.shared.devices.map(\.id), [phone.identity.id])
+        RemoteHost.answerTimeout = 300
+        phone.connect()
+        _ = await waitUntil(timeout: 5) { phone.code != nil }
+        RemoteHost.shared.answer(allow: false, code: try XCTUnwrap(phone.code))
+        XCTAssertEqual(RemoteHost.shared.devices, [])
+    }
+
+    /// A Mac that came here is connected from here meanwhile: its question goes, so that nobody takes the connection away with it.
+    func testAMacThatIsConnectedFromHereIsNotAskedAboutAnyMore() async throws {
+        _ = try await machinesRig()
+        addTeardownBlock { MainActor.assumeIsolated {
+            KeepWorking.shared.set(false)
+            RemoteAwake.shared.set(false)
+            AereSettings.shared.defaults.removeObject(forKey: RemoteReach.chosenKey)
+        } }
+        let mac = Phone(), mine = await RemoteMac.identity()
+        mac.connect(as: .mac)
+        _ = await waitUntil(timeout: 5) { mac.code != nil }
+        let code = try XCTUnwrap(mac.code)
+        XCTAssertTrue(RemoteHost.shared.allow(mac.identity.id, name: "Studio", by: try XCTUnwrap(mine)))
+        XCTAssertNil(RemoteHost.shared.asking)
+        XCTAssertNotNil(RemoteHost.shared.answer(allow: false, code: code), "nobody is asked about")
+        _ = await waitUntil(timeout: 5) { mac.refusal != nil }
+        XCTAssertEqual(mac.refusal, .tryLater)
+        mac.connect(as: .mac)
+        _ = await waitUntil(timeout: 5) { mac.isIn }
+        XCTAssertTrue(mac.isIn)
     }
 
     /// A phone that was let in.
@@ -1701,15 +1807,18 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(phone.answer(to: "n2"), .some(nil))
         let state = try XCTUnwrap(now(second)?.state), entries = now(second)?.entries ?? []
         XCTAssertEqual(state.agent, "codex")
-        XCTAssertEqual(state.earlier, first, "the way back")
+        XCTAssertNil(state.earlier, "all of it is here")
         let said = entries.filter { $0.kind == "user" }
-        XCTAssertEqual(said.count, 2, "\(said.map(\.text))")
-        XCTAssertEqual(said.first?.from, "your chat with Claude Code")
-        XCTAssertTrue(said.first?.text.contains("Water the ferns") == true, "the note says what was asked")
-        XCTAssertNil(said.last?.from)
-        XCTAssertEqual(said.last?.text, "And the moss?")
-        XCTAssertEqual(entries.filter { $0.kind == "agent" }.count, 1, "one turn, not one for the note and one for the message")
-        XCTAssertNotNil(live(first), "the earlier chat stays")
+        guard said.count == 3 else { return XCTFail("\(said.map(\.text))") }
+        XCTAssertEqual(said[0].text, "Water the ferns", "what was said before stands above")
+        XCTAssertEqual(said[1].from, "your chat with Claude Code")
+        XCTAssertEqual(AgentPickUp(note: said[1].text)?.asked, "Water the ferns", "the phone draws its line from it")
+        XCTAssertNil(said[2].from)
+        XCTAssertEqual(said[2].text, "And the moss?")
+        XCTAssertEqual(entries.filter { $0.kind == "agent" }.count, 2, "one turn, not one for the note and one for the message")
+        XCTAssertNil(live(first), "one chat, not two")
+        _ = await waitUntil(timeout: 5) { phone.projects.last?.chats?.contains { $0.id == first } == false }
+        XCTAssertEqual(phone.projects.last?.chats?.filter { [first, second].contains($0.id) }.map(\.id), [second])
         XCTAssertTrue(EarlierChats.has(second))
 
         // Not one that is there no more, nor a project's.
@@ -1732,6 +1841,8 @@ extension AgentPaneE2ETests {
         }
         let (rig, controller, _, _, _, _) = try await machinesRig(hasCodex: true)
         rig.launcher.historyByKind[.claude] = [AgentChatSessionSummary(id: "old-trip", title: "", cwd: nil, updatedAt: nil)]
+        // (Codex reopens its chats, as the real one does: only then the list has a row of it.)
+        rig.launcher.historyByKind[.codex] = []
         rig.launcher.replay["old-trip"] = [("Two days in Porto", "Start in Ribeira.")]
         var trip = AgentPaneLastChat(kind: .claude, sessionID: "old-trip", cwd: nil, title: "A weekend in Porto")
         trip.profileID = controller.currentSpace.profileID
@@ -1742,8 +1853,11 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 12) { phone.answer(to: "n1") != nil }
         XCTAssertEqual(phone.answer(to: "n1"), .some(nil))
         let chat = try XCTUnwrap(ProjectSpaces.allChats.first { $0.projectKey == new })
-        _ = await waitUntil(timeout: 8) { chat.entries.count >= 2 }
-        let note = try XCTUnwrap(chat.entries.first.flatMap { entry -> String? in if case .user(let text, _) = entry.kind { text } else { nil } })
+        _ = await waitUntil(timeout: 8) { !chat.isTakingOver && !chat.isBusy }
+        let note = try XCTUnwrap(chat.entries.first { EarlierChats.isNote(from: $0.from) }.flatMap { entry -> String? in if case .user(let text, _) = entry.kind { text } else { nil } })
+        let rows = AgentPaneRecentChats.load().filter { [trip.wireKey, new].contains($0.wireKey) }
+        XCTAssertEqual(rows.map(\.kind), [.codex], "one row in the list")
+        XCTAssertEqual(rows.first?.wireKey, new)
         XCTAssertTrue(note.contains("Two days in Porto"), note)
         XCTAssertTrue(EarlierChats.has(new))
     }
@@ -1808,11 +1922,14 @@ extension AgentPaneE2ETests {
         phone.ask(.newChat(id: "n1", chat: new, folder: nil, agent: "codex", text: "And with rain?", setup: RemoteChatSetup(goesOnFrom: trip.wireKey)))
         _ = await waitUntil(timeout: 12) { phone.answer(to: "n1") != nil }
         XCTAssertEqual(phone.answer(to: "n1"), .some(nil))
-        _ = await waitUntil(timeout: 8) { (live(new)?.entries.count ?? 0) >= 2 }
-        let note = live(new)?.entries.first.flatMap { entry -> String? in if case .user(let text, _) = entry.kind { text } else { nil } } ?? ""
+        _ = await waitUntil(timeout: 8) { live(new).map { !$0.isTakingOver && !$0.isBusy } == true }
+        let note = live(new)?.entries.first { EarlierChats.isNote(from: $0.from) }.flatMap { entry -> String? in if case .user(let text, _) = entry.kind { text } else { nil } } ?? ""
         XCTAssertTrue(note.contains("Two days in Porto"), note)
         XCTAssertTrue(EarlierChats.hasWords(new))
-        XCTAssertNil(live(trip.wireKey), "it sleeps again")
+        XCTAssertNil(live(trip.wireKey))
+        // The river it showed goes on with the chat.
+        XCTAssertTrue(FileManager.default.fileExists(atPath: AgentPaneMediaDesk.folder(of: new).appendingPathComponent("river.png").path))
+        try? FileManager.default.removeItem(at: AgentPaneMediaDesk.folder(of: new))
     }
 
     /// (iPhone, 2026-12-25) The notes chats outside projects share, read and changed from the phone. Never anything beside them.
@@ -2814,6 +2931,35 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(restarts, 1)
         let refused = await RemoteHostActions.perform(.update(id: "8", .now(build: offer.build, stopping: [key], others: [])), device: "mac", isPhone: false)
         XCTAssertEqual(refused, RemotePhoneLimits.onlyOnTheMac)
+    }
+
+    /// Removed, or none is let in any more: what a phone wanted goes with it.
+    func testAnUpdateDoesntWaitForAPhoneThatIsGone() async throws {
+        _ = try await machinesRig()
+        let center = AereUpdateCenter.shared, updates = RemoteHostUpdates.shared, offer = AereUpdateCenter.Offer.preview
+        center.resetForTests()
+        updates.speaksInTests = true
+        updates.agents.newest = { _ in nil }
+        addTeardownBlock { @MainActor in
+            center.resetForTests()
+            [AereUpdateCenter.namesKey, QuietUpdate.lastKey].forEach { AereSettings.shared.defaults.removeObject(forKey: $0) }
+        }
+        center.showReadyOnQuit(offer) {}
+        func waits(_ id: String) async throws {
+            let phone = try await allowedPhone()
+            phone.ask(.update(id: id, .whenDone(build: offer.build)))
+            _ = await waitUntil(timeout: 10) { phone.answer(to: id) != nil }
+            XCTAssertEqual(phone.answer(to: id), .some(nil))
+            XCTAssertEqual(updates.now()?.waits, true)
+        }
+        try await waits("1")
+        let device = try XCTUnwrap(RemoteHost.shared.devices.first { $0.isPhone }?.id)
+        RemoteHost.shared.remove(device)
+        XCTAssertNil(updates.now()?.waits)
+        try await waits("2")
+        RemoteHost.shared.setSharing(false)
+        XCTAssertNil(updates.now()?.waits)
+        XCTAssertEqual(center.newer, offer, "it is still offered here")
     }
 
     nonisolated private final class MediaAskLog: @unchecked Sendable {

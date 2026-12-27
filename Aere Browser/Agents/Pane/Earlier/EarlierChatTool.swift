@@ -36,7 +36,7 @@ enum EarlierChatTool {
         + "tool (load it first if it is deferred): look things up there before you ask the person again."
 
     /// What the first message of a chat that carries on says of the tool.
-    static let pointer = "This is only a summary: Aere's \(name) tool has the whole earlier chat, word for word."
+    static let pointer = AgentPickUp.summary + "Aere's \(name) tool has the whole earlier chat, word for word."
 
     /// The same for a chat that couldn't be read, when it had itself gone on from another.
     static let pointerPastUnread = "Aere's \(name) tool has the chat before that one."

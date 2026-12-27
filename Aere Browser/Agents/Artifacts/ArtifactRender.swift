@@ -241,12 +241,15 @@ nonisolated enum ArtifactRender {
         guard at < text.endIndex, text[at] == "(" else { return nil }
         next()
         skipSpace()
-        if at < text.endIndex, text[at] == "<" { next() }
+        let isBracketed = at < text.endIndex && text[at] == "<"
+        if isBracketed { next() }
         let targetStart = at
         open = 0
         while at < text.endIndex, steps < 2 * limit {
             let character = text[at]
-            if character.isWhitespace || character == "<" || character == ">" || (character == ")" && open == 0) { break }
+            if character == "<" || character == ">" || character.isNewline { break }
+            if isBracketed { next(); continue }  // ("[Open](</Users/me/My Files/a.html>)")
+            if character.isWhitespace || (character == ")" && open == 0) { break }
             if character == "(" { open += 1 } else if character == ")" { open -= 1 }
             next()
         }

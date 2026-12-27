@@ -108,6 +108,8 @@ final class RemoteHostSignIns {
         guard RemoteSignInPages.knows(kind.rawValue) else { return }
         stop(kind)
         known[kind.rawValue] = Known(isSignedOutHere: true)
+        // An answer from before (`look`) is about the account that is gone.
+        lookedAt[kind] = nil
         RemoteHost.shared.projectsChanged()
     }
 
@@ -142,7 +144,7 @@ final class RemoteHostSignIns {
     }
 
     private var lookedAt: [AgentPaneAgentKind: Date] = [:]
-    private var looking: Task<Void, Never>?
+    private(set) var looking: Task<Void, Never>?
     /// A phone signs an agent in, or whose account it is is being looked at.
     var isBusy: Bool { !checking.isEmpty || runs.values.contains { !$0.step.isOver } }
     func isBeingSignedIn(_ kind: AgentPaneAgentKind) -> Bool { checking.contains(kind) || runs[kind].map { !$0.step.isOver } ?? false }
@@ -160,7 +162,7 @@ final class RemoteHostSignIns {
             for kind in due {
                 lookedAt[kind] = Date()
                 guard let route = await AgentPaneServices.launcher?.signInRoute(kind) else { continue }
-                if known[kind.rawValue]?.isUnchecked == true, case .fine(_?, _) = await check(kind, route, of: nil) { AgentPaneSignInMemory.set(kind, needsSignIn: false) }
+                if known[kind.rawValue]?.isUnchecked == true, case .fine(_?, _) = await check(kind, route, of: nil), lookedAt[kind] != nil { AgentPaneSignInMemory.set(kind, needsSignIn: false) }
                 let found = await Self.account(route)
                 // Somebody signs it in right now, or out.
                 guard case .signedIn(let email, let endsAt)? = found, !isBeingSignedIn(kind), lookedAt[kind] != nil,

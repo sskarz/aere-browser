@@ -1,4 +1,5 @@
 @testable import Aere_Browser
+import AereAgentKit
 import Foundation
 import XCTest
 
@@ -210,7 +211,7 @@ final class ChatCopiesUnitTests: AereUnitTestCase {
 
     /// The same in a session that the chat went on in.
     func testACutAnswerStaysInAChatThatWentOn() {
-        let note = "\(EarlierChats.noteStart)Hi\" (Codex). \(EarlierChats.messageFollows)"
+        let note = "\(EarlierChats.noteStart)Hi\" (Codex). \(AgentPickUp.messageFollows)"
         let copy = ChatCopy(entries: [Entry(type: "user", text: "Count"), Entry(type: "agent", text: "None."), Entry(type: "user", text: note, from: "your chat with Codex"),
                                       Entry(type: "user", text: "Count"), Entry(type: "agent", text: "one, two")])
         let all = copy.entries.map(\.text)
@@ -242,7 +243,7 @@ final class ChatCopiesUnitTests: AereUnitTestCase {
 
     /// A chat that went on in a new session: its agent never has the beginning, whatever the messages say.
     func testAChatThatWentOnKeepsItsBeginning() {
-        let note = "\(EarlierChats.noteStart)Hi\" (Claude Code). \(EarlierChats.messageFollows)"
+        let note = "\(EarlierChats.noteStart)Hi\" (Claude Code). \(AgentPickUp.messageFollows)"
         let before = [Entry(type: "user", text: "Hi"), Entry(type: "agent", text: "Hello.")]
         let copy = ChatCopy(entries: before + [Entry(type: "user", text: note, from: "your chat with Claude Code"), Entry(type: "user", text: "Hi"),
                                                Entry(type: "agent", text: "Hel")])

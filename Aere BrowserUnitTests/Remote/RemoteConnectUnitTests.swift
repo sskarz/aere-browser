@@ -194,6 +194,7 @@ final class RemoteConnectUnitTests: XCTestCase {
         let all = [found("mini", sign: a), found("studio", sign: b), found("other name", sign: nil, ["100.64.0.2"])]
         XCTAssertEqual(RemoteSettingsView.connectable(all, machines: [direct]).map(\.name), ["studio"])
         XCTAssertEqual(RemoteSettingsView.connectable(all, machines: [overSSH]).map(\.name), ["mini", "studio", "other name"], "one over SSH can be connected both ways")
+        XCTAssertEqual(RemoteSettingsView.connectable(all, machines: [direct], oneWay: [direct.id]).map(\.name), ["mini", "studio"], "one that can't open this Mac, once: where it answers")
         XCTAssertEqual(RemoteSettingsView.connectable((0..<20).map { found("m\($0)", sign: RemoteDirect.sign(of: "\($0)")) }, machines: []).count, 8)
     }
 

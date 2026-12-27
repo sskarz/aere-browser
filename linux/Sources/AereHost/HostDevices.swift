@@ -26,6 +26,9 @@ nonisolated struct HostDevice: Codable, Equatable, Identifiable, Sendable {
 final class HostDevices {
     static var answerTimeout: TimeInterval = 300
     static var coolDown: TimeInterval = 10
+    /// How many handshakes that would end in a question may begin within `triesTime`, as on a Mac (`RemoteHost.mayTry`).
+    static let maxTries = 5
+    static var triesTime: TimeInterval = 300
 
     struct Asking {
         weak var connection: HostConnection?
@@ -37,6 +40,8 @@ final class HostDevices {
     private(set) var asking: Asking?
     private var refusals = 0
     private var quietUntil = Date.distantPast
+    /// When they began (`ProcessInfo.systemUptime`).
+    private var tries: [TimeInterval] = []
     private(set) var list: [HostDevice] = []
     /// Presses done, by device: one sent again after the connection dropped is done once.
     var presses: [String: RemotePresses] = [:]
@@ -69,15 +74,37 @@ final class HostDevices {
         return RemoteNames.cleaned(name.split(separator: ".").first.map(String.init) ?? name)
     }
 
+    /// It is allowed here and needn't be asked about: its place in `list`.
+    private func known(_ device: String) -> Int? {
+        list.firstIndex { $0.id == device && identity?.vouched(for: device, $0.voucher) == true }
+    }
+
+    /// Nobody else is being asked about, and no Don't Allow was just said.
+    private var canAsk: Bool { asking == nil && Date() >= quietUntil }
+
+    /// Before a new device is told this machine's random bytes: from then on it knows the six digits. Only an Allow clears the count. While
+    /// nobody could be asked anyway it is told nothing, and that doesn't count.
+    func mayTry(_ device: String, on connection: HostConnection) -> Bool {
+        guard known(device) == nil else { return true }
+        guard canAsk else { return false }
+        let now = ProcessInfo.processInfo.systemUptime
+        tries.removeAll { now - $0 >= Self.triesTime }
+        guard tries.count < Self.maxTries else { return false }
+        tries.append(now)
+        connection.isCounted = true
+        return true
+    }
+
     /// The device proved its key.
     func proved(_ connection: HostConnection, device: String, name: String, code: String) {
-        if let index = list.firstIndex(where: { $0.id == device }), identity?.vouched(for: device, list[index].voucher) == true {
+        if let index = known(device) {
             list[index].lastSeen = Date()
             list[index].name = name
             _ = save()
             return connection.welcome(device)
         }
-        guard asking == nil, Date() >= quietUntil else { return connection.refuse(.tryLater) }
+        // Not counted: it was removed while the handshake went on.
+        guard connection.isCounted, canAsk else { return connection.refuse(.tryLater) }
         asking = Asking(connection: connection, device: device, name: name, code: code)
         connection.wait(code)
         Task {
@@ -97,6 +124,7 @@ final class HostDevices {
             return nil
         }
         refusals = 0
+        tries = []
         if let problem = add(asking.device, name: asking.name) {
             connection.refuse(.tryLater)
             return problem
@@ -112,7 +140,14 @@ final class HostDevices {
         let before = list
         list.removeAll { $0.id == device }
         list.append(HostDevice(id: device, name: RemoteNames.cleaned(name), allowedAt: Date(), voucher: identity.voucher(for: device)))
-        if save() { return nil }
+        if save() {
+            // It may be waiting at its number: that question is answered.
+            if let asking, asking.device == device {
+                self.asking = nil
+                asking.connection?.refuse(.tryLater)
+            }
+            return nil
+        }
         list = before
         return .init("It couldn't be written down on this machine. Is its disk full?")
     }

@@ -138,6 +138,8 @@ final class AppModel {
             // Of artifacts that are open no more.
             let open = Set(pathsNow.values.joined())
             for page in Set(shares.keys).union(versions.keys).union(pickedVersions.keys) where !open.contains(page) { (shares[page], versions[page], pickedVersions[page]) = (nil, nil, nil) }
+            // The earlier chat is still there and was opened by itself: both have a page of their own.
+            for (page, first) in shownAs where open.contains(first) { shownAs[page] = nil }
         }
     }
     /// Here the pages go first, tried on 12-25: iOS lays them out while the keyboard goes, and what changed after it in the same press was often
@@ -495,9 +497,6 @@ final class AppModel {
 
     /// Who gets the next message of a chat outside projects in its agent's place. By the chat.
     private var nextAgents: [UUID: Addressee] = [:]
-    private static let goesOnKey = "goesOn.wasAsked"
-    /// The person was told once where what was said goes then.
-    var knowsWhereItGoes = UserDefaults.standard.bool(forKey: AppModel.goesOnKey) { didSet { if demo == nil { UserDefaults.standard.set(knowsWhereItGoes, forKey: Self.goesOnKey) } } }
 
     /// Nil: its own agent.
     func nextAgent(of chat: UUID?) -> Addressee? { chat.flatMap { nextAgents[$0] } }
@@ -509,23 +508,39 @@ final class AppModel {
         for message in link.outgoing.reversed() where message.chat == chat && message.waits == true { link.edit(message.id) }
     }
 
-    /// The chat whose page is about to be the one of the chat that goes on from it.
-    private(set) var goingOn: (chat: UUID, next: UUID)?
+    /// The chats that went on with another agent here, with the ones before: the line that says so stays the same on the page.
+    private(set) var wentOn: [UUID: UUID] = [:]
+    /// The one whose line draws itself right now.
+    private(set) var picksUp: UUID?
+    /// Such a page stays, with all that is on it: iOS knows it as the earlier chat's. By the page it is now. (What was left stays in it
+    /// while the page slides away.)
+    private var shownAs: [Page: Page] = [:]
 
-    /// The message goes to the agent that was picked, in a new chat that takes this one's place. That one stays as it is.
+    /// What a page that iOS shows is by now.
+    func now(_ page: Page) -> Page { shownAs.first { $0.value == page }?.key ?? page }
+
+    /// The pages of a tab as iOS knows them.
+    func stack(of tab: Tab) -> [Page] { pages(of: tab).map { shownAs[$0] ?? $0 } }
+
+    func setStack(_ stack: [Page], of tab: Tab) {
+        let old = pages(of: tab), known = self.stack(of: tab)
+        setPages(stack.enumerated().map { known.indices.contains($0.offset) && known[$0.offset] == $0.element ? old[$0.offset] : $0.element }, of: tab)
+    }
+
+    /// The message goes to the agent that was picked: the chat goes on with it, on the same page.
     func goOn(from chat: UUID, with text: String) {
         guard let next = nextAgents[chat], case .agent(let mac, let kind) = next, let link = shown[mac] else { return }
         let old = Page.chat(mac: mac, project: RemoteWire.noProject, chat), files = link.draftFiles(project: RemoteWire.noProject, chat: chat)
         let new = link.startChat(agent: kind, text: text, files: files, picks: picked(of: next), goesOnFrom: chat)
         link.setDraftFiles([], project: RemoteWire.noProject, chat: chat)
         nextAgents[chat] = nil
-        goingOn = (chat, new)
+        (wentOn[new], picksUp) = (chat, new)
         Task {
-            // The box goes down with the keyboard first: the next page has no room for one, and what was said fades out meanwhile.
-            try? await Task.sleep(for: .milliseconds(300))
-            replace(old, with: .chat(mac: mac, project: RemoteWire.noProject, new))
-            if goingOn?.next == new { goingOn = nil }
+            // Once, however often its page comes.
+            try? await Task.sleep(for: .seconds(2))
+            if picksUp == new { picksUp = nil }
         }
+        replace(old, with: .chat(mac: mac, project: RemoteWire.noProject, new), isSame: true)
     }
 
     /// A message that didn't get there goes away. `edits`: back into a box.
@@ -557,7 +572,15 @@ final class AppModel {
         }
     }
 
-    private func replace(_ page: Page, with other: Page?) { paths = paths.mapValues { $0.compactMap { $0 == page ? other : $0 } } }
+    /// `isSame`: it goes on as it is, with the keyboard.
+    private func replace(_ page: Page, with other: Page?, isSame: Bool = false) {
+        if let other {
+            let first = shownAs.removeValue(forKey: page) ?? page
+            shownAs[other] = first == other ? nil : first
+        }
+        let new = paths.mapValues { $0.compactMap { $0 == page ? other : $0 } }
+        if isSame { pathsNow = new } else { paths = new }
+    }
 
     func write(in box: MessageBox = .new) {
         guard writes != box else { return }
@@ -692,7 +715,6 @@ final class AppModel {
         startOver()
         demo = PhoneDemo.macs()
         (message, threadMessages, last) = (NewMessage(), [:], nil)
-        knowsWhereItGoes = false
         demo?.wake()
     }
 
@@ -702,7 +724,6 @@ final class AppModel {
         (message, threadMessages, last) = (NewMessage(), [:], nil)
         (picks, ownsCopy) = (Self.keptPicks, Self.keptOwn)
         demo = nil
-        knowsWhereItGoes = UserDefaults.standard.bool(forKey: Self.goesOnKey)
         bringMessageBack()
         macs.wake()
     }

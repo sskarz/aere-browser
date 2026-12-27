@@ -57,6 +57,36 @@ final class AgentPaneStreamingMarkdownUnitTests: AereUnitTestCase {
         XCTAssertEqual(settled("see [the docs](https://example.com) now"), "see [the docs](https://example.com) now")
     }
 
+    /// Codex's links: the address in angle brackets, with spaces.
+    func testAStillComingAddressWithSpacesShowsTheLinksWords() {
+        let whole = "see [the mockup](</Users/me/Application Support/a_b (1)/index.html>) now"
+        for cut in 5...whole.count {
+            let shown = settled(String(whole.prefix(cut)))
+            XCTAssertFalse(shown.contains("](<") && !shown.contains(">)"), shown)
+        }
+        XCTAssertEqual(settled(String(whole.prefix(40))), "see the mockup")
+        XCTAssertEqual(settled("see [the mockup](</Users/me/a (1)"), "see the mockup", "a \")\" in it doesn't end it")
+        XCTAssertEqual(settled("see [the site](<https://exa"), "see the site")
+        XCTAssertEqual(settled("see [notes](/Users/me/My Fi"), "see notes")
+        XCTAssertEqual(settled(whole), whole)
+    }
+
+    func testAnAddressWithSpacesIsReadAfterManyPlainLinks() {
+        let plain = (1...30).map { "[\($0)](https://example.com/\($0)) " }.joined()
+        XCTAssertEqual(AgentPaneMarkdownAddress.spelledOut(plain + "[x](</a b.md>)"), plain + "[x](/a%20b.md)")
+        XCTAssertEqual(settled(plain + "[x](</a b"), plain + "x")
+    }
+
+    func testManyAddressesStayFast() {
+        let ticks = (1...200).map { String(repeating: "`", count: $0) + "a" }.joined()
+        for line in [String(repeating: "[a](/b) ", count: 5_000), String(repeating: "[a](</b", count: 5_000), String(repeating: "[a](/b", count: 5_000), "[a](b)" + ticks] {
+            let start = Date()
+            _ = AgentPaneMarkdownAddress.spelledOut(line)
+            _ = settled(line)
+            XCTAssertLessThan(Date().timeIntervalSince(start), 1.0, String(line.prefix(20)))
+        }
+    }
+
     func testALineThatMayBecomeAnotherBlockWaits() {
         XCTAssertEqual(settled("Intro\n#"), "Intro\n")
         XCTAssertEqual(settled("Intro\n## Ti"), "Intro\n## Ti")
