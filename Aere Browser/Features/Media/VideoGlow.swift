@@ -3,10 +3,10 @@
 //  Aere Browser
 //
 //  YouTube's glow around a video in its dark look ("Ambient mode") more than doubles what the chip uses while a 4K video
-//  plays: 1.50 W, 0.69 without it (docs/features/video-power.md). It is two pictures of 110 x 75 pixels, the new one fading
+//  plays: 1.6 W, 0.8 without it (docs/features/video-power.md). It is two pictures of 110 x 75 pixels, the new one fading
 //  in over the old one in 75 steps, under a 40 px blur, and macOS works out the whole blur again for every step.
 //
-//  The same glow, cheaper: the new picture is blurred once, small, and fades in here in 25 steps, in one canvas of Aere's own.
+//  The same glow, for about a sixth of that: the new picture is blurred once, small, and fades in here in 25 steps, in one canvas of Aere's own.
 //
 //  Aere's isolated world, YouTube's main frame only, and nothing of the page is replaced: its pictures are drawn over, its
 //  own are hidden and its fade made still. Whatever isn't built as expected is left as YouTube draws it.
@@ -74,7 +74,7 @@ final class VideoGlow: AerePageFeature {
       const sheet = (w, h) => {
         const canvas = document.createElement('canvas');
         canvas.width = w; canvas.height = h;
-        return canvas.getContext('2d', { colorType: 'float16' });
+        return canvas.getContext('2d');
       };
       const put = (pen, canvas, alpha = 1, x = 0, y = 0, how = 'lighter') => {
         pen.globalCompositeOperation = how; pen.globalAlpha = alpha;
