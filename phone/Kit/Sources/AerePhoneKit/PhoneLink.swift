@@ -1375,6 +1375,10 @@ public final class PhoneLink: Identifiable {
     public var archived: [RemoteProject] {
         (mac.archived ?? []).filter { !leavingArchive.contains($0.id) }
     }
+    /// Why its page has nothing to show.
+    public func goneText(of project: UUID) -> String {
+        archived.contains { $0.id == project } ? "This project is archived." : "This project isn\u{2019}t on \(name) any more."
+    }
     public var mayChangeArchived: Bool { isFresh && setsUpProjects }
 
     /// Back into the list, or gone for good. Returns why that Mac didn't do it.

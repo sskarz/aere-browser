@@ -58,6 +58,8 @@ final class PhoneProjectSetupTests: XCTestCase {
         await wait("on") { link.isFresh }
         let old = try XCTUnwrap(link.archived.first), project = try XCTUnwrap(link.projects.first)
         XCTAssertEqual(link.archived.count, 1)
+        XCTAssertEqual(link.goneText(of: old.id), "This project is archived.")
+        XCTAssertEqual(link.goneText(of: UUID()), "This project isn\u{2019}t on \(link.name) any more.")
         XCTAssertTrue(link.mayChangeArchived)
         XCTAssertNil(link.project(old.id))
         let back = await link.change(archived: old.id, deletes: false)

@@ -660,7 +660,7 @@ struct SetupCard: View {
                         ForEach(all) { folder in
                             Button { go(.folder(path: folder.path, name: folder.name)) } label: { deeper(folder.name) { PenMark(.folder, side: 21) } }.buttonStyle(.pressRow)
                         }
-                        if let problem = look.problem { nothing(problem) } else if all.isEmpty { nothing(look.folders.isEmpty ? "Empty" : "Nothing found") }
+                        if let problem = look.problem { nothing(problem) } else if all.isEmpty { nothing(look.folders.isEmpty ? "No folders" : "Nothing found") }
                     }
                 } else {
                     HStack {

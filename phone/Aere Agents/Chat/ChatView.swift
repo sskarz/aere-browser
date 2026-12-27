@@ -83,7 +83,7 @@ struct ChatView: View {
                     VStack(alignment: .leading, spacing: 15) {
                         if let chat {
                             if let shown { all(of: shown, chat) }
-                            else if link.gone.contains(chat) { NoticeView(text: "This chat isn\u{2019}t on \(link.name) any more.") }
+                            else if link.gone.contains(chat) { NoticeView(text: link.archived.contains { $0.id == project } ? link.goneText(of: project) : "This chat isn\u{2019}t on \(link.name) any more.") }
                             // (Not for one that starts with a message here: that Mac has nothing of it yet.)
                             else if link.trouble == nil, link.start(of: chat) == nil { LoopMark(side: 34).frame(maxWidth: .infinity).padding(.top, 60) }
                         } else if outgoing.isEmpty {

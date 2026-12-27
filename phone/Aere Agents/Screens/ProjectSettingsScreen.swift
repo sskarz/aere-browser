@@ -75,7 +75,7 @@ struct ProjectSettingsScreen: View {
                     .inkQuestion()
             }
         } else {
-            GoneView(text: "This project isn\u{2019}t on \(link.name) any more.")
+            GoneView(text: link.goneText(of: project))
         }
     }
 
@@ -430,7 +430,7 @@ private struct FolderList: View {
                     ForEach(recent) { row($0) }
                     if !recent.isEmpty { Text(verbatim: link.name).font(.system(.subheadline, design: .rounded, weight: .heavy)).soft().padding(.top, 18).padding(.bottom, 4).accessibilityAddTraits(.isHeader) }
                     ForEach(look.folders.filter { one in !recent.contains { $0.path == one.path } }) { row($0) }
-                    if let problem = look.problem { Text(verbatim: problem).soft().frame(minHeight: 46) } else if look.folders.isEmpty { Text("Empty").soft().frame(minHeight: 46) }
+                    if let problem = look.problem { Text(verbatim: problem).soft().frame(minHeight: 46) } else if look.folders.isEmpty { Text("No folders").soft().frame(minHeight: 46) }
                 } else if isSilent {
                     Button("Try Again") { tries += 1 }.buttonStyle(.inkSmall).frame(maxWidth: .infinity, minHeight: 120)
                 } else if link.troubleText == nil { LoopMark(side: 26).frame(maxWidth: .infinity, minHeight: 120).accessibilityLabel("Loading") }

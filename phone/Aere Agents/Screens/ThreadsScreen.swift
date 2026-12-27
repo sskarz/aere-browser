@@ -53,7 +53,7 @@ struct ThreadsScreen: View {
                 withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { _ = folded.remove(Self.groups.contains { $0.0 == thread.group } ? thread.group : "resolved") }
             }
         } else {
-            GoneView(text: "This project isn\u{2019}t on \(link.name) any more.")
+            GoneView(text: link.goneText(of: project))
         }
     }
 
