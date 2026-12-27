@@ -2,9 +2,11 @@
 # Archives the iPhone apps and uploads them to TestFlight, for the team's own testers only ("internal testing only": such a
 # build can never be given to outside testers or go to the App Store).
 #
-#   tools/phone-testflight.sh [--dry-run] [browser] [agents]      both when none is named
+#   tools/phone-testflight.sh [--dry-run] [--outside] [browser] [agents]      both when none is named
 #
 # --dry-run stops at the finished .ipa, signed for the App Store, and uploads nothing.
+# --outside makes builds that outside testers can get as well. Nobody outside has one before it is added to a group for them
+# in App Store Connect and Apple has reviewed it. Apple would take such a build for the App Store too.
 #
 # Needs: the App IDs and the App Store Connect records of both apps (docs/features/iphone-app.md, "TestFlight"), and an App Store
 # Connect key: ASC_KEY_PATH, ASC_KEY_ID and ASC_ISSUER_ID. Without the three, the account signed in to Xcode is used.
@@ -22,12 +24,14 @@ OUT="${OUT:A}"
 cd "$ROOT"
 
 DRY=0
+INSIDE=true
 APPS=()
 for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY=1 ;;
+    --outside) INSIDE=false ;;
     browser|agents) APPS+=("$arg") ;;
-    *) echo "usage: $0 [--dry-run] [browser] [agents]" >&2; exit 64 ;;
+    *) echo "usage: $0 [--dry-run] [--outside] [browser] [agents]" >&2; exit 64 ;;
   esac
 done
 (( ${#APPS} )) || APPS=(browser agents)
@@ -63,7 +67,7 @@ cat > "$OPTIONS" <<PLIST
 	<key>signingStyle</key><string>automatic</string>
 	<key>iCloudContainerEnvironment</key><string>Production</string>
 	<key>manageAppVersionAndBuildNumber</key><false/>
-	<key>testFlightInternalTestingOnly</key><true/>
+	<key>testFlightInternalTestingOnly</key><$INSIDE/>
 	<key>uploadSymbols</key><true/>
 </dict>
 </plist>
@@ -109,7 +113,7 @@ for name in $APPS; do
   esac
   archive="$OUT/$name-$BUILD.xcarchive"
   export="$OUT/$name-$BUILD"
-  echo "==> $app, build $BUILD"
+  echo "==> $app, build $BUILD, $([[ $INSIDE == true ]] && echo "own testers only" || echo "outside testers too")"
   rm -rf "$archive" "$export"
   run "$OUT/$name-archive.log" xcodebuild archive -project "phone/$app.xcodeproj" -scheme "$app" -configuration Release \
     -destination 'generic/platform=iOS' -archivePath "$archive" -derivedDataPath "$OUT/DerivedData-$name" \
@@ -127,6 +131,6 @@ for name in $APPS; do
   plutil -replace destination -string upload "$upload"
   run "$OUT/$name-upload.log" xcodebuild -exportArchive -archivePath "$archive" -exportPath "$export-upload" \
     -exportOptionsPlist "$upload" -allowProvisioningUpdates $AUTH
-  echo "$BUILD $name $(git rev-parse HEAD)" >> "$OUT/builds.txt"
+  echo "$BUILD $name $(git rev-parse HEAD)$([[ $INSIDE == true ]] || echo " outside")" >> "$OUT/builds.txt"
   echo "    uploaded. Apple takes some minutes to go through it."
 done
