@@ -198,4 +198,20 @@ final class AgentPaneLongChatUnitTests: AereUnitTestCase {
         XCTAssertEqual(held.frame.minY - visible(transcript).minY, place, accuracy: 1)
         XCTAssertEqual(holes(transcript), 0)
     }
+
+    /// Bug class: the state of a pull request came in for an answer just above what is read, its paragraph got a line more, and
+    /// everything moved down.
+    func testARowAboveThatGrowsByItselfMovesNothing() throws {
+        let transcript = transcript(chat(60))
+        for atEnd in [false, true] {
+            if atEnd { transcript.scrollToBottom() } else { scroll(transcript, to: transcript.documentView!.frame.height * 0.5) }
+            let above = try XCTUnwrap(transcript.rows.last { $0 is AgentPaneAgentRow && $0.frame.maxY <= visible(transcript).minY })
+            let held = try XCTUnwrap(transcript.rows.first { !$0.isHidden && $0.frame.height > 0 && $0.frame.intersects(visible(transcript)) })
+            let place = held.frame.minY - visible(transcript).minY, height = above.frame.height
+            above.update({ var more = $0; more.kind = .agent(text: String(repeating: "Much longer now. ", count: 300)); return more }(above.entry))
+            above.onHeightChange?()
+            XCTAssertGreaterThan(above.frame.height, height + 100)
+            XCTAssertEqual(held.frame.minY - visible(transcript).minY, place, accuracy: 1, atEnd ? "at the end" : "further up")
+        }
+    }
 }

@@ -1804,6 +1804,8 @@ final class AgentPaneTranscriptView: NSScrollView {
 
     private func keep(_ held: (index: Int, above: CGFloat, share: CGFloat?)) {
         let was = contentView.bounds.minY, row = rows[held.index].frame
+        // (Pulled past the top: it goes back by itself.)
+        guard was >= 0 else { return }
         let y = min(max(0, row.minY + (held.share.map { $0 * row.height } ?? held.above)), max(0, document.frame.height - contentSize.height))
         guard abs(y - was) > 0.01 else { return }
         contentView.scroll(to: NSPoint(x: contentView.bounds.minX, y: y))
@@ -1960,12 +1962,15 @@ final class AgentPaneTranscriptView: NSScrollView {
         row.style = style
         row.onHeightChange = { [weak self, weak row] in
             guard let self, let row, let index = self.rows.firstIndex(where: { $0 === row }) else { return }
-            let follow = self.isAtBottom && index == self.rows.count - 1
+            // (One above what is in view, whose links got their state, say: nobody opened anything there.)
+            let isAbove = row.frame.maxY <= self.contentView.bounds.minY
+            let follow = self.isAtBottom && (index == self.rows.count - 1 || isAbove)
+            let held = isAbove && !follow ? self.rowInView() : nil
             self.heights[index] = row.height(forWidth: self.rowWidth)
             self.arranging {
                 self.place()
                 // A streaming last row keeps the bottom in view; opening a step higher up leaves the scroll where it is.
-                if follow { self.scrollToBottom() }
+                if follow { self.scrollToBottom() } else if let held { self.keep(held) }
             }
             self.makeNear(atEnd: follow)
         }
