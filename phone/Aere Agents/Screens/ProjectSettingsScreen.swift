@@ -26,7 +26,7 @@ struct ProjectSettingsScreen: View {
     /// The folder whose × was pressed.
     @State private var removes: RemoteProjectSettings.Folder?
     @FocusState private var isWriting: Bool
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.verticalSizeClass) private var height
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
@@ -363,7 +363,7 @@ struct ProjectSettingsScreen: View {
 private struct MemoryRow: View {
     let link: PhoneLink
     let project: UUID
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
 
     var body: some View {
         let count = link.memory(of: project)?.count, hasProblem = link.unsavedNotes(of: project).contains { $0.problem != nil }
@@ -390,7 +390,7 @@ struct FolderSheet: View {
     let link: PhoneLink
     let project: UUID
     @State private var path: [RemoteFolders.Folder] = []
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {

@@ -72,7 +72,7 @@ struct AlertSwitch: View {
 
 /// Where what needs the person is, once: that there are alerts.
 struct AlertOffer: View {
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     static let key = "alertsOffered"
     @AppStorage(AlertOffer.key) private var wasOffered = false
 

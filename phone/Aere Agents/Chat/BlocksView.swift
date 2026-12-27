@@ -47,7 +47,7 @@ extension EnvironmentValues {
 struct KnowsRefs: ViewModifier {
     let link: PhoneLink
     let project: UUID
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
 
     func body(content: Content) -> some View {
         content

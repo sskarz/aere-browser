@@ -15,7 +15,7 @@ struct Composer: View {
     /// `.new` or `.thread`.
     var box = MessageBox.new
     @FocusState private var isFocused: Bool
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.verticalSizeClass) private var height
     @Environment(\.isOverKeyboard) private var isOverKeyboard
@@ -94,7 +94,7 @@ private extension AgentBrandMark {
 struct WhoMark: View {
     let to: Addressee
     var side: CGFloat = 19
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     var body: some View {
         switch to {
         case .agent(_, let kind): AgentMark(kind: kind, side: side)

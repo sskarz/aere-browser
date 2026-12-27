@@ -208,7 +208,7 @@ struct ListPage<Content: View>: View {
     let title: String
     @ViewBuilder var content: Content
     @State private var isScrolled = false
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.barLift) private var lift
 
     var body: some View {
@@ -250,7 +250,7 @@ struct PageSearch: View {
     let name: String
     @Binding var words: String
     @FocusState private var isSearching: Bool
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
 
     var body: some View {
         HStack(spacing: 8) {
