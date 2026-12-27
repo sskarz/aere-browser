@@ -7048,6 +7048,6 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Symptom:** With a chat open beside a page and scrolled up, each trip to the Agents side and back left the text some six questions further up. Before #2471 it jumped to the chat's end.
 - **Root Cause:** The same view goes from beside the page to the whole window. A change of its width kept the words at the top in place, but the change of its look right before (`AgentPaneTranscriptView.style`) made every row higher or lower and left the scroll position as it was.
 - **Files / Symbols:** `AgentPaneTranscriptView.style`, `readingPlace`, `scroll(to:)`.
-- **Fix / Mitigation:** The change of look holds the same place as the change of width.
-- **Verification:** `testTripsBetweenAPageAndTheAgentsSideKeepWhatIsRead`; found by hand with 130 questions.
+- **Fix / Mitigation:** The change of look holds the same place as the change of width. An answer drawn in another look has new views, so the place also knows which part of the answer it is in. A place that is held comes before following the end.
+- **Verification:** `testTripsBetweenAPageAndTheAgentsSideKeepWhatIsRead`, `testATripKeepsTheWordsInALongAnswerWithCode`, `testATripFromJustAboveTheEndComesBackThere`; found by hand with 130 questions.
 - **Lesson:** Whatever gives rows another height keeps the reader's place, not only a new width.
