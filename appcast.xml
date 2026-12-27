@@ -5,6 +5,19 @@
         <link>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</link>
         <language>en</language>
         <item>
+            <title>Aere Browser 1.0.0 (v1.0.0-beta.54)</title>
+            <pubDate>Sun, 27 Dec 2026 20:57:12 +0000</pubDate>
+            <sparkle:version>1937</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.54</link>
+            <description sparkle:format="markdown"><![CDATA[Pick another agent in the middle of a chat and it just goes on. Your browser data now lies in a folder macOS guards, and Cue plays.
+
+Tabs and Agents switch at once in long chats, YouTube in the dark needs less battery, and a project's Context tab is new. Tabs on top is gone.
+]]></description>
+            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.54/Aere-Browser-1.0.0-1937.dmg" length="45449316" type="application/octet-stream" sparkle:edSignature="lxMsNWtdwU0/ShtHejhXUUycZtWSvvUbvPMoCLKqXuhi8zAOlIjLsk6dacI3ZWvrfNWQKmPtS5OdT3W9YBPSBw=="/>
+        </item>
+        <item>
             <title>Aere Browser 1.0.0 (v1.0.0-beta.53)</title>
             <pubDate>Sun, 27 Dec 2026 03:06:14 +0000</pubDate>
             <sparkle:version>1883</sparkle:version>
@@ -116,17 +129,6 @@ With Your Machines, agents can keep working while Aere is closed, and another Ma
             <description sparkle:format="markdown"><![CDATA[Projects get their own tools and models; agents ask questions on a new card and reach more of a page; unsent text in a chat stays; and a crash after an agent's undo is fixed.
 ]]></description>
             <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.45/Aere-Browser-1.0.0-1073.dmg" length="32370694" type="application/octet-stream" sparkle:edSignature="KVXPQUOGs3+pr7z8T63mm5NY1fDQfwPhWukzbHLkpSCKZ+Mx5uFeofoEPKuBh6i4+0gxjYhx6TkWtytEUqa5Bg=="/>
-        </item>
-        <item>
-            <title>Aere Browser 1.0.0 (v1.0.0-beta.44)</title>
-            <pubDate>Tue, 22 Dec 2026 06:32:33 +0000</pubDate>
-            <sparkle:version>1009</sparkle:version>
-            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.44</link>
-            <description sparkle:format="markdown"><![CDATA[A new Settings window with search and moving pictures; Learn Aere and tips from Cue; Split View on a spring; the Command Bar searches first; faster agent actions; Report a Bug sends straight from Aere.
-]]></description>
-            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.44/Aere-Browser-1.0.0-1009.dmg" length="30645350" type="application/octet-stream" sparkle:edSignature="8d2/lJvGqwPWFJATUryHtsxIVV4ABLKYOB2H5OiMkn7JAQt0IohLKMObojYc3HsdxHilNCn79ULJMlYxGsShBA=="/>
         </item>
     </channel>
 </rss>
