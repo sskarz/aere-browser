@@ -70,4 +70,59 @@ final class InkFeedLayerUnitTests: AereUnitTestCase {
         XCTAssertTrue(feed.pen.isHidden)
         XCTAssertNil(feed.pen.animation(forKey: "pen"))
     }
+
+    // MARK: Only while it can be seen (2026-12-27)
+
+    private func inAWindow(_ view: NSView, run: (NSWindow) throws -> Void) rethrows {
+        let before = AereTheme.systemReducesMotion
+        AereTheme.systemReducesMotion = { false }
+        defer { AereTheme.systemReducesMotion = before }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 440, height: 600), styleMask: .titled, backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        window.contentView?.addSubview(view)
+        try run(window)
+    }
+
+    func testATrailRunsOnlyWhereItCanBeSeen() {
+        let trail = InkFeedView(frame: NSRect(x: 0, y: 0, width: 64, height: 28))
+        let holder = NSView(frame: trail.frame)
+        holder.addSubview(trail)
+        trail.show(geometry, ink: .ink, pen: .accent)
+        XCTAssertFalse(trail.isAnimating, "in no window")
+        inAWindow(holder) { window in
+            XCTAssertTrue(trail.isAnimating)
+            holder.isHidden = true
+            XCTAssertFalse(trail.isAnimating, "what it is in is hidden")
+            holder.isHidden = false
+            XCTAssertTrue(trail.isAnimating)
+            holder.removeFromSuperview()
+            XCTAssertFalse(trail.isAnimating, "taken out")
+            window.contentView?.addSubview(holder)
+            XCTAssertTrue(trail.isAnimating, "back again")
+            AereTheme.systemReducesMotion = { true }
+            trail.show(geometry, ink: .ink, pen: .accent)
+            XCTAssertFalse(trail.isAnimating, "Reduce Motion")
+        }
+    }
+
+    /// The project's page left for a tab and shown again with nothing changed: no row is set up anew.
+    func testAWorkingThreadStillMovesWhenItsListComesBack() throws {
+        let panel = ProjectThreadsPanel(frame: NSRect(x: 0, y: 0, width: 440, height: 600))
+        let model = ProjectThreadsModel(rows: [
+            .init(id: .live(UUID()), kind: .codex, threadID: "t1", name: "Fix export", agentName: "Codex", line: "Listing files",
+                  since: Date(), group: .working, question: nil, isSelected: false),
+        ])
+        try inAWindow(panel) { window in
+            panel.apply(model)
+            let row = try XCTUnwrap(panel.rows.first)
+            XCTAssertTrue(row.isTrailMoving)
+            panel.removeFromSuperview()
+            XCTAssertFalse(row.isTrailMoving, "nothing runs while the page is away")
+            window.contentView?.addSubview(panel)
+            panel.apply(model)
+            XCTAssertTrue(panel.rows.first === row, "the same row as before")
+            XCTAssertTrue(row.isTrailMoving)
+        }
+    }
 }

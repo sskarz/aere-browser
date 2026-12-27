@@ -7006,3 +7006,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** A row with something below it stops once none of its steps runs, on the Mac and the Linux host, and in the iPhone app for Macs with an older Aere. A thread's card in a chat no longer moves; the lists show who works.
 - **Verification:** `testOnlyTheNewestStepListRuns`, `testOnlyTheNewestStepsTurn`, `testStepsAboveACardRunOnlyAsLongAsTheyDo`.
 - **Lesson:** Count what moves at once on a screen in a long turn, not in a chat with one step.
+
+### 2471. The working threads' marks stood still after a look at a tab (2026-12-27)
+- **Area:** Project page, Core Animation
+- **Symptom:** Back on a project's page after a while with a video in a tab, the small wave beside each working thread was frozen.
+- **Root Cause:** Core Animation drops a layer's animations when its view leaves the window. A row of the threads list started its wave only when it was set up, and a list with nothing new isn't set up again on return. In the reported picture both waves stand exactly where the loop starts, so the animation was gone, not paused.
+- **Files / Symbols:** `InkFeedView`, `ProjectThreadsRowView`, `ArtifactTrailView`, `AgentNamingPen`.
+- **Fix / Mitigation:** `InkFeedView` holds the wave and starts it whenever it can be seen: back in a window, unhidden, the window uncovered. Otherwise nothing runs. The naming pen and an artifact's making card, which had their own copies of this, use it too.
+- **Verification:** `testATrailRunsOnlyWhereItCanBeSeen`, `testAWorkingThreadStillMovesWhenItsListComesBack`.
+- **Lesson:** An endless animation belongs to the view being seen, not to the moment its content was set.

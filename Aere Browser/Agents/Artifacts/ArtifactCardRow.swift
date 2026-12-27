@@ -29,7 +29,7 @@ final class ArtifactCardRow: AgentPaneRowView {
     private let handleLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 10.5, weight: .bold), swatch: .inkSecondary, selectable: false)
     private let titleLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 14, weight: .bold), selectable: false)
     private let detailLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12), swatch: .inkSecondary, selectable: false)
-    let trail = ArtifactTrailView(frame: .zero)
+    let trail = ArtifactTrailView(showsPen: false)
     private(set) var buttons: [ScribbleNSButton] = []
     private var actions: [String] = []
     private var lastTitle: String?
@@ -337,47 +337,12 @@ final class ArtifactCardRow: AgentPaneRowView {
     }
 }
 
-/// The ink trail in a making card's box: one endless wavy line sliding through a fade, no pen (`InkFeedLayer`; it
-/// never restarts). Still under Reduce Motion, and while it is hidden or in no window.
-final class ArtifactTrailView: FlippedView {
-    private let feed = InkFeedLayer()
-    var isAnimating: Bool { feed.isAnimating }
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        feed.showsPen = false
-        layer?.addSublayer(feed)
-        setAccessibilityElement(false)
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    override var isHidden: Bool { didSet { if isHidden != oldValue { updateAnimation() } } }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        updateAnimation()
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        needsLayout = true
-    }
-
+/// The ink trail in a making card's box: one endless wavy line sliding through a fade, no pen.
+final class ArtifactTrailView: InkFeedView {
     override func layout() {
         super.layout()
-        feed.frame = bounds
         let box = bounds.insetBy(dx: 3, dy: 3)
-        feed.configure(geometry: .init(penX: box.maxX, midY: box.midY, amplitude: box.height * 0.38, wavelength: 15,
-                                       lineWidth: 2, fadeLeft: min(12, box.width / 3), fadeRight: min(8, box.width / 4)),
-                       ink: AereTheme.Swatch.ink.cgColor(dark: AereTheme.Swatch.isDark(effectiveAppearance)), penColor: nil)
-        updateAnimation()
-    }
-
-    private func updateAnimation() {
-        let run = window != nil && !isHidden && !AereTheme.reduceMotion
-        guard run != isAnimating else { return }
-        if run { feed.start() } else { feed.stop() }
+        show(.init(penX: box.maxX, midY: box.midY, amplitude: box.height * 0.38, wavelength: 15,
+                   lineWidth: 2, fadeLeft: min(12, box.width / 3), fadeRight: min(8, box.width / 4)), ink: .ink)
     }
 }
