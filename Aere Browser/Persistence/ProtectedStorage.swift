@@ -48,18 +48,16 @@ nonisolated struct ProtectedStorage: Sendable {
 
     // MARK: At launch
 
-    /// The storage root of this launch: the container's, with everything in it, or `storageRoot` as it was when this build has no
-    /// container or something can't move now (the next launch tries again). `mayMove` is false while another Aere has the data open.
-    static func rootAtLaunch(storageRoot: URL, bundleIdentifier: String, mayMove: Bool) -> URL {
+    /// Nil when this build has no container.
+    static func ofThisApp(storageRoot: URL, bundleIdentifier: String) -> ProtectedStorage? {
         let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first
         guard let library, let group = ownGroup(),
               let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group),
               // (A session with another home folder, as the import tests start one, must not reach the person's container.)
-              container.standardizedFileURL.path.hasPrefix(library.standardizedFileURL.path + "/") else { return storageRoot }
-        let storage = ProtectedStorage(storageRoot: storageRoot,
-                                       webKitFolder: library.appendingPathComponent("WebKit/\(bundleIdentifier)", isDirectory: true),
-                                       container: container)
-        return mayMove ? storage.settle() : storage.rootAsItIs
+              container.standardizedFileURL.path.hasPrefix(library.standardizedFileURL.path + "/") else { return nil }
+        return ProtectedStorage(storageRoot: storageRoot,
+                                webKitFolder: library.appendingPathComponent("WebKit/\(bundleIdentifier)", isDirectory: true),
+                                container: container)
     }
 
     /// The app group this program was signed for by its own team. macOS lets it into that container without a question, and only into

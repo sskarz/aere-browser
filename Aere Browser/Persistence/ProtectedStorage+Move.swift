@@ -46,10 +46,7 @@ nonisolated extension ProtectedStorage {
         let database = storageRoot.appendingPathComponent(Self.databaseName)
         guard rootAsItIs == protectedRoot || isOurs(database, pointsTo: protectedRoot.appendingPathComponent(Self.databaseName)) else {
             // What did move goes back, or this launch would miss it.
-            for name in Self.storageNames {
-                let old = storageRoot.appendingPathComponent(name), new = protectedRoot.appendingPathComponent(name)
-                if Self.kind(of: old) == .nothing, Self.kind(of: new) != .nothing { attempt("\(name), going back") { try put(new, at: old) } }
-            }
+            for name in Self.storageNames { attempt("\(name), going back") { try goBack(name) } }
             return storageRoot
         }
         attempt("Set Aside") { try clearSetAside(now: now) }
@@ -72,12 +69,22 @@ nonisolated extension ProtectedStorage {
     /// `old` becomes a link to `new`: WebKit's folder and the database, which an older Aere must find, or it starts without data.
     /// `makeWay` is asked when both are there: afterwards `new` is gone, or `old` is the link.
     private func moveLeavingALink(_ old: URL, to new: URL, makeWay: () throws -> Void) throws {
+        // (What `swap` was stopped before.)
+        if (try? FileManager.default.destinationOfSymbolicLink(atPath: new.path)) == new.path { unlink(new.path) }
         switch (Self.kind(of: old), Self.kind(of: new)) {
         case (.nothing, _):
             // A new Aere, or stopped between the two renames, or a cleaner took the link.
             try link(from: old, to: new)
         case (.link, _):
-            guard !isOurs(old, pointsTo: new) else { return }
+            if isOurs(old, pointsTo: new) {
+                if (try? FileManager.default.destinationOfSymbolicLink(atPath: old.path)) != new.path {
+                    // The home folder has another name now, or came to another Mac.
+                    let waiting = try waitingLink(for: old, to: new)
+                    try beforeStep("relink \(old.lastPathComponent)")
+                    guard rename(waiting.path, old.path) == 0 else { throw Problem.system("rename", errno) }
+                }
+                return
+            }
             // Somebody else's link (a folder kept on another disk) is moved like any item, unless the disk isn't there.
             let leadsSomewhere = (try? FileManager.default.destinationOfSymbolicLink(atPath: old.path))?.hasPrefix("/") == true
                 && FileManager.default.fileExists(atPath: old.path)
@@ -91,7 +98,15 @@ nonisolated extension ProtectedStorage {
         }
     }
 
+    /// The item goes to `new` and its link to `old` in one step, so an older Aere never finds nothing there and starts anew.
     private func swap(_ old: URL, for new: URL) throws {
+        try beforeStep("prepare \(old.lastPathComponent)")
+        // Until then the link leads to itself.
+        guard symlink(new.path, new.path) == 0 else { throw Problem.system("symlink", errno) }
+        try beforeStep("swap \(old.lastPathComponent)")
+        if renamex_np(old.path, new.path, UInt32(RENAME_SWAP)) == 0 { return }
+        // A disk that can't (not APFS): in two steps.
+        unlink(new.path)
         let waiting = try waitingLink(for: old, to: new)
         try put(old, at: new)
         do {
@@ -117,8 +132,10 @@ nonisolated extension ProtectedStorage {
         return waiting
     }
 
+    /// Also when the home folder had another name when the link was made.
     private func isOurs(_ link: URL, pointsTo new: URL) -> Bool {
-        (try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)) == new.path
+        let inContainer = new.path.dropFirst(container.deletingLastPathComponent().path.count)
+        return (try? FileManager.default.destinationOfSymbolicLink(atPath: link.path))?.hasSuffix(inContainer) == true
     }
 
     /// Never over something: an item that is there already is a mistake here, and stays.
@@ -132,6 +149,7 @@ nonisolated extension ProtectedStorage {
         case system(String, Int32)
         case isThere(String)
         case foreignLink(String)
+        case notWritten(String)
         /// The database's log couldn't be written back into it.
         case databaseInUse
     }
@@ -141,27 +159,55 @@ nonisolated extension ProtectedStorage {
     private func moveItem(_ name: String, now: Date) throws {
         let old = storageRoot.appendingPathComponent(name), new = protectedRoot.appendingPathComponent(name)
         guard Self.kind(of: old) != .nothing else { return }
+        if Self.kind(of: old) == .link, let target = try? FileManager.default.destinationOfSymbolicLink(atPath: old.path), !target.hasPrefix("/") {
+            // A person's own, to a place beside it: it must still lead there.
+            let place = URL(fileURLWithPath: target, relativeTo: storageRoot).standardizedFileURL.path
+            guard symlink(place, old.path + ".absolute") == 0, rename(old.path + ".absolute", old.path) == 0 else { throw Problem.system("symlink", errno) }
+        }
         guard Self.kind(of: new) != .nothing else { return try put(old, at: new) }
         // An older Aere, or a launch that couldn't move everything, made this one since. The container's has what was there before.
         switch name {
         case "Backups":
-            for backup in try FileManager.default.contentsOfDirectory(atPath: old.path) {
-                let place = new.appendingPathComponent(backup)
-                if Self.kind(of: place) == .nothing { try put(old.appendingPathComponent(backup), at: place) }
-            }
+            try fill(new, from: old)
         case TabTitleFile.folderName:
             for profile in TabTitleFile.profilesWithFiles(root: storageRoot) {
                 let since = TabTitleFile.read(root: storageRoot, profile: profile)
-                TabTitleFile.write(root: protectedRoot, profile: profile,
-                                   entries: TabTitleFile.read(root: protectedRoot, profile: profile).merging(since) { $1 })
+                // (An older Aere doesn't see the names people gave, and may have shortened the page's title.)
+                let entries = TabTitleFile.read(root: protectedRoot, profile: profile)
+                    .merging(since) { before, since in before.named == true && since.named != true ? before : since }
+                TabTitleFile.write(root: protectedRoot, profile: profile, entries: entries)
+                guard TabTitleFile.read(root: protectedRoot, profile: profile) == entries else { throw Problem.notWritten(name) }
             }
-        case _ where name.hasSuffix(" Downloads.json"):
+        case _ where name.hasSuffix(" Downloads.json") || name.hasSuffix(" Downloads.json.next"):
             // (`DownloadCenter` puts a list and the `.next` beside it together.)
-            let next = new.appendingPathExtension("next")
-            if Self.kind(of: next) == .nothing { return try put(old, at: next) }
+            let next = name.hasSuffix(".next") ? new : new.appendingPathExtension("next")
+            guard Self.kind(of: next) != .nothing else { return try put(old, at: next) }
+            if let before = Self.records(in: next), let since = Self.records(in: old) {
+                try beforeStep("write \(next.lastPathComponent)")
+                try JSONSerialization.data(withJSONObject: before + since).write(to: next, options: .atomic)
+            }
         default: break
         }
         try setAside(old, now: now)
+    }
+
+    private static func records(in list: URL) -> [Any]? {
+        (try? Data(contentsOf: list)).flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [Any]
+    }
+
+    private func goBack(_ name: String) throws {
+        let old = storageRoot.appendingPathComponent(name), new = protectedRoot.appendingPathComponent(name)
+        guard Self.kind(of: new) != .nothing else { return }
+        if Self.kind(of: old) == .nothing { return try put(new, at: old) }
+        guard name == "Backups" else { return }
+        try fill(old, from: new)
+    }
+
+    /// What `folder` lacks.
+    private func fill(_ folder: URL, from other: URL) throws {
+        for name in try FileManager.default.contentsOfDirectory(atPath: other.path) where Self.kind(of: folder.appendingPathComponent(name)) == .nothing {
+            try put(other.appendingPathComponent(name), at: folder.appendingPathComponent(name))
+        }
     }
 
     // MARK: The database
@@ -169,7 +215,13 @@ nonisolated extension ProtectedStorage {
     /// The file goes alone: what is in its `-wal` is written into it first, and if that can't be done it doesn't move.
     private func moveDatabase(now: Date) throws {
         let old = storageRoot.appendingPathComponent(Self.databaseName), new = protectedRoot.appendingPathComponent(Self.databaseName)
-        if Self.kind(of: old) == .item { try Self.emptyLog(of: old) }
+        if Self.kind(of: old) == .item {
+            try Self.emptyLog(of: old)
+            // (A log without its database would be read into the one that comes.)
+            for sidecar in ["-wal", "-journal"].map({ URL(fileURLWithPath: new.path + $0) }) where Self.kind(of: new) == .nothing && Self.kind(of: sidecar) != .nothing {
+                try setAside(sidecar, now: now)
+            }
+        }
         try moveLeavingALink(old, to: new) {
             // An older Aere started another: it restored a backup, or moved a damaged one aside, and that moved only the link. The
             // file goes where its link went, and otherwise where a restore puts what it replaces.
@@ -261,8 +313,17 @@ nonisolated extension ProtectedStorage {
             try take(webKitFolder, to: try placeAside(for: webKitFolder, now: now))
             try link(from: webKitFolder, to: protectedWebKit)
         }
-        // WebKit uses the old folder now, and it must have all it had.
-        if !isDone { for step in moved.reversed() { attempt("WebKit, going back") { try put(step.to, at: step.from) } } }
+        guard !isDone else { return }
+        // WebKit uses the old folder now: it must have all it had, and what only the container has, or people would look signed out.
+        for step in moved.reversed() { attempt("WebKit, going back") { try put(step.to, at: step.from) } }
+        attempt("WebKit, going back") {
+            try fill(webKitFolder, from: protectedWebKit)
+            for kind in try FileManager.default.contentsOfDirectory(atPath: protectedWebKit.path) {
+                let old = webKitFolder.appendingPathComponent(kind, isDirectory: true), new = protectedWebKit.appendingPathComponent(kind, isDirectory: true)
+                var isFolder: ObjCBool = false
+                if FileManager.default.fileExists(atPath: new.path, isDirectory: &isFolder), isFolder.boolValue { try fill(old, from: new) }
+            }
+        }
     }
 
     /// When an item, or one straight in it, was last written.
@@ -290,10 +351,7 @@ nonisolated extension ProtectedStorage {
     }
 
     /// Clear Browsing Data and Forget This Site: sites can't be told apart in there, so all of it goes.
-    static func forgetSetAside(of launch: AereLaunchOptions) {
-        guard launch.protectedRoot != launch.isolatedStorageRoot else { return }
-        try? FileManager.default.removeItem(at: launch.protectedRoot.deletingLastPathComponent().appendingPathComponent("Set Aside"))
-    }
+    func forgetSetAside() { try? FileManager.default.removeItem(at: setAsideRoot) }
 
     private func clearSetAside(now: Date) throws {
         guard Self.kind(of: setAsideRoot) == .item else { return }

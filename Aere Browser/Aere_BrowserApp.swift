@@ -27,8 +27,9 @@ struct AereLaunchOptions: Sendable {
             // Opened from its disk image it offers to be installed; until then the installed one, maybe an older one, stays in use.
             var isOnDiskImage = false
             if case .diskImage = InstallLocation.current { isOnDiskImage = true }
-            options.protectedRoot = ProtectedStorage.rootAtLaunch(storageRoot: options.isolatedStorageRoot, bundleIdentifier: identity.bundleIdentifier,
-                                                                  mayMove: !another && !isOnDiskImage)
+            // Nor does anything move under another Aere that has the data open.
+            options.protectedStorage = .ofThisApp(storageRoot: options.isolatedStorageRoot, bundleIdentifier: identity.bundleIdentifier)
+            if let storage = options.protectedStorage { options.protectedRoot = another || isOnDiskImage ? storage.rootAsItIs : storage.settle() }
         }
         return options
     }()
@@ -43,6 +44,8 @@ struct AereLaunchOptions: Sendable {
     /// Where what only Aere may read is (`ProtectedStorage`): the database, backups, tab titles, site icons, downloads. The same
     /// folder as `isolatedStorageRoot` under tests, in a Dev build and in one without an app group.
     var protectedRoot: URL
+    /// Nil where that is.
+    var protectedStorage: ProtectedStorage?
     let downloadsDirectory: URL
     let seedFixture: String
     let interfaceStyle: String?

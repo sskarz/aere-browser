@@ -47,8 +47,9 @@ final class ProtectedStorageUnitTests: AereUnitTestCase {
         connection.close()
     }
 
-    private func name(_ tabs: [UUID: String], in root: URL) {
-        TabTitleFile.write(root: root, profile: UUID(uuidString: profile)!, entries: tabs.mapValues { .init(title: $0, source: "page", named: true) })
+    private func name(_ tabs: [UUID: String], in root: URL, byThePerson: Bool = true) {
+        TabTitleFile.write(root: root, profile: UUID(uuidString: profile)!,
+                           entries: tabs.mapValues { .init(title: $0, source: "page", named: byThePerson ? true : nil) })
     }
 
     private func names(in root: URL) -> [UUID: String] { TabTitleFile.read(root: root, profile: UUID(uuidString: profile)!).mapValues(\.title) }
@@ -144,7 +145,7 @@ final class ProtectedStorageUnitTests: AereUnitTestCase {
                 storage.beforeStep = { _ in }
                 try checkMoved(storage, root: storage.settle(now: now), when)
             }
-            XCTAssertGreaterThan(step, 10, "every item takes a step")
+            XCTAssertGreaterThan(step, 8, "every item takes a step")
         }
     }
 
@@ -276,6 +277,81 @@ final class ProtectedStorageUnitTests: AereUnitTestCase {
         XCTAssertEqual(try visits(in: root.appendingPathComponent("Backups/Replaced-\(BackupFiles.timestampName(now))/aere.sqlite")), ["one", "two"])
     }
 
+    /// Stopped at any step, and then beta 53 comes first: it finds its data, or none of it has moved. Never an empty place.
+    func testStoppedAtAnyStepAnOlderAereFindsItsData() throws {
+        var step = 0, stopped = true
+        while stopped {
+            step += 1
+            var storage = empty()
+            try fill(storage)
+            let steps = Steps(failing: step, andAfter: true)
+            storage.beforeStep = { _ in try steps.take() }
+            _ = storage.settle(now: now)
+            stopped = steps.reached
+            try checkAll(storage, root: storage.storageRoot, "stopped at step \(step)")
+        }
+    }
+
+    /// The account was renamed, or its home folder came to another Mac: the links name a folder that isn't there.
+    func testLinksFollowTheHomeFolder() throws {
+        let storage = empty()
+        try fill(storage)
+        _ = storage.settle(now: now)
+        let home = storage.container.deletingLastPathComponent().deletingLastPathComponent(), moved = folder.appendingPathComponent("New Name", isDirectory: true)
+        try FileManager.default.moveItem(at: home, to: moved)
+        func there(_ url: URL) -> URL { URL(fileURLWithPath: url.path.replacingOccurrences(of: home.path, with: moved.path), isDirectory: true) }
+        let same = ProtectedStorage(storageRoot: there(storage.storageRoot), webKitFolder: there(storage.webKitFolder), container: there(storage.container))
+        try checkMoved(same, root: same.settle(now: now), "after the home folder moved")
+        // Without the container: a new Aere, which can save.
+        try FileManager.default.removeItem(at: same.container)
+        try FileManager.default.moveItem(at: moved, to: home)
+        XCTAssertEqual(storage.settle(now: now), storage.protectedRoot)
+        XCTAssertNoThrow(try write("new", to: storage.webKitFolder.appendingPathComponent("WebsiteDataStore/a")))
+        XCTAssertNoThrow(try makeDatabase(["new"], at: storage.protectedRoot.appendingPathComponent("aere.sqlite")))
+    }
+
+    func testTabNamesOfBothPlacesComeTogether() throws {
+        let storage = empty(), named = UUID(), tidied = UUID()
+        name([named: "given", tidied: "given before"], in: storage.protectedRoot)
+        name([named: "shortened"], in: storage.storageRoot, byThePerson: false)
+        name([named: "given", tidied: "given"], in: storage.protectedRoot)
+        XCTAssertEqual(storage.settle(now: now), storage.protectedRoot)
+        XCTAssertEqual(names(in: storage.protectedRoot), [named: "given", tidied: "given"], "a name goes before a shortened title")
+        name([named: "given later"], in: storage.storageRoot)
+        XCTAssertEqual(storage.settle(now: now), storage.protectedRoot)
+        XCTAssertEqual(names(in: storage.protectedRoot), [named: "given later", tidied: "given"])
+        // They can't be written: the older ones stay where they are.
+        let file = TabTitleFile.url(root: storage.protectedRoot, profile: UUID(uuidString: profile)!)
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        name([named: "kept"], in: storage.storageRoot)
+        _ = storage.settle(now: now)
+        XCTAssertEqual(names(in: storage.storageRoot), [named: "kept"])
+    }
+
+    func testListsOfDownloadsOfBothPlacesComeTogether() throws {
+        let storage = empty(), list = "Paused Downloads.json"
+        func ids(_ file: URL) throws -> [Int] {
+            try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [[String: Int]]).compactMap { $0["id"] }
+        }
+        for (root, name, id) in [(storage.protectedRoot, list, 1), (storage.protectedRoot, list + ".next", 2), (storage.storageRoot, list, 3), (storage.storageRoot, list + ".next", 4)] {
+            try write("[{\"id\":\(id)}]", to: root.appendingPathComponent(name))
+        }
+        XCTAssertEqual(storage.settle(now: now), storage.protectedRoot)
+        XCTAssertEqual(try ids(storage.protectedRoot.appendingPathComponent(list)), [1])
+        XCTAssertEqual(try ids(storage.protectedRoot.appendingPathComponent(list + ".next")), [2, 3, 4])
+    }
+
+    /// A log that was left without its database isn't read into the one that comes.
+    func testALogWithoutItsDatabaseMakesWay() throws {
+        let storage = empty()
+        try makeDatabase(["stranger", "its last"], at: storage.protectedRoot.appendingPathComponent("aere.sqlite"))
+        try FileManager.default.removeItem(at: storage.protectedRoot.appendingPathComponent("aere.sqlite"))
+        try fill(storage)
+        XCTAssertEqual(storage.settle(now: now), storage.protectedRoot)
+        XCTAssertEqual(try visits(in: storage.protectedRoot.appendingPathComponent("aere.sqlite")), ["one", "two"])
+    }
+
     func testWhatWasSetAsideGoesAfterThirtyDays() throws {
         let storage = empty()
         try write("container", to: storage.protectedRoot.appendingPathComponent("Favicons/a.png"))
@@ -291,6 +367,7 @@ final class ProtectedStorageUnitTests: AereUnitTestCase {
 
     func testStoppedWhileBothPlacesComeTogetherTheLastWrittenStays() throws {
         let cookies = "WebsiteDataStore/\(profile)/Cookies/Cookies.binarycookies", other = "WebsiteDataStore/other/Cookies/Cookies.binarycookies"
+        let third = "WebsiteDataStore/third/Cookies/Cookies.binarycookies"
         for crash in [true, false] {
             var step = 0, stopped = true
             while stopped {
@@ -301,6 +378,7 @@ final class ProtectedStorageUnitTests: AereUnitTestCase {
                 try write("signed out", to: storage.protectedWebKit.appendingPathComponent(cookies), at: now.addingTimeInterval(-60))
                 try write("signed in", to: storage.webKitFolder.appendingPathComponent(cookies), at: now)
                 try write("only here", to: storage.webKitFolder.appendingPathComponent(other), at: now)
+                try write("only there", to: storage.protectedWebKit.appendingPathComponent(third), at: now)
                 try write("a", to: storage.protectedRoot.appendingPathComponent("Backups/a/aere.sqlite"))
                 try write("b", to: storage.storageRoot.appendingPathComponent("Backups/b/aere.sqlite"))
                 let steps = Steps(failing: step, andAfter: crash), when = "\(crash ? "stopped at" : "failed only at") step \(step)"
@@ -308,13 +386,17 @@ final class ProtectedStorageUnitTests: AereUnitTestCase {
                 let root = storage.settle(now: now)
                 stopped = steps.reached
                 XCTAssertEqual(try visits(in: root.appendingPathComponent("aere.sqlite")), ["seen last"], "\(when), this launch")
-                func signIns() -> [String?] { [cookies, other].map { read(storage.webKitFolder.appendingPathComponent($0)) } }
-                if !crash { XCTAssertEqual(signIns(), ["signed in", "only here"], "\(when), this launch") }
+                func signIns() -> [String?] { [cookies, other, third].map { read(storage.webKitFolder.appendingPathComponent($0)) } }
+                func backups(_ root: URL) -> [String?] { ["a", "b"].map { read(root.appendingPathComponent("Backups/\($0)/aere.sqlite")) } }
+                if !crash {
+                    XCTAssertEqual(signIns(), ["signed in", "only here", "only there"], "\(when), this launch")
+                    XCTAssertEqual(backups(root), ["a", "b"], "\(when), this launch")
+                }
                 storage.beforeStep = { _ in }
                 XCTAssertEqual(storage.settle(now: now), storage.protectedRoot, when)
                 XCTAssertEqual(try visits(in: storage.protectedRoot.appendingPathComponent("aere.sqlite")), ["seen last"], when)
-                XCTAssertEqual(signIns(), ["signed in", "only here"], when)
-                XCTAssertEqual(["a", "b"].map { read(storage.protectedRoot.appendingPathComponent("Backups/\($0)/aere.sqlite")) }, ["a", "b"], when)
+                XCTAssertEqual(signIns(), ["signed in", "only here", "only there"], when)
+                XCTAssertEqual(backups(storage.protectedRoot), ["a", "b"], when)
             }
             XCTAssertGreaterThan(step, 10)
         }
