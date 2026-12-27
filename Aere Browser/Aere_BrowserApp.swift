@@ -14,11 +14,25 @@ import SwiftUI
 import WebKit
 
 struct AereLaunchOptions: Sendable {
-    static var current = AereLaunchOptions.parse(
-        arguments: ProcessInfo.processInfo.arguments,
-        environment: ProcessInfo.processInfo.environment,
-        createDirectories: !AereBuildIdentity.isXCTestHostProcess
-    )
+    static var current: AereLaunchOptions = {
+        let arguments = ProcessInfo.processInfo.arguments, identity = AereBuildIdentity.current
+        var options = AereLaunchOptions.parse(arguments: arguments, environment: ProcessInfo.processInfo.environment,
+                                              createDirectories: !AereBuildIdentity.isXCTestHostProcess)
+        // (Beta 54) The first thing a real launch does with the disk: nothing has opened the database or a page yet. A Dev build does it
+        // only when asked: the play-test tools clear its folders, and macOS would ask whoever sits at the Mac about each of them.
+        // (`--version` is the release script's question, on a Mac whose own Aere has its data here.)
+        if !options.isUITesting, arguments.dropFirst() != ["--version"], !identity.isDev || arguments.contains("--protected-storage") {
+            let another = NSRunningApplication.runningApplications(withBundleIdentifier: identity.bundleIdentifier)
+                .contains { $0.processIdentifier != getpid() && !$0.isTerminated }
+            // Opened from its disk image it offers to be installed; until then the installed one, maybe an older one, stays in use.
+            var isOnDiskImage = false
+            if case .diskImage = InstallLocation.current { isOnDiskImage = true }
+            // Nor does anything move under another Aere that has the data open.
+            options.protectedStorage = .ofThisApp(storageRoot: options.isolatedStorageRoot, bundleIdentifier: identity.bundleIdentifier)
+            if let storage = options.protectedStorage { options.protectedRoot = another || isOnDiskImage ? storage.rootAsItIs : storage.settle() }
+        }
+        return options
+    }()
 
     let isXCTestHost: Bool
     let isUITesting: Bool
@@ -27,6 +41,11 @@ struct AereLaunchOptions: Sendable {
     let storageID: String
     let explicitStorageID: Bool
     let isolatedStorageRoot: URL
+    /// Where what only Aere may read is (`ProtectedStorage`): the database, backups, tab titles, site icons, downloads. The same
+    /// folder as `isolatedStorageRoot` under tests, in a Dev build and in one without an app group.
+    var protectedRoot: URL
+    /// Nil where that is.
+    var protectedStorage: ProtectedStorage?
     let downloadsDirectory: URL
     let seedFixture: String
     let interfaceStyle: String?
@@ -94,10 +113,9 @@ struct AereLaunchOptions: Sendable {
     static let defaultHibernationThreshold: TimeInterval = 30 * 60
     static let defaultArchiveThreshold: TimeInterval = 12 * 60 * 60
 
-    /// The SQLite database: `~/Library/Application Support/Aere Browser/aere.sqlite` (Release; the Dev build uses
-    /// `Aere Browser Dev/`, see `AereBuildIdentity.storageFolderName`), or inside `/tmp/aere-uitest-<id>/` under
-    /// `--ui-testing`.
-    var databaseURL: URL { isolatedStorageRoot.appendingPathComponent(AereStore.fileName, isDirectory: false) }
+    /// The SQLite database: in the app group container (Release, `ProtectedStorage`), in `~/Library/Application Support/Aere Browser
+    /// Dev/` (Dev, see `AereBuildIdentity.storageFolderName`), or inside `/tmp/aere-uitest-<id>/` under `--ui-testing`.
+    var databaseURL: URL { protectedRoot.appendingPathComponent(AereStore.fileName, isDirectory: false) }
 
     /// (M18) This launch's (or test session's) agent socket path (`AereBuildIdentity.agentSocketPath(storageRoot:)`).
     var agentSocketPath: String { AereBuildIdentity.current.agentSocketPath(storageRoot: isolatedStorageRoot) }
@@ -208,6 +226,7 @@ struct AereLaunchOptions: Sendable {
             storageID: storageID,
             explicitStorageID: explicitID != nil && explicitID == storageID,
             isolatedStorageRoot: isolatedStorageRoot,
+            protectedRoot: isolatedStorageRoot,
             downloadsDirectory: downloadsDirectory,
             seedFixture: value(forPrefix: "--seed-fixture=", in: arguments).flatMap { allowsTestHooks ? $0 : nil } ?? "empty",
             interfaceStyle: value(forFlag: "-AppleInterfaceStyle", in: arguments),
@@ -439,12 +458,12 @@ final class AereAppController {
         // Each profile gets its own WKWebsiteDataStore (see WebKitTabEngine); tests use throwaway profiles
         // whose stores are removed again in teardownTestSession.
         let engine = WebKitTabEngine(downloadsDirectory: options.downloadsDirectory, isTesting: options.isXCTestHost,
-                                     faviconDirectory: options.isolatedStorageRoot.appendingPathComponent("Favicons", isDirectory: true))
+                                     faviconDirectory: options.protectedRoot.appendingPathComponent("Favicons", isDirectory: true))
         // (M12b) Read at each download, so a Settings change applies to the next one.
         engine.downloads.asksWhereToSave = { AereSettings.shared.askWhereToSaveDownloads }
         // (Decisions 2026-12-13) Paused downloads come back after a relaunch (restored once the workspace is open).
-        engine.downloads.pausedStoreURL = options.isolatedStorageRoot.appendingPathComponent("Paused Downloads.json")
-        engine.downloads.finishedStoreURL = options.isolatedStorageRoot.appendingPathComponent("Finished Downloads.json")
+        engine.downloads.pausedStoreURL = options.protectedRoot.appendingPathComponent("Paused Downloads.json")
+        engine.downloads.finishedStoreURL = options.protectedRoot.appendingPathComponent("Finished Downloads.json")
         // (M17 pass 2) Read for each new web view; open ones follow a change through `settingsObserver`.
         engine.matchesDisplayRefreshRate = { AereSettings.shared.matchDisplayRefreshRate }
         // (M12d) Apple's on-device Translation framework in the app; never under the test host or `--ui-testing`,
@@ -585,9 +604,8 @@ final class AereAppController {
             // Never fails: a damaged file is moved aside, a newer or unreadable one leaves this session unsaved
             // (M7), and the first window says so.
             // (2026-12-10) A pending backup restore is applied before the store opens.
-            SystemServices.storeWillOpen(storageRoot: self.launchOptions.isolatedStorageRoot,
-                                         arguments: ProcessInfo.processInfo.arguments)
-            let opened = await AereStore.openRecovering(at: url)
+            SystemServices.storeWillOpen(self.launchOptions, arguments: ProcessInfo.processInfo.arguments)
+            let opened = await AereStore.openRecovering(at: url, picturesRoot: self.launchOptions.isolatedStorageRoot)
             self.storeIssue = opened.issue
             self.store = opened.store
             self.workspace = self.makeWorkspace(store: opened.store, snapshot: opened.snapshot)
@@ -1325,8 +1343,8 @@ final class AereAppController {
             aiService = AIService.make(for: parsed)
             // XCTest's setUp is synchronous and needs the window now, so the simulated launch waits for the
             // store queue (the real app opens it asynchronously in `launch()`).
-            SystemServices.storeWillOpen(storageRoot: parsed.isolatedStorageRoot, arguments: arguments)
-            let opened = AereStore.openRecoveringWaiting(at: parsed.databaseURL)
+            SystemServices.storeWillOpen(parsed, arguments: arguments)
+            let opened = AereStore.openRecoveringWaiting(at: parsed.databaseURL, picturesRoot: parsed.isolatedStorageRoot)
             storeIssue = opened.issue
             store = opened.store
             workspace = makeWorkspace(store: opened.store, snapshot: opened.snapshot)

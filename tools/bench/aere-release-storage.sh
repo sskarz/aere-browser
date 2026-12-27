@@ -17,7 +17,10 @@ ID="com.sanskarthapa.Aere-Browser"
 L="$HOME/Library"
 STASH_ROOT="$HOME/aere-bench-stash"
 ACTIVE="$STASH_ROOT/ACTIVE"          # holds the path of the stash in use (written BEFORE anything moves)
-PATHS=("$L/Application Support/Aere Browser" "$L/WebKit/$ID" "$L/Caches/$ID" "$L/HTTPStorages/$ID"
+# The app group container comes first: most of the data is in it, and an Aere that finds it uses it. macOS lets another program
+# move it only with Full Disk Access; without that `stash` stops before anything has moved.
+PATHS=("$L/Group Containers/UK7W47N4TX.$ID"
+       "$L/Application Support/Aere Browser" "$L/WebKit/$ID" "$L/Caches/$ID" "$L/HTTPStorages/$ID"
        "$L/HTTPStorages/$ID.binarycookies" "$L/Saved Application State/$ID.savedState" "$L/Cookies/$ID.binarycookies")
 
 running() {
@@ -56,7 +59,10 @@ case "$cmd" in
     [[ -f "$ACTIVE" ]] || die "no active stash: run stash first (the owner's data is never wiped)"
     dest="$(cat "$ACTIVE")"
     [[ -f "$dest/COMPLETE" ]] || die "the stash at $dest is not complete: run restore, then stash again"
-    for p in "${PATHS[@]}"; do rm -rf "$p"; done
+    for p in "${PATHS[@]}"; do
+      rm -rf "$p"
+      [[ ! -e "$p" && ! -L "$p" ]] || die "could not wipe $p (the terminal needs Full Disk Access)"
+    done
     defaults delete "$ID" >/dev/null 2>&1 || true
     echo "wiped benchmark data of $ID"
     ;;
@@ -64,12 +70,22 @@ case "$cmd" in
     [[ -f "$ACTIVE" ]] || die "no active stash"
     dest="$(cat "$ACTIVE")"
     [[ -d "$dest/files" ]] || die "stash folder $dest is missing"
-    rm -f "$dest/COMPLETE"     # from here on the stash is partly back: never wipe against it again
     left="$dest/leftovers/$(date +%Y%m%d-%H%M%S)"
+    # The benchmark's copies are set aside first, also where the owner had nothing: their Aere would take one for theirs. (After a
+    # stash that stopped halfway, or a restore that did, what is there may be the owner's own.)
+    if [[ -f "$dest/COMPLETE" ]]; then
+      for p in "${PATHS[@]}"; do
+        rel="${p#$L/}"
+        [[ -e "$p" || -L "$p" ]] || continue
+        mkdir -p "$left/${rel:h}"
+        mv "$p" "$left/$rel" || die "could not move the benchmark's $rel aside; run restore again"
+      done
+    fi
+    rm -f "$dest/COMPLETE"     # from here on the stash is partly back: never wipe against it again
     for p in "${PATHS[@]}"; do
       rel="${p#$L/}"
       [[ -e "$dest/files/$rel" || -L "$dest/files/$rel" ]] || continue     # nothing of the owner's to put back
-      if [[ -e "$p" || -L "$p" ]]; then                                      # the benchmark's copy: set it aside
+      if [[ -e "$p" || -L "$p" ]]; then                                      # made since: set it aside
         mkdir -p "$left/${rel:h}"
         mv "$p" "$left/$rel" || die "could not move the benchmark's $rel aside; nothing else changed for it"
       fi

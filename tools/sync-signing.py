@@ -1,22 +1,29 @@
 #!/usr/bin/env python3
-"""Signs Sync into a release, and checks an app that has it (docs/development.md, "Sync").
+"""What a release is signed for: its app group, and Sync (docs/development.md, "The app group" and "Sync").
+
+Aere's data is in the container of its app group. macOS lets in the app whose team the group begins with, without a profile; a
+release that wasn't signed for it would start without anybody's data, so `check` refuses one.
 
 macOS doesn't start an app that was signed for iCloud unless a provisioning profile inside it allows exactly that, for that
 certificate. Nothing else notices: codesign, notarization and Gatekeeper all pass such an app.
 
   tools/sync-signing.py entitlements <Developer ID profile> <out.plist>   what a release with Sync is signed for
-  tools/sync-signing.py check <app>                                       fails when the profile in <app> doesn't fit
+  tools/sync-signing.py entitlements <team id> <out.plist>                what one without Sync is signed for
+  tools/sync-signing.py check <app>                                       fails when the profile in <app> doesn't fit, or a release
+                                                                          has no app group
 """
 import datetime
 import pathlib
 import plistlib
+import re
 import subprocess
 import sys
 import tempfile
 
 CONTAINER = "iCloud.com.sanskarthapa.Aere-Browser"
 RELEASE_ID = "com.sanskarthapa.Aere-Browser"
-SOURCE = pathlib.Path(__file__).resolve().parent.parent / "Aere Browser" / "Aere_Browser+Sync.entitlements"
+SOURCES = pathlib.Path(__file__).resolve().parent.parent / "Aere Browser"
+GROUPS = "com.apple.security.application-groups"
 APP_ID = "com.apple.application-identifier"
 TEAM = "com.apple.developer.team-identifier"
 ENVIRONMENT = "com.apple.developer.icloud-container-environment"
@@ -64,35 +71,64 @@ def problems(signed, profile, certificate, now):
     return found
 
 
-def entitlements(profile_path, out):
-    profile = read_profile(profile_path)
-    if not profile.get("ProvisionsAllDevices"):
-        fail(f"{profile_path} is for registered Macs only; a release needs a Developer ID profile")
-    team = profile["TeamIdentifier"][0]
-    text = SOURCE.read_text().replace("$(AERE_ICLOUD_ENVIRONMENT)", "Production").replace("$(AERE_PUSH_ENVIRONMENT)", "production")
-    if "$(" in text:
-        fail(f"{SOURCE.name} has a build setting this script doesn't know")
-    signed = plistlib.loads(text.encode())
-    signed[APP_ID] = f"{team}.{RELEASE_ID}"
-    signed[TEAM] = team
+def group_problems(signed, bundle_id, team):
+    """What would keep a release from its own data. (A Dev build has its data outside the container.)"""
+    if bundle_id != RELEASE_ID:
+        return []
+    if not team:
+        return ["the app is signed without a team"]
+    group = f"{team}.{RELEASE_ID}"
+    return [] if signed.get(GROUPS) == [group] else [f"the app isn't signed for the app group {group} alone"]
+
+
+def entitlements(profile_or_team, out):
+    if re.fullmatch(r"[A-Z0-9]{10}", profile_or_team):
+        team, signed = profile_or_team, plistlib.loads((SOURCES / "Aere_Browser.entitlements").read_bytes())
+    else:
+        team, signed = sync_entitlements(profile_or_team)
+    signed[GROUPS] = [f"{team}.{RELEASE_ID}"]
     with open(out, "wb") as file:
         plistlib.dump(signed, file)
 
 
+def sync_entitlements(profile_path):
+    profile = read_profile(profile_path)
+    if not profile.get("ProvisionsAllDevices"):
+        fail(f"{profile_path} is for registered Macs only; a release needs a Developer ID profile")
+    team = profile["TeamIdentifier"][0]
+    source = SOURCES / "Aere_Browser+Sync.entitlements"
+    text = source.read_text().replace("$(AERE_ICLOUD_ENVIRONMENT)", "Production").replace("$(AERE_PUSH_ENVIRONMENT)", "production")
+    if "$(" in text:
+        fail(f"{source.name} has a build setting this script doesn't know")
+    signed = plistlib.loads(text.encode())
+    signed[APP_ID] = f"{team}.{RELEASE_ID}"
+    signed[TEAM] = team
+    return team, signed
+
+
 def check(app):
     app = pathlib.Path(app)
-    embedded = app / "Contents" / "embedded.provisionprofile"
-    if not embedded.is_file():
-        fail(f"there is no provisioning profile in {app}")
-    profile = read_profile(embedded)
     signed = subprocess.run(["codesign", "-d", "--entitlements", "-", "--xml", str(app)], capture_output=True).stdout.rstrip(b"\0")
     if not signed:
         fail(f"{app} has no entitlements")
+    signed = plistlib.loads(signed)
+    bundle_id = plistlib.loads((app / "Contents" / "Info.plist").read_bytes())["CFBundleIdentifier"]
+    said = subprocess.run(["codesign", "-d", "--verbose=2", str(app)], capture_output=True, text=True).stderr
+    team = re.search(r"^TeamIdentifier=([A-Z0-9]{10})$", said, re.MULTILINE)
+    lost = group_problems(signed, bundle_id, team and team[1])
+    if lost:
+        fail("this app wouldn't find anybody's data:\n  " + "\n  ".join(lost))
+    embedded = app / "Contents" / "embedded.provisionprofile"
+    if not embedded.is_file():
+        if CONTAINER in signed.get("com.apple.developer.icloud-container-identifiers", []):
+            fail(f"there is no provisioning profile in {app}")
+        return
+    profile = read_profile(embedded)
     with tempfile.TemporaryDirectory() as folder:
         subprocess.run(["codesign", "-d", f"--extract-certificates={folder}/certificate", str(app)], capture_output=True, check=True)
         certificate = pathlib.Path(folder, "certificate0").read_bytes()
     now = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
-    found = problems(plistlib.loads(signed), profile, certificate, now)
+    found = problems(signed, profile, certificate, now)
     if found:
         fail("macOS wouldn't start this app:\n  " + "\n  ".join(found))
     print(f"==> Sync: the profile \"{profile.get('Name')}\" fits, until {profile['ExpirationDate']:%Y-%m-%d}.")
