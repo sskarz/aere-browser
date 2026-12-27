@@ -2684,6 +2684,9 @@ extension AgentPaneE2ETests {
             AereArtifacts.storageOverride = nil
             try? FileManager.default.removeItem(at: storage)
         }
+        // (Read at launch, and reset above. Nothing is said before they are read.)
+        AereArtifacts.load(for: try browser.workspace)
+        await AereArtifacts.waitUntilLoaded()
         let (_, _, _, space, coordinator, _) = try await machinesRig()
         let maker = try XCTUnwrap(ArtifactMCPTools.maker(of: coordinator))
         func make(_ title: String) async throws -> AereArtifact {

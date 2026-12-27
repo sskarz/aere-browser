@@ -1137,7 +1137,7 @@ nonisolated final class AereStore: @unchecked Sendable {
     /// older one may have written meanwhile. Whether there was anything; nil: it didn't get done, so it has to be tried again.
     func cleanSavedTabs(build: String) async -> Bool? {
         let mark = "SELECT value FROM meta WHERE key = 'saved_tabs_clean'"
-        guard let rows = await read([SavedTabRow]?.none, { db in try db.scalarString(mark) == build ? [] : try Self.savedTabs(db) }) else { return nil }
+        guard let rows = await read([SavedTabPlace]?.none, { db in try db.scalarString(mark) == build ? [] : try Self.savedTabs(db) }) else { return nil }
         var found = false
         // (A few at a time: what else waits for the database comes in between.)
         for start in stride(from: 0, to: rows.count, by: 20) {
@@ -1160,19 +1160,19 @@ nonisolated final class AereStore: @unchecked Sendable {
         }
     }
 
-    struct SavedTabRow: Sendable {
+    struct SavedTabPlace: Sendable {
         var table: String
         var row: Int64
     }
 
-    static func savedTabs(_ db: SQLiteConnection) throws -> [SavedTabRow] {
+    static func savedTabs(_ db: SQLiteConnection) throws -> [SavedTabPlace] {
         try ["sidebar_items", "archived_tabs"].flatMap { table in
-            try db.rows("SELECT rowid FROM \(table) WHERE interaction_state IS NOT NULL", []) { SavedTabRow(table: table, row: $0.int64(0)) }
+            try db.rows("SELECT rowid FROM \(table) WHERE interaction_state IS NOT NULL", []) { SavedTabPlace(table: table, row: $0.int64(0)) }
         }
     }
 
     /// Whether anything had to be left out. The caller writes the file anew then.
-    static func cleanSavedTabs(_ rows: some Sequence<SavedTabRow>, in db: SQLiteConnection) throws -> Bool {
+    static func cleanSavedTabs(_ rows: some Sequence<SavedTabPlace>, in db: SQLiteConnection) throws -> Bool {
         var found = false
         try db.transaction {
             for row in rows {
