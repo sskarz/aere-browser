@@ -52,7 +52,7 @@ extension AgentPaneE2ETests {
         rig.launcher.holdsLoads = true
         try await update(rig, to: "2")
         _ = await waitUntil(timeout: 5) { shown.insert(pane.status); return chat.phase == .starting && old.closed }
-        for _ in 0..<10 { try await Task.sleep(for: .milliseconds(20)); shown.insert(pane.status) }
+        _ = await waitUntil(timeout: 0.2) { shown.insert(pane.status); return shown.count > 1 }
         rig.launcher.holdsLoads = false
         let moved = await movedOn(chat, from: old, rig)
         XCTAssertTrue(moved, "\(chat.phase)")
@@ -66,8 +66,8 @@ extension AgentPaneE2ETests {
         driver.pressReturn(in: window)
         let answered = await waitUntil(timeout: 5) { self.paneTranscriptText(controller).contains("You said: half a thought") }
         XCTAssertTrue(answered)
-        try await Task.sleep(for: .milliseconds(300))
-        XCTAssertEqual(chat.newVersionCount, 1, "once per version")
+        let movedTwice = await waitUntil(timeout: 0.3) { chat.newVersionCount > 1 }
+        XCTAssertFalse(movedTwice, "once per version")
     }
 
     func testAChatAtWorkFinishesFirst() async throws {
@@ -76,9 +76,8 @@ extension AgentPaneE2ETests {
         try await paneSend("[slow] work", controller: controller, window: window)
         _ = await waitUntil(timeout: 3) { chat.isRunning }
         try await update(rig, to: "2")
-        try await Task.sleep(for: .milliseconds(300))
-        XCTAssertTrue(old.isAlive)
-        XCTAssertTrue(chat.isRunning)
+        let stopped = await waitUntil(timeout: 0.3) { !old.isAlive || !chat.isRunning }
+        XCTAssertFalse(stopped)
         chat.agentUpdateNote = "Claude Code is up to date."
         XCTAssertEqual(AgentPaneController.updateNote(chat), "Claude Code is up to date. This chat moves to it when it's done.")
         old.endSlowTurn()
@@ -91,8 +90,8 @@ extension AgentPaneE2ETests {
         try await paneSend("[ask] please", controller: controller, window: window)
         _ = await waitUntil(timeout: 3) { chat.pendingPermission != nil }
         try await update(rig, to: "3")
-        try await Task.sleep(for: .milliseconds(300))
-        XCTAssertTrue(second.isAlive)
+        let closedWhileAsking = await waitUntil(timeout: 0.3) { !second.isAlive }
+        XCTAssertFalse(closedWhileAsking)
         paneClick(try paneFind("aere.agentPane.permission.allow_once", in: window), in: window)
         let movedAgain = await movedOn(chat, from: second, rig)
         XCTAssertTrue(movedAgain)
@@ -125,9 +124,8 @@ extension AgentPaneE2ETests {
         try await paneSend("still there?", controller: controller, window: window)
         let answered = await waitUntil(timeout: 5) { chat.phase == .ready && old.prompts.count == 2 }
         XCTAssertTrue(answered)
-        try await Task.sleep(for: .milliseconds(300))
-        XCTAssertTrue(old.isAlive, "the chat keeps the one that works")
-        XCTAssertEqual(rig.launcher.clients.count, tries, "tried once")
+        let closed = await waitUntil(timeout: 0.3) { !old.isAlive || rig.launcher.clients.count != tries }
+        XCTAssertFalse(closed, "the chat keeps the one that works, and the other was tried once")
 
         // The next one works.
         rig.launcher.startErrorsByKind[.claude] = nil
@@ -207,11 +205,11 @@ extension AgentPaneE2ETests {
         old.emitForTests(.background(tasks: 1, inTurn: false))
         _ = await waitUntil(timeout: 3) { chat.backgroundTasks == 1 }
         try await update(rig, to: "2")
-        try await Task.sleep(for: .milliseconds(300))
-        XCTAssertTrue(old.isAlive)
+        let closedAtWork = await waitUntil(timeout: 0.3) { !old.isAlive }
+        XCTAssertFalse(closedAtWork)
         old.emitForTests(.background(tasks: 0, inTurn: false))
-        try await Task.sleep(for: .milliseconds(300))
-        XCTAssertTrue(old.isAlive, "it may have a word to say about it")
+        let closedAtOnce = await waitUntil(timeout: 0.3) { !old.isAlive }
+        XCTAssertFalse(closedAtOnce, "it may have a word to say about it")
         let moved = await movedOn(chat, from: old, rig)
         XCTAssertTrue(moved)
     }
