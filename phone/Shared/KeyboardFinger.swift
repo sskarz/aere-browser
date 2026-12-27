@@ -60,7 +60,9 @@ final class KeyboardFinger: NSObject, UIGestureRecognizerDelegate {
     func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
         var start = recognizer.location(in: nil)
         if recognizer === pull {
-            let way = pull.translation(in: pull.view?.window), speed = pull.velocity(in: pull.view?.window), by = way == .zero ? speed : way
+            let way = pull.translation(in: pull.view?.window), speed = pull.velocity(in: pull.view?.window)
+            // (Not `== .zero`: on an open iPhone Duo it is off by a hair, either way.)
+            let by = hypot(way.x, way.y) < 1 ? speed : way
             guard by.y > abs(by.x) else { return false }
             if !byTap, let list = pull.view as? UIScrollView, list.contentOffset.y > 1 - list.adjustedContentInset.top { return false }
             // It has come some way by now.
@@ -73,7 +75,11 @@ final class KeyboardFinger: NSObject, UIGestureRecognizerDelegate {
     }
 
     /// With whatever else the finger does there. Not once it rested on something: the page would move away from under the card that comes.
-    func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { !(other is UILongPressGestureRecognizer) }
+    /// And a finger that moves the page doesn't tap: iOS takes up to 45 points for a tap still.
+    func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        if other is UILongPressGestureRecognizer || other === tap { return false }
+        return recognizer !== tap || !(other is UIPanGestureRecognizer)
+    }
 
     private static func written(in view: UIView) -> UIView? {
         if view.isFirstResponder { return view is UITextField || (view as? UITextView)?.isEditable == true ? view : nil }

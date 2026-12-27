@@ -70,6 +70,8 @@ struct WritingPage<Content: View>: View {
     var toTop = 0
     @ViewBuilder var content: Content
     @State private var frame = CGRect.zero
+    /// By a finger, or it still runs on.
+    @State private var isMoving = false
 
     var body: some View {
         ScrollViewReader { page in
@@ -79,6 +81,11 @@ struct WritingPage<Content: View>: View {
                 // Without what the keyboard and the buttons take: they are safe area, which this ends at.
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame = $0 }
                 .onChange(of: toTop) { withAnimation { page.scrollTo(WritingPlace.top, anchor: .top) } }
+                // The card grows as the keyboard goes, and iOS left the page where it was: past its end, with the question cut off at the top.
+                .onScrollPhaseChange { _, now in isMoving = now.isScrolling }
+                .onScrollGeometryChange(for: CGFloat.self) { min($0.contentOffset.y + $0.contentInsets.top, $0.contentOffset.y + $0.contentInsets.top + $0.containerSize.height - $0.contentSize.height) } action: { _, past in
+                    if past > 1, !isMoving { page.scrollTo(WritingPlace.top, anchor: .bottom) }
+                }
         }
     }
 }
