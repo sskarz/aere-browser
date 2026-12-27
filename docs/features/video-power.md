@@ -30,7 +30,7 @@ Measured on YouTube's real page in the morning of December 27, three rounds:
 | No glow | 0.79 W (0.78 to 0.80) | | 0.04 W | 241 |
 | **Aere's glow** | 0.93 W (0.92 to 0.95) | **0.14** | 0.07 W | 290 |
 
-(The Mac itself took a little more than in the night; compare within a table only.) The look, both on the same still page: with the fade ended no shift on average and 5 levels of 255 at most in five places around the player, halfway through a fade 0.65 brighter and 3 at most. The larger canvas doesn't make the page scroll further.
+(The Mac itself took a little more than in the night; compare within a table only.) The look, both as macOS showed the same still page: no difference to the eye, side by side. Measured, Aere's is a true 40 px blur and WebKit's own a little narrower: with the fade ended Aere's is up to 4 levels of 255 darker right at the player's edge and 1.5 brighter further out, single pixels up to 6; halfway through a fade less. The larger canvas doesn't make the page scroll further.
 
 Tried and no better: a canvas four times as large (0.20 W above no glow), two blurred canvases faded by opacity (0.18). WebKit's canvas has 8 bits a colour, no 16: a blur made of many faint copies loses levels, halves don't.
 
