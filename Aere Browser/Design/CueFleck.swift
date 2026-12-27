@@ -6,6 +6,7 @@
 //  where it is at any moment; `CueLayers` draws it, and it is gone by itself.
 //
 
+import CoreGraphics
 import Foundation
 
 struct CueFleck: Identifiable {

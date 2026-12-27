@@ -1,4 +1,5 @@
 @testable import Aere_Browser
+import CoreGraphics
 import Foundation
 import XCTest
 

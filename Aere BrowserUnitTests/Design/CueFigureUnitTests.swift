@@ -107,7 +107,7 @@ final class CueFigureUnitTests: AereUnitTestCase {
         XCTAssertEqual(cue.mood, .rest)
         XCTAssertEqual(cue.figure.up, 36)
         for (status, mood, mark) in [(AgentPaneChatStatus.Kind.working, CuePerchView.Mood.work, nil), (.needsYou, .ask, .bang),
-                                     (.failed, .stuck, .question), (.waiting, .work, nil), (.resting, .rest, nil)] as [(_, _, CueFigure.Mark?)] {
+                                     (.failed, .stuck, .question), (.waiting, .work, nil), (.resting, .rest, nil)] as [(_, _, CueFace.Mark?)] {
             cue.show(status, finish: nil, chat: chat)
             XCTAssertEqual(cue.mood, mood, status.rawValue)
             XCTAssertEqual(cue.figure.face.mark, mark, status.rawValue)

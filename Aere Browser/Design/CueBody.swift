@@ -7,6 +7,7 @@
 //  and the iPhone, in the units of the app's icon (`CueArt`): x from the middle of the card, y down from its top edge.
 //
 
+import CoreGraphics
 import Foundation
 
 /// What he shows while nothing else is going on.

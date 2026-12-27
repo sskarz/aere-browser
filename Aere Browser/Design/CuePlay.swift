@@ -10,6 +10,7 @@
 //  An act is a list of moments. `face` is what he goes back to after it.
 //
 
+import CoreGraphics
 import Foundation
 
 final class CuePlay {
