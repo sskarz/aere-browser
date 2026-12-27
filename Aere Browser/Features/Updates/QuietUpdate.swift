@@ -182,7 +182,8 @@ final class QuietUpdate {
         let remote = windows.compactMap(\.remote.view).flatMap { [$0.coordinator, $0.thread] }
         // Short turns fall between two looks.
         let lastDone = ProjectSpaces.allChats.map { -$0.idleSince.timeIntervalSinceNow }.min() ?? .infinity
-        let sessions = AgentSessionManager.shared
+        // (Aere's own chats have one each too. Their work is counted above.)
+        let sessions = AgentSessionManager.shared, ours = Set(ProjectSpaces.allChats.compactMap(\.openSessionID))
         return Look(nobodyIsHere: nobodyIsHere, isTouched: !KeepWorking.shared.isAway && !Self.isUntouched(for: Self.askedUntouched),
                     passingWindows: windows.contains(where: \.isIncognito) || !app.littleArcControllers.isEmpty || !WebAppCenter.shared.windows.isEmpty
                         || !AppSignInCenter.shared.slips.isEmpty,
@@ -194,7 +195,7 @@ final class QuietUpdate {
                         || RemoteHostSignIns.shared.isBusy,
                     drafts: AgentPaneDrafts.somethingIsUnsent(controllers: panes, remote: remote),
                     working: work.working + panes.count(where: \.isStartPending), questions: work.needsYou,
-                    guestsWork: sessions.sessions.values.contains { sessions.clock().timeIntervalSince($0.lastCallAt) < AgentBridgeCLI.idleTimeout },
+                    guestsWork: sessions.sessions.values.contains { !ours.contains($0.id) && sessions.clock().timeIntervalSince($0.lastCallAt) < AgentBridgeCLI.idleTimeout },
                     sincePress: RemoteHost.shared.lastPressAt.map { now - $0 } ?? .infinity,
                     lookedAtFor: lookedAtSince.map { now - $0 },
                     quietFor: min(quietSince.map { now - $0 } ?? 0, lastDone),

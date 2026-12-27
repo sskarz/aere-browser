@@ -2768,6 +2768,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(coordinator.send("[slow] keep at it", context: [], contextNames: nil))
         _ = await waitUntil(timeout: 5) { said()?.working?.first?.id == key }
         XCTAssertEqual(said()?.working?.map(\.id), [key])
+        XCTAssertNotEqual(said()?.others?.contains("guest"), true, "its own chat isn't another app's agent")
 
         // Not that one, and not with an agent at work that the person wasn't told of.
         let other = await press("1", .now(build: "9", stopping: [], others: []))
