@@ -12,7 +12,7 @@ import UIKit
 
 extension View {
     /// On what is in a scroll view. A tap still does what it does besides: links, buttons and a finger that rests work as without a keyboard.
-    /// `byTap`: not where the person goes on writing after a press.
+    /// `byTap`: not where the person goes on writing after a press. Then a pull does it only where the list begins, not on the way back up there.
     func putsKeyboardAway(byTap: Bool = true) -> some View { modifier(PutsKeyboardAway(byTap: byTap)) }
 }
 
@@ -28,10 +28,12 @@ final class KeyboardFinger: NSObject, UIGestureRecognizerDelegate {
 
     private lazy var tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
     private lazy var pull = UIPanGestureRecognizer(target: self, action: #selector(pulled))
+    private var byTap = true
     /// The one that is written in.
     private weak var field: UIView?
 
     func watch(_ scroll: UIScrollView, byTap: Bool) {
+        self.byTap = byTap
         // (Not the scroll view's own: that one doesn't begin on a page that has room for everything.)
         let all: [UIGestureRecognizer] = byTap ? [tap, pull] : [pull]
         for one in all where one.view !== scroll {
@@ -56,13 +58,18 @@ final class KeyboardFinger: NSObject, UIGestureRecognizerDelegate {
     }
 
     func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+        var start = recognizer.location(in: nil)
         if recognizer === pull {
             let way = pull.translation(in: pull.view?.window), speed = pull.velocity(in: pull.view?.window), by = way == .zero ? speed : way
             guard by.y > abs(by.x) else { return false }
+            if !byTap, let list = pull.view as? UIScrollView, list.contentOffset.y > 1 - list.adjustedContentInset.top { return false }
+            // It has come some way by now.
+            start.x -= way.x
+            start.y -= way.y
         }
         field = (recognizer.view?.window).flatMap { Self.written(in: $0) }
         // In the field the finger moves the cursor, or what is written.
-        return field.map { !$0.convert($0.bounds, to: nil).insetBy(dx: -12, dy: -12).contains(recognizer.location(in: nil)) } ?? false
+        return field.map { !$0.convert($0.bounds, to: nil).insetBy(dx: -12, dy: -12).contains(start) } ?? false
     }
 
     /// With whatever else the finger does there. Not once it rested on something: the page would move away from under that card (`HoldCard`).

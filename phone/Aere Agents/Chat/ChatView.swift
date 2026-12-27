@@ -336,7 +336,7 @@ private struct OutgoingView: View {
                 let progress = link.progress(of: message.id)
                 HStack(spacing: 9) {
                     // Until all of it is there it can be had back.
-                    if isSlow, progress != nil { Button("Edit") { app.takeBack(message, on: link, edits: true) }.buttonStyle(.inkSmall).transition(.opacity) }
+                    if isSlow, progress != nil { Button("Edit") { edit() }.buttonStyle(.inkSmall).transition(.opacity) }
                     if let progress, progress > 0 { MediaWait(progress: progress, side: 15).accessibilityElement().accessibilityLabel("Sending").accessibilityValue(Text(progress, format: .percent.precision(.fractionLength(0)))) }
                     else { LoopMark(side: 15).accessibilityLabel("Sending") }
                 }
@@ -351,9 +351,15 @@ private struct OutgoingView: View {
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
+    private func edit() {
+        // The words are in the box again, to be written on.
+        KeyboardFinger.wrote = .now
+        app.takeBack(message, on: link, edits: true)
+    }
+
     @ViewBuilder private var buttons: some View {
         Button("Remove") { app.takeBack(message, on: link) }.buttonStyle(.inkSmall)
-        Button("Edit") { app.takeBack(message, on: link, edits: true) }.buttonStyle(.inkSmall)
+        Button("Edit") { edit() }.buttonStyle(.inkSmall)
         if !message.isTooLong { Button("Send Again") { link.sendAgain(message.id) }.buttonStyle(.inkSmall) }
     }
 }
