@@ -68,18 +68,115 @@ nonisolated enum AgentGrantAnswer: Equatable, Sendable {
     }
 }
 
-final class AgentGrantCardView: ScribbleDrawnView {
+/// A question over the whole window that only its buttons answer: the grant card, the consent card (`AgentConsentCardView`)
+/// and another Mac's (`RemoteAllowCardView`).
+class AgentAskingCardView: ScribbleDrawnView {
+    /// How long a card ignores its buttons after it appeared.
+    class var guardDelay: TimeInterval { 0.5 }
+    var underlinesTitle: Bool { true }
+
+    private let cardID: String
+    /// Presses ignored because they came too soon (tests).
+    private(set) var ignoredPresses = 0
+    private var shownAt = ProcessInfo.processInfo.systemUptime
+    let titleLabel = NSTextField(wrappingLabelWithString: "")
+    let messageLabel = NSTextField(wrappingLabelWithString: "")
+    var cardRect: NSRect = .zero
+
+    init(cardID: String) {
+        self.cardID = cardID
+        super.init(frame: .zero)
+        autoresizingMask = [.width, .height]
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func setText(title: String, message: String) {
+        ScribbleLabels.identify(self, cardID, label: title)
+        setAccessibilityValue(title)
+        titleLabel.stringValue = title
+        titleLabel.font = AereTheme.nsTitleFont(size: 16, weight: .bold)
+        titleLabel.textColor = AereTheme.Swatch.ink.nsColor
+        titleLabel.maximumNumberOfLines = 3
+        messageLabel.stringValue = message
+        messageLabel.font = AereTheme.nsBodyFont(size: 12)
+        messageLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
+    }
+
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { false }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    func configure(_ button: ScribbleNSButton, _ title: String, _ identifier: String,
+                   _ style: ScribbleNSButton.Style, _ action: Selector) {
+        button.title = title
+        button.style = style
+        button.seed = AereTheme.seed(for: identifier)
+        ScribbleLabels.identify(button, identifier, label: title)
+        button.target = self
+        button.action = action
+        button.refusesFirstResponder = true
+        addSubview(button)
+    }
+
+    /// The card moved under the pointer (another window): its buttons wait again, as on a new card.
+    func restartGuard() { shownAt = ProcessInfo.processInfo.systemUptime }
+
+    var isGuardOver: Bool { ProcessInfo.processInfo.systemUptime - shownAt >= Self.guardDelay }
+
+    var acceptsAnswer: Bool {
+        guard isGuardOver else {
+            ignoredPresses += 1
+            return false
+        }
+        return true
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = superview.map { convert(point, from: $0) } ?? point
+        guard cardRect.insetBy(dx: -4, dy: -4).contains(local) else { return nil }
+        return super.hitTest(point) ?? self
+    }
+
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {}
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let seed = AereTheme.seed(for: cardID)
+        let off = AereTheme.shadowOffset
+        let shadow = ScribblePen.roughRoundedRect(cardRect.offsetBy(dx: off, dy: off), radius: AereTheme.cornerRadius,
+                                                  seed: seed, wobble: 0.6, outline: false).cgPath
+        ScribbleTexture.fillChecker(ctx, area: shadow, color: AereTheme.Swatch.ink.cgColor(dark: dark), cell: AereTheme.checkerCell)
+        ctx.addPath(ScribblePen.roughRoundedRect(cardRect, radius: AereTheme.cornerRadius, seed: seed, wobble: 0.6, outline: false).cgPath)
+        ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
+        ctx.fillPath()
+        ctx.addPath(ScribblePen.roughRoundedRect(cardRect, radius: AereTheme.cornerRadius, seed: seed, wobble: 0.6, outline: true).cgPath)
+        ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+        ctx.setLineWidth(AereTheme.line)
+        ctx.setLineCap(.round)
+        ctx.strokePath()
+        guard underlinesTitle else { return }
+        let title = titleLabel.frame
+        let underlineWidth = min(title.width, titleLabel.attributedStringValue.size().width + 6)
+        ctx.addPath(ScribblePen.underline(in: CGRect(x: title.minX - 2, y: title.maxY - 1, width: underlineWidth, height: 6), seed: seed).cgPath)
+        ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+        ctx.setLineWidth(AereTheme.marker)
+        ctx.strokePath()
+    }
+}
+
+final class AgentGrantCardView: AgentAskingCardView {
     /// How long a card ignores its buttons after it appeared (tests lower it, never below zero).
     nonisolated(unsafe) static var answerGuardDelay: TimeInterval = 0.5
+    override class var guardDelay: TimeInterval { answerGuardDelay }
 
     let question: AgentGrantQuestion
     let agentName: String
     var onAnswer: ((AgentGrantAnswer) -> Void)?
-    /// Presses ignored because they came too soon (tests).
-    private(set) var ignoredEarlyPresses = 0
-    private var shownAt = ProcessInfo.processInfo.systemUptime
-    private let titleLabel = NSTextField(wrappingLabelWithString: "")
-    private let messageLabel = NSTextField(wrappingLabelWithString: "")
+    var ignoredEarlyPresses: Int { ignoredPresses }
     private let detailLabel = NSTextField(labelWithString: "")
     private let denyButton = ScribbleNSButton(frame: .zero)
     private let alwaysButton = ScribbleNSButton(frame: .zero)
@@ -89,7 +186,6 @@ final class AgentGrantCardView: ScribbleDrawnView {
     /// before they answer (its tab comes in front, and the card with it).
     var onShowPage: (() -> Void)?
     var offersShowPage = false { didSet { showButton.isHidden = !offersShowPage } }
-    private var cardRect: NSRect = .zero
 
     static let cardWidth: CGFloat = 400
     static let alwaysNote = "Always allow is for every agent on this Mac."
@@ -99,8 +195,7 @@ final class AgentGrantCardView: ScribbleDrawnView {
     init(question: AgentGrantQuestion, agentName: String, offersAlways: Bool = true) {
         self.question = question
         self.agentName = agentName
-        super.init(frame: .zero)
-        autoresizingMask = [.width, .height]
+        super.init(cardID: "aere.agentGrantCard")
         // A site of another Mac is at a port of Aere's here: "localhost:3000 on Mac mini".
         var elsewhere = RemotePages.shared.shownHost(of: URL(string: question.origin))
         // Asked before that site has a port here.
@@ -145,15 +240,7 @@ final class AgentGrantCardView: ScribbleDrawnView {
         case .open, .act, .history, .userPage: if offersAlways { message += " " + Self.alwaysNote }
         case .download, .upload, .checkout, .machine: break
         }
-        ScribbleLabels.identify(self, "aere.agentGrantCard", label: title)
-        setAccessibilityValue(title)
-        titleLabel.stringValue = title
-        titleLabel.font = AereTheme.nsTitleFont(size: 16, weight: .bold)
-        titleLabel.textColor = AereTheme.Swatch.ink.nsColor
-        titleLabel.maximumNumberOfLines = 3
-        messageLabel.stringValue = message
-        messageLabel.font = AereTheme.nsBodyFont(size: 12)
-        messageLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
+        setText(title: title, message: message)
         switch question {
         case .history: detailLabel.stringValue = "Your browsing history"
         case .userPage(let origin): detailLabel.stringValue = origin
@@ -181,36 +268,6 @@ final class AgentGrantCardView: ScribbleDrawnView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    override var isFlipped: Bool { true }
-    override var acceptsFirstResponder: Bool { false }
-    override var mouseDownCanMoveWindow: Bool { false }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    private func configure(_ button: ScribbleNSButton, _ title: String, _ identifier: String,
-                           _ style: ScribbleNSButton.Style, _ action: Selector) {
-        button.title = title
-        button.style = style
-        button.seed = AereTheme.seed(for: identifier)
-        ScribbleLabels.identify(button, identifier, label: title)
-        button.target = self
-        button.action = action
-        button.refusesFirstResponder = true
-        addSubview(button)
-    }
-
-    /// The card moved under the pointer (another window): its buttons wait again, as on a new card.
-    func restartGuard() { shownAt = ProcessInfo.processInfo.systemUptime }
-
-    var isGuardOver: Bool { ProcessInfo.processInfo.systemUptime - shownAt >= Self.answerGuardDelay }
-
-    private var acceptsAnswer: Bool {
-        guard isGuardOver else {
-            ignoredEarlyPresses += 1
-            return false
-        }
-        return true
-    }
 
     @objc private func denyPressed() { if acceptsAnswer { onAnswer?(.deny) } }
     /// Read and act until the agent's chat ends.
@@ -240,15 +297,6 @@ final class AgentGrantCardView: ScribbleDrawnView {
     /// Gives `answer` as if a button said it (past the guard). Tests use it for the gate's finer levels (read only,
     /// once, this task) that the card no longer offers.
     func answer(_ answer: AgentGrantAnswer) { onAnswer?(answer) }
-
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        let local = superview.map { convert(point, from: $0) } ?? point
-        guard cardRect.insetBy(dx: -4, dy: -4).contains(local) else { return nil }
-        return super.hitTest(point) ?? self
-    }
-
-    override func mouseDown(with event: NSEvent) {}
-    override func mouseUp(with event: NSEvent) {}
 
     override func layout() {
         super.layout()
@@ -285,30 +333,6 @@ final class AgentGrantCardView: ScribbleDrawnView {
         let denySize = denyButton.intrinsicContentSize
         denyButton.frame = NSRect(x: cardRect.minX + 24, y: cursor, width: max(denySize.width, 72), height: denySize.height)
         needsDisplay = true
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let seed = AereTheme.seed(for: "aere.agentGrantCard")
-        let off = AereTheme.shadowOffset
-        let shadow = ScribblePen.roughRoundedRect(cardRect.offsetBy(dx: off, dy: off), radius: AereTheme.cornerRadius,
-                                                  seed: seed, wobble: 0.6, outline: false).cgPath
-        ScribbleTexture.fillChecker(ctx, area: shadow, color: AereTheme.Swatch.ink.cgColor(dark: dark), cell: AereTheme.checkerCell)
-        ctx.addPath(ScribblePen.roughRoundedRect(cardRect, radius: AereTheme.cornerRadius, seed: seed, wobble: 0.6, outline: false).cgPath)
-        ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
-        ctx.fillPath()
-        ctx.addPath(ScribblePen.roughRoundedRect(cardRect, radius: AereTheme.cornerRadius, seed: seed, wobble: 0.6, outline: true).cgPath)
-        ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
-        ctx.setLineWidth(AereTheme.line)
-        ctx.setLineCap(.round)
-        ctx.strokePath()
-        let title = titleLabel.frame
-        let underlineWidth = min(title.width, titleLabel.attributedStringValue.size().width + 6)
-        ctx.addPath(ScribblePen.underline(in: CGRect(x: title.minX - 2, y: title.maxY - 1, width: underlineWidth, height: 6), seed: seed).cgPath)
-        ctx.setStrokeColor(AereTheme.Swatch.accent.cgColor(dark: dark))
-        ctx.setLineWidth(AereTheme.marker)
-        ctx.strokePath()
     }
 }
 

@@ -299,4 +299,19 @@ final class CommandBarCommandsUnitTests: AereUnitTestCase {
             XCTAssertEqual(Set(list(typed, on: true).map(\.kind)), [.agentThread], typed)
         }
     }
+
+    // MARK: The window
+
+    /// Another height for the window can cost a key 0.2 s, so it doesn't follow the rows.
+    func testTheWindowIsAsHighAsTheFullestCard() {
+        let heights = (0...CommandBarSuggestion.maxRows).map { CommandBarCardView.height(rows: $0) }
+        let highest = CommandBarCardView.height(rows: CommandBarSuggestion.maxRows)
+        for card in heights {
+            XCTAssertEqual(CommandBarController.panelHeight(card: card, below: 2_000), highest)
+            XCTAssertEqual(CommandBarController.panelHeight(card: card, below: nil), highest)
+            // Near the lower end of the screen it goes that far, and further only for the card.
+            XCTAssertEqual(CommandBarController.panelHeight(card: card, below: 200.5), max(card, 200))
+            XCTAssertEqual(CommandBarController.panelHeight(card: card, below: -10), card)
+        }
+    }
 }

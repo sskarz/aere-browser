@@ -23,8 +23,6 @@ final class AgentsBrowseRow: AgentsRowsSection {
     private(set) var sitesButton: ScribbleNSButton!
     /// Called when the sites button is pressed (the page folds or unfolds the sites list).
     var onToggleSites: (() -> Void)?
-    private(set) var siteCount: Int?
-    private(set) var sitesShown = false
 
     init() {
         super.init(title: "Browse with Aere", identifier: "aere.settings.agents.browse")
@@ -39,8 +37,6 @@ final class AgentsBrowseRow: AgentsRowsSection {
 
     /// Shows the site count (nil while it hasn't loaded) and whether the list is unfolded.
     func update(count: Int?, shown: Bool) {
-        siteCount = count
-        sitesShown = shown
         let title: String
         if shown { title = "Hide sites" }
         else if let count { title = count == 1 ? "1 site ›" : "\(count) sites ›" }

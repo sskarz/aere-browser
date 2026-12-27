@@ -47,7 +47,6 @@ public nonisolated struct PhoneShelf: Codable, Equatable, Sendable {
     // MARK: Highlights
 
     public nonisolated static let colors = HighlightColor.allCases.map(\.rawValue)
-    public nonisolated static let longestMark = HighlightLimits.maxTextLength
 
     /// What tells a page from another here: its address without what doesn't change it. Nil: nothing can be marked there.
     public nonisolated static func key(_ url: URL?) -> String? { url.flatMap(HighlightPageKey.key(for:)) }

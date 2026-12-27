@@ -197,8 +197,6 @@ final class WebKitTab: NSObject, BrowserTabHandle {
     var httpAuthGaveUp = 0
     /// (Bundle fixes 2026-12-13) Restores ended because their first main-frame decision wasn't "allow" (tests).
     private(set) var restoresEndedByDecision = 0
-    /// (Pages 2026-12-13) Certificate failures read for the card's details (tests).
-    private(set) var certificateChecks = 0
 
     /// At most this many popups per `popupBurstInterval` seconds per tab. WebKit already refuses window.open
     /// without a user gesture (`javaScriptCanOpenWindowsAutomatically = false`), but one gesture (or script run
@@ -2328,7 +2326,6 @@ extension WebKitTab: WKNavigationDelegate {
     private func inspectCertificate(of error: Error, for failure: NavigationFailure) {
         guard !isAgentControlled, let trust = CertificateInspector.trust(in: error),
               let host = failure.failingURL?.host(), !host.isEmpty else { return }
-        certificateChecks += 1
         let box = SendableTrust(trust: trust)
         let port = failure.failingURL?.port ?? 443
         Task { [weak self] in

@@ -346,7 +346,7 @@ func parseCombo(_ combo: String) -> (CGKeyCode, CGEventFlags)? {
     let named: [String: CGKeyCode] = [
         "return": 36, "enter": 36, "tab": 48, "space": 49, "delete": 51, "escape": 53, "esc": 53,
         "left": 123, "right": 124, "down": 125, "up": 126, "pageup": 116, "pagedown": 121, "home": 115, "end": 119,
-        "equal": 24, "plus": 24, "minus": 27, "shift": 56, "period": 47, "comma": 43, "slash": 44]
+        "equal": 24, "plus": 24, "minus": 27, "shift": 56, "period": 47, "comma": 43, "slash": 44, "[": 33, "]": 30]
     let letters: [Character: CGKeyCode] = [
         "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13,
         "e": 14, "r": 15, "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "9": 25, "7": 26,

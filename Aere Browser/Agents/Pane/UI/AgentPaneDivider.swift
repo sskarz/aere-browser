@@ -58,12 +58,7 @@ extension AereSettings {
 }
 
 /// The strip in the gap between the page card and the Agent pane that resizes the pane.
-final class AgentPaneDivider: ScribbleDrawnView {
-    static let thickness: CGFloat = 10
-
-    private(set) var isHovering = false
-    private(set) var isDragging = false
-    private var trackingArea: NSTrackingArea?
+final class AgentPaneDivider: EdgeHandleView {
     private var session: (startX: CGFloat, startWidth: CGFloat, direction: CGFloat, moved: Bool)?
     /// Drags that changed the width / double clicks that reset it (tests).
     private(set) var dragCount = 0
@@ -71,53 +66,17 @@ final class AgentPaneDivider: ScribbleDrawnView {
 
     private var root: BrowserRootView? { superview as? BrowserRootView }
 
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        ScribbleLabels.identify(self, "aere.agentPane.divider", label: "Resize Agent Pane")
-        setAccessibilityElement(true)
-        setAccessibilityRole(.splitter)
-        toolTip = "Drag to resize the Agent pane. Double-click to reset."
+    init() {
+        super.init(identifier: "aere.agentPane.divider", label: "Resize Agent Pane",
+                   toolTip: "Drag to resize the Agent pane. Double-click to reset.", seedName: "agentPaneDivider")
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    override var isFlipped: Bool { true }
-    override var mouseDownCanMoveWindow: Bool { false }
-    override var acceptsFirstResponder: Bool { false }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    var cursor: NSCursor { .resizeLeftRight }
 
     func updateAccessibilityValue(width: CGFloat) {
         let value = "\(Int(width.rounded()))"
         if accessibilityValue() as? String != value { setAccessibilityValue(value) }
     }
-
-    override func resetCursorRects() {
-        discardCursorRects()
-        addCursorRect(bounds, cursor: cursor)
-    }
-
-    override func layout() {
-        super.layout()
-        window?.invalidateCursorRects(for: self)
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        refreshHoverArea(&trackingArea, active: .activeAlways)
-    }
-
-    override func mouseEntered(with event: NSEvent) { setHovering(true) }
-    override func mouseExited(with event: NSEvent) { setHovering(false) }
-
-    private func setHovering(_ on: Bool) {
-        guard on != isHovering else { return }
-        isHovering = on
-        needsDisplay = true
-    }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { isHidden ? nil : super.hitTest(point) }
 
     override func mouseDown(with event: NSEvent) {
         guard event.type == .leftMouseDown, let root else { return }
@@ -131,7 +90,6 @@ final class AgentPaneDivider: ScribbleDrawnView {
         // Pane on the right: dragging left widens it.
         session = (x, root.effectiveAgentPaneWidth, root.isAgentPaneOnLeft ? 1 : -1, false)
         isDragging = true
-        needsDisplay = true
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -146,25 +104,10 @@ final class AgentPaneDivider: ScribbleDrawnView {
         guard let finished = session else { return }
         session = nil
         isDragging = false
-        needsDisplay = true
         guard finished.moved, let root else { return }
         dragCount += 1
         // What the window shows is what every window gets (a window too small for it limits only itself).
         root.agentPaneWidth = root.effectiveAgentPaneWidth
         AereSettings.shared.setAgentPaneWidth(root.agentPaneWidth)
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard isHovering || isDragging, let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let length = min(56, bounds.height * 0.5)
-        let x = bounds.midX
-        let a = CGPoint(x: x, y: bounds.midY - length / 2), b = CGPoint(x: x, y: bounds.midY + length / 2)
-        let points = ScribblePen.linePoints(from: a, to: b, seed: AereTheme.seed(for: "agentPaneDivider"), wobble: 0.6)
-        ctx.addPath(ScribblePen.curve(through: points).cgPath)
-        ctx.setLineCap(.round)
-        ctx.setLineWidth(AereTheme.line * 1.4)
-        ctx.setStrokeColor((isDragging ? AereTheme.Swatch.accent : AereTheme.Swatch.ink).cgColor(dark: dark))
-        ctx.strokePath()
     }
 }

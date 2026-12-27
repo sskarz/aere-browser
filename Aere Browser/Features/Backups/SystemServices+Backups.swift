@@ -9,7 +9,7 @@
 import AppKit
 
 extension SystemServices {
-    /// Before the database opens: a restore the user chose is swapped in (current data moved aside, never deleted).
+    /// Before the database opens: a restore the user chose is swapped in (current data moved aside, kept for 30 days).
     static func backupsStoreWillOpen(_ launch: AereLaunchOptions, arguments: [String]) {
         BackupCenter.applyPendingRestore(launch, arguments: arguments)
     }

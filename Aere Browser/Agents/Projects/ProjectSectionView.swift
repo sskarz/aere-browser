@@ -626,7 +626,7 @@ final class ProjectSectionView: FlippedView {
         for view in [newChatRow, newProjectButton] as [NSView] { view.isHidden = !agents }
         let lists = agents && !model.isByMachine
         for view in [projectsLabel, chatsLabel] { view.isHidden = !lists }
-        projectsEmpty.isHidden = !lists || !model.projects.isEmpty
+        projectsEmpty.isHidden = !lists || !model.projects.isEmpty || archivedRow != nil
         chatsEmpty.isHidden = !lists || !model.chats.isEmpty
         guard agents else {
             preferredHeight = y

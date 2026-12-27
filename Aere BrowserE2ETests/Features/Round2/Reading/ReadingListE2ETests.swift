@@ -110,11 +110,6 @@ final class ReadingListE2ETests: AereE2ETestCase {
         window.layoutIfNeeded()
     }
 
-    private func waitForReload(_ browser: BrowserWindowController, after loads: Int) async {
-        _ = await waitUntil(timeout: 5) { browser.library.loadCount > loads }
-        browser.window?.layoutIfNeeded()
-    }
-
     func archiveFile(_ record: ReadingListRecord) -> URL {
         ReadingList.archives.fileURL(profileID: record.profileID, id: record.id)
     }

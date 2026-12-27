@@ -37,12 +37,6 @@ final class RealPrivacyReportE2ETests: AereE2ETestCase {
                 NSURLErrorCannotConnectToHost, NSURLErrorDNSLookupFailed, NSURLErrorTimedOut].contains(failure.code)
     }
 
-    private func looksLikeBotWall(_ title: String) -> Bool {
-        let lower = title.lowercased()
-        return ["just a moment", "attention required", "access denied", "are you a robot", "verify you are human",
-                "unusual traffic", "request blocked", "403 forbidden", "too many requests"].contains { lower.contains($0) }
-    }
-
     /// Loads `address` once and waits for its late ad / tracker loads; returns the tab. Throws XCTSkip on trouble.
     private func load(_ address: String) async throws -> BrowserTabHandle {
         let url = try XCTUnwrap(URL(string: address))
@@ -55,7 +49,7 @@ final class RealPrivacyReportE2ETests: AereE2ETestCase {
             throw XCTSkip("\(address) unreachable: \(failure.title)")
         }
         guard settled else { throw XCTSkip("\(address) didn't finish loading within 60 s") }
-        if looksLikeBotWall(tab.state.title) { throw XCTSkip("\(address) answered with a bot check") }
+        if Self.looksLikeBotWall(tab.state.title) { throw XCTSkip("\(address) answered with a bot check") }
         try await Task.sleep(for: .seconds(10))
         return tab
     }

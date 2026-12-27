@@ -32,8 +32,7 @@ final class ListenToPage {
     /// Why the last session ended (tests and the docs).
     enum StopReason: String { case user, closed, navigated, tabClosed, windowClosed, finished, nothingToRead, replaced }
 
-    /// The tab being read (playing, paused or still preparing), nil when nothing is. Observable: the sidebar's speaker
-    /// indicator and the Reader card follow it.
+    /// The tab being read (playing, paused or still preparing), nil when nothing is. Observable: the Reader card follows it.
     private(set) var speakingTabID: UUID?
     private(set) var status = Status.idle
     /// The sentence being read (index into `plan.sentences`).

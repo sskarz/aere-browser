@@ -46,7 +46,6 @@ private struct ProjectDeskBefore {
 
     /// (On its way out: its ghost.)
     let panel: Place?
-    let panelWasFull: Bool
     let viewer: (view: ArtifactViewerView, place: Place)?
     /// The chat side's place, and its parts'; nil: the panel covered it.
     let chat: Place?
@@ -65,7 +64,6 @@ private struct ProjectDeskBefore {
         }
         let shown: NSView? = desk.threadsPanel.isHidden ? desk.leavingPanel : desk.threadsPanel
         panel = shown.map(InkSettle.place(of:))
-        panelWasFull = desk.showsOnlyPanel
         viewer = desk.viewer.map { ($0, InkSettle.place(of: $0)) }
         let chatView = desk.chatView.flatMap { $0.isHidden ? nil : $0 }
         chat = chatView.map(InkSettle.place(of:))

@@ -54,12 +54,15 @@ enum AgentPanePermissionDefault: String, CaseIterable {
         switch self {
         case .agentDefault: return nil
         case .auto:
-            return find { $0.contains("auto") && !editWords($0) } ?? AgentPanePermissionDefault.acceptEdits.match(option)
+            return find { $0.contains("auto") && !editWords($0) && !Self.neverAsks($0) } ?? AgentPanePermissionDefault.acceptEdits.match(option)
         case .acceptEdits: return find { editWords($0) && !$0.contains("plan") }
         case .ask: return find { $0.contains("default") || $0.contains("ask") || $0.contains("manual") || $0.contains("read") }
         case .plan: return find { $0.contains("plan") }
         }
     }
+
+    /// The words (value and name) of a mode that asks nothing. Copilot's "autopilot" isn't an Auto that asks when something is risky.
+    private static func neverAsks(_ words: String) -> Bool { ["bypass", "autopilot", "yolo"].contains { words.contains($0) } }
 
     /// The permission menu's last line: the mode this agent's new chats really start in, by the agent's own name for it.
     func newChatsLine(_ option: AgentChatConfigOption, agent: String) -> String {
@@ -79,7 +82,7 @@ enum AgentPanePermissionDefault: String, CaseIterable {
         guard let last else {
             return option.currentValue == Self.plan.match(option) ? option.currentValue : nil
         }
-        guard option.choices.contains(where: { $0.value == last }) else { return nil }
+        guard let choice = option.choices.first(where: { $0.value == last }), !neverAsks((choice.value + " " + choice.name).lowercased()) else { return nil }
         return last == CodexAppServerClient.ownPermissionsID || Self.auto.match(option) == nil || allCases.contains { $0.match(option) == last } ? last : nil
     }
 
@@ -89,7 +92,7 @@ enum AgentPanePermissionDefault: String, CaseIterable {
         let text = (choice.value + " " + choice.name).lowercased()
         func has(_ words: [String]) -> Bool { words.contains { text.contains($0) } }
         guard choice.value != CodexAppServerClient.ownPermissionsID,
-              !has(["bypass", "autopilot", "yolo", "full", "never", "allow", "dont", "don't", "don\u{2019}t", "danger", "skip", "unrestricted"]) else { return false }
+              !neverAsks(text), !has(["full", "never", "allow", "dont", "don't", "don\u{2019}t", "danger", "skip", "unrestricted"]) else { return false }
         return choice.value == usual || has(["auto", "accept", "edit", "default", "ask", "manual", "read", "plan"])
     }
 

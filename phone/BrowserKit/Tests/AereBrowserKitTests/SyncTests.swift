@@ -185,6 +185,23 @@ struct Dice: RandomNumberGenerator {
         #expect(phone.browser.sync.stopped == .newPhone)
     }
 
+    /// Signed out of iCloud when the app starts, and signed in later in the Settings app: sync goes on when Aere is back in front.
+    @Test func syncGoesOnAfterALaterSignIn() async {
+        let phone = Device(cloudWithAMac())
+        await phone.join()
+        phone.transport.isSignedOut = true
+        await phone.restart()
+        #expect(phone.browser.sync.isOn)
+        #expect(phone.browser.sync.trouble == .signedOut)
+        phone.pin("Later", "https://later.example.com/")
+        await phone.sync()
+        #expect(phone.browser.sync.waiting > 0, "nothing goes out while nobody is signed in")
+        phone.transport.isSignedOut = false
+        await phone.sync()
+        #expect(phone.browser.sync.trouble == nil)
+        #expect(phone.browser.sync.waiting == 0)
+    }
+
     @Test func offRenamedAndOnMakesNoSecondHome() async {
         let cloud = cloudWithAMac(), mac = Device(cloud, "Mac")
         await mac.join()
