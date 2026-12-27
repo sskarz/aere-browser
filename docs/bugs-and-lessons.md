@@ -6961,3 +6961,21 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** What goes to disk is written again without sent forms, on the Mac also without typed text (it stays in memory while Aere runs). What was saved before is cleaned: the database in the background after the first start of each version (an older one may have written meanwhile), the backups when that found something, the phone's files once.
 - **Verification:** `SavedTabStateUnitTests` with WebKit's own states, `testWhatTabsSavedOfFormsGoes`, `SavedTabStateTests` in the iPhone package.
 - **Lesson:** Before an opaque value from a framework goes to disk, look at what is in it. "Where the tab was" can be everything the person did there.
+
+### 2463. Codex's commands seemed to run for ever (2026-12-27)
+- **Area:** Agent pane, Codex
+- **Symptom:** In a long turn every command had a turning ring, 16 minutes on, while Aere's own steps between them had ended.
+- **Root Cause:** Aere took a command as running until Codex sent its `item/completed`. On the Mac mini Codex 0.179.0 sends that late when the login shell leaves a process behind that holds the output: after the next step, or after the turn. Upstream reports know ends that never come (openai/codex #64531). Which of these it was in the reported chat isn't known.
+- **Files / Symbols:** `CodexAppServerClient.commandStarted`, `checkCommands`, `AgentPaneChat.updateEarlierTool`.
+- **Fix / Mitigation:** Aere asks Codex which commands still run and ends the others. One that really runs keeps its ring. An end that comes in a later turn goes to the step's own row.
+- **Verification:** `testACommandThatNeverSaysItEndedIsEndedWhenCodexNoLongerRunsIt`, `testACodexThatCantSayWhatRunsIsLeftAlone`, `testAStepThatEndsInALaterTurnEndsWhereItStands`.
+- **Lesson:** "It hasn't said it ended" isn't "it runs". Where the other side can be asked, ask.
+
+### 2464. Codex's links stood there as typed (2026-12-27)
+- **Area:** Agent pane, Markdown, on the Mac and the iPhone
+- **Symptom:** `[Open the mockup](</Users/…/Application Support/…/index.html>)` showed with its brackets and its whole path.
+- **Root Cause:** `escapingHTML` writes `\<` for every `<`, so an address in angle brackets was none any more. Paths were no links at all.
+- **Files / Symbols:** `AgentPaneMarkdownAddress`, `AereInlineRefs.filePath`, `AgentPaneController.showFile`, `ArtifactRender.linkParts`, `PhoneText.markdown`.
+- **Fix / Mitigation:** Such addresses are spelled out before the text is read, also while it streams. A file of an artifact opens the artifact in Aere; any other is shown in Finder, never opened. The iPhone opens artifacts only.
+- **Verification:** `AgentPaneInlineLinksUnitTests`, `AgentPaneStreamingMarkdownUnitTests`, `PhoneProjectSetupTests`.
+- **Lesson:** Each agent writes its own Markdown. Try a new agent's real answers, not only the forms the others use.

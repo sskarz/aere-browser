@@ -119,7 +119,7 @@ struct CardView: View {
 }
 
 /// Quiet words, some of which open a thread.
-private enum QuietLine {
+enum QuietLine {
     static func text(_ pieces: [(words: String, thread: UUID?)]) -> AttributedString {
         pieces.reduce(into: AttributedString()) { line, piece in
             var words = AttributedString(piece.words)

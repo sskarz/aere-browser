@@ -204,7 +204,7 @@ nonisolated enum AgentPaneMediaText {
     }
 
     /// The address in the brackets at `at`, without its title, and the place after them.
-    private static func address(_ all: [Character], at: Int) -> (address: String, end: Int)? {
+    static func address(_ all: [Character], at: Int) -> (address: String, end: Int)? {
         guard at < all.count, all[at] == "(" else { return nil }
         let end: Int
         var text: String

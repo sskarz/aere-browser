@@ -43,6 +43,49 @@ extension AgentPaneUnitTests {
         await client.close()
     }
 
+    /// Bug class (2026-12-27): Codex went on, but never said that a command ended: its step spun until the turn's end.
+    func testACommandThatNeverSaysItEndedIsEndedWhenCodexNoLongerRunsIt() async throws {
+        let scratch = try makeScratch()
+        let client = CodexAppServerClient(launch: try fakeLaunch(codex: true, scratch: scratch), commandCheckDelays: [0.05])
+        let log = AgentChatLog(client)
+        _ = try await client.start()
+        _ = try await client.newSession(AgentChatSessionOptions(mcpServer: AgentChatMCPServer(command: "/usr/bin/true", environment: [:]), projectFolder: nil))
+        let turn = Task { try await client.prompt([.text("noend")]) }
+        let asked = await waitUntil { log.permissions.count == 1 }
+        XCTAssertTrue(asked)
+        let ended = await waitUntil { log.toolUpdates.count == 2 }
+        XCTAssertTrue(ended, "\(log.toolUpdates)")
+        XCTAssertEqual(Set(log.toolUpdates.map(\.id)), ["a", "b"])
+        XCTAssertEqual(log.toolUpdates.map(\.status), [.completed, .completed])
+        XCTAssertTrue(log.toolUpdates.allSatisfy { $0.title.contains("run") }, "the step keeps its command")
+        try await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertEqual(log.toolUpdates.count, 2, "one still runs, and one waits for the person: they go on")
+        await client.respond(to: try XCTUnwrap(log.permissions.first).id, with: .selected(optionID: "decline"))
+        _ = try await turn.value
+        _ = await waitUntil { log.turnEnds.count == 1 }
+        XCTAssertEqual(log.toolUpdates.suffix(2).map(\.id), ["c", "d"], "what Codex says itself stands")
+        XCTAssertEqual(log.toolUpdates.suffix(2).map(\.status), [.failed, .failed])
+        await client.close()
+    }
+
+    /// An older Codex can't say what runs: its steps wait for its word, and it isn't asked again and again.
+    func testACodexThatCantSayWhatRunsIsLeftAlone() async throws {
+        let scratch = try makeScratch()
+        let client = CodexAppServerClient(launch: try fakeLaunch(codex: true, scratch: scratch), commandCheckDelays: [0.05])
+        let log = AgentChatLog(client)
+        _ = try await client.start()
+        _ = try await client.newSession(AgentChatSessionOptions(mcpServer: AgentChatMCPServer(command: "/usr/bin/true", environment: [:]), projectFolder: nil))
+        let turn = Task { try await client.prompt([.text("noend oldcodex")]) }
+        _ = await waitUntil { log.permissions.count == 1 }
+        try await Task.sleep(nanoseconds: 400_000_000)
+        XCTAssertEqual(log.toolUpdates, [])
+        await client.respond(to: try XCTUnwrap(log.permissions.first).id, with: .selected(optionID: "decline"))
+        _ = try await turn.value
+        let said = await waitUntil { log.text.hasSuffix("lists: 1") }
+        XCTAssertTrue(said, log.text)
+        await client.close()
+    }
+
     /// The plan of Codex's Plan mode is an item of its own, in no message.
     func testCodexsFinishedPlanIsPartOfTheAnswer() async throws {
         let scratch = try makeScratch()

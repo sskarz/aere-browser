@@ -63,6 +63,12 @@ public enum PhoneText {
     /// What Copy and Share give of a message or an answer.
     public static func shared(_ text: String) -> String { AgentPaneMediaText.shared(text) }
 
+    /// A line of an answer as `AttributedString(markdown:)` reads all of its links.
+    public static func markdown(_ line: String) -> String { AgentPaneMarkdownAddress.spelledOut(line) }
+
+    /// "t3" when that thread of the project sent the message, not the person.
+    public static func thread(sending entry: RemoteEntry) -> String? { AereInlineRefs.threadLabel(from: entry.from) }
+
     /// A link without the name and password that may stand before its site: "https://bank.example@evil.example" looks like the bank's.
     public static func withoutName(_ url: URL) -> URL? {
         guard url.scheme?.lowercased() != "mailto" else { return url }

@@ -42,6 +42,6 @@ A forwarded message **with no note** counts as the person writing in that thread
 
 - The person's files are copied into the thread's own attachment folder when the forward is handed over (the coordinator chat's folder goes when it closes).
 - A forward that never reaches its thread (the thread stopped or closed with it queued) is taken back, so it can be sent again and isn't listed under "also in".
-- Only exact senders are hidden ("the coordinator", "the coordinator's plan", "thread tN"), and only in threads: in the coordinator chat a thread's question stays a labelled bubble.
+- Only exact senders are hidden ("the coordinator", "the coordinator's plan", "thread tN"), and only in threads: in the coordinator chat a thread's question is one quiet line, **t3 · Title: its words** (`ProjectNoteLine.Kind.wrote`), whose name opens the thread. The agent still gets it as "From thread t3 (an agent, not the person)".
 - "Started by the coordinator" shows only for a chat's real first message, not once earlier lines were trimmed.
 - `pass_on: "none"` (or null) is accepted from threads too; only "latest" is coordinator-only.

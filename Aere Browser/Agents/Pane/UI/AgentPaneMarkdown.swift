@@ -14,7 +14,8 @@
 //  restarts at that block, not at the top of the answer. An unclosed code fence is drawn as code while it streams.
 //
 //  Safety: the text is the agent's (untrusted). It is drawn as text only: no HTML. Links open only for http(s) and mailto,
-//  in a new tab of this window, after the person clicks them. The pictures, videos and sounds it names (`![words](address)`)
+//  in a new tab of this window, after the person clicks them. A file's link is never opened: it shows an artifact in Aere, or
+//  the file in Finder (`AgentPaneController.showFile`). The pictures, videos and sounds it names (`![words](address)`)
 //  are drawn by `AgentPaneMediaView`; which of them load, `AgentPaneMediaDesk` decides (docs/features/chat-media.md).
 //
 
@@ -47,7 +48,7 @@ enum AgentPaneMarkdownStyle {
         let options = AttributedString.MarkdownParsingOptions(allowsExtendedAttributes: false,
                                                               interpretedSyntax: .inlineOnlyPreservingWhitespace,
                                                               failurePolicy: .returnPartiallyParsedIfPossible)
-        guard let parsed = try? AttributedString(markdown: escapingHTML(text), options: options) else {
+        guard let parsed = try? AttributedString(markdown: escapingHTML(AgentPaneMarkdownAddress.spelledOut(text)), options: options) else {
             return NSMutableAttributedString(string: text, attributes: [.font: font, .foregroundColor: color.nsColor])
         }
         for run in parsed.runs {
@@ -79,6 +80,9 @@ enum AgentPaneMarkdownStyle {
                 // (2026-12-16) "[Fix export](thread:t3)": drawn as the thread's link when its project has a t3
                 // (`AgentPaneInlineLinks.decorate`), else as plain words.
                 attributes[AgentPaneInlineLinks.threadRefKey] = thread
+            } else if let url = run.link, let path = AereInlineRefs.filePath(inLink: url) {
+                // A file: a link where the chat works on this Mac (`AgentPaneInlineLinks.decorate`), else plain words.
+                attributes[AgentPaneInlineLinks.fileRefKey] = path
             }
             attributes[.font] = runFont
             out.append(NSAttributedString(string: piece, attributes: attributes))
@@ -608,9 +612,9 @@ final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
         let url = (link as? URL) ?? (link as? String).flatMap(URL.init(string:))
         guard let url, let scheme = url.scheme?.lowercased(),
-              ["http", "https", "mailto", AereInlineRefs.threadScheme].contains(scheme) else { return true }
-        // (2026-12-16) A thread's link only goes to the chat that drew it (it opens the thread in the project's panel).
-        if scheme == AereInlineRefs.threadScheme { onOpenLink?(url); return true }
+              ["http", "https", "mailto", AereInlineRefs.threadScheme, AereInlineRefs.fileScheme].contains(scheme) else { return true }
+        // (2026-12-16) A thread's link only goes to the chat that drew it (it opens the thread in the project's panel). So does a file's.
+        if [AereInlineRefs.threadScheme, AereInlineRefs.fileScheme].contains(scheme) { onOpenLink?(url); return true }
         if let onOpenLink { onOpenLink(url) } else { NSWorkspace.shared.open(url) }
         return true
     }

@@ -158,7 +158,7 @@ nonisolated enum AgentPaneStreamingMarkdown {
         var openCount: [Token: Int] = [:]
         var codeOpen: (ticks: Int, at: Int)?
         var danglingFrom: Int?
-        var i = 0
+        var i = 0, misses = 0
         func text(_ t: Token) -> String {
             switch t {
             case .star1: return "*"
@@ -183,6 +183,11 @@ nonisolated enum AgentPaneStreamingMarkdown {
                 continue
             }
             if codeOpen != nil { i += 1; continue }
+            // What stands in a whole address marks nothing ("…/_shared/a*b.html").
+            if c == "]", i + 1 < body.count, body[i + 1] == "(", misses < AgentPaneMarkdownAddress.mostMisses {
+                if case .whole(_, let end) = AgentPaneMarkdownAddress.read(body, at: i + 1) { i = end; continue }
+                misses += 1
+            }
             guard c == "*" || c == "_" || c == "~" else { i += 1; continue }
             var run = 0
             while i + run < body.count, body[i + run] == c { run += 1 }
@@ -294,11 +299,25 @@ nonisolated enum AgentPaneStreamingMarkdown {
         // The last "[" outside code that starts a link (not "array[i").
         var inCode = false
         var lastOpen: Int?
-        var i = 0
+        /// The last link's address is one with spaces, and isn't whole: a ")" in it doesn't end it.
+        var isComing = false
+        var i = 0, misses = 0
         while i < body.count {
             let c = body[i]
             if c == "\\" { i += 2; continue }
             if c == "`" { inCode.toggle() }
+            if !inCode, c == "]", let open = lastOpen, open == 0 || body[open - 1] != "!", i + 1 < body.count, body[i + 1] == "(",
+               misses < AgentPaneMarkdownAddress.mostMisses {
+                switch AgentPaneMarkdownAddress.read(body, at: i + 1) {
+                case .whole(_, let end):
+                    lastOpen = nil
+                    i = end
+                    continue
+                case .coming: isComing = true
+                case .none: misses += 1
+                }
+                if isComing { break }
+            }
             if !inCode, c == "[" {
                 let before: Character? = i > 0 ? body[i - 1] : nil
                 if before == nil || !(before!.isLetter || before!.isNumber) { lastOpen = i }
@@ -331,7 +350,7 @@ nonisolated enum AgentPaneStreamingMarkdown {
         let after = body[(close + 1)...]
         if after.isEmpty { return Array(body[..<open]) + label }  // "[the docs]" before its "(" (words never blink)
         guard after.first == "(" else { return body }
-        if after.contains(")") { return body }
+        if !isComing, after.contains(")") { return body }
         return Array(body[..<open]) + label  // "[the docs](https://exa"
     }
 }

@@ -2638,11 +2638,32 @@ final class AgentPaneController {
             browser?.openThreadLink(key)
             return
         }
+        if let path = AereInlineRefs.file(inPress: url) { return showFile(path) }
         guard let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) else { return }
         openedLinks += 1
         if scheme == "mailto" { NSWorkspace.shared.open(url); return }
         browser?.openTab(url: url, inBackground: false)
     }
+
+    /// A file named in an answer. One that Aere keeps for an artifact shows the artifact. Any other is shown in Finder: an agent's words
+    /// can name anything, and opening a file may run it.
+    private func showFile(_ path: String) {
+        openedLinks += 1
+        if let (id, version) = AgentPaneFileLinks.artifact(path) {
+            browser?.openArtifact(id, version: AereArtifacts.artifact(id)?.latestVersion == version ? nil : version)
+            return
+        }
+        let file = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+        guard (try? file.checkResourceIsReachable()) == true else {
+            browser?.rootView.pageNotice.show("That file isn’t there.", kind: .problem)
+            return
+        }
+        shownFile = file
+        if Self.testRevealsInFinder { NSWorkspace.shared.activateFileViewerSelecting([file]) }
+    }
+
+    /// The file last shown in Finder (tests).
+    private(set) var shownFile: URL?
 
     /// Links opened from answers (tests).
     private(set) var openedLinks = 0

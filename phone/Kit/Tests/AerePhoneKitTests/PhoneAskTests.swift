@@ -283,6 +283,12 @@ final class PhoneAskTests: XCTestCase {
         onCard.isOnCard = true
         other.from = "the coordinator"
         XCTAssertEqual(PhoneText.shown([picked, onCard, other]), [other])
+        XCTAssertNil(PhoneText.thread(sending: other))
+        XCTAssertNil(PhoneText.thread(sending: hello))
+        for (from, label) in [("thread t42", "t42"), ("thread t", nil), ("thread pool fix", nil), ("thread t3 x", nil)] {
+            other.from = from
+            XCTAssertEqual(PhoneText.thread(sending: other), label, from)
+        }
     }
 
     func testCardsAPhoneKnowsAndOneItDoesnt() {

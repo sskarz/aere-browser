@@ -2684,11 +2684,11 @@ final class AgentPaneChat {
     /// thread's question): the agent gets it, the person sees the agent's answer. A thread the coordinator started
     /// with no message of the person's shows one line for its first one instead ("Started by the coordinator").
     /// (Review) Exact senders only: a hand-off from a chat titled "thread pool fix" isn't hidden. The coordinator chat
-    /// hides nothing (a thread's question there stays a labelled bubble): `AgentPaneTranscript.hidesRelays`.
+    /// hides nothing (a thread's question there is a note's line, `ProjectNoteLine`): `AgentPaneTranscript.hidesRelays`.
     static func isHiddenRelay(_ entry: AgentPaneEntry) -> Bool {
         guard case .user = entry.kind, let from = entry.from else { return false }
         if from == "the coordinator" || from == "the coordinator's plan" { return true }
-        return from.range(of: #"^thread t[0-9]+$"#, options: .regularExpression) != nil
+        return AereInlineRefs.threadLabel(from: from) != nil
     }
 
     /// (2026-12-17) What goes after a forwarded message, in the same prompt: Aere's line saying whose words they are, and
@@ -4173,7 +4173,8 @@ final class AgentPaneChat {
             defer { claimAwaitingCards(); queueSawStep(call); showWhatItMade(call); media.stepEnded(raw) }
             // (2026-12-14) A step that finishes after the agent already wrote more (Antigravity does) is updated where it
             // is, in its own row: it used to start a new row with a copy of the step, and its first copy spun forever.
-            if updateEarlierTool(call) { return }
+            // A command left running ends in a later turn.
+            if updateEarlierTool(call, inThisTurn: false) { return }
             updateActivity { activity in
                 if let index = activity.tools.lastIndex(where: { $0.id == call.id }) {
                     Self.merge(call, into: &activity.tools[index])
@@ -4376,18 +4377,18 @@ final class AgentPaneChat {
         if merged.kind.isEmpty || merged.kind == "other", !call.kind.isEmpty { merged.kind = call.kind }
     }
 
-    /// How far back (rows) an update looks for its step in this turn's earlier activity rows.
+    /// How far back (rows) a step sent again is looked for in this turn's earlier activity rows.
     private static let earlierToolSearch = 60
 
-    /// (2026-12-14) Updates `call` in an activity row of this turn that is no longer the open one. False when it isn't
+    /// (2026-12-14) Updates `call` in an activity row (of this turn) that is no longer the open one. False when it isn't
     /// there (the open row, or a new call, takes it).
-    private func updateEarlierTool(_ call: AgentChatToolCall) -> Bool {
+    private func updateEarlierTool(_ call: AgentChatToolCall, inThisTurn: Bool = true) -> Bool {
         var index = entries.count - 1
         var looked = 0
-        while index >= 0, looked < Self.earlierToolSearch {
+        while index >= 0, looked < Self.earlierToolSearch || !inThisTurn {
             defer { index -= 1; looked += 1 }
             switch entries[index].kind {
-            case .user where Self.startsTurn(entries[index]): return false
+            case .user where inThisTurn && Self.startsTurn(entries[index]): return false
             case .activity(var activity):
                 guard let at = activity.tools.lastIndex(where: { $0.id == call.id }) else { continue }
                 // The open row (the last, still running) is `updateActivity`'s.

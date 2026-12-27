@@ -22,7 +22,9 @@ struct EntryView: View {
     var body: some View {
         switch entry.kind {
         case "user":
-            if let agent = PhoneText.agentBefore(entry) { FromEarlier(agent: agent, text: entry.text, link: link, chat: chat) } else if let from = entry.from {
+            if let agent = PhoneText.agentBefore(entry) { FromEarlier(agent: agent, text: entry.text, link: link, chat: chat) }
+            else if let label = PhoneText.thread(sending: entry) { FromThread(label: label, text: entry.text, link: link) }
+            else if let from = entry.from {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("From \(from)").font(.small).soft()
                     BlocksView(text: entry.text) { app.acts(for: entry.text) }
@@ -42,6 +44,20 @@ struct EntryView: View {
         // A notice, and anything a newer Aere adds: its words.
         default: NoticeView(text: entry.text, isProblem: entry.isProblem ?? false)
         }
+    }
+}
+
+/// What a thread wrote to the coordinator. The Mac's line for it (`ProjectNoteLine`).
+private struct FromThread: View {
+    let label: String
+    let text: String
+    let link: PhoneLink
+    @Environment(\.refs) private var refs
+
+    var body: some View {
+        let thread = refs.thread(label)
+        Text(QuietLine.text([(thread.flatMap(link.thread)?.title ?? label, thread), (": \(RemoteNames.oneLine(PhoneText.visible(text)))", nil)]))
+            .font(.subheadline).soft().lineLimit(4).frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

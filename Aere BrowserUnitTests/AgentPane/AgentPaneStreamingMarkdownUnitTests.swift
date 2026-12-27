@@ -57,6 +57,20 @@ final class AgentPaneStreamingMarkdownUnitTests: AereUnitTestCase {
         XCTAssertEqual(settled("see [the docs](https://example.com) now"), "see [the docs](https://example.com) now")
     }
 
+    /// Codex's links: the address in angle brackets, with spaces.
+    func testAStillComingAddressWithSpacesShowsTheLinksWords() {
+        let whole = "see [the mockup](</Users/me/Application Support/a_b (1)/index.html>) now"
+        for cut in 5...whole.count {
+            let shown = settled(String(whole.prefix(cut)))
+            XCTAssertFalse(shown.contains("](<") && !shown.contains(">)"), shown)
+        }
+        XCTAssertEqual(settled(String(whole.prefix(40))), "see the mockup")
+        XCTAssertEqual(settled("see [the mockup](</Users/me/a (1)"), "see the mockup", "a \")\" in it doesn't end it")
+        XCTAssertEqual(settled("see [the site](<https://exa"), "see the site")
+        XCTAssertEqual(settled("see [notes](/Users/me/My Fi"), "see notes")
+        XCTAssertEqual(settled(whole), whole)
+    }
+
     func testALineThatMayBecomeAnotherBlockWaits() {
         XCTAssertEqual(settled("Intro\n#"), "Intro\n")
         XCTAssertEqual(settled("Intro\n## Ti"), "Intro\n## Ti")

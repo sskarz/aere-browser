@@ -85,6 +85,39 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
         XCTAssertEqual(texts([reported("t1"), told("t1", "t2")]), [0: "t1 · Title t1 reported back", 1: "Caught up on t1 and t2"])
     }
 
+    /// Bug class: a thread's question stood in the coordinator's chat as a bubble with the raw text.
+    func testWhatAThreadWroteIsALineOfItsOwn() throws {
+        func wrote(_ text: String) -> AgentPaneEntry { entry(.user(text: text, context: nil), from: "thread t2") }
+        let entries = [started("t2"), wrote("Which\ncolour?"), wrote("And the font?"), reported("t2")]
+        XCTAssertEqual(texts(entries), [0: "Started t2 · Title t2", 1: "t2 · Title t2: Which colour?", 2: "t2 · Title t2: And the font?",
+                                        3: "t2 · Title t2 reported back"], "neither question goes missing")
+        let line = try XCTUnwrap(ProjectNoteLine.lines(entries)[1])
+        XCTAssertFalse(line.isOutgoing)
+        XCTAssertEqual(line.threads.first?.card?.noteThread, keys["t2"], "its name opens the thread")
+        XCTAssertEqual(line.threads.first?.entry, entries[1].id)
+        // No card names it: the project does.
+        let key = UUID()
+        let known = ProjectNoteLine.lines([wrote("Which colour?")]) {
+            ["t2": AgentPaneThreadRefs.Thread(key: key, id: "t2", title: "Fix export", state: .working)]
+        }
+        XCTAssertEqual(known[0]?.text, "t2 · Fix export: Which colour?")
+        XCTAssertEqual(known[0]?.threads.first?.card?.noteThread, key)
+        XCTAssertEqual(texts([wrote("Which colour?")]), [0: "t2: Which colour?"])
+    }
+
+    func testOnlyTheCoordinatorsChatDrawsAThreadsMessageAsALine() {
+        let question = entry(.user(text: "Which colour?", context: nil), from: "thread t2")
+        XCTAssertTrue(ProjectNoteLine.isNote(question, inCoordinator: true))
+        XCTAssertFalse(ProjectNoteLine.isNote(question, inCoordinator: false))
+        for from in [nil, "thread pool fix", "thread t2 (hand-off)", "the coordinator"] {
+            XCTAssertFalse(ProjectNoteLine.isNote(entry(.user(text: "Hi", context: nil), from: from), inCoordinator: true), from ?? "the person")
+        }
+        let transcript = AgentPaneTranscriptView(frame: NSRect(x: 0, y: 0, width: 600, height: 600))
+        transcript.hidesRelays = false
+        transcript.reload([person("Go"), question])
+        XCTAssertEqual(transcript.noteRows.map { $0.line?.text }, ["t2: Which colour?"])
+    }
+
     func testReadingIsSaidUntilTheCoordinatorWrites() {
         XCTAssertEqual(ProjectNoteLine.reading([reported("t2"), told("t2")]), "Reading what t2 found")
         XCTAssertEqual(ProjectNoteLine.reading([told("t3", "t4"), steps()]), "Reading what t3 and t4 found")
