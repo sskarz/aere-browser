@@ -214,4 +214,85 @@ final class AgentPaneLongChatUnitTests: AereUnitTestCase {
             XCTAssertEqual(held.frame.minY - visible(transcript).minY, place, accuracy: 1, atEnd ? "at the end" : "further up")
         }
     }
+
+    /// Bug class: a chat beside a page goes to the Agents side and back in the same view, drawn and as wide as it is there. Each trip
+    /// left the reader some questions further up.
+    func testTripsBetweenAPageAndTheAgentsSideKeepWhatIsRead() throws {
+        let transcript = transcript(chat(130)), page = transcript.style
+        for share in [0.3, 0.7] {
+            scroll(transcript, to: transcript.documentView!.frame.height * share)
+            let held = try XCTUnwrap(transcript.rows.first { !$0.isHidden && $0.frame.height > 0 && $0.frame.maxY > visible(transcript).minY + 1 })
+            let place = held.frame.minY - visible(transcript).minY
+            for trip in 1...4 {
+                beside(transcript)
+                XCTAssertTrue(held.frame.intersects(visible(transcript)), "beside the page, trip \(trip)")
+                XCTAssertEqual(holes(transcript), 0)
+                back(transcript, page)
+                XCTAssertEqual(held.frame.minY - visible(transcript).minY, place, accuracy: 30, "trip \(trip)")
+                XCTAssertEqual(holes(transcript), 0)
+            }
+        }
+        // At the end it stays at the end.
+        transcript.scrollToBottom()
+        beside(transcript)
+        XCTAssertEqual(visible(transcript).maxY, transcript.documentView!.frame.height, accuracy: 1)
+    }
+
+    private func beside(_ transcript: AgentPaneTranscriptView) {
+        transcript.style = .side
+        transcript.setFrameSize(NSSize(width: 400, height: 600))
+        transcript.layoutSubtreeIfNeeded()
+    }
+    private func back(_ transcript: AgentPaneTranscriptView, _ style: AgentPaneStyle) {
+        transcript.style = style
+        transcript.setFrameSize(NSSize(width: 800, height: 700))
+        transcript.layoutSubtreeIfNeeded()
+    }
+
+    /// (Review) Words get more lines beside a page, code doesn't: a share of the whole answer would be other words.
+    func testATripKeepsTheWordsInALongAnswerWithCode() throws {
+        let words = String(repeating: "Some words of a long answer. ", count: 40)
+        let code = "```swift\n" + (0..<30).map { "let a\($0) = \($0)" }.joined(separator: "\n") + "\n```"
+        let answer = [words, code, words, words, code, words].joined(separator: "\n\n")
+        let transcript = transcript(chat(20) + [entry(.user(text: "All of it", context: nil)), entry(.agent(text: answer))] + chat(20)), page = transcript.style
+        scroll(transcript, to: transcript.rows[61].frame.minY)
+        let row = try XCTUnwrap(transcript.rows[61] as? AgentPaneAgentRow)
+        row.layoutSubtreeIfNeeded()
+        func top(_ index: Int) -> CGFloat {
+            let view = row.markdown.blockViews[index]
+            return view.convert(view.bounds, to: transcript.documentView).minY - visible(transcript).minY
+        }
+        for block in row.markdown.blockViews.indices {
+            scroll(transcript, to: visible(transcript).minY + top(block) + 1)
+            XCTAssertEqual(top(block), -1, accuracy: 1)
+            for trip in 1...2 {
+                beside(transcript)
+                XCTAssertEqual(top(block), -1, accuracy: 24, "part \(block) beside the page, trip \(trip)")
+                back(transcript, page)
+                XCTAssertEqual(top(block), -1, accuracy: 24, "part \(block), trip \(trip)")
+            }
+        }
+    }
+
+    /// (Review) Drawn smaller, what was read just above the end is at it: that isn't following the end.
+    func testATripFromJustAboveTheEndComesBackThere() {
+        let transcript = transcript(chat(40)), page = transcript.style
+        scroll(transcript, to: visible(transcript).minY - 60)
+        let place = transcript.documentView!.frame.height - visible(transcript).maxY
+        XCTAssertGreaterThan(place, 40)
+        for trip in 1...3 {
+            beside(transcript)
+            back(transcript, page)
+            XCTAssertEqual(transcript.documentView!.frame.height - visible(transcript).maxY, place, accuracy: 24, "trip \(trip)")
+        }
+        // Up and down to the end by hand: it follows the end again.
+        beside(transcript)
+        scroll(transcript, to: visible(transcript).minY - 200)
+        scroll(transcript, to: transcript.documentView!.frame.height - visible(transcript).height)
+        back(transcript, page)
+        XCTAssertEqual(visible(transcript).maxY, transcript.documentView!.frame.height, accuracy: 1)
+        beside(transcript)
+        back(transcript, page)
+        XCTAssertEqual(visible(transcript).maxY, transcript.documentView!.frame.height, accuracy: 1)
+    }
 }

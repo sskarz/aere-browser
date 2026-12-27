@@ -5,7 +5,7 @@
 //  (2026-12-10) Unread counts on Favorites and pinned rows. Mail, chat and feed sites put the number of new items in
 //  the page title, "(3) Inbox" or "Inbox (12)"; the sidebar shows it on the tile / row so it can be seen without
 //  opening the tab. Only the page's own live title is read (a sleeping tab keeps the count it had when it slept; a
-//  tab that has not loaded since launch has none). Nothing is shown in incognito windows.
+//  tab that has not loaded since launch shows the one in its saved title). Nothing is shown in incognito windows.
 //
 //  The rule is deliberately tight, because a title is page-supplied text:
 //    - a count is `(N)` or `(N+)` at the very start followed by more text, or `(N)` at the very end after a space;

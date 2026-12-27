@@ -47,13 +47,6 @@ extension AereE2ETestCase {
         window.contentView?.layoutSubtreeIfNeeded()
         return driver.pressElement(identifier: "aere.library.restore.\(entry.id.uuidString)", in: window)
     }
-
-    /// + ▸ Archived Tabs, then waits for the first row put away.
-    func openArchivedTabs(in window: NSWindow) async -> Bool {
-        XCTAssertTrue(driver.pressElement(identifier: "aere.newSpaceButton", in: window)
-                      && driver.pressElement(identifier: "aere.menu.archivedTabs", in: window), "+ ▸ Archived Tabs")
-        return await waitUntil { self.archivedRow(0, in: window) != nil }
-    }
 }
 
 /// (2026-12-14) The Downloads card (`aere.downloadsPopover`, ids by file name) became the drawer's Downloads (ids by

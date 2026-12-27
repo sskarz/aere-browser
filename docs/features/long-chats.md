@@ -16,6 +16,8 @@ drawn again in another style just before it was thrown away on the way back.)
 - A row that was made stays until the chat goes. Its text selection, half-written card and playing video stay with it.
 - With VoiceOver on, every row is made: it goes through them without scrolling first.
 - When the chat on show is loaded anew, waiting rows are as high as the rows were (`drawn`). From Tabs, a chat comes in at its end.
+- A chat beside a page goes to the Agents side and back in the same view, drawn another way and as wide as it is there: the words
+  at the top stay there (`readingPlace`).
 - A row above what is read that grows by itself (the state of a pull request arrives) moves nothing.
 - Known: while the scroll bar's knob is dragged up through rows that aren't made yet, the text can step back once, by some 60 points
   for one frame. The knob goes by the chat's height, which changes meanwhile.

@@ -145,8 +145,7 @@ final class SiteSearchEditorView: FlippedDrawnView, SettingsMeasured, NSTextFiel
         cancelButton.isHidden = true
         for button in [restoreButton!, saveButton!, cancelButton!] { button.look = .flat }
         for box in [keywordBox, nameBox, urlBox] {
-            // Return in any field saves (only Return: leaving a field must not try to save a half-typed site).
-            box.field.cell?.sendsActionOnEndEditing = false
+            // Return in any field saves.
             box.field.target = self
             box.field.action = #selector(saveAction)
             box.field.delegate = self

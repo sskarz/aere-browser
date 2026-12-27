@@ -76,20 +76,6 @@ final class RealAdblockE2ETests: AereE2ETestCase {
     })()
     """
 
-    private func isNetworkProblem(_ failure: NavigationFailure) -> Bool {
-        guard failure.domain == NSURLErrorDomain else { return false }
-        return [NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost, NSURLErrorCannotFindHost,
-                NSURLErrorCannotConnectToHost, NSURLErrorDNSLookupFailed, NSURLErrorTimedOut,
-                NSURLErrorInternationalRoamingOff, NSURLErrorDataNotAllowed].contains(failure.code)
-    }
-
-    private func looksLikeBotWall(_ title: String) -> Bool {
-        let lower = title.lowercased()
-        return ["just a moment", "attention required", "access denied", "are you a robot", "verify you are human",
-                "unusual traffic", "request blocked", "403 forbidden", "too many requests", "pardon our interruption"]
-            .contains { lower.contains($0) }
-    }
-
     /// Loads `address` in a new tab and measures it; throws XCTSkip for network trouble / bot walls.
     private func load(_ address: String, services: WebContentServices) async throws -> Measure {
         let url = try XCTUnwrap(URL(string: address))
@@ -106,11 +92,11 @@ final class RealAdblockE2ETests: AereE2ETestCase {
             }
             try? await Task.sleep(for: .milliseconds(100))
         }
-        if let failure = tab.state.navigationFailure, isNetworkProblem(failure) {
+        if let failure = tab.state.navigationFailure, Self.isNetworkProblem(failure) {
             throw XCTSkip("\(address) unreachable: \(failure.title) (\(failure.domain) \(failure.code))")
         }
         guard settled else { throw XCTSkip("\(address) didn't finish loading within 60 s") }
-        if looksLikeBotWall(tab.state.title) {
+        if Self.looksLikeBotWall(tab.state.title, also: ["pardon our interruption"]) {
             throw XCTSkip("\(address) answered with a bot check (\"\(tab.state.title)\")")
         }
         XCTAssertFalse(tab.state.isCrashed, "\(address): the web content process crashed")

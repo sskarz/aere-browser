@@ -394,6 +394,8 @@ extension SpaceSwipeE2ETests {
     /// Began over the page, fingers wander over the sidebar and the edge: never a swipe, no events used.
     /// Began over the sidebar or the edge, fingers wander over the page: still a swipe to its end.
     func scenarioAGestureKeepsTheOwnerItBeganWith() async throws {
+        SwipeLog.isEnabled = true
+        defer { SwipeLog.isEnabled = false }
         registerFixtures()
         let window = launch()
         let (browser, all) = try spaces()

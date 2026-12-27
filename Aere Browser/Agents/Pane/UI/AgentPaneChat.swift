@@ -124,7 +124,12 @@ struct AgentPaneActivity: Equatable {
     var isRunning = true
 
     /// A step that hasn't said it ended.
-    var hasOpenStep: Bool { tools.contains { $0.status == .pending || $0.status == .inProgress } }
+    var hasOpenStep: Bool { tools.contains(where: \.isOpen) }
+
+    /// What it is at: a step that runs, before one that waits for the person's permission.
+    var currentStep: AgentChatToolCall? {
+        tools.last(where: \.runs) ?? tools.last(where: \.waitsForPermission)
+    }
 
     mutating func stop() {
         isRunning = false
@@ -141,13 +146,16 @@ struct AgentPaneActivity: Equatable {
     /// (Friendly steps) What the tools did in plain words: "Ran 2 commands, read a file · thought 6 s".
     var summary: String {
         var parts: [String] = []
-        if let done = AgentPaneToolText.summary(of: tools, dropped: droppedTools) { parts.append(done) }
         let count = tools.count + droppedTools
+        // What the person didn't allow isn't among what was done. (Alone, its sentence says so.)
+        let refused = count > 1 ? tools.count(where: \.wasRefused) : 0
+        if let done = AgentPaneToolText.summary(of: refused > 0 ? tools.filter { !$0.wasRefused } : tools, dropped: droppedTools) { parts.append(done) }
         if let seconds = thoughtSeconds { parts.append("thought \(seconds) s") }
-        if parts.isEmpty { return isRunning ? "Working…" : "Worked" }
+        if parts.isEmpty, refused == 0 { return isRunning ? "Working…" : "Worked" }
         let failed = tools.filter(\.isFailure).count
         // One step that failed already says so ("Couldn't run the tests").
         if failed > 0, count > 1 { parts.append("\(failed) failed") }
+        if refused > 0 { parts.append(refused == count ? "\(refused) steps didn't run" : "\(refused) didn't run") }
         return AgentPaneToolText.capitalized(parts.joined(separator: " · "))
     }
 }
@@ -681,6 +689,8 @@ final class AgentPaneChat {
     var leavesSessionToDelete = false
     /// (Coordinator inbox) The thread called `report` during the turn that runs (or ran last): its end needs no card.
     var reportedThisTurn = false
+    /// The last turn ended with a question to the person: how it ended is told once they answered or skipped it.
+    var endWaitsForAnswer = false
     /// The person said no to the plan the agent asked about in this turn: the transcript's last row then, and how many steps it had.
     private var planDeclinedAt: (row: Int, steps: Int)?
     /// The turn is over (or as good as over) because the person declined its plan: nothing was done after that.
@@ -3231,6 +3241,7 @@ final class AgentPaneChat {
             return
         }
         reportedThisTurn = false
+        endWaitsForAnswer = false
         planDeclinedAt = nil
         // (Queueing) Antigravity's "Queued Messages" setting may have changed since the last turn.
         queueStyle = AgentPaneQueueStyle.of(choice.kind)
@@ -3473,6 +3484,7 @@ final class AgentPaneChat {
         let waiting = permissionQueue.filter { !localQuestions.contains($0.id) }
         guard !waiting.isEmpty else { return }
         permissionQueue.removeAll { !localQuestions.contains($0.id) }
+        for request in waiting { notePermission(request, .refused) }
         if let ticket { AgentRunSlots.shared.setWaitingForPerson(ticket, false) }
         onChange?(.permission)
         if let client { Task { for request in waiting { await client.respond(to: request.id, with: .cancelled) } } }
@@ -3556,6 +3568,7 @@ final class AgentPaneChat {
         var kind: String? = nil
         var said: String? = nil
         if case .selected(let optionID) = answer { kind = request.options.first { $0.id == optionID }?.kind }
+        notePermission(request, answer == .cancelled || kind?.hasPrefix("reject") == true ? .refused : nil)
         if request.toolCall.plan != nil {
             var steps = 0
             if case .activity(let activity)? = entries.last?.kind { steps = activity.tools.count + activity.droppedTools }
@@ -3696,7 +3709,11 @@ final class AgentPaneChat {
     /// The answers as one message, in Codex's own form: into the running turn (it may be waiting a little for them), else
     /// as the next one. Every question skipped: nothing to say.
     private func sendOpenAnswers(_ open: OpenForm) {
-        guard let raw = open.asked.reply(open.run.answers), let text = AgentChatAsked.readable(raw) else { return }
+        guard let raw = open.asked.reply(open.run.answers), let text = AgentChatAsked.readable(raw) else {
+            // No turn follows whose end would be told.
+            if endWaitsForAnswer, phase == .ready, permissionQueue.isEmpty { ProjectInbox.turnEnded(self, outcome: .finished) }
+            return
+        }
         guard phase == .running, canSteer, !stopAskedThisTurn, let client else { return deliverOpenAnswers(text, raw: raw) }
         // Here, where the person gave them: the agent may write on before it says it took them.
         let entry = placeAnswer(.user(text: text, context: nil), from: Self.codexAnswerSource, joinsTurn: true)
@@ -4332,7 +4349,7 @@ final class AgentPaneChat {
         switch last.kind {
         case .agent: return "writing"
         case .activity(let activity):
-            if let running = activity.tools.last(where: { $0.status == .inProgress || $0.status == .pending }) {
+            if let running = activity.currentStep {
                 return Self.workingPhrase(for: running)
             }
             return "thinking"
@@ -4346,7 +4363,7 @@ final class AgentPaneChat {
     /// How many tools run now. (Claude Code calls a tool pending until its answer is there.)
     var runningTools: Int {
         guard phase == .running, case .activity(let activity)? = entries.last?.kind else { return 0 }
-        return activity.tools.count { $0.status == .inProgress || $0.status == .pending }
+        return activity.tools.count(where: \.runs)
     }
 
     /// (2026-12-14) A shell step that runs Aere's own command line (`aere read`, `~/bin/aere click 3`): the agent is
@@ -4500,7 +4517,7 @@ final class AgentPaneChat {
                 if room > 0 { activity.thought += text.utf16.count <= room ? text : String(text.prefix(room)) }
             }
         case .toolCall(let raw):
-            let call = media.kept(Self.bounded(raw))
+            let call = askedAbout(media.kept(Self.bounded(raw)))
             // (Thread safety PR 2) Which files a project thread changed (only watched, nothing is stopped).
             if projectSpaceID != nil, !isCoordinator, !isReplayingHistory { ProjectThreadEdits.note(call, of: self) }
             if cardedCalls.contains(call.id) { return }
@@ -4510,13 +4527,15 @@ final class AgentPaneChat {
             updateActivity { activity in
                 activity.thoughtEnded = activity.thoughtEnded ?? (activity.thoughtStarted == nil ? nil : Date())
                 if let index = activity.tools.lastIndex(where: { $0.id == call.id }) {
+                    let permission = activity.tools[index].permission
                     activity.tools[index] = call
+                    if call.permission == nil { activity.tools[index].permission = permission }
                 } else {
                     Self.appendTool(call, to: &activity)
                 }
             }
         case .toolCallUpdate(let raw):
-            let call = media.kept(Self.bounded(raw))
+            let call = askedAbout(media.kept(Self.bounded(raw)))
             // (Thread safety PR 2) Which files a project thread changed (only watched, nothing is stopped).
             if projectSpaceID != nil, !isCoordinator, !isReplayingHistory { ProjectThreadEdits.note(call, of: self) }
             if cardedCalls.contains(call.id) { return }
@@ -4567,6 +4586,7 @@ final class AgentPaneChat {
             let before = permissionQueue.first?.id
             let at = permissionQueue.firstIndex { localQuestions.contains($0.id) } ?? permissionQueue.endIndex
             permissionQueue.insert(request, at: at)
+            notePermission(request, .waiting)
             if permissionQueue.first?.id != before {
                 // (Project Spaces, step 1 follow-up) While it waits for the person, its slot is free for another chat.
                 if let ticket { AgentRunSlots.shared.setWaitingForPerson(ticket, true) }
@@ -4723,6 +4743,7 @@ final class AgentPaneChat {
     /// Folds a tool call update into the call it updates.
     static func merge(_ call: AgentChatToolCall, into merged: inout AgentChatToolCall) {
         merged.status = call.status
+        if call.permission != nil { merged.permission = call.permission }
         if !call.title.isEmpty { merged.title = call.title }
         if call.detail != nil { merged.detail = call.detail }
         if call.output != nil { merged.output = call.output }
@@ -4767,6 +4788,32 @@ final class AgentPaneChat {
         return false
     }
 
+    /// The step that `request` asks about says how its permission stands. (Another request for the same step may still wait.)
+    private func notePermission(_ request: AgentChatPermissionRequest, _ permission: AgentChatToolPermission?) {
+        guard request.question == nil else { return }
+        let permission = asksAbout(request.toolCall.id) ? .waiting : permission == .refused && request.toolCall.plan != nil ? nil : permission
+        for index in entries.indices.reversed() {
+            if Self.startsTurn(entries[index]) { return }
+            guard case .activity(var activity) = entries[index].kind,
+                  let at = activity.tools.lastIndex(where: { $0.id == request.toolCall.id }) else { continue }
+            guard activity.tools[at].permission != permission else { return }
+            activity.tools[at].permission = permission
+            entries[index].kind = .activity(activity)
+            markDirty(index)
+            return
+        }
+    }
+
+    private func asksAbout(_ step: String) -> Bool { permissionQueue.contains { $0.question == nil && $0.toolCall.id == step } }
+
+    /// An agent may ask before it tells of the step.
+    private func askedAbout(_ call: AgentChatToolCall) -> AgentChatToolCall {
+        guard !permissionQueue.isEmpty, asksAbout(call.id) else { return call }
+        var call = call
+        call.permission = .waiting
+        return call
+    }
+
     /// (2026-12-14) The turn is over: its steps that never said they finished stop spinning. They count as done after a
     /// turn that ended normally, as failed after one that stopped or failed.
     private func settleTurnTools(failed: Bool) {
@@ -4782,7 +4829,10 @@ final class AgentPaneChat {
                 guard activity.isRunning || activity.hasOpenStep else { continue }
                 if activity.isRunning { activity.stop() }
                 for tool in activity.tools.indices where activity.tools[tool].status == .pending || activity.tools[tool].status == .inProgress {
-                    activity.tools[tool].status = failed ? .failed : .completed
+                    // What the person hadn't allowed didn't run.
+                    let asked = activity.tools[tool].permission != nil
+                    activity.tools[tool].status = failed || asked ? .failed : .completed
+                    if asked { activity.tools[tool].permission = activity.tools[tool].plan == nil ? .refused : nil }
                 }
                 entries[index].kind = .activity(activity)
                 markDirty(index)

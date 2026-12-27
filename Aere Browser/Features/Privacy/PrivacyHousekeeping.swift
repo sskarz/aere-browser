@@ -4,8 +4,8 @@
 //
 //  (Privacy round 2026-12-10) What the privacy features forget when the user forgets things. The Workspace and the
 //  app controller (shell / Lead) call these after their own work:
-//  • "Forget This Site" and Clear Browsing Data delete `site_settings` rows, so the per-site privacy answers go with
-//    them (Safari forgets a site's settings too); the in-memory answers are re-read from the store.
+//  • "Forget This Site" deletes the site's `site_settings` row, so its privacy answers go too (Safari forgets a site's
+//    settings as well); the in-memory answers are re-read from the store. Clear Browsing Data keeps them.
 //  • Clear Browsing Data also forgets the session's HTTPS-First fallbacks (hosts that fell back to http).
 //  • A deleted profile, or a closed incognito window's profile, drops its answers and fallbacks.
 //  • (2026-12-10 round 2) Pop-up answers: Forget This Site and a gone profile drop them. Privacy Report: Clear Browsing
@@ -51,6 +51,7 @@ enum PrivacyHousekeeping {
         PrivacyReportRecorder.shared.forgetProfile(profileID)
         StrictTransportHosts.current.forgetProfile(profileID)  // (Bundle fixes 2026-12-13)
         OpenedNameAddresses.forgetProfile(profileID)  // (Decisions 2026-12-13)
+        AereSettings.shared.forgetDevModeAnswers(profileID: profileID)
     }
 
     private static func reloadAnswers() {

@@ -821,7 +821,7 @@ final class AgentPaneToolStepView: FlippedDrawnView {
         header.attributedTitle = title
         header.setAccessibilityLabel(title.string.trimmingCharacters(in: .whitespaces))
         header.setAccessibilityValue(call.status.rawValue)
-        spinner.isHidden = !(call.status == .inProgress || call.status == .pending)
+        spinner.isHidden = !call.runs
         if isExpanded { showDetails() }
         needsDisplay = true
         needsLayout = true
@@ -1099,7 +1099,7 @@ final class AgentPaneActivityRow: AgentPaneRowView {
         let running = activity.isRunning
         let count = activity.tools.count + activity.droppedTools
         // (Friendly steps) While it runs, the step under way in words ("Reading Package.swift · 3 steps").
-        let current = activity.tools.last { $0.status == .inProgress || $0.status == .pending }
+        let current = activity.currentStep
         let doing = current.map { AgentPanePermissionText.stepLine($0).map { "Aere: " + $0 } ?? AgentPaneToolText.line(for: $0) } ?? "Working"
         let title = running && count > 0 ? "\(doing) · \(count) step\(count == 1 ? "" : "s")" : activity.summary
         let chevron = isExpanded ? "⌄  " : "›  "
@@ -1172,6 +1172,7 @@ final class AgentPaneActivityRow: AgentPaneRowView {
         for call in activity.tools {
             let mark: String
             switch call.status {
+            case _ where call.wasRefused: mark = "–"
             case .pending: mark = "○"
             case .inProgress: mark = "▸"
             case .completed: mark = "✓"
@@ -1252,7 +1253,7 @@ final class AgentPaneActivityRow: AgentPaneRowView {
         ctx.addLine(to: CGPoint(x: trailX, y: bottom))
         ctx.strokePath()
         // A dot by a step that runs (a red ring) or failed (red).
-        for step in steps where step.call.isFailure || [.pending, .inProgress].contains(step.call.status) {
+        for step in steps where step.call.isFailure || step.call.runs {
             let center = CGPoint(x: trailX, y: details.frame.minY + step.frame.minY + 11)
             let dot = CGRect(x: center.x - 4.5, y: center.y - 4.5, width: 9, height: 9)
             ctx.setFillColor(style.ground.cgColor(dark: dark))
@@ -1441,7 +1442,7 @@ final class AgentPaneTranscriptView: NSScrollView {
 
     private var beforeResize: AgentPaneRowsBefore?
     private var laidOutWidth: CGFloat = 0
-    /// Row relayouts (tests: a streamed chunk relays out one row, not all).
+    /// Row relayouts (tests: a chat isn't drawn twice).
     private(set) var measuredRows = 0
     /// The Aere working mark below the last row while a turn runs.
     let working = AgentPaneWorkingView(frame: .zero)
@@ -1514,6 +1515,8 @@ final class AgentPaneTranscriptView: NSScrollView {
     /// (Not while its frame changes: what is round it isn't there yet. The layout says it.)
     @objc private func scrolled() {
         guard !isPlacing else { return }
+        // (The person scrolled: back at the same height later, that place isn't what they read.)
+        if !isArranging, let heldPlace, abs(heldPlace.y - contentView.bounds.minY) >= 0.5 { self.heldPlace = nil }
         makeNear()
         onWordsMoved?()
     }
@@ -1531,14 +1534,17 @@ final class AgentPaneTranscriptView: NSScrollView {
     var style = AgentPaneStyle.side {
         didSet {
             guard style != oldValue else { return }
-            let follow = isAtBottom || rows.isEmpty
+            // (From beside a page to the Agents side and back, the same view goes on: with the words that were read.)
+            let atEnd = isAtBottom || rows.isEmpty
+            let reading = stillHeld ?? (atEnd ? nil : readingPlace())
+            let follow = atEnd && reading == nil
             arranging {
                 rows.forEach { $0.style = style }
                 joinSteps()
                 let width = rowWidth
                 heights = rows.map { $0.height(forWidth: width) }
                 place()
-                if follow { scrollToBottom() }
+                if follow { scrollToBottom() } else if let reading { scroll(to: reading) }
             }
             makeNear(atEnd: follow)
         }
@@ -1726,10 +1732,12 @@ final class AgentPaneTranscriptView: NSScrollView {
             while true {
                 let near = waitingNear()
                 guard !near.isEmpty else { break }
-                let held = atEnd ? nil : rowInView()
+                // (A place that is held can be under the chat's end for now: the row in view isn't it then.)
+                let reading = atEnd ? nil : stillHeld
+                let held = atEnd || reading != nil ? nil : rowInView()
                 make(near)
                 place()
-                if atEnd { scrollToBottom() } else if let held { keep(held) }
+                if atEnd { scrollToBottom() } else if let reading { scroll(to: reading) } else if let held { keep(held) }
             }
         }
     }
@@ -2042,12 +2050,16 @@ final class AgentPaneTranscriptView: NSScrollView {
             contentView.scroll(to: NSPoint(x: 0, y: y))
             reflectScrolledClipView(contentView)
         }
+        heldPlace = nil
+        heldBeforeResize = nil
         makeNear(atEnd: true)
     }
 
     /// (2026-12-14) Whether the end was in view before the last change of size (a permission card or the plan coming
     /// up shrinks the transcript from below: the end stays in view, not under the card).
     private var followAfterResize: Bool?
+    /// The place held then: the scroll view can move it when its height changes.
+    private var heldBeforeResize: ReadingPlace?
     private var laidOutSize: NSSize = .zero
     private var laidOutX: CGFloat = 0
     private var laidOutFoot: CGFloat = 0
@@ -2062,6 +2074,7 @@ final class AgentPaneTranscriptView: NSScrollView {
     private func willResize() {
         if beforeResize == nil { beforeResize = rowsBeforeResize() }
         if followAfterResize == nil { followAfterResize = isAtBottom || rows.isEmpty }
+        if heldBeforeResize == nil { heldBeforeResize = stillHeld }
     }
 
     override func layout() {
@@ -2070,6 +2083,8 @@ final class AgentPaneTranscriptView: NSScrollView {
         let width = rowWidth
         let pending = followAfterResize
         followAfterResize = nil
+        let held = heldBeforeResize ?? stillHeld
+        heldBeforeResize = nil
         let before = beforeResize
         beforeResize = nil
         let size = contentSize
@@ -2081,8 +2096,10 @@ final class AgentPaneTranscriptView: NSScrollView {
         laidOutFoot = foot
         if abs(width - laidOutWidth) > 0.5 {
             laidOutWidth = width
-            let follow = pending ?? isAtBottom
-            let reading = follow ? nil : readingPlace()
+            // (A place that was held comes first: narrower or in another style, what was read just above the end can be at it.)
+            let atEnd = pending ?? isAtBottom
+            let reading = held ?? (atEnd ? nil : readingPlace())
+            let follow = atEnd && reading == nil
             arranging {
                 heights = rows.map { $0.height(forWidth: width) }
                 place()
@@ -2107,6 +2124,8 @@ final class AgentPaneTranscriptView: NSScrollView {
         weak var row: AgentPaneRowView?
         /// How far into the row, as a share of its height (a row that isn't text there).
         var share: CGFloat
+        /// Which part of an answer, and how far into it: an answer drawn in another style has new views.
+        var block: (index: Int, share: CGFloat)?
         weak var text: AgentPaneTextBlockView?
         /// The first character of the line at the top, and how far that line is cut off.
         var character = 0
@@ -2121,12 +2140,23 @@ final class AgentPaneTranscriptView: NSScrollView {
 
     /// The place held since the last change of width, unless the person scrolled or a row above grew since: a drag of the divider changes
     /// the width many times, and finding the line anew each time would creep up line by line.
+    private var stillHeld: ReadingPlace? {
+        guard let heldPlace, let row = heldPlace.row, row.superview === document, abs(heldPlace.y - contentView.bounds.minY) < 0.5,
+              abs(heldPlace.rowY - row.frame.minY) < 0.5, heldPlace.text != nil || abs(heldPlace.rowHeight - row.frame.height) < 0.5 else { return nil }
+        return heldPlace
+    }
+
     private func readingPlace() -> ReadingPlace? {
+        if let stillHeld { return stillHeld }
         let top = contentView.bounds.minY
-        if let heldPlace, let row = heldPlace.row, row.superview === document, abs(heldPlace.y - top) < 0.5,
-           abs(heldPlace.rowY - row.frame.minY) < 0.5, heldPlace.text != nil || abs(heldPlace.rowHeight - row.frame.height) < 0.5 { return heldPlace }
         guard top > 0.5, let row = rows.filter({ $0.frame.height > 0 && $0.frame.maxY > top }).min(by: { $0.frame.minY < $1.frame.minY }) else { return nil }
         var place = ReadingPlace(row: row, share: (top - row.frame.minY) / row.frame.height, y: top)
+        for (index, view) in ((row as? AgentPaneAgentRow)?.markdown.blockViews ?? []).enumerated() {
+            let frame = view.convert(view.bounds, to: document)
+            guard frame.height > 0, top < frame.maxY else { continue }
+            place.block = (index, (top - frame.minY) / frame.height)
+            break
+        }
         if let text = textBlock(at: top, in: row), let layout = text.layoutManager, let container = text.textContainer, layout.numberOfGlyphs > 0 {
             let y = text.convert(NSPoint(x: 0, y: top), from: document).y
             let glyph = layout.glyphIndex(for: NSPoint(x: 0, y: y), in: container)
@@ -2151,10 +2181,16 @@ final class AgentPaneTranscriptView: NSScrollView {
     }
 
     private func scroll(to place: ReadingPlace) {
-        guard let row = place.row else { return }
+        guard let row = place.row, row.superview === document else { return }
+        row.layoutSubtreeIfNeeded()
+        var place = place
         var y = row.frame.minY + place.share * row.frame.height
-        if let text = place.text, let layout = text.layoutManager, let storage = text.textStorage, place.character < storage.length {
-            row.layoutSubtreeIfNeeded()
+        if let block = place.block, let views = (row as? AgentPaneAgentRow)?.markdown.blockViews, views.indices.contains(block.index) {
+            let view = views[block.index], frame = view.convert(view.bounds, to: document)
+            y = frame.minY + block.share * frame.height
+            if place.text?.isDescendant(of: row) != true { place.text = view as? AgentPaneTextBlockView }
+        }
+        if let text = place.text, text.isDescendant(of: row), let layout = text.layoutManager, let storage = text.textStorage, place.character < storage.length {
             let line = layout.lineFragmentRect(forGlyphAt: layout.glyphIndexForCharacter(at: place.character), effectiveRange: nil)
             y = text.convert(NSPoint(x: 0, y: line.minY + place.cut), to: document).y
         }

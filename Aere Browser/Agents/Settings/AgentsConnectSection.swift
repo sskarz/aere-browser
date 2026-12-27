@@ -227,7 +227,6 @@ final class AgentsConnectSection: AgentsSectionView {
             let list = await connectors.targets()
             guard let self, self.loadGeneration == mine else { return }  // a newer load, or a connect, has fresher answers
             guard self.agentsOn else { self.loadedAt = nil; return }  // read again when they are switched back on
-            AereAgentRoster.lastStatuses = list
             // Both detections before the rows are drawn, so a row's words don't flip from one to the other. The page can be
             // drawn while the second one runs (`refresh`), so the first one's answer is kept only once both are in.
             await self.readChatSetup(with: list, generation: mine)
@@ -719,14 +718,7 @@ final class AgentsConnectSection: AgentsSectionView {
 
     // MARK: Layout
 
-    override func height(forWidth width: CGFloat) -> CGFloat { plan(width: width, apply: false) }
-
-    override func layout() {
-        super.layout()
-        _ = plan(width: bounds.width, apply: true)
-    }
-
-    private func plan(width: CGFloat, apply: Bool) -> CGFloat {
+    override func plan(width: CGFloat, apply: Bool) -> CGFloat {
         var y = headerBlock(width: width, apply: apply)
         if !hasConnector {
             let height = AgentsLayout.height(of: unavailableLabel, width: width)

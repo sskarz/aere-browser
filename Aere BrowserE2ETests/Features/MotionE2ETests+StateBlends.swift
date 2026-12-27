@@ -171,7 +171,7 @@ extension MotionE2ETests {
         let bar = browser.commandBar
         browser.showCommandBar(.newTab)
         XCTAssertTrue(bar.isVisible)
-        let card = try XCTUnwrap(bar.panel.contentView)
+        let card = bar.card
         XCTAssertEqual(bar.blendsStarted, 1)
         XCTAssertEqual(opacity(card.layer), 0, accuracy: 0.01)
         XCTAssertEqual(scale(card.layer), 0.97, accuracy: 0.01)
@@ -212,6 +212,24 @@ extension MotionE2ETests {
         AereMotion.finishAll()
         XCTAssertFalse(bar.panel.isVisible)
         XCTAssertEqual(AereMotion.activeCount, 0)
+    }
+
+    /// (Beta 54's review) The lock put a bar that was still fading away with the window's other panels, and the unlock brought it back empty.
+    func lockingAPrivateWindowLeavesNoCommandBarBehind() async throws {
+        _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        PrivateLockController.shared.resetForTests()
+        defer { PrivateLockController.shared.resetForTests() }
+        let incognito = AereAppController.shared.openIncognitoWindow()
+        defer { incognito.window?.close() }
+        let bar = incognito.commandBar
+        incognito.showCommandBar(.newTab)
+        at(1)
+        XCTAssertTrue(bar.isVisible)
+        incognito.lockPrivateWindow(trigger: .command)
+        XCTAssertFalse(bar.isDismissing, "gone at once: it lists tab titles")
+        XCTAssertFalse(bar.panel.isVisible)
+        incognito.unlockPrivateWindow()
+        XCTAssertFalse((incognito.window?.childWindows ?? []).contains { $0 is CommandBarPanel })
     }
 
     /// (Under Reduce Motion: `reduceMotionEveryBlendIsAShortFadeWithNoScaleOrSlide`, overlays too.)

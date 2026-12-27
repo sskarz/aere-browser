@@ -22,7 +22,7 @@ final class LiveFolderCard: OverlayCardView, ErrorLabelCard {
     /// (GitHub) The repository and the token typed (nil = none); true when it became a folder.
     var onCreateGitHub: ((GitHubSource, String?) -> Bool)?
     let stateButton = ScribbleMenuButton(identifier: "aere.liveFolderGitHubState", title: GitHubSource.State.open.label + " ▾")
-    let tokenBox = GitHubTokenBox()
+    let tokenBox = ScribbleFieldBox(identifier: "aere.liveFolderGitHubToken", placeholder: "ghp_… or github_pat_…", isSecret: true)
     let tokenHint = ScribbleLabels.body("", size: 11, swatch: .inkSecondary)
     private(set) var removeTokenButton: ScribbleNSButton!
     /// Remove Token… was confirmed.
@@ -46,6 +46,7 @@ final class LiveFolderCard: OverlayCardView, ErrorLabelCard {
         tokenHint.maximumNumberOfLines = 4
         tokenHint.lineBreakMode = .byWordWrapping
         stateButton.menuProvider = { [weak self] in self?.stateMenu() ?? NSMenu() }
+        tokenBox.field.setAccessibilityLabel("GitHub token (optional)")
         [urlBox, stateButton, tokenBox, tokenHint, removeTokenButton, errorLabel, cancelButton, createButton].forEach(addSubview)
         if let github { choose(github.state) }
         updateMode()
@@ -159,35 +160,5 @@ final class LiveFolderCard: OverlayCardView, ErrorLabelCard {
         let size = createButton.intrinsicContentSize, cancel = cancelButton.intrinsicContentSize
         createButton.frame = NSRect(x: r.maxX - size.width, y: y + 8, width: size.width, height: size.height)
         cancelButton.frame = NSRect(x: createButton.frame.minX - 8 - cancel.width, y: y + 8, width: cancel.width, height: cancel.height)
-    }
-}
-
-
-/// A boxed field whose characters are hidden (a token). Same look as `ScribbleFieldBox`.
-final class GitHubTokenBox: ScribbleDrawnView {
-    let field = NSSecureTextField(string: "")
-
-    init() {
-        super.init(frame: .zero)
-        ScribbleLabels.makePlain(field, font: AereTheme.nsBodyFont(size: 14), multiline: false, placeholder: "ghp_… or github_pat_…")
-        ScribbleLabels.identify(field, "aere.liveFolderGitHubToken", label: "GitHub token (optional)")
-        addSubview(field)
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    override var isFlipped: Bool { true }
-
-    override func layout() {
-        super.layout()
-        let height = field.fittingSize.height
-        field.frame = NSRect(x: 10, y: (bounds.height - height) / 2, width: bounds.width - 20, height: height)
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        ScribbleCardPainter.drawCard(ctx, rect: bounds.insetBy(dx: 1, dy: 1), seed: AereTheme.seed(for: "aere.liveFolderGitHubToken"),
-                                     dark: dark, radius: 8, offset: 0, face: .paper, lineWidth: AereTheme.hairline, wobble: 0.4)
     }
 }
