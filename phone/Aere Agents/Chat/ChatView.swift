@@ -441,8 +441,8 @@ private struct WriteBox: View {
         // Of a new chat its Mac hasn't got yet: what was picked for it here.
         let start = state != nil ? nil : chat.flatMap { link.start(of: $0) }, isOwnCopy = state?.isOwnCopy ?? start?.setup?.ownCopy ?? before?.isOwnCopy
         // The agent that just took over here, until its Mac says how it works: the chips stay as they were.
-        let own = chat.flatMap { link.options(in: $0) }, taking = next == nil && own == nil && chat.map { app.wentOn[$0] != nil && !link.couldGoOn(from: $0) } == true ? agent.map { Addressee.agent(mac: link.id, $0) } : nil
-        let options = next == nil && taking == nil ? own ?? [] : app.options(of: next ?? taking), folder = (state?.folder ?? start?.folder ?? before?.folder).map { RemoteFolders.Folder(path: $0, name: ($0 as NSString).lastPathComponent) }
+        let its = chat.flatMap { link.options(in: $0) }, taking = next == nil && its == nil && chat.map { app.wentOn[$0] != nil && !link.couldGoOn(from: $0) } == true ? agent.map { Addressee.agent(mac: link.id, $0) } : nil
+        let options = next == nil && taking == nil ? its ?? [] : app.options(of: next ?? taking), folder = (state?.folder ?? start?.folder ?? before?.folder).map { RemoteFolders.Folder(path: $0, name: ($0 as NSString).lastPathComponent) }
         let canStop = chat != nil && state.map { PhoneText.canStop($0) } == true, ends: CGFloat = canStop && !isEmpty ? 96 : 52
         // On a phone on its side, over the keyboard, there is room for the files or for how it works.
         let isTight = height == .compact && isOverKeyboard && app.hasFiles(in: box)
