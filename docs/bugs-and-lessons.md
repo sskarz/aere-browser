@@ -6938,6 +6938,6 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Symptom:** Aere was force-quit while a note was being written. At the next start its row said "Untitled Note", though the text was there and the iPhone had the right name.
 - **Root Cause:** The row follows the first line as it is typed, in memory only (`noteTitleChanged`). The save half a second later compared the row with the text, found them the same and left the row's title out. It reached the disk only when something else saved the row.
 - **Files / Symbols:** `Workspace.noteTitleChanged`, `updateNote`, `noteTitlesUnsaved`.
-- **Fix / Mitigation:** The workspace remembers which titles aren't saved yet. At the start a note's row takes its name from the note, so rows that lost theirs before get it back.
-- **Verification:** `ItemDeletionUnitTests.testANotesNameIsSavedWithItsText`.
+- **Fix / Mitigation:** The workspace remembers which titles aren't saved yet. At the start, and when it comes back from the tabs put away, a note's row takes its name from the note, so rows that lost theirs before get it back. A note whose text can't be read keeps the name its row has.
+- **Verification:** `ItemDeletionUnitTests`: `testANotesNameIsSavedWithItsText`, `testANoteThatLostItsNameGetsItBack`, `testANoteThatCantBeReadKeepsItsName`.
 - **Lesson:** "Has it changed?" must be asked against what was saved, never against what is on the screen.

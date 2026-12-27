@@ -563,7 +563,7 @@ final class Workspace {
         for record in snapshot.notes where items[record.id]?.kind == .note {
             noteStored[record.id] = record
             // A note is named by its text: a row left behind by an older Aere or a crash gets its name back.
-            if !record.title.isEmpty { items[record.id]?.title = record.title }
+            if let name = record.name { items[record.id]?.title = name }
         }
         liveFolders = LiveFolderModel(workspace: self, folders: snapshot.liveFolders, items: snapshot.liveFolderItems,
                                       meta: snapshot.meta,
@@ -1435,7 +1435,7 @@ final class Workspace {
             return nil
         }
         let item = SidebarItem(id: record.id, profileID: space.profileID, spaceID: space.id, section: .today,
-                               kind: .note, title: record.title)
+                               kind: .note, title: stored.name ?? record.title)
         items[item.id] = item
         noteStored[item.id] = stored
         placeToday(item, after: nil, in: space)

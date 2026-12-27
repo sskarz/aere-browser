@@ -40,6 +40,28 @@ final class ItemDeletionUnitTests: WindowTabsTestCase {
         let (second, saved) = try await AereStore.open(at: store.url)
         second.close()
         XCTAssertEqual(saved.items.first { $0.id == note }?.title, "Pack the charger")
+    }
+
+    func testANoteThatLostItsNameGetsItBack() async throws {
+        let note = try makeNote("Pack the charger")
+        func loseTheName() throws {
+            let item = try XCTUnwrap(workspace.items[note])
+            item.title = NoteDocument.untitled
+            store.saveItems([item.record])
+        }
+        try loseTheName()
+        try await relaunch()
+        XCTAssertEqual(workspace.items[note]?.title, "Pack the charger", "at the start")
+        try loseTheName()
+        workspace.archive(note)
+        let restored = await workspace.restoreArchived(note, into: home)
+        XCTAssertEqual(restored?.title, "Pack the charger", "from the tabs put away")
+    }
+
+    func testANoteThatCantBeReadKeepsItsName() async throws {
+        let note = try makeNote("Pack the charger")
+        store.saveNote(NoteRecord(id: note, profileID: home.profileID, title: NoteDocument.untitled, body: Data("damaged".utf8),
+                                  createdAt: Date(), updatedAt: Date()))
         try await relaunch()
         XCTAssertEqual(workspace.items[note]?.title, "Pack the charger")
     }

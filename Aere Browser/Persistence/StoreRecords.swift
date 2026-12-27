@@ -161,6 +161,9 @@ nonisolated struct NoteRecord: Sendable, Equatable {
     var plainText: String = ""
     var createdAt: Date
     var updatedAt: Date
+
+    /// The name its text gives it; nil when the text can't be read, so the row keeps the name it has.
+    var name: String? { title.isEmpty || (title == NoteDocument.untitled && NoteDocument.decode(body) == nil) ? nil : title }
 }
 
 /// (M14 Library) A note as the Library lists it: title, the start of its text, dates, and whether it is in the sidebar
