@@ -50,10 +50,10 @@ final class AgentPaneToolTextUnitTests: XCTestCase {
         // Words without a verb, and Aere's own tools.
         XCTAssertEqual(line(asked(.waiting, .pending, "x", summary: "Quietly tidy the cache")), "Waiting for you: Quietly tidy the cache")
         XCTAssertEqual(line(asked(.refused, .failed, "x", summary: "Quietly tidy the cache")), "Didn't run: Quietly tidy the cache")
-        var page = call("mcp__aere__navigate", "mcp", .failed, detail: #"{"url":"https://example.org/"}"#)
-        let words = try XCTUnwrap(AgentPanePermissionText.stepLine(page))
-        page.permission = .refused
-        XCTAssertEqual(AgentPanePermissionText.stepLine(page), "Didn't run: " + words)
+        var thread = call("mcp__aere__start_thread", "mcp", .failed, detail: #"{"task":"Fix the login page"}"#)
+        let words = try XCTUnwrap(AgentPanePermissionText.stepLine(thread))
+        thread.permission = .refused
+        XCTAssertEqual(AgentPanePermissionText.stepLine(thread), "Didn't run: " + words)
 
         let ran = asked(nil, .completed, "ls", summary: "List files"), no = asked(.refused, .failed), broken = asked(nil, .failed)
         func said(_ steps: [AgentChatToolCall]) -> String { AgentPaneActivity(tools: steps, isRunning: false).summary }
