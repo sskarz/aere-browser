@@ -1755,10 +1755,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     }
 
     func reloadSidebar() {
-        SwitchProbe.time("sidebar.reload") { probed_reloadSidebar() }
-    }
-
-    private func probed_reloadSidebar() {
         if rootView.sidebar.dragState == nil || rootView.sidebar.press?.view?.superview == nil {
             rootView.sidebar.clearPress()
         }
@@ -1859,10 +1855,6 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     }
 
     func refreshSelection() {
-        SwitchProbe.time("card.refreshSelection") { probed_refreshSelection() }
-    }
-
-    private func probed_refreshSelection() {
         // (Your Machines, step 3) Put away: nothing is shown or loaded until it comes back (`returnToScreen`).
         guard putAway == nil else { return }
         defer { updatePageMenu() }

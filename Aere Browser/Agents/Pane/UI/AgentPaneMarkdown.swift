@@ -600,11 +600,9 @@ final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
 
     func height(forWidth width: CGFloat) -> CGFloat {
         guard let container = textContainer, let layout = layoutManager else { return 0 }
-        return SwitchProbe.time(width < 80 ? "text.layOut(narrow)" : "text.layOut") {
-            if abs(container.size.width - width) > 0.5 { container.size = NSSize(width: width, height: .greatestFiniteMagnitude) }
-            layout.ensureLayout(for: container)
-            return ceil(layout.usedRect(for: container).height)
-        }
+        if abs(container.size.width - width) > 0.5 { container.size = NSSize(width: width, height: .greatestFiniteMagnitude) }
+        layout.ensureLayout(for: container)
+        return ceil(layout.usedRect(for: container).height)
     }
 
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
@@ -1179,7 +1177,7 @@ final class AgentPaneMarkdownView: FlippedView {
         source = markdown
         drawnUnfinished = isStreaming
         // (Perf, n6) A streaming answer grows by a few words a frame: only its end is parsed again.
-        let blocks = SwitchProbe.time("markdown.parse") { isStreaming ? parser.parse(markdown) : AgentPaneMarkdownParser.parse(markdown, showsAll: showsAll) }
+        let blocks = isStreaming ? parser.parse(markdown) : AgentPaneMarkdownParser.parse(markdown, showsAll: showsAll)
         var next: [Segment] = []
         var run: [AgentPaneMarkdownBlock] = []
         // (A plan to approve is shown as it was written.)

@@ -323,7 +323,7 @@ enum ToastMotion {
     /// A bitmap of `rect` of `view` (its drawing and its subviews).
     static func snapshot(_ view: NSView, rect: NSRect) -> CGImage? {
         guard rect.width >= 1, rect.height >= 1, let rep = view.bitmapImageRepForCachingDisplay(in: rect) else { return nil }
-        SwitchProbe.time("picture.snapshot") { view.cacheDisplay(in: rect, to: rep) }
+        view.cacheDisplay(in: rect, to: rep)
         return rep.cgImage
     }
 }

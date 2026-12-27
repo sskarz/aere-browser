@@ -186,10 +186,8 @@ final class FakePaneChatClient: AgentChatClient {
         loaded.append(id)
         // (Second review) As the real adapters do: a reopened session lists its settings too (at the agent's defaults).
         if listsOptionsOnLoad, !offeredOptions.isEmpty { emit(.configOptions(offeredOptions)) }
-        for (number, turn) in (replay[id] ?? []).enumerated() {
+        for turn in replay[id] ?? [] {
             emit(.userMessageChunk(turn.user))
-            // (Probe) What an agent did before it answered.
-            if id.hasPrefix("probe-") { for step in 0..<6 { emit(.toolCall(SwitchProbeChat.step(number * 10 + step))) } }
             if !turn.agent.isEmpty { emit(.messageChunk(turn.agent)) }
         }
         await heldLoad()
@@ -361,20 +359,6 @@ final class FakePaneChatClient: AgentChatClient {
                 try? await Task.sleep(nanoseconds: UInt64(lineDelay * 1_000_000_000))
             }
             return .endTurn
-        }
-        if message.contains("[probe-busy]") {
-            // (Probe) An agent at work: about 2,000 characters a second, a step now and then.
-            slowTurnEnds = false
-            var number = 100_000
-            while !cancelled && !closed && !slowTurnEnds {
-                for piece in SwitchProbeChat.pieces(SwitchProbeChat.answer(number), of: 40) where !cancelled && !closed && !slowTurnEnds {
-                    emit(.messageChunk(piece))
-                    try? await Task.sleep(for: .milliseconds(20))
-                }
-                for step in 0..<4 { emit(.toolCall(SwitchProbeChat.step(number * 10 + step))) }
-                number += 1
-            }
-            return slowTurnEnds ? .endTurn : .cancelled
         }
         if message.contains("[slow]") {
             slowTurnEnds = false
