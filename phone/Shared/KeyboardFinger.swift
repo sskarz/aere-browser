@@ -1,6 +1,6 @@
 //
 //  KeyboardFinger.swift
-//  Aere Agents
+//  Aere Browser and Aere Agents (iPhone)
 //
 //  How a finger puts the keyboard away on a page that scrolls: a tap beside what is written in, or a short pull down. iOS's own way has the
 //  finger go all the way down to the keyboard, and take it from there.
@@ -45,7 +45,7 @@ final class KeyboardFinger: NSObject, UIGestureRecognizerDelegate {
     }
 
     @objc private func tapped() {
-        // A moment later: what was pressed may bring another page, which has to be there before the keyboard goes (`AppModel.pagesChanged`), or
+        // A moment later: what was pressed may bring another page, which has to be there before the keyboard goes (`pagesChanged` in Aere Agents), or
         // another field, which has the keyboard by then. The old one has nothing to give away any more.
         Task { [weak field] in
             try? await Task.sleep(for: .milliseconds(60))
@@ -72,7 +72,7 @@ final class KeyboardFinger: NSObject, UIGestureRecognizerDelegate {
         return field.map { !$0.convert($0.bounds, to: nil).insetBy(dx: -12, dy: -12).contains(start) } ?? false
     }
 
-    /// With whatever else the finger does there. Not once it rested on something: the page would move away from under that card (`HoldCard`).
+    /// With whatever else the finger does there. Not once it rested on something: the page would move away from under the card that comes.
     func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { !(other is UILongPressGestureRecognizer) }
 
     private static func written(in view: UIView) -> UIView? {
