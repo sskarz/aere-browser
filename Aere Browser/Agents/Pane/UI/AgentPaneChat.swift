@@ -3273,6 +3273,7 @@ final class AgentPaneChat {
         // earlier left the first turn to the quiet-hop guess: a busy main actor made one hop look quiet while hundreds
         // of chunks were still buffered, so the turn ended mid-answer and the rest landed after "ready".)
         if client.sendsTurnEnded { clientSendsTurnEnded = true }
+        let isGoAhead = content.contains { if case .text(AgentChatHeld.goAhead) = $0 { true } else { false } }
         Task { [weak self] in
             var note: (text: String, from: String)?
             var replaced: (session: ProjectChatRecord.Session, by: AgentPaneLastChat, record: AgentPaneLastChat?)?
@@ -3282,7 +3283,6 @@ final class AgentPaneChat {
                 // model picked while it started): the message waits for them, so it never runs on the agent's defaults.
                 await self?.waitForPicks()
                 let isInItsMode = await self?.goBackToMode(client) ?? true
-                await self?.passOnAllowed(client)
                 // (Review) Closed or failed meanwhile: nothing goes (the slot went back with it).
                 guard let chat = self, chat.phase == .running else { return }
                 // Stopped while it waited: the message never went (and is said so: never "arrived").
@@ -3296,6 +3296,17 @@ final class AgentPaneChat {
                         throw AgentChatError.notReady("\(chat.choice.displayName) hasn’t said which modes it has, so your message wasn’t sent. Start a new chat to go on without the mode you picked.")
                     }
                     throw AgentChatError.notReady("\(chat.choice.displayName) didn't switch to this chat's mode, so your message wasn't sent. Send it again, or pick a mode first.")
+                }
+                // What the person allowed is said with its own message only. This one speaks for all of it.
+                if isGoAhead {
+                    let isTold = chat.allowedHeld.isEmpty ? true : await chat.passOnAllowed(client)
+                    guard chat.phase == .running else { return }
+                    chat.queuedMessages.removeAll(where: Self.goesAhead)
+                    guard isTold, !chat.stopAskedThisTurn else {
+                        chat.settleMessage(arrived: false)
+                        chat.turnEnded(.cancelled)
+                        return
+                    }
                 }
                 chat.sessionOnDisk = true
                 note = chat.noteOnItsWay
@@ -3325,6 +3336,8 @@ final class AgentPaneChat {
                     if let tookOver { chat.takesBack(tookOver) }
                 }
                 self?.letGoOfBefore()
+                // Nor is it said with a later one.
+                if let chat = self, isGoAhead, !chat.queuedMessages.contains(where: Self.goesAhead) { chat.allowedHeld = [] }
                 self?.turnFailed(error)
             }
         }
@@ -3697,37 +3710,39 @@ final class AgentPaneChat {
         placeAnswer(.notice(text: "Allowed once: \(what)", isProblem: false))
         allowedHeld.append(held.approval)
         let text = AgentChatHeld.goAhead
-        // It hears both together: at rest once it is awake, and where its turn takes no message after that.
-        guard phase == .ready || phase == .running && canSteer && !stopAskedThisTurn, let client else {
-            return deliverOpenAnswers(text, raw: text)
-        }
+        // It hears both together: here in the running turn, else at the start of the message's own (`runTurn`).
+        guard phase == .running, canSteer, !stopAskedThisTurn, let client else { return deliverOpenAnswers(text, raw: text) }
+        let stops = cancelCount
         Task { [weak self] in
-            if await self?.passOnAllowed(client) == true { self?.sendCardAnswer(text, raw: text) }
+            guard await self?.passOnAllowed(client) == true, self?.cancelCount == stops else { return }
+            self?.sendCardAnswer(text, raw: text, unlessStoppedSince: stops)
         }
+    }
+
+    /// The message about what was allowed, still in line.
+    private static func goesAhead(_ message: (text: String, from: String?, forward: AgentPaneForward?, raw: String?)) -> Bool {
+        message.from == codexAnswerSource && message.text == AgentChatHeld.goAhead
     }
 
     /// The person pressed Stop: what they allowed and the agent hasn't heard yet is gone, with its message.
     private func takeBackAllowed() {
-        guard !allowedHeld.isEmpty else { return }
         allowedHeld = []
-        queuedMessages.removeAll { $0.from == Self.codexAnswerSource && $0.text == AgentChatHeld.goAhead }
+        queuedMessages.removeAll(where: Self.goesAhead)
     }
 
-    /// False: it didn't take one, and heard of no other.
-    @discardableResult
+    /// False: it took none.
     private func passOnAllowed(_ client: any AgentChatClient) async -> Bool {
-        var isTaken = true, hasGone = false
+        var hasGone = false
         while !allowedHeld.isEmpty {
             let approval = allowedHeld.removeFirst()
             do {
                 try await client.allowHeld(approval)
                 hasGone = true
             } catch {
-                isTaken = false
                 appendEntry(.notice(text: "\(choice.displayName) didn’t take that: \(Self.describe(error, agent: choice.displayName))", isProblem: true))
             }
         }
-        return isTaken || hasGone
+        return hasGone
     }
 
     // MARK: Questions the agent doesn't wait for (Codex outside its Plan mode, 2026-12-22)
@@ -3807,8 +3822,8 @@ final class AgentPaneChat {
         sendCardAnswer(text, raw: raw)
     }
 
-    /// Into the running turn, else as the next message.
-    private func sendCardAnswer(_ text: String, raw: String) {
+    /// Into the running turn, else as the next message. `stops`: not once the person has pressed Stop since (`cancelCount`).
+    private func sendCardAnswer(_ text: String, raw: String, unlessStoppedSince stops: Int? = nil) {
         guard phase == .running, canSteer, !stopAskedThisTurn, let client else { return deliverOpenAnswers(text, raw: raw) }
         // Here, where the person gave them: the agent may write on before it says it took them.
         let entry = placeAnswer(.user(text: text, context: nil), from: Self.codexAnswerSource, joinsTurn: true)
@@ -3822,7 +3837,7 @@ final class AgentPaneChat {
                 self.needsReload = true
                 self.scheduleFlush()
             }
-            guard self.phase != .closed else { return }
+            guard self.phase != .closed, stops == nil || stops == self.cancelCount else { return }
             self.deliverOpenAnswers(text, raw: raw)
         }
     }

@@ -341,6 +341,22 @@ final class HostTests: XCTestCase {
         XCTAssertEqual(mac.texts(chat).count, count)
     }
 
+    /// Allowed one right after the other: no message goes out that tells of nothing.
+    func testTwoStepsAllowedAtOnceAreEachToldOnce() throws {
+        machine = try Machine()
+        try machine.addCodex("--reviews")
+        let mac = try allowedMac()
+        let (_, chat) = try start(mac, "held both", agent: "codex")
+        XCTAssertTrue(mac.until { mac.texts(chat).last == "went on without it" && mac.chats[chat]?.state.ask != nil })
+        for title in ["git push", "curl example.com"] {
+            XCTAssertTrue(mac.until { mac.chats[chat]?.state.ask?.tool.title == title })
+            XCTAssertNil(mac.press { .answer(id: $0, chat: chat, request: mac.chats[chat]?.state.ask?.id ?? "", option: "accept", words: nil) })
+        }
+        XCTAssertTrue(mac.until { mac.texts(chat).contains { $0.hasPrefix("approved: {") && $0.contains("curl example.com") } }, "\(mac.texts(chat))")
+        mac.until(1) { false }
+        XCTAssertFalse(mac.texts(chat).contains("approved: null"), "\(mac.texts(chat))")
+    }
+
     /// Allowed while a turn runs, it waits for the end of that turn. Stop takes it back: no later message brings it along.
     func testStopTakesBackWhatWasAllowed() throws {
         machine = try Machine()

@@ -207,6 +207,8 @@ final class HostChat {
             // Then there is nothing to go ahead with.
             guard refused == 0 || refused < messages.count || !messages.allSatisfy(Self.goesAhead) else { return endTurn("Stopped") }
             guard !stopAsked else { return endTurn("Stopped") }
+            // This one speaks for all that was allowed by now.
+            if messages.contains(where: Self.goesAhead) { record.waiting.removeAll(where: Self.goesAhead) }
             let before = turnEnds
             let stop = try await client.prompt([.text(text)])
             // Its last words may still be on their way.
