@@ -50,7 +50,7 @@ struct StepsOfChat: View {
             HStack(alignment: .firstTextBaseline, spacing: 11) {
                 ZStack {
                     if isDone { PenMark(.check, side: side, weight: 2.6).foregroundStyle(Color.good) }
-                    else if isNow { LoopMark(side: side) }
+                    else if isNow { NowMark(side: side * 0.8) }
                     else { Circle().strokeBorder(Color.line, lineWidth: 2).frame(width: side * 0.8, height: side * 0.8) }
                 }
                 .frame(width: side, height: side)

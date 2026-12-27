@@ -129,7 +129,7 @@ enum PageMark: Equatable, View {
         case .none: EmptyView()
         case .project(let icon): ProjectMark(stored: icon, side: 27)
         case .agent(let kind): AgentMark(kind: kind).frame(width: 26)
-        case .thread(let group): ThreadMark(group: group).frame(width: 26)
+        case .thread(let group): ThreadMark(group: group, isStill: true).frame(width: 26)
         }
     }
 }
@@ -169,12 +169,14 @@ struct AgentMark: View {
 struct ThreadMark: View {
     let group: String
     var side: CGFloat = 18
+    /// Over its own chat, where the line at the end moves.
+    var isStill = false
 
     var body: some View {
         ZStack {
             switch group {
             case "needsYou": Capsule().fill(Color.signal).frame(width: 3.4, height: side * 0.52).offset(y: -side * 0.14); Circle().fill(Color.signal).frame(width: 4, height: 4).offset(y: side * 0.34)
-            case "working": LoopMark(side: side - 3)
+            case "working": if isStill { NowMark(side: side - 4) } else { LoopMark(side: side - 3) }
             case "review": PenMark(.check, side: side, weight: 3).foregroundStyle(Color.good)
             case "resolved": PenMark(.check, side: side, weight: 2.4).foregroundStyle(Color.inkSoft)
             default: Circle().fill(Color.inkSoft.opacity(0.6)).frame(width: 6, height: 6)
@@ -183,6 +185,12 @@ struct ThreadMark: View {
         .frame(width: side, height: side)
         .accessibilityHidden(true)
     }
+}
+
+/// What goes on right now, where something else already moves for it.
+struct NowMark: View {
+    let side: CGFloat
+    var body: some View { Circle().strokeBorder(Color.ink, lineWidth: 2).overlay { Circle().fill(Color.signal).padding(side * 0.29) }.frame(width: side, height: side) }
 }
 
 /// How something is doing, at the end of its row.

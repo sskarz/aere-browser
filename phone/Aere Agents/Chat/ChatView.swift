@@ -90,6 +90,8 @@ struct ChatView: View {
     @State private var opened: Int?
     /// The newest line is far below.
     @State private var isAway = false
+    /// It is at its end, where Cue has room over the box: further up he would stand on words.
+    @State private var isAtEnd = true
     /// Counts the presses that lead there.
     @State private var jumps = 0
     /// Counts the times the box rose over the newest line.
@@ -143,6 +145,8 @@ struct ChatView: View {
                         // At the end: a chat opens at its newest line, and what is above that isn't on screen.
                         if let trouble = link.troubleText { TroubleView(link: link, text: trouble) }
                     }
+                    // For Cue, who looks over the box meanwhile.
+                    .padding(.bottom, work == nil ? 0 : 30)
                     .motion(value: UpdateLine(link) == nil)
                     .motion(value: signsIn)
                     .modifier(OnThePage())
@@ -198,6 +202,8 @@ struct ChatView: View {
                     }
                     // Once iOS is done: a chat that opens is at its top for a moment, and the button stayed.
                     if isAway != seen.isFar { Task { if isAway != seen.isFar { isAway = seen.isFar } } }
+                    // (Not to and fro with each line that comes.)
+                    if seen.gap < 4 ? !isAtEnd : seen.gap > 14 && isAtEnd { Task { if seen.gap < 4 { isAtEnd = true } else if seen.gap > 14 { isAtEnd = false } } }
                 }
                 .defaultScrollAnchor(.bottom)
                 .defaultScrollAnchor(unfolds == nil ? .bottom : .top, for: .sizeChanges)
@@ -266,7 +272,7 @@ struct ChatView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             Group {
                 if let closed = shown?.state.closed { InkBar { Text(closed).font(.subheadline).soft().padding(.horizontal, 16).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading) }.standsAtBottom() }
-                else { WriteBox(link: link, box: box, chat: chat, before: before?.state, placeholder: placeholder, setup: $setup, draft: Binding { link.draft(project: project, chat: chat) } set: { link.setDraft($0, project: project, chat: chat) }) { send($0) } }
+                else { WriteBox(link: link, box: box, chat: chat, before: before?.state, placeholder: placeholder, hasRoomAbove: isAtEnd, setup: $setup, draft: Binding { link.draft(project: project, chat: chat) } set: { link.setDraft($0, project: project, chat: chat) }) { send($0) } }
             }
             .overlay(alignment: .top) { if setup == nil { jump.transition(.opacity) } }
         }
@@ -356,9 +362,8 @@ struct ChatView: View {
             AskCard(title: ask.question?.text ?? PhoneText.step(ask.tool), line: "", asking: Asking(mac: link.id, project: project, chat: chat, place: "ask \(chat)"))
         } else if let what = PhoneText.waitsAtTheMac(there.state) {
             NeedNote(title: "Needs you on \(link.name)", line: what)
-        } else if link.isCurrent, let work = PhoneWork.of(there.state, entries: entries) {
-            // (Room for Cue, who looks over the box meanwhile.)
-            WorkLine(work: work, began: link.began[there.id]?.at).padding(.bottom, 30)
+        } else if let work {
+            WorkLine(work: work, began: link.began[there.id]?.at)
         }
     }
 
@@ -370,9 +375,15 @@ struct ChatView: View {
         }
     }
 
+    /// What its agent does, as long as nothing waits for the person.
+    private var work: PhoneWork? {
+        guard let there, there.id == chat, there.state.ask == nil, PhoneText.waitsAtTheMac(there.state) == nil, link.isCurrent else { return nil }
+        return PhoneWork.of(there.state, entries: entries)
+    }
+
     /// From the last of the chat to a message on its way, beside the page's own space: once it is there, nothing jumps.
     private var spaceToMessage: Double {
-        guard let there, there.id == chat, there.state.ask == nil, link.waiting(in: there).isEmpty, PhoneText.waitsAtTheMac(there.state) == nil, !link.isCurrent || PhoneWork.of(there.state, entries: entries) == nil else { return 0 }
+        guard let there, there.id == chat, there.state.ask == nil, link.waiting(in: there).isEmpty, PhoneText.waitsAtTheMac(there.state) == nil, work == nil else { return 0 }
         let rows = standing(there)
         return rows.isEmpty ? 0 : PhoneChatRow.gapToMessage(below: rows) - 15
     }
@@ -474,6 +485,8 @@ private struct WriteBox: View {
     /// Of the chat this one goes on from, until its Mac has it.
     let before: RemoteChatState?
     let placeholder: String
+    /// Nothing stands right over it.
+    let hasRoomAbove: Bool
     @Binding var setup: Setup?
     /// Kept by the link: this view comes and goes with the page.
     @Binding var draft: String
@@ -522,7 +535,7 @@ private struct WriteBox: View {
         }
         let steps = state?.steps ?? []
         // (Where somebody writes, and under a card, there is no room for him.)
-        let cueComes = link.isCurrent && state?.status == "working" && state?.turnSeconds != nil && state?.ask == nil && !isOverKeyboard && setup == nil && height != .compact
+        let cueComes = link.isCurrent && state?.status == "working" && state?.turnSeconds != nil && state?.ask == nil && hasRoomAbove && !isOverKeyboard && setup == nil && height != .compact
         VStack(alignment: .leading, spacing: 5) {
             // (The room over the keyboard is for what is said.)
             if !steps.isEmpty, !hasKeyboard { StepsChip(steps: steps, setup: asks).padding(.trailing, 60).transition(.leavesAtOnce) }
@@ -578,8 +591,11 @@ private struct WriteBox: View {
         // (Behind the to-do list where there is one: that has some air above it.)
         .background(alignment: .topLeading) { if let cue { HomeCueView(view: cue.back).frame(width: 150, height: HomeCue.Place.box.edge).offset(y: (steps.isEmpty || hasKeyboard ? 0 : 4) - HomeCue.Place.box.edge).accessibilityHidden(true) } }
         .overlay(alignment: .topLeading) { if let cue { HomeCueView(view: cue.front).frame(width: 150, height: HomeCue.Place.box.edge).offset(y: (steps.isEmpty || hasKeyboard ? 0 : 4) - HomeCue.Place.box.edge).allowsHitTesting(false).accessibilityHidden(true) } }
-        .onChange(of: cueComes, initial: true) {
+        .task(id: cueComes) {
             if cue == nil { cue = HomeCue(.box) }
+            // Once the box has come to rest: he doesn't ride on it as the keyboard goes.
+            if cueComes { try? await Task.sleep(for: .milliseconds(400)) }
+            guard !Task.isCancelled else { return }
             cue?.show(.init(working: cueComes ? [own] : []))
         }
         .task(id: cue == nil) { await cue?.live() }
