@@ -232,6 +232,8 @@ private struct TokensOfChat: View {
             .animation(Feel.quiet.moving(isCalm) ?? .fade, value: app.showsTokens)
             .animation(Feel.quiet.moving(isCalm) ?? .fade, value: usage)
             .animation(Feel.quiet.moving(isCalm) ?? .fade, value: span)
+        } else if let price = usage.atRates {
+            MoneyLine(name: "This chat at API rates", value: price).padding(.horizontal, 9)
         }
     }
 
@@ -361,7 +363,7 @@ private struct TokenDays: View {
             MoneyLine(name: "All chats, by day", value: "\(RemoteUsageText.day(shown.date)), \(RemoteUsageText.count(shown.tokens))")
             HStack(alignment: .bottom, spacing: 0) {
                 ForEach(days, id: \.date) { day in
-                    UnevenRoundedRectangle(topLeadingRadius: 3, topTrailingRadius: 4, style: .continuous)
+                    UnevenRoundedRectangle(topLeadingRadius: 4, topTrailingRadius: 4, style: .continuous)
                         .fill(day == shown ? Color.ink : Color(.tokenRead))
                         .frame(maxWidth: 24)
                         .frame(height: max(3, 58 * Double(day.tokens) / Double(most)))

@@ -689,7 +689,8 @@ public actor CodexAppServerClient: AgentChatClient {
     /// compaction's answer has no turn: its id comes with `turn/started`.
     private func awaitTurn(_ turn: Turn, threadID: String, starting method: String, _ params: [String: Any]) async throws -> AgentChatStopReason {
         turn.startsTurn = true
-        beginCount()
+        // (Codex may take it into a turn of its own that runs: that one is counted from its start.)
+        if ownTurnID == nil { beginCount() }
         turn.idComesWithStarted = method == "thread/compact/start"
         // (Second review) A review's leftovers never reach a later turn.
         reviewFallback = nil

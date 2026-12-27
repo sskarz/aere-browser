@@ -154,13 +154,13 @@ extension AgentPaneE2ETests {
 
         try press(AgentInkwell.detailsID)
         XCTAssertGreaterThan(try XCTUnwrap(pane.popUpMenu).frame.height, folded + 60)
-        XCTAssertTrue(try words().contains("Read from cache 80k"), try words())
-        XCTAssertTrue(try words().contains("$4.82"))
+        let reply = try words()
+        XCTAssertTrue(reply.contains("Read from cache 80k") && reply.contains("$4.82"), reply)
         await paneSnapshot(window, "agent-pane-usage-tokens-reply")
 
         try press("aere.agentPane.usage.span.whole")
-        XCTAssertTrue(try words().contains("Read from cache 1.1M"), try words())
-        XCTAssertTrue(try words().contains("fake-small 10k"))
+        let whole = try words()
+        XCTAssertTrue(whole.contains("Read from cache 1.1M") && whole.contains("fake-small 10k"), whole)
         XCTAssertEqual(pane.popUpMenu?.row(AgentInkwell.detailsID)?.item.value, "1.21M")
         await paneSnapshot(window, "agent-pane-usage-tokens-whole")
 

@@ -226,6 +226,15 @@ nonisolated public struct AgentChatUsage: Sendable, Equatable {
         return merged
     }
 
+    /// What is kept from before the agent woke (`filled`), now that it ended a turn. When the chat's total grew and the agent didn't say
+    /// by how much in that turn, the reply from before is not the last one any more.
+    public func afterTurn(total: Tokens?, was: Tokens?) -> AgentChatUsage {
+        guard lastTurn != nil, let total, total != was else { return self }
+        var left = self
+        (left.lastTurn, left.lastTurnModels) = (nil, [])
+        return left
+    }
+
     /// `self` (what a chat knew before its agent restarted) less every part `reported` covers: once the new agent has
     /// reported a part, its own value (even a later nil) stands.
     public func dropping(whatIsIn reported: AgentChatUsage) -> AgentChatUsage {

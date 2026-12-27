@@ -10,6 +10,7 @@
 import AereAgentKit
 import AppKit
 import Foundation
+import SwiftUI
 
 extension RemoteUsage.Tokens.Part.Kind {
     /// The phone has the same in `Usage.swift`.
@@ -71,7 +72,7 @@ final class AgentUsageDetailsView: FlippedDrawnView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     func show(_ usage: RemoteUsage, span: Span) {
-        self.usage = usage
+        if usage != self.usage { (self.usage, columns) = (usage, Self.columns(of: usage)) }
         self.span = span
         if let hoveredDay, hoveredDay >= days.count { self.hoveredDay = nil }
         let shown = shownSpan
@@ -110,10 +111,12 @@ final class AgentUsageDetailsView: FlippedDrawnView {
     // MARK: Sizes
 
     /// How wide the names and numbers of the two columns are, in either span, so that nothing moves aside between them.
-    private var columns: (read: CGFloat, written: CGFloat) {
+    private var columns: (read: CGFloat, written: CGFloat) = (0, 0)
+
+    private static func columns(of usage: RemoteUsage) -> (read: CGFloat, written: CGFloat) {
         func widest(_ isWritten: Bool) -> CGFloat {
             usage.spans.compactMap { usage.tokens($0) }.flatMap(\.parts).filter { $0.isWritten == isWritten }.map { part in
-                Self.swatchRoom + Self.width(part.name, Self.nameFont) + 8 + Self.width(RemoteUsageText.count(part.count), Self.countFont)
+                swatchRoom + width(part.name, nameFont) + 8 + width(RemoteUsageText.count(part.count), countFont)
             }.max() ?? 0
         }
         return (widest(false), widest(true))

@@ -399,6 +399,8 @@ final class AgentPaneMenuView: FlippedDrawnView {
     /// (Inkwell) What is under the `fold` row, and how far that is open.
     private(set) var details: AgentUsageDetailsView?
     private let unfolding = InkTween(0)
+    /// It unfolds after a press: what comes is scrolled into view, in a pane too short for all of it.
+    private var isRevealing = false
     var onSpan: ((RemoteUsage.Span) -> Void)?
 
     /// `name` says which menu it is (`add`, `model`, `options`); the card's identifier is `aere.agentPane.menu`.
@@ -442,7 +444,9 @@ final class AgentPaneMenuView: FlippedDrawnView {
             details?.removeFromSuperview()
             details = nil
         }
-        unfolding.go(to: details != nil && items.contains { $0.kind == .fold && $0.isOn } ? 1 : 0, in: self)
+        let isOpen = details != nil && items.contains { $0.kind == .fold && $0.isOn }
+        isRevealing = isOpen && (isRevealing || (unfolding.target == 0 && superview != nil))
+        unfolding.go(to: isOpen ? 1 : 0, in: self)
         return items.filter { $0.kind != .usage }
     }
 
@@ -549,6 +553,12 @@ final class AgentPaneMenuView: FlippedDrawnView {
         let width = scroll.contentSize.width
         let y = placed(width: width, apply: true)
         content.frame = NSRect(x: 0, y: 0, width: width, height: y + 5)
+        if isRevealing, let details, let fold = rows.first(where: { $0.item.kind == .fold }) {
+            // Its end, but never past the row that was pressed.
+            let room = scroll.contentSize.height, top = fold.frame.minY, bottom = min(details.frame.maxY, top + room)
+            content.scrollToVisible(NSRect(x: 0, y: max(top, bottom - room), width: 1, height: min(room, bottom - top)))
+            isRevealing = unfolding.isMoving
+        }
         // (Inkwell) In a pane too short for all of it, the scroller shows for a moment: there's more below.
         if name == "usage", !unfolding.isMoving, content.frame.height > scroll.contentSize.height + 1, flashedHeight != content.frame.height {
             flashedHeight = content.frame.height

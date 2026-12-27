@@ -163,6 +163,11 @@ extension AgentPaneUnitTests {
         carry = carry.dropping(whatIsIn: later)
         XCTAssertNil(later.filled(from: carry).cost, "a part the new agent reported isn't brought back")
         XCTAssertEqual(later.filled(from: carry).lastTurn?.total, 900, "a part it hasn't reported yet still shows")
+        // A turn of the new one: the reply from before is the last one only while the chat's total stands.
+        let was = AgentChatUsage.Tokens(total: 5_000)
+        XCTAssertEqual(carry.afterTurn(total: was, was: was).lastTurn?.total, 900)
+        XCTAssertEqual(carry.afterTurn(total: nil, was: nil).lastTurn?.total, 900)
+        XCTAssertNil(carry.afterTurn(total: .init(total: 6_000), was: was).lastTurn)
     }
 
     func testInkwellQuotaAccountAndPromptAnswer() throws {
