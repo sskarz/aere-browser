@@ -382,6 +382,7 @@ struct SoftEnds: ViewModifier {
     let axis: Axis
     let most: CGFloat
     @State private var ends = Ends()
+    @Environment(\.layoutDirection) private var direction
 
     private struct Ends: Equatable { var first: CGFloat = 0, last: CGFloat = 0 }
 
@@ -393,13 +394,13 @@ struct SoftEnds: ViewModifier {
                 return Ends(first: min(most, max(0, before)), last: min(most, max(0, after)))
             } action: { _, new in ends = new }
             .mask {
-                let layout = axis == .vertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+                // (iOS counts from where the reading starts, a gradient from the left.)
+                let layout = axis == .vertical ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0)), isMirrored = axis == .horizontal && direction == .rightToLeft
                 layout {
-                    fade([.clear, .black], ends.first)
+                    fade([.clear, .black], isMirrored ? ends.last : ends.first)
                     Rectangle()
-                    fade([.black, .clear], ends.last)
+                    fade([.black, .clear], isMirrored ? ends.first : ends.last)
                 }
-                // (Counted from the left, whichever way is read.)
                 .environment(\.layoutDirection, .leftToRight)
             }
     }

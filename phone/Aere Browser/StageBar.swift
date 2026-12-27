@@ -330,6 +330,7 @@ private struct Switcher: View {
             }
             .scrollIndicators(.hidden)
             .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            .modifier(SoftEnds(axis: .horizontal, most: 26))
             .onChange(of: model.sidebar.current, initial: true) { withAnimation(Feel.far.moving(isCalm)) { reader.scrollTo(model.sidebar.current, anchor: .center) } }
         }
         .frame(width: width)
@@ -429,10 +430,18 @@ private struct SpaceFace: View {
                 .background { SpacePaper(look: space.look).clipShape(shape) }
                 .overlay { InkOutline(corner: 13) }
                 .accessibilityHidden(true)
-            TextField("Name", text: $model.editingName, prompt: Text("Name").foregroundStyle(Color.inkSoft))
+            // (Upright, or Return would send the keyboard away before the address of a new Space has it.)
+            TextField("Name", text: $model.editingName, prompt: Text("Name").foregroundStyle(Color.inkSoft), axis: .vertical)
+                .lineLimit(1)
                 .font(.title3.weight(.semibold)).autocorrectionDisabled().textInputAutocapitalization(.words).submitLabel(.done)
                 .focused($isWriting)
                 .onSubmit { model.finishSpace() }
+                .onChange(of: model.editingName) { old, new in
+                    guard new.contains(where: \.isNewline) else { return }
+                    let isReturn = new.filter { !$0.isNewline } == old
+                    model.editingName = isReturn ? old : new.split(whereSeparator: \.isNewline).joined(separator: " ")
+                    if isReturn { model.finishSpace() }
+                }
                 .frame(minHeight: 52)
             Button { model.finishSpace() } label: { PenMark(.check, weight: 2.8).frame(width: 46, height: 48) }.buttonStyle(.press).accessibilityLabel("Done")
         }
