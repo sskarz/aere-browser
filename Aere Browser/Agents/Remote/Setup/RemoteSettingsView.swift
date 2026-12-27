@@ -266,12 +266,13 @@ final class RemoteSettingsView: SettingsFormView {
         let link = RemoteMachines.shared.link(machine.id)
         switch link?.state {
         case .on:
+            let connected = isOneWay(machine) ? "Connected one way. It can\u{2019}t open this Mac." : "Connected."
             if RemoteLinuxInstaller.isOld(link?.linuxProgram) { return "Connected. A newer Aere is ready for it: Options, Update Aere There." }
-            guard let projects = link?.projects else { return "Connected." }
+            guard let projects = link?.projects else { return connected }
             // It opens, but nothing can work there yet.
-            if link?.agents?.isEmpty == true, link?.looksForAgents == false { return "Connected. No agent is signed in there yet: do that in Aere on \(machine.name)." }
+            if link?.agents?.isEmpty == true, link?.looksForAgents == false { return "\(connected) No agent is signed in there yet: do that in Aere on \(machine.name)." }
             let working = projects.flatMap { $0.threads + ($0.coordinator.map { [$0] } ?? []) }.filter { $0.group == "working" }.count
-            return "Connected. " + (projects.isEmpty ? "No projects yet" : projects.count == 1 ? "1 project" : "\(projects.count) projects")
+            return connected + " " + (projects.isEmpty ? "No projects yet" : projects.count == 1 ? "1 project" : "\(projects.count) projects")
                 + (working == 0 ? "" : working == 1 ? ", 1 agent working" : ", \(working) agents working")
         case .connecting: return "Connecting\u{2026}"
         case .waiting(let code) where machine.isLinux == true: return "Run \u{201C}aere devices allow\u{201D} in a terminal there. It shows \(code)."
@@ -338,8 +339,9 @@ final class RemoteSettingsView: SettingsFormView {
     // MARK: Machines that were found
 
     /// Those that answer, and those that would if Aere were open there: each can be connected, the second kind as soon as it is.
-    static func connectable(_ found: [RemoteNearbyFinder.Found], machines: [RemoteMachine]) -> [RemoteNearbyFinder.Found] {
-        let connected = machines.filter { $0.direct != nil }, signs = Set(connected.compactMap { $0.host.map(RemoteDirect.sign) })
+    /// `oneWay`: those of `machines` that can't open this Mac. They can be connected again while they answer.
+    static func connectable(_ found: [RemoteNearbyFinder.Found], machines: [RemoteMachine], oneWay: Set<UUID> = []) -> [RemoteNearbyFinder.Found] {
+        let connected = machines.filter { $0.direct != nil && !oneWay.contains($0.id) }, signs = Set(connected.compactMap { $0.host.map(RemoteDirect.sign) })
         let others = found.filter { one in
             if let sign = one.sign { return !signs.contains(sign) }
             return !machines.contains { $0.name.caseInsensitiveCompare(one.name) == .orderedSame || $0.direct?.addresses.contains { one.route.addresses.contains($0) } == true }
@@ -355,6 +357,12 @@ final class RemoteSettingsView: SettingsFormView {
         }
     }
 
+    /// This Mac opens it, and it can't open this one: it was added by its SSH address, or it isn't allowed here any more. (Linux never opens a Mac.)
+    static func isOneWay(_ machine: RemoteMachine) -> Bool {
+        guard machine.isLinux != true, let host = machine.host, let identity = RemoteMachines.shared.link(machine.id)?.identity else { return false }
+        return !(RemoteHost.shared.isSharing && RemoteHost.shared.isVouched(host, by: identity))
+    }
+
     private static func note(_ one: RemoteNearbyFinder.Found) -> String {
         guard let sign = one.sign else { return "Aere doesn\u{2019}t answer there yet" }
         let hosts = RemoteMachines.shared.list.compactMap(\.host) + RemoteHost.shared.devices.map(\.id)
@@ -363,7 +371,7 @@ final class RemoteSettingsView: SettingsFormView {
             return "Connecting\u{2026}"
         }
         if RemoteMachines.shared.list.contains(where: { $0.host.map(RemoteDirect.sign) == sign && Self.hasToBeConnectedAgain($0) }) { return "Ready to connect again" }
-        if hosts.contains(where: { RemoteDirect.sign(of: $0) == sign }) { return "Opens only one way until now. Connect opens both." }
+        if hosts.contains(where: { RemoteDirect.sign(of: $0) == sign }) { return "Opens only one way. Connect opens both." }
         return one.isOverTailscale ? "Ready to connect, over Tailscale" : "Ready to connect"
     }
 
@@ -377,7 +385,8 @@ final class RemoteSettingsView: SettingsFormView {
 
     private func refreshFound() {
         let finder = RemoteNearbyFinder.shared, isOn = AereSettings.shared.agentsEnabled
-        let all = isOn ? Self.connectable(finder.found, machines: RemoteMachines.shared.list.filter { !Self.hasToBeConnectedAgain($0) }) : []
+        let machines = RemoteMachines.shared.list.filter { !Self.hasToBeConnectedAgain($0) }
+        let all = isOn ? Self.connectable(finder.found, machines: machines, oneWay: Set(machines.filter { Self.isOneWay($0) }.map(\.id))) : []
         // The one that didn't connect stands above, with its reason and a button that does the same.
         let list = all.filter { !isTriedAgainAbove($0) }
         if list != found || foundRows.count != list.count {
