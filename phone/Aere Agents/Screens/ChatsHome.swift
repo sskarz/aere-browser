@@ -30,6 +30,7 @@ struct ChatsHome: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .motion(value: app.shown.links.map { $0.trouble == nil || $0.id != app.addressedMac?.id })
+            .putsKeyboardAway()
         }
         .onGeometryChange(for: Int.self) { room in Self.rooms.count { room.size.height < $0 } } action: { tightness = $0 }
         // In the middle of what the box and the keyboard leave.
