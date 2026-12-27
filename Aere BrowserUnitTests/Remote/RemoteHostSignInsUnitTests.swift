@@ -291,6 +291,31 @@ final class RemoteHostSignInsUnitTests: AereUnitTestCase {
         XCTAssertFalse(try String(contentsOfFile: log, encoding: .utf8).contains("credential"))
     }
 
+    /// Bug class: an agent's program is replaced while its sign-in still runs in it.
+    func testAnAgentIsNotUpdatedWhileAPhoneSignsItIn() async {
+        use(.opencode, .openCode(program: URL(fileURLWithPath: "/usr/bin/true"), environment: [:], workingDirectory: scratch.folder))
+        AereSettings.shared.defaults.set(true, forKey: AereSettings.agentsEnabledKey)
+        defer { AereSettings.shared.defaults.removeObject(forKey: AereSettings.agentsEnabledKey) }
+        let updates = RemoteHostAgentUpdates {}
+        updates.installed = { $0 == .opencode ? "1.0.0" : nil }
+        updates.newest = { _ in "1.1.0" }
+        var ran = 0
+        updates.run = { _, _ in ran += 1 }
+        updates.look()
+        let isOffered = await waitUntil(timeout: 5) { updates.all.first?.newer == "1.1.0" }
+        XCTAssertTrue(isOffered)
+
+        signedOut(.opencode)
+        let run = UUID()
+        XCTAssertNil(signIns.take(.start(agent: "opencode"), run: run, from: phone))
+        XCTAssertEqual(updates.update("opencode"), "OpenCode is being signed in. Update it after that.")
+        XCTAssertNil(updates.all.first?.isUpdating)
+        XCTAssertNil(signIns.take(.stop, run: run, from: phone))
+        XCTAssertNil(updates.update("opencode"))
+        let hasRun = await waitUntil(timeout: 5) { ran == 1 }
+        XCTAssertTrue(hasRun)
+    }
+
     func testWhichOfOpenCodesAccountsCanBeSignedInFromAfar() {
         func account(_ id: String, _ labels: [String], isIn: Bool = false) -> OpenCodeIntegration {
             OpenCodeIntegration(id: id, name: id.capitalized, choices: labels.map { OpenCodeSignInChoice(integrationID: id, methodID: $0, label: $0, answer: [:]) }, signedIn: isIn)

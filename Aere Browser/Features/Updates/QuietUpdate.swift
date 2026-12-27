@@ -236,7 +236,7 @@ final class QuietUpdate {
 
     /// `pagesGet`: from a phone, what a page gets that would ask. Leave: the person was told there that what is typed in it goes.
     func install(pagesGet answer: LeaveAnswer? = nil) {
-        quietLog.notice("installing an update while nobody is here")
+        quietLog.notice("installing an update \(answer == nil ? "while nobody is here" : "from a phone", privacy: .public)")
         defaults.set(Date(), forKey: Self.lastKey)
         LeavePageGate.answersForPerson = {
             // Called off, and somebody quits Aere there: they are asked as always.
