@@ -5,7 +5,8 @@
 //  (Apps 2026-12-10) Fetching a manifest and its icons for "Add to Dock…", the way FaviconStore fetches icons: an
 //  ephemeral session with no cookies, cache or credentials, no Referer, http(s) only (also after each redirect), at
 //  most 3 redirects, a byte cap counted while streaming, 5 s. A page on the public web can't make Aere fetch a
-//  private-network or loopback address through its manifest (the DNS-rebinding style trick); a local page can.
+//  private-network or loopback address through its manifest, whether by a private name or by a public name that leads
+//  to one; a local page can.
 //  Icons are decoded with ImageIO only (PNG / JPEG / GIF / BMP / ICO / WebP / TIFF / HEIC; never SVG), from sources of
 //  at most 2048 px a side, into a square 512 px PNG.
 //
@@ -64,7 +65,10 @@ nonisolated enum WebAppFetcher {
             }
             guard count <= WebAppFetcher.maxRedirects else { return refuse(.tooManyRedirects) }
             guard let url = request.url, WebAppManifestParser.isWeb(url) else { return refuse(.refused) }
-            if WebAppFetcher.isPrivateJump(to: url, from: documentHost) { return refuse(.privateTarget) }
+            // Looks the name up, which may block: this delegate runs off the main actor.
+            if WebAppFetcher.isPrivateJump(to: url, from: documentHost) || WebAppFetcher.leadsToPrivateAddress(url, from: documentHost) {
+                return refuse(.privateTarget)
+            }
             var clean = request
             clean.setValue(nil, forHTTPHeaderField: "Referer")
             clean.setValue(nil, forHTTPHeaderField: "Cookie")
@@ -90,11 +94,23 @@ nonisolated enum WebAppFetcher {
         return LinkSafety.refusal(forHost: host) != nil
     }
 
+    /// The same for a public name whose addresses are private. Not when the page's own name leads to one too: a company's
+    /// site may keep its icons on its own network. Blocks while it looks names up.
+    static func leadsToPrivateAddress(_ url: URL, from documentHost: String?,
+                                      isPublic: (String) -> Bool = LinkSafety.resolvesToPublicAddresses) -> Bool {
+        guard let documentHost, LinkSafety.refusal(forHost: documentHost) == nil else { return false }
+        guard let host = url.host(percentEncoded: false) else { return true }
+        guard host.lowercased() != documentHost.lowercased() else { return false }
+        return !isPublic(host) && isPublic(documentHost)
+    }
+
     /// GET `url` with no cookies or credentials, at most `maxBytes`. `accept` checks the Content-Type.
     static func download(_ url: URL, maxBytes: Int, documentHost: String?, accept: String,
                          contentTypeAllowed: (String) -> Bool) async -> Result<Data, Failure> {
         guard WebAppManifestParser.isWeb(url) else { return .failure(.refused) }
         if isPrivateJump(to: url, from: documentHost) { return .failure(.privateTarget) }
+        let leadsInside = await Task.detached(priority: .utility) { leadsToPrivateAddress(url, from: documentHost) }.value
+        if leadsInside { return .failure(.privateTarget) }
         var request = URLRequest(url: url)
         request.httpShouldHandleCookies = false
         request.setValue(accept, forHTTPHeaderField: "Accept")

@@ -117,11 +117,12 @@ enum PopupBlocker {
 
     static let noticeIdentifier = "aere.popupBlockedNotice"
 
-    /// (#1404) The notice each web view's banner was built for, and whether it offered Allow: a page that keeps
+    /// (#1404) The notice each web view's banner was built for, and whether it offered Allow and Open It: a page that keeps
     /// calling `window.open` only bumps the shown banner's count, so its press guard isn't restarted on every call
     /// and no new view is built each time.
     private static let shownNotices = NSMapTable<AereWebView, PopupBlockedNotice>.weakToWeakObjects()
     private static let shownCanAllow = NSMapTable<AereWebView, NSNumber>.weakToStrongObjects()
+    private static let shownCanOpen = NSMapTable<AereWebView, NSNumber>.weakToStrongObjects()
 
     /// Shows (or refreshes) the banner for `notice` inside the tab's web view; nil (or a dismissed notice) removes it.
     static func showNotice(_ notice: PopupBlockedNotice?, in tab: WebKitTab) {
@@ -132,7 +133,9 @@ enum PopupBlocker {
             return
         }
         if let shown = webView.overlayBanner as? TabNoticeView, shownNotices.object(forKey: webView) === notice,
-           shownCanAllow.object(forKey: webView)?.boolValue == notice.canAllow {
+           shownCanAllow.object(forKey: webView)?.boolValue == notice.canAllow,
+           // An empty first window has nothing to open: the first address after it builds the banner anew, once.
+           notice.lastURL == nil || shownCanOpen.object(forKey: webView)?.boolValue == true {
             shown.setAccessibilityValue(String(notice.count))
             shown.updateText(title: notice.title, message: notice.message)
             return
@@ -163,6 +166,7 @@ enum PopupBlocker {
         }
         shownNotices.setObject(notice, forKey: webView)
         shownCanAllow.setObject(NSNumber(value: notice.canAllow), forKey: webView)
+        shownCanOpen.setObject(NSNumber(value: shownURL != nil), forKey: webView)
         webView.setOverlayBanner(banner)
     }
 }
