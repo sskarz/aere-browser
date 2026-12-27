@@ -17,7 +17,7 @@ struct EntryView: View {
     let chat: UUID
     /// "Stopped." right below what the person wrote.
     var isUnder = false
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
 
     private var media: ChatMedia { ChatMedia(link: link, chat: chat) }
 
@@ -65,7 +65,7 @@ struct Bubble: View {
     /// What holding it offers. Nil or empty: what every message does.
     var acts: (() -> [HoldAct])?
     @State private var isOpen = false
-    @Environment(AppModel.self) private var app
+    private let app = AppModel.shared
     @Environment(\.stampColor) private var stamp
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var isCalm
