@@ -1732,10 +1732,12 @@ final class AgentPaneTranscriptView: NSScrollView {
             while true {
                 let near = waitingNear()
                 guard !near.isEmpty else { break }
-                let held = atEnd ? nil : rowInView()
+                // (A place that is held can be under the chat's end for now: the row in view isn't it then.)
+                let reading = atEnd ? nil : stillHeld
+                let held = atEnd || reading != nil ? nil : rowInView()
                 make(near)
                 place()
-                if atEnd { scrollToBottom() } else if let held { keep(held) }
+                if atEnd { scrollToBottom() } else if let reading { scroll(to: reading) } else if let held { keep(held) }
             }
         }
     }
