@@ -309,7 +309,8 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
                 return .failure("HTTP 503")
             }
         }
-        while asked.all.isEmpty { try await Task.sleep(for: .milliseconds(2)) }
+        let started = await waitUntil { !asked.all.isEmpty }
+        XCTAssertTrue(started)
         waiting.cancel()
         let end = await waiting.result
         XCTAssertThrowsError(try end.get()) { XCTAssertTrue($0 is CancellationError, "\($0)") }
@@ -340,8 +341,8 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
 
         let short = ProjectPluginArchives(keptFor: .milliseconds(20))
         _ = try await copy("one", from: short)
-        for _ in 0..<500 where FileManager.default.fileExists(atPath: short.folder.path) { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertFalse(FileManager.default.fileExists(atPath: short.folder.path))
+        let isGone = await waitUntil { !FileManager.default.fileExists(atPath: short.folder.path) }
+        XCTAssertTrue(isGone)
         _ = try await copy("one", from: short)
         XCTAssertEqual(asked.all.count, 5)
         short.forget()
