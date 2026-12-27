@@ -19,7 +19,7 @@ tab hibernation, auto-archive and a Command Bar that searches history.
 ## 1. Store (`AereStore`)
 
 ### File and lifetime
-- Path: `~/Library/Application Support/Aere Browser/aere.sqlite`. Under `--ui-testing` it is `/tmp/aere-uitest-<id>/aere.sqlite` (`AereLaunchOptions.databaseURL`).
+- Path: `~/Library/Group Containers/<team>.com.sanskarthapa.Aere-Browser/Storage/aere.sqlite`, with a link in `~/Library/Application Support/Aere Browser/`, where it was until beta 53 ([architecture, section 21](../architecture.md)). Under `--ui-testing` it is `/tmp/aere-uitest-<id>/aere.sqlite` (`AereLaunchOptions.databaseURL`).
 - Real launch: `AereAppController.launch()` calls `AereStore.open(at:) async`. The open, migration and initial load all run on the store queue. The first window opens once the `Workspace` exists. URLs that arrive before then (for example a default-browser open) are queued in `pendingURLs`.
 - If the open fails, the browser still runs with a store-less `Workspace`. Nothing is saved, and the error is logged under the `store` category.
 - The test host uses `AereStore.openWaiting(at:)` because `startSession` is synchronous.

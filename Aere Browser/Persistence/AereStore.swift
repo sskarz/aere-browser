@@ -40,8 +40,12 @@ nonisolated final class AereStore: @unchecked Sendable {
     /// Posted on the main thread when `shelfRevision` went up.
     static let shelfDidChange = Notification.Name("AereStoreShelfDidChange")
 
-    private init(url: URL) {
+    /// Where Sketchbook pictures go: `EaselImages/` in here.
+    private let picturesRoot: URL
+
+    private init(url: URL, picturesRoot: URL? = nil) {
         self.url = url
+        self.picturesRoot = picturesRoot ?? url.deletingLastPathComponent()
     }
 
     // MARK: Open / close
@@ -97,10 +101,10 @@ nonisolated final class AereStore: @unchecked Sendable {
     }
 
     /// `openRecoveringWaiting` on a background queue (the real app's launch).
-    static func openRecovering(at url: URL, seedDefaults: Bool = true) async -> RecoveredOpen {
+    static func openRecovering(at url: URL, picturesRoot: URL? = nil, seedDefaults: Bool = true) async -> RecoveredOpen {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(returning: openRecoveringWaiting(at: url, seedDefaults: seedDefaults))
+                continuation.resume(returning: openRecoveringWaiting(at: url, picturesRoot: picturesRoot, seedDefaults: seedDefaults))
             }
         }
     }
@@ -113,13 +117,13 @@ nonisolated final class AereStore: @unchecked Sendable {
     /// - can't open or create (read-only folder…) → no store.
     /// The SQL runs on the store queue (this call waits for it); the XCTest host's synchronous launch calls it
     /// directly, the app through `openRecovering`.
-    static func openRecoveringWaiting(at url: URL, seedDefaults: Bool = true) -> RecoveredOpen {
+    static func openRecoveringWaiting(at url: URL, picturesRoot: URL? = nil, seedDefaults: Bool = true) -> RecoveredOpen {
         func unsaved(_ issue: OpenIssue) -> RecoveredOpen {
             RecoveredOpen(store: nil, snapshot: WorkspaceSnapshot(profiles: [], spaces: [], items: [], lastSpaceID: nil),
                           issue: issue)
         }
         func attempt() -> Result<(AereStore, WorkspaceSnapshot), Error> {
-            let store = AereStore(url: url)
+            let store = AereStore(url: url, picturesRoot: picturesRoot)
             return Result { (store, try store.queue.sync { try store.openOnQueue(seedDefaults: seedDefaults) }) }
         }
         switch attempt() {
@@ -205,10 +209,10 @@ nonisolated final class AereStore: @unchecked Sendable {
             // the file. FAST, not ON: no extra page writes on the hot paths. Never fails the open.
             try? connection.execute("PRAGMA secure_delete=FAST;")
             try Self.migrate(connection)
-            // (M15b) Clip pictures out of the documents (the database sits in the storage root). Never fails the
+            // (M15b) Clip pictures out of the documents. Never fails the
             // open: a database that opened is not damaged because a picture couldn't move.
             do {
-                try Self.moveEaselImagesToFiles(connection, root: url.deletingLastPathComponent()
+                try Self.moveEaselImagesToFiles(connection, root: picturesRoot
                     .appendingPathComponent(EaselImageStore.folderName, isDirectory: true))
             } catch {
                 Self.log.error("Moving Sketchbook pictures to files failed: \(error.localizedDescription, privacy: .public)")

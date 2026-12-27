@@ -17,7 +17,10 @@ ID="com.sanskarthapa.Aere-Browser"
 L="$HOME/Library"
 STASH_ROOT="$HOME/aere-bench-stash"
 ACTIVE="$STASH_ROOT/ACTIVE"          # holds the path of the stash in use (written BEFORE anything moves)
-PATHS=("$L/Application Support/Aere Browser" "$L/WebKit/$ID" "$L/Caches/$ID" "$L/HTTPStorages/$ID"
+# The app group container comes first: most of the data is in it, and an Aere that finds it uses it. macOS lets another program
+# move it only with Full Disk Access; without that `stash` stops before anything has moved.
+PATHS=("$L/Group Containers/UK7W47N4TX.$ID"
+       "$L/Application Support/Aere Browser" "$L/WebKit/$ID" "$L/Caches/$ID" "$L/HTTPStorages/$ID"
        "$L/HTTPStorages/$ID.binarycookies" "$L/Saved Application State/$ID.savedState" "$L/Cookies/$ID.binarycookies")
 
 running() {
@@ -56,7 +59,10 @@ case "$cmd" in
     [[ -f "$ACTIVE" ]] || die "no active stash: run stash first (the owner's data is never wiped)"
     dest="$(cat "$ACTIVE")"
     [[ -f "$dest/COMPLETE" ]] || die "the stash at $dest is not complete: run restore, then stash again"
-    for p in "${PATHS[@]}"; do rm -rf "$p"; done
+    for p in "${PATHS[@]}"; do
+      rm -rf "$p"
+      [[ ! -e "$p" && ! -L "$p" ]] || die "could not wipe $p (the terminal needs Full Disk Access)"
+    done
     defaults delete "$ID" >/dev/null 2>&1 || true
     echo "wiped benchmark data of $ID"
     ;;
