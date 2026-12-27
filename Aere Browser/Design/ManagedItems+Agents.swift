@@ -135,8 +135,7 @@ nonisolated extension ManagedItems {
             removed: "Delete Instructions on right-click, or ⌫. They go with their project.",
             removal: .undo,
             sources: [],
-            noSource: "Kept in a file beside the project’s kit, and shown as a sheet at the top of the Context tab (`ProjectInstructionsSheetView`).",
-            noRow: "There is one for each project: a sheet, not a row."
+            noSource: "Kept in a file beside the project’s kit, and shown as a sheet at the top of the Context tab (`ProjectInstructionsSheetView`)."
         ),
         .init(
             name: "Plugin of a project (tools and skills from a marketplace)",

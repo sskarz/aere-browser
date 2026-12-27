@@ -53,7 +53,7 @@ extension AgentPaneE2ETests {
 
         // The project's settings show both and changes them.
         let section = try XCTUnwrap(showProjectSettings(controller, window, at: .general).card).modelsView
-        XCTAssertEqual(section.rows.map(\.value), ["Opus 5.6", "Sonnet 5.6"])
+        XCTAssertEqual(section.models.map(\.value), ["Opus 5.6", "Sonnet 5.6"])
         XCTAssertNotNil(driver.findView(identifier: "aere.context.models.coordinator", in: window))
         await paneSnapshot(window, "project-models-light")
         await paneSnapshot(window, "project-models-dark")

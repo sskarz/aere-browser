@@ -419,6 +419,7 @@ extension AgentPaneE2ETests {
         }
         // Its name, typed over; the switch for its notifications.
         press("aere.projectSettings.tab.general", in: window)
+        XCTAssertTrue(window.makeFirstResponder(settings.nameBlock.nameBox.field))
         driver.typeText("Context site 2", into: settings.nameBlock.nameBox.field)
         XCTAssertTrue(window.makeFirstResponder(nil))
         XCTAssertEqual(AereProjects.project(space.id)?.name, "Context site 2")
