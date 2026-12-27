@@ -322,7 +322,6 @@ final class AgentPaneLayoutManager: NSLayoutManager {
     private func codeBoxes(in rect: NSRect, storage: NSTextStorage, container: NSTextContainer) -> [NSRect] {
         guard rect.height > 0 else { return [] }
         let origin = firstTextView?.textContainerOrigin ?? .zero
-        let text = storage.string as NSString
         var boxes: [NSRect] = []
         var glyph = glyphIndex(for: NSPoint(x: rect.minX - origin.x, y: rect.minY - origin.y + 1), in: container)
         while glyph < numberOfGlyphs {
@@ -330,9 +329,9 @@ final class AgentPaneLayoutManager: NSLayoutManager {
             let used = lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: &line).offsetBy(dx: origin.x, dy: origin.y)
             guard line.length > 0, used.minY < rect.maxY - 1 else { break }
             let characters = characterRange(forGlyphRange: line, actualGlyphRange: nil)
-            // The used part of a line ends with the space to the next one. A paragraph's last line has none.
+            // The used part of a line ends with the space to the next one, also where a paragraph ends. Only the text's last line has none.
             var spacing: CGFloat = 0
-            if NSMaxRange(characters) < NSMaxRange(text.paragraphRange(for: NSRange(location: characters.location, length: 0))) {
+            if NSMaxRange(characters) < storage.length {
                 spacing = (storage.attribute(.paragraphStyle, at: characters.location, effectiveRange: nil) as? NSParagraphStyle)?.lineSpacing ?? 0
             }
             // (In a list the next line starts at the item's words, not at the list's edge.)

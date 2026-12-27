@@ -29,8 +29,8 @@ final class AgentPaneCodeShadeUnitTests: AereUnitTestCase {
             var line = NSRange(location: 0, length: 0)
             let used = layout.lineFragmentUsedRect(forGlyphAt: glyph, effectiveRange: &line)
             let end = NSMaxRange(layout.characterRange(forGlyphRange: line, actualGlyphRange: nil))
-            let endsParagraph = end >= text.length || (text.string as NSString).character(at: end - 1) == 10
-            lines.append((used.height - (endsParagraph ? 0 : style.lineSpacing)) * CGFloat(scale))
+            // (Only the text's last line has no space below it, not every paragraph's.)
+            lines.append((used.height - (end < text.length ? style.lineSpacing : 0)) * CGFloat(scale))
             glyph = NSMaxRange(line)
         }
 
