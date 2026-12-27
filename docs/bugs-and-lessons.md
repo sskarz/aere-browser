@@ -7006,3 +7006,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** A row with something below it stops once none of its steps runs, on the Mac and the Linux host, and in the iPhone app for Macs with an older Aere. A thread's card in a chat no longer moves; the lists show who works.
 - **Verification:** `testOnlyTheNewestStepListRuns`, `testOnlyTheNewestStepsTurn`, `testStepsAboveACardRunOnlyAsLongAsTheyDo`.
 - **Lesson:** Count what moves at once on a screen in a long turn, not in a chat with one step.
+
+### 2471. Switching between Tabs and Agents took a second with a long chat (2026-12-27)
+- **Area:** Agent chats
+- **Symptom:** Sanskar: going from Tabs to Agents and back "gets really slow" with a busy or long chat. Measured with 130 questions: Aere stood still for 1.0 s on the way there and 0.65 s on the way back; with 3 questions 0.08 and 0.06 s.
+- **Root Cause:** The chat's view is thrown away on leaving and made again on coming back, and the transcript made a view for every message, also those far out of sight. Leaving set `isInTab` to false first, which drew the whole chat again in the style beside a page just before it went. AppKit then took as long again to lay out and free all those views.
+- **Files / Symbols:** `AgentPaneTranscriptView.makeNear`, `AgentPaneWaitingRow`, `AgentPaneController.dismissView`.
+- **Fix / Mitigation:** Only the rows near what is in view are made, the others when the reader comes near them. What goes isn't drawn again. `docs/features/long-chats.md`.
+- **Verification:** `AgentPaneLongChatUnitTests`.
+- **Lesson:** Measure with a chat as long as real ones get. Markdown and text layout looked like the cause and were a small part; the number of views was the cause.
