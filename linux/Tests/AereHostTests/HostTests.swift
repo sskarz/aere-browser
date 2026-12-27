@@ -4,7 +4,7 @@
 //  (Linux host, 2026-12-23) The whole of it from outside: the real program, stand-in agents, and a Mac on the line.
 //
 
-import AereAgentKit
+@testable import AereAgentKit
 import Foundation
 import XCTest
 
@@ -244,6 +244,54 @@ final class HostTests: XCTestCase {
                                  ("bash -lc 'ls'", nil), ("/bin/bash -lc 'ls", nil), ("git push", nil)] as [(String, String?)] {
             XCTAssertEqual(AgentChatHeld.unwrapped(command), shown ?? command)
         }
+    }
+
+    /// Each kind of thing Codex's reviewer can refuse. What goes back is in the spelling codex-cli 0.180.0 took from this test
+    /// (`thread/approveGuardianDeniedAction` says no to any other).
+    func testEachKindOfRefusalIsShownWholeAndGoesBack() throws {
+        let files: [String: Any] = ["read": NSNull(), "write": ["/data"], "entries": [["path": ["type": "path", "path": "/data"], "access": "write"]]]
+        var known = AgentChatToolCall(id: "known", title: "", kind: "mcp", status: .inProgress)
+        known.take(input: ["to": "Ann"])
+        var changed = AgentChatToolCall(id: "changed", title: "", kind: "edit", status: .inProgress)
+        changed.diffs = [AgentChatDiff(path: "/etc/hosts", oldText: "a", newText: "b")]
+        func held(_ action: [String: Any], step: String? = "i1", review id: String = "r1") -> AgentChatHeld? {
+            var said: [String: Any] = ["threadId": "t", "turnId": "u", "reviewId": id, "startedAtMs": 1, "completedAtMs": 2, "decisionSource": "agent", "action": action,
+                                       "review": ["status": "denied", "riskLevel": "high", "userAuthorization": "low", "rationale": "Why not."]]
+            said["targetItemId"] = step
+            return AgentChatHeld(codexReview: said, steps: ["known": known, "changed": changed])
+        }
+        func back(_ held: AgentChatHeld?) throws -> [String: Any] {
+            let all = try JSONSerialization.jsonObject(with: XCTUnwrap(held).approval) as? [String: Any]
+            return try XCTUnwrap((all?["event"] as? [String: Any])?["action"] as? [String: Any])
+        }
+        let typed: [String: Any] = ["type": "writeStdin", "approvalId": "a", "processId": "1", "stdin": "yes\n", "cwd": "/my work/é"]
+        let network: [String: Any] = ["type": "networkAccess", "target": "https://a.example:443", "host": "a.example", "protocol": "socks5Tcp", "port": 443]
+        let tool: [String: Any] = ["type": "mcpToolCall", "server": "mail", "toolName": "send", "connectorId": NSNull(), "connectorName": "Mail", "toolTitle": NSNull()]
+        let patch: [String: Any] = ["type": "applyPatch", "cwd": "/repo", "files": ["/etc/hosts"]]
+        let more: [String: Any] = ["type": "requestPermissions", "reason": NSNull(), "permissions": ["network": ["enabled": true], "fileSystem": files]]
+        let program: [String: Any] = ["type": "execve", "source": "shell", "program": "/bin/rm", "argv": ["rm", "a b"], "cwd": "/repo"]
+        for (action, step, title, allows) in [(typed, "i1", "Type into a running command: yes", true), (network, "i1", "Connect to a.example:443", true), (tool, "known", "Mail.send", true),
+                                              (tool, "i1", "Mail.send", false), (patch, "changed", "Change /etc/hosts", true), (patch, "i1", "Change /etc/hosts", false),
+                                              (more, "i1", "More access", true), (program, "i1", "/bin/rm 'a b'", true)] as [([String: Any], String, String, Bool)] {
+            let one = try XCTUnwrap(held(action, step: step), title)
+            XCTAssertEqual(one.request.toolCall.title.trimmingCharacters(in: .whitespaces), title)
+            XCTAssertEqual(one.request.options.contains { $0.id == "accept" }, allows, "\(title): only what is shown whole can be allowed")
+            if let folder = ProcessInfo.processInfo.environment["AERE_HELD_OUT"] {
+                try one.approval.write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(action["type"]!)-\(step).json"))
+            }
+        }
+        XCTAssertEqual(try back(held(typed))["cwd"] as? String, "file:///my%20work/%C3%A9")
+        XCTAssertEqual(try back(held(network))["protocol"] as? String, "socks5_tcp")
+        let wanted = try XCTUnwrap((back(held(more))["permissions"] as? [String: Any])?["file_system"] as? [String: Any])
+        XCTAssertEqual(Array(wanted.keys), ["entries"])
+
+        // The same once more is the same card. Another change of the same file, or another command, isn't.
+        XCTAssertTrue(try XCTUnwrap(held(patch, step: "changed")).isSame(as: XCTUnwrap(held(patch, step: "changed", review: "r2"))))
+        XCTAssertFalse(try XCTUnwrap(held(patch, step: "changed")).isSame(as: XCTUnwrap(held(patch))))
+        XCTAssertFalse(try XCTUnwrap(held(program)).isSame(as: XCTUnwrap(held(typed))))
+        let command: [String: Any] = ["type": "command", "source": "shell", "command": "ls", "cwd": "/"]
+        XCTAssertTrue(try XCTUnwrap(held(command)).isWholeStep)
+        XCTAssertFalse(try XCTUnwrap(held(command, review: "sandbox-retry:r1")).isWholeStep, "it ran, inside the sandbox")
     }
 
     /// What Codex's own reviewer refuses waits as a card while the agent goes on; allowed, Codex hears which review it was.

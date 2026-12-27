@@ -18,6 +18,17 @@ nonisolated public struct AgentChatHeld: Sendable, Equatable {
     public var approval: Data
     /// It was about the whole step, which then didn't run (not about something a running command tried).
     public var isWholeStep: Bool
+    /// What exactly it was about: tried again and refused again, it is the same.
+    private var action: String
+
+    /// The message that follows a yes. In Aere's words only: Codex's reviewer goes by what the person says, so nothing of the
+    /// agent's stands in it. What is allowed says the review itself.
+    public static let goAhead = "I allow what was held back, this once. Go ahead."
+
+    public func isSame(as other: AgentChatHeld) -> Bool {
+        func shown(_ held: AgentChatHeld) -> AgentChatToolCall { held.request.toolCall }
+        return action == other.action && shown(self).input == shown(other).input && shown(self).diffs == shown(other).diffs
+    }
 
     public static let options: [AgentChatPermissionRequest.Option] = [
         .init(id: "decline", name: "Don't allow", kind: "reject_once"),
@@ -31,7 +42,9 @@ nonisolated public struct AgentChatHeld: Sendable, Equatable {
               let action = params["action"] as? [String: Any], let type = action["type"] as? String else { return nil }
         let step = params["targetItemId"] as? String
         var call = AgentChatToolCall(id: step ?? id, title: "", kind: "execute", status: .failed)
-        isWholeStep = step != nil && ["command", "applyPatch", "mcpToolCall"].contains(type)
+        // (Asked about once more after it ran inside the sandbox: then it did run.)
+        isWholeStep = step != nil && ["command", "applyPatch", "mcpToolCall"].contains(type) && !id.hasPrefix("sandbox-retry:")
+        self.action = AgentChatText.compactJSON(action, limit: .max) ?? ""
         func text(_ key: String) -> String? { (action[key] as? String).flatMap { $0.isEmpty ? nil : $0 } }
         switch type {
         case "command":
@@ -68,7 +81,9 @@ nonisolated public struct AgentChatHeld: Sendable, Equatable {
             call.kind = "mcp"
             call.title = AgentChatText.line("\(text("connectorName") ?? server).\(tool)")
             // What it would send is in its step.
-            if let step, let known = steps[step] { (call.detail, call.input) = (known.detail, known.input) }
+            if let step, let known = steps[step] {
+                (call.detail, call.input, call.isInputCut) = (known.detail, known.input, known.isInputCut)
+            } else { call.isInputCut = true }
         case "requestPermissions":
             guard let wanted = AgentChatText.compactJSON(action["permissions"], limit: AgentChatToolCall.maxInputCharacters) else { return nil }
             call.kind = "other"
@@ -76,7 +91,6 @@ nonisolated public struct AgentChatHeld: Sendable, Equatable {
             call.take(input: wanted)
         default: return nil
         }
-        guard !call.isInputCut else { return nil }
         call.giveReason((review["rationale"] as? String).map(AgentChatText.uncut))
         call.status = .failed
         call.permission = .refused
@@ -84,7 +98,9 @@ nonisolated public struct AgentChatHeld: Sendable, Equatable {
         guard let event = Self.event(id: id, params: params, review: review, action: action),
               let approval = try? JSONSerialization.data(withJSONObject: ["threadId": thread, "event": event]) else { return nil }
         self.approval = approval
-        request = AgentChatPermissionRequest(id: "held-" + id, toolCall: call, options: Self.options)
+        // What nobody could read whole can't be allowed.
+        let options = Self.options.filter { $0.id == "decline" || !(call.isInputCut || call.areChangesCut) }
+        request = AgentChatPermissionRequest(id: "held-" + id, toolCall: call, options: options)
         request.isHeld = true
     }
 
@@ -99,8 +115,26 @@ nonisolated public struct AgentChatHeld: Sendable, Equatable {
         }
         guard var spelled = snakeKeys(action) as? [String: Any] else { return nil }
         for key in ["type", "source", "protocol"] { if let value = spelled[key] as? String { spelled[key] = snake(value) } }
+        // Two it spells differently inside: a folder as an address, and files by `entries` alone (it says them twice).
+        if spelled["type"] as? String == "write_stdin" {
+            guard let folder = (spelled["cwd"] as? String).flatMap(fileAddress) else { return nil }
+            spelled["cwd"] = folder
+        }
+        if var wanted = spelled["permissions"] as? [String: Any], var files = wanted["file_system"] as? [String: Any] {
+            if files["entries"] is [Any] { (files["read"], files["write"]) = (nil, nil) } else { files["entries"] = nil }
+            wanted["file_system"] = files
+            spelled["permissions"] = wanted
+        }
         event["action"] = spelled
         return event
+    }
+
+    private static func fileAddress(_ path: String) -> String? {
+        guard path.hasPrefix("/") else { return nil }
+        return "file://" + path.utf8.map { byte in
+            let isPlain = byte < 128 && (CharacterSet.alphanumerics.contains(Unicode.Scalar(byte)) || "-_.~/".utf8.contains(byte))
+            return isPlain ? String(Unicode.Scalar(byte)) : String(format: "%%%02X", byte)
+        }.joined()
     }
 
     private static func snakeKeys(_ value: Any) -> Any {

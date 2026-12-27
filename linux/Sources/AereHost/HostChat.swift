@@ -196,9 +196,15 @@ final class HostChat {
             guard !stopAsked else { return endTurn("Stopped") }
             guard let client else { throw AgentChatError.closed }
             let text = ([summary].compactMap { $0 } + messages.map(Self.forAgent)).joined(separator: "\n\n")
+            var refused = 0
             while !allowedHeld.isEmpty {
-                do { try await client.allowHeld(allowedHeld.removeFirst()) } catch { say(problem: "\(kind.name) didn't take what you allowed. It may hold it back again.") }
+                do { try await client.allowHeld(allowedHeld.removeFirst()) } catch {
+                    refused += 1
+                    say(problem: "\(kind.name) didn't take what you allowed. It may hold it back again.")
+                }
             }
+            // Then there is nothing to go ahead with.
+            guard refused == 0 || refused < messages.count || messages.contains(where: { $0.text != AgentChatHeld.goAhead }) else { return endTurn("Stopped") }
             let before = turnEnds
             let stop = try await client.prompt([.text(text)])
             // Its last words may still be on their way.
@@ -254,7 +260,7 @@ final class HostChat {
         if !record.isCoordinator, !record.isResolved {
             if resolvesWhenTurnEnds, outcome == "Finished", record.waiting.isEmpty {
                 center.resolve(self, note: "Marked done")
-            } else if coordinatorWaits, !hasReportedThisTurn, outcome == "Finished", !asks.isEmpty {
+            } else if coordinatorWaits, !hasReportedThisTurn, outcome == "Finished", asks.contains(where: { !$0.isHeld }) {
                 // Its question to the person stands there already: the turn that goes on with the answer tells the rest.
                 coordinatorHearsLater = true
                 center.tellCoordinator("(its turn ended; it waits for the person to answer a question) \(lastWords.prefix(4_000))", about: self, always: true)
@@ -377,7 +383,7 @@ final class HostChat {
     }
 
     func napIfIdle(_ now: Date) {
-        guard client != nil, running == nil, !isBusy, asks.isEmpty, backgroundTasks == 0, now.timeIntervalSince(idleSince) > Self.napAfter else { return }
+        guard client != nil, running == nil, !isBusy, !asks.contains(where: { !$0.isHeld }), backgroundTasks == 0, now.timeIntervalSince(idleSince) > Self.napAfter else { return }
         letGo()
         changed()
     }
@@ -684,8 +690,7 @@ final class HostChat {
 
     private func hold(_ new: AgentChatHeld) {
         if new.isWholeStep { notePermission(new.request, .refused) }
-        func what(_ held: AgentChatHeld) -> [String?] { [held.request.toolCall.title, held.request.toolCall.input] }
-        if let same = held.first(where: { what($0.value) == what(new) }) {
+        if let same = held.first(where: { $0.value.isSame(as: new) }) {
             held[same.key]?.approval = new.approval
             return
         }
@@ -748,7 +753,7 @@ final class HostChat {
                     write(HostMessage(text: reply, isHidden: true), always: true)
                     turnsAlone = 0
                     go()
-                } else if coordinatorHearsLater, !isBusy, asks.isEmpty {
+                } else if coordinatorHearsLater, !isBusy, !asks.contains(where: { !$0.isHeld }) {
                     // Nothing to say, so no turn follows whose end would be told.
                     coordinatorHearsLater = false
                     center.threadEnded(self, "Finished", lastWords)
@@ -766,7 +771,9 @@ final class HostChat {
                 if choice.kind == "allow_once" {
                     allowedHeld.append(held.approval)
                     append(notice("Allowed once: \(HostText.line(request.toolCall.title, limit: 300))"))
-                    write(HostMessage(text: "Go ahead, I allow this once: \(request.toolCall.title)", isHidden: true), always: true)
+                    write(HostMessage(text: AgentChatHeld.goAhead, isHidden: true), always: true)
+                    // Whoever waits for this turn's end waits for the next one's too.
+                    if coordinatorWaits { coordinatorHearsLater = true }
                     turnsAlone = 0
                     go()
                 }
@@ -832,6 +839,7 @@ final class HostChat {
         let open = asks
         forms = [:]
         held = [:]
+        allowedHeld = []
         asks = []
         for request in open { center.answered(self, request, "No longer asked (the thread was resolved)") }
         letGo()

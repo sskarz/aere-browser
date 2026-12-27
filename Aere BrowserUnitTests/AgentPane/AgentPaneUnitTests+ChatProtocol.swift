@@ -325,7 +325,8 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(held.request.toolCall.title, "git push", "without the shell around it")
         XCTAssertEqual(held.request.toolCall.detail, "Nobody asked for it.")
         XCTAssertEqual(held.request.options.map(\.kind), ["reject_once", "allow_once"])
-        XCTAssertEqual(AgentPanePermissionText.held(held.request.toolCall), "git push")
+        XCTAssertEqual(AgentPanePermissionText.held(held.request.toolCall, cwd: "/tmp"), "git push")
+        XCTAssertEqual(AgentPanePermissionText.held(held.request.toolCall, cwd: "/"), "git push  (in /tmp)")
         try await client.allowHeld(held.approval)
         try await ask(client, "Go ahead")
         let isTold = await waitUntil { log.text.contains("approved: {") }

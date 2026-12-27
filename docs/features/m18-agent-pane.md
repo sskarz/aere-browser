@@ -174,6 +174,10 @@ One task per agent, later presses join it.
 - **What the reviewer refuses** (`AgentChatHeld`) comes as a card, "Codex held this back", with the reason and Allow Once, on the Mac, the iPhone and
   in the coordinator's chat. Codex goes on without it, so the card holds no turn; the person's next message takes it away. Allowed, the review goes back to
   Codex as it came (`thread/approveGuardianDeniedAction`), and a message lets it try that one thing again. Its reviewer still looks at it, knowing of the yes.
+  That message is in Aere's own words: Codex's reviewer takes what the person says as leave, so nothing the agent wrote may stand in it. What can't be shown
+  whole can't be allowed. (Each kind of refusal was sent back to codex-cli 0.180.0 as `testEachKindOfRefusalIsShownWholeAndGoesBack` makes it.)
+- **A usual mode that never asks** is for chats the person begins at the Mac. One an agent or a phone began, and one opened again that was in another mode,
+  starts in a mode that asks (`mustAsk`).
 - **A reopened chat comes back in the mode it was in** (`AgentChatModes`), or a chat in Plan would come back in Auto and act. A mode that
   never asks isn't brought back. Until the agent is in its mode again no message goes (`owedMode`).
 

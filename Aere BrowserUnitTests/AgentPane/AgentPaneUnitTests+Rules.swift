@@ -1,5 +1,6 @@
 @testable import Aere_Browser
 import AereAgentKit
+import CoreGraphics
 import Foundation
 import XCTest
 
@@ -39,6 +40,32 @@ extension AgentPaneUnitTests {
         ]
         for (value, name, look) in modes { XCTAssertEqual(AgentModeLook(value: value, name: name), look, name) }
         for look in AgentModeLook.allCases { XCTAssertFalse(ScribbleGlyph(mode: look)?.path(in: CGRect(x: 0, y: 0, width: 18, height: 18), seed: 1).isEmpty ?? true, look.rawValue) }
+    }
+
+    /// (Review, 2026-12-27) Bug class: a thread that asked came back in Full access because new chats start in it.
+    func testAUsualModeThatNeverAsksIsOnlyForChatsBegunHere() {
+        let mode = AgentChatConfigOption(id: "mode", name: "Mode", category: "mode", currentValue: "read-only", choices: [
+            .init(value: "read-only", name: "Read only"), .init(value: "ask", name: "Ask for approval"), .init(value: "auto", name: "Auto"), .init(value: "full-access", name: "Full access"),
+        ])
+        AgentPanePermissionDefault.setUsual("full-access", for: .codex)
+        defer {
+            AereSettings.shared.defaults.removeObject(forKey: AgentPanePermissionDefault.usualKey(.codex))
+            for id in ["asked", "free"] { AgentChatModes.set(nil, of: id, kind: .codex) }
+        }
+        AgentChatModes.set("ask", of: "asked", kind: .codex)
+        AgentChatModes.set("full-access", of: "free", kind: .codex)
+        func chat(_ session: String?) -> AgentPaneChat {
+            let folder = FileManager.default.temporaryDirectory
+            return AgentPaneChat(choice: AgentPaneAgentChoice(kind: .codex, displayName: "Codex", isAvailable: true, unavailableReason: nil, models: []),
+                                 resume: session.map { AgentPaneResume(id: $0, cwd: folder.path, title: nil) }, workplace: .sameFolder(folder))
+        }
+        XCTAssertFalse(chat(nil).mustAsk(in: [mode]), "a new one")
+        XCTAssertFalse(chat("free").mustAsk(in: [mode]), "it was in that mode")
+        XCTAssertTrue(chat("asked").mustAsk(in: [mode]))
+        XCTAssertTrue(chat("unknown").mustAsk(in: [mode]))
+        let far = chat(nil)
+        far.isBegunElsewhere = true
+        XCTAssertTrue(far.mustAsk(in: [mode]))
     }
 
     /// A chat that only planned comes back planning; one that never asked comes back as a new chat does.

@@ -614,6 +614,8 @@ final class AgentPaneChat {
     private(set) var plan: [AgentChatPlanEntry] = []
     /// The permission question on screen (the first one waiting).
     var pendingPermission: AgentChatPermissionRequest? { permissionQueue.first }
+    /// Its work isn't done before the person answers. (It went on without what its reviewer held back.)
+    var needsAnswer: Bool { permissionQueue.contains { !$0.isHeld } }
     /// (#1739) Every question the agent asked and nobody answered yet, oldest first. A second question used to replace
     /// the first on screen, which then waited unanswered forever (the agent stalled with no card showing).
     private(set) var permissionQueue: [AgentChatPermissionRequest] = []
@@ -1064,6 +1066,7 @@ final class AgentPaneChat {
         let way: AgentPaneQueueDelivery = phase == .running && canSteer ? delivery : .afterTurn
         personQueue.add(text, files: files, context: context, contextNames: contextNames, delivery: way, typed: typed, isFromAfar: afar != nil)
         hasUnseenFinish = false
+        dropHeld(Array(heldBack.keys))
         if let project = projectSpaceID { ProjectMessageGuard.personWrote(in: project) }
         onChange?(.queue)
         handOverQueued()
@@ -1327,6 +1330,7 @@ final class AgentPaneChat {
         holdQueueForNextMessage = false
         let refused = refusedSignedOut
         refusedSignedOut = nil
+        dropHeld(Array(heldBack.keys))
         guard !personQueue.isEmpty else {
             return send(text, context: context, contextNames: contextNames, takesFiles: takesFiles, queuedFiles: afar ?? [], fromAfar: afar.map { [AgentPaneAfar(text, files: $0)] } ?? [])
         }
@@ -3078,7 +3082,6 @@ final class AgentPaneChat {
         guard !holdsMessages else { return false }
         ProjectSpaces.numberIfNeeded(self)
         guard phase == .ready && client != nil || phase == .resting else { return false }
-        if from == nil, forward == nil { dropHeld(Array(heldBack.keys)) }
         hasUnseenFinish = false
         turnProblem = nil
         // The message it went with never reached the agent.
@@ -3658,8 +3661,7 @@ final class AgentPaneChat {
         if new.isWholeStep { notePermission(new.request, .refused) }
         guard !hasFailed else { return }
         // It tried the same once more: one card for it, which the person may be reading.
-        func what(_ held: AgentChatHeld) -> [String?] { [held.request.toolCall.title, held.request.toolCall.input] }
-        if let same = heldBack.first(where: { what($0.value) == what(new) }) {
+        if let same = heldBack.first(where: { $0.value.isSame(as: new) }) {
             heldBack[same.key]?.approval = new.approval
             return
         }
@@ -3692,21 +3694,29 @@ final class AgentPaneChat {
         let what = held.request.toolCall.title
         placeAnswer(.notice(text: "Allowed once: \(what)", isProblem: false))
         allowedHeld.append(held.approval)
-        let text = "Go ahead, I allow this once: \(what)"
-        guard phase == .running, let client else { return deliverOpenAnswers(text, raw: text) }
+        let text = AgentChatHeld.goAhead
+        // At rest, its agent hears both once it is awake.
+        guard phase == .running || phase == .ready, let client else { return deliverOpenAnswers(text, raw: text) }
         Task { [weak self] in
-            await self?.passOnAllowed(client)
-            self?.sendCardAnswer(text, raw: text)
+            if await self?.passOnAllowed(client) == true { self?.sendCardAnswer(text, raw: text) }
         }
     }
 
-    private func passOnAllowed(_ client: any AgentChatClient) async {
+    /// False: it didn't take one, and heard of no other.
+    @discardableResult
+    private func passOnAllowed(_ client: any AgentChatClient) async -> Bool {
+        var isTaken = true, hasGone = false
         while !allowedHeld.isEmpty {
             let approval = allowedHeld.removeFirst()
-            do { try await client.allowHeld(approval) } catch {
+            do {
+                try await client.allowHeld(approval)
+                hasGone = true
+            } catch {
+                isTaken = false
                 appendEntry(.notice(text: "\(choice.displayName) didn’t take that: \(Self.describe(error, agent: choice.displayName))", isProblem: true))
             }
         }
+        return isTaken || hasGone
     }
 
     // MARK: Questions the agent doesn't wait for (Codex outside its Plan mode, 2026-12-22)
@@ -3780,7 +3790,7 @@ final class AgentPaneChat {
     private func sendOpenAnswers(_ open: OpenForm) {
         guard let raw = open.asked.reply(open.run.answers), let text = AgentChatAsked.readable(raw) else {
             // No turn follows whose end would be told.
-            if endWaitsForAnswer, phase == .ready, permissionQueue.isEmpty { ProjectInbox.turnEnded(self, outcome: .finished) }
+            if endWaitsForAnswer, phase == .ready, !needsAnswer { ProjectInbox.turnEnded(self, outcome: .finished) }
             return
         }
         sendCardAnswer(text, raw: raw)
@@ -4176,9 +4186,10 @@ final class AgentPaneChat {
 
     /// Whether this chat may not start in a mode that asks nothing, though the person's new chats with this agent do. One that is
     /// opened again may when it was in that very mode.
-    private func mustAsk(in options: [AgentChatConfigOption]) -> Bool {
+    func mustAsk(in options: [AgentChatConfigOption]) -> Bool {
         if isBegunElsewhere { return true }
-        guard let resume, !reopenFailed else { return false }
+        // (Also when the agent couldn't open it again and began a new one: it is the same chat to the person.)
+        guard let resume else { return false }
         guard let option = AgentPanePermissionDefault.option(in: options), let last = AgentChatModes.mode(of: resume.id, kind: choice.kind) else { return true }
         return last != AgentPanePermissionDefault.usual(for: choice.kind, in: option)
     }
@@ -4753,7 +4764,7 @@ final class AgentPaneChat {
             if !permissionQueue.isEmpty {
                 let waiting = permissionQueue
                 permissionQueue = []
-                (localQuestions, heldBack) = ([], [:])
+                (localQuestions, heldBack, allowedHeld) = ([], [:], [])
                 onChange?(.permission)
                 for request in waiting { ProjectCoordinator.noteAnswer(self, requestID: request.id, optionKind: "ended") }
                 ProjectCoordinator.permissionsChanged(self)
@@ -5692,7 +5703,7 @@ final class AgentPaneChat {
         // The client's close answers every question it still holds `cancelled`.
         let waiting = permissionQueue
         permissionQueue = []
-        (localQuestions, heldBack) = ([], [:])
+        (localQuestions, heldBack, allowedHeld) = ([], [:], [])
         dropOpenForms()
         forgetForms()
         if !waiting.isEmpty {

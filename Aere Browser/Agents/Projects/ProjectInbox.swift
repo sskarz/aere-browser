@@ -198,7 +198,7 @@ enum ProjectInbox {
             chat.resolvesWhenTurnEnds = false
             if outcome == .finished, background != .running {
                 Task { @MainActor [weak chat] in
-                    guard let chat, chat.phase == .ready, chat.pendingPermission == nil, !chat.isBusy,
+                    guard let chat, chat.phase == .ready, !chat.needsAnswer, !chat.isBusy,
                           chat.queuedMessages.isEmpty, let owner = ProjectSpaces.controller(of: chat) else { return }
                     owner.resolveThread(chat, note: ProjectThreadResolving.markedDone)
                 }
@@ -229,7 +229,7 @@ enum ProjectInbox {
         let shown = AgentAttentionCaption.singleLine(text, limit: endedCharacters)
         // (2026-12-27) It asked the person something (`ask_person`, Codex's own questions), which waits without a turn: its question
         // stands there already.
-        let asks = how == "Finished" && chat.pendingPermission != nil
+        let asks = how == "Finished" && chat.needsAnswer
         chat.endWaitsForAnswer = asks
         if !asks { post(AgentPaneCard(kind: .ended(thread: chat.projectKey, from: ProjectCoordinator.threadLabel(chat), text: shown, how: how)), in: project) }
         let what = switch background {
@@ -267,7 +267,7 @@ enum ProjectInbox {
     /// One short line about `thread` for the coordinator agent (sent with others that land close together).
     static func tellCoordinator(about thread: AgentPaneChat, what: String, text: String) {
         guard let project = thread.projectSpaceID, !thread.isCoordinator else { return }
-        let waits = thread.pendingPermission != nil
+        let waits = thread.needsAnswer
         let line = noteLine(thread: ProjectCoordinator.threadLabel(thread), agent: thread.choice.displayName, what: what,
                             waits: waits, outcome: text, origin: thread.threadOrigin)
         var list = notes[project] ?? []
@@ -380,7 +380,7 @@ enum ProjectInbox {
         guard !lines.isEmpty,
               let coordinator = liveCoordinator(in: project),
               coordinator.phase == .ready || coordinator.phase == .resting,
-              coordinator.queuedMessages.isEmpty, coordinator.pendingPermission == nil,
+              coordinator.queuedMessages.isEmpty, !coordinator.needsAnswer,
               (notesSincePerson[project] ?? 0) < maxNotesWithoutPerson else { return false }
         guard coordinator.deliver(noteMessage(lines), from: AgentPaneChat.aereNoteSource) else { return false }
         notes[project] = held.isEmpty ? nil : held

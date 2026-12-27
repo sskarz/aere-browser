@@ -519,7 +519,7 @@ enum ProjectCoordinator {
     /// the project's settings ▸ Allowed) works at once. Nil: the person is asked. Never for the coordinator's
     /// own questions (those are always asked).
     static func standingAnswer(for request: AgentChatPermissionRequest, in chat: AgentPaneChat) -> String? {
-        guard let project = chat.projectSpaceID, !chat.isCoordinator, let rule = rule(for: request, in: chat),
+        guard !request.isHeld, let project = chat.projectSpaceID, !chat.isCoordinator, let rule = rule(for: request, in: chat),
               allowedKinds(in: project).contains(rule) else { return nil }
         // (Project memory) Only Aere's memory: no files and no web, so it doesn't wait for the person's own words.
         if rule == memoryRule { return request.options.first { $0.kind == "allow_once" }?.id }
@@ -770,7 +770,7 @@ enum ProjectCoordinator {
         }
         guard let option = wanted.lazy.compactMap({ kind in request.options.first { $0.kind == kind } }).first else { return false }
         if answer == .alwaysInProject {
-            guard let rule = rule(for: request, in: thread), let project = thread.projectSpaceID else { return false }
+            guard !request.isHeld, let rule = rule(for: request, in: thread), let project = thread.projectSpaceID else { return false }
             allow(rule, in: project)
             answers[cardKey(thread, requestID)] = "Always allowed in this project"
         }

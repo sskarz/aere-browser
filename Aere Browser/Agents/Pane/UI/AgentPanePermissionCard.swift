@@ -59,7 +59,7 @@ class AgentPanePermissionCard: ScribbleDrawnView {
         // (Question card) `AgentPaneQuestionCard` draws a question.
         guard request.question == nil else { return }
         if request.isHeld {
-            showHeld(agentName: agentName)
+            showHeld(agentName: agentName, cwd: cwd)
             return
         }
         // (2026-12-14) Aere's own tools (ask_person, start_thread…) and JSON arguments read as words, not raw JSON.
@@ -93,15 +93,17 @@ class AgentPanePermissionCard: ScribbleDrawnView {
     }
 
     /// (2026-12-27) What the agent's own reviewer refused (`AgentChatHeld`): what it was, all of it, and the reviewer's reason.
-    private func showHeld(agentName: String) {
+    private func showHeld(agentName: String, cwd: String?) {
         let call = request.toolCall, title = "\(agentName) held this back"
         // (Without a reason `detail` is what it would send.)
-        let what = AgentPanePermissionText.held(call), why = AgentPanePermissionText.strictJSONObject(call.detail ?? "") == nil ? call.detail : nil
+        let what = AgentPanePermissionText.held(call, cwd: cwd), why = AgentPanePermissionText.strictJSONObject(call.detail ?? "") == nil ? call.detail : nil
         ScribbleLabels.identify(self, "aere.agentPane.permissionCard", label: title)
         setAccessibilityValue(what)
         titleLabel.stringValue = title
         titleLabel.font = AereTheme.nsBodyFont(size: 15, weight: .semibold)
         titleLabel.textColor = AereTheme.Swatch.ink.nsColor
+        // The tooltip has all of it, or says that nobody has.
+        let whole = AgentAttentionCaption.singleLine(what), isCut = call.isInputCut || call.areChangesCut
         let words = NSMutableAttributedString(string: AgentAttentionCaption.singleLine(what, limit: 600), attributes: [
             .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular), .foregroundColor: AereTheme.Swatch.ink.nsColor,
         ])
@@ -115,8 +117,13 @@ class AgentPanePermissionCard: ScribbleDrawnView {
         detailLabel.attributedStringValue = words
         detailLabel.maximumNumberOfLines = Self.mostLines
         detailLabel.cell?.truncatesLastVisibleLine = true
-        // All of it, as on any card.
-        detailLabel.toolTip = [what, why].compactMap { $0 }.joined(separator: "\n\n")
+        if isCut {
+            words.append(NSAttributedString(string: "\nThere is more to it than Aere can show, so it can’t be allowed here.", attributes: [
+                .font: AereTheme.nsBodyFont(size: 13), .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor,
+            ]))
+            detailLabel.attributedStringValue = words
+        }
+        detailLabel.toolTip = [whole, why.map { AgentAttentionCaption.singleLine($0) }].compactMap { $0 }.joined(separator: "\n\n")
         [titleLabel, detailLabel].forEach(addSubview)
         addButtons()
     }
@@ -449,11 +456,15 @@ enum AgentPanePermissionText {
     }
 
     /// What the agent's reviewer refused, as it would have run: the whole command, else its line and what it would send.
-    static func held(_ call: AgentChatToolCall) -> String {
+    static func held(_ call: AgentChatToolCall, cwd: String? = nil) -> String {
         let input = strictJSONObject(call.input ?? "") ?? strictJSONObject(call.detail ?? "") ?? [:]
-        if call.kind == "execute", let command = input["command"] as? String, !command.isEmpty { return command }
+        if call.kind == "execute", let command = input["command"] as? String, !command.isEmpty {
+            guard let folder = input["cwd"] as? String, !folder.isEmpty, folder != cwd else { return command }
+            return command + "  (in \((folder as NSString).abbreviatingWithTildeInPath))"
+        }
+        if call.kind == "edit", call.paths.count > 1 { return "Change \(call.paths.count) files: " + call.paths.joined(separator: ", ") }
         if let text = input["text"] as? String { return "Type into a running command: " + text }
-        return input.isEmpty ? call.title : call.title + "  " + readable(input, limit: 400)
+        return input.isEmpty ? call.title : call.title + "  " + readable(input, limit: AgentChatToolCall.maxInputCharacters)
     }
 
     static func present(_ call: AgentChatToolCall, agentName: String, cwd: String? = nil) -> Shown {

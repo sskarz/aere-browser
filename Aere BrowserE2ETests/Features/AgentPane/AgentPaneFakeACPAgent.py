@@ -1032,6 +1032,8 @@ def cx_prompt(msg):
             item = dict(item, status="completed", result={"content": [{"type": "text", "text": result}]})
             cx_notify("item/completed", {"threadId": thread, "turnId": turn_id, "item": item, "completedAtMs": 2})
             delta("mcp result: " + result)
+    elif "Go ahead" in text:
+        delta("approved: " + json.dumps(state.pop("approved", None), sort_keys=True))
     elif "held" in text:
         for number, command in enumerate(["/bin/zsh -lc 'git push'", "curl example.com"][:2 if "both" in text else 1]):
             item = {"type": "commandExecution", "id": "h%d" % number, "command": command, "cwd": "/tmp", "aggregatedOutput": None, "exitCode": None}
@@ -1043,8 +1045,6 @@ def cx_prompt(msg):
                 "status": "denied", "riskLevel": "high", "userAuthorization": "low", "rationale": "Nobody asked for it."}))
             cx_notify("item/completed", {"threadId": thread, "turnId": turn_id, "completedAtMs": 6, "item": dict(item, status="declined")})
         delta("went on without it")
-    elif "Go ahead" in text:
-        delta("approved: " + json.dumps(state.pop("approved", None), sort_keys=True))
     elif "settings" in text:
         delta("settings: " + json.dumps(state["turn_params"], sort_keys=True))
     elif "echo" in text:
