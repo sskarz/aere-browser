@@ -186,9 +186,9 @@ final class InkSettle: AereMotion.Choreography {
         fades.append((view, place.opacity, 1, T.fadeIn * Double(1 - place.opacity), 0))
     }
 
-    func fadeIn(_ view: NSView, over length: TimeInterval = T.fadeIn, after delay: TimeInterval = 0) {
+    func fadeIn(_ view: NSView, over length: TimeInterval = T.fadeIn) {
         view.wantsLayer = true
-        fades.append((view, 0, 1, reduced ? min(length, AereMotion.reducedMaximum) : length, delay))
+        fades.append((view, 0, 1, reduced ? min(length, AereMotion.reducedMaximum) : length, 0))
     }
 
     /// New, and as tall as the page: it slides in from `distance` points to the right (Reduce Motion: it fades in).

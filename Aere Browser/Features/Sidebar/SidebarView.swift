@@ -38,8 +38,8 @@ struct SidebarContent {
             }
         }
         let id: UUID
-        var kind: Kind
-        var depth: Int
+        let kind: Kind
+        let depth: Int
         /// (M13a) A pinned tab's home URL (the row shows "/" once the tab has left it).
         var homeURL: URL? = nil
         /// (M14) A feed item of a Live Folder that hasn't been opened yet (the row shows an unread dot).
@@ -50,8 +50,6 @@ struct SidebarContent {
         /// which isn't a workspace item (`isVirtual`).
         var detail: String? = nil
         var isVirtual = false
-        /// (Tabs on top) Open on the page, and in a folder: it stands right beside that folder.
-        var isPeek = false
     }
 
     struct SpaceEntry: Equatable {
@@ -153,7 +151,7 @@ final class SidebarView: FlippedDrawnView {
     /// (Project Spaces, step 2) A project's threads, inbox and coordinator, above Pinned.
     let projectSection = ProjectSectionView()
     let pinnedSection = FlippedView()
-    let pinnedHeader = SectionHeaderView(title: "Pinned")
+    private let pinnedHeader = SectionHeaderView(title: "Pinned")
     let newFolderButton = ScribbleIconButton(glyph: .folder, identifier: "aere.newFolderButton", label: "New Folder")
     /// (M6) A new Easel in this Space.
     let newEaselButton = ScribbleIconButton(glyph: .easel, identifier: "aere.newEaselButton", label: "New Sketchbook")
@@ -167,11 +165,11 @@ final class SidebarView: FlippedDrawnView {
     let pinnedPlaceholder = ScribbleLabels.body("Pin tabs to keep them here.", size: 11.5)
     let todaySection = FlippedView()
     let devicesSection = DeviceTabsView()
-    let todayHeader = SectionHeaderView(title: "Today")
+    private let todayHeader = SectionHeaderView(title: "Today")
     let newTabButton = NewTabRowButton()
     let scrollView = NSScrollView()
     let listView = FlippedView()
-    let spaceSwitcher = NSView()
+    private let spaceSwitcher = NSView()
     let newSpaceButton = ScribbleIconButton(glyph: .plus, identifier: "aere.newSpaceButton", label: "New Space")
     /// (2026-12-14 Library drawer) The footer's Library button (`aere.sidebar.libraryButton`, a shelf mark), always
     /// shown left of the +: it opens and closes the Library drawer. It wears this window's download activity (the red
@@ -212,7 +210,7 @@ final class SidebarView: FlippedDrawnView {
     var showsEaselButton = true {
         didSet {
             guard showsEaselButton != oldValue else { return }
-            newEaselButton.isHidden = content.isIncognito || !showsEaselButton || isAcross
+            newEaselButton.isHidden = content.isIncognito || !showsEaselButton
             needsLayout = true
         }
     }
@@ -364,31 +362,7 @@ final class SidebarView: FlippedDrawnView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    override var isOpaque: Bool { !isFloating && drawsBackdrop && !isAcross }
-
-    // (Tabs on top, SidebarView+Top.swift)
-    /// It lies in two lines across the top of the window instead of standing at its side.
-    var isAcross = false { didSet { if isAcross != oldValue { arrange() } } }
-    private(set) lazy var top = TopTabsParts(sidebar: self)
-    /// Where the header ends in the first line, and the room between its buttons for the Spaces (sidebar coordinates).
-    var acrossHeader: (maxX: CGFloat, dots: CGRect) = (0, .zero) { didSet { if acrossHeader != oldValue { needsLayout = true } } }
-    /// Where the tabs are, on a right-click where there is nothing.
-    var placeMenu: (() -> NSMenu?)?
-    override func menu(for event: NSEvent) -> NSMenu? {
-        let point = superview?.convert(event.locationInWindow, from: nil) ?? .zero
-        var view = hitTest(point)
-        // (Buttons and fields have no menu of their own here, and none of this one.)
-        while let at = view, at !== self {
-            if at is NSControl || at is AddressPillView { return nil }
-            view = at.superview
-        }
-        return placeMenu?()
-    }
-    /// Opens a card below one of its views (the window).
-    var onHang: ((OverlayCardView, NSView) -> Void)?
-    /// What a folder holds and everything that is open, for the cards of the top (the window).
-    var folderRows: ((UUID) -> [SidebarContent.PinnedRow])?
-    var allRows: (() -> (today: [SidebarContent.PinnedRow], pinned: [SidebarContent.PinnedRow]))?
+    override var isOpaque: Bool { !isFloating && drawsBackdrop }
 
     /// (M13a) The collapsed sidebar: it floats over the page card as a card of its own (rounded; the root view draws
     /// its checker shadow and, above it and anything sliding in it, its ink outline: `FloatingSidebarOutlineView`).
@@ -411,8 +385,7 @@ final class SidebarView: FlippedDrawnView {
     /// Paints its own paper (phase-matched to the window's) so it is opaque on its own — snapshots and
     /// accessibility captures of just the sidebar show the real background.
     override func draw(_ dirtyRect: NSRect) {
-        // (Across the top it lies on the window's own paper, over the page card's edge.)
-        guard drawsBackdrop, !isAcross || isFloating, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        guard drawsBackdrop, let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         let scale = window?.backingScaleFactor ?? 2
         let seed = AereTheme.seed(for: "floatingSidebar")
@@ -529,29 +502,14 @@ final class SidebarView: FlippedDrawnView {
     }
 
     /// The subviews that follow `swipeOffset` (everything but the drop indicator and the look overlay).
-    private var shiftedSubviews: [NSView] {
-        isAcross ? top.spaceParts : subviews.filter { $0 !== dropIndicator && $0 !== lookOverlay }
-    }
-
-    /// (Tabs on top) What a Space slide moves goes out as the next Space's comes in: both have the line's whole width.
-    var swipeFade: CGFloat = 0 {
-        didSet { if swipeFade != oldValue { top.spaceParts.forEach { $0.alphaValue = 1 - swipeFade } } }
-    }
-
-    /// How far a whole Space slide moves it.
-    var slideWidth: CGFloat { isAcross ? TopTabs.slideWidth : bounds.width }
-
-    /// What a Space's look covers.
-    var lookBounds: NSRect {
-        isAcross && !isFloating ? NSRect(x: 0, y: 0, width: bounds.width, height: TopTabs.bandHeight) : bounds
-    }
+    private var shiftedSubviews: [NSView] { subviews.filter { $0 !== dropIndicator && $0 !== lookOverlay } }
 
     /// (#470) Puts `overlay` (or nothing) under every other subview.
     func setLookOverlay(_ overlay: SpaceLookOverlayView?) {
         lookOverlay?.removeFromSuperview()
         lookOverlay = overlay
         guard let overlay else { return }
-        overlay.frame = lookBounds
+        overlay.frame = bounds
         addSubview(overlay, positioned: .below, relativeTo: subviews.first)
     }
 
@@ -565,7 +523,6 @@ final class SidebarView: FlippedDrawnView {
     /// bottom). Returns false when the document does not vertically overflow (`docHeight <= visibleHeight + 1`) or is
     /// already pinned at the vertical boundary in `deltaY`'s direction.
     func canScrollVertically(deltaY: CGFloat) -> Bool {
-        guard !isAcross else { return false }
         guard let doc = scrollView.documentView else { return false }
         let visible = scrollView.contentView.bounds
         let maxY = max(0, doc.frame.height - visible.height)
@@ -578,7 +535,7 @@ final class SidebarView: FlippedDrawnView {
     /// Clamps `scrollView`'s clip origin cleanly within valid vertical bounds (and `x = 0`) when a Space swipe claims
     /// after undecided events may have nudged it.
     func clampScrollPositionIfNeeded() {
-        guard !isAcross, let doc = scrollView.documentView else { return }
+        guard let doc = scrollView.documentView else { return }
         let clip = scrollView.contentView
         let maxY = max(0, doc.frame.height - clip.bounds.height)
         var origin = clip.bounds.origin
@@ -620,9 +577,8 @@ final class SidebarView: FlippedDrawnView {
         let leavesSpace = self.content.currentSpaceID.map { old in
             old != content.currentSpaceID && content.spaces.contains { $0.id == old }
         } ?? false
-        let side = isAcross ? nil : sideLeaving(for: content)
-        let place = isAcross ? nil : listPlace(for: content), scrolled = scrollView.contentView.bounds.minY
-        let across = isAcross ? top.willApply(content, sameSpace: sameSpace) : nil
+        let side = sideLeaving(for: content)
+        let place = listPlace(for: content), scrolled = scrollView.contentView.bounds.minY
         self.content = content
         favoritesGrid.setTiles(content.favorites, selectedID: content.selectedID, settles: sameSpace && settlesChanges)
         projectSection.apply(content.project, settles: keepsChats && settlesChanges)
@@ -718,7 +674,7 @@ final class SidebarView: FlippedDrawnView {
             }
         }
 
-        let goneRows = sameSpace && side == nil && !isAcross
+        let goneRows = sameSpace && side == nil
             ? ghosts(of: (pinnedRows + todayRows).filter { !used.contains(ObjectIdentifier($0)) }) : []
         let pointer = window?.mouseLocationOutsideOfEventStream
         for row in rows where !used.contains(ObjectIdentifier(row)) {
@@ -739,8 +695,7 @@ final class SidebarView: FlippedDrawnView {
         rows = (newPinned + newToday).compactMap { $0 as? TabRowView }
         for view in newPinned where view.superview !== pinnedSection { pinnedSection.addSubview(view) }
         for row in newToday where row.superview !== todaySection { todaySection.addSubview(row) }
-        pinnedPlaceholder.isHidden = !content.pinned.isEmpty || isAcross
-        if isAcross { top.dressRows() }
+        pinnedPlaceholder.isHidden = !content.pinned.isEmpty
         let goneStaples = syncStapleViews()
         devicesSection.apply(content.devices, settles: sameSpace && settlesChanges && !hidesTabSections)
 
@@ -749,14 +704,8 @@ final class SidebarView: FlippedDrawnView {
         agentButton.isHidden = content.isIncognito
         newSpaceButton.isHidden = content.isIncognito
         newFolderButton.isEnabled = true
-        newEaselButton.isHidden = content.isIncognito || !showsEaselButton || isAcross
+        newEaselButton.isHidden = content.isIncognito || !showsEaselButton
         needsLayout = true
-        if let across {
-            goneStaples.forEach { $0.removeFromSuperview() }
-            top.didApply(across)
-            keyboard.rowsDidChange()
-            return
-        }
         layoutSubtreeIfNeeded()
         let cut = projectSection.takeCutAbove()
         if let place { scrollList(to: place) } else if keepsChats, side == nil {
@@ -782,12 +731,6 @@ final class SidebarView: FlippedDrawnView {
     func apply(devices: [SidebarDevice]) {
         guard devices != content.devices else { return }
         content.devices = devices
-        if isAcross {
-            devicesSection.apply(devices, settles: settlesChanges && devicesSection.window != nil)
-            needsLayout = true
-            top.contentDidChange()
-            return
-        }
         let scrolled = scrollView.contentView.bounds.minY
         let cut = devicesSection.apply(devices, settles: settlesChanges && !hidesTabSections)
         needsLayout = true
@@ -833,12 +776,9 @@ final class SidebarView: FlippedDrawnView {
             // (A Space made or deleted: the others make room. Before a first layout there is nothing to move.)
             let moving = settles ? InkPlaces(spaceDots.map { ($0.entry.id, $0) }, in: spaceSwitcher, next: spaces.map(\.id), earlier: dotMotion) : nil
             defer {
-                // (Tabs on top) The header makes room for the dots, and the window places the header.
-                let placer: NSView = isAcross ? superview ?? self : self
-                if isAcross { placer.needsLayout = true }
                 if let moving {
                     needsLayout = true
-                    placer.layoutSubtreeIfNeeded()
+                    layoutSubtreeIfNeeded()
                     dotMotion = moving.settle(spaceDots.map { ($0.entry.id, $0) }, rise: .zero)
                 }
             }
@@ -855,7 +795,7 @@ final class SidebarView: FlippedDrawnView {
         for dot in spaceDots { dot.isCurrent = dot.entry.id == current }
     }
 
-    func makeRow(for tab: BrowserTabHandle) -> TabRowView {
+    private func makeRow(for tab: BrowserTabHandle) -> TabRowView {
         let row = TabRowView(tab: tab)
         let id = tab.id
         row.onSelect = { [weak self] in self?.onSelectTab?(id) }
@@ -867,12 +807,9 @@ final class SidebarView: FlippedDrawnView {
         return row
     }
 
-    func makeFolderRow(_ id: UUID) -> FolderRowView {
+    private func makeFolderRow(_ id: UUID) -> FolderRowView {
         let row = FolderRowView(itemID: id)
-        row.onToggle = { [weak self, weak row] in
-            // (Tabs on top) Its card hangs below it instead.
-            if let row, row.divider != nil { self?.top.openFolder(row) } else { self?.onToggleFolder?(id) }
-        }
+        row.onToggle = { [weak self] in self?.onToggleFolder?(id) }
         // (Review) The Tabs side's "Agent tabs" folder isn't a workspace folder: no rename / delete menu.
         row.menuProvider = { [weak self, weak row] in row?.isVirtual == true ? nil : self?.menuProvider?(.item(id)) }
         row.keysProvider = { [weak self] in self?.keysProvider?(.item(id)) ?? ItemRowKeys() }
@@ -895,10 +832,10 @@ final class SidebarView: FlippedDrawnView {
         guard available != tidyIsAvailable || working != tidyIsWorking else { return }
         tidyIsAvailable = available
         tidyIsWorking = working
-        let inks = working && !isAcross && ToastMotion.plan(for: self).map { !$0.reduced } ?? false
+        let inks = working && ToastMotion.plan(for: self).map { !$0.reduced } ?? false
         tidyTabsButton.isHidden = !available || working
         tidyCancelButton.isHidden = !working
-        tidyStatusLabel.isHidden = !working || inks || isAcross
+        tidyStatusLabel.isHidden = !working || inks
         todayHeader.alphaValue = working && !inks ? 0 : 1
         todayHeader.setWorking(inks)
         needsLayout = true
@@ -934,7 +871,7 @@ final class SidebarView: FlippedDrawnView {
         }
     }
 
-    func makeEaselRow(_ id: UUID) -> EaselRowView {
+    private func makeEaselRow(_ id: UUID) -> EaselRowView {
         let row = EaselRowView(itemID: id)
         row.onSelect = { [weak self] in self?.onSelectTab?(id) }
         row.onClose = { [weak self] in self?.onCloseTab?(id) }
@@ -943,7 +880,7 @@ final class SidebarView: FlippedDrawnView {
         return row
     }
 
-    func makeNoteRow(_ id: UUID) -> NoteRowView {
+    private func makeNoteRow(_ id: UUID) -> NoteRowView {
         let row = NoteRowView(itemID: id)
         row.onSelect = { [weak self] in self?.onSelectTab?(id) }
         row.onClose = { [weak self] in self?.onCloseTab?(id) }
@@ -953,8 +890,8 @@ final class SidebarView: FlippedDrawnView {
     }
 
     /// (2026-12-12) The agent chat's row (the chat opened as a tab): a click shows it, × closes the chat (opening the pane again goes back to it).
-    func makeAgentChatRow(_ id: UUID) -> AgentChatRowView { connected(AgentChatRowView(itemID: id)) }
-    func makeLearnRow(_ id: UUID) -> LearnRowView { connected(LearnRowView(itemID: id)) }
+    private func makeAgentChatRow(_ id: UUID) -> AgentChatRowView { connected(AgentChatRowView(itemID: id)) }
+    private func makeLearnRow(_ id: UUID) -> LearnRowView { connected(LearnRowView(itemID: id)) }
 
     private func connected<Row: WindowTabRowView>(_ row: Row) -> Row {
         let id = row.itemID
@@ -1059,21 +996,27 @@ final class SidebarView: FlippedDrawnView {
         devModeBar.needsLayout = true
     }
 
-    @objc private func spaceClicked(_ sender: SpaceDotButton) {
-        if isAcross, sender.isCurrent, spaceDots.contains(where: \.isHidden) { return top.showSpaces(from: sender) }
-        onSelectSpace?(sender.entry.id)
-    }
+    @objc private func spaceClicked(_ sender: SpaceDotButton) { onSelectSpace?(sender.entry.id) }
 
     // MARK: Layout
 
     override func layout() {
         super.layout()
-        if isAcross { return top.layout() }
         let w = bounds.width, h = bounds.height
         let inset: CGFloat = 12
         let innerWidth = w - inset * 2
         addressPill.frame = NSRect(x: inset, y: headerInset, width: innerWidth, height: 38)
-        layoutPageTools()
+        let toolSize: CGFloat = 24
+        // (M12d QA, #144) The translate glyph, when offered, takes the end slot: it is the one tool that stays when
+        // the others fade, and it doesn't jump when pointing at the pill brings the others back beside it.
+        let endSlot = NSRect(x: addressPill.frame.maxX - 8 - toolSize, y: addressPill.frame.midY - toolSize / 2,
+                             width: toolSize, height: toolSize)
+        translateButton.frame = endSlot
+        // (M16c) The AI glyph sits next to the translate glyph (or at the end when there is none).
+        let afterTranslate = translateButton.isHidden ? endSlot : endSlot.offsetBy(dx: -(toolSize + 1), dy: 0)
+        aiButton.frame = afterTranslate
+        sitePermissionsButton.frame = aiButton.isHidden ? afterTranslate : afterTranslate.offsetBy(dx: -(toolSize + 1), dy: 0)
+        readerModeButton.frame = sitePermissionsButton.frame.offsetBy(dx: -(toolSize + 1), dy: 0)
 
         let devBarShown = !devModeBar.isHidden
         devModeBar.frame = NSRect(x: inset, y: addressPill.frame.maxY + 4, width: innerWidth, height: DevModeBarView.height)
@@ -1123,26 +1066,11 @@ final class SidebarView: FlippedDrawnView {
         scrollView.frame = NSRect(x: inset, y: listTop, width: innerWidth, height: max(0, listBottom - listTop))
         layoutList()
         dropIndicator.frame = bounds
-        lookOverlay?.frame = lookBounds
+        lookOverlay?.frame = bounds
         if swipeOffset != 0 {
             for view in shiftedSubviews { view.frame.origin.x += swipeOffset }
         }
         settleChrome()
-    }
-
-    /// The page's tools stand on the address pill's end.
-    func layoutPageTools() {
-        let toolSize: CGFloat = 24
-        // (M12d QA, #144) The translate glyph, when offered, takes the end slot: it is the one tool that stays when
-        // the others fade, and it doesn't jump when pointing at the pill brings the others back beside it.
-        let endSlot = NSRect(x: addressPill.frame.maxX - 8 - toolSize, y: addressPill.frame.midY - toolSize / 2,
-                             width: toolSize, height: toolSize)
-        translateButton.frame = endSlot
-        // (M16c) The AI glyph sits next to the translate glyph (or at the end when there is none).
-        let afterTranslate = translateButton.isHidden ? endSlot : endSlot.offsetBy(dx: -(toolSize + 1), dy: 0)
-        aiButton.frame = afterTranslate
-        sitePermissionsButton.frame = aiButton.isHidden ? afterTranslate : afterTranslate.offsetBy(dx: -(toolSize + 1), dy: 0)
-        readerModeButton.frame = sitePermissionsButton.frame.offsetBy(dx: -(toolSize + 1), dy: 0)
     }
 
     // MARK: Motion (SidebarMotion.swift)
@@ -1244,7 +1172,7 @@ final class SidebarView: FlippedDrawnView {
     }
 
     /// (Flip side) True while a project Space shows its Agents side.
-    var hidesTabSections: Bool { !isAcross && !projectSection.isHidden && content.project?.side == .agents }
+    var hidesTabSections: Bool { !projectSection.isHidden && content.project?.side == .agents }
 
     private func layoutList() {
         let width = scrollView.contentSize.width
@@ -1328,24 +1256,6 @@ final class ChromeHeaderView: NSView {
     let forwardButton = ScribbleIconButton(glyph: .forward, identifier: "aere.navForwardButton", label: "Forward")
     let reloadStopButton = ScribbleIconButton(glyph: .reload, identifier: "aere.navReloadStopButton", label: "Reload")
     private var binding: ObservationLoop?
-    /// (Tabs on top) It stands at the first line's start, with this much room for the Spaces between the toggle and Back (nil:
-    /// over the sidebar's column).
-    var roomForSpaces: CGFloat? { didSet { if roomForSpaces != oldValue { needsLayout = true } } }
-    /// Back alone.
-    var isNarrow = false { didSet { if isNarrow != oldValue { needsLayout = true } } }
-
-    /// How wide it is there.
-    static func width(roomForSpaces: CGFloat, isNarrow: Bool) -> CGFloat {
-        TrafficLightsView.fittingWidth + 10 + 28 + 6 + roomForSpaces + 6 + (isNarrow ? 28 : 28 * 3 + 4)
-    }
-    /// Where the Spaces go, in it.
-    var spacesFrame: NSRect { NSRect(x: TrafficLightsView.fittingWidth + 44, y: 0, width: roomForSpaces ?? 0, height: bounds.height) }
-
-    /// (The Spaces lie below it.)
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        let hit = super.hitTest(point)
-        return roomForSpaces != nil && hit === self ? nil : hit
-    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -1389,18 +1299,6 @@ final class ChromeHeaderView: NSView {
         super.layout()
         let h = bounds.height
         trafficLights.frame = NSRect(x: 0, y: (h - 16) / 2, width: TrafficLightsView.fittingWidth, height: 16)
-        forwardButton.isHidden = roomForSpaces != nil && isNarrow
-        reloadStopButton.isHidden = forwardButton.isHidden
-        if roomForSpaces != nil {
-            let y = (h - 28) / 2
-            sidebarToggle.frame = NSRect(x: trafficLights.frame.maxX + 10, y: y, width: 28, height: 28)
-            var x = spacesFrame.maxX + 6
-            for button in [backButton, forwardButton, reloadStopButton] {
-                button.frame = NSRect(x: x, y: y, width: 28, height: 28)
-                x += 30
-            }
-            return
-        }
         // (ui-fixes) A narrow sidebar (the resizable minimum) tightens the buttons so they still fit side by side.
         let tight = bounds.width < 200
         let size: CGFloat = tight ? 24 : 28

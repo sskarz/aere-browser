@@ -82,32 +82,6 @@ final class BrowserRootView: NSView {
             layoutSubtreeIfNeeded()
         }
     }
-    /// (Tabs on top) The sidebar lies across the top in two lines (`TopTabsParts`), the agent pane is at the right.
-    var tabsOnTop = false {
-        didSet {
-            guard tabsOnTop != oldValue else { return }
-            finishTransition()
-            columnMotion.stop()
-            fullScreenBars.stop()
-            sidebar.isAcross = tabsOnTop
-            fullScreenBars.updateTrackingArea()
-            agentsColumn.isHidden = true
-            columnShown = tabsOnTop && sidebar.top.showsColumn ? 1 : 0
-            applyFloatingState()
-        }
-    }
-    var tabsPlace: TabsPlace { tabsOnTop ? .top : isSidebarOnRight ? .right : .left }
-    /// The sidebar when it is at the window's right edge (it keeps its side while the tabs are on top).
-    var isMirrored: Bool { isSidebarOnRight && !tabsOnTop }
-    /// (Tabs on top) The projects and chats beside the page, while the Agents tab is open.
-    private(set) lazy var agentsColumn: AgentsColumnView = {
-        let column = sidebar.top.agentsColumn
-        addSubview(column, positioned: .below, relativeTo: container)
-        return column
-    }()
-    /// How far the column is in (0: no room taken).
-    private(set) var columnShown: CGFloat = 0
-    private let columnMotion = FrameClock()
     /// Whether the collapsed sidebar is slid in over the page.
     private(set) var isSidebarRevealed = false
     /// The checker shadow under the floating sidebar.
@@ -118,13 +92,10 @@ final class BrowserRootView: NSView {
     private(set) lazy var floating = FloatingSidebarController(root: self)
     /// The real app's pointer tracking for the floating sidebar (FloatingSidebar.swift).
     var floatingTrackingArea: NSTrackingArea?
-    /// (Tabs on top) The menu bar in full screen, and the room it gets.
-    private(set) lazy var fullScreenBars = FullScreenBars(root: self)
 
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         updateFloatingTrackingArea()
-        if tabsOnTop { fullScreenBars.updateTrackingArea() }
     }
 
     override func mouseMoved(with event: NSEvent) {
@@ -176,11 +147,10 @@ final class BrowserRootView: NSView {
         didSet {
             guard spaceColor != oldValue else { return }
             let appearance = spaceColor?.appearanceName.flatMap(NSAppearance.init(named:))
-            for view in [sidebar, sidebar.top.agentsColumn, floatingOutline, header, bezel] as [NSView] { view.appearance = appearance }
+            for view in [sidebar, floatingOutline, header, bezel] as [NSView] { view.appearance = appearance }
             sidebar.spaceColor = spaceColor
             bezel.spaceColor = spaceColor
             needsDisplay = true
-            if tabsOnTop { fullScreenBars.colorChanged() }
         }
     }
 
@@ -219,7 +189,6 @@ final class BrowserRootView: NSView {
         let fade = colorTransition.from.map { (look: $0, alpha: colorTransition.alpha) }
         sidebar.colorFade = fade
         bezel.colorFade = fade
-        if tabsOnTop { fullScreenBars.colorChanged() }
         // (#1021) The window's background is paper for every look without a colour (a preset theme only changes the
         // bezel): a fade between two such looks paints the same paper on every frame, so it isn't repainted.
         let paintsColor = spaceColor != nil || (fade?.look.color != nil && fade!.alpha > 0)
@@ -237,8 +206,6 @@ final class BrowserRootView: NSView {
             for run in Array(overlayRuns.values) { run.finish() }
             for view in [overlay].compactMap({ $0 }) + outgoingOverlays { (view.card as? OverlayChoreography)?.landMotion() }
             finishFloatingSlide()
-            columnMotion.finish()
-            travelClock.finish()
             container.finishTabBlend()
             colorTransition.finish()
             landAgentPaneMotion()
@@ -258,7 +225,6 @@ final class BrowserRootView: NSView {
         floatingShadow.isHidden = true
         floatingOutline.isHidden = true
         sidebar.settlesChanges = true
-        sidebar.top.onColumnChange = { [weak self] in self?.agentsColumnChanged() }
         [sidebar, floatingOutline, container, floatingShadow, header, zoomIndicator, pageNotice, sharedSpaceOffer, cue, resizeHandle, bezel, downloadTag].forEach(addSubview)
         agentPaneDivider.isHidden = true
         setAccessibilityValue(layoutDescription)
@@ -266,7 +232,7 @@ final class BrowserRootView: NSView {
 
     /// (M13a) "left" / "right", plus " collapsed" / " collapsed revealed" (tests and VoiceOver read the layout here).
     var layoutDescription: String {
-        let side = tabsOnTop ? "top" : isSidebarOnRight ? "right" : "left"
+        let side = isSidebarOnRight ? "right" : "left"
         guard floatsSidebar else { return side }
         return side + " collapsed" + (isSidebarRevealed ? " revealed" : "")
     }
@@ -607,7 +573,6 @@ final class BrowserRootView: NSView {
     func finishTransition() {
         landCollapseTransition()
         finishFloatingSlide()
-        travelClock.finish()
     }
 
     /// Ends a collapse / expand transition in flight at its final state: settled layout, panes fill the card. A floating
@@ -643,10 +608,6 @@ final class BrowserRootView: NSView {
 
     private var dockedContainerFrame: NSRect {
         let b = Self.bezelThickness, e = Self.outerEdge, off = AereTheme.shadowOffset
-        if tabsOnTop {
-            let top = b + TopTabs.bandHeight
-            return reservingAgentPane(besideColumn(NSRect(x: e, y: top, width: bounds.width - 2 * e + off, height: bounds.height - top - e + off)))
-        }
         let sw = effectiveSidebarWidth
         return reservingAgentPane(mirrored(NSRect(x: b + sw, y: e, width: bounds.width - b - sw - e + off,
                                                   height: bounds.height - 2 * e + off)))
@@ -666,7 +627,6 @@ final class BrowserRootView: NSView {
         isSidebarRevealed = false
         self.floating.reset()
         sidebar.isFloating = floating
-        if tabsOnTop { sidebar.top.dressRows() }
         if floating {
             // The floating sidebar, its shadow and the header go above the page card. (M13a QA, #208) Above the
             // page tools laid over the card too (find bar, zoom indicator, page notice): the find bar sits at the
@@ -677,9 +637,7 @@ final class BrowserRootView: NSView {
             addSubview(header, positioned: .above, relativeTo: floatingOutline)
             if let findBar { addSubview(findBar, positioned: .below, relativeTo: floatingShadow) }
         } else {
-            // (On top the open tab runs over the page card's edge.)
-            addSubview(sidebar, positioned: tabsOnTop ? .above : .below, relativeTo: container)
-            if tabsOnTop { addSubview(header, positioned: .above, relativeTo: sidebar) }
+            addSubview(sidebar, positioned: .below, relativeTo: container)
             addSubview(floatingOutline, positioned: .above, relativeTo: sidebar)
             if let findBar { addSubview(findBar, positioned: .below, relativeTo: bezel) }
         }
@@ -844,13 +802,12 @@ final class BrowserRootView: NSView {
         // The outline goes with the floating card, through a collapse / expand too (the sidebar is a card meanwhile).
         floatingOutline.isHidden = !(sidebar.isFloating && sidebarShown)
         // The handle stays through a drag that folded the sidebar away (it is still receiving the drag).
-        resizeHandle.isHidden = tabsOnTop || (!sidebarShown || moving) && !resizeHandle.isDragging
+        resizeHandle.isHidden = (!sidebarShown || moving) && !resizeHandle.isDragging
     }
 
     /// The floating sidebar's frame when shown (collapsed), in this view's coordinates.
     var floatingSidebarFrame: NSRect {
         let e = Self.outerEdge
-        if tabsOnTop { return NSRect(x: e, y: e, width: bounds.width - 2 * e, height: TopTabs.bandHeight + TopTabs.floatingFoot) }
         return mirrored(NSRect(x: e, y: e, width: effectiveSidebarWidth, height: bounds.height - 2 * e))
     }
 
@@ -863,30 +820,31 @@ final class BrowserRootView: NSView {
     /// container is `shadowOffset` bigger at the right and bottom, for the card's checker shadow).
     var floatingContainerFrame: NSRect {
         let e = Self.outerEdge, off = AereTheme.shadowOffset
-        return reservingAgentPane(besideColumn(NSRect(x: e, y: e, width: bounds.width - 2 * e + off, height: bounds.height - 2 * e + off)))
+        return reservingAgentPane(NSRect(x: e, y: e, width: bounds.width - 2 * e + off, height: bounds.height - 2 * e + off))
     }
 
     /// Where the pointer must be to slide the sidebar in: a strip along the sidebar's edge of the window.
     var floatingEdgeZone: NSRect {
         let width = FloatingSidebarController.edgeWidth
-        if tabsOnTop { return NSRect(x: 0, y: 0, width: bounds.width, height: width) }
         return isSidebarOnRight ? NSRect(x: bounds.width - width, y: 0, width: width, height: bounds.height)
             : NSRect(x: 0, y: 0, width: width, height: bounds.height)
     }
 
     /// A left-sidebar rect mirrored for a right sidebar.
     private func mirrored(_ rect: NSRect) -> NSRect {
-        guard isMirrored else { return rect }
+        guard isSidebarOnRight else { return rect }
         return NSRect(x: bounds.width - rect.maxX, y: rect.minY, width: rect.width, height: rect.height)
     }
 
     override func layout() {
         super.layout()
+        let b = Self.bezelThickness
         let w = bounds.width, h = bounds.height
         bezel.frame = bounds
         overlay?.frame = bounds
         for ghost in outgoingOverlays { ghost.frame = bounds }
         let headerHeight: CGFloat = 30
+        let sidebarWidth = effectiveSidebarWidth
         // (#430) Every later rect is worked out from these locals, never read back from `sidebar.frame` /
         // `container.frame`: inside the animated collapse (`allowsImplicitAnimation`) those still hold the previous
         // layout's frame, and a read-back left the resize handle at the collapsed position and the find bar,
@@ -901,39 +859,45 @@ final class BrowserRootView: NSView {
                                     y: docked.minY + (collapsed.minY - docked.minY) * c,
                                     width: docked.width + (collapsed.width - docked.width) * c,
                                     height: docked.height + (collapsed.height - docked.height) * c)
-            sidebarFrame = awayFrame(tabsOnTop ? floatingSidebarFrame : dockedSidebarFrame, hidden: transition.hidden)
-            layoutHeader(over: sidebarFrame, height: headerHeight)
+            let away = sidebarWidth + AereTheme.shadowOffset + b + 8
+            let inPlace = mirrored(NSRect(x: b, y: b, width: sidebarWidth, height: h - 2 * b))
+            sidebarFrame = inPlace.offsetBy(dx: (isSidebarOnRight ? 1 : -1) * away * transition.hidden, dy: 0)
+            header.frame = NSRect(x: sidebarFrame.minX + 12, y: b + 6, width: sidebarWidth - 24, height: headerHeight)
+            sidebar.headerInset = header.frame.maxY - b + 8
         } else if floatsSidebar {
             // The page card takes the whole window inside the thin outer edge; the sidebar floats over it when
             // revealed and waits just past the window's edge when not.
             containerFrame = floatingContainerFrame
             // (#880) Mid-slide it sits between the two, from `floatingShownFraction` (whole backing pixels: no blur).
-            let floating = awayFrame(floatingSidebarFrame, hidden: 1 - floatingShownFraction)
+            var floating = floatingSidebarFrame
+            let hidden = 1 - floatingShownFraction
+            if hidden > 0 {
+                let away = floating.width + AereTheme.shadowOffset + b + 8
+                let scale = window?.backingScaleFactor ?? 2
+                let dx = ((isSidebarOnRight ? away : -away) * hidden * scale).rounded() / scale
+                floating = floating.offsetBy(dx: dx, dy: 0)
+            }
             sidebarFrame = floating
-            layoutHeader(over: floating, height: headerHeight)
+            header.frame = NSRect(x: floating.minX + 12, y: floating.minY + 6, width: sidebarWidth - 24, height: headerHeight)
+            sidebar.headerInset = header.frame.maxY - floating.minY + 8
             let off = AereTheme.shadowOffset
             floatingShadow.frame = floating.offsetBy(dx: off, dy: off)
         } else {
-            sidebarFrame = dockedSidebarFrame
-            layoutHeader(over: sidebarFrame, height: headerHeight)
+            sidebarFrame = mirrored(NSRect(x: b, y: b, width: sidebarWidth, height: h - 2 * b))
+            header.frame = NSRect(x: sidebarFrame.minX + 12, y: b + 6, width: sidebarWidth - 24, height: headerHeight)
+            sidebar.headerInset = header.frame.maxY - b + 8
             containerFrame = dockedContainerFrame
         }
         // `headerInset` no longer lays the sidebar out on every pass: a new size still does (as it always did).
         if sidebar.frame.size != sidebarFrame.size { sidebar.needsLayout = true }
-        // (The tabs are moving to another side: the card is on its way from the size it had.)
-        let shownContainer = cardTravel.map { travel in
-            func between(_ a: CGFloat, _ b: CGFloat) -> CGFloat { (a + (b - a) * travel.progress).rounded() }
-            return NSRect(x: between(travel.from.minX, containerFrame.minX), y: between(travel.from.minY, containerFrame.minY),
-                          width: between(travel.from.width, containerFrame.width), height: between(travel.from.height, containerFrame.height))
-        } ?? containerFrame
         sidebar.frame = sidebarFrame
         floatingOutline.frame = sidebarFrame
         // (2026-12-18) The backdrop is painted as where the sidebar rests in this arrangement (docked, or through a
         // collapse / expand: the column; floating: the card), wherever a slide has it now.
-        let resting = floatsSidebar && transition == nil || transition != nil && tabsOnTop ? floatingSidebarFrame : dockedSidebarFrame
+        let resting = floatsSidebar && transition == nil
+            ? floatingSidebarFrame : mirrored(NSRect(x: b, y: b, width: sidebarWidth, height: h - 2 * b))
         sidebar.backdropShift = CGSize(width: sidebarFrame.minX - resting.minX, height: sidebarFrame.minY - resting.minY)
-        container.frame = shownContainer
-        layoutAgentsColumn(card: containerFrame)
+        container.frame = containerFrame
         layoutAgentPane(card: containerFrame)
         let edge = isSidebarOnRight ? sidebarFrame.minX : sidebarFrame.maxX
         let thickness = SidebarResizeHandle.thickness
@@ -994,112 +958,6 @@ final class BrowserRootView: NSView {
         }
     }
 
-    // MARK: Tabs on top
-
-    /// The sidebar's place while it isn't hidden.
-    private var dockedSidebarFrame: NSRect {
-        let b = Self.bezelThickness
-        if tabsOnTop { return NSRect(x: b, y: b, width: bounds.width - 2 * b, height: TopTabs.bandHeight + TopTabs.join) }
-        return mirrored(NSRect(x: b, y: b, width: effectiveSidebarWidth, height: bounds.height - 2 * b))
-    }
-
-    /// `frame` on its way past the window's edge (1: out of sight), on whole pixels: no blur.
-    private func awayFrame(_ frame: NSRect, hidden: CGFloat) -> NSRect {
-        guard hidden > 0 else { return frame }
-        let around = AereTheme.shadowOffset + Self.bezelThickness + 8, scale = window?.backingScaleFactor ?? 2
-        func onPixel(_ way: CGFloat) -> CGFloat { (way * hidden * scale).rounded() / scale }
-        if tabsOnTop { return frame.offsetBy(dx: 0, dy: onPixel(-frame.height - around)) }
-        return frame.offsetBy(dx: onPixel((isSidebarOnRight ? 1 : -1) * (frame.width + around)), dy: 0)
-    }
-
-    /// The window's buttons over the sidebar: along its top, or at the first line's start.
-    private func layoutHeader(over sidebarFrame: NSRect, height: CGFloat) {
-        guard tabsOnTop else {
-            header.roomForSpaces = nil
-            header.frame = NSRect(x: sidebarFrame.minX + 12, y: sidebarFrame.minY + 6, width: sidebarFrame.width - 24, height: height)
-            sidebar.headerInset = 6 + height + 8
-            return
-        }
-        header.isNarrow = sidebarFrame.width < TopTabs.narrowWindow
-        let count = header.isNarrow ? 1 : max(1, sidebar.spaceDots.count)
-        let room = min(CGFloat(count) * TopTabs.dotWidth, max(TopTabs.dotWidth, (sidebarFrame.width * 0.22).rounded()))
-        header.roomForSpaces = room
-        header.frame = NSRect(x: sidebarFrame.minX + TopTabs.inset, y: sidebarFrame.minY + TopTabs.toolsMidY - height / 2,
-                              width: ChromeHeaderView.width(roomForSpaces: room, isNarrow: header.isNarrow), height: height)
-        sidebar.acrossHeader = (TopTabs.inset + header.frame.width, header.spacesFrame.offsetBy(dx: TopTabs.inset, dy: TopTabs.toolsMidY - height / 2))
-    }
-
-    /// What the agents' column takes from the page.
-    private var columnRoom: CGFloat {
-        guard tabsOnTop, columnShown > 0 else { return 0 }
-        return (columnWidth * columnShown).rounded()
-    }
-    private var columnWidth: CGFloat { min(TopTabs.agentsColumnWidth, (bounds.width * 0.32).rounded()) }
-
-    private func besideColumn(_ frame: NSRect) -> NSRect {
-        let room = columnRoom
-        return NSRect(x: frame.minX + room, y: frame.minY, width: frame.width - room, height: frame.height)
-    }
-
-    private func layoutAgentsColumn(card: NSRect) {
-        guard tabsOnTop else { return }
-        agentsColumn.isHidden = columnShown <= 0
-        guard columnShown > 0 else { return }
-        // It comes out from under the window's edge with the page making room.
-        agentsColumn.frame = NSRect(x: Self.outerEdge - columnWidth + columnRoom, y: card.minY, width: columnWidth,
-                                    height: max(0, card.height - AereTheme.shadowOffset))
-    }
-
-    /// The Agents tab was opened or left.
-    func agentsColumnChanged() {
-        guard tabsOnTop else { return }
-        let target: CGFloat = sidebar.top.showsColumn ? 1 : 0
-        let going = columnMotion.isRunning ? columnTarget : columnShown
-        guard abs(going - target) > 0.001 else { return }
-        columnTarget = target
-        guard let duration = animationDuration(), !isSpaceSwipeActive() else {
-            columnMotion.stop()
-            columnShown = target
-            needsLayout = true
-            layoutSubtreeIfNeeded()
-            return
-        }
-        let from = columnShown
-        if !columnMotion.isRunning { container.beginTransition() }
-        columnMotion.start(on: self, duration: duration) { [weak self] fraction in
-            guard let self else { return }
-            self.columnShown = from + (target - from) * CGFloat(AereMotion.Curve.fastStart.value(at: Double(fraction)))
-            self.needsLayout = true
-            self.layoutSubtreeIfNeeded()
-        } onEnd: { [weak self] in self?.container.endTransition() }
-    }
-    private var columnTarget: CGFloat = 0
-
-    /// The card's way to its new frame after the tabs went to another place (`TabsTravel`).
-    private var cardTravel: (from: NSRect, progress: CGFloat)?
-    private let travelClock = FrameClock()
-
-    func addTravel(from frame: NSRect, isReduced: Bool) {
-        travelClock.finish()
-        guard !isReduced, let duration = animationDuration(), frame != container.frame else { return }
-        container.beginTransition()
-        travelClock.start(on: self, duration: duration) { [weak self] fraction in
-            guard let self else { return }
-            self.cardTravel = (frame, CGFloat(AereMotion.Curve.fastStart.value(at: Double(fraction))))
-            self.needsLayout = true
-            self.layoutSubtreeIfNeeded()
-        } onEnd: { [weak self] in
-            guard let self else { return }
-            self.cardTravel = nil
-            self.needsLayout = true
-            self.layoutSubtreeIfNeeded()
-            self.container.endTransition()
-        }
-        cardTravel = (frame, 0)
-        needsLayout = true
-        layoutSubtreeIfNeeded()
-    }
-
     // MARK: Agent pane (M18 Phase 5, Agents/Pane/UI)
 
     /// The docked Agent pane (`aere.agentPane`), nil while closed. A second card beside the page card, the same height,
@@ -1129,12 +987,11 @@ final class BrowserRootView: NSView {
     var hasAgentPaneClock: Bool { agentPaneLink != nil }
 
     /// The pane sits left of the page card (the sidebar is on the right).
-    var isAgentPaneOnLeft: Bool { isMirrored }
+    var isAgentPaneOnLeft: Bool { isSidebarOnRight }
 
     /// The room the page card and the pane share (the card's width with no pane, without its checker shadow).
     private var agentPaneSharedWidth: CGFloat {
         let b = Self.bezelThickness, e = Self.outerEdge
-        if tabsOnTop { return bounds.width - 2 * e - columnRoom }
         return floatsSidebar || transition != nil ? bounds.width - 2 * e : bounds.width - b - effectiveSidebarWidth - e
     }
 
@@ -1302,21 +1159,17 @@ final class BrowserRootView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        paintBackdrop(ctx, rect: dirtyRect, canvas: bounds)
-    }
-
-    func paintBackdrop(_ ctx: CGContext, rect: NSRect, canvas: NSRect) {
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         let scale = window?.backingScaleFactor ?? 2
         if let spaceColor {
-            SpaceBackdrop.fill(ctx, rect: rect, canvas: canvas, color: spaceColor,
+            SpaceBackdrop.fill(ctx, rect: dirtyRect, canvas: bounds, color: spaceColor,
                                dark: spaceColor.isDark(systemDark: dark), scale: scale)
         } else {
-            ScribbleTexture.fillPaper(ctx, rect: rect, dark: dark, scale: scale)
+            ScribbleTexture.fillPaper(ctx, rect: dirtyRect, dark: dark, scale: scale)
         }
         if let old = colorTransition.from, colorTransition.alpha > 0 {
             SpaceBackdrop.fade(ctx, alpha: colorTransition.alpha) {
-                SpaceBackdrop.paint(ctx, look: old, rect: rect, canvas: canvas, systemDark: dark, scale: scale)
+                SpaceBackdrop.paint(ctx, look: old, rect: dirtyRect, canvas: bounds, systemDark: dark, scale: scale)
             }
         }
     }

@@ -169,7 +169,7 @@ extension BrowserWindowController {
 
     private func tipListScrolled() {
         // By the person: the list also scrolls by itself, to the tab in front.
-        guard Date().timeIntervalSince(tips.wheeledAt) < 0.5, watchesForTips, !rootView.tabsOnTop else { return }
+        guard Date().timeIntervalSince(tips.wheeledAt) < 0.5, watchesForTips else { return }
         let clip = rootView.sidebar.scrollView.contentView.bounds
         guard rootView.sidebar.dragState == nil, clip.height > 0 else { return }
         if tips.moments.scrolled(to: clip.minY, height: clip.height, loose: looseTabs, at: Date()) { offerSorting() }

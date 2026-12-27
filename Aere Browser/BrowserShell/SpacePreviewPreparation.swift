@@ -62,7 +62,6 @@ struct PreviewKey: Equatable {
     var content: PreviewSignature
     var selectedTab: ObjectIdentifier?
     var sidebarBounds: CGSize
-    var isAcross: Bool
     var headerInset: CGFloat
     var showsEaselButton: Bool
     var canvas: CGSize

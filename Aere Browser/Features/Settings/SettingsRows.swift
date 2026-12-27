@@ -33,8 +33,8 @@ struct SettingsRowSpec {
     enum Control {
         /// `label` is what VoiceOver reads when it differs from the row's.
         case toggle(identifier: String, label: String? = nil, isOn: @MainActor () -> Bool, set: @MainActor (Bool) -> Void)
-        /// Pictures of a window with the tabs at the left, the right and the top; each has `<identifier>.<place>`.
-        case tabsPlace(identifier: String, selected: @MainActor () -> TabsPlace, set: @MainActor (TabsPlace) -> Void)
+        /// Two pictures of a window, with the sidebar at the left or at the right (on = right).
+        case sides(identifier: String, label: String, isOn: @MainActor () -> Bool, set: @MainActor (Bool) -> Void)
         /// The button has `identifier`, each choice `<identifier>.<choice id>`.
         case menu(identifier: String, choices: [(id: String, title: String)], selected: @MainActor () -> String, set: @MainActor (String) -> Void)
         case buttons([SettingsButtonSpec])
@@ -43,7 +43,7 @@ struct SettingsRowSpec {
 
         var identifier: String {
             switch self {
-            case let .toggle(id, _, _, _), let .tabsPlace(id, _, _), let .menu(id, _, _, _), let .none(id): id
+            case let .toggle(id, _, _, _), let .sides(id, _, _, _), let .menu(id, _, _, _), let .none(id): id
             case let .buttons(buttons): buttons.first?.identifier ?? ""
             }
         }
@@ -86,13 +86,10 @@ final class SettingsRowSet: NSObject {
             toggle.look = .onOff
             toggles[id] = toggle
             controls = [toggle]
-        case let .tabsPlace(id, _, set):
-            let picker = TabsPlacePicker(identifier: id)
-            picker.onPick = { [weak self] place in
-                set(place)
-                self?.onChange?()
-            }
-            controls = [picker]
+        case let .sides(id, label, _, _):
+            let toggle = SidebarSideToggle(identifier: id, label: label, target: self, action: #selector(toggled(_:)))
+            toggles[id] = toggle
+            controls = [toggle]
         case let .menu(id, _, _, _):
             let button = ScribbleMenuButton(identifier: id, title: "")
             button.usePopUpLook()
@@ -131,13 +128,9 @@ final class SettingsRowSet: NSObject {
             let spec = entry.spec, isEnabled = spec.isEnabled()
             entry.row.isAvailable = isEnabled
             switch spec.control {
-            case let .toggle(id, _, isOn, _):
+            case let .toggle(id, _, isOn, _), let .sides(id, _, isOn, _):
                 toggles[id]?.isOn = isOn()
                 toggles[id]?.isEnabled = isEnabled
-            case let .tabsPlace(_, selected, _):
-                let picker = entry.controls.first as? TabsPlacePicker
-                picker?.place = selected()
-                picker?.isEnabled = isEnabled
             case let .menu(id, choices, selected, _):
                 let chosen = selected()
                 let title = choices.first { $0.id == chosen }?.title ?? chosen
@@ -159,7 +152,7 @@ final class SettingsRowSet: NSObject {
     @objc private func toggled(_ sender: ScribbleToggle) {
         for entry in entries where entry.controls.contains(where: { $0 === sender }) {
             switch entry.spec.control {
-            case let .toggle(_, _, _, set): set(sender.isOn)
+            case let .toggle(_, _, _, set), let .sides(_, _, _, set): set(sender.isOn)
             default: break
             }
         }
@@ -187,5 +180,57 @@ final class SettingsRowSet: NSObject {
             menu.addItem(item)
         }
         return menu
+    }
+}
+
+/// Which side the sidebar is on: two small windows to pick from. It is a switch underneath (on = right), so it reads and
+/// presses like one; a click picks the picture under the pointer, ← and → pick a side.
+final class SidebarSideToggle: ScribbleToggle {
+    private static let choice = NSSize(width: 86, height: 74)
+    private static let gap: CGFloat = 8
+
+    override var intrinsicContentSize: NSSize { NSSize(width: 2 * Self.choice.width + Self.gap, height: Self.choice.height) }
+
+    private func frame(right: Bool) -> CGRect {
+        CGRect(x: right ? Self.choice.width + Self.gap : 0, y: 0, width: Self.choice.width, height: Self.choice.height)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        guard isEnabled, let right = [false, true].first(where: { frame(right: $0).contains(point) }), right != isOn else { return }
+        super.mouseDown(with: event)
+    }
+
+    override func keyDown(with event: NSEvent) {
+        switch event.keyCode {
+        case 123: if isOn { performClick(nil) }
+        case 124: if !isOn { performClick(nil) }
+        default: super.keyDown(with: event)
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        for right in [false, true] {
+            let isChosen = right == isOn, frame = frame(right: right)
+            let edge = CGPath(roundedRect: frame.insetBy(dx: 1.2, dy: 1.2), cornerWidth: 10, cornerHeight: 10, transform: nil)
+            if isChosen { ScribbleFlat.stroke(ctx, edge, .accent, width: showsKeyboardFocus ? ScribbleFlat.focusLine : 1.6, dark: dark) }
+            let window = CGRect(x: frame.minX + 4, y: 5, width: 78, height: 46)
+            ScribbleFlat.fill(ctx, CGPath(roundedRect: window, cornerWidth: 6, cornerHeight: 6, transform: nil), .pictureCoral, dark: dark)
+            let page = CGRect(x: window.minX + (right ? 4 : 25), y: window.minY + 4, width: 49, height: 38)
+            ScribbleFlat.fill(ctx, CGPath(roundedRect: page, cornerWidth: 4, cornerHeight: 4, transform: nil), .settingsCard, dark: dark)
+            let lines = CGMutablePath()
+            for line in 0..<3 {
+                let x = window.minX + (right ? 58 : 6), y = window.minY + 11 + CGFloat(line) * 8
+                lines.addLines(between: [CGPoint(x: x, y: y), CGPoint(x: x + 13, y: y)])
+            }
+            ScribbleFlat.stroke(ctx, lines, .ink, width: 2, dark: dark)
+            let text = (right ? "Right" : "Left") as NSString
+            let attributes: [NSAttributedString.Key: Any] = [.font: AereTheme.nsBodyFont(size: 12, weight: isChosen ? .bold : .medium),
+                                                             .foregroundColor: AereTheme.Swatch.ink.resolved(dark: dark)]
+            let size = text.size(withAttributes: attributes)
+            text.draw(at: CGPoint(x: frame.midX - size.width / 2, y: 53), withAttributes: attributes)
+        }
     }
 }

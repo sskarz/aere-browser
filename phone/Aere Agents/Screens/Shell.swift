@@ -256,7 +256,7 @@ private struct PageView: View {
             case .artifacts: ArtifactsScreen()
             case .newProject: NewProjectScreen()
             case .projectSettings(_, let project): ProjectSettingsScreen(link: link, project: project)
-            case .artifact(_, let project, let chat, let artifact): ArtifactScreen(link: link, project: project, chat: chat, artifact: artifact)
+            case .artifact(_, let project, let chat, let artifact): ArtifactScreen(link: link, project: project, chat: chat, artifact: artifact, picked: app.pickedVersions[page])
             }
         } else { GoneView(text: "That Mac isn\u{2019}t on this iPhone any more.") }
     }
