@@ -32,11 +32,14 @@ final class ProjectPluginIconsUnitTests: AereUnitTestCase {
     }
 
     func testOnlyPicturesOfTheMarketplacesAreAskedFor() {
-        for logo in ["https://www.gstatic.com/antigravity/plugins/a/logo.svg", "https://www.gstatic.com/a/b.PNG?v=1"] {
+        for logo in ["https://www.gstatic.com/antigravity/plugins/a/logo.svg", "https://www.gstatic.com/a/b.PNG?v=1",
+                     "https://raw.githubusercontent.com/openai/plugins/HEAD/plugins/a/assets/logo.png"] {
             XCTAssertTrue(ProjectPluginIcons.isWeb(logo), logo)
         }
         for logo in ["http://www.gstatic.com/a.png", "https://www.gstatic.com.evil.com/a.png", "https://x@www.gstatic.com/a.png", "https://www.gstatic.com:8443/a.png",
-                     "https://www.gstatic.com/a.html", "https://www.gstatic.com/../a.png", "https://evil.com/a.png", "/a.png", "file:///a.png", ""] {
+                     "https://www.gstatic.com/a.html", "https://www.gstatic.com/../a.png", "https://evil.com/a.png", "/a.png", "file:///a.png", "",
+                     "https://raw.githubusercontent.com/someone/else/HEAD/a.png", "https://raw.githubusercontent.com/openai/plugins/HEAD/../../../someone/else/HEAD/a.png",
+                     "https://raw.githubusercontent.com/openai/plugins/HEAD/a.html"] {
             XCTAssertFalse(ProjectPluginIcons.isWeb(logo), logo)
         }
         XCTAssertTrue(ProjectPluginIcons.isFile("/x/logo.png"))

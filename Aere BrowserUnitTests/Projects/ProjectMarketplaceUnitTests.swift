@@ -98,21 +98,95 @@ final class ProjectMarketplaceUnitTests: AereUnitTestCase {
         }
     }
 
+    /// Only the marketplaces the person added to Codex: OpenAI's own is read from its repository, and what Codex keeps on its server
+    /// has no files.
     func testCodexAnswerIsRead() throws {
         let answer = try XCTUnwrap(JSONSerialization.jsonObject(with: json("""
         {"marketplaces": [
-          {"name": "openai-api-curated", "plugins": [
+          {"name": "openai-curated-remote", "plugins": [{"name": "far", "source": {"type": "remote"}}]},
+          {"name": "openai-curated", "plugins": [{"name": "copy", "source": {"type": "local", "path": "/x/copy"}}]},
+          {"name": "mine", "plugins": [
             {"name": "game-studio", "localVersion": "0.1.2", "source": {"type": "local", "path": "/x/game-studio"}, "installPolicy": "AVAILABLE",
-             "interface": {"displayName": "Game Studio", "shortDescription": "Make games", "developerName": "OpenAI", "category": "Developer Tools", "logo": "/x/logo.png"}},
-            {"name": "remote", "source": {"type": "remote"}}, {"name": "off", "source": {"type": "local", "path": "/x/off"}, "installPolicy": "NOT_AVAILABLE"}]},
-          {"name": "mine", "plugins": [{"name": "own", "source": {"type": "git", "url": "https://github.com/me/own", "sha": "\(commit)"}}]}]}
+             "interface": {"displayName": "Game Studio", "shortDescription": "Make games", "developerName": "Me", "category": "Developer Tools", "logo": "/x/logo.png"}},
+            {"name": "remote", "source": {"type": "remote"}}, {"name": "off", "source": {"type": "local", "path": "/x/off"}, "installPolicy": "NOT_AVAILABLE"},
+            {"name": "own", "source": {"type": "git", "url": "https://github.com/me/own", "sha": "\(commit)"}}]}]}
         """)) as? [String: Any])
         let list = ProjectPluginCatalog.codexList(answer)
         XCTAssertEqual(list.map(\.name), ["Game Studio", "Own"])
-        XCTAssertEqual(list[0].offers, [.init(market: .codex, source: .init(repo: nil, path: "/x/game-studio"), version: "0.1.2")])
+        XCTAssertEqual(list[0].offers, [.init(market: .own("codex", "mine"), source: .init(repo: nil, path: "/x/game-studio"), version: "0.1.2")])
         XCTAssertEqual(list[0].kind, .coding)
         XCTAssertEqual(list[0].logo, "/x/logo.png")
-        XCTAssertEqual(list[1].markets, [.own("codex", "mine")])
+        XCTAssertEqual(ProjectPluginCatalog.codexList([:]), [])
+    }
+
+    private var openAIFile: String { """
+        {"name": "openai-api-curated", "plugins": [
+          {"name": "linear", "source": {"source": "local", "path": "./plugins/linear"}, "category": "Productivity"},
+          {"name": "sly", "source": {"source": "local", "path": "./plugins/sly"}, "category": "Design"},
+          {"name": "busy-one", "source": {"source": "local", "path": "./plugins/busy-one"}, "category": "Developer Tools"},
+          {"name": "elsewhere", "source": {"source": "git-subdir", "url": "https://github.com/acme/tools.git", "path": "a/b"}}]}
+        """
+    }
+
+    func testOpenAIsMarketplaceIsReadFromItsRepository() async throws {
+        let files = [ProjectPluginCatalog.codexFile: openAIFile, "plugins/linear/.codex-plugin/plugin.json": """
+        {"name": "linear", "version": "5.0.1", "description": "Long", "author": {"name": "Linear Orbit"},
+         "interface": {"displayName": "Linear", "shortDescription": "Plan and build products", "category": "Productivity", "logo": "./assets/my logo.png",
+                       "websiteURL": "https://linear.app/"}}
+        """, "plugins/sly/.codex-plugin/plugin.json": """
+        {"description": "Only this", "interface": {"logo": "../../../../evil/x.png"}}
+        """]
+        let get: @Sendable (String) async throws -> Data = { path in
+            guard let text = files[path] else { throw URLError(.badServerResponse) }
+            return Data(text.utf8)
+        }
+        let list = try await ProjectMarketplace.codexPublicList(get: get)
+        XCTAssertEqual(list.map(\.name), ["Linear", "Sly", "Busy One", "Elsewhere"], "one whose manifest can't be read has its name")
+        XCTAssertEqual(list[0].summary, "Plan and build products")
+        XCTAssertEqual(list[0].maker, "Linear Orbit")
+        XCTAssertEqual(list[0].kind, .work)
+        XCTAssertEqual(list[0].logo, "https://raw.githubusercontent.com/openai/plugins/HEAD/plugins/linear/assets/my%20logo.png")
+        XCTAssertTrue(list[0].logo.map(ProjectPluginIcons.isWeb) ?? false)
+        XCTAssertEqual(list[0].offers, [.init(market: .codex, source: .init(repo: "openai/plugins", path: "plugins/linear"), version: "5.0.1")])
+        XCTAssertEqual(list[1].summary, "Only this")
+        XCTAssertEqual(list[1].kind, .design)
+        XCTAssertNil(list[1].logo, "no picture from outside the plugin")
+        XCTAssertEqual(list[3].offers[0].source, .init(repo: "acme/tools", path: "a/b"))
+
+        // The words it had when they were last read stay.
+        var older = list[2]
+        older.summary = "Read before"
+        let again = try await ProjectMarketplace.codexPublicList(older: [older], get: get)
+        XCTAssertEqual(again[2].summary, "Read before")
+
+        // Beside the person's own marketplaces nothing is there twice.
+        let own = ProjectPluginListing(id: "linear", name: "My Linear", offers: [.init(market: .own("codex", "mine"), source: .init(path: "/x/linear"))])
+        let cards = ProjectPluginCatalog.merged([list, [own]])
+        XCTAssertEqual(cards.count, 5)
+        XCTAssertEqual(cards.filter { $0.markets == [.codex] }.map(\.name), ["Linear", "Sly", "Busy One", "Elsewhere"])
+        XCTAssertEqual(cards.last?.markets, [.own("codex", "mine")])
+    }
+
+    func testOpenAIsMarketplaceThatDoesntAnswerIsAFailure() async {
+        let file = Data(openAIFile.utf8)
+        for answers in [[:], [ProjectPluginCatalog.codexFile: file], [ProjectPluginCatalog.codexFile: Data("busy".utf8)]] {
+            do {
+                let list = try await ProjectMarketplace.codexPublicList { path in
+                    guard let data = answers[path] else { throw URLError(.timedOut) }
+                    return data
+                }
+                XCTFail("so the list that was kept stays: \(list)")
+            } catch {}
+        }
+    }
+
+    /// (Until 2026-12-27 they came from the copy an older Codex kept on this Mac.)
+    func testAPluginFromCodexsCopyIsTheOneInOpenAIsRepository() {
+        let old = ProjectPluginSource(path: "/Users/me/.codex/.tmp/plugins/plugins/linear"), new = ProjectPluginSource(repo: "openai/plugins", path: "plugins/linear")
+        XCTAssertTrue(old.isSamePlace(as: new))
+        XCTAssertTrue(new.isSamePlace(as: old))
+        XCTAssertFalse(old.isSamePlace(as: .init(repo: "openai/plugins", path: "plugins/notion")))
+        XCTAssertFalse(ProjectPluginSource(path: "/x/linear").isSamePlace(as: new))
     }
 
     /// The card names the marketplace whose version it adds, not always the first.

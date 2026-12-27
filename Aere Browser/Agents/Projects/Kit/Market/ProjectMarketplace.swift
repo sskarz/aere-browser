@@ -7,7 +7,9 @@
 //
 //    Claude Code   its marketplace file on GitHub (so it is there for someone without Claude Code too), then
 //                  `claude plugin list --available --json` for how often each was installed and the wider directory
-//    Codex         `plugin/list` of `codex app-server`, which reads the copy Codex keeps on this Mac
+//    Codex         OpenAI's public repository of plugins on GitHub, with or without Codex; and `plugin/list` of `codex app-server`
+//                  for the marketplaces the person added to Codex. (Codex's own list isn't used: it asks OpenAI's server, slowly,
+//                  and names no files another agent could have.)
 //    Antigravity   its two marketplace files on Google's server (it has no command for them), with or without Antigravity
 //    others        a repository on GitHub with a marketplace file, added by the person ("Another marketplace…"); kept by name in
 //                  `<storage folder>/Project Kits/marketplaces.json`, for every project
@@ -82,7 +84,8 @@ final class ProjectMarketplace {
             await withTaskGroup(of: Void.self) { group in
                 group.addTask { await self?.read("claude", .claude) { try await Self.file(of: ProjectPluginCatalog.claudeRepo, market: .claude) } }
                 group.addTask { await self?.read("claude-list", .directory) { try await Self.claudeList() } }
-                group.addTask { await self?.read("codex", .codex) { try await Self.codexList() } }
+                group.addTask { await self?.read("codex", .codex) { try await Self.codexPublicList(older: self?.lists["codex"] ?? []) } }
+                group.addTask { await self?.read("codex-own", .own("codex", "your own Codex marketplaces")) { try await Self.codexList() } }
                 for file in ProjectPluginCatalog.antigravityFiles { group.addTask { await self?.read(file, .antigravity) { try await Self.antigravityList(file) } } }
                 for repo in Self.added { group.addTask { await self?.read("github:" + repo, .repo(repo)) { try await Self.file(of: repo, market: .repo(repo)) } } }
             }
@@ -122,7 +125,7 @@ final class ProjectMarketplace {
         for path in [".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json"] {
             guard let url = URL(string: "https://raw.githubusercontent.com/\(repo)/HEAD/\(path)") else { continue }
             do {
-                let list = ProjectPluginCatalog.file(try await ProjectPluginDownload.get(url, limit: 20 * 1_048_576), market: market, repo: repo)
+                let list = ProjectPluginCatalog.file(try await ProjectPluginDownload.get(url, limit: 20 * 1_048_576, tries: 6), market: market, repo: repo)
                 if !list.isEmpty { return list }
             } catch {
                 last = error
@@ -133,7 +136,7 @@ final class ProjectMarketplace {
 
     nonisolated static func antigravityList(_ file: String) async throws -> [ProjectPluginListing] {
         guard let url = URL(string: file) else { throw ProjectPluginArchive.broken }
-        let list = ProjectPluginCatalog.antigravityFile(try await ProjectPluginDownload.get(url, limit: 20 * 1_048_576))
+        let list = ProjectPluginCatalog.antigravityFile(try await ProjectPluginDownload.get(url, limit: 20 * 1_048_576, tries: 6))
         guard !list.isEmpty else { throw ProjectPluginArchive.broken }
         return list
     }
@@ -174,8 +177,39 @@ final class ProjectMarketplace {
         _ = try await channel.request("initialize", ["clientInfo": ["name": "aere", "title": "Aere Browser", "version": "1"],
                                                      "capabilities": ["experimentalApi": true]], timeout: 30)
         channel.notify("initialized", nil)
-        let answer = try await channel.request("plugin/list", [:], timeout: 60)
+        // (Only the ones on this Mac: for its own marketplace Codex asks OpenAI's server, which can take minutes.)
+        let answer = try await channel.request("plugin/list", ["marketplaceKinds": ["local"]], timeout: 30)
         return ProjectPluginCatalog.codexList(answer?.object ?? [:])
+    }
+
+    /// OpenAI's public marketplace: its file, and each plugin's manifest, which has the words and the picture for people. One whose
+    /// manifest can't be read is as it was in `older`, or has only its name. `get`: what is at a path of the repository.
+    nonisolated static func codexPublicList(older: [ProjectPluginListing] = [], limit: TimeInterval = 40,
+                                            get: @escaping @Sendable (String) async throws -> Data = ProjectMarketplace.codexFile) async throws -> [ProjectPluginListing] {
+        let file = try await get(ProjectPluginCatalog.codexFile), end = Date().addingTimeInterval(limit)
+        let paths = ProjectPluginCatalog.codexManifests(file)
+        guard !paths.isEmpty else { throw ProjectPluginArchive.broken }
+        let manifests = await withTaskGroup(of: (String, Data?).self) { group in
+            var rest = paths[...], found: [String: Data] = [:]
+            func next() {
+                guard Date() < end, let path = rest.popFirst() else { return }
+                group.addTask { (path, try? await get(path)) }
+            }
+            // (Eight at a time.)
+            for _ in 0..<8 { next() }
+            for await (path, data) in group {
+                found[path] = data
+                next()
+            }
+            return found
+        }
+        guard !manifests.isEmpty else { throw ProjectPluginArchive.broken }
+        return ProjectPluginCatalog.codexPublic(file, manifests: manifests, older: older)
+    }
+
+    nonisolated static func codexFile(_ path: String) async throws -> Data {
+        guard let url = URL(string: ProjectPluginCatalog.codexHome + path) else { throw ProjectPluginArchive.broken }
+        return try await ProjectPluginDownload.get(url, limit: 2 * 1_048_576, staysOnHost: true, tries: 6)
     }
 
     // MARK: Marketplaces the person added

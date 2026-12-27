@@ -111,14 +111,19 @@ nonisolated struct ProjectPluginDownload: Equatable, Sendable {
         try await get(url, limit: maxArchive).write(to: file)
     }
 
-    /// One capped GET over https. `staysOnHost`: another server it is sent on to is refused.
-    static func get(_ url: URL, limit: Int, staysOnHost: Bool = false) async throws -> Data {
+    /// One capped GET over https. `staysOnHost`: another server it is sent on to is refused. `tries`: how often to ask a server
+    /// that says it is busy (GitHub's does at times, for a few seconds).
+    static func get(_ url: URL, limit: Int, staysOnHost: Bool = false, tries: Int = 1, wait: Int = 400) async throws -> Data {
         var request = URLRequest(url: url)
         request.httpShouldHandleCookies = false
         switch await CappedFetcher(limit: limit, host: staysOnHost ? url.host() : nil).run(request, session: session) {
         case .success(let data, _, _): return data
         case .notModified: throw ProjectPluginArchive.broken
         case .failure("too large"): throw ProjectPluginArchive.tooBig
+        case .failure(let why) where tries > 1 && (why.hasPrefix("HTTP 5") || why == "HTTP 429"):
+            // (A longer rest each time, and not all of them at once.)
+            try await Task.sleep(for: .milliseconds(wait * Int.random(in: 70...130) / 100))
+            return try await get(url, limit: limit, staysOnHost: staysOnHost, tries: tries - 1, wait: wait * 2)
         case .failure("HTTP 404"): throw AgentToolsFailure("Its files aren’t where its marketplace says they are.")
         case .failure: throw AgentToolsFailure("Aere couldn’t download it. Check your connection, then try again.")
         }

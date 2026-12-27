@@ -26,15 +26,19 @@ Aere says a change is for new chats, and for an open one when its agent next sta
 | Marketplace | How Aere reads it |
 |---|---|
 | Claude Code | `.claude-plugin/marketplace.json` of `anthropics/claude-plugins-official`, and, when Claude Code is installed, `claude plugin list --available --json` (how often each was installed, and the wider directory) |
-| Codex | `plugin/list` of `codex app-server`, when Codex is installed. Its entries are folders on this Mac |
+| Codex | OpenAI's public repository `openai/plugins`: `.agents/plugins/api_marketplace.json` (the plugins that need no ChatGPT account; 54 on 2026-12-27), and each plugin's `.codex-plugin/plugin.json` for its name, words and picture (50 small files, 90 KB together); with or without Codex installed. And, when Codex is installed, `plugin/list` of `codex app-server` with `marketplaceKinds: ["local"]`, for the marketplaces the person added to Codex |
 | Antigravity | its two files, Google's plugins and its partners' (`https://www.gstatic.com/antigravity/plugins/marketplace.json`, `…/plugins-partners/marketplace.json`; 170 plugins on 2026-12-22), with or without Antigravity installed. The ones it bundles (Gmail, Google Docs and the like) share a sign-in and programs only Antigravity has, so they are left out |
 | One the person added | the same file in that repository |
 
 They are read when the marketplace opens, at most once an hour (`ProjectMarketplace`). A list that can't be read is named, and an older one is kept. The same plugin in several marketplaces is one card (`ProjectPluginCatalog.merged`): plugins called the same are one. That goes for the agents' own, chosen lists. In the wider directory and in a marketplace the person added, anyone can use any name, so one from there joins a card only when its files are in the same repository; else it is a card of its own, with its repository in its id. A project's plugin is matched to its card by where its files are from (`ProjectPluginSource.isSamePlace`), never by name, so an update can't come from someone else.
 
+A server that says it is busy (GitHub's file server does at times) is asked up to six times, with a longer rest each time. When a list still can't be read, the next opening of the marketplace tries again, within the hour too.
+
+**Why not Codex's own list** (2026-12-27). Until then Aere asked Codex for all of `plugin/list`, which was a copy on this Mac. Codex 0.179 has `features.remote_plugin` on: it asks OpenAI's server, which gave no answer in 150 seconds on the Mac mini, and its entries have the source `remote`, with no files another agent could have. So no plugin of Codex's was ever shown there. Codex with that switched off does fetch the public list, but as a copy of the whole repository (113 MB on disk, 8 to 24 seconds the first time), in a home folder Aere would have to keep for it. It is the same repository and the same 54 plugins, so Aere reads it itself. A plugin a project added from the old copy is the same one (`ProjectPluginSource.isSamePlace`) and still gets its updates.
+
 ### Their pictures (`ProjectPluginIcons`)
 
-A card, a tile and a row show the picture the marketplace has for the plugin, on a white tile (many are black). Counted on 2026-12-26: Antigravity has one for 172 of its 176 plugins, on `www.gstatic.com`; Codex for 48 of 54, as files on this Mac; Claude Code's marketplace has no field for one, so its plugins have the picture another marketplace has for the same card, else their first letter. Only PNG and SVG from those two places are read, without cookies, up to 2 MB, only for what is on screen, and once: they are kept in the caches folder.
+A card, a tile and a row show the picture the marketplace has for the plugin, on a white tile (many are black). Counted on 2026-12-26: Antigravity has one for 172 of its 176 plugins, on `www.gstatic.com`; Codex for 48 of 54, in OpenAI's repository (`raw.githubusercontent.com/openai/plugins/`); Claude Code's marketplace has no field for one, so its plugins have the picture another marketplace has for the same card, else their first letter. Only PNG and SVG from those two places (and files on this Mac, in a marketplace the person added to Codex) are read, without cookies, up to 2 MB, only for what is on screen, and once: they are kept in the caches folder.
 
 ## What is fetched, and how it is read
 

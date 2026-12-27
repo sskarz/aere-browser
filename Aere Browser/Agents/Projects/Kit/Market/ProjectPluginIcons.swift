@@ -48,9 +48,10 @@ enum ProjectPluginIcons {
     /// A file on this Mac.
     nonisolated static func isFile(_ logo: String) -> Bool { logo.hasPrefix("/") && isPicture(logo) }
 
-    /// On the server Antigravity's marketplace is on, and nowhere else.
+    /// On the server Antigravity's marketplace is on, or in OpenAI's public repository of plugins, and nowhere else.
     nonisolated static func isWeb(_ logo: String) -> Bool {
-        guard let parts = URLComponents(string: logo), parts.scheme == "https", parts.host == "www.gstatic.com", parts.user == nil, parts.password == nil,
+        guard let parts = URLComponents(string: logo), parts.scheme == "https",
+              parts.host == "www.gstatic.com" || logo.hasPrefix(ProjectPluginCatalog.codexHome), parts.user == nil, parts.password == nil,
               parts.port == nil else { return false }
         return isPicture(parts.path) && !parts.path.contains("/..")
     }
@@ -104,7 +105,7 @@ enum ProjectPluginIcons {
         if let testFetch { return try await testFetch(url) }
         // (Tests never ask the web.)
         guard !AereLaunchOptions.current.isXCTestHost else { throw CancellationError() }
-        return try await ProjectPluginDownload.get(url, limit: maxBytes, staysOnHost: true)
+        return try await ProjectPluginDownload.get(url, limit: maxBytes, staysOnHost: true, tries: 6)
     }
 
     /// Nil in tests: they leave nothing behind.

@@ -56,8 +56,8 @@ nonisolated struct ProjectMarket: RawRepresentable, Codable, Hashable, Sendable 
 
 /// Where a plugin's files are.
 nonisolated struct ProjectPluginSource: Codable, Hashable, Sendable {
-    /// "owner/name" on GitHub; nil: a zip of its own (`archive`), or a folder on this Mac (Codex keeps a copy of its
-    /// marketplace here).
+    /// "owner/name" on GitHub; nil: a zip of its own (`archive`), or a folder on this Mac (in a marketplace the
+    /// person added to Codex).
     var repo: String?
     /// A commit, or a branch or tag; nil: the newest. Of a zip: its SHA-256.
     var ref: String?
@@ -72,8 +72,15 @@ nonisolated struct ProjectPluginSource: Codable, Hashable, Sendable {
     /// Whether it is the same plugin's, in whichever version.
     func isSamePlace(as other: ProjectPluginSource) -> Bool {
         func place(_ archive: String?) -> Substring? { archive?.prefix { $0 != "?" } }
-        return repo?.lowercased() == other.repo?.lowercased() && place(archive) == place(other.archive)
-            && path.split(separator: "/").filter { $0 != "." } == other.path.split(separator: "/").filter { $0 != "." }
+        let mine = onTheWeb, its = other.onTheWeb
+        return mine.repo?.lowercased() == its.repo?.lowercased() && place(archive) == place(other.archive)
+            && mine.path.split(separator: "/").filter { $0 != "." } == its.path.split(separator: "/").filter { $0 != "." }
+    }
+
+    /// One added from Codex's copy of OpenAI's marketplace on this Mac (until 2026-12-27) is the one in OpenAI's repository.
+    private var onTheWeb: ProjectPluginSource {
+        guard repo == nil, archive == nil, let copy = path.range(of: "/.tmp/plugins/plugins/") else { return self }
+        return .init(repo: ProjectPluginCatalog.codexRepo, path: "plugins/" + path[copy.upperBound...])
     }
 
     /// "owner/name" from the ways a marketplace writes a GitHub address; nil for anything else.
@@ -204,11 +211,45 @@ nonisolated enum ProjectPluginCatalog {
         }
     }
 
-    /// The answer to Codex's `plugin/list`. A plugin it keeps on its own servers has no files to give another agent.
+    /// OpenAI's public repository of plugins, and its marketplace file for anyone: the plugins that need no ChatGPT account.
+    static let codexRepo = "openai/plugins", codexFile = ".agents/plugins/api_marketplace.json"
+    static let codexHome = "https://raw.githubusercontent.com/\(codexRepo)/HEAD/"
+
+    private static func codexManifest(_ source: ProjectPluginSource) -> String? {
+        source.repo == codexRepo && source.ref == nil && !source.path.isEmpty ? source.path + "/.codex-plugin/plugin.json" : nil
+    }
+
+    /// The manifests to read for `codexPublic`, by their path in the repository.
+    static func codexManifests(_ data: Data) -> [String] { file(data, market: .codex, repo: codexRepo).compactMap { codexManifest($0.offers[0].source) } }
+
+    /// OpenAI's marketplace file, with what each plugin's manifest says of it.
+    static func codexPublic(_ data: Data, manifests: [String: Data], older: [ProjectPluginListing] = []) -> [ProjectPluginListing] {
+        file(data, market: .codex, repo: codexRepo).map { plugin in
+            var offer = plugin.offers[0]
+            guard let path = codexManifest(offer.source) else { return plugin }
+            guard let manifest = manifests[path].flatMap({ try? JSONSerialization.jsonObject(with: $0) }) as? [String: Any] else {
+                return older.first { $0.id == plugin.id && $0.offers[0].source == offer.source } ?? plugin
+            }
+            offer.version = words(manifest["version"])
+            let look = manifest["interface"] as? [String: Any] ?? [:]
+            let logo = (words(look["logo"]) ?? words(look["composerIcon"])).flatMap { try? ProjectPluginArchive.parts(offer.source.path + "/" + $0) }
+                .flatMap { $0.joined(separator: "/").addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) }.map { codexHome + $0 }
+            var made = made(plugin.id, name: words(look["displayName"]) ?? plugin.name,
+                            summary: words(look["shortDescription"]) ?? words(look["longDescription"]) ?? words(manifest["description"]),
+                            maker: words(look["developerName"]) ?? words((manifest["author"] as? [String: Any])?["name"]), category: words(look["category"]),
+                            homepage: words(look["websiteURL"]) ?? words(manifest["homepage"]), logo: logo.flatMap { ProjectPluginIcons.isWeb($0) ? $0 : nil }, offer: offer)
+            if made?.kind == nil { made?.kind = plugin.kind }
+            return made ?? plugin
+        }
+    }
+
+    /// The answer to Codex's `plugin/list`: the marketplaces the person added to Codex. OpenAI's own is read by `codexPublic`, and
+    /// a plugin Codex keeps on its server has no files to give another agent.
     static func codexList(_ answer: [String: Any]) -> [ProjectPluginListing] {
         (answer["marketplaces"] as? [[String: Any]] ?? []).flatMap { market -> [ProjectPluginListing] in
             let name = market["name"] as? String ?? ""
-            let from: ProjectMarket = name.hasPrefix("openai") ? .codex : .own("codex", name)
+            guard !name.hasPrefix("openai") else { return [] }
+            let from = ProjectMarket.own("codex", name)
             return (market["plugins"] as? [[String: Any]] ?? []).compactMap { plugin in
                 guard plugin["installPolicy"] as? String != "NOT_AVAILABLE", let slug = plugin["name"] as? String,
                       let place = plugin["source"] as? [String: Any] else { return nil }
