@@ -155,6 +155,54 @@ final class AgentPaneInlineLinksUnitTests: AereUnitTestCase {
         XCTAssertTrue(AgentPaneInlineLinks.decorate(source, in: context) === source)
     }
 
+    // MARK: Files
+
+    func testAFilesLinkIsReadHoweverItIsWritten() throws {
+        for (markdown, path) in [
+            ("[notes](</Users/me/My Files/a (1).md>)", "/Users/me/My Files/a (1).md"),
+            ("[notes](</Users/me/My Files/a.md> \"Notes\")", "/Users/me/My Files/a.md"),
+            ("[notes](/Users/me/My%20Files/a.md:12)", "/Users/me/My Files/a.md"),
+            ("[notes](/Users/me/a.md#L12)", "/Users/me/a.md"),
+            ("[notes](<file:///Users/me/My Files/a.md>)", "/Users/me/My Files/a.md"),
+            ("[notes](~/a.md)", "~/a.md"),
+        ] {
+            let text = AgentPaneInlineLinks.decorate(paragraph("Open \(markdown)."), in: context)
+            XCTAssertEqual(text.string, "Open notes.", markdown)
+            XCTAssertEqual(drawn(text), ["file:\(path)"], markdown)
+            let link = try XCTUnwrap(text.attribute(.link, at: 5, effectiveRange: nil) as? URL, markdown)
+            XCTAssertEqual(AereInlineRefs.file(inPress: link), path)
+            XCTAssertNotEqual(link.scheme, "file", "nothing opens it but the chat")
+        }
+    }
+
+    func testAWebAddressInAngleBracketsIsALink() {
+        let text = paragraph("See [the site](<https://example.com/a b?q=1#top>).")
+        XCTAssertEqual(text.string, "See the site.")
+        XCTAssertEqual(text.attribute(.link, at: 5, effectiveRange: nil) as? URL, URL(string: "https://example.com/a%20b?q=1#top"))
+        // Alone: without the brackets, and ">" isn't the address's.
+        let bare = paragraph("See <https://example.com/docs>, <b>not</b> <https://example.com/a b> and `<https://a.example>`.")
+        XCTAssertEqual(bare.string, "See https://example.com/docs, <b>not</b> <https://example.com/a b> and <https://a.example>.")
+        XCTAssertEqual(bare.attribute(.link, at: 5, effectiveRange: nil) as? URL, URL(string: "https://example.com/docs"))
+    }
+
+    func testOtherAddressesAreNoLinks() {
+        for address in ["<javascript:alert(1)>", "<file://server/share/a.md>", "<//server/a b>", "<aere-file:%2Fetc%2Fhosts>", "<relative path.md>"] {
+            let text = AgentPaneInlineLinks.decorate(paragraph("Open [this](\(address))."), in: context)
+            XCTAssertEqual(text.string, "Open this.", address)
+            XCTAssertNil(text.attribute(.link, at: 5, effectiveRange: nil), address)
+        }
+        XCTAssertEqual(paragraph("Type `[a](<b c>)` so.").string, "Type [a](<b c>) so.", "code stays as typed")
+    }
+
+    func testOnlyThisAeresArtifactsAreArtifacts() {
+        let id = UUID(), root = ArtifactFiles.root(storage: AereArtifacts.storage).standardizedFileURL.path
+        XCTAssertEqual(AgentPaneFileLinks.artifact("\(root)/\(id)/v2/index.html")?.version, 2)
+        XCTAssertEqual(AgentPaneFileLinks.artifact("\(root)/\(id)/v2/index.html")?.id, id)
+        for path in ["/tmp/Artifacts/\(id)/v2/index.html", "\(root)/../Artifacts/\(id)/v2/index.html", "\(root)/notes/v2/a", "\(root)/\(id)/kit.js"] {
+            XCTAssertNil(AgentPaneFileLinks.artifact(path), path)
+        }
+    }
+
     // MARK: In the answer
 
     func testAnAnswerDrawsItsLinksAgainWhenAStateChanges() async throws {

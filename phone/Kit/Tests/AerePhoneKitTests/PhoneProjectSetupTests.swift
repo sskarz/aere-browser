@@ -175,6 +175,20 @@ final class PhoneProjectSetupTests: XCTestCase {
         XCTAssertNil(linked("thread:t3", PhoneRefs(nil)))
         XCTAssertEqual(linked("https://example.com/", refs)?.absoluteString, "https://example.com/")
 
+        // An artifact by its file on the Mac, as Codex names it.
+        let mockup = RemoteArtifactItem(id: UUID(), number: 10, title: "Sounds", kind: "page", by: "t3", chat: one.id, changed: .now)
+        let withMockup = PhoneRefs(nil, artifacts: [mockup]), folder = "/Users/you/Library/Application%20Support/Aere%20Browser/Artifacts/"
+        let opened = try XCTUnwrap(linked(folder + "\(mockup.id)/v2/index.html", withMockup))
+        XCTAssertEqual(PhoneRefs.artifact(in: opened), mockup.id)
+        XCTAssertNil(linked(folder + "\(UUID())/v2/index.html", withMockup), "it isn't this project's")
+        XCTAssertNil(linked(folder + "\(mockup.id)/v2/index.html", refs))
+        XCTAssertNil(linked("aere-artifact:\(mockup.id)", withMockup), "only the app makes these")
+        XCTAssertNil(PhoneRefs.artifact(in: try XCTUnwrap(URL(string: link))))
+        XCTAssertEqual(PhoneText.markdown("[Open the mockup](<\(try XCTUnwrap(folder.removingPercentEncoding))\(mockup.id)/v2/index.html>)"),
+                       "[Open the mockup](\(folder)\(mockup.id)/v2/index.html)")
+        XCTAssertEqual(refs.thread("t3"), one.id)
+        XCTAssertNil(refs.thread("t9"))
+
         // After an emoji, and not in code.
         XCTAssertEqual(words(refs, "\u{1F9EA}\u{1F468}\u{200D}\u{1F373} t3"), ["t3 \(link)"])
         var code = AttributedString("run "), command = AttributedString("t3")

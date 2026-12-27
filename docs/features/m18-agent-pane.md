@@ -70,6 +70,10 @@ The pane knows only the contracts: `AgentChatClient` (`AgentChatContracts.swift`
 - **Codex app-server:** Aere's server and its key go in `thread/start`'s per-thread config, over the pipe: nothing in argv, nothing in
   `~/.codex` (#1712). Starting or reopening a thread sends no approval policy and no sandbox; a turn sends them once a permission preset is
   set, else Codex keeps the person's config. A cancel that comes before the turn has an id goes out once it has one (#1719).
+  A command's `item/completed` can come late (after the next step, or after the turn) or not at all, so while commands stand open
+  `CodexAppServerClient` asks `thread/backgroundTerminals/list` which still run (first after 1.5 s, then less and less often) and ends
+  those that were missing twice (2467). That needs `experimentalApi` in `initialize`; what Codex sends the model stays the same (compared
+  on 0.180.0). A Codex that can't answer is left as it was.
 - `AgentChatLaunch` prints only the names of its variables (#1722).
 
 ### A chat's key

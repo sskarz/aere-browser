@@ -55,6 +55,15 @@ final class AgentPaneToolTextUnitTests: XCTestCase {
         }
     }
 
+    /// Codex passes its command as one quoted word, with other quotes inside.
+    func testQuotesInsideAShellsCommandAreRead() {
+        XCTAssertEqual(line(call(#"/bin/zsh -lc "rg -n 'Paper, |Ink' docs | head -20""#, "execute")), "Searched for “Paper, |Ink”")
+        XCTAssertEqual(line(call(#"/bin/zsh -lc 'rg --files -g '"'"'!b*'"'"' docs'"#, "execute")), "Listed files")
+        XCTAssertEqual(line(call(#"/bin/zsh -lc "cat 'My Notes.md'""#, "execute")), "Read My Notes.md")
+        XCTAssertEqual(line(call(#"/bin/zsh -lc "rg \"two words\" src""#, "execute")), "Searched for “two words”")
+        XCTAssertEqual(line(call(#"/bin/zsh -lc "rg 'cut off he…"#, "execute")), "Searched for “cut off he…”")
+    }
+
     func testCommandsWithoutWordsReadAsWhatTheyDo() {
         XCTAssertEqual(line(call("ls -la ~/Desktop", "execute")), "Listed files")
         XCTAssertEqual(line(call("`cat README.md`", "execute", .inProgress)), "Reading README.md")

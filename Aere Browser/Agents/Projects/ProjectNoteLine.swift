@@ -4,7 +4,8 @@
 //
 //  (2026-12-16, project page like Claude Projects) "Passing notes": in a coordinator chat, what goes between the
 //  coordinator and its threads is one quiet line each, not a card of text: "Started 4 threads t1 t2 t3 t4", "Asked t3: …",
-//  "t3 and t4 reported back", "t2 · Title finished without a report". The thread names open the thread.
+//  "t3 and t4 reported back", "t2 · Title finished without a report", "t3 · Title: …" (its question). The thread names open
+//  the thread.
 //
 //  Only the drawing: the chat's entries (a card per report, Aere's message with the thread updates), the saved
 //  transcript and everything the agent gets stay exactly as they were. `lines` says which entries share a line.
@@ -21,6 +22,8 @@ struct ProjectNoteLine: Equatable {
     enum Kind: Equatable {
         case started, asked, forwarded, reported
         case ended(how: String)
+        /// A thread wrote to the coordinator (`ask_coordinator`, `message_thread`).
+        case wrote
         /// Aere told the coordinator about threads whose own line is further up (or that have none).
         case caughtUp
         /// In a thread's own chat: it told the coordinator.
@@ -79,7 +82,7 @@ struct ProjectNoteLine: Equatable {
     var isOutgoing: Bool {
         switch kind {
         case .started, .asked, .forwarded, .told: true
-        case .reported, .ended, .caughtUp: false
+        case .reported, .ended, .wrote, .caughtUp: false
         }
     }
 
@@ -88,7 +91,14 @@ struct ProjectNoteLine: Equatable {
     /// The line each note entry draws, by its place in `entries`; a note entry that isn't there is part of an earlier
     /// line. Notes one after the other (the agent's steps may sit between) that say the same thing share one line, and
     /// Aere's message to the coordinator is part of the lines right above it when they name its threads.
-    static func lines(_ entries: [AgentPaneEntry]) -> [Int: ProjectNoteLine] {
+    /// `threads`: the project's, for one that no card names (the person started it, or its card was trimmed away).
+    static func lines(_ entries: [AgentPaneEntry], threads: () -> [String: AgentPaneThreadRefs.Thread] = { [:] }) -> [Int: ProjectNoteLine] {
+        var known: [String: AgentPaneThreadRefs.Thread]?
+        func project() -> [String: AgentPaneThreadRefs.Thread] {
+            let all = known ?? threads()
+            known = all
+            return all
+        }
         var found: [Int: ProjectNoteLine] = [:]
         var run: [Int] = []
         for (index, entry) in entries.enumerated() {
@@ -102,10 +112,14 @@ struct ProjectNoteLine: Equatable {
                 let above = run.flatMap { found[$0]?.threads ?? [] }
                 if above.isEmpty || !note.threads.allSatisfy({ thread in above.contains { $0.isSame(thread) } }) {
                     var line = note
-                    line.threads = line.threads.map { named($0, before: index, in: entries) }
+                    line.threads = line.threads.map { named($0, before: index, in: entries, or: project) }
                     found[index] = line
                 }
                 run = []  // what comes next is a new turn's
+            } else if note.kind == .wrote {
+                // Always a line of its own: its words go nowhere else.
+                found[index] = ProjectNoteLine(kind: .wrote, threads: note.threads.map { named($0, before: index, in: entries, or: project) })
+                run.append(index)
             } else if let shared = run.last(where: { found[$0]?.kind == note.kind }), let thread = note.threads.first,
                       // Asked twice: two lines, so neither question goes missing.
                       note.kind != .asked || found[shared]?.threads.contains(where: { $0.isSame(thread) }) == false {
@@ -122,10 +136,11 @@ struct ProjectNoteLine: Equatable {
         return found
     }
 
-    /// Whether `entry` is drawn as (part of) a note line.
-    static func isNote(_ entry: AgentPaneEntry) -> Bool {
+    /// Whether `entry` is drawn as (part of) a note line. A thread's message is one in the coordinator's chat only: other
+    /// chats leave it out (`AgentPaneTranscriptView.hidesRelays`).
+    static func isNote(_ entry: AgentPaneEntry, inCoordinator: Bool) -> Bool {
         switch entry.kind {
-        case .user: entry.from == AgentPaneChat.aereNoteSource
+        case .user: entry.from == AgentPaneChat.aereNoteSource || inCoordinator && AereInlineRefs.threadLabel(from: entry.from) != nil
         case .card(let card): card.isNote
         default: false
         }
@@ -141,6 +156,9 @@ struct ProjectNoteLine: Equatable {
                 if !thread.label.isEmpty, !threads.contains(where: { $0.isSame(thread) }) { threads.append(thread) }
             }
             return ProjectNoteLine(kind: .caughtUp, threads: threads)
+        case .user(let message, _):
+            guard let label = AereInlineRefs.threadLabel(from: entry.from) else { return nil }
+            return ProjectNoteLine(kind: .wrote, threads: [Thread(entry: entry.id, card: nil, named: label, words: message)])
         case .card(let card):
             func line(_ kind: Kind, _ named: String, _ words: String) -> ProjectNoteLine {
                 ProjectNoteLine(kind: kind, threads: [Thread(entry: entry.id, card: card, named: named, words: words)])
@@ -158,13 +176,18 @@ struct ProjectNoteLine: Equatable {
         }
     }
 
-    /// A thread only known by its label, with the card that names it further up.
-    private static func named(_ thread: Thread, before index: Int, in entries: [AgentPaneEntry]) -> Thread {
+    /// A thread only known by its label, with the card that names it further up, else as the project has it.
+    private static func named(_ thread: Thread, before index: Int, in entries: [AgentPaneEntry],
+                              or project: () -> [String: AgentPaneThreadRefs.Thread]) -> Thread {
         for entry in entries[..<index].reversed() {
-            guard let known = note(of: entry)?.threads.first, known.card != nil, known.label == thread.label else { continue }
-            return known
+            guard case .card = entry.kind, var found = note(of: entry)?.threads.first, found.label == thread.label else { continue }
+            found.entry = thread.entry
+            found.words = thread.words
+            return found
         }
-        return thread
+        guard let found = project()[thread.label] else { return thread }
+        let name = "\(thread.label) · \(found.title)"
+        return Thread(entry: thread.entry, card: AgentPaneCard(kind: .asked(thread: found.key, name: name, text: "")), named: name, words: thread.words)
     }
 
     // MARK: What it says
@@ -194,6 +217,8 @@ struct ProjectNoteLine: Equatable {
             // Why, when there's one: nobody else says it here.
             let why = one ? AgentAttentionCaption.singleLine(threads[0].words, limit: 200) : ""
             return names() + [.text(why.isEmpty ? " failed" : " failed: \(why)")]
+        case .wrote:
+            return names() + [.text(": " + AgentAttentionCaption.singleLine(threads[0].words, limit: 200))]
         case .told(let date):
             return [.text("Reported back to the coordinator · \(date.formatted(date: .omitted, time: .shortened))")]
         case .caughtUp:
@@ -227,7 +252,7 @@ struct ProjectNoteLine: Equatable {
             let words = threads.count == 1 ? AgentAttentionCaption.singleLine(threads[0].words, limit: 200) : ""
             return [.text(askedVerb)] + named + (words.isEmpty ? [] : [.text(": \(words)")])
         case .forwarded, .reported: return named
-        case .ended: return named + (pieces.last.map { [$0] } ?? [])
+        case .ended, .wrote: return named + (pieces.last.map { [$0] } ?? [])
         case .caughtUp: return threads.isEmpty ? pieces : [.text("Caught up on ")] + named
         case .told: return pieces
         }
@@ -302,9 +327,21 @@ final class ProjectNoteLineRow: AgentPaneRowView {
     /// "· 2 steps": what the agent did around the note, opened under the line (the transcript gives them, `showSteps`). Identifier `aere.agentPane.activity.<the first one's entry id>`.
     let stepsButton = NSButton(title: "", target: nil, action: nil)
     private(set) var steps: [AgentPaneActivityRow] = []
+    /// What a thread wrote, when the line cuts it: a press on its words unfolds all of them under the line. (It lies over them.)
+    let wordsButton = NSButton(title: "", target: nil, action: nil)
+    private let words = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 13))
+    private(set) var isUnfolded = false
 
     override init(entry: AgentPaneEntry) {
         super.init(entry: entry)
+        wordsButton.isBordered = false
+        wordsButton.isTransparent = true
+        wordsButton.target = self
+        wordsButton.action = #selector(wordsPressed)
+        wordsButton.refusesFirstResponder = true
+        ScribbleLabels.identify(wordsButton, "aere.note.\(entry.id).words", label: "The whole message")
+        words.isHidden = true
+        [wordsButton, words].forEach(addSubview)
         stepsButton.isBordered = false
         stepsButton.alignment = .left
         stepsButton.target = self
@@ -351,14 +388,30 @@ final class ProjectNoteLineRow: AgentPaneRowView {
         stepsButton.setAccessibilityValue(open ? "expanded" : "collapsed")
     }
 
+    /// What a thread wrote; nil: another line.
+    private var message: String? { line?.kind == .wrote ? line?.threads.first?.words : nil }
+
+    @objc private func wordsPressed() {
+        unfolding(words) {
+            isUnfolded.toggle()
+            apply()
+            onHeightChange?()
+        }
+    }
+
     private func apply() {
         parts.forEach { $0.removeFromSuperview() }
         isHidden = line == nil
+        if message == nil { isUnfolded = false }
+        words.stringValue = isUnfolded ? message ?? "" : ""
+        words.font = font
+        words.isHidden = !isUnfolded
+        wordsButton.setAccessibilityValue(isUnfolded ? "expanded" : "collapsed")
         links = []
         parts = (line?.quietPieces ?? []).map { piece in
             switch piece {
             case .text(let words):
-                let field = NSTextField(labelWithString: words)
+                let field = NSTextField(labelWithString: isUnfolded ? ":" : words)
                 field.font = font
                 field.textColor = AereTheme.Swatch.inkSecondary.nsColor
                 field.lineBreakMode = .byTruncatingTail
@@ -371,7 +424,7 @@ final class ProjectNoteLineRow: AgentPaneRowView {
                 return link
             }
         }
-        parts.forEach(addSubview)
+        parts.forEach { addSubview($0, positioned: .below, relativeTo: wordsButton) }
         let isMessage = if case .user = entry.kind { true } else { false }
         ScribbleLabels.identify(self, isMessage ? "aere.agentPane.message.\(entry.id)" : "aere.note.\(entry.id)",
                                 label: line?.threads.isEmpty == false ? (line?.isOutgoing == true ? "To the threads" : "From the threads") : "Note")
@@ -380,7 +433,15 @@ final class ProjectNoteLineRow: AgentPaneRowView {
         needsDisplay = true
     }
 
-    override func height(forWidth width: CGFloat) -> CGFloat { line == nil ? 0 : Self.lineHeight }
+    override func height(forWidth width: CGFloat) -> CGFloat {
+        guard line != nil else { return 0 }
+        return Self.lineHeight + (isUnfolded ? Self.textHeight(words, width: max(0, width - Self.textX)) + 6 : 0)
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        if !wordsButton.isHidden { addCursorRect(wordsButton.frame, cursor: .pointingHand) }
+    }
 
     override func layout() {
         super.layout()
@@ -411,6 +472,12 @@ final class ProjectNoteLineRow: AgentPaneRowView {
             left -= width
         }
         if !stepsButton.isHidden { stepsButton.frame = NSRect(x: x + 5, y: 3, width: stepsWidth, height: 18) }
+        guard let message, let said = parts.last else { return wordsButton.isHidden = true }
+        let isCut = over > 0 || AgentAttentionCaption.singleLine(message, limit: 200) != message
+        wordsButton.isHidden = !isCut && !isUnfolded
+        wordsButton.frame = isUnfolded ? NSRect(x: said.frame.minX, y: 0, width: max(18, left), height: Self.lineHeight) : said.frame
+        words.frame = NSRect(x: Self.textX, y: Self.lineHeight, width: max(0, bounds.width - Self.textX), height: max(0, bounds.height - Self.lineHeight - 6))
+        window?.invalidateCursorRects(for: self)
     }
 
     override func draw(_ dirtyRect: NSRect) {

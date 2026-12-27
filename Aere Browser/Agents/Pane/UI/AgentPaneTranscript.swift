@@ -1595,10 +1595,9 @@ final class AgentPaneTranscriptView: NSScrollView {
         // opened tool step above had scrolled the bottom out of view.
         let sentNow = changed.contains { index in
             guard index >= rows.count, index < entries.count, case .user = entries[index].kind else { return false }
-            // (Nobody sent Aere's note, and another agent's message isn't shown: they don't move the view.)
+            // (Nobody sent Aere's note or another agent's message: they don't move the view.)
             // (Review) Nor does a forward: the person didn't send it from here.
-            return entries[index].from != AgentPaneChat.aereNoteSource && entries[index].from != AgentPaneChat.forwardedSource
-                && !hides(entries[index])
+            return !isNote(entries[index]) && entries[index].from != AgentPaneChat.forwardedSource && !hides(entries[index])
         }
         // (Review) "Started by …" only for the chat's real first message: none once earlier ones were trimmed away.
         let firstMessage = entries.firstIndex { if case .user = $0.kind { true } else { false } }.flatMap { first in
@@ -1615,7 +1614,7 @@ final class AgentPaneTranscriptView: NSScrollView {
         let width = rowWidth
         for index in changed.sorted() where index < entries.count {
             let entry = entries[index]
-            if index >= rows.count || ProjectNoteLine.isNote(entry) { notesChanged = true }
+            if index >= rows.count || isNote(entry) { notesChanged = true }
             if case .activity = entry.kind { stepsChanged = true }
             if index < rows.count, sameRow(rows[index].entry, entry) {
                 rows[index].update(entry)
@@ -1653,7 +1652,7 @@ final class AgentPaneTranscriptView: NSScrollView {
     /// Gives each note row its line (or none, when a line above has it), and the threads of the entries from `known` on.
     private func layOutNotes(_ entries: [AgentPaneEntry], width: CGFloat, from known: Int) -> [([ProjectNoteLine.Thread], ProjectNoteLineRow)] {
         guard rows.contains(where: { $0 is ProjectNoteLineRow }) else { return [] }
-        let lines = ProjectNoteLine.lines(entries)
+        let lines = ProjectNoteLine.lines(entries) { [project = linkContext?.projectID] in project.map(AgentPaneThreadRefs.threads) ?? [:] }
         var arrived: [([ProjectNoteLine.Thread], ProjectNoteLineRow)] = []
         for (index, row) in rows.enumerated() {
             guard let row = row as? ProjectNoteLineRow else { continue }
@@ -1729,7 +1728,7 @@ final class AgentPaneTranscriptView: NSScrollView {
     }
 
     private func sameRow(_ a: AgentPaneEntry, _ b: AgentPaneEntry) -> Bool {
-        Self.sameKind(a.kind, b.kind) && ProjectNoteLine.isNote(a) == ProjectNoteLine.isNote(b) && hides(a) == hides(b)
+        Self.sameKind(a.kind, b.kind) && isNote(a) == isNote(b) && hides(a) == hides(b)
             && AgentPickUpRow.isPickUp(a) == AgentPickUpRow.isPickUp(b)
     }
 
@@ -1737,8 +1736,9 @@ final class AgentPaneTranscriptView: NSScrollView {
     var agentName: String?
 
     /// (2026-12-17, review) Whether messages between agents are left out: in threads and plain chats, not in the
-    /// coordinator's chat (a thread's question there stays a labelled bubble). Set before `reload` / `apply`.
+    /// coordinator's chat (a thread's question there is a note's line). Set before `reload` / `apply`.
     var hidesRelays = true
+    private func isNote(_ entry: AgentPaneEntry) -> Bool { ProjectNoteLine.isNote(entry, inCoordinator: !hidesRelays) }
     /// (Codex's questions) What a question card says already is left out everywhere.
     private func hides(_ entry: AgentPaneEntry) -> Bool {
         AgentPaneChat.isShownByCard(entry) || hidesRelays && AgentPaneChat.isHiddenRelay(entry)
@@ -1760,11 +1760,11 @@ final class AgentPaneTranscriptView: NSScrollView {
     private func makeRow(_ entry: AgentPaneEntry) -> AgentPaneRowView {
         let row: AgentPaneRowView
         switch entry.kind {
-        case _ where ProjectNoteLine.isNote(entry):
+        case _ where AgentPickUpRow.isPickUp(entry): row = AgentPickUpRow(entry: entry)
+        case _ where isNote(entry):
             let note = ProjectNoteLineRow(entry: entry)
             note.onOpen = { [weak self] card in self?.onCardAction?(card, "open") }
             row = note
-        case _ where AgentPickUpRow.isPickUp(entry): row = AgentPickUpRow(entry: entry)
         case _ where hides(entry): row = AgentPaneRelayRow(entry: entry)
         case .user: row = AgentPaneUserRow(entry: entry)
         case .agent: row = AgentPaneAgentRow(entry: entry, linkContext: linkContext, mediaDesk: mediaDesk, style: style)

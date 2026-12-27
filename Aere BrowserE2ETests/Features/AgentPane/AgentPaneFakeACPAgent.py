@@ -48,6 +48,8 @@
 #   askuser (ACP) an AskUserQuestion-style form elicitation; userinput (codex) request_user_input; each reports the answer
 #   laterask (codex) request_user_input_async: two questions in an agentMessage item, then up to 10 s for a turn/steer,
 #           reported as "steered: <text>"; "laterask idle" ends the turn at once
+#   noend   (codex) commands that end without saying so, one that runs and one that waits for the person ("noend oldcodex": it can't
+#           list what runs); reports how often it was asked what runs
 #   inkwell (Inkwell) usage: ACP usage_update + the answer's usage and _meta.quota (+ quota/status_update with --usage);
 #           codex thread/tokenUsage/updated + account/rateLimits/updated
 #
@@ -277,6 +279,17 @@ def reader():
             params = msg.get("params") or {}
             send({"id": msg["id"], "result": {"turnId": params.get("expectedTurnId")}})
             steered.put(params.get("input") or [])
+            continue
+        if msg.get("method") == "thread/backgroundTerminals/list":
+            # Asked during a turn too. (Two pages: the second one has "c".)
+            state["lists"] = state.get("lists", 0) + 1
+            asked = msg.get("params") or {}
+            running, page = ["k"] if asked.get("threadId") == "helper" else state.get("running"), 1 if asked.get("cursor") else 0
+            if running is None:
+                send({"id": msg["id"], "error": {"code": -32600, "message": "thread/backgroundTerminals/list requires experimentalApi capability"}})
+                continue
+            data = [{"itemId": i, "processId": "1", "command": i, "cwd": "/tmp"} for i in running[page:page + 1]]
+            send({"id": msg["id"], "result": {"data": data, "nextCursor": None if page or not data else "1"}})
             continue
         incoming.put(msg)
     incoming.put(None)
@@ -962,6 +975,37 @@ def cx_prompt(msg):
             cx_notify("item/started", {"threadId": thread, "turnId": turn_id, "item": item, "startedAtMs": 3})
             cx_notify("item/completed", {"threadId": thread, "turnId": turn_id, "item": item, "completedAtMs": 4})
             delta("steered: " + " ".join(i.get("text", "") for i in content))
+    elif "noend" in text:
+        # As codex-cli 0.179 does now and then: commands that are over, and no `item/completed`. "a" had a process of its own and
+        # "b" had none to name; "c" still runs; "d" waits for the person. A
+        # helper agent's "k" runs on in a thread of its own, whose turn ends. "oldcodex": it can't list what runs.
+        def command(name, process=None, status="inProgress"):
+            return {"type": "commandExecution", "id": name, "command": "/bin/zsh -lc 'run %s'" % name, "cwd": "/tmp", "processId": process,
+                    "status": status, "aggregatedOutput": None}
+
+        def started(item):
+            cx_notify("item/started", {"threadId": thread, "turnId": turn_id, "item": item, "startedAtMs": 1})
+
+        state["running"] = None if "oldcodex" in text else ["x", "c"]
+        state["lists"] = 0
+        started(command("a", "1"))
+        started(command("b"))
+        cx_notify("thread/tokenUsage/updated", {"threadId": thread, "turnId": turn_id, "tokenUsage": {}})
+        started(command("c", "3"))
+        started(command("d"))
+        if state["running"] is not None:
+            cx_notify("item/started", {"threadId": "helper", "turnId": "h1", "item": command("k", "9"), "startedAtMs": 1})
+            cx_notify("turn/completed", {"threadId": "helper", "turn": {"id": "h1", "status": "completed", "items": []}})
+        delta("on it")
+        # Says when Aere had time to ask several times.
+        threading.Timer(0.5, delta, [" waited"]).start()
+        # The model goes on beside the question.
+        threading.Timer(0.1, cx_notify, ["thread/tokenUsage/updated", {"threadId": thread, "turnId": turn_id, "tokenUsage": {}}]).start()
+        ask("item/commandExecution/requestApproval", {"threadId": thread, "turnId": turn_id, "itemId": "d", "command": "run d", "startedAtMs": 1})
+        state["running"] = None if state["running"] is None else []
+        cx_notify("item/completed", {"threadId": thread, "turnId": turn_id, "item": dict(command("c", "3", "failed"), exitCode=1), "completedAtMs": 2})
+        cx_notify("item/completed", {"threadId": thread, "turnId": turn_id, "item": command("d", None, "declined"), "completedAtMs": 2})
+        delta(" lists: %d" % state["lists"])
     elif "slowcompact" in text:
         # The next /compact runs until it is interrupted (Stop before its id came).
         state["slow_compact"] = True
