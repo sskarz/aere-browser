@@ -63,6 +63,12 @@ public final class AgentOwnClaudeCode {
         return program
     }
 
+    /// Whether `program`, as it is now, was tried already (`look`), however that went.
+    public func isKnown(_ program: String) -> Bool {
+        guard let file = file(program)?.id else { return true }
+        return tried?.file == file || passedOver?.file == file
+    }
+
     /// Tries `program` (the person's `claude`) when it isn't known yet. What it lists when chats use it from now on, else nil.
     /// `version`: what its `--version` prints. `launch`: the adapter, set to run it, in the folder it is given.
     public func look(at program: String?, version: @escaping @MainActor (String) async -> String?,

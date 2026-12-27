@@ -578,9 +578,11 @@ final class AgentPaneChat {
     var onForked: ((String) -> Void)?
     /// (Inkwell) What the agent last reported about its usage (context, cost, tokens, plan limits); empty until it does.
     private(set) var usage = AgentChatUsage()
-    /// (2026-12-19) How an update of its agent started from this chat's usage menu went ("…Start a new Antigravity chat"):
-    /// said in that menu instead of offering the update again, since this chat keeps the agent it started with.
-    var agentUpdateNote: String?
+    /// (2026-12-19) How an update of its agent started from this chat went ("Antigravity is up to date."): said in the menu it was
+    /// started from instead of offering it again.
+    var agentUpdateNote: String? { didSet { agentUpdateNotedAt = Date() } }
+    /// It says how it went for a while; then the menu offers an update again.
+    private(set) var agentUpdateNotedAt = Date.distantPast
     /// (Inkwell review) What the chat knew before its agent woke from rest, shown until the new process reports each part
     /// afresh (its first reports are partial: an account, a plan).
     private var usageBeforeWake = AgentChatUsage()
@@ -1985,6 +1987,8 @@ final class AgentPaneChat {
 
     /// (PR 4) A project's coordinator before its first message (the box on the project's page).
     var isNewCoordinatorBox: Bool { isCoordinator && !hasBeenTalkedIn && !isBusy }
+    /// Either box that nobody wrote in yet.
+    var isNewBox: Bool { isNewChat || isNewCoordinatorBox }
 
     /// (PR 4) The session's folder as last sent to the agent.
     var sessionWorkingFolder: String? { sessionCwd }
@@ -2659,6 +2663,7 @@ final class AgentPaneChat {
             let info = try await sayingWhenAsked { try await client.start() }
             guard phase == .starting else { return }
             agentInfo = info
+            startedFrom = launcher.programStamp(for: choice.kind)
             AgentChatRemoval.noteAgent(choice.kind, deletesSessions: info.canDeleteSessions)
             let server = try launcher.mcpServer(for: handle.id, of: client)
             var options = AgentChatSessionOptions(mcpServer: server, projectFolder: nil, model: model)
@@ -4191,9 +4196,11 @@ final class AgentPaneChat {
             return
         }
         // (Project models) Resting: shown now, and set when it wakes. (A pick here used to do nothing.)
-        if phase == .resting, let option = shownOptions.first(where: { $0.id == id }), option.currentValue != value,
+        // So is one made while its agent comes back (the first thing one does after an update: pick the new model).
+        if phase == .resting || isWakingUp, let option = shownOptions.first(where: { $0.id == id }), option.currentValue != value,
            AgentPaneOptionsMemory.isValid(value, for: option) {
             pendingPicks[id] = value
+            if isWakingUp { pickedWhileWaking[id] = value }
             keep(option)
             keepPick(option)
             onChange?(.options)
@@ -5253,6 +5260,7 @@ final class AgentPaneChat {
         cancelRest()
         // Closing the program would end what it runs in the background, so that gets much longer (not forever).
         if agentInTurn { return watchAgentTurn() }
+        takeNewVersionSoon()
         guard canRest, onlyLocalQuestionsWait, Self.restAfter > 0 else { return }
         let wait = backgroundTasks == 0 && !isWorkingInBackground ? Self.restAfter : max(Self.restAfter, Self.restWithBackgroundAfter)
         restTimer = Timer.scheduledTimer(withTimeInterval: wait, repeats: false) { [weak self] _ in
@@ -5263,6 +5271,8 @@ final class AgentPaneChat {
     private func cancelRest() {
         restTimer?.invalidate()
         restTimer = nil
+        newVersionTask?.cancel()
+        newVersionTask = nil
         agentTurnWatch?.cancel()
         agentTurnWatch = nil
     }
@@ -5279,6 +5289,11 @@ final class AgentPaneChat {
             endBackgroundHold()
             tellAboutBackground(backgroundTasks > 0 ? .stopped : .none)
         }
+        closeForRest(client)
+        return true
+    }
+
+    private func closeForRest(_ client: any AgentChatClient) {
         backgroundTasks = 0
         agentInTurn = false
         restCount += 1
@@ -5300,7 +5315,79 @@ final class AgentPaneChat {
             AgentSessionManager.shared.sessions[id]?.setIdle(true)
         }
         setPhase(.resting)
+    }
+
+    /// `wake` runs, and what was picked meanwhile: the agent gets it with the chat's other settings.
+    private var isWakingUp = false
+    private var pickedWhileWaking: [String: String] = [:]
+
+    // MARK: A new version of its agent (2026-12-27, `AgentNewVersions`)
+
+    /// What its agent's program was started from.
+    private var startedFrom: AgentProgramStamp?
+    private var newVersionTask: Task<Void, Never>?
+    /// How long it is idle first: a message, a comment or the coordinator may come right after a turn.
+    static var newVersionWait: Duration = .seconds(2)
+    /// It moves to the new version just now, which nobody has to notice: it shows as ready, and takes messages as it does while it works.
+    var isTakingNewVersion: Bool { movesToNewVersion && !hasMessageWaiting && (phase == .resting || phase == .starting) }
+    private var movesToNewVersion = false
+    /// Not when starting it asks the person something.
+    private var comesBackByItself = true
+    /// (Tests) How often it did.
+    private(set) var newVersionCount = 0
+
+    /// Its agent was updated since the program it runs was started.
+    var runsOlderVersion: Bool {
+        guard client != nil, let startedFrom, let now = AgentPaneServices.launcher?.programStamp(for: choice.kind) else { return false }
+        return now != startedFrom
+    }
+
+    /// (A new chat's box starts again when it isn't known to be on it.)
+    var runsNewestVersion: Bool { startedFrom != nil && startedFrom == AgentPaneServices.launcher?.programStamp(for: choice.kind) }
+
+    /// Goes on with the new version of its agent once nothing goes on in the chat. Asked again whenever it becomes idle, so what
+    /// is at work now (a turn, a question, a command in the background) ends first.
+    func takeNewVersionSoon(after wait: Duration? = nil) {
+        newVersionTask?.cancel()
+        newVersionTask = nil
+        guard phase == .ready, canRest, onlyLocalQuestionsWait, !worksInBackground, !hasMessageWaiting, runsOlderVersion else { return }
+        let kind = choice.kind, profile = profileID
+        newVersionTask = Task { [weak self] in
+            var wait = wait ?? Self.newVersionWait
+            repeat {
+                try? await Task.sleep(for: wait)
+                wait = Self.newVersionWait
+                guard !Task.isCancelled, await AgentNewVersions.problem(kind) == nil else { return }
+                let asks = await AgentNewVersions.asksThePerson(kind, profileID: profile)
+                guard !Task.isCancelled else { return }
+                self?.comesBackByItself = !asks
+            } while self?.takeNewVersion() == false
+        }
+    }
+
+    /// The old program closes, as when the chat rests. On screen the new one starts at once; elsewhere the next message starts it.
+    /// False when something short is in the way.
+    private func takeNewVersion() -> Bool {
+        guard phase == .ready, runsOlderVersion else { return true }
+        guard changingOption == nil, !isNaming, forkedTo == nil, !isSetAside, !holdsMessages else { return false }
+        let comesBack = comesBackByItself && isOnScreen()
+        movesToNewVersion = comesBack
+        guard rest() else {
+            movesToNewVersion = false
+            return true
+        }
+        newVersionCount += 1
+        if comesBack { wake() }
         return true
+    }
+
+    /// Nobody asked for this start, and it failed: the chat rests, and the next message tries again (and says why, if it still can't).
+    private func restAfterFailedMove() {
+        if choice.kind == .claude { AgentPaneLauncher.shared.forgetOwnClaudeCode() }
+        setStartingNote(nil)
+        if let client { closeForRest(client) } else { setPhase(.resting) }
+        movesToNewVersion = false
+        onChange?(.phase)
     }
 
     /// Brings a resting chat back: starts the agent again and reopens its session from the agent's own history (the
@@ -5323,12 +5410,21 @@ final class AgentPaneChat {
         wakeCount += 1
         let settings = shownOptions.map { (id: $0.id, value: $0.currentValue) }  // with what was picked while it rested
         let modeID = permissionOption?.id
+        isWakingUp = true
+        pickedWhileWaking = [:]
+        // The agent lists its own defaults first: nobody sees them, and they aren't the chat's when it can't start.
+        if movesToNewVersion { for (id, value) in settings { pendingPicks[id] = value } }
         setStartingNote("picking up where it left off…")
         setPhase(.starting)
         Task { [weak self] in
             // (Nightly review) Closed before this ran (the window or the Agents switch, same run-loop turn): never start
             // an agent for a chat that's gone; nothing would ever stop it.
-            guard let self, self.phase == .starting else { return }
+            guard let self else { return }
+            defer { (self.isWakingUp, self.movesToNewVersion) = (false, false) }
+            guard self.phase == .starting else { return }
+            // One program at a time has a session: Codex refuses a second while the first still closes.
+            await self.restClosing?.value
+            guard self.phase == .starting else { return }
             do {
                 guard AereSettings.shared.agentsEnabled else {
                     throw AgentChatError.launchFailed("Agents are switched off. Turn them on in Settings ▸ Agents.")
@@ -5349,6 +5445,7 @@ final class AgentPaneChat {
                 let info = try await self.sayingWhenAsked { try await client.start() }
                 guard self.phase == .starting else { return }
                 self.agentInfo = info
+                self.startedFrom = launcher.programStamp(for: self.choice.kind)
                 let server = try launcher.mcpServer(for: sessionID, of: client)
                 var options = AgentChatSessionOptions(mcpServer: server, projectFolder: nil, model: self.model)
                 options.additionalDirectories = self.workplace.realFolders
@@ -5369,11 +5466,13 @@ final class AgentPaneChat {
                 // Its modes can come in a later list than the rest: the chat's own is set then, before any message goes.
                 if AgentPanePermissionDefault.option(in: self.configOptions) == nil, let mode = settings.first(where: { $0.id == modeID }) {
                     self.appliedMode = false
-                    self.owedMode = mode.value
-                    self.pendingPicks[mode.id] = mode.value
+                    let value = self.pickedWhileWaking.removeValue(forKey: mode.id) ?? mode.value
+                    self.owedMode = value
+                    self.pendingPicks[mode.id] = value
                 }
-                for (id, saved) in settings {
-                    let value = ours.flatMap { $0.id == id ? $0.value : nil } ?? saved
+                var left = settings[...]
+                while let (id, saved) = left.popFirst() ?? self.pickedWhileWaking.first.map({ (id: $0.key, value: $0.value) }) {
+                    let value = self.pickedWhileWaking.removeValue(forKey: id) ?? ours.flatMap { $0.id == id ? $0.value : nil } ?? saved
                     guard let now = self.configOptions.first(where: { $0.id == id }), now.currentValue != value,
                           now.isBoolean || now.choices.contains(where: { $0.value == value }) else { continue }
                     if now.id == AgentPanePermissionDefault.option(in: self.configOptions)?.id { self.owedMode = value }
@@ -5391,6 +5490,7 @@ final class AgentPaneChat {
             } catch {
                 guard self.phase == .starting else { return }
                 self.isWaking = false
+                if self.movesToNewVersion, !self.hasMessageWaiting { return self.restAfterFailedMove() }
                 var why = Self.reopenReason(error, agent: self.choice.displayName)
                 if let exit = self.exitedWhileStarting,
                    error as? AgentChatError == .closed || error as? AgentChatError == .launchFailed(exit) {

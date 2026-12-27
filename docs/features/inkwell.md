@@ -43,7 +43,8 @@ chat keeps showing what it knew (`AgentChatUsage.filled(from:)`) until the new p
   From 1.5.31 its own `/usage` command gives the plan limits (Gemini and Claude/GPT groups, weekly and 5-hour). Aere runs
   it in one hidden side session per chat (PRs 203, 205). For an older agy, which has no `/usage` (Aere's own copy was
   pinned at 1.5.29 until 2026-12-19), the menu says the version is too old and offers "Update Antigravity". That runs
-  agy's own `agy update`, or re-downloads Aere's pinned copy (now 1.5.32).
+  agy's own `agy update`, or re-downloads Aere's pinned copy (now 1.5.32). The open chats go on with it by themselves
+  (`agent-chats-and-folders.md`, "A new version of its agent"); the updater's "please restart agy" isn't shown.
 - A turn without the model (Claude Code's `/context`) answers with all zeros: the last real reply stays in Details.
 - A chat reopened from an earlier one has no context count until its next message; the ring says "Usage" until then.
 - Codex and OpenCode aren't on the Mac mini: theirs is covered by the fake agent and their published protocols only.

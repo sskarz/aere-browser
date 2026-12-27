@@ -32,12 +32,15 @@ nonisolated enum AgentUpdater {
         case notFound(String)
         case alreadyUpdating(String)
         case stopped(name: String, why: String)
+        /// The updater did its part, but what it installed doesn't start.
+        case doesNotStart(name: String, why: String)
 
         var errorDescription: String? {
             switch self {
             case .notFound(let name): "Aere couldn't find \(name) on this Mac."
             case .alreadyUpdating(let name): "\(name) is already updating."
             case .stopped(let name, let why): "\(name)'s updater stopped: \(why)"
+            case .doesNotStart(_, let why): "The new version doesn't start: \(why). Open chats stay on the one before."
             }
         }
     }
@@ -48,6 +51,15 @@ nonisolated enum AgentUpdater {
         let frame = CharacterSet(charactersIn: "\u{2500}"..."\u{257F}").union(.whitespaces)
         let lines = output.split(whereSeparator: \.isNewline).map { AgentDetector.sanitized($0).trimmingCharacters(in: frame) }
         return lines.last { !$0.isEmpty }.map { String($0.prefix(200)) }
+    }
+
+    /// What people read after the agent's own updater ended well. Its own words are for a terminal ("Please restart agy"), so they show
+    /// only when it changed nothing and doesn't say that nothing was to be done: then it says what is ("Installed with Homebrew: run …").
+    static func outcome(_ output: String, name: String, hasChanged: Bool) -> String {
+        let done = "\(name) is up to date."
+        guard !hasChanged, let line = lastLine(output),
+              line.range(of: #"up[ -]to[ -]date|success|already|^done\b"#, options: [.regularExpression, .caseInsensitive]) == nil else { return done }
+        return line
     }
 
     /// What a fresh copy of Aere's own says.
@@ -90,6 +102,7 @@ nonisolated enum AgentUpdater {
             return reinstalledLine(kind, name: name)
         }
         progress("Updating \(name)…")
+        let before = AgentProgramStamp([program.executable.path])
         let result = await AgentDetector.run(program.executable.path, program.prefix + ownCommand(kind), environment: program.environment,
                                              timeout: 300, keepsTail: true, includeErrors: true)
         guard result.status == 0 else {
@@ -97,12 +110,13 @@ nonisolated enum AgentUpdater {
                 : result.launchError.map { "it couldn't start (\($0))." } ?? lastLine(result.output) ?? "it didn't say why."
             throw Failure.stopped(name: name, why: why)
         }
-        return lastLine(result.output) ?? "\(name) is up to date."
+        return outcome(result.output, name: name, hasChanged: AgentProgramStamp([program.executable.path]) != before)
     }
 }
 
 /// The app's side of an update: one at a time per agent, whichever screen started it (Settings' row menu, the usage
-/// meter's "Update Antigravity"), and the agents looked for again afterwards so the next chat starts the new version.
+/// meter's "Update Antigravity"), and the agents looked for again afterwards so the next chat starts the new version, and
+/// the open ones go on with it (`AgentNewVersions`).
 @MainActor
 enum AgentUpdates {
     /// Agents being updated now.
@@ -151,6 +165,7 @@ enum AgentUpdates {
             AgentPaneLauncher.shared.forgetOwnClaudeCode()
             await AgentPaneLauncher.shared.ownClaudeCode()
         }
+        try await AgentNewVersions.arrived(kind, name: name)
         return line
     }
 }

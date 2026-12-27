@@ -324,9 +324,7 @@ final class AgentPaneLauncher: AgentPaneLaunching {
     func ownClaudeCode() async -> String? {
         guard Self.movesClaudeCode else { return nil }
         let found = await cachedDetection(), environment = Self.agentEnvironment(login: loginEnvironment, loginPath: found.loginPath)
-        // Their own adapter, or another Claude Code they chose for it, stays as it is.
-        guard found.program(AgentAdapterInstaller.claudeProgram)?.path == nil, environment[AgentOwnClaudeCode.variable] == nil,
-              let program = found.program("claude")?.path else { return nil }
+        guard let program = ownClaudeProgram(found, environment) else { return nil }
         let options = await ownClaude.look(at: program) { program in
             await AgentDetector.run(program, ["--version"], environment: environment, timeout: 10).output
         } launch: { [weak self] program, folder in
@@ -341,6 +339,22 @@ final class AgentPaneLauncher: AgentPaneLaunching {
         return ownClaude.used(program)
     }
 
+    /// Their own adapter, or another Claude Code they chose for it, stays as it is.
+    private func ownClaudeProgram(_ found: AgentDetection, _ environment: [String: String]) -> String? {
+        guard Self.movesClaudeCode, found.program(AgentAdapterInstaller.claudeProgram)?.path == nil,
+              environment[AgentOwnClaudeCode.variable] == nil else { return nil }
+        return found.program("claude")?.path
+    }
+
+    func programStamp(for kind: AgentPaneAgentKind) -> AgentProgramStamp? {
+        guard AgentPaneServices.testLaunchOverride == nil, let detection, let plan = programPlan(for: kind, detection) else { return nil }
+        var programs = [plan.executable.path]
+        // One that nobody has tried yet counts too: a chat sees that there is something new, and `AgentNewVersions` has it tried.
+        if kind == .claude, let own = ownClaudeProgram(detection, Self.agentEnvironment(login: loginEnvironment, loginPath: detection.loginPath)),
+           ownClaude.used(own) != nil || !ownClaude.isKnown(own) { programs.append(own) }
+        return AgentProgramStamp(programs)
+    }
+
     /// A chat with it didn't start, or it was updated.
     func forgetOwnClaudeCode() { if Self.movesClaudeCode { ownClaude.forget() } }
 
@@ -352,7 +366,7 @@ final class AgentPaneLauncher: AgentPaneLaunching {
     }
 
     /// The copy Aere installed for Claude Code's chats decides which models they can pick, so it follows the version Aere has checked. The
-    /// person's own Claude Code and their own adapter are never touched. A chat that runs keeps its copy, the next one gets the new.
+    /// person's own Claude Code and their own adapter are never touched. A chat that runs moves to it when it is idle (`AgentNewVersions`).
     private func keepClaudeCodeCurrent(_ found: AgentDetection) {
         guard Self.movesClaudeCode, Date() > nextClaudeLook else { return }
         nextClaudeLook = Date(timeIntervalSinceNow: 3600)

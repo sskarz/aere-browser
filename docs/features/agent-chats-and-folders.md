@@ -145,6 +145,19 @@ names in code; plain-language settings; anything missing is set up for the perso
   and reopens the session with ACP `session/load` / codex `thread/resume`; the replayed transcript is dropped (the chat
   shows it already) and the chat's own picks (model, mode…) are set again. Events of a closed client are never
   handled (a client generation number).
+- **A new version of its agent** (2026-12-27, `AgentNewVersions`, `AgentPaneChat.takeNewVersionSoon`): the agents say "please restart",
+  and nobody can do that in Aere. Each open chat goes on with the new version by itself, by resting and waking.
+  - Who updated it doesn't matter: Update here or on an iPhone, the agent itself, or Terminal. A chat keeps which files its agent was
+    started from (`AgentProgramStamp`: the real path, inode, size and date) and compares them right after an update from Aere, and
+    whenever it becomes idle.
+  - **When nothing goes on in it.** A turn, a question, a permission, a command in the background and queued messages end first. The chat on
+    screen then starts at once, and shows as ready meanwhile. Any other rests, and its next message starts it. A new chat that
+    nobody wrote in starts again as it was set.
+  - **A version that doesn't start** is found out before any chat closes: it is started once by itself. The chats keep the program they
+    run, and Update says why. When only this chat can't be reopened, it rests, and says so only when it is written to.
+  - Model, mode and what is typed stay. A pick or a message made meanwhile goes to the new program.
+  - An OpenCode chat whose start makes macOS ask about a saved key never starts by itself: it rests until it is written to.
+  - A chat that can't be reopened stays on the version it has ("New chats use it.").
 - *(2026-12-16: gone with the chat strip.)* Memory per chat was shown in the chip's tooltip ("Uses about 180 MB").
 
 ## Known limits of removing copies

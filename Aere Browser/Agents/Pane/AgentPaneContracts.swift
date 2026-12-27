@@ -98,6 +98,8 @@ protocol AgentPaneLaunching: AnyObject {
     func hasNewAgentPrograms(_ kinds: [AgentPaneAgentKind]) async -> Bool
     /// The person has a program of their own for `kind`, which "Update" updates. A default says no.
     func hasOwnProgram(_ kind: AgentPaneAgentKind) -> Bool
+    /// The files a chat with `kind` would be started from now. Nil when that isn't known; a default never knows.
+    func programStamp(for kind: AgentPaneAgentKind) -> AgentProgramStamp?
 }
 
 extension AgentPaneLaunching {
@@ -116,6 +118,7 @@ extension AgentPaneLaunching {
     func forgetDetection() {}
     func hasNewAgentPrograms(_ kinds: [AgentPaneAgentKind]) async -> Bool { false }
     func hasOwnProgram(_ kind: AgentPaneAgentKind) -> Bool { false }
+    func programStamp(for kind: AgentPaneAgentKind) -> AgentProgramStamp? { nil }
 
     func signInRoute(_ kind: AgentPaneAgentKind) async -> AgentSignInRoute? { AgentPaneServices.testSignInRoute?(kind) }
 
@@ -161,6 +164,7 @@ enum AgentPaneServices {
         testChoicesOverride = nil
         testSetUpOverride = nil
         testSignInRoute = nil
+        AgentNewVersions.resetForTests()
         AereAgentRoster.lastSeen = nil
         // (Session history) No test reopens another test's chat.
         AgentPaneLastChat.clear()
