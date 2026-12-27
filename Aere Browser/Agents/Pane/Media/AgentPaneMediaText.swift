@@ -203,8 +203,8 @@ nonisolated enum AgentPaneMediaText {
         return (found.item, link.end)
     }
 
-    /// The address in the brackets at `at`, without its title, and the place after them.
-    private static func address(_ all: [Character], at: Int) -> (address: String, end: Int)? {
+    /// The address in the brackets at `at`, without its title, and the place after them. They must close before `stop`.
+    static func address(_ all: [Character], at: Int, before stop: Int = .max) -> (address: String, end: Int)? {
         guard at < all.count, all[at] == "(" else { return nil }
         let end: Int
         var text: String
@@ -213,7 +213,7 @@ nonisolated enum AgentPaneMediaText {
             end = bracket
             text = String(all[(open + 1)..<close])
         } else {
-            guard let close = closing(all, from: at, "(", ")") else { return nil }
+            guard let close = closing(all, from: at, "(", ")", before: stop) else { return nil }
             end = close
             text = String(all[(at + 1)..<close]).trimmingCharacters(in: .whitespaces)
             for quote in ["\"", "'"] where text.hasSuffix(quote) {
@@ -228,10 +228,10 @@ nonisolated enum AgentPaneMediaText {
     }
 
     /// The bracket that closes the one at `from`.
-    private static func closing(_ all: [Character], from: Int, _ open: Character, _ close: Character) -> Int? {
+    private static func closing(_ all: [Character], from: Int, _ open: Character, _ close: Character, before stop: Int = .max) -> Int? {
         var depth = 0
         var i = from
-        while i < all.count {
+        while i < min(stop, all.count) {
             if all[i] == "\\" { i += 2; continue }
             if all[i] == open { depth += 1 }
             if all[i] == close { depth -= 1; if depth == 0 { return i } }

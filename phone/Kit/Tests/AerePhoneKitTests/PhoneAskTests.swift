@@ -231,6 +231,25 @@ final class PhoneAskTests: XCTestCase {
         XCTAssertEqual(PhoneText.activity(entry), "1 step")
     }
 
+    /// Bug class: every row of steps with a card below it read "Thinking" and turned until the turn ended.
+    func testOnlyTheNewestStepsTurn() {
+        func steps(_ id: Int, _ status: String) -> RemoteEntry {
+            var entry = RemoteEntry(id: id, kind: "activity")
+            entry.activity = RemoteActivity(tools: [RemoteTool(id: "\(id)", title: "Start a thread", kind: "other", status: status)], isRunning: true)
+            return entry
+        }
+        let card = RemoteEntry(id: 9, kind: "card", text: "Started t1")
+        let shown = PhoneText.shown([steps(1, "completed"), card, steps(2, "inProgress"), card, steps(3, "completed"), card, steps(4, "completed")])
+        XCTAssertEqual(shown.compactMap { $0.activity?.isRunning }, [false, true, false, true], "a step that still runs, and the newest")
+        XCTAssertEqual(PhoneText.activity(shown[0]), "1 step")
+        XCTAssertEqual(PhoneText.shown([steps(1, "completed"), card]).first?.activity?.isRunning, false)
+        XCTAssertEqual(PhoneText.shown([steps(1, "inProgress"), card, steps(2, "inProgress")], isOver: true).compactMap { $0.activity?.isRunning }, [false, false])
+        var state = RemoteChatState(title: "t", agent: "a", agentName: "A", status: "failed", line: "")
+        XCTAssertTrue(PhoneText.isOver(state))
+        state.status = "needsYou"
+        XCTAssertFalse(PhoneText.isOver(state))
+    }
+
     func testWhatTheChatSaysWhenThereIsNoQuestion() {
         func state(_ status: String, _ line: String, seconds: Double? = nil) -> RemoteChatState { RemoteChatState(title: "t", agent: "a", agentName: "A", status: status, line: line, turnSeconds: seconds) }
         XCTAssertEqual(PhoneText.waitsAtTheMac(state("needsYou", "Needs you \u{00B7} This folder's MCP servers")), "This folder's MCP servers")
@@ -283,6 +302,12 @@ final class PhoneAskTests: XCTestCase {
         onCard.isOnCard = true
         other.from = "the coordinator"
         XCTAssertEqual(PhoneText.shown([picked, onCard, other]), [other])
+        XCTAssertNil(PhoneText.thread(sending: other))
+        XCTAssertNil(PhoneText.thread(sending: hello))
+        for (from, label) in [("thread t42", "t42"), ("thread t", nil), ("thread pool fix", nil), ("thread t3 x", nil)] {
+            other.from = from
+            XCTAssertEqual(PhoneText.thread(sending: other), label, from)
+        }
     }
 
     func testCardsAPhoneKnowsAndOneItDoesnt() {

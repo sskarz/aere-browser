@@ -321,6 +321,18 @@ enum AgentPaneThreadRefs {
     }
 }
 
+// MARK: - Files
+
+@MainActor
+enum AgentPaneFileLinks {
+    /// The artifact of this Aere whose kept file `path` is.
+    static func artifact(_ path: String) -> (id: UUID, version: Int)? {
+        let root = ArtifactFiles.root(storage: AereArtifacts.storage).standardizedFileURL.path
+        guard path.hasPrefix(root + "/") else { return nil }
+        return AereInlineRefs.artifact(inPath: path)
+    }
+}
+
 // MARK: - Drawing them
 
 @MainActor
@@ -342,6 +354,8 @@ enum AgentPaneInlineLinks {
 
     /// Marks a run made from `[words](thread:t3)` (its value: "t3").
     static let threadRefKey = NSAttributedString.Key("aere.inline.threadRef")
+    /// Marks a run made from `[words](/a/path)` (its value: the path, `AereInlineRefs.filePath`).
+    static let fileRefKey = NSAttributedString.Key("aere.inline.fileRef")
     /// Marks inline `code` (never linked).
     static let codeKey = NSAttributedString.Key("aere.inline.code")
     /// Marks what this file drew (a test reads what it is).
@@ -382,11 +396,13 @@ enum AgentPaneInlineLinks {
         if string.contains("github.com/") || string.range(of: #"#\d"#, options: .regularExpression) != nil { return true }
         if string.range(of: #"(?i)\b(prs?|pull request)\b"#, options: .regularExpression) != nil { return true }
         if string.range(of: #"\bt\d"#, options: .regularExpression) != nil { return true }
-        var thread = false
-        text.enumerateAttribute(threadRefKey, in: NSRange(location: 0, length: text.length)) { value, _, stop in
-            if value != nil { thread = true; stop.pointee = true }
+        var found = false
+        for key in [threadRefKey, fileRefKey] where !found {
+            text.enumerateAttribute(key, in: NSRange(location: 0, length: text.length)) { value, _, stop in
+                if value != nil { found = true; stop.pointee = true }
+            }
         }
-        return thread
+        return found
     }
 
     /// What a drawn text shows, for telling whether drawing it again changed anything (attachments compare by
@@ -428,6 +444,14 @@ enum AgentPaneInlineLinks {
             let words = (text.string as NSString).substring(with: range)
             edits.append((range, threadLink(thread, words: words, base: text.attributes(at: range.location, effectiveRange: nil))))
         }
+        text.enumerateAttribute(fileRefKey, in: whole) { value, range, _ in
+            guard let path = value as? String, let url = AereInlineRefs.address(ofFile: path) else { return }
+            // (It keeps its words as they are styled.)
+            let artifact = AgentPaneFileLinks.artifact(path)
+            out.addAttributes([.link: url, .underlineStyle: NSUnderlineStyle.single.rawValue, .underlineColor: AereTheme.Swatch.inkFaint.nsColor,
+                               .toolTip: artifact.flatMap { AereArtifacts.artifact($0.id)?.title } ?? path,
+                               drawnKey: artifact == nil ? "file:\(path)" : "artifact:\(path)"], range: range)
+        }
         text.enumerateAttribute(.link, in: whole) { value, range, _ in
             guard let url = value as? URL, let pull = AereInlineRefs.pull(in: url), count < AereInlineRefs.maxPerBlock else { return }
             count += 1
@@ -440,7 +464,7 @@ enum AgentPaneInlineLinks {
 
         // Plain words: a bare PR address, "PR 157", "#157", "t3".
         text.enumerateAttributes(in: whole) { attributes, range, _ in
-            guard attributes[.link] == nil, attributes[threadRefKey] == nil, attributes[codeKey] == nil else { return }
+            guard attributes[.link] == nil, attributes[threadRefKey] == nil, attributes[fileRefKey] == nil, attributes[codeKey] == nil else { return }
             let piece = (text.string as NSString).substring(with: range)
             for match in AereInlineRefs.scan(piece, threads: !threads.isEmpty) where count < AereInlineRefs.maxPerBlock {
                 count += 1
@@ -469,7 +493,6 @@ enum AgentPaneInlineLinks {
                 }
             }
         }
-        guard !edits.isEmpty else { return text }
         for (range, replacement) in edits.sorted(by: { $0.0.location > $1.0.location }) {
             out.replaceCharacters(in: range, with: replacement)
         }

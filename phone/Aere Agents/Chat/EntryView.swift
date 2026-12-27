@@ -26,6 +26,8 @@ struct EntryView: View {
                 let shown = link.chats[chat]
                 PickUpLine(before: before, now: PhoneText.agentAfter(entry, in: shown?.entries ?? [], now: shown?.state.agentName),
                            told: PhoneText.pickUp(entry)?.rows() ?? [], earlier: shown?.state.earlier.map { .chat(mac: link.id, project: RemoteWire.noProject, $0) })
+            } else if let label = PhoneText.thread(sending: entry) {
+                FromThread(label: label, text: entry.text, link: link)
             } else if let from = entry.from {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("From \(from)").font(.small).soft()
@@ -46,6 +48,25 @@ struct EntryView: View {
         // A notice, and anything a newer Aere adds: its words.
         default: NoticeView(text: entry.text, isProblem: entry.isProblem ?? false)
         }
+    }
+}
+
+/// What a thread wrote to the coordinator. The Mac's line for it (`ProjectNoteLine`).
+private struct FromThread: View {
+    let label: String
+    let text: String
+    let link: PhoneLink
+    @State private var isOpen = false
+    @Environment(\.refs) private var refs
+
+    var body: some View {
+        let thread = refs.thread(label), all = PhoneText.visible(text), line = RemoteNames.oneLine(all)
+        Text(QuietLine.text([(thread.flatMap(link.thread)?.title ?? label, thread), (": \(isOpen ? all : line)", nil)]))
+            .font(.subheadline).soft().lineLimit(isOpen || line == all ? nil : 4).frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(.rect)
+            // (A press on the name opens the thread.)
+            .onTapGesture { if isOpen || line != all { withAnimation(.snappy) { isOpen.toggle() } } }
+            .accessibilityAction(named: isOpen ? "Show less" : "Show the whole message") { isOpen.toggle() }
     }
 }
 
