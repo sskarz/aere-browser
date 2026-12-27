@@ -12,7 +12,7 @@
 //    split      the page card splits: a divider inks down and panes slide apart (two, then three)
 //    peek       a pointer finds a link, circles it, and a Peek card pops over the page
 //    littleArc  a link leaves another app along an inked arrow and a small window catches it
-//    import / customize / done   titles typed over the AppKit panels; done inks a big tick
+//    import / tabs / customize / done   titles typed over the AppKit panels; done inks a big tick
 //
 //  Only the caret is red. Everything else is ink, card paper, checker shadows and Space colours.
 //
@@ -62,6 +62,8 @@ enum OnboardingArt {
         case .littleArc: littleArc(p, t)
         case .importData:
             header(p, t, title: "Bring your bookmarks along.", body: state.importSubtitle)
+        case .tabs:
+            header(p, t, title: "Where do you like your tabs?", body: nil)
         case .customize:
             header(p, t, title: "Make it yours.", body: nil)
         case .agents:

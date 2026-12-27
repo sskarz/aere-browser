@@ -181,20 +181,24 @@ extension BrowserWindowController {
 
     /// The folder row and (when open) the agent tabs under it (`ids`, `ProjectSpaces.agentTabs`), for the Tabs side's Today.
     /// None when no agent opened a tab.
-    func agentTabsFolderRows(_ ids: [UUID], in space: Space) -> [SidebarContent.PinnedRow] {
+    func agentTabsFolderRows(_ ids: [UUID], in space: Space, folders: FolderRows) -> [SidebarContent.PinnedRow] {
         guard !ids.isEmpty else { return [] }
         // (Review) That Space's own state: the swipe preview builds a neighbouring Space's rows too.
-        let expanded = agentTabsFolderOpenIn.contains(space.id)
+        var expanded = true, front: Set<UUID>?
+        switch folders {
+        case .asLeft: expanded = agentTabsFolderOpenIn.contains(space.id)
+        case .opened: break
+        case .closed(let shown): (expanded, front) = (false, shown)
+        }
         var folder = SidebarContent.PinnedRow(id: agentTabsFolderRowID, kind: .folder(name: "Agent tabs", isExpanded: expanded),
                                               depth: 0)
         // (Play-test) Short, so the name never gets cut off in a narrow sidebar.
         folder.detail = ids.count == 1 ? "1 tab" : "\(ids.count) tabs"
         folder.isVirtual = true
         var rows = [folder]
-        guard expanded else { return rows }
-        for id in ids {
+        for id in ids where expanded || front?.contains(id) == true {
             guard let item = workspace.items[id], let tab = workspace.tab(for: item) else { continue }
-            rows.append(.init(id: id, kind: .tab(tab), depth: 1))
+            rows.append(.init(id: id, kind: .tab(tab), depth: 1, isPeek: front != nil))
         }
         return rows
     }

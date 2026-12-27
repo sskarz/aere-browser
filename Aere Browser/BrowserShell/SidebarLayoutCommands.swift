@@ -35,15 +35,15 @@ extension AereSettings {
 @Observable
 final class LayoutMenuModel {
     static let shared = LayoutMenuModel()
-    private(set) var sidebarOnRight = false
-    /// "Reset Sidebar Width" is disabled while the width is the default.
+    private(set) var tabsPlace = TabsPlace.left
+    /// "Reset Sidebar Width" is disabled while the width is the default, and with no width to reset.
     private(set) var sidebarWidthIsDefault = true
 
     func sync() {
         let settings = AereSettings.shared
-        let isDefault = settings.sidebarWidth == SidebarWidth.default
+        let isDefault = settings.sidebarWidth == SidebarWidth.default || settings.tabsPlace == .top
         if sidebarWidthIsDefault != isDefault { sidebarWidthIsDefault = isDefault }
-        if sidebarOnRight != settings.sidebarOnRight { sidebarOnRight = settings.sidebarOnRight }
+        if tabsPlace != settings.tabsPlace { tabsPlace = settings.tabsPlace }
     }
 }
 
@@ -87,7 +87,7 @@ extension BrowserWindowController {
     /// The sidebar's side and width, from AereSettings (every window shares them).
     func applyLayoutSettings() {
         let settings = AereSettings.shared
-        rootView.isSidebarOnRight = settings.sidebarOnRight
+        moveTabs(to: settings.tabsPlace)
         rootView.sidebarWidth = settings.sidebarWidth
         // A stored compact mode (removed) opens the window collapsed, once per launch (the key was removed at launch).
         if settings.legacyCompactModeWasOn { rootView.setSidebarCollapsed(true, animated: false) }
@@ -105,6 +105,7 @@ extension BrowserWindowController {
         let inWindow = event.window == nil ? (window?.convertPoint(fromScreen: event.locationInWindow) ?? event.locationInWindow)
             : event.locationInWindow
         let point = rootView.convert(inWindow, from: nil)
+        if event.type == .scrollWheel, scrollsTabLine(event, at: point) { return true }
         switch event.type {
         case .mouseMoved:
             rootView.floating.pointerMoved(to: point)
@@ -196,6 +197,21 @@ extension BrowserWindowController {
         }
     }
 
+    /// (Tabs on top) Two fingers or a wheel over the tabs scroll them while they don't all fit, for the whole gesture; a swipe
+    /// between Spaces starts on the line above them then.
+    private func scrollsTabLine(_ event: NSEvent, at point: NSPoint) -> Bool {
+        guard rootView.tabsOnTop else { return false }
+        let sidebar = rootView.sidebar, starts = event.phase.contains(.began) || event.phase.contains(.mayBegin)
+        if starts || event.phase.isEmpty && event.momentumPhase.isEmpty {
+            tabLineTakesScroll = rootView.overlay == nil && !commandBar.isVisible && !event.modifierFlags.contains(.control)
+                && !sidebar.isHiddenOrHasHiddenAncestor && sidebar.top.scrolls(at: sidebar.convert(point, from: rootView))
+        }
+        guard tabLineTakesScroll else { return false }
+        let dx = event.scrollingDeltaX, dy = event.scrollingDeltaY
+        sidebar.top.scroll(by: (abs(dx) >= abs(dy) ? dx : dy) * (event.hasPreciseScrollingDeltas ? 1 : 12), at: sidebar.convert(point, from: rootView))
+        return true
+    }
+
     /// Nothing else is going on where a swipe would start: no card or Command Bar, no row pressed or dragged, and
     /// not an incognito window's only Space.
     private var swipeMayStart: Bool {
@@ -217,14 +233,14 @@ extension BrowserWindowController {
         // (#480) A collapse / expand still moving lands first: it re-orders the window's subviews when it
         // ends, which would put the preview under the sidebar.
         rootView.finishTransition()
-        spaceSwipe.width = rootView.sidebar.bounds.width
+        spaceSwipe.width = rootView.sidebar.slideWidth
         spaceSwipe.canScrollVertically = Self.makeScrollabilityCheck(sidebar: rootView.sidebar, region: region,
                                                                      rootPoint: point, in: rootView)
     }
 
     private static func makeScrollabilityCheck(sidebar: SidebarView, region: SwipeStartRegion, rootPoint: NSPoint,
                                                in rootView: BrowserRootView) -> (CGFloat) -> Bool {
-        guard region == .sidebar else { return { _ in false } }
+        guard region == .sidebar, !sidebar.isAcross else { return { _ in false } }
         let inSidebar = rootView.convert(rootPoint, to: sidebar)
         guard sidebar.scrollView.frame.contains(inSidebar) else { return { _ in false } }
         return { [weak sidebar] dy in
@@ -373,7 +389,10 @@ extension BrowserWindowController {
         case .backToPinnedURL: backToPinnedURL()
         case .muteTab: toggleMute()
         case .resetSidebarWidth: settings.setSidebarWidth(SidebarWidth.default)
-        case .sidebarSide: settings.setSidebarOnRight(!settings.sidebarOnRight)
+        case .sidebarSide: settings.setTabsPlace(settings.sidebarOnRight ? .left : .right)
+        case .tabsOnTop: settings.setTabsPlace(.top)
+        case .tabsOnLeft: settings.setTabsPlace(.left)
+        case .tabsOnRight: settings.setTabsPlace(.right)
         default: break
         }
     }

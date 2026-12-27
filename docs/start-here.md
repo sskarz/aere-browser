@@ -36,7 +36,7 @@ Paths are in `docs/features/` unless linked. "Arch N" is section N of `architect
 | Writing tests | `unit-tier.md`; `development.md` "Non-Intrusive E2E Testing Conventions" |
 | Window, tabs, engine | `browser-shell.md`; Arch 3, 6 |
 | Store, profiles, Spaces | `persistence-profiles-spaces.md`, `separate-profiles.md`; Arch 7 |
-| Sidebar, collapse | `ui-fixes-sidebar-layout.md`; pinned tabs, mute: `pinned-tabs-and-mute.md` |
+| Sidebar, collapse | `ui-fixes-sidebar-layout.md`; tabs on top: `tabs-on-top.md`; pinned tabs, mute: `pinned-tabs-and-mute.md` |
 | Swipes, switching Spaces | `zen-space-swipe.md` (Spaces), `history-swipe.md` (back / forward) |
 | Look, motion | `logo-and-design-system.md`, `faster-motion.md` |
 | Light and dark, Aere and pages | `page-look.md` |

@@ -558,11 +558,14 @@ final class NewTabRowButton: NSButton, HoverTipped {
             ctx.setFillColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark).copy(alpha: 0.35)!)
             ctx.fillPath()
         }
-        ctx.addPath(ScribbleGlyph.plus.path(in: CGRect(x: 8, y: (bounds.height - 18) / 2, width: 18, height: 18), seed: seed))
+        // (Tabs on top) A plus after the last tab.
+        let isSquare = bounds.width < 60
+        ctx.addPath(ScribbleGlyph.plus.path(in: CGRect(x: isSquare ? (bounds.width - 18) / 2 : 8, y: (bounds.height - 18) / 2, width: 18, height: 18), seed: seed))
         ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))
         ctx.setLineWidth(1.6)
         ctx.setLineCap(.round)
         ctx.strokePath()
+        guard !isSquare else { return }
         let attributes: [NSAttributedString.Key: Any] = [
             .font: AereTheme.nsBodyFont(size: 13, weight: .medium),
             .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark),
@@ -628,6 +631,17 @@ final class TabRowView: ScribbleDrawnView, SidebarRenamableRow {
     var isStapled = false {
         didSet { if isStapled != oldValue { needsDisplay = true } }
     }
+
+    /// (Tabs on top) It stands in the line across the top (nil: a row of the list).
+    var divider: DividerLook? {
+        didSet {
+            guard divider != oldValue else { return }
+            updateCloseVisibility()
+            needsLayout = true
+            needsDisplay = true
+        }
+    }
+    private var isIcon: Bool { divider != nil && bounds.width < DividerFace.iconOnly }
 
     private let titleLabel = NSTextField(labelWithString: "")
     private let closeButton: ScribbleIconButton
@@ -759,7 +773,7 @@ final class TabRowView: ScribbleDrawnView, SidebarRenamableRow {
 
     override func menu(for event: NSEvent) -> NSMenu? { menuProvider?() }
 
-    private var indent: CGFloat { CGFloat(depth) * 14 }
+    private var indent: CGFloat { divider == nil ? CGFloat(depth) * 14 : 0 }
     private var isHibernated = false
     /// (M9) The site's icon, drawn instead of the letter badge when known.
     private(set) var favicon: NSImage? {
@@ -798,7 +812,19 @@ final class TabRowView: ScribbleDrawnView, SidebarRenamableRow {
     }
 
     private func updateCloseVisibility() {
-        closeButton.isHidden = !(isSelected || isHovering)
+        let shows = !isIcon && (isSelected || isHovering)
+        // (Tabs on top) The name has the room of a × that isn't there.
+        if divider != nil, closeButton.isHidden == shows { needsLayout = true }
+        closeButton.isHidden = !shows
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let wasIcon = isIcon
+        super.setFrameSize(newSize)
+        if wasIcon != isIcon {
+            updateCloseVisibility()
+            needsLayout = true
+        }
     }
 
     /// The loading mark in its place among the row's views (above the title, below the home button).
@@ -815,6 +841,9 @@ final class TabRowView: ScribbleDrawnView, SidebarRenamableRow {
 
     override func layout() {
         super.layout()
+        if divider != nil { return layoutDivider() }
+        titleLabel.isHidden = rename.isActive
+        muteButton.glyphOutset = 3
         let h = bounds.height
         loadingMark?.frame = NSRect(x: 9 + indent, y: (h - 14) / 2, width: 20, height: 14)
         closeButton.frame = NSRect(x: bounds.width - 30, y: (h - 24) / 2 - 1, width: 24, height: 24)
@@ -839,6 +868,43 @@ final class TabRowView: ScribbleDrawnView, SidebarRenamableRow {
         rename.box?.frame = NSRect(x: titleX - 8, y: (h - AereTheme.compactShadowOffset - boxHeight) / 2,
                                    width: max(60, bounds.width - titleX + 2), height: boxHeight)
     }
+
+    /// (Tabs on top) The same parts in less room: a narrow tab gives up its × until the pointer is there, an icon all words.
+    private func layoutDivider() {
+        let h = bounds.height - TopTabs.join, width = bounds.width
+        let icon = isIcon
+        let mark = badgeRect(in: faceRect)
+        loadingMark?.frame = NSRect(x: mark.midX - 10, y: mark.midY - 7, width: 20, height: 14)
+        homeButton.frame = NSRect(x: 2, y: 0, width: icon ? width - 4 : 40, height: h)
+        homeButton.iconRect = homeButton.convert(mark, from: self)
+        titleLabel.isHidden = icon || rename.isActive
+        muteButton.glyphOutset = icon ? 1 : 3
+        let badge = unreadBadge.idealWidth
+        guard !icon else {
+            muteButton.frame = NSRect(x: width - 17, y: h - 17, width: 16, height: 16)
+            unreadDot.frame = NSRect(x: width - 12, y: 3, width: 10, height: 10)
+            unreadBadge.frame = NSRect(x: max(0, width - badge - 1), y: 1, width: badge, height: UnreadBadgeView.height)
+            return
+        }
+        var right = width - 7
+        closeButton.frame = NSRect(x: width - 27, y: (h - 22) / 2 + 1, width: 22, height: 22)
+        if !closeButton.isHidden { right = closeButton.frame.minX - 1 }
+        if !muteButton.isHidden {
+            muteButton.frame = NSRect(x: right - 22, y: closeButton.frame.minY, width: 22, height: 22)
+            right -= 23
+        }
+        if badge > 0 {
+            unreadBadge.frame = NSRect(x: right - badge, y: (h - UnreadBadgeView.height) / 2 + 1, width: badge, height: UnreadBadgeView.height)
+            right -= badge + 3
+        }
+        unreadDot.frame = NSRect(x: right - 10, y: (h - 10) / 2 + 1, width: 10, height: 10)
+        if isLiveUnread { right -= 13 }
+        let titleX: CGFloat = homeButton.isHidden ? 32 : 42, height = titleHeight()
+        titleLabel.frame = NSRect(x: titleX, y: (h - height) / 2 + 1, width: max(0, right - titleX), height: height)
+        rename.box?.frame = NSRect(x: titleX - 6, y: (h - 25) / 2 + 1, width: max(60, width - titleX + 2), height: 25)
+    }
+
+    var isRenaming: Bool { rename.isActive }
 
     func beginInlineRename(_ done: @escaping (String?) -> Void) {
         // Emptied, it shows what the tab will be called: its page's title.
@@ -887,12 +953,13 @@ final class TabRowView: ScribbleDrawnView, SidebarRenamableRow {
 
     /// The row's card face (also where a split's card puts this row, SplitStaples.swift).
     var faceRect: CGRect {
+        if divider != nil { return CGRect(x: 1, y: 1, width: bounds.width - 2, height: bounds.height - 1 - TopTabs.join) }
         let off = AereTheme.compactShadowOffset
         return CGRect(x: 1 + indent, y: 1, width: bounds.width - off - 2 - indent, height: bounds.height - off - 2)
     }
 
     private func badgeRect(in face: CGRect) -> CGRect {
-        CGRect(x: 10 + indent, y: (face.height - 18) / 2 + face.minY, width: 18, height: 18)
+        CGRect(x: isIcon ? face.midX - 9 : 10 + indent, y: (face.height - 18) / 2 + face.minY, width: 18, height: 18)
     }
 
     override func updateTrackingAreas() {
@@ -965,7 +1032,13 @@ final class TabRowView: ScribbleDrawnView, SidebarRenamableRow {
         let off = AereTheme.compactShadowOffset
         let face = faceRect
 
-        if isSelected && !isStapled {
+        if let divider {
+            DividerFace.draw(ctx, in: bounds, look: divider, state: isSelected ? .open : isInSplit ? .shown : isHovering ? .hovered : .rest,
+                             seed: seed, dark: dark)
+            if isSelected, isStapled, !titleLabel.isHidden {
+                DividerFace.drawFocus(ctx, under: titleLabel.frame, textWidth: titleLabel.attributedStringValue.size().width, seed: seed, dark: dark)
+            }
+        } else if isSelected && !isStapled {
             let shadow = ScribblePen.roughRoundedRect(face.offsetBy(dx: off, dy: off), radius: 9, seed: seed, wobble: 0.5,
                                                       outline: false).cgPath
             ScribbleTexture.fillChecker(ctx, area: shadow, color: AereTheme.Swatch.ink.cgColor(dark: dark),
@@ -1166,7 +1239,70 @@ final class FolderRowView: ScribbleDrawnView, SidebarRenamableRow {
         needsDisplay = true
     }
 
-    private var indent: CGFloat { CGFloat(depth) * 14 }
+    private var indent: CGFloat { divider == nil ? CGFloat(depth) * 14 : 0 }
+
+    /// (Tabs on top) It stands in the line across the top (nil: a row of the list): no arrow, its card hangs below it.
+    var divider: DividerLook? {
+        didSet {
+            guard divider != oldValue else { return }
+            needsLayout = true
+            needsDisplay = true
+        }
+    }
+    private var isIcon: Bool { divider != nil && bounds.width < DividerFace.iconOnly }
+    /// (Tabs on top) Its card is open below it.
+    var isCardOpen = false { didSet { if isCardOpen != oldValue { needsDisplay = true } } }
+    private var isHovering = false { didSet { if isHovering != oldValue, divider != nil { needsDisplay = true } } }
+    private var hoverArea: NSTrackingArea?
+    /// How wide its name (and what is unread) wants to be there.
+    var dividerNameWidth: CGFloat {
+        let font = titleLabel.font ?? AereTheme.nsBodyFont(size: 13, weight: .medium)
+        return ceil((name as NSString).size(withAttributes: [.font: font]).width) + (live.map { $0.unread > 0 } == true ? 22 : 0)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if divider != nil { refreshHoverArea(&hoverArea) }
+    }
+    override func mouseEntered(with event: NSEvent) { isHovering = true }
+    override func mouseExited(with event: NSEvent) { isHovering = false }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        let wasIcon = isIcon
+        super.setFrameSize(newSize)
+        if wasIcon != isIcon {
+            needsLayout = true
+            needsDisplay = true
+        }
+    }
+
+    private func drawDivider(_ ctx: CGContext, _ look: DividerLook, dark: Bool, seed: Int) {
+        DividerFace.draw(ctx, in: bounds, look: look, state: isCardOpen ? .shown : isHovering ? .hovered : .rest, seed: seed, dark: dark)
+        let middle = (bounds.height - TopTabs.join) / 2 + 1, side: CGFloat = isIcon ? 24 : 20
+        let mark = CGRect(x: isIcon ? (bounds.width - side) / 2 : 8, y: middle - side / 2, width: side, height: side)
+        ctx.addPath((live == nil ? ScribbleGlyph.folder : .feed).path(in: mark, seed: seed))
+        ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+        ctx.setLineWidth(1.4)
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        ctx.strokePath()
+        func write(_ text: String, size: CGFloat, _ color: AereTheme.Swatch, middle: CGPoint) {
+            let attributes: [NSAttributedString.Key: Any] = [.font: AereTheme.nsBodyFont(size: size, weight: .bold), .foregroundColor: color.resolved(dark: dark)]
+            let box = (text as NSString).size(withAttributes: attributes)
+            (text as NSString).draw(at: CGPoint(x: middle.x - box.width / 2, y: middle.y - box.height / 2), withAttributes: attributes)
+        }
+        // Small, a folder is told by its first letter.
+        if isIcon, live == nil { write(String(name.prefix(1)).uppercased(), size: 9.5, .ink, middle: CGPoint(x: mark.midX, y: mark.midY + 2)) }
+        if let unread = live?.unread, unread > 0 {
+            let text = unread > 99 ? "99+" : "\(unread)"
+            let width: CGFloat = max(16, 7 + CGFloat(text.count) * 6)
+            let face = CGRect(x: bounds.width - width - (isIcon ? 1 : 7), y: isIcon ? 2 : middle - 7.5, width: width, height: 15)
+            ctx.addPath(CGPath(roundedRect: face, cornerWidth: 7.5, cornerHeight: 7.5, transform: nil))
+            ctx.setFillColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+            ctx.fillPath()
+            write(text, size: 9.5, .onInk, middle: CGPoint(x: face.midX, y: face.midY))
+        }
+    }
 
     /// (Ink Threads) Where the name is drawn, and its font (a new folder's name is typed in there).
     var nameFrame: NSRect { titleLabel.frame }
@@ -1177,6 +1313,16 @@ final class FolderRowView: ScribbleDrawnView, SidebarRenamableRow {
     override func layout() {
         super.layout()
         let labelHeight = titleLabel.fittingSize.height
+        if divider != nil {
+            let middle = (bounds.height - TopTabs.join) / 2 + 1
+            detailLabel.isHidden = true
+            titleLabel.isHidden = isIcon || isRenaming
+            titleLabel.frame = NSRect(x: 31, y: middle - labelHeight / 2, width: max(0, bounds.width - 37 - (live.map { $0.unread > 0 } == true ? 24 : 0)), height: labelHeight)
+            rename.box?.frame = NSRect(x: 25, y: middle - 12.5, width: max(60, bounds.width - 29), height: 25)
+            return
+        }
+        titleLabel.isHidden = isRenaming
+        detailLabel.isHidden = detailLabel.stringValue.isEmpty || isRenaming
         var titleWidth = bounds.width - 56 - indent
         if !detailLabel.isHidden {
             // (Play-test) The name comes first; the note gets what's left.
@@ -1259,6 +1405,7 @@ final class FolderRowView: ScribbleDrawnView, SidebarRenamableRow {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         let seed = AereTheme.seed(for: itemID.uuidString)
+        if let divider { return drawDivider(ctx, divider, dark: dark, seed: seed) }
         let midY = (bounds.height - AereTheme.compactShadowOffset) / 2
         let chevron = isExpanded ? ScribbleGlyph.disclosureDown : .disclosureRight
         ctx.addPath(chevron.path(in: CGRect(x: 6 + indent, y: midY - 8, width: 16, height: 16), seed: seed))
@@ -1314,6 +1461,15 @@ final class FavoritesGridView: NSView {
         return CGFloat(rows) * (Self.tileHeight + 8) - 8
     }
 
+    /// (Tabs on top) One line of small tiles, as many as there is room for (nil: the grid).
+    var oneLine: Int? {
+        didSet {
+            guard oneLine != oldValue else { return }
+            tiles.forEach { $0.isSmall = oneLine != nil }
+            needsLayout = true
+        }
+    }
+
     private var motion: InkSettle?
 
     /// `settles`: tiles that stay glide to their new places.
@@ -1335,6 +1491,7 @@ final class FavoritesGridView: NSView {
                 tile.onToggleMute = { [weak self] in self?.onToggleMute?(id) }
                 tile.menuProvider = { [weak self] in self?.menuProvider?(id) }
                 tile.onHover = { [weak self] tile in self?.onHover?(tile) }
+                tile.isSmall = oneLine != nil
                 addSubview(tile)
                 return tile
             }
@@ -1365,10 +1522,18 @@ final class FavoritesGridView: NSView {
 
     override func layout() {
         super.layout()
+        if let oneLine {
+            for (index, tile) in tiles.enumerated() {
+                tile.isHidden = index >= oneLine
+                tile.frame = NSRect(x: CGFloat(min(index, oneLine)) * TopTabs.favoriteStep, y: 0, width: TopTabs.favoriteStep, height: bounds.height)
+            }
+            return
+        }
         let gap: CGFloat = 8
         let width = (bounds.width - gap * CGFloat(Self.columns - 1)) / CGFloat(Self.columns)
         for (index, tile) in tiles.enumerated() {
             let column = index % Self.columns, row = index / Self.columns
+            tile.isHidden = false
             tile.frame = NSRect(x: CGFloat(column) * (width + gap), y: CGFloat(row) * (Self.tileHeight + gap),
                                 width: width, height: Self.tileHeight)
         }
@@ -1387,6 +1552,8 @@ final class FavoriteTileView: ScribbleDrawnView, SidebarDraggable {
             needsDisplay = true
         }
     }
+    /// (Tabs on top) A small tile in the first line.
+    var isSmall = false { didSet { if isSmall != oldValue { needsDisplay = true } } }
     private var letter = ""
     /// (M9) The site's icon (drawn instead of the letter when known).
     private(set) var favicon: NSImage?
@@ -1504,14 +1671,14 @@ final class FavoriteTileView: ScribbleDrawnView, SidebarDraggable {
                                      lineWidth: isSelected ? AereTheme.line * 0.85 : AereTheme.hairline, wobble: 0.5,
                                      anchored: true)
         if let favicon {
-            let side = min(22, face.height - 12)
+            let side = isSmall ? 16 : min(22, face.height - 12)
             favicon.draw(in: CGRect(x: face.midX - side / 2, y: face.midY - side / 2, width: side, height: side),
                          from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true,
                          hints: [.interpolation: NSImageInterpolation.high.rawValue])
             return
         }
         let attributes: [NSAttributedString.Key: Any] = [
-            .font: AereTheme.nsBodyFont(size: 15, weight: .bold),
+            .font: AereTheme.nsBodyFont(size: isSmall ? 12.5 : 15, weight: .bold),
             .foregroundColor: AereTheme.Swatch.ink.resolved(dark: dark),
         ]
         let size = (letter as NSString).size(withAttributes: attributes)

@@ -1952,8 +1952,9 @@ struct BrowserCommands: Commands {
                 .disabled(!PageMenuModel.shared.pageActionsEnabled)
             // (M13a) Sidebar and layout. No shortcuts yet (the shortcut system is being rebuilt; see the M13a doc).
             Divider()
-            Toggle("Sidebar on the Right", isOn: Binding(get: { LayoutMenuModel.shared.sidebarOnRight },
-                                                         set: { AereSettings.shared.setSidebarOnRight($0) }))
+            Picker("Tabs", selection: Binding(get: { LayoutMenuModel.shared.tabsPlace }, set: { AereSettings.shared.setTabsPlace($0) })) {
+                ForEach(TabsPlace.allCases, id: \.self) { Text($0.name).tag($0) }
+            }
             Button("Reset Sidebar Width") { AereSettings.shared.setSidebarWidth(SidebarWidth.default) }
                 .disabled(LayoutMenuModel.shared.sidebarWidthIsDefault)
             Button("Back to Pinned URL") { AereAppController.shared.currentBrowser?.backToPinnedURL() }

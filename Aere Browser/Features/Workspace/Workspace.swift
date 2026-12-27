@@ -1152,7 +1152,18 @@ final class Workspace {
         }
         var list = children(section: .today, parentID: item.parentID, spaceID: space.id, profileID: space.profileID)
             .filter { $0 !== item }
-        if let opener, let index = list.firstIndex(where: { $0 === opener }) {
+        if let opener, opener.parentID == nil, AereSettings.shared.tabsPlace == .top {
+            // The line of tabs is this list from right to left (a folder's tabs aren't): right of its opener is before it, and
+            // before the whole split it is in.
+            let panes = splitGroup(containing: opener.id)?.itemIDs ?? [opener.id]
+            let index = list.firstIndex { panes.contains($0.id) } ?? 0, order = list[index].sortOrder
+            if isNew, index == 0 || order - list[index - 1].sortOrder > 1 {
+                item.sortOrder = order - 1
+                save([item])
+                return
+            }
+            list.insert(item, at: index)
+        } else if let opener, let index = list.firstIndex(where: { $0 === opener }) {
             if isNew, index + 1 >= list.count || list[index + 1].sortOrder - opener.sortOrder > 1 {
                 item.sortOrder = opener.sortOrder + 1
                 save([item])

@@ -135,9 +135,10 @@ extension BrowserWindowController {
             if case .addedToEasel? = outcome { self.reloadLibrary(card, profileID: profileID) }
         }
         // The sidebar's tab list turns away like a page while the drawer opens (not when the sidebar floats hidden).
-        card.opensFromTrailingEdge = rootView.isSidebarOnRight
+        let isTrailing = rootView.isSidebarOnRight || rootView.tabsOnTop
+        card.opensFromTrailingEdge = isTrailing
         card.pageSource = { [weak self] in
-            guard let self, !self.rootView.floatsSidebar else { return nil }
+            guard let self, !self.rootView.floatsSidebar, !self.rootView.tabsOnTop else { return nil }
             return self.rootView.sidebar.scrollView
         }
         library.generation += 1
@@ -148,7 +149,7 @@ extension BrowserWindowController {
         card.followArtifacts { [weak self] in self?.libraryArtifacts(profileID: profileID) ?? [] }
         card.followDownloads { [weak self] in self?.libraryDownloads() ?? [] }
         rootView.downloadTag.fold()  // the drawer says it all now
-        presentCard(card, .drawer(trailing: rootView.isSidebarOnRight, inset: LibraryCard.inset), identifier: "aere.libraryOverlay")
+        presentCard(card, .drawer(trailing: isTrailing, inset: LibraryCard.inset), identifier: "aere.libraryOverlay")
         card.layoutSubtreeIfNeeded()
         library.openCount += 1
         library.lastOpenSeconds = CFAbsoluteTimeGetCurrent() - started

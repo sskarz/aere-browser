@@ -33,7 +33,7 @@ final class ManualOnboardingClock: OnboardingClock {
 
 /// The scenes, in order.
 nonisolated enum OnboardingScene: Int, CaseIterable, Sendable {
-    case welcome, spaces, split, peek, littleArc, importData, customize, agents, done
+    case welcome, spaces, split, peek, littleArc, importData, tabs, customize, agents, done
 
     /// Stable name used in identifiers and snapshots (`aere.onboarding.scene.<id>`).
     var id: String {
@@ -44,6 +44,7 @@ nonisolated enum OnboardingScene: Int, CaseIterable, Sendable {
         case .peek: "peek"
         case .littleArc: "littleArc"
         case .importData: "import"
+        case .tabs: "tabs"
         case .customize: "customize"
         case .agents: "agents"
         case .done: "done"
@@ -65,6 +66,7 @@ nonisolated enum OnboardingScene: Int, CaseIterable, Sendable {
         case .peek: 3.9
         case .littleArc: 3.9
         case .importData: 2.2
+        case .tabs: 1.9
         case .customize: 1.9
         case .agents: 1.9
         case .done: 2.8

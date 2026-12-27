@@ -170,6 +170,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     var refusedTranslationRequests = 0
     /// (M13a) Two-finger swipes over the sidebar between Spaces (SpaceSwipe.swift).
     let spaceSwipe = SpaceSwipeTracker()
+    /// (Tabs on top) The two-finger gesture going on scrolls the tabs.
+    var tabLineTakesScroll = false
     /// (Ink Nudge) Two-finger back / forward swipes over the page card (Features/HistorySwipe/).
     let historySwipe = HistorySwipeController()
     /// The slide between two Spaces (a swipe following the fingers, or a click / command), SpaceSlide.swift.
@@ -400,7 +402,12 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         }
 
         let sidebar = rootView.sidebar
-        sidebar.onSelectTab = { [weak self] id in self?.selectTab(id: id) }
+        sidebar.onSelectTab = { [weak self] id in
+            // (Tabs on top) The tabs are there beside the agents' list: one of them is the way back from it.
+            if self?.rootView.tabsOnTop == true { self?.showTabsSide(forOwnTab: id) }
+            self?.selectTab(id: id)
+        }
+        setUpTopTabs()
         sidebar.onCloseTab = { [weak self] id in self?.requestCloseTab(id: id) }
         sidebar.onGoHome = { [weak self] id in self?.backToPinnedURL(id) }
         sidebar.onToggleMute = { [weak self] id in self?.toggleMute(id) }
@@ -605,7 +612,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         if item.kind == .note { releaseNoteEditor(id) }  // (M14) pending edits are saved before the note is archived
         let staysOnLearn = isShowingLearn
         let page = staysOnLearn ? nil : tipPage(of: item)
-        windowTabs.close(id)
+        windowTabs.close(id, goingTo: rootView.tabsOnTop && workspace.splitGroup(containing: id) == nil ? rootView.sidebar.top.neighbour(of: id) : nil)
         if let page { tipClosed(page) }
         if staysOnLearn { keepLearnInFront() }
         reloadSidebar()
@@ -1400,7 +1407,9 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         if floats { rootView.floating.holdForOverlay() }
         reloadSidebar()
         rootView.sidebar.layoutSubtreeIfNeeded()
-        guard let row = rootView.sidebar.row(for: id) as? SidebarRenamableRow, !row.isHiddenOrHasHiddenAncestor else {
+        // (Tabs on top) An icon or a narrow tab has no room to type in.
+        let isNarrow = rootView.tabsOnTop && (rootView.sidebar.row(for: id)?.bounds.width ?? 0) < TopTabs.roomToType
+        guard !isNarrow, let row = rootView.sidebar.row(for: id) as? SidebarRenamableRow, !row.isHiddenOrHasHiddenAncestor else {
             if floats { rootView.floating.overlayDidDismiss() }
             let title = item.kind == .tab ? "Rename Tab" : item.kind == .folder ? "Rename Folder" : "Rename Sketchbook"
             let place = rootView.sidebar.view(for: .item(id)) ?? rootView.sidebar
@@ -1784,48 +1793,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     func sidebarContent(for space: Space) -> SidebarContent {
         var content = SidebarContent()
         content.favorites = workspace.favorites(for: space.profileID).compactMap { workspace.tab(for: $0) }
-        content.pinned = workspace.pinnedTree(in: space).compactMap { entry in
-            switch entry.item.kind {
-            case .folder:
-                return .init(id: entry.item.id, kind: .folder(name: entry.item.title, isExpanded: entry.item.isExpanded),
-                             depth: entry.depth, live: workspace.liveFolders.status(for: entry.item.id))
-            case .tab:
-                return workspace.tab(for: entry.item).map {
-                    .init(id: entry.item.id, kind: .tab($0), depth: entry.depth, homeURL: entry.item.url,
-                          liveUnread: workspace.liveFolders.isUnread(entry.item.id))
-                }
-            case .easel:
-                return .init(id: entry.item.id, kind: .easel(name: entry.item.title), depth: entry.depth)
-            case .note:
-                return .init(id: entry.item.id, kind: .note(name: entry.item.title), depth: entry.depth)
-            }
-        }
-        // (2026-12-12) The agent chat opened as a tab sits at the top of Today in every Space of this window.
-        // (Flip side) Not a thread shown on a project's Agents side (the "desk"): its thread's row stands for it.
-        if agentChatTabOpen, hasAgentPaneController, !agentPaneController.isDesk {
-            content.today.append(.init(id: agentChatRowID, kind: .agentChat(name: agentPaneController.tabTitle), depth: 0))
-        }
-        if learn.isOpen { content.today.append(.init(id: learn.rowID, kind: .learn, depth: 0)) }
         // (Project Spaces, step 2) A project's agent tabs sit with their thread, not in Today. (Flip side) On the Tabs
         // side they are tucked into one "Agent tabs" folder at the top of Today.
         content.project = ProjectSpaces.sectionModel(for: space, in: self)
-        // (2026-12-22) One list for both, whatever data the tabs use: a tab in both places has one row view, which is drawn
-        // at the second and leaves a row's gap at the first.
-        let folded = ProjectSpaces.agentTabs(for: space, in: self).ids
-        let foldedIDs = Set(folded)
-        if content.project?.side == .tabs { content.today += agentTabsFolderRows(folded, in: space) }
-        content.today += workspace.todayTree(in: space).compactMap { entry in
-            let item = entry.item
-            if foldedIDs.contains(item.id) { return nil }
-            switch item.kind {
-            case .easel: return .init(id: item.id, kind: .easel(name: item.title), depth: entry.depth)
-            case .note: return .init(id: item.id, kind: .note(name: item.title), depth: entry.depth)
-            case .tab: return workspace.tab(for: item).map { .init(id: item.id, kind: .tab($0), depth: entry.depth) }
-            case .folder:
-                // (Tidy Tabs) A Today folder: the same row as a pinned one.
-                return .init(id: item.id, kind: .folder(name: item.title, isExpanded: item.isExpanded), depth: 0)
-            }
-        }
+        // (Tabs on top) The agents' list is beside the page there, and the tabs stay: with that folder.
+        let showsAgentTabs = content.project?.side == .tabs || content.project != nil && rootView.tabsOnTop
+        (content.pinned, content.today) = sidebarRows(in: space, folders: rootView.tabsOnTop ? .closed(besides: itemsInFront(of: space)) : .asLeft,
+                                                      showsAgentTabs: showsAgentTabs)
         // (Split staples) Each split's tabs sit together in one card (presentation only: the stored order is kept).
         let splits = workspace.splitGroups.filter { $0.spaceID == space.id }.map { (id: $0.id, itemIDs: $0.itemIDs) }
         content.applySplitStaples(splits) { [workspace] in workspace.items[$0]?.parentID }
@@ -1852,6 +1826,62 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         content.isPractice = workspace.isPractice
         content.devices = sidebarDevices(in: space)
         return content
+    }
+
+    /// How the rows inside folders are listed.
+    enum FolderRows {
+        /// Under each folder the person left open.
+        case asLeft
+        /// Under every folder.
+        case opened
+        /// (Tabs on top) A folder is one thing in the line; what is in front stands beside it.
+        case closed(besides: Set<UUID>)
+    }
+
+    /// The rows of `space`'s Pinned and Today.
+    func sidebarRows(in space: Space, folders: FolderRows, showsAgentTabs: Bool) -> (pinned: [SidebarContent.PinnedRow], today: [SidebarContent.PinnedRow]) {
+        var visibleOnly = false, front: Set<UUID>?
+        switch folders {
+        case .asLeft: visibleOnly = true
+        case .opened: break
+        case .closed(let shown): front = shown
+        }
+        func row(_ item: SidebarItem, _ depth: Int) -> SidebarContent.PinnedRow? {
+            let isPeek = depth > 0 && front != nil
+            if isPeek, item.kind == .folder || front?.contains(item.id) != true { return nil }
+            let isPinned = item.section == .pinned
+            var row: SidebarContent.PinnedRow
+            switch item.kind {
+            case .folder:
+                // (Tidy Tabs) A Today folder: the same row as a pinned one.
+                let isExpanded = front == nil && (item.isExpanded || !visibleOnly)
+                row = .init(id: item.id, kind: .folder(name: item.title, isExpanded: isExpanded), depth: depth,
+                            live: isPinned ? workspace.liveFolders.status(for: item.id) : nil)
+            case .tab:
+                guard let tab = workspace.tab(for: item) else { return nil }
+                row = .init(id: item.id, kind: .tab(tab), depth: depth, homeURL: isPinned ? item.url : nil,
+                            liveUnread: isPinned && workspace.liveFolders.isUnread(item.id))
+            case .easel: row = .init(id: item.id, kind: .easel(name: item.title), depth: depth)
+            case .note: row = .init(id: item.id, kind: .note(name: item.title), depth: depth)
+            }
+            row.isPeek = isPeek
+            return row
+        }
+        let pinned = workspace.pinnedTree(in: space, visibleOnly: visibleOnly).compactMap { row($0.item, $0.depth) }
+        var today: [SidebarContent.PinnedRow] = []
+        // (2026-12-12) The agent chat opened as a tab sits at the top of Today in every Space of this window.
+        // (Flip side) Not a thread shown on a project's Agents side (the "desk"): its thread's row stands for it.
+        if agentChatTabOpen, hasAgentPaneController, !agentPaneController.isDesk {
+            today.append(.init(id: agentChatRowID, kind: .agentChat(name: agentPaneController.tabTitle), depth: 0))
+        }
+        if learn.isOpen { today.append(.init(id: learn.rowID, kind: .learn, depth: 0)) }
+        // (2026-12-22) One list for both, whatever data the tabs use: a tab in both places has one row view, which is drawn
+        // at the second and leaves a row's gap at the first.
+        let folded = ProjectSpaces.agentTabs(for: space, in: self).ids
+        let foldedIDs = Set(folded)
+        if showsAgentTabs { today += agentTabsFolderRows(folded, in: space, folders: folders) }
+        today += workspace.todayTree(in: space, visibleOnly: visibleOnly).compactMap { foldedIDs.contains($0.item.id) ? nil : row($0.item, $0.depth) }
+        return (pinned, today)
     }
 
     func refreshSelection() {
@@ -2102,9 +2132,13 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
             + [.checkForUpdates, .reportBug, .showLibrary, .showDownloads]
             : AppCommand.allCases.filter { $0 != .makeLiveFolder || discoveredFeedURL != nil }
         // (Easel canvas round) An Easel or a Note has no page: the commands about the page in front aren't offered.
+        // What the tabs' place makes pointless.
+        let pointless: [AppCommand] = rootView.tabsOnTop ? [.tabsOnTop, .sidebarSide, .resetSidebarWidth]
+            : [AereSettings.shared.sidebarOnRight ? .tabsOnRight : .tabsOnLeft]
         let offered = (hasNoPageSelected ? all.filter { !AppCommand.selectedPageCommands.contains($0) } : all)
             .filter { $0 != .lockPrivateWindows && ($0 != .previewUpdateCard || AereBuildIdentity.current.isDev) }
             .filter { !AppCommand.pageToolCommands.contains($0) || pageToolIsAvailable($0) }
+            .filter { !pointless.contains($0) }
         // (Apps 2026-12-10) "Lock Private Windows" only while a private window is open and unlocked.
         return PrivateLockController.shared.hasUnlockedPrivateWindows ? offered + [.lockPrivateWindows] : offered
     }
@@ -2204,7 +2238,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         case .highlightSelection:
             commandBar.dismiss()
             Self.highlightSelection(in: self)
-        case .backToPinnedURL, .muteTab, .sidebarSide, .resetSidebarWidth: runWindowCommand(command)
+        case .backToPinnedURL, .muteTab, .sidebarSide, .tabsOnTop, .tabsOnLeft, .tabsOnRight, .resetSidebarWidth: runWindowCommand(command)
         case .splitSideBySide, .splitStacked, .splitGrid: runSplitCommand(command)
         case .copyURL: copyURL()
         case .summarisePage: summarisePage()
@@ -2593,9 +2627,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     private func presentExtensionPopup(_ card: ExtensionPopupCard) {
         let recordID = card.recordID
-        let button = rootView.sidebar.extensionsToolbar.buttons.first {
-            $0.identifier?.rawValue == "aere.extensionAction.\(recordID.uuidString)"
-        }
+        let button = rootView.sidebar.extensionsToolbar.button(for: recordID)
         let placement: OverlayView.Placement = button.map { .anchored(anchor(for: $0)) } ?? .centered
         presentCard(card, placement)
     }
@@ -3356,6 +3388,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
 
     func windowWillClose(_ notification: Notification) {
         isClosingWindow = true
+        if rootView.tabsOnTop { rootView.fullScreenBars.stop() }
         // A Delete still asking ends with its window: nothing is deleted.
         tabsAskedToDelete.forEach { $0.tab?.withdrawCloseQuestion() }
         ArtifactCommentsController.keepNotes(in: window)
@@ -3438,6 +3471,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
     func windowWillEnterFullScreen(_ notification: Notification) {
         restoredWindowedFrame = window?.frame
     }
+
+    func windowWillExitFullScreen(_ notification: Notification) { if rootView.tabsOnTop { rootView.fullScreenBars.stop() } }
 
     func windowDidExitFullScreen(_ notification: Notification) {
         restoredWindowedFrame = nil
@@ -3555,7 +3590,7 @@ extension BrowserWindowController: BrowserShortcutHandling {
         case .toggleProjectPanel: toggleProjectPanel()
         case .searchThreads: focusThreadSearch()
         case .nextTab, .previousTab:
-            let order = workspace.visibleTabItems(in: currentSpace)
+            let order = tabsInOrder
             guard !order.isEmpty else { return true }
             let current = order.firstIndex { $0.id == selectedItemID } ?? -1
             let step = shortcut == .nextTab ? 1 : -1
@@ -3563,7 +3598,7 @@ extension BrowserWindowController: BrowserShortcutHandling {
             showTabsSide(forOwnTab: next)
             selectTab(id: next)
         case .selectTab(let number):
-            let order = workspace.visibleTabItems(in: currentSpace)
+            let order = tabsInOrder
             guard !order.isEmpty else { return true }
             // ⌘9 is always the last tab, like Safari.
             let index = number == 9 ? order.count - 1 : number - 1

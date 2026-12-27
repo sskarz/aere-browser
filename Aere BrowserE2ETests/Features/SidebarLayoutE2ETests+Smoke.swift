@@ -250,8 +250,8 @@ extension SidebarLayoutE2ETests {
 
         let (settingsWindow, pane) = openSettings()
         defer { settingsWindow.orderOut(nil) }
-        XCTAssertFalse(pane.sidebarOnRightToggle.isOn)
-        XCTAssertTrue(driver.pressElement(identifier: "aere.settings.sidebarOnRightToggle", in: settingsWindow))
+        XCTAssertEqual(driver.findView(identifier: "aere.settings.tabsPlace.left", in: settingsWindow)?.accessibilityValue() as? String, "on")
+        XCTAssertTrue(driver.pressElement(identifier: "aere.settings.tabsPlace.right", in: settingsWindow))
         XCTAssertTrue(AereSettings.shared.sidebarOnRight)
         XCTAssertEqual(layoutValue(browser), "right")
         XCTAssertEqual(root.sidebar.frame.maxX, root.bounds.width - b, accuracy: 0.5, "Sidebar on the right")
