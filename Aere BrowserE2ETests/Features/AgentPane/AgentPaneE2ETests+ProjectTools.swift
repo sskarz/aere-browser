@@ -78,6 +78,7 @@ extension AgentPaneE2ETests {
         client.fakeProcessIdentifier = getpid()
         let sessionID = try XCTUnwrap(coordinator.openSessionID)
         let key = AgentPaneKeys.shared.issueKey(for: sessionID)
+        AgentPaneKeys.shared.noteAgent(client, of: sessionID)
         func start(_ id: UUID, key chatKey: String?) throws -> BridgeMCPClient {
             BridgeMCPClient(helper: try startHelper(["project-tool", id.uuidString.lowercased()], scratch: scratch, key: chatKey))
         }

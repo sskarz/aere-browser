@@ -751,7 +751,7 @@ final class FakePaneLauncher: AgentPaneLaunching {
         return client
     }
 
-    func mcpServer(for sessionID: AgentSessionID) throws -> AgentChatMCPServer {
+    func mcpServer(for sessionID: AgentSessionID, of client: (any AgentChatClient)?) throws -> AgentChatMCPServer {
         serversIssued.append(sessionID)
         let key = AgentPaneServices.keys?.issueKey(for: sessionID) ?? "none"
         return AgentChatMCPServer(command: "/nonexistent/aere", environment: ["AERE_SESSION_KEY": key])
@@ -771,6 +771,8 @@ final class FakePaneKeys: AgentPaneSessionKeying {
         issued[session] = key
         return key
     }
+
+    func noteAgent(_ client: (any AgentChatClient)?, of session: AgentSessionID) {}
 
     func session(forKey key: String?) -> AgentSessionID? {
         guard let key else { return nil }

@@ -13,7 +13,7 @@ extension AgentPaneE2ETests {
         try await startAgentsForPane(scratch: scratch)
         let session = try await openPaneSession()
         let launcher = AgentPaneLauncher.shared
-        let mcp = try launcher.mcpServer(for: session.id)
+        let mcp = try launcher.mcpServer(for: session.id, of: nil)
         XCTAssertEqual(mcp.arguments, ["mcp"])
         XCTAssertEqual(mcp.environment["AERE_HELPER_NO_LAUNCH"], "1")
         XCTAssertEqual(mcp.environment["AERE_SOCKET"], paneSocketPath)
@@ -24,6 +24,7 @@ extension AgentPaneE2ETests {
         XCTAssertNil(AgentClientTokens.shared.entry(forToken: key))
 
         let (client, log, _) = try await startFake(scratch: scratch, mcp: mcp)
+        AgentPaneKeys.shared.noteAgent(client, of: session.id)
         try await ask(client, "mcp:tabs")
         let done = await waitUntil(timeout: 20) { log.text.contains("mcp result:") }
         XCTAssertTrue(done, log.text)
@@ -35,6 +36,15 @@ extension AgentPaneE2ETests {
         let tabsEntry = try XCTUnwrap(entries.first { $0.tool == .tabs }, "\(entries)")
         XCTAssertEqual(tabsEntry.sessionID, session.id, "the audit row carries the chat's session id")
         XCTAssertEqual(tabsEntry.agent, "Codex")
+
+        // Another program that read the key: a shell starts the helper, or starts it and exits, which hides who it was.
+        for line in ["\"$0\" mcp; true", "(\"$0\" mcp <&3 &) 3<&0; sleep 3"] {
+            let taken = BridgeMCPClient(helper: try startHelper([], by: line, scratch: scratch, key: key))
+            _ = await taken.initialize()
+            let reply = await taken.request("tools/call", ["name": "tabs", "arguments": [:] as [String: Any]])
+            let error = try XCTUnwrap(reply?["error"] as? [String: Any], "\(String(describing: reply))")
+            XCTAssertTrue((error["message"] as? String ?? "").contains("only for its own agent"), "\(error)")
+        }
         await client.close()
         AgentServices.shared.sessions?.closeSession(session.id)
     }
