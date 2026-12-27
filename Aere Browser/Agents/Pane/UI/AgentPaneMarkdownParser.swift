@@ -511,13 +511,15 @@ nonisolated enum AgentPaneMarkdownAddress: Equatable {
     case whole(String, end: Int)
     /// More of it has to come.
     case coming
-    /// No address, or one that Markdown reads as it is.
+    /// No address, or one that Markdown reads as it is: its first characters say so.
     case none
+    /// It began like one and isn't.
+    case broken
 
     /// A line can be long and hold many "](" (an agent may be steered into writing one): each is looked at only so far.
     static let longest = 4_096
-    /// So many "](" of a line that led nowhere, and the rest stays as typed.
-    static let mostMisses = 8
+    /// So many `broken` ones in a line, and the rest stays as typed.
+    static let mostBroken = 8
 
     /// What stands in the brackets that open at `at`.
     static func read(_ all: [Character], at: Int) -> Self {
@@ -525,23 +527,25 @@ nonisolated enum AgentPaneMarkdownAddress: Equatable {
         let stop = min(all.count, at + longest)
         guard let first = all[(at + 1)..<stop].firstIndex(where: { $0 != " " }) else { return .none }
         if all[first] == "<" {
-            guard let close = all[(first + 1)..<stop].firstIndex(where: { "<>\n".contains($0) }) else { return stop < all.count ? .none : .coming }
-            guard all[close] == ">", close > first + 1 else { return .none }
+            guard let close = all[(first + 1)..<stop].firstIndex(where: { "<>\n".contains($0) }) else { return stop < all.count ? .broken : .coming }
+            guard all[close] == ">", close > first + 1 else { return .broken }
             var next = close + 1
             func skipSpaces() { while next < stop, all[next] == " " { next += 1 } }
             skipSpaces()
             // (A title.)
             if next < stop, all[next] == "\"" || all[next] == "'" {
-                guard let end = all[(next + 1)..<stop].firstIndex(of: all[next]) else { return stop < all.count ? .none : .coming }
+                guard let end = all[(next + 1)..<stop].firstIndex(of: all[next]) else { return stop < all.count ? .broken : .coming }
                 next = end + 1
                 skipSpaces()
             }
-            guard next < stop else { return stop < all.count ? .none : .coming }
-            return all[next] == ")" ? .whole(String(all[(first + 1)..<close]), end: next + 1) : .none
+            guard next < stop else { return stop < all.count ? .broken : .coming }
+            return all[next] == ")" ? .whole(String(all[(first + 1)..<close]), end: next + 1) : .broken
         }
         guard isPath(all[first..<min(stop, first + 7)]) else { return .none }
-        guard let found = AgentPaneMediaText.address(Array(all[at..<stop]), at: 0) else { return stop < all.count || all[at..<stop].contains(where: \.isNewline) ? .none : .coming }
-        return .whole(found.address, end: at + found.end)
+        guard let found = AgentPaneMediaText.address(all, at: at, before: stop) else {
+            return stop < all.count || all[at..<stop].contains(where: \.isNewline) ? .broken : .coming
+        }
+        return .whole(found.address, end: found.end)
     }
 
     private static func isPath(_ start: some Sequence<Character>) -> Bool {
@@ -555,9 +559,17 @@ nonisolated enum AgentPaneMarkdownAddress: Equatable {
         let all = Array(text)
         var out: [Character] = []
         out.reserveCapacity(all.count + 32)
+        /// Where the last run of so many ticks starts: one with none after it opens no code.
+        var lastTicks: [Int: Int] = [:]
+        var tick = all.firstIndex(of: "`") ?? all.count
+        while tick < all.count {
+            let ticks = all[tick...].prefix { $0 == "`" }.count
+            if ticks > 0 { lastTicks[ticks] = tick }
+            tick += max(1, ticks)
+        }
         /// The "[" that are open: whether each is a picture's.
         var opens: [Bool] = []
-        var at = 0, misses = 0
+        var at = 0, broken = 0
         while at < all.count {
             var end = at + 1
             switch all[at] {
@@ -567,13 +579,18 @@ nonisolated enum AgentPaneMarkdownAddress: Equatable {
                 func run(_ from: Int) -> Int { all[from...].prefix { $0 == "`" }.count }
                 let ticks = run(at)
                 end = at + ticks
+                guard lastTicks[ticks, default: 0] >= end else { break }
                 var next = end
-                while next < all.count, all[next] != "`" || run(next) != ticks { next += all[next] == "`" ? run(next) : 1 }
-                if next < all.count { end = next + ticks }
+                while all[next] != "`" || run(next) != ticks { next += all[next] == "`" ? run(next) : 1 }
+                end = next + ticks
             case "[": opens.append(at > 0 && all[at - 1] == "!")
             case "]":
-                guard let isPicture = opens.popLast(), at + 1 < all.count, all[at + 1] == "(", misses < mostMisses else { break }
-                guard case .whole(let address, let after) = read(all, at: at + 1) else { misses += 1; break }
+                guard let isPicture = opens.popLast(), at + 1 < all.count, all[at + 1] == "(", broken < mostBroken else { break }
+                let found = read(all, at: at + 1)
+                guard case .whole(let address, let after) = found else {
+                    if found != .none { broken += 1 }
+                    break
+                }
                 out += "](" + encoded(address) + ")"
                 // (No link stands in another link's words.)
                 if !isPicture { opens = [] }

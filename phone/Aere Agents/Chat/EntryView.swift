@@ -52,12 +52,17 @@ private struct FromThread: View {
     let label: String
     let text: String
     let link: PhoneLink
+    @State private var isOpen = false
     @Environment(\.refs) private var refs
 
     var body: some View {
-        let thread = refs.thread(label)
-        Text(QuietLine.text([(thread.flatMap(link.thread)?.title ?? label, thread), (": \(RemoteNames.oneLine(PhoneText.visible(text)))", nil)]))
-            .font(.subheadline).soft().lineLimit(4).frame(maxWidth: .infinity, alignment: .leading)
+        let thread = refs.thread(label), all = PhoneText.visible(text), line = RemoteNames.oneLine(all)
+        Text(QuietLine.text([(thread.flatMap(link.thread)?.title ?? label, thread), (": \(isOpen ? all : line)", nil)]))
+            .font(.subheadline).soft().lineLimit(isOpen || line == all ? nil : 4).frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(.rect)
+            // (A press on the name opens the thread.)
+            .onTapGesture { if isOpen || line != all { withAnimation(.snappy) { isOpen.toggle() } } }
+            .accessibilityAction(named: isOpen ? "Show less" : "Show the whole message") { isOpen.toggle() }
     }
 }
 

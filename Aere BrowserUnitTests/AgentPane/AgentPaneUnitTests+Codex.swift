@@ -59,7 +59,7 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(log.toolUpdates.map(\.status), [.completed, .completed])
         XCTAssertTrue(log.toolUpdates.allSatisfy { $0.title.contains("run") }, "the step keeps its command")
         try await Task.sleep(nanoseconds: 400_000_000)
-        XCTAssertEqual(log.toolUpdates.count, 2, "one still runs, and one waits for the person: they go on")
+        XCTAssertEqual(log.toolUpdates.count, 2, "one still runs, one is a helper agent's and runs too, and one waits for the person: they go on")
         await client.respond(to: try XCTUnwrap(log.permissions.first).id, with: .selected(optionID: "decline"))
         _ = try await turn.value
         _ = await waitUntil { log.turnEnds.count == 1 }

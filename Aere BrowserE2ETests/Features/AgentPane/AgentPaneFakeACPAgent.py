@@ -283,7 +283,8 @@ def reader():
         if msg.get("method") == "thread/backgroundTerminals/list":
             # Asked during a turn too. (Two pages: the second one has "c".)
             state["lists"] = state.get("lists", 0) + 1
-            running, page = state.get("running"), 1 if (msg.get("params") or {}).get("cursor") else 0
+            asked = msg.get("params") or {}
+            running, page = ["k"] if asked.get("threadId") == "helper" else state.get("running"), 1 if asked.get("cursor") else 0
             if running is None:
                 send({"id": msg["id"], "error": {"code": -32600, "message": "thread/backgroundTerminals/list requires experimentalApi capability"}})
                 continue
@@ -976,7 +977,8 @@ def cx_prompt(msg):
             delta("steered: " + " ".join(i.get("text", "") for i in content))
     elif "noend" in text:
         # As codex-cli 0.179 does now and then: commands that are over, and no `item/completed`. "a" had a process of its own and
-        # "b" had none to name; "c" still runs; "d" waits for the person. "oldcodex": it can't list what runs.
+        # "b" had none to name; "c" still runs; "d" waits for the person. A
+        # helper agent's "k" runs on in a thread of its own, whose turn ends. "oldcodex": it can't list what runs.
         def command(name, process=None, status="inProgress"):
             return {"type": "commandExecution", "id": name, "command": "/bin/zsh -lc 'run %s'" % name, "cwd": "/tmp", "processId": process,
                     "status": status, "aggregatedOutput": None}
@@ -991,7 +993,12 @@ def cx_prompt(msg):
         cx_notify("thread/tokenUsage/updated", {"threadId": thread, "turnId": turn_id, "tokenUsage": {}})
         started(command("c", "3"))
         started(command("d"))
+        if state["running"] is not None:
+            cx_notify("item/started", {"threadId": "helper", "turnId": "h1", "item": command("k", "9"), "startedAtMs": 1})
+            cx_notify("turn/completed", {"threadId": "helper", "turn": {"id": "h1", "status": "completed", "items": []}})
         delta("on it")
+        # The model goes on beside the question.
+        threading.Timer(0.1, cx_notify, ["thread/tokenUsage/updated", {"threadId": thread, "turnId": turn_id, "tokenUsage": {}}]).start()
         ask("item/commandExecution/requestApproval", {"threadId": thread, "turnId": turn_id, "itemId": "d", "command": "run d", "startedAtMs": 1})
         state["running"] = None if state["running"] is None else []
         cx_notify("item/completed", {"threadId": thread, "turnId": turn_id, "item": dict(command("c", "3", "failed"), exitCode=1), "completedAtMs": 2})

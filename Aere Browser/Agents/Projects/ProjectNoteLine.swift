@@ -327,9 +327,21 @@ final class ProjectNoteLineRow: AgentPaneRowView {
     /// "· 2 steps": what the agent did around the note, opened under the line (the transcript gives them, `showSteps`). Identifier `aere.agentPane.activity.<the first one's entry id>`.
     let stepsButton = NSButton(title: "", target: nil, action: nil)
     private(set) var steps: [AgentPaneActivityRow] = []
+    /// What a thread wrote, when the line cuts it: a press on its words unfolds all of them under the line. (It lies over them.)
+    let wordsButton = NSButton(title: "", target: nil, action: nil)
+    private let words = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 13))
+    private(set) var isUnfolded = false
 
     override init(entry: AgentPaneEntry) {
         super.init(entry: entry)
+        wordsButton.isBordered = false
+        wordsButton.isTransparent = true
+        wordsButton.target = self
+        wordsButton.action = #selector(wordsPressed)
+        wordsButton.refusesFirstResponder = true
+        ScribbleLabels.identify(wordsButton, "aere.note.\(entry.id).words", label: "The whole message")
+        words.isHidden = true
+        [wordsButton, words].forEach(addSubview)
         stepsButton.isBordered = false
         stepsButton.alignment = .left
         stepsButton.target = self
@@ -376,14 +388,30 @@ final class ProjectNoteLineRow: AgentPaneRowView {
         stepsButton.setAccessibilityValue(open ? "expanded" : "collapsed")
     }
 
+    /// What a thread wrote; nil: another line.
+    private var message: String? { line?.kind == .wrote ? line?.threads.first?.words : nil }
+
+    @objc private func wordsPressed() {
+        unfolding(words) {
+            isUnfolded.toggle()
+            apply()
+            onHeightChange?()
+        }
+    }
+
     private func apply() {
         parts.forEach { $0.removeFromSuperview() }
         isHidden = line == nil
+        if message == nil { isUnfolded = false }
+        words.stringValue = isUnfolded ? message ?? "" : ""
+        words.font = font
+        words.isHidden = !isUnfolded
+        wordsButton.setAccessibilityValue(isUnfolded ? "expanded" : "collapsed")
         links = []
         parts = (line?.quietPieces ?? []).map { piece in
             switch piece {
             case .text(let words):
-                let field = NSTextField(labelWithString: words)
+                let field = NSTextField(labelWithString: isUnfolded ? ":" : words)
                 field.font = font
                 field.textColor = AereTheme.Swatch.inkSecondary.nsColor
                 field.lineBreakMode = .byTruncatingTail
@@ -396,7 +424,7 @@ final class ProjectNoteLineRow: AgentPaneRowView {
                 return link
             }
         }
-        parts.forEach(addSubview)
+        parts.forEach { addSubview($0, positioned: .below, relativeTo: wordsButton) }
         let isMessage = if case .user = entry.kind { true } else { false }
         ScribbleLabels.identify(self, isMessage ? "aere.agentPane.message.\(entry.id)" : "aere.note.\(entry.id)",
                                 label: line?.threads.isEmpty == false ? (line?.isOutgoing == true ? "To the threads" : "From the threads") : "Note")
@@ -405,7 +433,15 @@ final class ProjectNoteLineRow: AgentPaneRowView {
         needsDisplay = true
     }
 
-    override func height(forWidth width: CGFloat) -> CGFloat { line == nil ? 0 : Self.lineHeight }
+    override func height(forWidth width: CGFloat) -> CGFloat {
+        guard line != nil else { return 0 }
+        return Self.lineHeight + (isUnfolded ? Self.textHeight(words, width: max(0, width - Self.textX)) + 6 : 0)
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        if !wordsButton.isHidden { addCursorRect(wordsButton.frame, cursor: .pointingHand) }
+    }
 
     override func layout() {
         super.layout()
@@ -436,6 +472,12 @@ final class ProjectNoteLineRow: AgentPaneRowView {
             left -= width
         }
         if !stepsButton.isHidden { stepsButton.frame = NSRect(x: x + 5, y: 3, width: stepsWidth, height: 18) }
+        guard let message, let said = parts.last else { return wordsButton.isHidden = true }
+        let isCut = over > 0 || AgentAttentionCaption.singleLine(message, limit: 200) != message
+        wordsButton.isHidden = !isCut && !isUnfolded
+        wordsButton.frame = isUnfolded ? NSRect(x: said.frame.minX, y: 0, width: max(18, left), height: Self.lineHeight) : said.frame
+        words.frame = NSRect(x: Self.textX, y: Self.lineHeight, width: max(0, bounds.width - Self.textX), height: max(0, bounds.height - Self.lineHeight - 6))
+        window?.invalidateCursorRects(for: self)
     }
 
     override func draw(_ dirtyRect: NSRect) {

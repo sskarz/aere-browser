@@ -118,6 +118,28 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
         XCTAssertEqual(transcript.noteRows.map { $0.line?.text }, ["t2: Which colour?"])
     }
 
+    /// (Review) A thread's message can be 8,000 characters long: the line must not be all there is of it.
+    func testACutMessageUnfolds() throws {
+        let short = entry(.user(text: "Which colour?", context: nil), from: "thread t2")
+        let long = entry(.user(text: "Which of these?\n" + String(repeating: "A long choice. ", count: 40) + "Or teal?", context: nil), from: "thread t2")
+        let transcript = AgentPaneTranscriptView(frame: NSRect(x: 0, y: 0, width: 600, height: 600))
+        transcript.hidesRelays = false
+        transcript.reload([short, long, said("Teal.")])
+        transcript.layoutSubtreeIfNeeded()
+        let rows = transcript.noteRows
+        rows.forEach { $0.layoutSubtreeIfNeeded() }
+        XCTAssertTrue(rows[0].wordsButton.isHidden, "it is all there")
+        XCTAssertFalse(rows[1].wordsButton.isHidden)
+        XCTAssertEqual(rows[1].frame.height, 24)
+        rows[1].wordsButton.performClick(nil)
+        XCTAssertTrue(rows[1].isUnfolded)
+        XCTAssertGreaterThan(rows[1].frame.height, 60)
+        XCTAssertTrue(rows[1].subviews.contains { ($0 as? NSTextField)?.stringValue.hasSuffix("Or teal?") == true && !$0.isHidden })
+        XCTAssertGreaterThanOrEqual(transcript.rows[2].frame.minY, rows[1].frame.maxY, "what follows makes room")
+        rows[1].wordsButton.performClick(nil)
+        XCTAssertEqual(rows[1].frame.height, 24)
+    }
+
     func testReadingIsSaidUntilTheCoordinatorWrites() {
         XCTAssertEqual(ProjectNoteLine.reading([reported("t2"), told("t2")]), "Reading what t2 found")
         XCTAssertEqual(ProjectNoteLine.reading([told("t3", "t4"), steps()]), "Reading what t3 and t4 found")

@@ -71,6 +71,22 @@ final class AgentPaneStreamingMarkdownUnitTests: AereUnitTestCase {
         XCTAssertEqual(settled(whole), whole)
     }
 
+    func testAnAddressWithSpacesIsReadAfterManyPlainLinks() {
+        let plain = (1...30).map { "[\($0)](https://example.com/\($0)) " }.joined()
+        XCTAssertEqual(AgentPaneMarkdownAddress.spelledOut(plain + "[x](</a b.md>)"), plain + "[x](/a%20b.md)")
+        XCTAssertEqual(settled(plain + "[x](</a b"), plain + "x")
+    }
+
+    func testManyAddressesStayFast() {
+        let ticks = (1...200).map { String(repeating: "`", count: $0) + "a" }.joined()
+        for line in [String(repeating: "[a](/b) ", count: 5_000), String(repeating: "[a](</b", count: 5_000), String(repeating: "[a](/b", count: 5_000), "[a](b)" + ticks] {
+            let start = Date()
+            _ = AgentPaneMarkdownAddress.spelledOut(line)
+            _ = settled(line)
+            XCTAssertLessThan(Date().timeIntervalSince(start), 1.0, String(line.prefix(20)))
+        }
+    }
+
     func testALineThatMayBecomeAnotherBlockWaits() {
         XCTAssertEqual(settled("Intro\n#"), "Intro\n")
         XCTAssertEqual(settled("Intro\n## Ti"), "Intro\n## Ti")

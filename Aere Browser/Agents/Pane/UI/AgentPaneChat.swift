@@ -4384,13 +4384,18 @@ final class AgentPaneChat {
     /// there (the open row, or a new call, takes it).
     private func updateEarlierTool(_ call: AgentChatToolCall, inThisTurn: Bool = true) -> Bool {
         var index = entries.count - 1
-        var looked = 0
+        var looked = 0, isEarlierTurn = false
         while index >= 0, looked < Self.earlierToolSearch || !inThisTurn {
             defer { index -= 1; looked += 1 }
             switch entries[index].kind {
-            case .user where inThisTurn && Self.startsTurn(entries[index]): return false
+            case .user where Self.startsTurn(entries[index]):
+                if inThisTurn { return false }
+                isEarlierTurn = true
             case .activity(var activity):
                 guard let at = activity.tools.lastIndex(where: { $0.id == call.id }) else { continue }
+                var call = call
+                // Its turn is over, and nothing would stop it again (`settleTurnTools`).
+                if isEarlierTurn, ![.completed, .failed].contains(call.status) { call.status = activity.tools[at].status }
                 // The open row (the last, still running) is `updateActivity`'s.
                 if index == entries.count - 1, activity.isRunning { return false }
                 Self.merge(call, into: &activity.tools[at])

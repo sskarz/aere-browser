@@ -623,7 +623,10 @@ public actor CodexAppServerClient: AgentChatClient {
         let turn = Turn()
         activeTurn = turn
         steersWaiting = []
-        defer { activeTurn = nil }
+        defer {
+            activeTurn = nil
+            if turn.finished == nil { forgetCommands() }  // (it never got going, or was given up)
+        }
         var input = Self.input(content)
         // (PR 2, agent commands) "/name …" typed as the message: one of Codex's built-ins, or a skill ("$name …" with the
         // skill item, as its terminal sends it). Only what was typed counts: a picked selection, a file's text or a
@@ -1136,7 +1139,7 @@ public actor CodexAppServerClient: AgentChatClient {
             if let delta = params["delta"] as? String, !delta.isEmpty { continuation.yield(.thoughtChunk(delta)) }
         case "item/started":
             if let item = params["item"] as? [String: Any], let call = tool(from: item, finished: false) {
-                commandStarted(item)
+                commandStarted(item, thread: params["threadId"] as? String)
                 continuation.yield(.toolCall(call))
             } else if let item = params["item"] as? [String: Any], item["type"] as? String == "userMessage", !steersWaiting.isEmpty,
                       let words = Self.userMessageText(item), let index = steersWaiting.firstIndex(of: words) {
@@ -1171,8 +1174,8 @@ public actor CodexAppServerClient: AgentChatClient {
                 continuation.yield(.messageEnded)
             }
         case "thread/tokenUsage/updated":
+            modelWentOn(thread: params["threadId"] as? String)
             guard (params["threadId"] as? String) == threadID, let tokens = params["tokenUsage"] as? [String: Any] else { return }
-            modelWentOn()
             changeUsage { AgentChatUsageParsing.applyCodexTokenUsage(tokens, to: &$0) }
         case "thread/name/updated":
             guard (params["threadId"] as? String) == threadID, let title = AgentChatSessionParsing.title(params["threadName"]) else { return }
@@ -1199,7 +1202,6 @@ public actor CodexAppServerClient: AgentChatClient {
             }
         case "turn/completed":
             guard let turn = params["turn"] as? [String: Any] else { return }
-            forgetCommands()  // (the pane ends the turn's steps itself)
             let status = (turn["status"] as? String) ?? "completed"
             let message = (turn["error"] as? [String: Any])?["message"] as? String
             let done = (status: status, message: message)
@@ -1210,12 +1212,14 @@ public actor CodexAppServerClient: AgentChatClient {
             }
             if let own = ownTurnID, completed == own {
                 ownTurnID = nil
+                if activeTurn == nil { forgetCommands() }
                 continuation.yield(.background(tasks: 0, inTurn: false))
                 // (Review) Our prompt joined that turn (its answer named the same id): it ends with it.
                 guard let active = activeTurn, active.startsTurn, active.id == own else { return }
             }
             guard let active = activeTurn, active.startsTurn else { return }
             if let id = active.id, let completed, id != completed, (turn["rootTurnId"] as? String) != id { return }
+            forgetCommands()  // (the pane ends the turn's steps itself)
             active.finished = done
             active.waiter?.resume(returning: done)
             active.waiter = nil
@@ -1369,23 +1373,27 @@ public actor CodexAppServerClient: AgentChatClient {
     /// (2026-12-27) `item/completed` can come late or not at all for a command that is over: its step would spin until the
     /// turn ends. So Codex is asked which commands still run, and only a step whose command it no longer has is ended.
     private struct OpenCommand {
+        /// Its thread: a helper agent's commands are in that agent's list only.
+        let thread: String
         /// It was running for certain: one that waits for an answer, or for Codex's own review, isn't in the list either.
         var ran: Bool
         /// Looks in a row at a list without it. Its own end may be on its way at the first.
         var missing = 0
     }
 
-    private func commandStarted(_ item: [String: Any]) {
-        guard item["type"] as? String == "commandExecution", let id = item["id"] as? String, openCommands.count < Self.maxTrackedTools else { return }
+    private func commandStarted(_ item: [String: Any], thread: String?) {
+        guard item["type"] as? String == "commandExecution", let id = item["id"] as? String, let thread = thread ?? threadID,
+              openCommands.count < Self.maxTrackedTools else { return }
         // A process of its own is named only once it was started.
-        openCommands[id] = OpenCommand(ran: item["processId"] is String)
+        openCommands[id] = OpenCommand(thread: thread, ran: item["processId"] is String)
         lookAtCommands()
     }
 
     /// The token count comes when the model has the results of what it asked for: those commands ended or run in the background.
-    private func modelWentOn() {
-        guard !openCommands.isEmpty else { return }
-        for id in openCommands.keys { openCommands[id]?.ran = true }
+    private func modelWentOn(thread: String?) {
+        let its = openCommands.filter { $0.value.thread == thread }.keys
+        guard !its.isEmpty else { return }
+        for id in its { openCommands[id]?.ran = true }
         lookAtCommands()
     }
 
@@ -1414,34 +1422,54 @@ public actor CodexAppServerClient: AgentChatClient {
 
     /// Ends the steps whose commands Codex no longer has. False when there is nothing more to look at.
     private func checkCommands() async -> Bool {
-        let asked = Set(openCommands.keys)
-        guard !asked.isEmpty, let threadID else { return false }
-        var running: Set<String> = [], cursor: String?, pages = 0
-        repeat {
-            var params: [String: Any] = ["threadId": threadID]
-            params["cursor"] = cursor
-            let answer: AgentJSON?
-            do {
-                answer = try await call("thread/backgroundTerminals/list", params, timeout: Self.requestTimeout)
-            } catch {
-                answer = nil
-            }
+        let asked = openCommands.mapValues(\.thread)
+        for thread in Set(asked.values) {
+            let answer = await runningCommands(of: thread)
             guard !Task.isCancelled else { return false }
-            guard let list = answer?.object, let data = list["data"] as? [[String: Any]] else {
-                forgetCommands()  // (an older Codex can't say: the next command asks again)
-                return false
+            let its = asked.filter { $0.value == thread }.keys
+            switch answer {
+            case .these(let running): settle(its, running: running)
+            case .notNow: break
+            // (An older Codex can't say, or the thread is gone: its next command asks again.)
+            case .never: its.forEach { openCommands[$0] = nil }
             }
-            running.formUnion(data.compactMap { $0["itemId"] as? String })
-            cursor = list["nextCursor"] as? String
-            pages += 1
-        } while cursor != nil && pages < 20
+        }
+        commandLooks += 1
+        return !openCommands.isEmpty
+    }
+
+    private enum RunningCommands {
+        case these(Set<String>), notNow, never
+    }
+
+    private func runningCommands(of thread: String) async -> RunningCommands {
+        var running: Set<String> = [], cursor: String?
+        for _ in 0..<20 {
+            var params: [String: Any] = ["threadId": thread]
+            params["cursor"] = cursor
+            do {
+                guard let list = try await call("thread/backgroundTerminals/list", params, timeout: Self.requestTimeout)?.object,
+                      let data = list["data"] as? [[String: Any]] else { return .never }
+                running.formUnion(data.compactMap { $0["itemId"] as? String })
+                cursor = list["nextCursor"] as? String
+                if cursor == nil { return .these(running) }
+            } catch AgentChatError.timedOut {
+                return .notNow
+            } catch {
+                return .never
+            }
+        }
+        return .notNow  // (more than any list has)
+    }
+
+    private func settle(_ ids: some Sequence<String>, running: Set<String>) {
         let waiting = Set(permissions.values.map(\.item))
-        for id in asked {
+        for id in ids {
             guard var command = openCommands[id] else { continue }
             if running.contains(id) {
                 command.ran = true
                 command.missing = 0
-            } else if cursor == nil, command.ran, !waiting.contains(id) {
+            } else if command.ran, !waiting.contains(id) {
                 command.missing += 1
             }
             openCommands[id] = command
@@ -1451,8 +1479,6 @@ public actor CodexAppServerClient: AgentChatClient {
             tools[id] = call
             continuation.yield(.toolCallUpdate(call))
         }
-        commandLooks += 1
-        return true
     }
 
     // MARK: Requests from codex

@@ -157,6 +157,9 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
     func testAStepThatEndsInALaterTurnEndsWhereItStands() async throws {
         let agent = FakeAgent()
         let chat = await runningChat(.codex, steering: .codexTurnSteer, agent: agent)
+        func steps() -> [AgentChatToolStatus] {
+            chat.entries.compactMap { if case .activity(let activity) = $0.kind { activity.tools.map(\.status) } else { nil } }.flatMap { $0 }
+        }
         agent.say(.toolCall(tool(.inProgress)))
         agent.say(.messageChunk("It runs."))
         agent.say(.messageEnded)
@@ -169,11 +172,14 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         let running = await until { agent.prompts.count == 2 && chat.phase == .running }
         XCTAssertTrue(running)
         let before = chat.eventsHandled
+        agent.say(.toolCallUpdate(tool(.inProgress)))
+        let told = await until { chat.eventsHandled > before }
+        XCTAssertTrue(told)
+        XCTAssertEqual(steps(), [.completed], "its turn is over: more output doesn't start it again")
         agent.say(.toolCallUpdate(tool(.failed)))
-        let handled = await until { chat.eventsHandled > before }
+        let handled = await until { chat.eventsHandled > before + 1 }
         XCTAssertTrue(handled)
-        let steps = chat.entries.compactMap { if case .activity(let activity) = $0.kind { activity.tools } else { nil } }.flatMap { $0 }
-        XCTAssertEqual(steps.map(\.status), [.failed], "one step, with its end")
+        XCTAssertEqual(steps(), [.failed], "one step, with its end")
     }
 
     /// Codex runs a command and writes on while the card is up: the step goes on in its own row, and what Codex says to the

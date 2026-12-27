@@ -158,7 +158,7 @@ nonisolated enum AgentPaneStreamingMarkdown {
         var openCount: [Token: Int] = [:]
         var codeOpen: (ticks: Int, at: Int)?
         var danglingFrom: Int?
-        var i = 0, misses = 0
+        var i = 0, broken = 0
         func text(_ t: Token) -> String {
             switch t {
             case .star1: return "*"
@@ -184,9 +184,14 @@ nonisolated enum AgentPaneStreamingMarkdown {
             }
             if codeOpen != nil { i += 1; continue }
             // What stands in a whole address marks nothing ("…/_shared/a*b.html").
-            if c == "]", i + 1 < body.count, body[i + 1] == "(", misses < AgentPaneMarkdownAddress.mostMisses {
-                if case .whole(_, let end) = AgentPaneMarkdownAddress.read(body, at: i + 1) { i = end; continue }
-                misses += 1
+            if c == "]", i + 1 < body.count, body[i + 1] == "(", broken < AgentPaneMarkdownAddress.mostBroken {
+                switch AgentPaneMarkdownAddress.read(body, at: i + 1) {
+                case .whole(_, let end):
+                    i = end
+                    continue
+                case .broken, .coming: broken += 1
+                case .none: break
+                }
             }
             guard c == "*" || c == "_" || c == "~" else { i += 1; continue }
             var run = 0
@@ -301,20 +306,21 @@ nonisolated enum AgentPaneStreamingMarkdown {
         var lastOpen: Int?
         /// The last link's address is one with spaces, and isn't whole: a ")" in it doesn't end it.
         var isComing = false
-        var i = 0, misses = 0
+        var i = 0, broken = 0
         while i < body.count {
             let c = body[i]
             if c == "\\" { i += 2; continue }
             if c == "`" { inCode.toggle() }
             if !inCode, c == "]", let open = lastOpen, open == 0 || body[open - 1] != "!", i + 1 < body.count, body[i + 1] == "(",
-               misses < AgentPaneMarkdownAddress.mostMisses {
+               broken < AgentPaneMarkdownAddress.mostBroken {
                 switch AgentPaneMarkdownAddress.read(body, at: i + 1) {
                 case .whole(_, let end):
                     lastOpen = nil
                     i = end
                     continue
                 case .coming: isComing = true
-                case .none: misses += 1
+                case .broken: broken += 1
+                case .none: break
                 }
                 if isComing { break }
             }
