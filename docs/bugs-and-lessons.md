@@ -7051,3 +7051,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** The change of look holds the same place as the change of width. An answer drawn in another look has new views, so the place also knows which part of the answer it is in. A place that is held comes before following the end.
 - **Verification:** `testTripsBetweenAPageAndTheAgentsSideKeepWhatIsRead`, `testATripKeepsTheWordsInALongAnswerWithCode`, `testATripFromJustAboveTheEndComesBackThere`; found by hand with 130 questions.
 - **Lesson:** Whatever gives rows another height keeps the reader's place, not only a new width.
+
+### 2474. A message written under a question left the question waiting (2026-12-27)
+- **Area:** Agent pane, question cards
+- **Symptom:** Sanskar answered OpenCode's question by writing a normal message in the box. The card stayed until it was skipped, and the skip then sent the agent another message ("They skipped the question without answering.").
+- **Root Cause:** The message box and the card knew nothing of each other. The box stays under an `ask_person` question, and under any question when something was being written, but what was sent from it was only a message.
+- **Files / Symbols:** `AgentPaneChat.questionForMessage`, `closeQuestion`, `answerNote`; `AgentPaneController.sendFromComposer`; `RemoteHostActions.write`; `HostChat.hear`.
+- **Fix / Mitigation:** What is written under a question is its answer, once. Rules and exceptions: `docs/features/coordinator-inbox.md`, Cards.
+- **Verification:** `testAMessageUnderAnAskPersonQuestionIsTheOnlyAnswer`, `testAMessageUnderCodexsQuestionGoesBackInItsForm`, `testAMessageUnderAQuestionThatHoldsTheTurnAnswersIt`, `testWhatAMessageDoesNotAnswer`, `testAMessageUnderAskPersonsCardAnswersIt` (Mac), `testAMessageUnderAQuestionIsItsAnswer` (Linux).
+- **Lesson:** Two places to write on one screen are one conversation to the person. Whatever is asked there can be answered in either.

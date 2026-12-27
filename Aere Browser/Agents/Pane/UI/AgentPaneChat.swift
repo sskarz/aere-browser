@@ -616,7 +616,11 @@ final class AgentPaneChat {
     var pendingPermission: AgentChatPermissionRequest? { permissionQueue.first }
     /// (#1739) Every question the agent asked and nobody answered yet, oldest first. A second question used to replace
     /// the first on screen, which then waited unanswered forever (the agent stalled with no card showing).
-    private(set) var permissionQueue: [AgentChatPermissionRequest] = []
+    private(set) var permissionQueue: [AgentChatPermissionRequest] = [] {
+        didSet { if permissionQueue.first?.id != oldValue.first?.id { pendingSince = ProcessInfo.processInfo.systemUptime } }
+    }
+    /// Since when the first one is up.
+    private var pendingSince: TimeInterval = 0
     private var nextEntryID = 0
     private var dirty = IndexSet()
     private var needsReload = false
@@ -816,6 +820,10 @@ final class AgentPaneChat {
     }
     /// (Review) What a message with only files says (the person didn't write it: never put back in the box as theirs).
     static func filesOnlyText(_ count: Int) -> String { RemoteWire.filesOnly(count) }
+    /// They wrote it: it isn't what Aere puts beside files sent without words.
+    private static func isThePersonsText(_ text: String, files: [AgentPaneAttachment]) -> Bool {
+        text != withAnswer && (files.isEmpty || text != filesOnlyText(files.count))
+    }
 
     /// (iPhone, 2026-12-25) What was written on another device and didn't go: it waits here for the next message from there, or for Try
     /// again, and never lands in this Mac's box.
@@ -828,16 +836,17 @@ final class AgentPaneChat {
     /// Those of them that are in `contentAfterWake`.
     private var afarAfterWake: [AgentPaneAfar] = []
     /// A message from another device: sent now, or queued. What waits in the box here stays there. False: this chat has nothing of it.
-    func takeFromAfar(_ message: AgentPaneAfar) -> Bool {
-        let text = message.text, files = attachments.copies(of: message.files)
+    /// `note`: what Aere tells the agent with it.
+    func takeFromAfar(_ message: AgentPaneAfar, note: String? = nil, answers: AgentChatQuestion? = nil) -> Bool {
+        let text = message.text, files = attachments.copies(of: message.files), context = note.map { [AgentChatContent.text($0)] } ?? []
         // (The disk is full, say.) Never without them.
         guard files.count == message.files.count else {
             attachments.discard(files)
             return false
         }
         let isTaken = if acceptsQueuedMessage {
-            queue(text, delivery: text.hasPrefix("/") ? .afterTurn : (queueStyle.delivery(for: .returnKey) ?? .afterTurn), takesFiles: false, afar: files)
-        } else { sendFromPerson(text, context: [], contextNames: nil, takesFiles: false, afar: files) }
+            queue(text, context: context, delivery: text.hasPrefix("/") ? .afterTurn : (queueStyle.delivery(for: .returnKey) ?? .afterTurn), takesFiles: false, afar: files, answers: answers)
+        } else { sendFromPerson(text, context: context, contextNames: nil, takesFiles: false, afar: files) }
         if isTaken { AgentPaneAttachmentStore.discardSetAside(message.files) } else { attachments.discard(files) }
         return isTaken
     }
@@ -1044,10 +1053,10 @@ final class AgentPaneChat {
     /// The person wrote `text` while the agent works (or starts): it waits in the queue and reaches the agent the way
     /// `delivery` says (into the turn, or after it). The files in the box go with it. False when the chat can't take it
     /// (ended, failed, set aside, or 20 already wait). (Your Machines) `takesFiles` false: written on another Mac, so what
-    /// waits in the box here stays there. `afar`: written on another device, with these files.
+    /// waits in the box here stays there. `afar`: written on another device, with these files. `answers`: the `ask_person` question it answers.
     @discardableResult
     func queue(_ text: String, context: [AgentChatContent] = [], contextNames: String? = nil,
-               delivery: AgentPaneQueueDelivery, takesFiles: Bool = true, afar: [AgentPaneAttachment]? = nil) -> Bool {
+               delivery: AgentPaneQueueDelivery, takesFiles: Bool = true, afar: [AgentPaneAttachment]? = nil, answers: AgentChatQuestion? = nil) -> Bool {
         guard !holdsMessages, !isSetAside else { return false }
         switch phase {
         case .failed, .closed, .ready, .resting: return false
@@ -1062,7 +1071,7 @@ final class AgentPaneChat {
         // Before the agent started, or while the message waits for a slot, nothing runs to steer: after the turn.
         // (Review) Kept as `.intoTurn` it would sit under "Steering" until a step of the next turn ran.
         let way: AgentPaneQueueDelivery = phase == .running && canSteer ? delivery : .afterTurn
-        personQueue.add(text, files: files, context: context, contextNames: contextNames, delivery: way, typed: typed, isFromAfar: afar != nil)
+        personQueue.add(text, files: files, context: context, contextNames: contextNames, delivery: way, typed: typed, isFromAfar: afar != nil, answers: answers)
         hasUnseenFinish = false
         if let project = projectSpaceID { ProjectMessageGuard.personWrote(in: project) }
         onChange?(.queue)
@@ -1188,6 +1197,7 @@ final class AgentPaneChat {
         let before = draftToRestore
         draftToRestore = (AgentPaneMessageQueue.draft(taken, before: before?.text ?? "", typedLast: false),
                           (before?.files ?? []) + taken.flatMap(\.files))
+        askAgain(taken)
     }
 
     /// Takes one queued message back into the box (its row's Edit).
@@ -1204,7 +1214,13 @@ final class AgentPaneChat {
     func removeQueued(_ id: Int) {
         guard let message = personQueue.remove(id) else { return }
         attachments.discard(message.files)
+        askAgain([message])
         onChange?(.queue)
+    }
+
+    /// The agent never got these: the questions they answered are up again.
+    private func askAgain(_ messages: [AgentPaneQueuedMessage]) {
+        for question in messages.compactMap(\.answers) { _ = askPerson(question) }
     }
 
     /// ⌃Return (Claude Code) / a row's Send now: what is queued goes now. A turn that runs stops first; the messages
@@ -1725,7 +1741,7 @@ final class AgentPaneChat {
         queuedMessages.insert(contentsOf: sent.filter { !$0.isThePersons }.map { ($0.text, $0.from, $0.forward, $0.raw) }, at: 0)
         let mine = sent.filter(\.isThePersons).compactMap(\.own)
         sayLeftOut(attachments.giveBack(mine.flatMap(\.files)))
-        if !mine.isEmpty { keepUnsent(mine.filter { $0.files.isEmpty || $0.text != Self.filesOnlyText($0.files.count) }.map(\.text)) }
+        if !mine.isEmpty { keepUnsent(mine.filter { Self.isThePersonsText($0.text, files: $0.files) }.map(\.text)) }
         holdFromAfar(setAside(sent.flatMap(\.afar)))
     }
 
@@ -3178,7 +3194,7 @@ final class AgentPaneChat {
         if phase == .resting {
             contentAfterWake = content
             let persons = Self.isThePersons(from) && setsTitle
-            let wrote = !(files.count > 0 && text == Self.filesOnlyText(files.count))
+            let wrote = Self.isThePersonsText(text, files: files)
             textAfterWake = persons && wrote && fromAfar.isEmpty ? text : nil
             afarAfterWake = fromAfar
             answerAfterWake = from == Self.codexAnswerSource
@@ -3498,7 +3514,11 @@ final class AgentPaneChat {
     }
 
     /// (Decision cards) The person's answer to an agent's question: several choices, or their own words.
-    func answerQuestion(requestID: String?, words: [String]) {
+    /// `message`: they are a message from the box here, or from another device's.
+    func answerQuestion(requestID: String?, words: [String], message: AgentPaneAfar? = nil, isFromAfar: Bool = false) {
+        if let message, let request = permissionQueue.first, request.id == requestID, let form = request.form {
+            formMessages[form, default: []].append((message, isFromAfar))
+        }
         answer(requestID: requestID, with: .answered(words))
     }
 
@@ -3528,7 +3548,20 @@ final class AgentPaneChat {
         formAnswers = formAnswers.filter { openForms[$0.key] != nil }
         formDrafts = formDrafts.filter { openForms[$0.key] != nil }
         nextQuestionForm = nil
+        let unsent = formMessages.filter { openForms[$0.key] == nil }.values.flatMap { $0 }
+        formMessages = formMessages.filter { openForms[$0.key] != nil }
+        guard !unsent.isEmpty, phase != .closed else { return }
+        let mine = unsent.filter { !$0.isFromAfar }.map(\.message.text)
+        if !mine.isEmpty { draftToRestore = (([draftToRestore?.text].compactMap { $0 } + mine).joined(separator: "\n\n"), draftToRestore?.files ?? []) }
+        for one in unsent where one.isFromAfar {
+            appendEntry(.notice(text: "Your answer wasn't sent: \(AgentAttentionCaption.singleLine(one.message.text, limit: 1_200))", isProblem: true))
+        }
+        onChange?(.queue)
     }
+
+    /// Messages that answered a question of a form which isn't over: the agent gets its answers together at the end. It never does when the
+    /// turn is stopped before: then they go back in the box, or are said in the chat.
+    private var formMessages: [String: [(message: AgentPaneAfar, isFromAfar: Bool)]] = [:]
 
     /// (Question card) What the person answered in forms that are still being asked: by form, then by the question's place.
     private var formAnswers: [String: [Int: AgentPaneCard.Answered]] = [:]
@@ -3550,13 +3583,57 @@ final class AgentPaneChat {
                 topic: AgentAttentionCaption.withoutMarks(AgentAttentionCaption.singleLine(question.header ?? question.text, limit: 1_200)), words: shown ?? [], isSkipped: labels == nil)
         }
         guard question.isLast, let answers = formAnswers.removeValue(forKey: form) else { return }
+        formMessages[form] = nil
         formDrafts[form] = nil
         let card = AgentPaneCard(kind: .answered(agent: question.source ?? choice.displayName,
                                                  answers: answers.keys.sorted().compactMap { answers[$0] }))
         if openForms[form] == nil { appendCard(card) } else { placeAnswer(.card(card)) }
     }
 
-    private func answer(requestID: String?, with answer: AgentChatPermissionAnswer) {
+    // MARK: Answering from the message box (2026-12-27)
+
+    /// The question a message the person sends now is the answer to, as if it were typed in the card's "Something else…" row. Not one that
+    /// takes no words of theirs, a secret (the box shows what is typed), nor an MCP server's form: what is written to the agent is not
+    /// for that server.
+    var questionForMessage: AgentChatPermissionRequest? {
+        guard !holdsMessages, !isSetAside, !hasFailed, phase != .closed, let request = pendingPermission, let question = request.question,
+              question.allowsOther, !question.hidesAnswer else { return nil }
+        if localQuestions.contains(request.id) { return request }
+        // A form field without choices may want a number, or come from a server the agent doesn't name. (Codex names it.)
+        return phase == .running && client != nil && (choice.kind == .codex || !question.options.isEmpty) ? request : nil
+    }
+
+    /// `text` came from another device: it answers what has been up long enough to be read there and answered. One sent just before the
+    /// question came was written for something else.
+    func question(forMessageFromAfar text: String) -> AgentChatPermissionRequest? {
+        guard AgentChatQuestion.canBeAnswer(text), ProcessInfo.processInfo.systemUptime - pendingSince >= Self.afarReadingTime else { return nil }
+        return questionForMessage
+    }
+    static var afarReadingTime: TimeInterval = 2
+
+    /// The message goes to the agent as any other and is the answer by itself (`ask_person`: its answers are messages anyway, and this one
+    /// needn't wait for the turn's end). The others are answered with `answerQuestion`: the agent waits for the answer in its own form.
+    func isAnsweredByMessage(_ request: AgentChatPermissionRequest) -> Bool { localQuestions.contains(request.id) && request.form == nil }
+
+    /// What Aere tells the agent with that message. `beside`: what the person had ticked or typed on the card.
+    func answerNote(beside: [String] = []) -> String {
+        let waiting = permissionQueue.filter(isAnsweredByMessage).count
+        return "From Aere: the person wrote this message as the answer to your ask_person card, which is closed now."
+            + (waiting > 1 ? " (Of the \(waiting) that waited, it is the one you asked first.)" : "")
+            + (beside.isEmpty ? "" : " On the card they had also put: \(beside.joined(separator: ", "))")
+    }
+
+    /// That message is on its way: the card goes, and nothing else is sent for it.
+    func closeQuestion(_ requestID: String, saidInMessage words: [String]) {
+        guard let request = permissionQueue.first, request.id == requestID, isAnsweredByMessage(request) else { return }
+        answer(requestID: requestID, with: .answered(words), isInMessage: true)
+    }
+
+    /// What goes to the agent right after an answer that can't hold it: files, a picked selection.
+    static let withAnswer = "This goes with my answer."
+
+    /// `isInMessage`: a message of the person's says it already (`closeQuestion`).
+    private func answer(requestID: String?, with answer: AgentChatPermissionAnswer, isInMessage: Bool = false) {
         guard let request = permissionQueue.first, request.id == requestID else { return }
         let local = localQuestions.contains(request.id)
         guard local || client != nil else { return }
@@ -3591,7 +3668,10 @@ final class AgentPaneChat {
         if local {
             localQuestions.remove(request.id)
             guard let question = request.question else { return }
-            guard let form = request.form, let isOver else { return deliverLocalAnswer(question, answer) }
+            guard let form = request.form, let isOver else {
+                if !isInMessage { deliverLocalAnswer(question, answer) }
+                return
+            }
             noteFormAnswer(answer, to: question, of: request)
             if isOver, let done = openForms.removeValue(forKey: form), answer != .cancelled { sendOpenAnswers(done) }
             return

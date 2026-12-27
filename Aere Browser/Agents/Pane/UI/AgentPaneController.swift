@@ -1261,6 +1261,8 @@ final class AgentPaneController {
             pane.composer.placeholder = newChatPlaceholder
         }
         refreshProjectPage()
+        // (2026-12-27) A question is up, and what is written here answers it.
+        if chat?.questionForMessage != nil, !pane.composerCard.isArchivedOff { pane.composer.placeholder = "Answer \(name)…" }
         pane.offersHistory = chat?.canListSessions ?? false
         pane.sendButton.isEnabled = (chat?.phase == .ready || chat?.phase == .resting || chat?.acceptsQueuedMessage == true)
             && !pane.composerCard.isArchivedOff
@@ -2401,7 +2403,7 @@ final class AgentPaneController {
             refreshTitle()
         case .permission:
             showPermissionCard()
-            refreshWorking()
+            refreshPhase()
         case .queue:
             refreshQueue()
         }
@@ -2427,7 +2429,7 @@ final class AgentPaneController {
             || !(chat?.attachments.pending.isEmpty ?? true)
         pane.composerCard.offersSendWhileRunning = (chat?.isBusy ?? false) && hasDraft
         let steers = chat.map { $0.queueStyle.returnDelivers == .intoTurn && $0.canSteer && !$0.queueStyle.waitsForAStep } ?? false
-        pane.sendButton.toolTip = chat?.isBusy == true ? (steers ? "Steer (return)" : "Queue (return)") : "Send"
+        pane.sendButton.toolTip = chat?.questionForMessage != nil ? "Answer (return)" : chat?.isBusy == true ? (steers ? "Steer (return)" : "Queue (return)") : "Send"
     }
 
     /// Messages queued from this pane (tests).
@@ -2473,7 +2475,7 @@ final class AgentPaneController {
         }
         // Send what is queued now (Claude Code's ⌃Return): the draft is queued behind them first.
         if key == style.sendNowKey, chat.isBusy || !chat.personQueue.isEmpty {
-            if !typed.isEmpty || !chat.attachments.pending.isEmpty, chat.acceptsQueuedMessage { sendFromComposer(.returnKey) }
+            if !typed.isEmpty || !chat.attachments.pending.isEmpty, chat.acceptsQueuedMessage { sendFromComposer(.returnKey, stopsTurn: true) }
             chat.sendQueuedNow()
             return true
         }
@@ -2691,7 +2693,8 @@ final class AgentPaneController {
     @objc private func stopPressed() { cancelTurn() }
 
     /// Return in the composer / Send.
-    func sendFromComposer(_ key: AgentPaneQueueKey = .returnKey) {
+    /// `stopsTurn`: what is queued goes right after this, instead of what runs (`sendNowKey`).
+    func sendFromComposer(_ key: AgentPaneQueueKey = .returnKey, stopsTurn: Bool = false) {
         // (Agent experience PR A) An archived project's composer is off.
         guard view?.composerCard.isArchivedOff != true else { return }
         guard let pane = view, let chat, let browser, !isSending else { return }
@@ -2731,6 +2734,20 @@ final class AgentPaneController {
             chat.showNote("Codex's /\(slash.name) takes only typed words. The files and selection stay here for your next message.")
             return
         }
+        // (2026-12-27) A question is on screen: what is written under it is the answer to it, not one more message beside it.
+        var asked = AgentChatQuestion.canBeAnswer(text) ? questionForMessage(in: chat) : nil
+        if let card = asked, !chat.isAnsweredByMessage(card.request) {
+            asked = nil
+            // The harness's other keys (queue it for later, stop and send) mean just that.
+            if key == .returnKey, !stopsTurn, !text.isEmpty || hasFiles {
+                answer(card, saying: text, in: chat, of: pane)
+                guard !chat.attachments.pending.isEmpty || chipsOn.contains(.selection) && pickedSelection != nil else { return }
+                text = AgentPaneChat.withAnswer
+            }
+        }
+        let beside = asked?.wordsBesideMessage ?? [], files = chat.attachments.pending.filter { $0.pastedLines == nil }.count
+        let said = beside + [!text.isEmpty ? text : files > 0 ? AgentPaneChat.filesOnlyText(files) : "Pasted text"]
+        let note = asked == nil ? [] : [AgentChatContent.text(chat.answerNote(beside: beside))]
         // (2026-12-17) While the agent works (or starts), the message is queued the way its harness does it.
         if chat.acceptsQueuedMessage {
             guard !text.isEmpty || hasFiles else { return }
@@ -2742,10 +2759,11 @@ final class AgentPaneController {
             let picked = chipsOn.contains(.selection) ? pickedSelection : nil
             let gathered = AgentPaneContext.gather(selection: picked, from: browser,
                                                    embedded: chat.agentInfo?.acceptsEmbeddedContext ?? false)
-            guard chat.queue(text, context: gathered.blocks, contextNames: gathered.names, delivery: delivery) else {
+            guard chat.queue(text, context: gathered.blocks + note, contextNames: gathered.names, delivery: delivery, answers: asked?.question) else {
                 NSSound.beep()
                 return
             }
+            if let asked { chat.closeQuestion(asked.request.id, saidInMessage: said) }
             queuedMessages += 1
             pane.cue.sent()
             chat.usedInSpace = browser.currentSpaceID
@@ -2778,13 +2796,14 @@ final class AgentPaneController {
         pane.composer.string = ""
         pane.composer.needsDisplay = true
         pane.composerDidChange()
-        guard chat.sendFromPerson(text, context: gathered.blocks, contextNames: gathered.names) else {
+        guard chat.sendFromPerson(text, context: gathered.blocks + note, contextNames: gathered.names) else {
             if pane.composer.string.isEmpty {
                 pane.composer.string = typed
                 pane.composerDidChange()
             }
             return
         }
+        if let asked { chat.closeQuestion(asked.request.id, saidInMessage: said) }
         sentMessages += 1
         pane.cue.sent()
         chat.usedInSpace = browser.currentSpaceID
@@ -2795,6 +2814,30 @@ final class AgentPaneController {
         refreshSendWhileRunning()
         chipsOn = []
         if picked != nil { pickedSelection = nil }
+        refreshChips()
+    }
+
+    /// The card on screen, when a message sent now answers it (`AgentPaneChat.questionForMessage`).
+    private func questionForMessage(in chat: AgentPaneChat) -> AgentPaneQuestionCard? {
+        guard let request = chat.questionForMessage, let card = view?.questionCard, card.request.id == request.id, !card.isSettled, card.isOldEnough
+        else { return nil }
+        return card
+    }
+
+    /// The box's words are the answer on `card`. Files and a picked selection stay in the box.
+    private func answer(_ card: AgentPaneQuestionCard, saying text: String, in chat: AgentPaneChat, of pane: AgentPaneView) {
+        let inlined = AgentPastedText.inline(text, files: chat.attachments.takePending())
+        chat.attachments.putBack(inlined.files)
+        let said = inlined.text.isEmpty ? AgentPaneChat.filesOnlyText(inlined.files.count) : inlined.text
+        let words = card.wordsBesideMessage + [said]
+        pane.closeMenu()
+        // First: the form's next question takes the place of an empty box.
+        pane.composer.string = ""
+        pane.composer.needsDisplay = true
+        pane.composerDidChange()
+        pane.cue.answered(yes: true)
+        chat.answerQuestion(requestID: card.request.id, words: words, message: inlined.text.isEmpty ? nil : AgentPaneAfar(said))
+        refreshSendWhileRunning()
         refreshChips()
     }
 

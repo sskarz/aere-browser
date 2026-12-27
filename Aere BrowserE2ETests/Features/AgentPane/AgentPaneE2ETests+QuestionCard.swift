@@ -227,4 +227,56 @@ extension AgentPaneE2ETests {
         XCTAssertNil(pane.permissionCard)
         XCTAssertNil(summary(chat), "a question that was stopped has no answers to show")
     }
+
+    /// (2026-12-27) What is written in the message box under a question is the answer to it, as if it were typed in its "Something else…" row:
+    /// the card goes, and the agent hears it once.
+    func testAMessageUnderAskPersonsCardAnswersIt() async throws {
+        AgentPanePermissionCard.answerGuardDelay = 0
+        addTeardownBlock { AgentPanePermissionCard.answerGuardDelay = 0.5 }
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        let client = try await paneOpenChat(rig, in: controller, window: window)
+        let pane = try paneView(controller)
+        let chat = try XCTUnwrap(controller.agentPaneController.chat)
+        try await paneSend("hello", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        XCTAssertTrue(chat.askPerson(AgentChatQuestion(text: "Save an API key?", options: [.init(label: "Yes"), .init(label: "No")], allowsOther: true)))
+        _ = try await questionCard(pane, "Save an API key?")
+        XCTAssertTrue(pane.composer.placeholder.hasPrefix("Answer "), pane.composer.placeholder)
+        await paneSnapshot(window, "agent-pane-question-message-box")
+        try await paneSend("use last week's", controller: controller, window: window)
+        XCTAssertNil(chat.pendingPermission)
+        _ = await waitUntil { pane.permissionCard == nil }
+        XCTAssertNil(pane.permissionCard, "nothing is left to skip")
+        _ = await paneWaitTurn(controller)
+        XCTAssertEqual(client.prompts.count, 2, "one message, nothing after it")
+        XCTAssertTrue(paneTranscriptText(controller).contains("U: use last week's"))
+        XCTAssertFalse(pane.composer.placeholder.hasPrefix("Answer "), pane.composer.placeholder)
+    }
+
+    /// The agent's own question, which came while something was being written: Return answers it, and queues nothing.
+    func testAMessageUnderAQuestionThatHoldsTheTurnAnswersIt() async throws {
+        AgentPanePermissionCard.answerGuardDelay = 0.3
+        addTeardownBlock { AgentPanePermissionCard.answerGuardDelay = 0.5 }
+        let rig = paneRig()
+        let (controller, window) = try paneWindow()
+        let client = try await paneOpenChat(rig, in: controller, window: window)
+        let pane = try paneView(controller)
+        let chat = try XCTUnwrap(controller.agentPaneController.chat)
+        window.makeFirstResponder(pane.composer)
+        pane.composer.string = "Temporal"
+        XCTAssertTrue(chat.send("[question] go", context: [], contextNames: nil))
+        let card = try await questionCard(pane, "Which date library?")
+        XCTAssertFalse(pane.composerCard.isHidden)
+        let isOld = await waitUntil { card.isOldEnough }
+        XCTAssertTrue(isOld)
+        driver.pressReturn(in: window)
+        _ = await paneWaitTurn(controller)
+        XCTAssertEqual(client.answers, [.answered(["Temporal"])])
+        XCTAssertEqual(client.prompts.count, 1)
+        XCTAssertTrue(chat.queuedMessages.isEmpty)
+        XCTAssertNil(pane.permissionCard)
+        XCTAssertEqual(pane.composer.string, "")
+        XCTAssertEqual(summary(chat)?.answers.map(\.line), ["Temporal"])
+    }
 }
