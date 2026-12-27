@@ -87,6 +87,21 @@ struct AgentPaneForward: Equatable {
     var typed: String? = nil
 }
 
+/// (2026-12-27) The person's pick of another agent for a chat, while it goes on.
+@MainActor
+final class AgentPaneSwitch {
+    let task: Task<Void, Never>
+    /// The person picked the chat's own agent again: it stays with that one.
+    private(set) var isCalledOff = false
+
+    init(task: Task<Void, Never>) { self.task = task }
+
+    func callOff() {
+        isCalledOff = true
+        task.cancel()
+    }
+}
+
 /// (iPhone, 2026-12-25) A message the person wrote on another device, with its files. They are copied into the chat that takes it.
 struct AgentPaneAfar: Equatable {
     var text: String
@@ -905,11 +920,6 @@ final class AgentPaneChat {
         // (2026-12-17, review) The person's files are copied into this chat's own folder once it takes the message: the
         // coordinator chat's folder goes when it closes, maybe before a queued forward is sent. (Nightly review) Not
         // before: a forward the chat refuses (too many waiting) left its copies behind.
-        func copied(_ forward: AgentPaneForward?) -> AgentPaneForward? {
-            guard var forward, !forward.files.isEmpty else { return forward }
-            forward.files = attachments.copies(of: forward.files)
-            return forward
-        }
         switch phase {
         case .failed, .closed: return false
         case .ready, .resting:
@@ -923,6 +933,12 @@ final class AgentPaneChat {
         guard queuedMessages.count < Self.maxQueuedMessages || from == Self.codexAnswerSource else { return false }
         queuedMessages.append((text, from, copied(forward), raw))
         return true
+    }
+
+    private func copied(_ forward: AgentPaneForward?) -> AgentPaneForward? {
+        guard var forward, !forward.files.isEmpty else { return forward }
+        forward.files = attachments.copies(of: forward.files)
+        return forward
     }
 
     private func sendContentAfterWake() {
@@ -1211,9 +1227,11 @@ final class AgentPaneChat {
         let names = going.compactMap(\.contextNames).joined(separator: ", ")
         // (Nightly SEC-G3) Pasted words in any of them: what was typed, in the same order (`AgentPaneEntry.typed`).
         let typed = going.contains { $0.typed != nil } ? going.map { $0.typed ?? $0.text }.joined(separator: "\n\n") : nil
+        let own = going.filter { !$0.isFromAfar }
         onChange?(.queue)
         if !send(text, context: context, contextNames: names.isEmpty ? nil : names, takesFiles: false, queuedFiles: files,
-                 typed: typed, fromAfar: going.filter(\.isFromAfar).map { AgentPaneAfar($0.text, files: $0.files) }) {
+                 typed: typed, fromAfar: going.filter(\.isFromAfar).map { AgentPaneAfar($0.text, files: $0.files) },
+                 ownPart: own.isEmpty ? nil : (own.map(\.text).joined(separator: "\n\n"), own.flatMap(\.files))) {
             // (Review) Couldn't go: back in the queue, nothing lost.
             for message in going.reversed() { personQueue.putFront(message) }
             onChange?(.queue)
@@ -1482,7 +1500,8 @@ final class AgentPaneChat {
     /// Who a reopened chat's summary comes from (Aere; it never reopens a resolved thread by itself).
     static let summarySource = "Aere · a summary of this chat so far"
     /// (Review) A message is on its way to the agent (kept for after a wake, or queued behind a turn).
-    var hasMessageWaiting: Bool { contentAfterWake != nil || !queuedMessages.isEmpty || !personQueue.isEmpty }
+    /// (Those a failed one still has for Try again, or for the agent before, aren't.)
+    var hasMessageWaiting: Bool { contentAfterWake != nil || !(queuedMessages.isEmpty || hasFailed && isTakingOver) || !personQueue.isEmpty }
 
     /// (2026-12-16) Instead of `start`: the chat rests until a message goes to it (the person's, the coordinator's, a
     /// comment). Only before it started.
@@ -1584,11 +1603,29 @@ final class AgentPaneChat {
         }
     }
 
-    /// What was on its way to the agent, for the next one.
+    /// What was on its way to the agent, for the next one. The files with it are in folders of their own: the chat may close before.
     struct Unsent {
         fileprivate var messages: [(text: String, from: String?, forward: AgentPaneForward?, raw: String?)] = []
         var afar: [AgentPaneAfar] = []
+        /// The next one carries on by itself.
+        var carriesOn = false
         var isEmpty: Bool { messages.isEmpty && afar.isEmpty }
+        static func + (first: Unsent, second: Unsent) -> Unsent {
+            Unsent(messages: first.messages + second.messages, afar: first.afar + second.afar, carriesOn: first.carriesOn || second.carriesOn)
+        }
+    }
+
+    /// The person's last pick of another agent for this chat, while it goes on. It goes along to the chat that takes over, and back.
+    var agentSwitch: AgentPaneSwitch?
+    /// What waits here while it isn't clear yet which agent gets it: one was picked, and then another.
+    private(set) var held = Unsent()
+    func hold(_ unsent: Unsent) {
+        (isSetAside, holdsMessages) = (false, false)
+        held = held + unsent
+    }
+    func takeHeld() -> Unsent {
+        defer { held = Unsent() }
+        return held
     }
 
     /// Another agent is about to take over: its turn stops, and what waits is taken out. What the person queued is in the box's draft
@@ -1600,18 +1637,26 @@ final class AgentPaneChat {
         restoreToBox(personQueue.takeAll { !$0.isFromAfar })
         unsent.afar = takeWaitingFromAfar()
         unsent.messages = queuedMessages
+        for index in unsent.messages.indices {
+            guard let files = unsent.messages[index].forward?.files, !files.isEmpty else { continue }
+            unsent.messages[index].forward?.files = attachments.setAside(files)
+        }
         queuedMessages = []
         // (Those that woke it are in the chat already.)
         (contentAfterWake, textAfterWake, afarAfterWake, answerAfterWake, filesAfterWake) = (nil, nil, [], false, [])
         cancel()
-        return unsent
+        return takeHeld() + unsent
     }
 
-    /// It couldn't be handed over after all.
-    func goOnAfterAll(with unsent: Unsent) {
+    /// No agent takes over after all: what waited goes to this one.
+    func goOnAfterAll(with unsent: Unsent = Unsent()) {
         (isSetAside, holdsMessages) = (false, false)
-        for message in unsent.messages where !deliver(message.text, from: message.from, forward: message.forward, raw: message.raw) {
-            appendEntry(.notice(text: "\(message.from.map { "The message from \($0)" } ?? "A waiting message") wasn't sent.", isProblem: true))
+        let unsent = takeHeld() + unsent
+        for message in unsent.messages {
+            if !deliver(message.text, from: message.from, forward: message.forward, raw: message.raw) {
+                appendEntry(.notice(text: "\(message.from.map { "The message from \($0)" } ?? "A waiting message") wasn't sent.", isProblem: true))
+            }
+            AgentPaneAttachmentStore.discardSetAside(message.forward?.files ?? [])
         }
         goOnFromAfar(unsent.afar)
         onChange?(.queue)
@@ -1619,21 +1664,46 @@ final class AgentPaneChat {
 
     /// The chat was deleted meanwhile: they wait in it as anything else that did, for Undo.
     func keep(_ unsent: Unsent) {
-        queuedMessages += unsent.messages
+        queuedMessages += taken(unsent.messages)
         holdFromAfar(unsent.afar)
     }
 
-    /// Messages that went to this agent while it takes over. Until it has taken one they aren't said to anyone.
-    private var sentMeanwhile: [(text: String, files: [AgentPaneAttachment], from: String?, forward: AgentPaneForward?, raw: String?, afar: [AgentPaneAfar])] = []
+    private func taken(_ messages: [(text: String, from: String?, forward: AgentPaneForward?, raw: String?)]) -> [(text: String, from: String?, forward: AgentPaneForward?, raw: String?)] {
+        messages.map { message in
+            defer { AgentPaneAttachmentStore.discardSetAside(message.forward?.files ?? []) }
+            return (message.text, message.from, copied(message.forward), message.raw)
+        }
+    }
+
+    /// A message that went to this agent while it takes over. `own`: the person's part of it that was written on this Mac.
+    private struct SentMeanwhile {
+        var text: String
+        var from: String?
+        var forward: AgentPaneForward?
+        var raw: String?
+        var own: (text: String, files: [AgentPaneAttachment])?
+        var afar: [AgentPaneAfar]
+        var isThePersons: Bool { AgentPaneChat.isThePersons(from) && forward == nil }
+        /// It was refused, and is sent again.
+        func isAgain(_ other: SentMeanwhile) -> Bool {
+            text == other.text && from == other.from && forward?.key == other.forward?.key && own?.files.count == other.own?.files.count
+                && afar.map(\.files.count) == other.afar.map(\.files.count)
+        }
+    }
+    /// Until the agent has taken one they aren't said to anyone.
+    private var sentMeanwhile: [SentMeanwhile] = []
+
+    private func noteSentMeanwhile(_ message: SentMeanwhile) {
+        sentMeanwhile.removeAll { message.isAgain($0) }
+        sentMeanwhile.append(message)
+    }
 
     /// It doesn't get them after all: they wait again, the person's in the box.
     private func takeBackSent() {
         let sent = sentMeanwhile
         sentMeanwhile = []
-        for message in sent.reversed() where message.afar.isEmpty && !(Self.isThePersons(message.from) && message.forward == nil) {
-            queuedMessages.insert((message.text, message.from, message.forward, message.raw), at: 0)
-        }
-        let mine = sent.filter { $0.afar.isEmpty && Self.isThePersons($0.from) && $0.forward == nil }
+        queuedMessages.insert(contentsOf: sent.filter { !$0.isThePersons }.map { ($0.text, $0.from, $0.forward, $0.raw) }, at: 0)
+        let mine = sent.filter(\.isThePersons).compactMap(\.own)
         sayLeftOut(attachments.giveBack(mine.flatMap(\.files)))
         if !mine.isEmpty { keepUnsent(mine.filter { $0.files.isEmpty || $0.text != Self.filesOnlyText($0.files.count) }.map(\.text)) }
         holdFromAfar(setAside(sent.flatMap(\.afar)))
@@ -1678,7 +1748,7 @@ final class AgentPaneChat {
         noteRow = nextEntryID
         appendEntry(.user(text: note.text, context: nil))
         entries[entries.count - 1].from = note.from
-        queuedMessages = unsent.messages
+        queuedMessages = taken(unsent.messages)
         goOnFromAfar(unsent.afar)
         rowsWereReplaced()
     }
@@ -1696,14 +1766,15 @@ final class AgentPaneChat {
     /// It has to start again to go on.
     private(set) var wasEndedForNext = false
 
-    /// The person picked the agent before again: the chat with it, as it was. `unsent`: what the others told this one meanwhile, for
-    /// `goOnAfterAll`. What the person sent it is in the box's words and files.
+    /// Another agent was picked: the chat with the one before, as it was. `unsent`: what the others told this one meanwhile, for the one
+    /// that has the chat in the end. What the person sent it is in the box's words and files.
     func giveBack() -> (chat: AgentPaneChat, unsent: Unsent)? {
         guard isTakingOver, let earlier = before else { return nil }
         before = nil
         isBehind = true
         takeBackSent()
-        let unsent = stopForNext()
+        var unsent = stopForNext()
+        unsent.carriesOn = carriesOnByItself
         (earlier.isBehind, earlier.isSetAside, earlier.holdsMessages) = (false, false, false)
         for entry in entries where entry.id > noteRow ?? .max { if case .card(let card) = entry.kind { earlier.appendCard(card) } }
         earlier.cardsAside = cardsAside
@@ -2974,9 +3045,11 @@ final class AgentPaneChat {
     /// `setsTitle` false: a command Aere sends for the person (Inkwell's `/context`) never names the chat.
     /// (2026-12-17) `forward`: a message of the person's that the coordinator forwarded (`from` `forwardedSource`): the
     /// coordinator's note and the person's files go with it (nothing is taken from this chat's composer then).
+    /// `ownPart`: what of it was written here, when some of it is `fromAfar`.
     func send(_ text: String, context: [AgentChatContent], contextNames: String?, from: String? = nil, takesFiles: Bool = true,
               setsTitle: Bool = true, forward: AgentPaneForward? = nil, queuedFiles: [AgentPaneAttachment] = [],
-              typed: String? = nil, raw: String? = nil, fromAfar: [AgentPaneAfar] = [], onSettled: ((Bool) -> Void)? = nil) -> Bool {
+              typed: String? = nil, raw: String? = nil, fromAfar: [AgentPaneAfar] = [], ownPart: (text: String, files: [AgentPaneAttachment])? = nil,
+              onSettled: ((Bool) -> Void)? = nil) -> Bool {
         guard !holdsMessages else { return false }
         ProjectSpaces.numberIfNeeded(self)
         guard phase == .ready && client != nil || phase == .resting else { return false }
@@ -3045,7 +3118,9 @@ final class AgentPaneChat {
         entries[entries.count - 1].attachments = files
         entries[entries.count - 1].from = from
         entries[entries.count - 1].typed = typedWords
-        if isTakingOver, setsTitle { sentMeanwhile.append((text, files, from, forward, raw, fromAfar)) }
+        if isTakingOver, setsTitle {
+            noteSentMeanwhile(SentMeanwhile(text: text, from: from, forward: forward, raw: raw, own: fromAfar.isEmpty ? (text, files) : ownPart, afar: fromAfar))
+        }
         commandTurn = command.map { ($0, entries[entries.count - 1].id, usage.contextUsed, housekeeping) }
         if isForwarded {
             entries[entries.count - 1].note = forward?.note.flatMap { $0.isEmpty ? nil : $0 }
@@ -5402,16 +5477,21 @@ final class AgentPaneChat {
         if queuedMessages.count < waiting {
             appendEntry(.notice(text: "Your answer wasn't sent: this chat stopped.", isProblem: true))
         }
-        // (They wait for the one that takes over, or go back to the one before.)
-        guard !queuedMessages.isEmpty, !isTakingOver else { return }
+        guard !queuedMessages.isEmpty else { return }
         let count = queuedMessages.count
         let first = queuedMessages.first?.from
         // (2026-12-17) The person's own forwarded message is named as theirs.
         let from = first == Self.forwardedSource ? "the coordinator (your forwarded message)" : first
-        forgetQueuedForwards()
-        queuedMessages = []
         let what = count == 1 ? (from.map { "The message from \($0)" } ?? "A waiting message")
                               : "\(count) waiting messages" + (from.map { " from \($0)" } ?? "")
+        // (They go with Try again, or back to the agent before.)
+        guard !isTakingOver else {
+            appendEntry(.notice(text: "\(what) \(count == 1 ? "wasn't" : "weren't") sent.", isProblem: true))
+            unsentNoticeID = entries.last?.id
+            return
+        }
+        forgetQueuedForwards()
+        queuedMessages = []
         appendEntry(.notice(text: "\(what) \(count == 1 ? "wasn't" : "weren't") sent: this chat stopped.", isProblem: true))
     }
 

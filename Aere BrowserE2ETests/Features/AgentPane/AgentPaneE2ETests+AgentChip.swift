@@ -306,6 +306,59 @@ extension AgentPaneE2ETests {
         _ = await paneWaitTurn(controller)
     }
 
+    /// (Second review) What the coordinator sent on while an agent was starting goes to the one that has the chat in the end, with its file.
+    func testWhatWaitedGoesToTheLastPick() async throws {
+        let rig = paneRig()
+        let kinds: [AgentPaneAgentKind] = [.claude, .codex, .antigravity]
+        rig.launcher.choiceList = kinds.map { AgentPaneAgentChoice(kind: $0, displayName: AereAgent(kind: $0).displayName, isAvailable: true, unavailableReason: nil, models: []) }
+        let (controller, window) = try paneWindow()
+        let panes = controller.agentPaneController
+        let client = try await paneOpenChat(rig, in: controller, window: window)
+        try await paneSend("rename the export button", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        let old = try XCTUnwrap(panes.chat), told = client.prompts.count
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("aere-forward-\(UUID().uuidString).txt")
+        try Data("blue".utf8).write(to: url)
+        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let file = AgentPaneAttachment(id: UUID(), name: "colors.txt", mimeType: "text/plain", byteCount: 4, fileURL: url)
+
+        rig.launcher.holdsStart = true
+        panes.agentPicked(.codex)
+        _ = await waitUntil(timeout: 5) { panes.chat !== old && panes.chat?.phase == .starting }
+        let starting = try XCTUnwrap(panes.chat)
+        XCTAssertTrue(starting.deliver("and use these colors", from: AgentPaneChat.forwardedSource, forward: AgentPaneForward(files: [file], key: "forward-1")))
+        rig.launcher.holdsStart = false
+        panes.agentPicked(.antigravity)
+        _ = await waitUntil(timeout: 8) { panes.chat?.choice.kind == .antigravity && panes.chat?.isTakingOver == false }
+        _ = await paneWaitTurn(controller)
+        let last = try XCTUnwrap(panes.chat)
+        let sent = last.entries.filter { $0.from == AgentPaneChat.forwardedSource }
+        XCTAssertEqual(sent.count, 1)
+        XCTAssertEqual(sent.first?.attachments.count, 1)
+        XCTAssertTrue(sent.first?.attachments.allSatisfy { FileManager.default.fileExists(atPath: $0.fileURL.path) } ?? false)
+        XCTAssertEqual(client.prompts.count, told, "Claude Code wasn't told")
+        rig.launcher.clients.forEach { $0.releaseStart() }
+    }
+
+    /// (Second review) Picking an agent in one chat leaves the switch of another alone.
+    func testTwoChatsSwitchAtOnce() async throws {
+        let rig = paneRig()
+        rig.launcher.choiceList = chipChoices()
+        let (controller, window) = try paneWindow()
+        let panes = controller.agentPaneController
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        try await paneSend("rename the export button", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        let first = try XCTUnwrap(panes.chat)
+        let second = try XCTUnwrap(panes.startChat(rig.launcher.choiceList[0], workplace: AgentChatWorkplace.none, firstMessage: ("make it blue", "Codex")))
+        _ = await waitUntil(timeout: 8) { second.phase == .ready && second.lastTurnEndedAt != nil }
+        let codex = try XCTUnwrap(rig.launcher.choiceList.first { $0.kind == .codex })
+        panes.switchAgent(of: first, to: codex)
+        panes.switchAgent(of: second, to: codex)
+        _ = await waitUntil(timeout: 8) { panes.chats.allSatisfy { $0.choice.kind == .codex } }
+        XCTAssertEqual(panes.chats.map(\.choice.kind), [.codex, .codex])
+    }
+
     /// (Review) A message the picked agent didn't take isn't lost when the one before is picked again.
     func testAMessageTheNextAgentRefusedComesBack() async throws {
         let rig = paneRig()

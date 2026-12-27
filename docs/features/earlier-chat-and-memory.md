@@ -31,7 +31,8 @@ this as one large message also doesn't seem right". From three [mockups](https:/
   Otherwise it waits: the note goes with the person's next message, and until then nothing was sent, the old chat is only set aside (`before`), and going back to its agent takes
   the line away. Quitting then leaves the chat as it was.
 - **When it can't start,** the chat stays with the agent it had.
-- What waited in the queue goes along. The person's own queued words go back in the box.
+- What waited in the queue goes along, with its files, to the agent that has the chat in the end. The person's own queued words go back in the box.
+- **The last pick counts.** Each chat has its own switch (`AgentPaneSwitch`): picking again calls off the one before, and never another chat's.
 - "Hand to" doesn't ask either. It starts a thread of its own that carries on at once; the first one goes on too.
 
 ## The earlier chat

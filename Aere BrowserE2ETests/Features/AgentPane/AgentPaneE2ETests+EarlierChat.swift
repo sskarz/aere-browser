@@ -153,7 +153,7 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { rig.launcher.clients.last?.loaded == ["old-trip"] }
         XCTAssertTrue(slow.isBeingReopened)
         panes.switchAgent(of: slow, to: codex)
-        XCTAssertNotNil(panes.switchWait, "it waits")
+        XCTAssertNotNil(slow.agentSwitch, "it waits")
         let early = await waitUntil(timeout: 0.4) { panes.chat !== slow }
         XCTAssertFalse(early, "it waits")
         rig.launcher.holdsLoads = false
